@@ -57,6 +57,7 @@ import {
 } from '../../src/infrastructure/storage/workspace-retention.js';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import {
+  cleanTraceText,
   normalizeGitlabOutput,
   type GitlabNormalizedResult,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
@@ -99,6 +100,8 @@ let mr: { state: string; sha: string; description?: string; draft?: boolean; tit
 let branchHead: string | null;
 let taskMrExists: boolean;
 let pipelines: Array<{ id: number; sha: string; ref: string; status: string; created_at: string }>;
+let targetPipelines: typeof pipelines;
+let failedTriggers: Map<number, number[]>;
 let jobs: Map<number, FakeJob[]>;
 let reads: string[];
 let admissions: Array<{ eventId: string; prompt: string; attempts: number }>;
@@ -137,6 +140,8 @@ beforeEach(() => {
   branchHead = A;
   taskMrExists = true;
   pipelines = [];
+  targetPipelines = [];
+  failedTriggers = new Map();
   jobs = new Map();
   reads = [];
   admissions = [];
@@ -210,6 +215,22 @@ const gitlab: AssignedGitlab = async (assignment, host, operation) => {
       return result(operation.kind, taskMrExists ? [taskMr] : []);
     case 'get_merge_request':
       return result(operation.kind, taskMr);
+    case 'get_failed_pipeline_triggers':
+      return result(
+        operation.kind,
+        (failedTriggers.get(Number(op.pipeline_id)) ?? []).map((id) => ({ id, status: 'failed' })),
+      );
+    case 'list_pipelines':
+      return result(
+        operation.kind,
+        targetPipelines
+          .filter((p) => p.ref === op.ref && p.status === op.status)
+          .sort((a, b) => b.id - a.id)
+          .slice(
+            (Number(op.page) - 1) * Number(op.per_page),
+            Number(op.page) * Number(op.per_page),
+          ),
+      );
     case 'get_merge_request_pipelines':
       return result(
         operation.kind,
@@ -285,9 +306,9 @@ const gitlab: AssignedGitlab = async (assignment, host, operation) => {
     case 'get_job_trace': {
       const job = [...jobs.values()].flat().find((candidate) => candidate.id === op.job_id)!;
       return result(operation.kind, {
-        text: job.trace ?? '',
-        total_bytes: 1,
-        returned_bytes: 1,
+        text: (job.trace ?? '').slice(-48_000),
+        total_bytes: Buffer.byteLength(job.trace ?? ''),
+        returned_bytes: Math.min(48_000, Buffer.byteLength(job.trace ?? '')),
         part: 'tail',
         truncated: false,
       });
@@ -368,12 +389,14 @@ function publish(
     watched = true,
     publicationId = '',
     items = undefined as PublicationItem[] | undefined,
+    target = undefined as CiWatch['target'],
   } = {},
 ): string | null {
   p.begin(
     WS,
     {
-      version: publicationId ? 2 : 1,
+      version: target ? 3 : publicationId ? 2 : 1,
+      target,
       ...(publicationId ? { publicationId } : {}),
       slug: SLUG,
       runId,
@@ -582,7 +605,7 @@ describe('the pipeline watch', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${B.slice(0, 12)}:max-attempts`,
-        text: `Pipeline https://gitlab.example.com/p/-/pipelines/101 of task merge request !7 (${MR_URL}) still fails after 1 fix run (the limit). A person must act: take over. The CI watch ends.`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/101 of task merge request !7 (${MR_URL}) still fails after 1 fix run (the limit). Target comparison inconclusive: no target branch and base commit recorded. A person must act: take over. The CI watch ends.`,
       },
     ]);
     expect(watchNow()).toBeNull();
@@ -1028,7 +1051,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:repair-off`,
-        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. A person must act: fix the failure. The CI watch ends.`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. Target comparison inconclusive: no target branch and base commit recorded. A person must act: fix the failure. The CI watch ends.`,
       },
     ]);
     expect(admissions).toEqual([]);
@@ -1049,7 +1072,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends.`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. Target comparison inconclusive: no target branch and base commit recorded. A person must act: check the task branch and merge request. The CI watch ends.`,
       },
     ]);
   });
@@ -1063,7 +1086,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unfixable`,
-        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed in job deploy (a deploy or release job), which needs more than a code change in the sandbox. A person must act: fix the failure. The CI watch ends.`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed in job deploy (a deploy or release job), which needs more than a code change in the sandbox. A person must act: fix the failure. The CI watch ends. Target comparison inconclusive: no target branch and base commit recorded.`,
       },
     ]);
   });
@@ -1798,6 +1821,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listPending(storageDir, WS)).toHaveLength(1);
     mr = longMr(footer(second));
     pipelines = [];
+    targetPipelines = [];
     await poller().pass(hooks);
     expect(listPending(storageDir, WS)).toEqual([]);
     const current = readRequirementPublication(paths, SLUG, second);
@@ -2105,7 +2129,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends.`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) ended without a confirmed change. Target comparison inconclusive: no target branch and base commit recorded. A person must act: check the task branch and merge request. The CI watch ends.`,
       },
     ]);
     expect(listPending(storageDir, WS)).toEqual([]);
@@ -2834,7 +2858,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
-        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed change. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
+        text: `The CI fix run for task merge request !${IID} (${MR_URL}) ended without a confirmed change. Target comparison inconclusive: no target branch and base commit recorded. A person must act: check the task branch and merge request. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
     expect(readyCalls).toEqual([]);
@@ -2953,7 +2977,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     await p.pass(hooks);
     expect(reports.map((r) => r.text)).toEqual([
       expect.stringMatching(
-        /still fails after 1 fix run \(the limit\)\. A person must act: take over\. The CI watch ends\. !7 stays a draft\.$/,
+        /still fails after 1 fix run \(the limit\)\. Target comparison inconclusive: no target branch and base commit recorded\. A person must act: take over\. The CI watch ends\. !7 stays a draft\.$/,
       ),
     ]);
     expect(readyCalls).toEqual([]);
@@ -2977,7 +3001,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:repair-off`,
-        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !${IID} (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. A person must act: fix the failure. The CI watch ends. !${IID} stays a draft.`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !${IID} (${MR_URL}) failed on ${A.slice(0, 12)}, and automatic repair is off. Target comparison inconclusive: no target branch and base commit recorded. A person must act: fix the failure. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
     p = draftPoller(['codereviewer'], 0);
@@ -3595,20 +3619,241 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(reports.at(-1)!.text).not.toContain('review requested');
   });
 
-  it('tells a fix run that only the same failure on the target branch is pre-existing', async () => {
+  it('reports an inconclusive comparison to a legacy fix run with no anchor', async () => {
     const p = draftPoller();
     publish(p, A);
     pipeline(100, A, 'failed');
     jobs.set(100, [lintFailure(1000)]);
     await p.pass(hooks);
     expect(admissions[0]!.prompt).toContain(
-      'A failed job is pre-existing, not yours to fix, only when the same check fails with the same diagnostics on the latest pipeline of the target branch: compare the job, its failing tests or files and their messages. A different failure in the same job, such as lint on a file this task changed, is yours to fix.',
+      'Target comparison inconclusive: no target branch and base commit recorded.',
     );
-    expect(admissions[0]!.prompt).toContain(
-      "When only some failed jobs are pre-existing, fix the others and publish as above. When every failed job is pre-existing, publish after those checks, which records them in the merge request without a new commit; publish needs another check that passed at the same tree, so verify one that passes there if none has; if the sandbox can't run one of their checks, or no other check passes there, publish nothing and say why in one sentence.",
+  });
+});
+
+describe('comparison with the recorded target commit', () => {
+  const target = { branch: 'main', sha: B };
+  const publicationId = '00000000-0000-4000-8000-000000000001';
+  const failure = 'src/app.ts:3:7: undefined value';
+  function targetPipeline(id: number, status = 'failed', sha = B) {
+    targetPipelines.push({ id, sha, ref: 'main', status, created_at: new Date(now).toISOString() });
+  }
+  function setup(p: CiWatchPoller, trace = failure) {
+    publish(p, A, false, { publicationId, target, items: [] });
+    expect(watchNow()?.target).toEqual(target);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000, trace)]);
+    targetPipeline(80);
+    jobs.set(80, [lintFailure(800, failure + '\nsrc/base.ts:5: another failure')]);
+  }
+
+  it('persists job and pipeline identities without spending an attempt, including with zero budget', async () => {
+    const p = poller(0);
+    setup(p);
+    for (let i = 0; i < 50; i++) targetPipeline(200 + i, 'failed', C);
+    await p.pass(hooks);
+    expect(admissions).toEqual([]);
+    expect(reports[0]?.key).toContain('blocked-by-target');
+    expect(reports[0]?.text).toContain('job1000');
+    expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toMatchObject([
+      {
+        id: 'job1000',
+        kind: 'preexisting',
+        state: { kind: 'open' },
+        targetEvidence: {
+          target,
+          targetPipelineId: 80,
+          targetJobId: 800,
+          pipelineId: 100,
+          jobId: 1000,
+          stage: 'test',
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    ['regression', failure + '\nsrc/new.ts:2: new error'],
+    ['inconclusive', failure + '\nunknown assertion'],
+    ['inconclusive', 'src/new.ts:1: extra MR failure' + '\n'.repeat(49_000) + failure],
+    ['inconclusive', failure + '\n' + failure],
+  ])('reports %s in the normal fix prompt', async (outcome, trace) => {
+    const p = poller();
+    setup(p, trace);
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('lint: ' + outcome);
+    expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toEqual([]);
+  });
+
+  it.each([
+    ['src/a.ts:10: warning: unexpected value', 1, 1],
+    [failure, 1, 2],
+    [failure, 137, 137],
+  ] as const)(
+    'requires failure evidence with comparable exits (%s, %i, %i)',
+    async (line, mrExit, targetExit) => {
+      const p = poller();
+      const log = (exit: number) => line + '\nERROR: Job failed: exit code ' + exit;
+      setup(p, log(mrExit));
+      jobs.set(80, [lintFailure(800, log(targetExit))]);
+      await p.pass(hooks);
+      expect(admissions[0]?.prompt).toContain('inconclusive');
+    },
+  );
+
+  it.each([
+    ['$ cd feature\n$ lint', '$ cd legacy\n$ lint'],
+    ['$ lint feature', '$ lint legacy'],
+  ])(
+    'keeps matching relative diagnostics inconclusive for differing commands (%s)',
+    async (mr, base) => {
+      const p = poller();
+      setup(p, mr + '\n' + failure);
+      jobs.set(80, [lintFailure(800, base + '\n' + failure)]);
+      await p.pass(hooks);
+      expect(admissions[0]?.prompt).toContain('inconclusive');
+    },
+  );
+
+  it('leaves a shifted file diagnostic inconclusive without a named test', async () => {
+    const p = poller();
+    const log = [
+      'Running with gitlab-runner',
+      '[section step_script] Executing job script',
+      '$ lint',
+      'src/app.ts:93:7: undefined value',
+      '[end section step_script]',
+      '[section cleanup_file_variables]',
+      'Cleaning up project directory and file based variables',
+      '[end section cleanup_file_variables]',
+      'ERROR: Job failed: exit code 1',
+    ].join('\n');
+    setup(p, log);
+    jobs.set(80, [lintFailure(800, log.replace('93:7', '3:7'))]);
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('inconclusive (file diagnostic moved)');
+  });
+
+  it.each([
+    ['same diagnostics', '', '', true],
+    ['same opaque error', 'unidentified error', 'unidentified error', false],
+    ['silent final command', '$ another-command', '', false],
+  ] as const)(
+    'compares timestamped Docker executor output: %s',
+    async (_label, extra, targetExtra, matches) => {
+      const p = poller();
+      const image = 'sha256:' + 'a'.repeat(64);
+      function runner(extraLine: string) {
+        const prefix = '2026-09-15T17:14:42.748370Z ';
+        const lines = [
+          '00O Running with gitlab-runner',
+          '00O+section_start:1789492482:step_script\r\x1b[0K',
+          '00O+\x1b[36;1mExecuting "step_script" stage of the job script\x1b[0;m',
+          '00O Using effective pull policy of [always] for container node:24',
+          `00O Using docker image ${image} for node:24 with digest node@${image} ...`,
+          '01O $ export CI=true',
+          '01O $ npm run lint',
+          '01O > app@1.2.3 lint',
+          '01O > eslint src',
+          '01O ' + failure,
+          ...(extraLine ? ['01O ' + extraLine] : []),
+          '00O section_end:1789492490:step_script\r\x1b[0K',
+          '00O ERROR: Job failed: exit code 1',
+        ];
+        return cleanTraceText(lines.map((l) => prefix + l).join('\n'));
+      }
+      setup(p, runner(extra));
+      jobs.set(80, [lintFailure(800, runner(targetExtra))]);
+      await p.pass(hooks);
+      if (matches) expect(reports[0]?.key).toContain('blocked-by-target');
+      else expect(admissions[0]?.prompt).toContain('inconclusive');
+    },
+  );
+
+  it('checks a default pytest traceback and its counted summary together', async () => {
+    const p = poller();
+    const trace = [
+      '$ pytest',
+      '=== test session starts ===',
+      'collected 1 item',
+      'test_app.py F [100%]',
+      '=== FAILURES ===',
+      '___ test_a ___',
+      '> assert value == 2',
+      'E assert 1 == 2',
+      'test_app.py:5: AssertionError',
+      '=== short test summary info ===',
+      'FAILED test_app.py::test_a - assert 1 == 2',
+      '=== 1 failed in 0.02s ===',
+    ].join('\n');
+    setup(p, trace);
+    jobs.set(80, [lintFailure(800, trace.replace('0.02s', '0.49s'))]);
+    await p.pass(hooks);
+    expect(reports[0]?.key).toContain('blocked-by-target');
+    expect(reports[0]?.text).toContain('only a new publication starts the watch again');
+  });
+
+  it('matches a pytest summary with blank lines before the runner exit', async () => {
+    const p = poller();
+    const summary =
+      '$ pytest -q\n=== short test summary info ===\nFAILED test_app.py::test_a - assert 1 == 2\n1 failed in 0.02s';
+    const exit = 'ERROR: Job failed: exit code 1';
+    setup(p, [summary, '', '  ', exit].join('\n'));
+    jobs.set(80, [lintFailure(800, [summary, exit].join('\n'))]);
+    await p.pass(hooks);
+    expect(reports[0]?.key).toContain('blocked-by-target');
+  });
+
+  it('keeps a failed downstream trigger inconclusive even when ordinary jobs have matching traces', async () => {
+    const p = poller();
+    setup(p);
+    failedTriggers.set(100, [1100]);
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('the selected pipeline has a failed trigger job');
+    expect(admissions[0]?.prompt).toContain(
+      'If the failure is unrelated to the task, leave the code alone',
     );
-    expect(admissions[0]!.prompt).toContain(
-      'when every failed job is, add that the merge request stays a draft while its pipeline fails, for a person to decide',
-    );
+    expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toEqual([]);
+  });
+
+  it('requires the complete pytest summary to account for every failed test', async () => {
+    const p = poller();
+    const trace =
+      '$ pytest -q --tb=no\nF. [100%]\n=== short test summary info ===\nFAILED test_app.py::test_a - assert 1 == 2\n1 failed, 1 passed in 0.2s';
+    setup(p, trace);
+    jobs.set(80, [lintFailure(800, trace.replace('1 failed', '2 failed'))]);
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('inconclusive');
+  });
+
+  it('selects a newer successful pipeline over an older failed one and reports the regression at zero budget', async () => {
+    const p = poller(0);
+    setup(p);
+    targetPipeline(90, 'success');
+    jobs.set(90, [{ ...lintFailure(900), status: 'success' }]);
+    await p.pass(hooks);
+    expect(reports[0]?.text).toContain('Target pipeline 90');
+    expect(reports[0]?.text).toContain('regression');
+  });
+
+  it('reports a missing exact target or a page limit as inconclusive', async () => {
+    const p = poller();
+    setup(p);
+    targetPipelines = [];
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('no finished target pipeline');
+    publish(p, A, false, { publicationId, target, items: [] });
+    for (let i = 0; i < 151; i++) targetPipeline(200 + i, 'failed', C);
+    await p.pass(hooks);
+    expect(watchNow()?.fix?.comparison).toContain('page limit');
+  });
+  it('sends only unproven jobs to the fix run and names the proven ones', async () => {
+    const p = poller();
+    setup(p);
+    jobs.get(100)!.push({ ...lintFailure(1001), name: 'unit' });
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('lint: already failing on the target branch');
+    expect(admissions[0]?.prompt).toContain('- unit (stage test)');
+    expect(admissions[0]?.prompt).not.toContain('- lint (stage test)');
   });
 });

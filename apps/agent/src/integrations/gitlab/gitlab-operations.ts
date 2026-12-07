@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v10).
+ * Typed GitLab operations over the REST API (contract v11).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -40,7 +40,7 @@
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 
-export const GITLAB_CONTRACT_VERSION = 10;
+export const GITLAB_CONTRACT_VERSION = 11;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -69,10 +69,13 @@ export const GITLAB_READ_OPERATIONS = [
 ] as const;
 
 /**
- * Controller-only reads: the tool runtime's readiness probe calls them, but
- * they are never model tools. `get_current_user` is the token's own user.
+ * Controller-only reads used by the runtime probe, reviewer lookup and pipeline watch.
  */
-export const GITLAB_CONTROLLER_OPERATIONS = ['get_current_user', 'find_user'] as const;
+export const GITLAB_CONTROLLER_OPERATIONS = [
+  'get_current_user',
+  'find_user',
+  'get_failed_pipeline_triggers',
+] as const;
 
 /**
  * Trusted-only writes: the agent's publication path calls them through the
@@ -788,7 +791,7 @@ export type ValidatedGitlabArgs =
       page: number;
       per_page: number;
     }
-  | { kind: 'get_pipeline'; project: string; pipeline_id: number }
+  | { kind: 'get_pipeline' | 'get_failed_pipeline_triggers'; project: string; pipeline_id: number }
   | {
       kind: 'get_pipeline_jobs';
       project: string;
@@ -1168,10 +1171,11 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         ...parsePagination(input, operation),
       };
     }
+    case 'get_failed_pipeline_triggers':
     case 'get_pipeline': {
       assertNoUnknownKeys(input, ['project', 'pipeline_id'], operation);
       return {
-        kind: 'get_pipeline',
+        kind: operation,
         project: project(),
         pipeline_id: requireIid(input, 'pipeline_id', operation),
       };

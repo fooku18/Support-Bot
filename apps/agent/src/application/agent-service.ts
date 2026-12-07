@@ -1,3 +1,4 @@
+import type { ComparisonAnchor } from '../domain/publication/ci-watch.js';
 import type { PublicationItem } from '../domain/publication/requirements.js';
 import type { ToolsInput } from '@mastra/core/agent';
 import { isRequesterId } from '../domain/authorization/trusted-bot-sender.js';
@@ -542,11 +543,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                       pushedAtMs: number,
                       publicationId: string,
                       items: PublicationItem[],
+                      target: ComparisonAnchor,
                     ) =>
                       ciWatch.poller.begin(
                         digest(r.task_key),
                         {
-                          version: 2,
+                          version: 3,
+                          target,
                           publicationId,
                           slug,
                           runId: r.run_id,

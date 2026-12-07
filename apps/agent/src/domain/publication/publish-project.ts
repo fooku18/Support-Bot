@@ -37,6 +37,7 @@
  *   (`publication/staging/<slug>/run-<seq>`); earlier runs' are removed.
  */
 
+import type { ComparisonAnchor } from './ci-watch.js';
 import type { PublicationPhases } from './publication-phases.js';
 import type { AcceptanceVerdict } from '../sandbox/acceptance.js';
 import fs from 'node:fs';
@@ -157,7 +158,7 @@ export interface PublishProjectOptions {
   /** The acceptance case's evidence check; its refusal stops publication before any remote write. */
   acceptance?: AcceptanceCheck;
   phases: PublicationPhases;
-  begin?(items: PublicationItem[]): void;
+  begin?(items: PublicationItem[], target: ComparisonAnchor): void;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
   beforeRemote?(publicationId: string): Promise<void>;
   draft?: boolean;
@@ -721,7 +722,7 @@ async function publishVerifiedTree(
       reason: 'no acceptance case',
       state: { kind: 'open' },
     });
-  options.begin?.(items);
+  options.begin?.(items, { branch: targetBranch, sha: verified.baseCommit });
   const identity = identityFromProject(
     options.gitlabHost,
     { id: verified.projectId, path_with_namespace: verified.project },

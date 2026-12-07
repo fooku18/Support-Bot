@@ -1932,6 +1932,8 @@ async function client() {
   const pipelineReads = new Set([
     'get_merge_request',
     'get_merge_request_pipelines',
+    'list_pipelines',
+    'get_failed_pipeline_triggers',
     'get_pipeline',
     'get_pipeline_jobs',
     'get_job',

@@ -49,6 +49,7 @@
  * with its own credential and uploaded as a bundle. The Compose override
  * never enters a checkout: the daemon stores it in its own directory.
  */
+import type { ComparisonAnchor } from '../../domain/publication/ci-watch.js';
 import { openItemText, type PublicationItem } from '../../domain/publication/requirements.js';
 import { PublicationPhases } from '../../domain/publication/publication-phases.js';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
@@ -460,6 +461,7 @@ export interface SandboxToolsContext extends CodingContext {
       pushedAtMs: number,
       publicationId: string,
       items: PublicationItem[],
+      target: ComparisonAnchor,
     ): void;
     confirmed(slug: string): string | null;
     abandon(slug: string): void;
@@ -1507,11 +1509,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   return acceptanceVerdict(state, current.slug, digests, checkouts);
                 },
                 phases,
-                begin: (items) => {
+                begin: (items, target) => {
                   openItems = items;
                   if (!ciWatch) return;
                   try {
-                    ciWatch.begin(record.slug, record.project, Date.now(), publicationId, items);
+                    ciWatch.begin(
+                      record.slug,
+                      record.project,
+                      Date.now(),
+                      publicationId,
+                      items,
+                      target,
+                    );
                     began = true;
                   } catch (error) {
                     watchFailed(error);

@@ -42,7 +42,7 @@ own task merge requests ([below](#closing-and-reopening-a-task-merge-request)).
 
 ### Publication writes
 
-The typed contract between the agent and the tool runtime is version 10. Both
+The typed contract between the agent and the tool runtime is version 11. Both
 come from the same image; the agent refuses a tool runtime with another
 version. Besides the reads, it has six writes. Only the agent's publication
 step, its close and reopen tools and the pipeline watch call them. None is a
@@ -58,7 +58,7 @@ of the catalog above
 (`get_merge_request`, `get_merge_request_pipelines`, `get_pipeline_jobs`,
 `get_job` and `get_job_trace`), through the GitLab assignment the
 publication recorded and never as a model tool; its fix runs publish
-through the same update. It sends `mark_merge_request_ready` once the pipeline
+through the same update. For a failed pipeline, the controller also reads up to one failed trigger job from the [GitLab trigger jobs endpoint](https://docs.gitlab.com/api/jobs/#list-all-trigger-jobs-by-pipeline). A failed or unreadable trigger check prevents a target-blocked verdict. It sends `mark_merge_request_ready` once the pipeline
 passes and all publication items clear ([below](#marking-a-draft-ready)). It also needs GitLab 19.6 or later.
 
 | Write                      | Request                                                                                                                                                                                 | Accepts                                                                                                                                                                                                                                                             |

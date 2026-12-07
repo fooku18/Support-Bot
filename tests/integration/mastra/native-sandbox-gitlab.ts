@@ -585,6 +585,16 @@ export function serveGitlab(options: {
       created_at: now,
     });
     const ofProject = pipelines.filter((p) => p.projectId === project.id);
+    if (method === 'GET' && rest === '/pipelines') {
+      entry.operation = 'list_pipelines';
+      const rows = ofProject
+        .map(pipelineJson)
+        .filter(
+          (p) =>
+            p.ref === url.searchParams.get('ref') && p.status === url.searchParams.get('status'),
+        );
+      return json(res, 200, rows);
+    }
     if (method === 'GET' && pipelinesOf) {
       entry.operation = 'get_merge_request_pipelines';
       entry.iid = Number(pipelinesOf[1]);
@@ -596,6 +606,10 @@ export function serveGitlab(options: {
           .sort((a, b) => b.id - a.id)
           .map(pipelineJson),
       );
+    }
+    if (method === 'GET' && /^\/pipelines\/\d+\/trigger_jobs$/.test(rest)) {
+      entry.operation = 'get_failed_pipeline_triggers';
+      return json(res, 200, []);
     }
     const onePipeline = /^\/pipelines\/(\d+)(\/jobs)?$/.exec(rest);
     if (method === 'GET' && onePipeline) {

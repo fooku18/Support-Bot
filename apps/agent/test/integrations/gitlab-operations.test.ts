@@ -36,7 +36,7 @@ import { createReadServiceTools } from '../../src/mastra/tools/read-services.js'
 const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
-describe('typed GitLab operations (contract v10)', () => {
+describe('typed GitLab operations (contract v11)', () => {
   it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',
@@ -64,8 +64,21 @@ describe('typed GitLab operations (contract v10)', () => {
     );
   });
 
+  it('checks for failed pipeline triggers with one controller-only read', () => {
+    expect(isGitlabOperationName('get_failed_pipeline_triggers')).toBe(false);
+    expect(
+      request('get_failed_pipeline_triggers', { project: 'g/p', pipeline_id: 7 }),
+    ).toMatchObject({
+      method: 'GET',
+      endpoint: 'projects/g%2Fp/pipelines/7/trigger_jobs?scope%5B%5D=failed&per_page=1',
+    });
+  });
   it('serves get_current_user (GET /user) to controller code only, never as a model tool', () => {
-    expect(GITLAB_CONTROLLER_OPERATIONS).toEqual(['get_current_user', 'find_user']);
+    expect(GITLAB_CONTROLLER_OPERATIONS).toEqual([
+      'get_current_user',
+      'find_user',
+      'get_failed_pipeline_triggers',
+    ]);
     expect(isGitlabOperationName('get_current_user')).toBe(false);
     expect(isGitlabTransportOperationName('get_current_user')).toBe(true);
     expect(isGitlabTransportOperationName('get_project')).toBe(true);
@@ -1214,6 +1227,8 @@ describe('get_job_trace', () => {
       textMeta: { totalBytes: 48_000, returnedBytes: 48_000, part: 'tail', cut: false },
     });
     expect(result.ok).toBe(true);
+    expect(result.truncated).toBe(true);
+    expect(result.data).toMatchObject({ truncated: true });
     expect(Buffer.byteLength(JSON.stringify(result.data))).toBeLessThanOrEqual(60_000);
   });
 

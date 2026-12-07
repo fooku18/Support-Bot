@@ -1119,7 +1119,7 @@ pass's reads stays.
 **The pass.** Every minute, before the task-completion sweep, the agent
 reads each watched task merge request through the publication's GitLab
 assignment (`get_merge_request`, `get_merge_request_pipelines`,
-`get_commit`, `get_pipeline_jobs`, `get_job`, `get_job_trace`; GitLab 19.6
+`get_commit`, `list_pipelines`, `get_pipeline_jobs`, `get_failed_pipeline_triggers`, `get_job`, `get_job_trace`; GitLab 19.6
 and later). Its only GitLab write is `mark_merge_request_ready`, once its pipeline passes and all open items clear ([below](#draft-merge-requests)).
 A workspace with an active run is skipped, also when a run starts during
 the pass's reads. A read that fails, also while
@@ -1144,8 +1144,7 @@ can't be resolved isn't judged. In order:
 4. `success` ends the watch; with draft merge requests it first marks the
    merge request ready ([below](#draft-merge-requests)). `canceled`,
    `skipped` and `manual` (a manual job waits) end it.
-5. `failed`: with `CI_FIX_MAX_ATTEMPTS=0` (automatic repair is off), the watch
-   ends. Otherwise, once the watch has spent `CI_FIX_MAX_ATTEMPTS` repair attempts,
+5. `failed`: compare the failed jobs against the recorded target commit (below), including with `CI_FIX_MAX_ATTEMPTS=0`. With automatic repair off the watch reports the comparison and ends. Otherwise, once the watch has spent `CI_FIX_MAX_ATTEMPTS` repair attempts,
    it ends unless the same pipeline qualifies for a settings retry on its
    existing attempt. A failure outside jobs (a downstream pipeline or a configuration
    error), more than 10 failed jobs, or a failed job whose reason is not
@@ -1250,17 +1249,9 @@ or a send that fails, leaves the thread without it (one end, at most one
 send). Then the record goes, and the
 task-completion check runs for the workspace.
 
-A fix run is told that a job is pre-existing only when the same check
-fails with the same diagnostics (the job, its failing tests or files and
-their messages) on the latest pipeline of the target branch; a different
-failure in the same job is the task's to fix. For a pre-existing failure it
-changes no code and, after its last change, declares the check pre-existing
-with `verify` where the sandbox can run it. When only some failed jobs are
-pre-existing, it fixes the others and publishes as usual. When every failed
-job is pre-existing, it publishes after those runs (the merge request lists
-them, without a new commit) once another check passed at that tree, or
-publishes nothing when the sandbox can't run one of their checks or no other
-check passes there. It names a pre-existing failure in the thread and reports that the MR stays a draft while the pipeline fails. A declared pre-existing CI job remains open until that job succeeds in a pipeline for the published head. The verification section retains its reason.
+**Comparison with the target branch.** Publication records the checkout's target branch and cloned base commit. The watch selects the newest finished failed or successful target pipeline at that exact commit. It compares blocking MR jobs with jobs of the same name and stage. Every MR diagnostic must have a unique match in the target job, including the test or file location and message. Warning-only output, differing recorded exit codes and a file diagnostic at a different source position are inconclusive. Extra target failures are allowed. A new diagnostic or a passing target job identifies a regression. Missing, cut, ambiguous or unrecognized evidence leaves the comparison inconclusive. A failed downstream trigger, or an unreadable trigger list, also makes the comparison inconclusive. An older watch with no recorded target reports that limitation.
+
+When every blocking job is proven pre-existing, the watch ends with `blocked-by-target` before spending a repair attempt. It stores the target commit, both pipeline IDs and both job IDs on the confirmed publication items and reports their references in the thread. The MR keeps its observed draft or ready state. Check the jobs in GitLab. After the target is fixed, a new publication starts the watch again. Otherwise the fix prompt names the proven jobs and directs the repair at the remaining failures. The report explains the comparison even with automatic repair off.
 
 **The sandbox meanwhile.** A watch never suspends the sandbox. The
 Kubernetes provider's idle sweep (`SANDBOX_IDLE_TTL_SECONDS`) skips a

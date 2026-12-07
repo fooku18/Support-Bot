@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../../infrastructure/storage/atomic-write.js';
+import type { TargetProof } from './target-comparison.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { readPlanConfirmation, type PlanConfirmation } from '../sandbox/plan.js';
 
@@ -51,6 +52,7 @@ export interface PublicationItem {
   kind: 'not run' | 'unknown' | 'preexisting' | 'timed_out' | 'missing-case';
   job: string | null;
   reason: string;
+  targetEvidence?: TargetProof;
   state:
     | { kind: 'open' }
     | { kind: 'pipeline'; pipelineId: number; jobId: number }
@@ -64,6 +66,26 @@ export interface PublicationItems {
   mrIid: number;
   commit: string;
   items: PublicationItem[];
+}
+
+export function recordTargetFailure(
+  record: PublicationItems,
+  job: string,
+  evidence: TargetProof,
+): void {
+  const update = {
+    kind: 'preexisting' as const,
+    reason: `Failed with the same diagnostics in target pipeline ${evidence.targetPipelineId}, job ${evidence.targetJobId}.`,
+    state: { kind: 'open' as const },
+    targetEvidence: evidence,
+  };
+  const existing = record.items.filter(
+    (item) =>
+      item.job === job && (!item.targetEvidence || item.targetEvidence.stage === evidence.stage),
+  );
+  if (existing.length) {
+    for (const item of existing) Object.assign(item, update);
+  } else record.items.push({ id: `job${evidence.jobId}`, job, ...update });
 }
 
 export function readPublicationItems(paths: WorkspacePaths, slug: string): PublicationItems | null {

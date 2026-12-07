@@ -31,6 +31,7 @@ export interface WatchThread {
 
 /** A fix run admitted (or about to be) for one failed pipeline. */
 export interface WatchFix {
+  comparison?: string;
   pipelineId: number;
   retry: 0 | 1 | 2;
   eventId: string;
@@ -39,8 +40,14 @@ export interface WatchFix {
   startedAtMs: number;
 }
 
+export interface ComparisonAnchor {
+  branch: string;
+  sha: string;
+}
+
 export interface CiWatch {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
+  target?: ComparisonAnchor;
   publicationId?: string;
   slug: string;
   host: string;
@@ -77,7 +84,8 @@ export interface WatchEnded {
 
 /** A publication in progress (before its push), until its confirmation or failure. */
 export interface PendingWatch {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
+  target?: ComparisonAnchor;
   previousHead?: string | null;
   publicationId?: string;
   slug: string;
@@ -195,11 +203,23 @@ function asFix(slug: string, value: unknown): WatchFix | null | undefined {
     ? {
         retry,
         pipelineId: f.pipelineId,
+        ...(nonEmpty(f.comparison) ? { comparison: f.comparison } : {}),
         eventId: f.eventId,
         sha: f.sha,
         startedAtMs: f.startedAtMs,
       }
     : undefined;
+}
+
+function validAnchor(value: unknown): value is ComparisonAnchor {
+  const target = value as Partial<ComparisonAnchor> | null;
+  return (
+    !!target &&
+    nonEmpty(target.branch) &&
+    !CONTROL.test(target.branch) &&
+    typeof target.sha === 'string' &&
+    SHA.test(target.sha)
+  );
 }
 
 /** A parsed watch, or null when the file isn't one (the poller ends it). */
@@ -218,7 +238,7 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
   if (
     !(
       value.version === 1 ||
-      (value.version === 2 &&
+      ((value.version === 2 || (value.version === 3 && validAnchor(value.target))) &&
         typeof value.publicationId === 'string' &&
         RUN_ID.test(value.publicationId))
     ) ||
@@ -246,7 +266,8 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
     return null;
   return {
     version: value.version,
-    ...(value.version === 2 ? { publicationId: value.publicationId as string } : {}),
+    ...(value.version === 3 ? { target: value.target as ComparisonAnchor } : {}),
+    ...(value.version !== 1 ? { publicationId: value.publicationId as string } : {}),
     slug,
     host: value.host as string,
     projectId: value.projectId as number,
@@ -371,7 +392,7 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
   if (
     !(
       value.version === 1 ||
-      (value.version === 2 &&
+      ((value.version === 2 || (value.version === 3 && validAnchor(value.target))) &&
         typeof value.publicationId === 'string' &&
         RUN_ID.test(value.publicationId))
     ) ||
@@ -391,8 +412,9 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
     return null;
   return {
     version: value.version,
-    ...(value.version === 2 ? { publicationId: value.publicationId as string } : {}),
-    ...(value.version === 2 &&
+    ...(value.version === 3 ? { target: value.target as ComparisonAnchor } : {}),
+    ...(value.version !== 1 ? { publicationId: value.publicationId as string } : {}),
+    ...(value.version !== 1 &&
     (value.previousHead === null ||
       (typeof value.previousHead === 'string' && SHA.test(value.previousHead)))
       ? { previousHead: value.previousHead }
@@ -658,6 +680,7 @@ export function replaceWatch(
 export function watchPublication(
   previous: CiWatch | null,
   publication: {
+    target?: ComparisonAnchor;
     publicationId?: string;
     slug: string;
     host: string;
@@ -685,7 +708,8 @@ export function watchPublication(
     previous.host === host;
   const continued = same && publication.fixRun;
   return {
-    version: publication.publicationId ? 2 : 1,
+    version: publication.target ? 3 : publication.publicationId ? 2 : 1,
+    ...(publication.target ? { target: publication.target } : {}),
     ...(publication.publicationId ? { publicationId: publication.publicationId } : {}),
     slug,
     host,

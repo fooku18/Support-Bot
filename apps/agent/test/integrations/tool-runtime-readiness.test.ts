@@ -54,7 +54,7 @@ function gitlabStatus(
       status: 'ready',
       detail: 'authenticated against the instance host',
       host: 'gitlab.test.example',
-      contractVersion: 10,
+      contractVersion: 11,
       ...gitlab,
     } as RuntimeInstanceReadiness['gitlab'],
     ...overrides,
@@ -272,7 +272,7 @@ describe('tool runtime Atlassian readiness', () => {
 
 describe('tool runtime GitLab readiness', () => {
   it('qualifies the instance for its host and contract', () => {
-    const binding = { instanceId: GITLAB_ID, host: 'gitlab.test.example', contractVersion: 10 };
+    const binding = { instanceId: GITLAB_ID, host: 'gitlab.test.example', contractVersion: 11 };
     expect(verifyGitlabInstance(gitlabStatus(), GITLAB, TEAM)).toEqual(binding);
     // Host case is normalized.
     expect(
@@ -304,7 +304,7 @@ describe('tool runtime GitLab readiness', () => {
       [
         gitlabStatus({}, { contractVersion: 5 }),
         TEAM,
-        /contract v5 .* does not match this runner \(v10\)/,
+        /contract v5 .* does not match this runner \(v11\)/,
       ],
       [gitlabStatus({ credentialVersion: 2 }), TEAM, /another credential version; retry shortly/],
     ];

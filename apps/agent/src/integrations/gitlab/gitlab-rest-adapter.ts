@@ -294,6 +294,11 @@ export function buildGitlabRequest(
         `${base}/pipelines/${validated.pipeline_id}`,
         `pipeline ${validated.pipeline_id}${at}`,
       );
+    case 'get_failed_pipeline_triggers':
+      return get(
+        `${base}/pipelines/${validated.pipeline_id}/trigger_jobs?scope%5B%5D=failed&per_page=1`,
+        `failed triggers for pipeline ${validated.pipeline_id}${at}`,
+      );
     case 'get_pipeline_jobs':
       return get(
         `${base}/pipelines/${validated.pipeline_id}/jobs${query({ page: validated.page, per_page: validated.per_page })}`,
@@ -1412,14 +1417,17 @@ function normalizeTrace(
   const warnings: string[] = [];
   // Cleanup only shortens; the serialized envelope must still fit the model
   // bound (JSON escapes can grow a line), so trim from the far end.
+  const cleanedLength = text.length;
   const room = MAX_MODEL_BYTES - 1_000;
   while (Buffer.byteLength(JSON.stringify(text)) > room) {
     const excess = Buffer.byteLength(JSON.stringify(text)) - room;
     const drop = Math.max(256, Math.ceil(excess / 2));
     text = meta.part === 'tail' ? text.slice(drop) : text.slice(0, -drop);
   }
-  const truncated = meta.cut || meta.returnedBytes < meta.totalBytes;
-  if (truncated) {
+  const envelopeCut = text.length < cleanedLength;
+  const truncated = meta.cut || meta.returnedBytes < meta.totalBytes || envelopeCut;
+  if (envelopeCut) warnings.push('trace shortened to fit the result');
+  if (meta.cut || meta.returnedBytes < meta.totalBytes) {
     const bound = String(MAX_TRACE_BYTES).replace(/\B(?=(\d{3})+$)/g, ' ');
     const of = meta.cut ? `more than ${meta.totalBytes}` : `${meta.totalBytes}`;
     warnings.push(
@@ -1805,6 +1813,8 @@ function boundEntry(
         'duration',
         'coverage',
       ]);
+    case 'get_failed_pipeline_triggers':
+      return pick(bounded, ['id', 'status']);
     case 'get_pipeline_jobs':
       return pick(bounded, [
         'id',

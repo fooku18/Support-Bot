@@ -92,7 +92,7 @@ export function createNativeAgentAuthority(
           limits: options.limits,
           inputs: options.inputs ? NATIVE_INPUT_VERSION : null,
           agent: NATIVE_AGENT_VERSION,
-          ...(fixRunSlug(identity.eventId) ? { fixRequirements: 1 } : {}),
+          ...(fixRunSlug(identity.eventId) ? { fixRequirements: 2 } : {}),
           // Only a coding deployment's runs carry it, so coding off keeps the hash.
           ...(options.coding ? { coding: options.coding.version } : {}),
         }),
