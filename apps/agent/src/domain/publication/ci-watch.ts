@@ -514,6 +514,7 @@ export function watchedWorkspaces(storageDir: string): string[] {
     .filter((id) => /^[a-f0-9]{32,64}$/.test(id))
     .filter((id) => {
       try {
+        if (readStops(storageDir, id).outstanding.length) return true;
         return fs
           .readdirSync(watchDir(storageDir, id))
           .some((name) => name.endsWith('.json') || name.endsWith('.pending'));
@@ -533,6 +534,75 @@ export function writeWatch(storageDir: string, workspaceId: string, watch: CiWat
 
 export function removeWatch(storageDir: string, workspaceId: string, slug: string): void {
   fs.rmSync(watchFile(storageDir, workspaceId, slug), { force: true });
+}
+
+export interface WatchStop {
+  sequence: number;
+  atMs: number;
+  runId: string;
+  thread: WatchThread;
+  watches: Record<string, string>;
+  pending: Record<string, string>;
+  close: string[];
+}
+
+interface Stops {
+  sequence: number;
+  outstanding: WatchStop[];
+}
+
+function stopFile(storageDir: string, workspaceId: string) {
+  return path.join(storageDir, 'workspaces', workspaceId, 'stop.json');
+}
+
+export function readStops(storageDir: string, workspaceId: string): Stops {
+  const raw = readRecord(stopFile(storageDir, workspaceId));
+  return raw === null ? { sequence: 0, outstanding: [] } : JSON.parse(raw);
+}
+
+export function recordStop(
+  storageDir: string,
+  workspaceId: string,
+  runId: string,
+  thread: WatchThread,
+  close: string[],
+) {
+  const state = readStops(storageDir, workspaceId);
+  if (state.outstanding.some((stop) => stop.thread.messageTs === thread.messageTs)) return;
+  const watches = Object.fromEntries(
+    listWatches(storageDir, workspaceId).flatMap(({ slug, watch }) =>
+      watch ? [[slug, generation(watch)]] : [],
+    ),
+  );
+  const pending = Object.fromEntries(
+    listPending(storageDir, workspaceId).flatMap(({ slug, pending }) =>
+      pending ? [[slug, pending.runId]] : [],
+    ),
+  );
+  state.outstanding.push({
+    sequence: ++state.sequence,
+    atMs: Date.now(),
+    runId,
+    thread,
+    watches,
+    pending,
+    close,
+  });
+  atomicWrite(stopFile(storageDir, workspaceId), JSON.stringify(state));
+}
+
+export function finishStop(storageDir: string, workspaceId: string, sequence: number) {
+  const state = readStops(storageDir, workspaceId);
+  state.outstanding = state.outstanding.filter((stop) => stop.sequence !== sequence);
+  atomicWrite(stopFile(storageDir, workspaceId), JSON.stringify(state));
+}
+
+export function stopsWatch(stop: WatchStop, watch: CiWatch) {
+  return stop.watches[watch.slug] === generation(watch);
+}
+
+export function stopsPublication(stop: WatchStop, pending: PendingWatch) {
+  return stop.runId === pending.runId || stop.pending[pending.slug] === pending.runId;
 }
 
 /** What changes with every publication and every fix: the record's generation. */

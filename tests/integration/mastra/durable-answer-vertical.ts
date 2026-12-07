@@ -17,6 +17,15 @@ const fixtureSdkToken = randomBytes(24).toString('hex');
 const { Pool } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
 )('pg');
+import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-watch.js';
+import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
+import {
+  readStops,
+  listPending,
+  listWatches,
+} from '../../../apps/agent/src/domain/publication/ci-watch.js';
+import { transitionReply } from '../../../apps/agent/src/domain/delivery/replies.js';
+import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
 import {
   cancelFix,
@@ -114,6 +123,10 @@ function configuration() {
       { teamId: 'TDURABLE', channelId: 'CDURABLE', enabled: channelEnabled },
       { teamId: 'TOTHER', channelId: 'CDURABLE', enabled: true },
     ],
+    planningModelAssignments:
+      phase === 'boundary-busy'
+        ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', modelKey: 'alt' }]
+        : [],
     modelAssignments: channelModel
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', modelKey: channelModel }]
       : [],
@@ -445,6 +458,16 @@ const peer = http.createServer(async (req, res) => {
       ];
       reason = 'tool_use';
     }
+  } else if (prompt.includes('STOP_HANDOFF') && !prompt.includes('tool_result')) {
+    content = [
+      {
+        type: 'tool_use',
+        id: 'route-stop',
+        name: 'route_to_coding',
+        input: { request: 'Change the fixture.', summary: '' },
+      },
+    ];
+    reason = 'tool_use';
   } else if (prompt.includes('NO_ANSWER_TARGET')) {
     // A turn that ends without any text (a staging run).
     content = [];
@@ -596,8 +619,51 @@ const exploreCoding = {
     };
   },
 };
+const stopDir = path.join(root, 'requester-controls');
+const stopLog = { info() {}, warn() {}, error() {} };
+const stopPoller = new CiWatchPoller({
+  storageDir: stopDir,
+  maxAttempts: 1,
+  gitlab: unavailable,
+  log: stopLog,
+});
+const stopReports: string[] = [];
 const service = createNativeAgentService({
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
+  ...(phase === 'boundary-busy'
+    ? {
+        coding: {
+          mode: 'sandbox' as const,
+          publish: true,
+          version: 'stop-fixture',
+          storageDir: stopDir,
+          prepare: async (args) =>
+            args.identity.rootTs === stopHandoffInput.rootTs
+              ? { ...(await exploreCoding.prepare(args)), storageDir: stopDir }
+              : undefined,
+          sandbox: new SandboxRuntime({
+            provider: () => {
+              throw new Error('test without provider');
+            },
+            log: stopLog,
+            commandTimeoutMs: 1000,
+          }),
+          watch: { poller: stopPoller, maxAttempts: 1, recheck() {}, assigned: async () => true },
+        },
+        sandboxSweepMs: 100,
+        send: async (notice: { text: string; rootTs: string }) => {
+          if (notice.rootTs === stopHandoffInput.rootTs && notice.text === handoffReply)
+            await service.stopThread({
+              ...stopHandoffInput,
+              messageTs: baseTs + '.100048',
+              text: 'stop',
+              canonicalText: 'stop',
+            });
+          stopReports.push(notice.text);
+          return { ts: baseTs + '.190000' };
+        },
+      }
+    : {}),
   ...(phase === 'inspect-interrupted' ? { send: nativeAgentSender(slack) } : {}),
   ...(inputMode
     ? {
@@ -755,6 +821,8 @@ const makeInput = (text: string, rootTs: string, eventId: string) => ({
   canonicalText: text,
   authorBotId: null,
 });
+const stopHandoffInput = makeInput('STOP_HANDOFF', '1794740050.100047', 'stop-handoff');
+const handoffReply = transitionReply('route', 'Synthetic Alt 2');
 const startAndWait = async (input: ReturnType<typeof makeInput>) => {
   const h = await service.start(input);
   return service.result(h.runId, 'UOWNER', h.owner);
@@ -1758,6 +1826,74 @@ try {
         await client.query('ROLLBACK');
         client.release();
       }
+    });
+    await check(
+      'stop-cancels-the-lock-holder-and-reconciles-a-pending-first-publication',
+      async () => {
+        const input = makeInput('HOLD_BOUNDARY', '1794740050.100049', 'stop-busy');
+        const started = new Promise<void>((resolve) => {
+          boundaryStarted = resolve;
+        });
+        const run = await service.start(input);
+        const workspaceId = createHash('sha256').update(buildTaskKey(input)).digest('hex');
+        await started;
+        try {
+          stopPoller.begin(workspaceId, {
+            version: 1,
+            runId: run.runId,
+            slug: 'group__first',
+            project: 'group/first',
+            thread: input,
+            pushedAtMs: Date.now(),
+            fixRun: false,
+          });
+          const control = {
+            ...input,
+            messageTs: baseTs + '.100050',
+            text: 'stop',
+            canonicalText: 'stop',
+          };
+          await service.stopThread(control);
+          assert.equal(
+            (
+              await pool.query(
+                "SELECT actor FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+                [run.runId],
+              )
+            ).rows[0].actor,
+            'UOWNER',
+          );
+          assert.equal(readStops(stopDir, workspaceId).sequence, 1);
+          for (let i = 0; i < 100 && !stopReports.length; i++)
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          assert.deepEqual(stopReports, ['Stopped by <@UOWNER>. The CI watch ends.']);
+          assert.deepEqual(listPending(stopDir, workspaceId), []);
+          assert.deepEqual(listWatches(stopDir, workspaceId), []);
+        } finally {
+          releaseBoundary?.();
+        }
+        return { runId: run.runId };
+      },
+    );
+    await check('stop-during-routing-answer-presentation-blocks-coding-admission', async () => {
+      const { runId } = await service.start(stopHandoffInput);
+      for (let i = 0; ; i++) {
+        if (stopReports.includes(handoffReply) && (await service.operations()).admitted === 0)
+          break;
+        assert(i < 100, 'the routing handoff did not settle');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const cancelled = await pool.query(
+        "SELECT actor FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+        [runId],
+      );
+      assert.deepEqual(cancelled.rows, [{ actor: 'UOWNER' }]);
+      const coding = await pool.query(
+        'SELECT run_id FROM native_agents.requests WHERE event_id=$1',
+        [`coding-route:${runId}`],
+      );
+      assert.equal(coding.rowCount, 0);
+      return { runId };
     });
     await check('busy-refusal-preserves-active-owner-and-followup-retry', async () => {
       const input = makeInput('HOLD_BOUNDARY', '1794740050.100050', 'busy-active');

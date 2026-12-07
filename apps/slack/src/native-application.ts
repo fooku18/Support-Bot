@@ -52,6 +52,18 @@ const EVENT_MEMORY_MS = 15 * 60_000;
 const EVENT_MEMORY_LIMIT = 10_000;
 const REQUEST_CONTROL = /^(continue(?:\s|$)|cancel$|status$)/i;
 
+function watchControl(
+  text: string,
+  botUserId: string,
+): { close?: 'one' | 'all'; project?: string } | undefined {
+  const command = withoutAttribution(text.trim().replace(new RegExp(`^<@${botUserId}>\\s*`), ''));
+  if (/^stop$/i.test(command)) return {};
+  if (/^close the MRs$/i.test(command)) return { close: 'all' };
+  if (/^close it$/i.test(command)) return { close: 'one' };
+  const single = /^close the MR(?: for ([a-z0-9_][a-z0-9_./-]{0,254}))?$/i.exec(command);
+  return single ? { close: 'one', ...(single[1] ? { project: single[1] } : {}) } : undefined;
+}
+
 function verdictDetail(
   verdict: { reason: string; failure?: string; probability?: number },
   event: { channel: string; ts?: string },
@@ -618,6 +630,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               if (!normalized) return;
               const decision = decideMention(normalized, installation.identity);
               if (decision.kind !== 'accept') return;
+              if (watchControl(decision.request.text, installation.identity.botUserId))
+                return void (await intake(normalized, eventId, installation));
               // Silence unrelated threads and other participants. The service rechecks
               // current authorization and the owner atomically at admission.
               let current: ThreadState;
@@ -989,6 +1003,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     // that is display text and drops the bot's mention anywhere
     // (`Confirm plan <@bot>` must not confirm).
     try {
+      const stop =
+        !newThread &&
+        decision.request.rootTs !== decision.request.messageTs &&
+        watchControl(decision.request.text, installation.identity.botUserId);
+      if (stop) {
+        if (event.files?.length) throw new Error('native controls do not accept attachments');
+        await transport('/agents/stop', { ...decision.request, ...stop });
+        return;
+      }
       if (!newThread && REQUEST_CONTROL.test(command)) {
         if (event.files?.length) throw new Error('native controls do not accept attachments');
         const current = (await transport('/agents/thread', {
@@ -1063,6 +1086,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         void present(accepted, decision.request.userId, { event, installation });
       }
     } catch (error) {
+      if (
+        error instanceof NativeTransportRefusal &&
+        error.code === 'thread_owner_required' &&
+        !decision.request.text.includes(`<@${installation.identity.botUserId}>`)
+      )
+        return;
       if (newThread) {
         if (!(error instanceof NativeAgentRefusal)) throw error;
         log.info(
@@ -1074,6 +1103,33 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         log.info(
           `automatic reply refused reason=${error.code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
         );
+        if (error.code === 'automatic_replies_disabled') return;
+        const feedback: Record<string, string> = {
+          task_busy: 'A run is active in this thread. Reply `stop` to stop it and its CI watch.',
+          thread_requires_explicit_control:
+            'A question is waiting in this thread. Answer it or reply `stop`.',
+          native_capacity: 'The agent is at capacity. Try again later.',
+          native_agent_fenced: 'New requests are paused during deployment. Try again later.',
+          native_agent_closing: 'The agent is stopping. Try again after it restarts.',
+        };
+        if (!anyParticipant && feedback[error.code])
+          await installation.slack.webClient.chat
+            .postMessage({
+              channel: event.channel,
+              thread_ts: decision.request.rootTs,
+              text: feedback[error.code]!,
+            })
+            .catch(() => log.warn('busy reply notice unconfirmed'));
+        else if (
+          !anyParticipant ||
+          ['origin_revoked', 'authorization_revoked'].includes(error.code)
+        )
+          await refuse(
+            installation,
+            event.channel,
+            decision.request.userId,
+            decision.request.rootTs,
+          );
         return;
       }
       // Ephemeral refusal is outside durable result delivery. It never claims
@@ -1083,7 +1139,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         event.channel,
         decision.request.userId,
         decision.request.rootTs,
-        error instanceof PlanReplyRefusal ? PLAN_REPLY_REFUSED : undefined,
+        error instanceof PlanReplyRefusal
+          ? PLAN_REPLY_REFUSED
+          : error instanceof NativeTransportRefusal && error.code === 'specify_task_project'
+            ? 'Specify one project with `close the MR for <project>`, or use `close the MRs` for every task merge request in this thread.'
+            : error instanceof NativeTransportRefusal && error.code === 'no_task_merge_request'
+              ? 'No task merge request matches that request in this thread.'
+              : undefined,
       );
     }
   }

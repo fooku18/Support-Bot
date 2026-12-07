@@ -1030,6 +1030,19 @@ pipelines. With 0 the watch still runs and reports, and a failed pipeline
 is a blocker it reports without a fix run. The publish tool's result says
 whether a fix run may follow, and the answer tells the thread.
 
+An authorized person can reply `stop`, with or without a mention, even
+while a fix run holds the task lock or a question is open. The agent records
+the actor, sequence, time, run, pending publications and watch generations in
+`workspaces/<id>/stop.json` and cancels the run. The next idle pass reads
+GitLab for the observed branch and MR state and reports the stop in the thread.
+A later request can start a fresh watch on the same checkout.
+
+`close the MR` and `close it` select the thread's sole task MR. With several
+projects, use `close the MR for <project>` to select one or `close the MRs` to
+select all of them. These controls also stop the run and its watches. The
+agent checks the control sender's authority again before closing through
+the project's assigned GitLab instance.
+
 **The record.** Before its push, inside the publication gate and after the
 mirror sync and the plan comparison, a publication writes a pending record
 `workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
@@ -1069,7 +1082,9 @@ retention pass, also during a long stop of the agent, still gets its
 chance to send the `expired` report. A backstop bounds this: a record
 last written more than 7 days ago keeps nothing, whatever its state, so a
 stop or a stuck poller longer than that loses the report (a record
-retention can't read still keeps the workspace). The poller also runs while the
+retention can't read still keeps the workspace). An outstanding stop keeps an idle
+workspace for up to 7 days after the stop was recorded, or 24 hours with the poller off.
+The poller also runs while the
 sandbox lifecycle can't start (it needs no sandbox to report; a fix
 admission then waits as busy), and a pending record whose run ID isn't a
 UUID, or whose project path holds a control character, counts as damaged

@@ -46,13 +46,14 @@ afterEach(async () => {
 });
 
 async function setup(env: Record<string, string> = {}) {
+  const postMessage = vi.fn().mockResolvedValue({ ok: true });
   const postEphemeral = vi.fn().mockResolvedValue({ ok: true });
   const open = vi.fn().mockResolvedValue({ ok: true });
   const update = vi.fn().mockResolvedValue({ ok: true });
   const installation = testInstallation(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
-      chat: { postEphemeral, update },
+      chat: { postMessage, postEphemeral, update },
       views: { open },
       reactions: { add: vi.fn(), remove: vi.fn() },
     },
@@ -123,7 +124,18 @@ async function setup(env: Record<string, string> = {}) {
     );
   const interact = (body: unknown, interactionAck = vi.fn()) =>
     handleEnvelope({ type: 'interactive', body, ack: interactionAck }, receiver.deps!);
-  return { send, calls, postEphemeral, ack, interact, open, update, responses, installation };
+  return {
+    send,
+    calls,
+    postMessage,
+    postEphemeral,
+    ack,
+    interact,
+    open,
+    update,
+    responses,
+    installation,
+  };
 }
 
 describe('native startup command routing at the Socket Mode call site', () => {
@@ -275,6 +287,55 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.filter((c) => c.path.endsWith('/execute'))).toEqual([]);
   });
 
+  it.each([
+    ['stop', {}],
+    ['Close it', { close: 'one' }],
+    ['close the MRs', { close: 'all' }],
+    [
+      '<@UBOT> close the MR for group/app *Sent using* <@UAPP>',
+      { close: 'one', project: 'group/app' },
+    ],
+  ])(
+    'routes %s from the actual participant before questions or classification',
+    async (text, control) => {
+      const { send, calls, responses } = await setup();
+      responses.set('/agents/thread', () =>
+        Response.json({ requester: true, question: 'pending', questionTool: 'propose_plan' }),
+      );
+      await send(text, {
+        type: text.startsWith('<@') ? 'app_mention' : 'message',
+        thread_ts: '1792940000.000001',
+        user: 'U2',
+      });
+      expect(calls.filter((c) => c.path.startsWith('/agents/')).map((c) => c.path)).toEqual([
+        '/agents/stop',
+      ]);
+      expect(calls.find((c) => c.path === '/agents/stop')?.body).toMatchObject({
+        userId: 'U2',
+        messageTs: '1792940000.123456',
+        ...control,
+      });
+    },
+  );
+
+  it('tells the requester how to stop a busy thread once on redelivery', async () => {
+    const { send, postMessage, responses } = await setup();
+    responses.set('/agents/followup', () => Response.json({ error: 'task_busy' }, { status: 409 }));
+    for (let n = 0; n < 2; n++)
+      await send(
+        'Keep the exit code.',
+        { type: 'message', thread_ts: '1792940000.000001' },
+        'EvSame',
+      );
+    expect(postMessage).toHaveBeenCalledOnce();
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread_ts: '1792940000.000001',
+        text: expect.stringContaining('stop'),
+      }),
+    );
+  });
+
   it('starts an unmentioned follow-up only when the reply decider says it is meant for the bot', async () => {
     const { send, calls, responses, ack } = await setup({
       THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
@@ -303,7 +364,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
       THREAD_REPLY_DECIDER_MODEL: 'decider-model',
     });
     responses.set('/v1/classify', () => new Response('no healthy upstream', { status: 503 }));
-    await send('close the MR', { type: 'message', thread_ts: '1792940000.000001' });
+    await send('please check the change', { type: 'message', thread_ts: '1792940000.000001' });
     expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(1);
     expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
     responses.set('/agents/thread', () =>
@@ -315,7 +376,11 @@ describe('native startup command routing at the Socket Mode call site', () => {
         requesterId: 'U9',
       }),
     );
-    await send('close the MR', { type: 'message', user: 'U2', thread_ts: '1792940000.000001' });
+    await send('please check the change', {
+      type: 'message',
+      user: 'U2',
+      thread_ts: '1792940000.000001',
+    });
     expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(2);
     expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
   });

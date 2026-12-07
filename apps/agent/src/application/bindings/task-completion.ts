@@ -63,6 +63,7 @@ export type AssignedGitlab = (
   assignment: PublicationAssignment,
   host: string,
   operation: ValidatedGitlabArgs,
+  beforeSend?: () => void,
 ) => Promise<GitlabNormalizedResult>;
 
 interface Verdict {

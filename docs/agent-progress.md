@@ -20,6 +20,12 @@ outstanding question. Anyone in the original thread can use these controls if th
 authorization allows it. A continuation checks current authorization and requires
 an answer. Pass files with a normal work request.
 
+In an existing thread, `stop` cancels the active run and ends its current CI
+watches. An authorized participant can also close the thread's task merge
+requests with the [requester controls](sandbox.md#the-pipeline-watch).
+If a requester sends a follow-up while the run is busy, the thread reply
+explains how to stop it.
+
 The agent can suspend a run with Mastra's `ask_user` tool. The question and
 its continuation state are retained across a restart. The app checks the
 current suspension and resumes it once on an authorized continuation.

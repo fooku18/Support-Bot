@@ -5,9 +5,8 @@
  * A workspace is kept while a run of its thread is active, while it records a
  * sandbox that may still exist (`sandbox.json` hot or suspended, or with an
  * unfinished transition), an unresolved publication intent
- * (`publication/*.json`) or a pipeline watch (`watch/*.json`). Those records
- * come with later coding steps; explore writes none of them, but retention
- * must never delete one. The markers are files, so they hold across restarts.
+ * (`publication/*.json`), a recent pipeline watch (`watch/*.json`) or an
+ * outstanding stop (`stop.json`) within the watch retention limit.
  * A watched workspace's sandbox isn't closed either: the next fix run needs it.
  * In sandbox mode retention closes a workspace's sandbox through the provider
  * first (handover section 7, A4 row): the workspace is deleted only after the
@@ -19,7 +18,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { liveWatch, WATCH_RETENTION_BACKSTOP_MS } from '../../domain/publication/ci-watch.js';
+import {
+  liveWatch,
+  readStops,
+  WATCH_MAX_AGE_MS,
+  WATCH_RETENTION_BACKSTOP_MS,
+} from '../../domain/publication/ci-watch.js';
 import type { StageLogger } from '../logger.js';
 import type { WorkspacePaths } from './workspace-paths.js';
 
@@ -122,6 +126,7 @@ export async function sweepWorkspaces(options: {
 }): Promise<string[]> {
   const root = path.join(options.storageDir, 'workspaces');
   const now = options.now ?? Date.now();
+  const stopLimit = options.watchPolled ? WATCH_RETENTION_BACKSTOP_MS : WATCH_MAX_AGE_MS;
   const removed: string[] = [];
   let entries: fs.Dirent[];
   try {
@@ -161,12 +166,22 @@ export async function sweepWorkspaces(options: {
     if (idleDays < options.ttlDays) continue;
     // The final checks and the rename run without an await in between.
     if (options.active(id)) continue;
-    let reason = keepReason(dir, now, options.watchPolled);
+    const reasonToKeep = () => {
+      try {
+        if (
+          readStops(options.storageDir, id).outstanding.some((stop) => now - stop.atMs <= stopLimit)
+        )
+          return 'stop';
+      } catch {
+        return 'unreadable';
+      }
+      return keepReason(dir, now, options.watchPolled);
+    };
+    let reason = reasonToKeep();
     if (reason === 'sandbox' && options.closeSandbox) {
       const closed = await options.closeSandbox(id).catch(() => false);
       // A run may have started during the close: check everything again.
-      if (closed)
-        reason = options.active(id) ? 'active' : keepReason(dir, now, options.watchPolled);
+      if (closed) reason = options.active(id) ? 'active' : reasonToKeep();
     }
     if (reason === 'active') continue;
     if (reason !== null) {

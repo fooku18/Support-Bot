@@ -21,6 +21,8 @@ import {
 import type { AssignedGitlab } from '../../src/application/bindings/task-completion.js';
 import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import {
+  recordStop,
+  readStops,
   fixEventId,
   fixRunSlug,
   listPending,
@@ -346,7 +348,7 @@ const hooks: CiWatchHooks = {
   },
   exclusive: async (workspaceId, watch, action) => {
     expect(workspaceId).toBe(WS);
-    expect(watch.thread).toEqual(THREAD);
+    expect(watch.thread.rootTs).toBe(THREAD.rootTs);
     exclusiveCalls += 1;
     if (lockRefusal !== null) return { held: false, reason: lockRefusal };
     return { held: true, value: await action() };
@@ -428,6 +430,50 @@ const lintFailure = (
 });
 
 describe('the pipeline watch', () => {
+  it('recovers a stopped first publication under the lock without promoting its receipt', async () => {
+    const p = poller();
+    const runId = '00000000-0000-4000-8000-000000000001';
+    publish(p, A, false, { runId, watched: false });
+    recordStop(storageDir, WS, runId, THREAD, []);
+    expect(p.published(WS, SLUG, runId)).toBeNull();
+    expect(() => publish(p, A)).toThrow('requester stopped');
+    const stopped = vi.fn(async () => {});
+    const restarted = poller();
+    lockRefusal = 'task_busy';
+    await restarted.pass({ ...hooks, stopped });
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(stopped).not.toHaveBeenCalled();
+    lockRefusal = null;
+    await restarted.pass({ ...hooks, stopped });
+    expect(stopped).toHaveBeenCalledOnce();
+    expect(stopped).toHaveBeenCalledWith(
+      WS,
+      expect.objectContaining({ runId }),
+      expect.arrayContaining([expect.stringContaining(A.slice(0, 12))]),
+    );
+    expect(watchNow()).toBeNull();
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(readStops(storageDir, WS).outstanding).toEqual([]);
+    publish(restarted, B, false, { runId: '00000000-0000-4000-8000-000000000002' });
+    expect(watchNow()?.sha).toBe(B);
+  });
+
+  it('rejects fix admission when a stop arrives under the admission lock', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(301)]);
+    await p.pass({
+      ...hooks,
+      admitFix: async (id, watch, prompt, current) => {
+        recordStop(storageDir, WS, 'original', THREAD, []);
+        return hooks.admitFix(id, watch, prompt, current);
+      },
+    });
+    expect(currentAtAdmission).toEqual([false]);
+    expect(admitted.size).toBe(0);
+  });
+
   it('starts with a confirmed publication, waits while the pipeline runs and ends once it passed', async () => {
     const p = poller();
     expect(publish(p, A)).toContain('watches this merge request');
@@ -1084,6 +1130,42 @@ describe('the pipeline watch after a restart', () => {
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
     expect(watchNow()).toBeNull();
   });
+
+  it('keeps an expired workspace until its outstanding close is reconciled', async () => {
+    recordStop(storageDir, WS, 'original', THREAD, [SLUG]);
+    now = readStops(storageDir, WS).outstanding[0]!.atMs;
+    markWorkspaceUsed(workspacePaths(storageDir, WS), now - 2 * DAY);
+    const retain = () =>
+      sweepWorkspaces({ storageDir, ttlDays: 1, active: () => false, log: console, now });
+    expect(await retain()).toEqual([]);
+    const stopped = vi.fn(async () => {});
+    await poller().pass({ ...hooks, stopped });
+    expect(stopped).toHaveBeenCalledWith(WS, expect.objectContaining({ close: [SLUG] }), []);
+    expect(await retain()).toEqual([WS]);
+  });
+
+  it.each([
+    { watchPolled: true, limit: WATCH_RETENTION_BACKSTOP_MS },
+    { watchPolled: false, limit: WATCH_MAX_AGE_MS },
+  ])(
+    'removes an idle workspace after its outstanding stop passes the retention limit (watchPolled=$watchPolled)',
+    async ({ watchPolled, limit }) => {
+      recordStop(storageDir, WS, 'original', THREAD, [SLUG]);
+      const { atMs } = readStops(storageDir, WS).outstanding[0]!;
+      markWorkspaceUsed(workspacePaths(storageDir, WS), atMs - 2 * DAY);
+      const retain = (now: number) =>
+        sweepWorkspaces({
+          storageDir,
+          ttlDays: 1,
+          active: () => false,
+          log: console,
+          now,
+          watchPolled,
+        });
+      expect(await retain(atMs + limit)).toEqual([]);
+      expect(await retain(atMs + limit + 1)).toEqual([WS]);
+    },
+  );
 
   it('keeps an expired watch through retention until its report: the requester gets it once (C-R4-03)', async () => {
     // A one-day workspace TTL: the thread's last run was two days ago.
@@ -1883,6 +1965,22 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(admissions[0]?.prompt).toContain(
       'Only fix failures in files the publication did not change',
     );
+  });
+
+  it('recovers the first task MR for a close after its creation response was lost', async () => {
+    uncertain(A);
+    const { runId } = readIntent(storageDir, WS, SLUG)!;
+    recordStop(storageDir, WS, runId, THREAD, [SLUG]);
+    const stopped = vi.fn(async () => {});
+    await poller().pass({ ...hooks, stopped });
+    expect(readIntent(storageDir, WS, SLUG)).toMatchObject({ mrIid: IID, mrUrl: MR_URL });
+    expect(stopped).toHaveBeenCalledWith(
+      WS,
+      expect.objectContaining({ close: [SLUG] }),
+      expect.arrayContaining([expect.stringContaining(`!${IID} open`)]),
+    );
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(watchNow()).toBeNull();
   });
 
   it('recovers the first uncertain publication from its task branch and MR after restart', async () => {
@@ -3203,6 +3301,39 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     await p.pass(hooks);
     expect(readyCalls).toHaveLength(1);
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+  });
+
+  it('stops a ready write under the lock and reads back one already sent', async () => {
+    const p = draftPoller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    const stopped = vi.fn(async () => {});
+    await p.pass({
+      ...hooks,
+      exclusive: async (id, watch, action) => {
+        recordStop(storageDir, WS, 'original', THREAD, []);
+        return hooks.exclusive(id, watch, action);
+      },
+    });
+    expect(readyCalls).toEqual([]);
+    await p.pass({ ...hooks, stopped });
+    expect(stopped.mock.calls).toHaveLength(1);
+    publish(p, B);
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    readyAnswer = async () => {
+      recordStop(storageDir, WS, 'later', { ...THREAD, messageTs: '1700000000.000200' }, []);
+      mr.draft = false;
+      mr.title = 'Fix';
+      return marked();
+    };
+    await p.pass(hooks);
+    await p.pass({ ...hooks, stopped });
+    expect(readyCalls).toHaveLength(1);
+    expect(stopped).toHaveBeenLastCalledWith(WS, expect.anything(), [
+      expect.stringContaining('ready for review'),
+    ]);
+    expect(reports).toEqual([]);
   });
 
   it('sends no ready write for a watch a publication replaced during the pass', async () => {

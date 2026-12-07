@@ -267,7 +267,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -785,6 +785,8 @@ async function client() {
     REPLAY,
     BPLAN,
     BFOLLOW: [babysitPublish],
+    BSTART: [babysitPublish],
+    STOPFIX: [() => babysat('BABYSIT_FACT\nSTOP_MARKER\n'), ...FIX1.slice(2)],
     BRENEW: [babysitPublish],
     BREFUSE: [babysitPublish],
     BLOST: [babysitPublish],
@@ -1015,7 +1017,9 @@ async function client() {
   installRuntime(false);
   const gitlabCalls: string[] = [];
   /** The typed GitLab call of `nativeCoding` (bindings/coding.ts) without its HTTP hop. */
+  let beforeCommit: (() => Promise<void>) | undefined;
   const trustedGitlab = async (operation: any) => {
+    if (operation.kind === 'get_current_user') await beforeCommit?.();
     gitlabCalls.push(operation.kind);
     const response = await handleGitlab({
       instanceId: INSTANCE,
@@ -1799,6 +1803,8 @@ async function client() {
   const rechecked: string[] = [];
   let staleDescription: string | null = null;
   let staleReads = 0;
+  let participantAllowed = false;
+  const participantChecks: string[] = [];
   const watchPoller = new CiWatchPoller({
     storageDir,
     maxAttempts: 2,
@@ -1840,6 +1846,12 @@ async function client() {
       },
       {
         sandboxSweepMs: 1000,
+        authority: async (identity) => {
+          if (identity.userId === 'UPARTICIPANT') {
+            participantChecks.push(identity.messageTs);
+            if (!participantAllowed) throw new Error('participant revoked');
+          }
+        },
         send: async (value) => {
           if (value.rootTs === uncertainPresentationRoot && value.text === coderRoute)
             throw new Error('routing answer delivery uncertain');
@@ -2211,6 +2223,72 @@ async function client() {
     );
   });
 
+  await check('a-requester-stop-wins-while-a-fix-holds-the-task-lock-before-push', async () => {
+    await control({
+      pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 502, status: 'running' },
+    });
+    const started = await service.start(input2('SANDBOX_T3_BSTART publish again', '200003'));
+    await service.result(started.runId, 'UOWNER', started.owner);
+    await service.present(started.runId, 'UOWNER', started.owner, async () => ({
+      ts: `${baseTs}.290003`,
+    }));
+    const original = readWatch();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let waiting = false;
+    beforeCommit = async () => {
+      waiting = true;
+      await gate;
+    };
+    const from = served().length;
+    try {
+      await control({
+        pipeline: {
+          projectId: SECOND_PROJECT.id,
+          iid: babysitIid,
+          id: 511,
+          status: 'failed',
+          jobs: [
+            {
+              id: 7011,
+              name: 'lint',
+              stage: 'test',
+              status: 'failed',
+              failure_reason: 'script_failure',
+              trace: 'SANDBOX_T3_STOPFIX lint failed',
+            },
+          ],
+        },
+      });
+      await until('fix publication before push', () => waiting);
+      const stop = input2('stop', '200004');
+      await service.stopThread(stop);
+      const stopFile = JSON.parse(fs.readFileSync(path.join(babysitDir(), 'stop.json'), 'utf8'));
+      assert.equal(stopFile.outstanding[0].pending[SLUG2], stopFile.outstanding[0].runId);
+      assert.equal(stopFile.outstanding[0].thread.userId, 'UOWNER');
+      await control({
+        pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 511, status: 'running' },
+      });
+    } finally {
+      release();
+      beforeCommit = undefined;
+    }
+    const report = await until('stopped fix report', () =>
+      posted.find((p) => p.rootTs === rootTs2 && p.text.includes('Stopped by')),
+    );
+    assert(report.text.includes(original.sha.slice(0, 12)), report.text);
+    assert(report.text.includes('The CI watch ends.'), report.text);
+    await until('stopped generation removed', () => !fs.existsSync(SLUG2_WATCH()));
+    assert.deepEqual(pushes(served().slice(from), SECOND_PROJECT.id), []);
+    assert.equal(
+      posted.filter((p) => p.rootTs === rootTs2 && p.text.includes('Stopped by')).length,
+      1,
+    );
+    return { publicationId: original.publicationId, report: report.text };
+  });
+
   await check(
     'a-lost-update-at-the-same-commit-waits-for-its-publication-id-across-restart',
     async () => {
@@ -2225,7 +2303,7 @@ async function client() {
         }));
         return { runId: run.runId, text: answer.text };
       };
-      await publishAgain('SANDBOX_T3_BRENEW keep the same content', '200003');
+      await publishAgain('SANDBOX_T3_BRENEW keep the same content', '200013');
       assert.equal(resultOf('BRENEW', 0).error, false, resultOf('BRENEW', 0).text);
       const first = readWatch();
       const paths = workspacePaths(storageDir, path.basename(babysitDir()));
@@ -2234,11 +2312,11 @@ async function client() {
       )!;
       staleDescription = mr.description;
       await control({ refuse: 'update_merge_request' });
-      const refused = await publishAgain('SANDBOX_T3_BREFUSE record my first follow-up', '200004');
+      const refused = await publishAgain('SANDBOX_T3_BREFUSE record my first follow-up', '200014');
       assert.equal((await receipts(refused.runId))[0]?.outcome, 'failed');
       assert.equal(readWatch().publicationId, first.publicationId);
       await control({ hang: 'update_merge_request' });
-      const lost = await publishAgain('SANDBOX_T3_BLOST keep the fact visible', '200005');
+      const lost = await publishAgain('SANDBOX_T3_BLOST keep the fact visible', '200015');
       assert.equal((await receipts(lost.runId))[0]?.outcome, 'uncertain');
       const pendingFile = path.join(paths.root, 'watch', `${SLUG2}.pending`);
       const pending = JSON.parse(fs.readFileSync(pendingFile, 'utf8'));
@@ -2262,6 +2340,48 @@ async function client() {
         lost.runId,
       );
       assert(!fs.existsSync(pendingFile));
+    },
+  );
+
+  await check(
+    'an-authorized-participant-closes-one-task-mr-while-the-pipeline-is-pending',
+    async () => {
+      const event = {
+        ...input2('close the MR for ' + SECOND_PROJECT.path, '200016'),
+        userId: 'UPARTICIPANT',
+      };
+      await assert.rejects(
+        service.stopThread(event, 'one', SECOND_PROJECT.path),
+        /participant revoked/,
+      );
+      assert(fs.existsSync(SLUG2_WATCH()));
+      participantAllowed = true;
+      await assert.rejects(service.stopThread(event, 'one'), /specify_task_project/);
+      const from = posted.length;
+      await service.stopThread({
+        ...event,
+        text: 'stop',
+        canonicalText: 'stop',
+        messageTs: `${baseTs}.200017`,
+      });
+      await service.stopThread(event, 'one', SECOND_PROJECT.path);
+      await service.stopThread(event, 'one', SECOND_PROJECT.path);
+      const report = await until('participant close report', () =>
+        posted.slice(from).find((p) => p.text.includes('Closed the task merge request')),
+      );
+      assert(report.text.includes(`Closed the task merge request !${babysitIid}`), report.text);
+      assert(participantChecks.filter((ts) => ts === event.messageTs).length >= 5);
+      const mrs = (await fakeState()).mrs;
+      assert.equal(
+        mrs.find((m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid)?.state,
+        'closed',
+      );
+      await until('stopped watch removed', () => !fs.existsSync(SLUG2_WATCH()));
+      assert.equal(
+        posted.slice(from).filter((p) => p.text.includes('Closed the task merge request')).length,
+        1,
+      );
+      return { report: report.text };
     },
   );
 
@@ -2700,35 +2820,56 @@ async function client() {
     return { routingRun: started.runId };
   });
 
+  async function interruptedRoute(micros: string) {
+    const rootTs = `${baseTs}.${micros}`;
+    const request = 'SANDBOX_T3_RLOST change it, the support model routed this one';
+    const started = await service.start({ ...input(request, micros), rootTs });
+    const done: any = await service.result(started.runId, 'UOWNER', started.owner);
+    assert.equal(done.text, 'SANDBOX_T3_RLOST_DONE', JSON.stringify(done));
+    const row = (
+      await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
+        started.runId,
+      ])
+    ).rows[0];
+    const store = workspacePaths(storageDir, digest(row.task_key));
+    writeRouteHandoff(store, {
+      version: 1,
+      runId: started.runId,
+      requestText: request,
+      restated: 'Change it as the user asked.',
+      summary: '',
+      atMs: Date.now(),
+    });
+    await pool.query(
+      "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'coding-route','UOWNER')",
+      [started.runId],
+    );
+    await service.close();
+    service = publishingService();
+    return { started, rootTs, store };
+  }
+
+  await check('stop-before-recovery-cancels-the-stored-route', async () => {
+    const { started, rootTs } = await interruptedRoute('600003');
+    await service.stopThread({ ...input('stop', '600004'), rootTs });
+    await service.recoverInterrupted();
+    const cancelled = await pool.query(
+      "SELECT actor FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+      [started.runId],
+    );
+    assert.deepEqual(cancelled.rows, [{ actor: 'UOWNER' }]);
+    const successor = await pool.query(
+      'SELECT run_id FROM native_agents.requests WHERE event_id=$1',
+      [`coding-route:${started.runId}`],
+    );
+    assert.equal(successor.rowCount, 0);
+    return { routingRun: started.runId };
+  });
+
   await check(
     'coding-model-a-route-a-restart-interrupted-starts-its-coding-run-on-recovery',
     async () => {
-      const rootTs5 = `${baseTs}.600001`;
-      const request = 'SANDBOX_T3_RLOST change it, the support model routed this one';
-      const started = await service.start({ ...input(request, '600001'), rootTs: rootTs5 });
-      const done: any = await service.result(started.runId, 'UOWNER', started.owner);
-      assert.equal(done.text, 'SANDBOX_T3_RLOST_DONE', JSON.stringify(done));
-      // The state a stop leaves between the route and the coding run's admission.
-      const row = (
-        await pool.query('SELECT task_key FROM native_agents.requests WHERE run_id=$1', [
-          started.runId,
-        ])
-      ).rows[0];
-      const store = workspacePaths(storageDir, digest(row.task_key));
-      writeRouteHandoff(store, {
-        version: 1,
-        runId: started.runId,
-        requestText: request,
-        restated: 'Change it as the user asked.',
-        summary: '',
-        atMs: Date.now(),
-      });
-      await pool.query(
-        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'coding-route','UOWNER')",
-        [started.runId],
-      );
-      await service.close();
-      service = publishingService();
+      const { started, rootTs: rootTs5, store } = await interruptedRoute('600001');
       const from = posted.length;
       await service.recoverInterrupted();
       const answer = await until("the recovered coding run's answer", () =>

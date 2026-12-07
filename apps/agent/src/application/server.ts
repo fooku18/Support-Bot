@@ -135,6 +135,18 @@ export function startNativeAgentServer(options: {
         case '/agents/result':
           result = await options.agents.result(b.runId, b.actor, b.owner);
           break;
+        case '/agents/stop':
+          if (
+            (b.close !== undefined && b.close !== 'all' && b.close !== 'one') ||
+            (b.project !== undefined &&
+              (b.close !== 'one' ||
+                typeof b.project !== 'string' ||
+                !b.project.length ||
+                b.project.length > 255))
+          )
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.stopThread(b as NativeAgentInput, b.close, b.project);
+          break;
         case '/agents/cancel':
           result = await options.agents.cancel(b.runId, b.actor, b.owner);
           break;

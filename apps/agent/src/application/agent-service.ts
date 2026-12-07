@@ -70,9 +70,18 @@ import {
   noticeOperationId,
   withdrawQuestion,
 } from './agent-delivery.js';
+import { changeTaskMrState } from '../domain/publication/task-mr-state.js';
+import { listIntents, readIntent } from '../domain/publication/publisher.js';
 import { recordRunInput } from '../domain/publication/requirements.js';
 import {
   fixEventId,
+  recordStop,
+  listPending,
+  readStops,
+  stopsWatch,
+  readWatch,
+  type WatchStop,
+  type WatchThread,
   fixRunSlug,
   type CiWatch,
   type PendingWatch,
@@ -379,6 +388,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (!tool || pins.get(capability) !== JSON.stringify(tool)) fail('service_binding_revoked');
       }
       await checkInputs(r, signal.signal, inputSourceCheck);
+      if (
+        capability === 'gitlab' &&
+        ciWatch &&
+        options.coding?.storageDir &&
+        readStops(options.coding.storageDir, digest(r.task_key)).outstanding.some(
+          (stop) => stop.runId === r.run_id,
+        )
+      )
+        fail('cancelled_no_replay');
     };
     const guard = (capability?: string) =>
       checkAuthority(capability).catch((error: unknown) => {
@@ -954,10 +972,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           else running.delete(workspaceId);
           await unlock(lock, r.task_key);
           const handoff = handoffs.get(r.run_id);
-          if (handoff !== undefined) {
-            handoffs.delete(r.run_id);
-            void track(handoff.kind === 'plan' ? handOff(r, handoff.plan) : handOffRoute(r));
-          }
+          if (handoff !== undefined)
+            void track(
+              (handoff.kind === 'plan' ? handOff(r, handoff.plan) : handOffRoute(r)).finally(() =>
+                handoffs.delete(r.run_id),
+              ),
+            );
         }),
       );
       handle.completion = completion;
@@ -968,17 +988,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       });
     });
   }
+  async function threadOwner(taskKey: string) {
+    return (
+      await options.pool.query<IdentityRow>(
+        'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
+        [taskKey],
+      )
+    ).rows[0];
+  }
   async function thread(
     identity: NativeAgentInput,
     anyParticipant = false,
     control?: 'task.cancel' | 'task.steer' | 'task.read',
   ) {
-    const found = (
-      await options.pool.query<IdentityRow>(
-        'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
-        [buildTaskKey(identity)],
-      )
-    ).rows[0];
+    const found = await threadOwner(buildTaskKey(identity));
     if (!found) fail('thread_owner_required');
     const requester =
       found.accepted.userId === identity.userId &&
@@ -1057,7 +1080,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    */
   async function fixAnswerable(r: IdentityRow, cfg: Awaited<ReturnType<typeof authorize>>) {
     const slug = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
-    return slug === null || ciWatch!.assigned(digest(r.task_key), slug, cfg);
+    if (slug === null) return true;
+    const dir = options.coding?.storageDir;
+    if (dir) {
+      const workspaceId = digest(r.task_key);
+      const watch = readWatch(dir, workspaceId, slug);
+      if (watch && readStops(dir, workspaceId).outstanding.some((stop) => stopsWatch(stop, watch)))
+        return false;
+    }
+    return ciWatch!.assigned(digest(r.task_key), slug, cfg);
   }
   /**
    * Phase C: a watch ended while its fix run, the thread's current owner,
@@ -1223,8 +1254,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // A fix run continues an existing thread and never abandons a posted question.
         const current = (
           await tx.query<IdentityRow>(
-            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1' +
-              (fix.predecessorEvent ? ' FOR UPDATE OF t' : ''),
+            'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1 FOR UPDATE OF t',
             [r.task_key],
           )
         ).rows[0];
@@ -1523,15 +1553,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * so the poller reports the saved end on a later pass; once admitted, the
    * send is never retried (C-R6-03).
    */
-  async function watchReport(watch: CiWatch | PendingWatch, key: string, text: string) {
+  async function watchReport(
+    watch: CiWatch | PendingWatch | { thread: WatchThread },
+    key: string,
+    text: string,
+  ) {
     const send = options.send;
     const taskKey = buildTaskKey(watch.thread);
-    const r = (
-      await options.pool.query<IdentityRow>(
-        'SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner WHERE t.task_key=$1',
-        [taskKey],
-      )
-    ).rows[0];
+    const r = await threadOwner(taskKey);
     if (!r) return;
     // Before the report (also one that is refused): the question is never
     // left open after its watch (C-R10-02).
@@ -1569,6 +1598,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       [r.run_id, action, r.accepted.userId, digest(notice)],
     );
     if (!admitted.rowCount) return;
+    const dir = options.coding?.storageDir;
+    if (
+      'ended' in watch &&
+      dir &&
+      readStops(dir, digest(taskKey)).outstanding.some((stop) => stopsWatch(stop, watch))
+    )
+      return;
     try {
       const sent = await send({
         operationId: noticeOperationId(r.run_id, action),
@@ -1586,7 +1622,201 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
     }
   }
-  /** The pipeline watch's view of this service (phase C). */
+  async function cancelRun(r: IdentityRow, actor: string) {
+    const runId = r.run_id;
+    if (fixRunSlug(r.accepted.eventId)) {
+      await cancelFix(options.pool, runId, actor, r.task_key, r.owner);
+    } else {
+      await options.pool.query(
+        `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
+        [runId, actor],
+      );
+    }
+    await abortRun(r);
+  }
+
+  async function abortRun(r: IdentityRow) {
+    const runId = r.run_id;
+    const stopping = active.get(runId)?.completion;
+    await active.get(runId)?.abort();
+    const sandbox = options.coding?.sandbox;
+    if (sandbox)
+      void track(
+        (stopping ?? Promise.resolve())
+          .catch(() => undefined)
+          .then(() => sandbox.afterCancel(digest(r.task_key))),
+      );
+  }
+
+  async function recordStopCancellation(
+    db: Pick<PoolClient, 'query'>,
+    runId: string,
+    actor: string,
+  ) {
+    await db.query(
+      "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2),($1,'notice:cancel',$2) ON CONFLICT DO NOTHING",
+      [runId, actor],
+    );
+  }
+
+  async function stopThread(identity: NativeAgentInput, close?: 'one' | 'all', project?: string) {
+    if (
+      identity.authorBotId ||
+      !SLACK_TS_PATTERN.test(identity.messageTs) ||
+      identity.rootTs === identity.messageTs
+    )
+      fail('control_message_required');
+    const taskKey = buildTaskKey(identity);
+    const workspaceId = digest(taskKey);
+    const dir = options.coding?.storageDir;
+    if (close && (!dir || !ciWatch)) fail('coding_publication_unavailable');
+    const actor = inputIdentity(identity);
+    for (;;) {
+      const r = await threadOwner(taskKey);
+      if (!r) fail('thread_owner_required');
+      if (r.accepted.messageTs > identity.messageTs) fail('stale_owner');
+      await authorize(r, 'task.read');
+      await authorize(
+        { ...r, accepted: { ...r.accepted, ...actor } },
+        'task.cancel',
+        close ? 'gitlab' : undefined,
+      );
+      const waiting =
+        active.has(r.run_id) ||
+        handoffs.has(r.run_id) ||
+        (dir !== undefined &&
+          readRouteHandoff(workspacePaths(dir, workspaceId), r.run_id) !== null) ||
+        (await openQuestion(r.run_id)) !== undefined;
+      const tx = await options.pool.connect();
+      let cancel: boolean;
+      try {
+        await tx.query('BEGIN');
+        const owner = await tx.query(
+          'SELECT owner FROM native_agents.tasks WHERE task_key=$1 FOR UPDATE',
+          [taskKey],
+        );
+        if (owner.rows[0]?.owner !== r.owner) {
+          await tx.query('ROLLBACK');
+          continue;
+        }
+        const action = `requester-control:${actor.messageTs}`;
+        const seen = await tx.query(
+          'SELECT 1 FROM native_agents.actions a JOIN native_agents.requests r USING (run_id) WHERE r.task_key=$1 AND a.action=$2',
+          [taskKey, action],
+        );
+        if (seen.rowCount) {
+          await tx.query('ROLLBACK');
+          return { recorded: true };
+        }
+        await tx.query('INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)', [
+          r.run_id,
+          action,
+          actor.userId,
+        ]);
+        if (ciWatch && dir) {
+          const targets = new Set<string>();
+          if (close) {
+            for (const { slug, intent } of listIntents(dir, workspaceId))
+              if (
+                !project ||
+                slug === project ||
+                (intent &&
+                  (String(intent.projectId) === project ||
+                    intent.canonicalPath.toLowerCase() === project.toLowerCase()))
+              )
+                targets.add(slug);
+            for (const { slug, pending } of listPending(dir, workspaceId))
+              if (
+                pending &&
+                (!project ||
+                  slug === project ||
+                  pending.project.toLowerCase() === project.toLowerCase())
+              )
+                targets.add(slug);
+            if (!targets.size) fail('no_task_merge_request');
+            if (close === 'one' && targets.size !== 1) fail('specify_task_project');
+          }
+          recordStop(dir, workspaceId, r.run_id, actor, [...targets]);
+        }
+        cancel = waiting || active.has(r.run_id);
+        if (cancel) await recordStopCancellation(tx, r.run_id, actor.userId);
+        await tx.query('COMMIT');
+      } catch (error) {
+        await tx.query('ROLLBACK');
+        throw error;
+      } finally {
+        tx.release();
+      }
+      if (cancel) await abortRun(r);
+      break;
+    }
+    if (!dir || !ciWatch)
+      await watchReport(
+        { thread: actor },
+        `stop:${identity.messageTs}`,
+        `Stopped by <@${identity.userId}>.`,
+      );
+    return { recorded: true };
+  }
+
+  async function reportStop(workspaceId: string, stop: WatchStop, observations: string[]) {
+    const text = [`Stopped by <@${stop.thread.userId}>.`, ...observations];
+    const r = await threadOwner(buildTaskKey(stop.thread));
+    if (!r) return;
+    if (r.run_id === stop.runId && (await openQuestion(r.run_id)))
+      await recordStopCancellation(options.pool, r.run_id, stop.thread.userId);
+    if (stop.close.length) {
+      try {
+        const identity = { ...r.accepted, ...stop.thread };
+        const authorizeClose = async () => {
+          await authorize({ ...r, accepted: identity }, 'task.cancel', 'gitlab');
+        };
+        await authorizeClose();
+        const context = await options.coding!.prepare({
+          identity,
+          authorize: authorizeClose,
+          signal: AbortSignal.timeout(60000),
+        });
+        if (!context) fail('service_unavailable');
+        for (const slug of stop.close) {
+          const intent = readIntent(context.storageDir, workspaceId, slug);
+          if (!intent || context.gitlabAssignment.instanceId !== intent.assignment.instanceId) {
+            text.push(`The GitLab assignment for ${slug} could not be confirmed.`);
+            continue;
+          }
+          if (
+            intent.updatedAtMs > stop.atMs &&
+            intent.runId !== stop.runId &&
+            stop.pending[slug] !== intent.runId
+          ) {
+            text.push(`A later request published ${slug}. Its merge request stays as it is.`);
+            continue;
+          }
+          if (intent.mrIid === null && stop.pending[slug] === intent.runId) {
+            text.push(
+              `No task merge request for ${intent.canonicalPath} could be confirmed for closure.`,
+            );
+            continue;
+          }
+          const claim = await options.pool.query(
+            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING action',
+            [stop.runId, `close:${stop.thread.messageTs}:${digest(slug)}`, stop.thread.userId],
+          );
+          if (claim.rowCount)
+            text.push(await changeTaskMrState({ ...context, workspaceId }, 'close', slug));
+          else
+            text.push(`A close was already attempted for ${slug}. Check GitLab for its outcome.`);
+        }
+      } catch {
+        text.push(
+          'Closing the requested task merge requests could not be confirmed. Check GitLab.',
+        );
+      }
+    }
+    if (Object.keys(stop.watches).length || Object.keys(stop.pending).length)
+      text.push('The CI watch ends.');
+    await watchReport(stop, `stop:${stop.thread.messageTs}`, text.join(' '));
+  }
   function watchHooks(): CiWatchHooks {
     return {
       busy: (workspaceId) => running.has(workspaceId),
@@ -1612,6 +1842,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             : {}),
         };
       },
+      stopped: reportStop,
       admitFix: startFix,
       receipt: async (runId, project) => {
         // A damaged pending record's run ID names no publication: the record
@@ -1921,28 +2152,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       while (pending.size) await Promise.allSettled([...pending]);
     },
     result,
+    stopThread: (identity: NativeAgentInput, close?: 'one' | 'all', project?: string) =>
+      accept(() => stopThread(identity, close, project)),
     async cancel(runId: string, actor: string, owner: string) {
       const r = await row(runId, actor, owner);
       await authorize(r, 'task.cancel');
-      if (fixRunSlug(r.accepted.eventId)) {
-        await cancelFix(options.pool, runId, actor, r.task_key, owner);
-      } else {
-        await options.pool.query(
-          `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2) ON CONFLICT DO NOTHING`,
-          [runId, actor],
-        );
-      }
-      const stopping = active.get(runId)?.completion;
-      await active.get(runId)?.abort();
-      const sandbox = options.coding?.sandbox;
-      // Decision 85: the thread's sandbox is suspended once the cancelled run
-      // has stopped (and released it); this is the lifecycle's step, not the run's.
-      if (sandbox)
-        void track(
-          (stopping ?? Promise.resolve())
-            .catch(() => undefined)
-            .then(() => sandbox.afterCancel(digest(r.task_key))),
-        );
+      await cancelRun(r, actor);
       return {
         runId,
         receipt: 'Cancellation recorded. Unconfirmed work will not restart or deliver.',

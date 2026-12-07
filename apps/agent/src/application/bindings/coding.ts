@@ -203,7 +203,7 @@ export function assignedGitlab(
   options: GitlabCredentialSource & { configuration(): Promise<CoordinatorConfig> },
   markReady: boolean,
 ): AssignedGitlab {
-  return async (assignment, host, operation) => {
+  return async (assignment, host, operation, beforeSend) => {
     if (
       isGitlabWriteOperation(operation.kind) &&
       !(markReady && operation.kind === 'mark_merge_request_ready')
@@ -225,6 +225,7 @@ export function assignedGitlab(
       throw new Error("the channel's GitLab assignment changed since the publication");
     const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
     await check();
+    beforeSend?.();
     // The CLI runtime redacts every credential it holds from what it answers.
     return gitlabCall(options, pinned, assignment.teamId, operation, {
       check,

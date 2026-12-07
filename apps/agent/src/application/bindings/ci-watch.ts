@@ -58,6 +58,11 @@ import {
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import {
   fixEventId,
+  readStops,
+  finishStop,
+  stopsWatch,
+  stopsPublication,
+  type WatchStop,
   listWatches,
   readPending,
   readWatch,
@@ -165,9 +170,10 @@ export interface CiWatchHooks {
     key: string,
     text: string,
   ): Promise<void>;
+  stopped?(workspaceId: string, stop: WatchStop, observations: string[]): Promise<void>;
   exclusive<T>(
     workspaceId: string,
-    watch: CiWatch,
+    watch: Pick<CiWatch, 'thread'>,
     action: () => Promise<T>,
   ): Promise<{ held: true; value: T } | { held: false; reason: string }>;
   /** The watch ended: the workspace's task-completion check runs now. */
@@ -276,6 +282,89 @@ export class CiWatchPoller {
     this.now = options.now ?? Date.now;
   }
 
+  private stopped(workspaceId: string, record: CiWatch | PendingWatch) {
+    return readStops(this.options.storageDir, workspaceId).outstanding.some((stop) =>
+      'runId' in record ? stopsPublication(stop, record) : stopsWatch(stop, record),
+    );
+  }
+
+  private async reconcileStops(workspaceId: string, hooks: CiWatchHooks) {
+    const dir = this.options.storageDir;
+    for (const stop of readStops(dir, workspaceId).outstanding) {
+      const held = await hooks.exclusive(workspaceId, stop, async () => {
+        if (
+          !readStops(dir, workspaceId).outstanding.some((item) => item.sequence === stop.sequence)
+        )
+          return;
+        const observations: string[] = [];
+        for (const slug of new Set([...Object.keys(stop.pending), ...Object.keys(stop.watches)])) {
+          const pending = readPending(dir, workspaceId, slug);
+          const watch = readWatch(dir, workspaceId, slug);
+          const intent = readIntent(dir, workspaceId, slug, { strict: true });
+          if (intent) {
+            try {
+              if (stop.pending[slug]) {
+                const branch = await this.recoveryRow(
+                  intent,
+                  'list_branches',
+                  { search: `^${intent.taskBranch}` },
+                  (row) => row.name === intent.taskBranch,
+                );
+                const head = (branch?.commit as { id?: string } | undefined)?.id;
+                if (branch && !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(head ?? ''))
+                  throw new Error('invalid branch head');
+                observations.push(
+                  head
+                    ? `GitLab shows ${intent.taskBranch} at ${short(head)}.`
+                    : `GitLab has no ${intent.taskBranch} branch.`,
+                );
+              }
+              let mr: Record<string, unknown> | undefined;
+              if (intent.mrIid !== null) {
+                mr = dataOf<Record<string, unknown>>(
+                  await this.read(intent, 'get_merge_request', { merge_request_iid: intent.mrIid }),
+                  'task merge request',
+                );
+                if (mr.iid !== intent.mrIid || mr.project_id !== intent.projectId)
+                  throw new Error('unexpected MR');
+              } else if (stop.pending[slug] === intent.runId) {
+                mr = await this.recoveryMr(workspaceId, intent, pending?.publicationId);
+                if (mr)
+                  writeIntent(dir, workspaceId, slug, {
+                    ...intent,
+                    mrIid: mr.iid as number,
+                    mrUrl: mr.web_url as string,
+                  });
+              }
+              if (mr) {
+                let state = mr.state;
+                if (state === 'opened') {
+                  state = 'open';
+                  if (isDraftMergeRequest(mr)) state = 'open as a draft';
+                  else if (mr.draft === false) state = 'open and ready for review';
+                }
+                observations.push(`GitLab shows !${mr.iid} ${state}.`);
+              }
+            } catch {
+              observations.push(
+                `The GitLab state of ${intent.canonicalPath} could not be confirmed.`,
+              );
+            }
+          }
+          if (pending && stopsPublication(stop, pending))
+            removePending(dir, workspaceId, slug, pending.runId);
+          if (watch && stopsWatch(stop, watch)) replaceWatch(dir, workspaceId, watch, null);
+        }
+        if (!hooks.stopped) throw new Error('the stop report is unavailable');
+        await hooks.stopped(workspaceId, stop, observations);
+        finishStop(dir, workspaceId, stop.sequence);
+        hooks.ended(workspaceId);
+      });
+      if (!held.held) return false;
+    }
+    return true;
+  }
+
   /**
    * Before a publication's push: records who publishes `pending.slug`, for
    * which receipt and since when. A restart after the push finds it.
@@ -289,12 +378,16 @@ export class CiWatchPoller {
    * checkout's records are read (C-R7-01).
    */
   begin(workspaceId: string, pending: PendingWatch): void {
+    if (this.stopped(workspaceId, pending))
+      throw new Error('the requester stopped this publication');
     const earlier = readPending(this.options.storageDir, workspaceId, pending.slug);
     if (earlier !== undefined)
       throw new Error(
         `an earlier publication of ${pending.slug} awaits its watch recovery (run ${earlier?.runId ?? 'unknown'})`,
       );
     const previous = readWatch(this.options.storageDir, workspaceId, pending.slug);
+    if (pending.fixRun && previous && this.stopped(workspaceId, previous))
+      throw new Error('the requester stopped this watch');
     if (previous?.ended)
       throw new Error(`the end of the earlier watch of ${pending.slug} awaits its report`);
     if (pending.publicationId) {
@@ -319,7 +412,8 @@ export class CiWatchPoller {
 
   abandon(workspaceId: string, slug: string, runId: string): void {
     const pending = readPending(this.options.storageDir, workspaceId, slug);
-    if (pending?.runId === runId) this.notConfirmed(workspaceId, pending);
+    if (pending?.runId === runId && !this.stopped(workspaceId, pending))
+      this.notConfirmed(workspaceId, pending);
   }
 
   /**
@@ -331,6 +425,7 @@ export class CiWatchPoller {
    */
   published(workspaceId: string, slug: string, runId: string): string | null {
     const pending = readPending(this.options.storageDir, workspaceId, slug);
+    if (pending && this.stopped(workspaceId, pending)) return null;
     const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
     if (
       !pending ||
@@ -425,18 +520,12 @@ export class CiWatchPoller {
     }
   }
 
-  private async recoverUncertain(
+  private async recoveryMr(
     workspaceId: string,
-    pending: PendingWatch,
     intent: PublicationIntent,
-    sha: string,
-    hooks: CiWatchHooks,
-  ): Promise<boolean> {
+    requiredMarker?: string,
+  ) {
     const marker = `[task:${workspaceId}]`;
-    const requiredMarker =
-      pending.previousHead === undefined || pending.previousHead === sha
-        ? pending.publicationId
-        : undefined;
     const matches = (row: Record<string, unknown>) =>
       row.project_id === intent.projectId &&
       row.source_project_id === intent.projectId &&
@@ -454,9 +543,8 @@ export class CiWatchPoller {
         ? row.iid === intent.mrIid
         : (typeof row.description === 'string' && row.description.includes(marker)) ||
           row.description_truncated === true);
-    let mr: Record<string, unknown> | undefined;
     if (intent.mrIid === null) {
-      mr = await this.recoveryRow(
+      return this.recoveryRow(
         intent,
         'list_merge_requests',
         {
@@ -467,15 +555,29 @@ export class CiWatchPoller {
         },
         matches,
       );
-    } else {
-      const result = await this.read(intent, 'get_merge_request', {
-        merge_request_iid: intent.mrIid,
-      });
-      if (result.ok || result.errorCategory !== 'not_found') {
-        const row = dataOf<Record<string, unknown>>(result, 'task merge request');
-        if (matches(row)) mr = row;
-      }
     }
+    const result = await this.read(intent, 'get_merge_request', {
+      merge_request_iid: intent.mrIid,
+    });
+    if (result.ok || result.errorCategory !== 'not_found') {
+      const row = dataOf<Record<string, unknown>>(result, 'task merge request');
+      if (matches(row)) return row;
+    }
+    return undefined;
+  }
+
+  private async recoverUncertain(
+    workspaceId: string,
+    pending: PendingWatch,
+    intent: PublicationIntent,
+    sha: string,
+    hooks: CiWatchHooks,
+  ): Promise<boolean> {
+    const requiredMarker =
+      pending.previousHead === undefined || pending.previousHead === sha
+        ? pending.publicationId
+        : undefined;
+    const mr = await this.recoveryMr(workspaceId, intent, requiredMarker);
     const branch =
       mr &&
       (await this.recoveryRow(
@@ -484,7 +586,7 @@ export class CiWatchPoller {
         { search: `^${intent.taskBranch}` },
         (row) => row.name === intent.taskBranch,
       ));
-    if (hooks.busy(workspaceId)) return false;
+    if (hooks.busy(workspaceId) || this.stopped(workspaceId, pending)) return false;
     const current = readPending(this.options.storageDir, workspaceId, pending.slug);
     if (current?.runId !== pending.runId || current.publicationId !== pending.publicationId)
       return true;
@@ -521,7 +623,7 @@ export class CiWatchPoller {
     }
     const receipt = await hooks.receipt(pending.runId, pending.project);
     // A run started meanwhile: it may be publishing this checkout again.
-    if (hooks.busy(workspaceId)) return false;
+    if (hooks.busy(workspaceId) || this.stopped(workspaceId, pending)) return false;
     const current = readPending(this.options.storageDir, workspaceId, slug);
     if (current?.runId !== pending.runId || current.publicationId !== pending.publicationId)
       return true;
@@ -538,6 +640,7 @@ export class CiWatchPoller {
       } finally {
         if (
           pending.publicationId &&
+          !this.stopped(workspaceId, pending) &&
           this.now() - pending.pushedAtMs >= WATCH_MAX_AGE_MS &&
           !hooks.busy(workspaceId) &&
           readPending(this.options.storageDir, workspaceId, slug)?.publicationId ===
@@ -609,6 +712,7 @@ export class CiWatchPoller {
       if (hooks.busy(workspaceId)) continue;
       let slugs: string[];
       try {
+        if (!(await this.reconcileStops(workspaceId, hooks))) continue;
         slugs = watchSlugs(this.options.storageDir, workspaceId);
       } catch (error) {
         this.options.log.warn(
@@ -714,6 +818,7 @@ export class CiWatchPoller {
   }
 
   private save(workspaceId: string, watch: CiWatch, end: WatchEnd): CiWatch | null {
+    if (this.stopped(workspaceId, watch)) return null;
     const text =
       this.options.ready !== undefined && end.draft === true && !NO_DRAFT_NOTE.has(end.key)
         ? `${end.text} !${watch.mrIid} stays a draft.`
@@ -742,6 +847,7 @@ export class CiWatchPoller {
    * after the last publication.
    */
   private async finish(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks): Promise<boolean> {
+    if (this.stopped(workspaceId, watch)) return false;
     const ended = watch.ended!;
     try {
       await hooks.report(workspaceId, watch, ended.key, ended.text);
@@ -773,7 +879,12 @@ export class CiWatchPoller {
   /** Whether the file still holds this generation of the watch. */
   private current(workspaceId: string, watch: CiWatch): boolean {
     const found = readWatch(this.options.storageDir, workspaceId, watch.slug);
-    return found !== undefined && found !== null && sameGeneration(found, watch);
+    return (
+      found !== undefined &&
+      found !== null &&
+      !this.stopped(workspaceId, watch) &&
+      sameGeneration(found, watch)
+    );
   }
 
   /** Writes `next` over `watch` unless a run started or a publication replaced it meanwhile. */
@@ -784,7 +895,9 @@ export class CiWatchPoller {
     hooks: CiWatchHooks,
   ): boolean {
     return (
-      !hooks.busy(workspaceId) && replaceWatch(this.options.storageDir, workspaceId, watch, next)
+      !hooks.busy(workspaceId) &&
+      !this.stopped(workspaceId, watch) &&
+      replaceWatch(this.options.storageDir, workspaceId, watch, next)
     );
   }
 
@@ -1024,7 +1137,10 @@ export class CiWatchPoller {
         return null;
       try {
         const result = await this.options
-          .gitlab(watch.assignment, watch.host, operation)
+          .gitlab(watch.assignment, watch.host, operation, () => {
+            if (!this.current(workspaceId, stored))
+              throw new GitlabNotSentError('the watch was stopped or replaced', true);
+          })
           .catch(unsent);
         const ready = this.readyText(workspaceId, watch, wasDraft, result, ended);
         throw new WatchEnd('passed', `${passed}${ready} ${WATCH_ENDS}.`, undefined, wasDraft);

@@ -12,10 +12,10 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 - **Ask.** Stop or abort the bot. It keeps working after I cancel.
 - **Variants.** Cancel a held request, suppress its pending answer, then start another request. A bare `cancel` can also stop a run waiting for input.
-- **Entry point.** Send `@Support Agent cancel` or just `cancel` in the original Slack thread while work is active. `status` in that thread reports the current state.
+- **Entry point.** Send `stop` in the original Slack thread to cancel active work and end the current CI watches. Use `cancel` to cancel the run alone. Both controls also accept a bot mention. `status` in that thread reports the current state.
 - **Source of truth.** [Request progress and controls](agent-progress.md).
 - **Prerequisites.** An authorized participant and an active request in that thread. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
-- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` exercises bare `cancel` routing and controls while presentation is in flight. T4 runs a held request, sends a mentioned `cancel`, checks the cancellation receipt and suppressed answer, then starts another request. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Cancel scenario](../tests/live/scenarios/stub/cancel.json)
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` exercises bare `cancel` routing and controls while presentation is in flight. T3 `application` sends `stop` during routing-answer delivery and checks that the coding handoff ends before admission. T4 runs a held request, sends a mentioned `cancel`, checks the cancellation receipt and suppressed answer, then starts another request. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Cancel scenario](../tests/live/scenarios/stub/cancel.json)
 
   ```sh
   npm run test:native:live -- --instance-dir /absolute/test-instance \
@@ -53,7 +53,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** Ask for a change in the coding thread and let the task MR's pipeline run.
 - **Source of truth.** [Pipeline watch](sandbox.md#the-pipeline-watch).
 - **Prerequisites.** A watched task MR, automatic repair enabled and a failed job the sandbox can fix.
-- **Checks.** T1 exercises fix admission with new requester input, legacy watches, and recovery after a fresh or reused commit. T3 `sandbox` exercises the scripted fix, its question, and the publication after the requester answers. [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Native sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
+- **Checks.** T1 exercises requester stops before repair admission and ready writes, and fix admission with new requester input, legacy watches, and recovery after a fresh or reused commit. T3 `sandbox` exercises the scripted fix, its question, and the publication after the requester answers, a stop during a fix before push, and a participant closing one task MR. [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Native sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Observable success.** When lint conflicts with a requested change, the bot asks in the thread and the branch head holds until the requester answers.
 - **Boundaries.** T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
 
