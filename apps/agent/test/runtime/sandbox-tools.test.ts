@@ -845,6 +845,17 @@ describe('propose_plan', () => {
     });
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/Another model carries it out/);
     expect(handed).toHaveLength(1);
+    await t.nextRun({
+      runId: 'run-code',
+      handoffOf: 'run-plan',
+      request: handed[0],
+      ...resumed('button', CONFIRM_PLAN),
+    });
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/Carry it out now/);
+    expect(readPlanConfirmation(t.paths)).toMatchObject({
+      runId: 'run-code',
+      request: 'Rename the price label, please.',
+    });
     for (const part of [
       '# The request\n\n',
       'Rename the price label, please.',

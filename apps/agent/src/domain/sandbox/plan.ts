@@ -26,6 +26,7 @@ export interface PlanConfirmation {
   searches?: SymbolSearch[];
   unchecked?: string[];
   inherited?: string[];
+  request?: string;
 }
 
 const file = (paths: WorkspacePaths) => path.join(paths.root, 'plan.json');

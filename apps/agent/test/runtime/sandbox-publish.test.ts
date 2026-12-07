@@ -1786,6 +1786,63 @@ describe('the independent review (CODING_REVIEW=advise)', () => {
     );
   });
 
+  it.each([
+    [
+      'the confirmation after a handoff',
+      { request: 'Export fixed from util, please.' },
+      { runId: 'run-code', handoffOf: 'run-plan', request: 'The plan, handed over.' },
+    ],
+    [
+      'the proposing run for a confirmation without it',
+      {},
+      { runId: 'run-plan', request: 'Export fixed from util, please.' },
+    ],
+  ])('gives the reviewer the request from %s', async (_, stored, run) => {
+    const model = await scriptedAnthropic([
+      { tool: 'report_review', input: { summary: 'Fine.', findings: [] } },
+    ]);
+    models.push(model);
+    const t = await publishFixture({ files: { '.gitlab-ci.yml': "lint: {script: 'true'}" } });
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-plan',
+      planSha256: planSha256('{}'),
+      via: 'button',
+      plan: {
+        goal: 'Export fixed from util.',
+        acceptance: CASE,
+        changes: [
+          {
+            file: `${SLUG}/src/util.js`,
+            what: 'Export fixed.',
+            symbols: [],
+            noSymbolsBecause: 'A new constant without callers.',
+          },
+        ],
+        checks: [],
+        assumptions: [],
+      },
+      ...stored,
+    });
+    await t.nextRun({
+      ...run,
+      deadlineAt: Date.now() + 600_000,
+      review: { model: () => model.binding, outputTokens: 256 },
+    });
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'export const fixed = true;\n',
+    });
+    await t.call('verify', { command: 'true' });
+    await t.call('ci_job', { job: 'lint' });
+    await t.call('publish', publish);
+    const input = JSON.stringify(model.requests[0]!.messages);
+    expect(input).toContain('# The request');
+    expect(input).toContain('Export fixed from util, please.');
+  });
+
   it('never reviews a tree that publish would refuse as unverified', async () => {
     const { t, model } = await reviewed([{ text: 'never requested' }]);
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });

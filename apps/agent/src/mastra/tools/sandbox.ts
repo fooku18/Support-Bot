@@ -1260,7 +1260,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           confirmation.plan,
           confirmation.searches ?? [],
           confirmation.unchecked ?? [],
-          readPlanRun(paths, confirmation.runId).request,
+          confirmation.request ?? readPlanRun(paths, confirmation.runId).request,
         )
       : 'No confirmed plan is stored for this change.';
     const { digest, diff, checks } = await withMirrorLock(context.workspaceId, async () => {
@@ -1619,6 +1619,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         const parsed = validateToolInput(proposeInput, input, 'propose_plan');
         if (parsed.error) throw new SandboxRefusal(parsed.error.message);
         const plan: PlanContract = normalizePlan(parsed.data.plan);
+        const request = context.handoffOf
+          ? (readPlanConfirmation(paths)?.request ?? null)
+          : readPlanRun(paths, context.runId).request;
         let searchFailed = false;
         const check = async () => {
           await precheck({ authorize: false });
@@ -1673,7 +1676,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             plan,
             checked.searches,
             checked.gaps,
-            readPlanRun(paths, context.runId).request,
+            request,
           ).length;
           if (handed > IMPLEMENTER_CHARS)
             throw refuse(
@@ -1738,6 +1741,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             searches,
             unchecked,
             ...(inherited.length > 0 ? { inherited } : {}),
+            ...(request === null ? {} : { request }),
           };
           if (context.watch) archiveConfirmedRequirements(paths, confirmation);
           recordPlanConfirmation(paths, confirmation);
@@ -1746,7 +1750,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             `plan confirmed workspace=${context.workspaceId.slice(0, 16)} via=${resume.via} searches=${searches.length} unchecked=${unchecked.length}`,
           );
           await context.authorize();
-          const { request } = readPlanRun(paths, context.runId);
           if (await context.handoff?.(renderPlanForImplementer(plan, searches, unchecked, request)))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
           const notes = renderCallerCheck(searches, unchecked);
