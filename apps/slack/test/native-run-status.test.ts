@@ -31,22 +31,28 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const rootTs = '1792940000.100001';
+const second = Math.floor(Date.now() / 1000) - 60;
+const rootTs = `${second}.100001`;
+const statusTs = `${second}.300001`;
 /** The run's request: a mention in the thread, by the synthetic test sender's bot user. */
-const messageTs = '1792940000.200001';
+const messageTs = `${second}.200001`;
 
 function slackChat(failPost = false) {
   return {
     postMessage: vi.fn(async (_args: Record<string, unknown>) => {
       if (failPost) throw new Error('ratelimited');
-      return { ok: true, ts: '1792940000.300001' };
+      return { ok: true, ts: statusTs };
     }),
     update: vi.fn(async (_args: Record<string, unknown>) => ({ ok: true })),
     delete: vi.fn(async (_args: Record<string, unknown>) => ({ ok: true })),
   };
 }
 
-async function setup(chat = slackChat(), thread = { requestDeleted: false }) {
+async function setup(
+  chat = slackChat(),
+  thread = { requestDeleted: false },
+  coldPage?: (cursor?: string) => unknown,
+) {
   fixtures.installation = testInstallation(
     { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
     {
@@ -56,14 +62,19 @@ async function setup(chat = slackChat(), thread = { requestDeleted: false }) {
           ok: true,
           channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
         }),
-        replies: async () => ({
-          ok: true,
-          messages: [
-            { ts: rootTs, user: 'U1' },
-            ...(thread.requestDeleted ? [] : [{ ts: messageTs, user: 'U1', bot_id: 'BSENDER' }]),
-          ],
-          response_metadata: {},
-        }),
+        replies: async (args: { latest?: string; cursor?: string }) =>
+          args.latest && coldPage
+            ? coldPage(args.cursor)
+            : {
+                ok: true,
+                messages: [
+                  { ts: rootTs, user: 'U1' },
+                  ...(thread.requestDeleted
+                    ? []
+                    : [{ ts: messageTs, user: 'U1', bot_id: 'BSENDER' }]),
+                ],
+                response_metadata: {},
+              },
       },
       chat,
     },
@@ -123,8 +134,89 @@ describe('run status in the Slack adapter', () => {
     expect((await status('Working…', { runId })).status).toBe(200);
     expect((await deliver(runId)).status).toBe(200);
     await vi.waitFor(() => expect(chat.delete).toHaveBeenCalledTimes(1));
-    expect(chat.delete.mock.calls[0]![0]).toMatchObject({ channel: 'C1', ts: '1792940000.300001' });
+    expect(chat.delete.mock.calls[0]![0]).toMatchObject({ channel: 'C1', ts: statusTs });
     expect((await deliver('not-a-run')).status).toBe(503);
+  });
+
+  it.each([false, true])(
+    'recovers the exact status after restart (another progress step: %s)',
+    async (step) => {
+      const runId = '00000000-0000-4000-8000-000000000205';
+      const first = await setup();
+      expect((await first.status('Thinking…', { runId })).status).toBe(200);
+      const metadata = first.chat.postMessage.mock.calls[0]![0].metadata;
+      expect(metadata).toEqual({
+        event_type: 'support_agent_run_status',
+        event_payload: { runId },
+      });
+      await adapter!.close();
+      const row = { ts: statusTs, user: 'UBOT', bot_id: 'B1', thread_ts: rootTs, metadata };
+      const coldPage = vi.fn((cursor?: string) =>
+        cursor
+          ? { messages: [row] }
+          : {
+              messages: [
+                { ...row, ts: `${second}.200002`, user: 'U2', bot_id: undefined },
+                {
+                  ...row,
+                  ts: `${second}.200003`,
+                  metadata: {
+                    event_type: 'support_agent_run_status',
+                    event_payload: { runId: 'other' },
+                  },
+                },
+                { ...row, ts: `${second}.200004`, thread_ts: `${second}.000001` },
+              ],
+              response_metadata: { next_cursor: 'more' },
+            },
+      );
+      const rebooted = await setup(slackChat(), { requestDeleted: false }, coldPage);
+      if (step) {
+        expect((await rebooted.status('Checking…', { runId, editOnly: true })).status).toBe(200);
+        expect(rebooted.chat.postMessage).not.toHaveBeenCalled();
+        expect(rebooted.chat.update).toHaveBeenCalledWith(
+          expect.objectContaining({ ts: statusTs, metadata }),
+        );
+      }
+      expect((await rebooted.deliver(runId)).status).toBe(200);
+      await vi.waitFor(() =>
+        expect(rebooted.chat.delete.mock.calls).toEqual([[{ channel: 'C1', ts: statusTs }]]),
+      );
+      expect(coldPage).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('rechecks the original request before editing a recovered line but can still remove it', async () => {
+    const runId = '00000000-0000-4000-8000-000000000205';
+    const { chat, status, deliver } = await setup(slackChat(), { requestDeleted: true }, () => ({
+      messages: [
+        {
+          ts: statusTs,
+          bot_id: 'B1',
+          thread_ts: rootTs,
+          metadata: { event_type: 'support_agent_run_status', event_payload: { runId } },
+        },
+      ],
+    }));
+    expect((await status('Checking…', { runId, editOnly: true })).status).toBe(503);
+    expect((await status('Still checking…', { runId })).status).toBe(503);
+    expect(chat.update).not.toHaveBeenCalled();
+    expect(chat.postMessage).not.toHaveBeenCalled();
+    expect((await deliver(runId)).status).toBe(200);
+    await vi.waitFor(() =>
+      expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: statusTs }),
+    );
+  });
+
+  it('delivers the answer and leaves the thread alone when cold lookup fails', async () => {
+    const { chat, deliver } = await setup(slackChat(), { requestDeleted: false }, () => {
+      throw new Error('ratelimited');
+    });
+    expect((await deliver('00000000-0000-4000-8000-000000000205')).status).toBe(200);
+    await adapter!.close();
+    adapter = undefined;
+    expect(chat.postMessage).toHaveBeenCalledOnce();
+    expect(chat.delete).not.toHaveBeenCalled();
   });
 
   it('posts one status message in the thread and edits it for later lines', async () => {
@@ -140,14 +232,14 @@ describe('run status in the Slack adapter', () => {
     expect(chat.update).toHaveBeenCalledTimes(1);
     expect(chat.update.mock.calls[0]![0]).toMatchObject({
       channel: 'C1',
-      ts: '1792940000.300001',
+      ts: statusTs,
       text: 'Checking Datadog…',
     });
   });
 
   it('refuses a status for another thread or an overlong line', async () => {
     const { chat, status } = await setup();
-    expect((await status('x', { rootTs: '1792940000.999999' })).status).toBe(503);
+    expect((await status('x', { rootTs: `${second}.999999` })).status).toBe(503);
     expect((await status('x'.repeat(121))).status).toBe(503);
     expect((await status('x', { messageTs: undefined })).status).toBe(503);
     expect((await status('x', { authorBotId: 7 })).status).toBe(503);
@@ -220,7 +312,7 @@ describe('run statuses', () => {
     const statuses = createRunStatuses();
     await statuses.show('run-1', 'C1', rootTs, 'Thinking…', authorized);
     await statuses.clear('run-1');
-    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: '1792940000.300001' });
+    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: statusTs });
     await statuses.clear('run-1');
     expect(chat.delete).toHaveBeenCalledTimes(1);
     await statuses.show('run-1', 'C1', rootTs, 'Thinking…', authorized);
@@ -244,7 +336,7 @@ describe('run statuses', () => {
     await shown;
     await cleared;
     expect(chat.postMessage).toHaveBeenCalledTimes(1);
-    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: '1792940000.300001' });
+    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: statusTs });
   });
 
   it('posts nothing when the request check refuses, also with the cleanup waiting (F116-02)', async () => {
@@ -332,7 +424,7 @@ describe('run statuses', () => {
     for (const call of replaced) await expect(call).resolves.toBeUndefined();
     release();
     await first;
-    await expect(latest).resolves.toMatchObject({ ts: '1792940000.300001' });
+    await expect(latest).resolves.toMatchObject({ ts: statusTs });
     expect(chat.update.mock.calls.map(([args]) => args.text)).toEqual(['a', 'd']);
   });
 
@@ -356,7 +448,7 @@ describe('run statuses', () => {
     release();
     await cleared;
     expect(chat.update.mock.calls.map(([args]) => args.text)).toEqual(['a']);
-    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: '1792940000.300001' });
+    expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: statusTs });
   });
 
   it('posts a queued line with its own authorization after a refused first post', async () => {
@@ -376,7 +468,7 @@ describe('run statuses', () => {
     await expect(replaced).resolves.toBeUndefined();
     refuse();
     await expect(first).rejects.toThrow('request deleted');
-    await expect(latest).resolves.toMatchObject({ ts: '1792940000.300001' });
+    await expect(latest).resolves.toMatchObject({ ts: statusTs });
     expect(replacedAuth).not.toHaveBeenCalled();
     expect(latestAuth).toHaveBeenCalledTimes(1);
     expect(chat.postMessage.mock.calls.map(([args]) => args.text)).toEqual(['c']);
@@ -404,7 +496,7 @@ describe('run statuses', () => {
       const shown = await edit;
       expect(editAuth).not.toHaveBeenCalled();
       if (outcome === 'posted') {
-        expect(shown).toMatchObject({ ts: '1792940000.300001' });
+        expect(shown).toMatchObject({ ts: statusTs });
         expect(chat.update.mock.calls.map(([args]) => args.text)).toEqual(['Checking Datadog…']);
       } else {
         expect(shown).toBeUndefined();

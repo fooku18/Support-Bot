@@ -1,10 +1,13 @@
-import type { SlackDeps } from './slackclient.js';
+import { RUN_STATUS_TYPE, type SlackDeps } from './slackclient.js';
 
 export const RUN_STATUS_CHARS = 120;
 
 type Shown = { slack: SlackDeps; channel: string; ts: string };
 
+type Recover = () => Promise<Shown | undefined>;
+
 type Line = {
+  recover?: Recover;
   channel: string;
   rootTs: string;
   text: string;
@@ -30,19 +33,28 @@ function blocks(text: string) {
  *
  * A step that has to post (no message shown yet, also after a refused post)
  * first asks `authorizePost` for the installation: that's where the request's
- * own message is checked, so a deleted request never gets a line. A shown
- * message is edited without that check. An `editOnly` line never posts: with
+ * own message is checked, so a deleted request never gets a line. Edits recheck the request when recovering
+ * a line after restart. An `editOnly` line never posts: with
  * no message shown it resolves `undefined` without authorizing.
  */
 export function createRunStatuses() {
   const runs = new Map<string, Run>();
 
-  async function step(run: Run, line: Line): Promise<Shown | undefined> {
+  async function step(runId: string, run: Run, line: Line): Promise<Shown | undefined> {
+    if (!run.shown && line.recover) {
+      const shown = await line.recover();
+      if (shown) {
+        if ((await line.authorizePost()) !== shown.slack) throw new Error('installation replaced');
+        run.shown = shown;
+      }
+    }
+    const metadata = { event_type: RUN_STATUS_TYPE, event_payload: { runId } };
     if (run.shown) {
       await run.shown.slack.webClient.chat
         .update({
           channel: line.channel,
           ts: run.shown.ts,
+          metadata,
           text: line.text,
           blocks: blocks(line.text) as never,
         })
@@ -55,6 +67,7 @@ export function createRunStatuses() {
       .postMessage({
         channel: line.channel,
         thread_ts: line.rootTs,
+        metadata,
         text: line.text,
         blocks: blocks(line.text) as never,
       })
@@ -68,7 +81,7 @@ export function createRunStatuses() {
     const line = run.pending;
     run.pending = undefined;
     // A refused authorization fails this call, never the run's later lines.
-    run.inFlight = step(run, line)
+    run.inFlight = step(runId, run, line)
       .then(line.resolve, line.reject)
       .finally(() => {
         run.inFlight = undefined;
@@ -87,7 +100,7 @@ export function createRunStatuses() {
       rootTs: string,
       text: string,
       authorizePost: () => Promise<SlackDeps>,
-      { editOnly = false }: { editOnly?: boolean } = {},
+      { editOnly = false, recover }: { editOnly?: boolean; recover?: Recover } = {},
     ): Promise<Shown | undefined> {
       let run = runs.get(runId);
       if (!run) {
@@ -97,22 +110,33 @@ export function createRunStatuses() {
       const current = run;
       return new Promise((resolve, reject) => {
         current.pending?.resolve(undefined);
-        current.pending = { channel, rootTs, text, editOnly, authorizePost, resolve, reject };
+        current.pending = {
+          channel,
+          rootTs,
+          text,
+          editOnly,
+          authorizePost,
+          recover,
+          resolve,
+          reject,
+        };
         drain(runId, current);
       });
     },
     /** How many runs have a step or a shown line (for tests and diagnostics). */
     size: () => runs.size,
-    async clear(runId: string) {
+    async clear(runId: string, recover?: Recover) {
       const run = runs.get(runId);
       runs.delete(runId);
-      if (!run) return;
-      run.pending?.resolve(undefined);
-      run.pending = undefined;
-      await run.inFlight;
-      if (run.shown)
-        await run.shown.slack.webClient.chat
-          .delete({ channel: run.shown.channel, ts: run.shown.ts })
+      if (run) {
+        run.pending?.resolve(undefined);
+        run.pending = undefined;
+        await run.inFlight;
+      }
+      const shown = run?.shown ?? (await recover?.().catch(() => undefined));
+      if (shown)
+        await shown.slack.webClient.chat
+          .delete({ channel: shown.channel, ts: shown.ts })
           .catch(() => undefined);
     },
   };

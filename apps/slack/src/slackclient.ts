@@ -346,6 +346,8 @@ function reactionAlreadyPresent(err: unknown): boolean {
   return data?.error === 'already_reacted';
 }
 
+export const RUN_STATUS_TYPE = 'support_agent_run_status';
+
 export interface ReplyPage {
   messages: Array<{
     ts: string;
@@ -364,6 +366,7 @@ export interface ReplyPage {
     /** This app's delivery metadata, when the message carries it. */
     delivery?: DeliveryMetadata;
     commandReceiptId?: string;
+    statusRunId?: string;
     thread_ts?: string;
     reply_count?: number;
   }>;
@@ -414,6 +417,8 @@ export async function fetchRepliesPage(
 }
 
 function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][number] {
+  const metadata = message.metadata as
+    { event_type?: unknown; event_payload?: { runId?: unknown } } | undefined;
   return {
     ts: String(message.ts ?? ''),
     user: typeof message.user === 'string' ? message.user : undefined,
@@ -428,6 +433,10 @@ function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][nu
     edited: isEdited(message.edited),
     delivery: parseDeliveryMetadata(message.metadata) ?? undefined,
     commandReceiptId: commandReceiptId(message.metadata),
+    statusRunId:
+      metadata?.event_type === RUN_STATUS_TYPE && typeof metadata.event_payload?.runId === 'string'
+        ? metadata.event_payload.runId
+        : undefined,
     thread_ts: typeof message.thread_ts === 'string' ? message.thread_ts : undefined,
     reply_count: typeof message.reply_count === 'number' ? message.reply_count : undefined,
   };

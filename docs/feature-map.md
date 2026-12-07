@@ -25,7 +25,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** The current gateway scenarios cover other journeys. Apply the repository's [release test rules](testing.md#which-tiers-a-change-needs) to intake or delivery changes.
 
 - **Observable success.** Slack shows `Stopped.`, the held answer stays out of the thread, and the next request can receive its own answer.
-- **Boundaries.** The T4 case uses a mention while work is held. The runner adds a mention unless the scenario opts out. Bare `cancel`, cancel while waiting for input, and cancel during presentation need their own evidence. An hourglass or status line is best-effort feedback, so check the cancellation receipt and the thread for delivery. [Control behavior](agent-progress.md) · [Scenario runner](../tests/live/run.mjs)
+- **Boundaries.** The T4 case uses a mention while work is held. The runner adds a mention unless the scenario opts out. Bare `cancel`, cancel while waiting for input, and cancel during presentation need their own evidence. The [adapter restart tests](../apps/slack/test/native-run-status.test.ts) exercise status-line cleanup after delivery. Progress indicators are best effort, so check the cancellation receipt and the thread for delivery. [Control behavior](agent-progress.md) · [Scenario runner](../tests/live/run.mjs)
 
 ### Answer the bot's follow-up question
 
@@ -44,7 +44,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** The current gateway scenarios cover other journeys. Apply the repository's [release test rules](testing.md#which-tiers-a-change-needs) to intake, delivery, or orchestration changes.
 
 - **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread. A coding plan shows its deliverable before confirmation. T1 exercises the sandbox-only publication refusal after a resume, and T3 `sandbox` exercises it after the named coding model takes over. [Plan tool tests](../apps/agent/test/runtime/sandbox-tools.test.ts) · [Coding handoff tests](../tests/integration/mastra/native-sandbox-vertical.ts)
-- **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
+- **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, the T3 `application` deploy-fence case for admission refusals, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
 
 ### Check how the bot verified a coding change
 

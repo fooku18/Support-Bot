@@ -476,6 +476,79 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.filter((c) => c.path === '/agents/cancel')).toHaveLength(1);
   });
 
+  it('names the deploy fence on intake and keeps other unavailable responses generic', async () => {
+    const { send, responses, postEphemeral } = await setup();
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'native_agent_fenced' }, { status: 503 }),
+    );
+    await send('<@UBOT> check the build');
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'The assistant is being updated. Try again in a few minutes.' }),
+    );
+    for (const body of [JSON.stringify({ error: 'native_agent_closing' }), 'bad gateway']) {
+      responses.set('/agents/start', () => new Response(body, { status: 503 }));
+      await send('<@UBOT> check the build');
+      expect(postEphemeral).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining('Request refused or unavailable'),
+        }),
+      );
+    }
+  });
+
+  it('finishes a newly admitted run in an old thread without searching for a status line', async () => {
+    const { send, installation, calls } = await setup();
+    const replies = vi.fn().mockResolvedValue({ messages: [] });
+    installation.slack.webClient.conversations.replies = replies;
+    const second = Math.floor(Date.now() / 1000) - 60;
+    await send('<@UBOT> check the build', {
+      thread_ts: `${second}.000001`,
+      ts: `${second + 60}.200001`,
+    });
+    await vi.waitFor(() =>
+      expect(installation.slack.webClient.reactions.remove).toHaveBeenCalledOnce(),
+    );
+    expect(calls.some(({ path }) => path === '/agents/present')).toBe(true);
+    expect(replies).not.toHaveBeenCalled();
+  });
+
+  it('leaves the historical status alone after an unconfirmed presentation', async () => {
+    const { send, installation, responses, calls } = await setup();
+    responses.set('/agents/present', () => new Response(null, { status: 503 }));
+    const replies = vi.fn().mockResolvedValue({ messages: [] });
+    installation.slack.webClient.conversations.replies = replies;
+    const second = Math.floor(Date.now() / 1000) - 60;
+    await send('<@UBOT> status', { thread_ts: `${second}.000001`, ts: `${second}.200001` });
+    await adapter!.close();
+    adapter = undefined;
+    expect(calls.some(({ path }) => path === '/agents/present')).toBe(true);
+    expect(replies).not.toHaveBeenCalled();
+  });
+
+  it('finds the previous status when presentation ends without a new delivery', async () => {
+    const { send, installation } = await setup();
+    const second = Math.floor(Date.now() / 1000) - 60;
+    const rootTs = `${second}.000001`;
+    const ts = `${second}.100001`;
+    installation.slack.webClient.conversations.replies = vi.fn().mockResolvedValue({
+      messages: [
+        {
+          ts,
+          thread_ts: rootTs,
+          bot_id: 'B1',
+          metadata: {
+            event_type: 'support_agent_run_status',
+            event_payload: { runId: 'synthetic-run' },
+          },
+        },
+      ],
+    });
+    const remove = vi.fn().mockResolvedValue({ ok: true });
+    installation.slack.webClient.chat.delete = remove;
+    await send('<@UBOT> status', { thread_ts: rootTs, ts: `${second}.200001` });
+    await vi.waitFor(() => expect(remove.mock.calls).toEqual([[{ channel: 'C1', ts }]]));
+  });
+
   it('posts no notice for unmentioned chat the service refuses, but does for controls and outages', async () => {
     const { send, calls, responses, postEphemeral } = await setup();
     responses.set('/agents/followup', () =>
@@ -493,6 +566,23 @@ describe('native startup command routing at the Socket Mode call site', () => {
     responses.set('/agents/followup', () => new Response('unavailable', { status: 503 }));
     await send('and for yesterday?', { type: 'message', thread_ts: '1792940000.000001' });
     expect(postEphemeral).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a fenced unmentioned new-thread event available for redelivery', async () => {
+    const { send, responses, ack, calls, postEphemeral } = await setup();
+    fixtures.newThreads = true;
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'native_agent_fenced' }, { status: 503 }),
+    );
+    const retry = () => send('checkout is down', { type: 'message' }, 'EvFenced');
+    await retry();
+    expect(ack).not.toHaveBeenCalled();
+    expect(postEphemeral).not.toHaveBeenCalled();
+
+    responses.delete('/agents/start');
+    await retry();
+    expect(ack).toHaveBeenCalledOnce();
+    expect(calls.filter(({ path }) => path === '/agents/start')).toHaveLength(2);
   });
 
   it('starts an unmentioned top-level message only in a channel that answers new threads, silently on refusal', async () => {

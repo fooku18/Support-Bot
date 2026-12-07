@@ -34,7 +34,7 @@ import {
   FEEDBACK_VOTES,
   type FeedbackVote,
 } from './slackclient.js';
-import { buildTaskKey, parseTaskKey, type TaskIdentity } from './taskkey.js';
+import { buildTaskKey, parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from './taskkey.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
 import {
   createNewThreadDecider,
@@ -44,6 +44,14 @@ import {
 } from './reply-decider.js';
 import { flattenMessageContent } from './generated/slack-message-content.js';
 import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
+
+const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
+
+function fencedNotice(error: unknown) {
+  return error instanceof NativeAgentRefusal && error.code === 'native_agent_fenced'
+    ? FENCED_NOTICE
+    : undefined;
+}
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
@@ -178,6 +186,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   const presentations = new Map<string, Promise<unknown>>();
   const answering = new Set<string>();
   const statuses = createRunStatuses();
+  const startedAt = Date.now() / 1000;
   let stopping = false;
   let connected = false;
   let receiver: ReturnType<typeof createSocketModeReceiver> | undefined;
@@ -303,11 +312,55 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       throw new Error('source/root authority unavailable');
     return installation;
   }
+  function recoverStatus(
+    runId: string,
+    installation: Installation,
+    channel: string,
+    rootTs: string,
+    oldest = rootTs,
+  ) {
+    if (Number(oldest) > startedAt) return undefined;
+    return async () => {
+      const current = () =>
+        installations.synced &&
+        installations.get(installation.identity.teamId)?.slack === installation.slack;
+      let cursor: string | undefined;
+      for (let page = 0; page < 10 && current(); page++) {
+        const replies = await fetchRepliesPage(installation.slack, {
+          channel,
+          rootTs,
+          oldest,
+          latest: startedAt.toFixed(3),
+          cursor,
+          limit: 100,
+        });
+        if (replies.isLimited) break;
+        const match = replies.messages.find(
+          (m) =>
+            m.statusRunId === runId &&
+            m.thread_ts === rootTs &&
+            m.ts !== rootTs &&
+            SLACK_TS_PATTERN.test(m.ts) &&
+            (m.bot_id
+              ? m.bot_id === installation.identity.botId
+              : m.user === installation.identity.botUserId),
+        );
+        if (match && current()) return { slack: installation.slack, channel, ts: match.ts };
+        cursor = replies.nextCursor;
+        if (!cursor) return undefined;
+      }
+      throw new Error('status history incomplete');
+    };
+  }
   function present(
     handle: { runId: string; owner: string; duplicate?: boolean },
     actor: string,
-    working?: { event: MentionEvent; installation: Installation },
-    { fresh = false }: { fresh?: boolean } = {},
+    working: { event: MentionEvent; installation: Installation },
+    {
+      fresh = false,
+      react = true,
+      recover = true,
+    }: { fresh?: boolean; react?: boolean; recover?: boolean } = {},
   ) {
     const key = `${handle.runId}:${handle.owner}`;
     // A resumed segment (`fresh`) never joins a presentation that is still
@@ -317,23 +370,32 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const work = track(
       (async () => {
         const reaction =
-          working && !handle.duplicate && working.event.ts
+          react && !handle.duplicate && working.event.ts
             ? {
                 channel: working.event.channel,
                 timestamp: working.event.ts,
                 name: 'hourglass_flowing_sand',
               }
             : undefined;
+        let presented = false;
         try {
           if (reaction)
-            await addReaction(working!.installation.slack, reaction).catch(() =>
+            await addReaction(working.installation.slack, reaction).catch(() =>
               log.warn('working indication unavailable'),
             );
-          return await transport('/agents/present', { ...handle, actor });
+          const result = await transport('/agents/present', { ...handle, actor });
+          presented = true;
+          return result;
         } finally {
-          await statuses.clear(handle.runId);
+          const rootTs = working.event.thread_ts ?? working.event.ts;
+          await statuses.clear(
+            handle.runId,
+            presented && recover && rootTs
+              ? recoverStatus(handle.runId, working.installation, working.event.channel, rootTs)
+              : undefined,
+          );
           if (reaction)
-            await working!.installation.slack.webClient.reactions
+            await working.installation.slack.webClient.reactions
               .remove(reaction)
               .catch(() => log.warn('working indication removal unconfirmed'));
         }
@@ -443,7 +505,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // key names only the thread. The check runs inside the run's
         // serialized status step, so presentation's cleanup waits for it.
         // The installation must still be active for every line, an edit too.
-        resolve(identity);
+        const installation = resolve(identity);
         // Past a segment's first lines, a line only edits a shown message.
         await statuses.show(
           body.runId,
@@ -459,7 +521,16 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             });
             return installation.slack;
           },
-          { editOnly: body.editOnly },
+          {
+            editOnly: body.editOnly,
+            recover: recoverStatus(
+              body.runId,
+              installation,
+              body.channel,
+              body.rootTs,
+              body.messageTs,
+            ),
+          },
         );
         result = { ok: true };
       } else if (req.url === '/native-delivery') {
@@ -509,7 +580,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           })),
           ...(answerFile ? { answerFile } : {}),
         };
-        if (body.runId !== undefined) void statuses.clear(body.runId);
+        if (body.runId !== undefined)
+          void track(
+            statuses.clear(
+              body.runId,
+              recoverStatus(body.runId, installation, body.channel, body.rootTs),
+            ),
+          );
       } else {
         res.writeHead(404).end();
         return;
@@ -786,7 +863,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       log.info(
         `question answer refused reason=${error instanceof NativeAgentRefusal ? error.code : error instanceof Error ? error.message : 'unknown'} run_id=${current.runId} message_ts=${event.ts}`,
       );
-      await refuse(installation, event.channel, who.actor, rootTs);
+      await refuse(installation, event.channel, who.actor, rootTs, fencedNotice(error));
       return false;
     }
     log.info(`question answered run_id=${current.runId} message_ts=${event.ts}`);
@@ -1054,9 +1131,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         }
         // `continue` resumed a segment; `status` and `cancel` join a running presentation.
         const resumed = /^continue/i.test(command);
-        void present(current, who.actor, resumed ? { event, installation } : undefined, {
-          fresh: resumed,
-        });
+        void present(
+          current,
+          who.actor,
+          { event, installation },
+          {
+            fresh: resumed,
+            react: resumed,
+          },
+        );
       } else if (
         !newThread &&
         // Only a reply in a thread can answer its question.
@@ -1083,7 +1166,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // the admitted run, and presentation joins it.
         if (accepted.duplicate)
           log.info(`native mention duplicate event_id=${eventId} run_id=${accepted.runId}`);
-        void present(accepted, decision.request.userId, { event, installation });
+        void present(
+          accepted,
+          decision.request.userId,
+          { event, installation },
+          { recover: Boolean(accepted.duplicate) },
+        );
       }
     } catch (error) {
       if (
@@ -1093,7 +1181,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       )
         return;
       if (newThread) {
-        if (!(error instanceof NativeAgentRefusal)) throw error;
+        if (!(error instanceof NativeAgentRefusal) || error.code === 'native_agent_fenced')
+          throw error;
         log.info(
           `new thread not started reason=${error.code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
         );
@@ -1109,7 +1198,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           thread_requires_explicit_control:
             'A question is waiting in this thread. Answer it or reply `stop`.',
           native_capacity: 'The agent is at capacity. Try again later.',
-          native_agent_fenced: 'New requests are paused during deployment. Try again later.',
+          native_agent_fenced: FENCED_NOTICE,
           native_agent_closing: 'The agent is stopping. Try again after it restarts.',
         };
         if (!anyParticipant && feedback[error.code])
@@ -1145,7 +1234,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             ? 'Specify one project with `close the MR for <project>`, or use `close the MRs` for every task merge request in this thread.'
             : error instanceof NativeTransportRefusal && error.code === 'no_task_merge_request'
               ? 'No task merge request matches that request in this thread.'
-              : undefined,
+              : fencedNotice(error),
       );
     }
   }

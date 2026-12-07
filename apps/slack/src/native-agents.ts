@@ -9,8 +9,9 @@ export class NativeAgentRefusal extends Error {
   constructor(
     readonly operation: string,
     readonly code: string,
+    status: number,
   ) {
-    super(`Native agent ${operation} refused (409 ${code})`);
+    super(`Native agent ${operation} refused (${status} ${code})`);
   }
 }
 
@@ -67,10 +68,18 @@ export function createNativeAgentAdapter(options: {
       signal: AbortSignal.timeout(120000),
     });
     if (!response.ok) {
-      if ((operation === 'followup' || operation === 'start') && response.status === 409) {
+      if (
+        (response.status === 409 && (operation === 'followup' || operation === 'start')) ||
+        (response.status === 503 && ['start', 'followup', 'resume'].includes(operation))
+      ) {
         const refusal = (await response.json().catch(() => ({}))) as { error?: unknown };
-        if (typeof refusal.error === 'string' && /^[a-z_]{1,64}$/.test(refusal.error))
-          throw new NativeAgentRefusal(operation, refusal.error);
+        if (
+          typeof refusal?.error === 'string' &&
+          (response.status === 503
+            ? refusal.error === 'native_agent_fenced'
+            : /^[a-z_]{1,64}$/.test(refusal.error))
+        )
+          throw new NativeAgentRefusal(operation, refusal.error, response.status);
       }
       throw new Error(`Native agent ${operation} refused (${response.status})`);
     }

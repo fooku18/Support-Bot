@@ -2569,6 +2569,19 @@ try {
         assert.equal(refused.status, 503);
         assert.deepEqual(await refused.json(), { error: 'native_agent_fenced' });
       }
+      const request = makeInput('ANSWER_ONLY', '1794740010.100001', 'fenced-intake');
+      const event = {
+        type: 'app_mention',
+        channel: request.channelId,
+        ts: request.rootTs,
+        user: request.userId,
+        text: request.text,
+      };
+      for (const expectedOwner of [undefined, owner]) {
+        await assert.rejects(adapter.mention(event, request.eventId, expectedOwner), {
+          code: 'native_agent_fenced',
+        });
+      }
       const released = await call('/native/unfence', { force: true });
       assert.equal(released.status, 200);
       assert.deepEqual(await released.json(), { ok: true });
