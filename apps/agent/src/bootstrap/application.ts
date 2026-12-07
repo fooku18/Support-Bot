@@ -261,6 +261,7 @@ export async function startNativeAnswerProcess(
                       ciFixMaxAttempts: coding.ciFixMaxAttempts,
                       mrDraft: coding.mrDraft,
                       mrReviewers: coding.mrReviewers,
+                      review: coding.review,
                     }
                   : {}),
               }),

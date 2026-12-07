@@ -57,6 +57,7 @@ export interface CodingBinding {
   mode: 'explore' | 'sandbox';
   /** `CODING_PUBLISH=on` (sandbox mode only): the `publish` tool and its receipts. */
   publish: boolean;
+  review?: boolean;
   /** Part of the execution policy hash of a coding run. */
   version: string;
   /** The coding store (workspaces, routes, watches); tests' bindings may have none. */
@@ -265,6 +266,7 @@ export function nativeCoding(options: {
   ciFixMaxAttempts?: number;
   mrDraft?: boolean;
   mrReviewers?: string[];
+  review?: boolean;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
@@ -322,6 +324,7 @@ export function nativeCoding(options: {
         }
       : { mode: 'explore' as const, version: 'explore-1' }),
     publish,
+    review: publish && options.review === true,
     storageDir: options.storageDir,
     sweep: (active) =>
       sweepWorkspaces({

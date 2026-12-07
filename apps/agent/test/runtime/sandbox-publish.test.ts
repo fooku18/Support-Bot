@@ -73,6 +73,7 @@ import {
   WORKSPACE_ID,
 } from '../infrastructure/sandbox/session-fixtures.js';
 import { testSelection } from '../model-fixture.js';
+import { scriptedAnthropic, type ScriptedReply } from '../scripted-anthropic.js';
 
 type Executable = { execute(args: unknown, context: unknown): Promise<unknown> };
 
@@ -491,6 +492,7 @@ describe('the publish tool', () => {
     expect(mr.description).toContain('## How I verified');
     expect(mr.description).toMatch(/\| `true` \| passed \| [0-9a-f]{12} \|/);
     expect(mr.description).not.toContain('Pipeline: running');
+    expect(mr.description).not.toContain('Independent review');
     expect(t.gate.receipts).toEqual([
       {
         project: PROJECT,
@@ -1229,6 +1231,89 @@ describe('the publish tool', () => {
       expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed']);
     },
   );
+});
+
+describe('the independent review (CODING_REVIEW=advise)', () => {
+  const models: Array<Awaited<ReturnType<typeof scriptedAnthropic>>> = [];
+  afterEach(async () => {
+    for (const model of models.splice(0)) await model.close();
+  });
+  const reviewed = async (replies: ScriptedReply[]) => {
+    const model = await scriptedAnthropic(replies);
+    models.push(model);
+    const t = await publishFixture();
+    t.confirm();
+    await t.nextRun({
+      deadlineAt: Date.now() + 600_000,
+      review: { model: () => model.binding, outputTokens: 256 },
+    });
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'export const fixed = true;\n',
+    });
+    await t.call('verify', { command: 'true' });
+    return { t, model };
+  };
+
+  it('reviews the verified change before the push with a fresh context and lists its findings in the task MR', async () => {
+    const { t, model } = await reviewed([
+      { tool: 'mastra_workspace_read_file', input: { path: `${SLUG}/src/util.js` } },
+      {
+        tool: 'report_review',
+        input: {
+          summary: 'Small change.',
+          findings: [
+            {
+              severity: 'follow-up',
+              file: `${SLUG}/src/util.js`,
+              line: 1,
+              reason: 'Ask @jane.doe about deployment-secret-value',
+            },
+          ],
+        },
+      },
+    ]);
+    await t.call('publish', publish);
+    const first = JSON.stringify(model.requests[0]!.messages);
+    expect(first).toContain(`Review the change to the checkout ${SLUG}`);
+    expect(first).toContain('+export const fixed = true;');
+    expect(first).toContain('## How I verified');
+    expect(first).not.toContain('Changes util.js.');
+    expect(JSON.stringify(model.requests[1]!.messages)).toContain('export const fixed = true;');
+    const description = t.gl.mrs[0]!.description;
+    expect(description).toContain('## Independent review');
+    expect(description).toContain('Advisory, does not block: 0 blocking, 1 follow-up');
+    expect(description).toContain(
+      `- **follow-up** \`${SLUG}/src/util.js:1\`: Ask @\u200bjane.doe about [redacted]`,
+    );
+    expect(description).not.toContain('deployment-secret-value');
+    expect(description.indexOf('Changes util.js.')).toBeLessThan(
+      description.indexOf('## Independent review'),
+    );
+    expect(t.logged.join('\n')).toMatch(
+      /coding review workspace=\S+ slug=\S+ outcome=reported blocking=0 followup=1 ms=\d+ model=reviewer/,
+    );
+    const requests = model.requests.length;
+    await t.call('publish', { ...publish, title: 'Same tree again' });
+    expect(model.requests).toHaveLength(requests);
+    expect(t.gl.mrs[0]!.description).toContain('Advisory, does not block: 0 blocking, 1 follow-up');
+  });
+
+  it('never reviews a tree that publish would refuse as unverified', async () => {
+    const { t, model } = await reviewed([{ text: 'never requested' }]);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await expect(t.call('publish', publish)).rejects.toThrow(/publication refused/);
+    expect(model.requests).toHaveLength(0);
+    expect(t.gl.writes()).toEqual([]);
+  });
+
+  it('publishes with the review unavailable when the reviewer fails', async () => {
+    const { t } = await reviewed([{ status: 500 }]);
+    expect(await t.text('publish', publish)).toMatch(/^Published /);
+    expect(t.gl.mrs[0]!.description).toContain('Review: unavailable (model error).');
+    expect(t.logged.join('\n')).toMatch(/outcome=unavailable:model-error/);
+  });
 });
 
 /** A media file in the sandbox's media directory, as screenshot and record_video keep them. */

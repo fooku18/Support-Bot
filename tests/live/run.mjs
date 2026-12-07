@@ -48,12 +48,13 @@ const QUESTION_POLLS = 4;
 /** Coding modes a scenario can require; the test instance rests in `off`.
  * `publish` is sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`),
  * which watches each task MR's pipeline and reports it without a fix run;
- * `babysit` is `publish` with a repair budget (`CI_FIX_MAX_ATTEMPTS` above 0). */
-export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit'];
+ * `babysit` is `publish` with a repair budget (`CI_FIX_MAX_ATTEMPTS` above 0);
+ * `review` is `publish` with `CODING_REVIEW=advise`. */
+export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit', 'review'];
 /** Coding modes with the sandbox tools (and the static sandbox's reset). */
-const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit'];
+const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit', 'review'];
 /** Coding modes with publication. */
-const PUBLISH_CODING_MODES = ['publish', 'babysit'];
+const PUBLISH_CODING_MODES = ['publish', 'babysit', 'review'];
 /** Every report that ends a pipeline watch says so (phase C). */
 const WATCH_END = 'The CI watch ends';
 export class LiveError extends Error {
@@ -464,7 +465,9 @@ export function validateScenario(value, file) {
  * newline is not significant); `media` is the number of uploads the bot
  * section must show; `followUp` asserts the earlier publication's MR with a
  * new commit; `acceptance` asserts the bot section shows the acceptance case
- * with a browser case's recordings labelled Before and After. The project is the live-test project
+ * with a browser case's recordings labelled Before and After; `review` (each
+ * publication of a `review` scenario, no other) asserts the reviewer's section
+ * with a report. The project is the live-test project
  * ({@link assertPublicationProject}).
  *
  * `watch` (the last step of a `babysit` scenario, which needs it, or of a
@@ -495,6 +498,7 @@ function validatePublications(steps, coding) {
         'followUp',
         'watch',
         'acceptance',
+        'review',
       ]) ||
       !/^[a-z0-9.-]+$/.test(p.host ?? '') ||
       !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(p.project ?? '') ||
@@ -505,6 +509,7 @@ function validatePublications(steps, coding) {
       (p.media !== undefined && (!Number.isSafeInteger(p.media) || p.media < 0 || p.media > 4)) ||
       (p.followUp !== undefined && p.followUp !== true) ||
       (p.acceptance !== undefined && p.acceptance !== true) ||
+      (p.review === true) !== (coding === 'review') ||
       // A follow-up needs an earlier publication; the first one is never one.
       (p.followUp === true) !== earlier ||
       step.question ||
@@ -1470,7 +1475,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         console.log(JSON.stringify({requests,inference}));
       } else if(op==='coding') {
         const mode=(process.env.CODING_MODE||'').trim()||'off';
-        console.log(JSON.stringify({mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':'publish'):mode}));
+        console.log(JSON.stringify({mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':(process.env.CODING_REVIEW||'').trim()==='advise'?'review':'publish'):mode}));
       } else if(op==='model') {
         console.log(JSON.stringify(await call('http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT+'/agents/model',process.env.SERVICE_TOKEN,body)));
       } else if(op==='identity'||op==='publication') {
@@ -1722,6 +1727,9 @@ export function assertPublication(inspection, fixture, observed, previous) {
     !bot.includes(`Commit: ${e.commit}`)
   )
     throw new LiveError('published_mr_description_mismatch');
+  const review = bot.includes('## Independent review');
+  if (review !== (fixture.review === true) || bot.includes('Review: unavailable'))
+    throw new LiveError('published_review_section_mismatch');
   // The bot section links exactly the receipt's media, at least the declared number.
   const uploads = [...bot.matchAll(UPLOAD_MARKDOWN)].map((m) => m[1]).sort();
   if (
@@ -3099,6 +3107,12 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
         .filter((a, i) => scenario.steps[i]?.route)
         .map((a) => [a.runId, catalogModel(report.planningModel) ?? null]),
     ]);
+    const asked = (m, want) =>
+      m.route === want.route &&
+      m.model === want.model &&
+      Number.isSafeInteger(m.requests) &&
+      m.requests >= 1;
+    const reviewed = scenario.coding === 'review';
     if (
       !stub &&
       (!Array.isArray(inference) ||
@@ -3107,15 +3121,21 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
           const other = roleModels.get(runId);
           if (other === null) return true;
           const want = other ?? selection;
+          const allowed = reviewed && other ? [want, selection] : [want];
           return (
-            models.length !== 1 ||
-            models[0].route !== want.route ||
-            models[0].model !== want.model ||
-            (!other && models[0].connection !== selection.connection) ||
-            !Number.isSafeInteger(models[0].requests) ||
-            models[0].requests < 1
+            !Array.isArray(models) ||
+            models.length < 1 ||
+            models.length > allowed.length ||
+            !models.some((m) => asked(m, want)) ||
+            !models.every((m) => allowed.some((a) => asked(m, a))) ||
+            (!other && models[0].connection !== selection.connection)
           );
-        }))
+        }) ||
+        (reviewed &&
+          roleModels.size > 0 &&
+          !inference.some(
+            ({ runId, models }) => roleModels.get(runId) && models.some((m) => asked(m, selection)),
+          )))
     )
       throw new LiveError('provider_inference_identity_mismatch');
     save();

@@ -272,6 +272,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `coding-plan-callers.json` | `gitlab`                                      | As `coding-sandbox.json`, plus the [caller fixture files](../tests/live/fixtures/gitlab-project/README.md) | The plan of a renamed function lists its caller in another file, checked by the harness                                                  |
 | `coding-publish.json`      | `gitlab`                                      | As `coding-sandbox.json`, plus [publication](live-test-setup.md#coding-publish)                            | A verified change with a screenshot published to a task MR, then a follow-up commit to the same MR                                       |
 | `coding-babysit.json`      | `gitlab`                                      | As `coding-publish.json`, plus [a runner for `lint`](live-test-setup.md#coding-babysit)                    | The task MR opens as a draft, its pipeline fails, a fix run publishes to the same MR, the watch marks it ready and reports the pass once |
+| `coding-review.json`       | `gitlab`                                      | As `coding-publish.json`                                                                                   | With `CODING_REVIEW=advise`, the answer model reviews the alternate coding model's change and the task MR shows its findings             |
 | `service-tools.json`       | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                                | The model picks each read-only service tool                                                                                              |
 | `web-search.json`          | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`                   | Hosted search within the selected provider                                                                                               |
 | `web-fetch.json`           | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6                             | Direct page fetch                                                                                                                        |
@@ -712,12 +713,13 @@ scenario needs and back:
    after a failure, a block or an interrupt.
 
 A scenario with `"coding": "explore"`, `"coding": "sandbox"`,
-`"coding": "publish"` or `"coding": "babysit"` runs only with the agent in
+`"coding": "publish"`, `"coding": "babysit"` or `"coding": "review"` runs only with the agent in
 that coding mode, and every other scenario only with coding off. `publish` is
 sandbox mode with `CODING_PUBLISH=on` (`--coding-mode publish`); `babysit` is
 publish mode with a repair budget, `CI_FIX_MAX_ATTEMPTS` above 0
 (`--coding-mode babysit` sets 1), and draft task MRs (`CODING_MR_DRAFT=on`, no
-reviewers: the test project's only other member is the maintainer).
+reviewers: the test project's only other member is the maintainer);
+`review` is publish mode with `CODING_REVIEW=advise` (`--coding-mode review`).
 Publication always watches its pipelines: the last step of a `publish`
 scenario may wait for the watch's report with `fixRuns: 0`, and a `babysit`
 scenario's must. Before each scenario the

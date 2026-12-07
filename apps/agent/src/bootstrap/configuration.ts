@@ -56,6 +56,7 @@ export type CodingConfiguration =
       ciFixMaxAttempts: number;
       mrDraft: boolean;
       mrReviewers: string[];
+      review: boolean;
     };
 
 export interface AgentConfiguration {
@@ -111,6 +112,9 @@ export function codingConfiguration(
   const mrDraft = choice(env, 'CODING_MR_DRAFT', ['off', 'on'] as const, 'off');
   if (mrDraft === 'on' && publish !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_DRAFT=on requires CODING_PUBLISH=on');
+  const review = choice(env, 'CODING_REVIEW', ['off', 'advise'] as const, 'off');
+  if (review === 'advise' && publish !== 'on')
+    throw new RuntimeConfigurationError('CODING_REVIEW=advise requires CODING_PUBLISH=on');
   const mrReviewers = reviewers(env);
   if (mrReviewers.length > 0 && mrDraft !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on');
@@ -137,6 +141,7 @@ export function codingConfiguration(
     ciFixMaxAttempts: ciFix,
     mrDraft: mrDraft === 'on',
     mrReviewers,
+    review: review === 'advise',
   };
 }
 

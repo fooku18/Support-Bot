@@ -380,10 +380,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * an answer run routes a change request to the planning model, a run
      * that planned hands its confirmed plan to the coding model.
      */
-    const otherModel = (phase: RunPhase) => {
-      if (!options.send) return undefined;
+    const alternateModel = (phase: RunPhase) => {
       const next = resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, phase);
-      return next && !sameModelConversation(next, model) ? (next.label ?? next.key) : undefined;
+      return next && !sameModelConversation(next, model) ? next : undefined;
+    };
+    const otherModel = (phase: RunPhase) => {
+      const next = options.send ? alternateModel(phase) : undefined;
+      return next && (next.label ?? next.key);
     };
     // Coding: only for a channel whose GitLab instance is ready for this run.
     const codingContext = await options.coding?.prepare({
@@ -407,11 +410,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           const codingDestination = r.accepted.phase !== 'coding' && otherModel('coding');
           const planningDestination =
             (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
+          const runSeq = await sequence(r);
           const binding = await createSandboxBinding({
             ...codingContext,
             workspaceId: digest(r.task_key),
             runId: r.run_id,
-            runSeq: await sequence(r),
+            runSeq,
             signal: signal.signal,
             authorize: () => guard('gitlab'),
             // The run's budget less the time its final answer needs.
@@ -469,6 +473,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             // CODING_PUBLISH=on: the publish tool, under the run's GitLab authority.
             ...(options.coding?.publish
               ? { publication: publicationGate(r, () => guard('gitlab')) }
+              : {}),
+            ...(options.coding?.review
+              ? {
+                  review: {
+                    model: () =>
+                      options.bindModel(
+                        alternateModel('planning') ?? alternateModel('answer') ?? model,
+                        r.accepted,
+                        { runId: r.run_id, runSeq },
+                      ),
+                    outputTokens: options.limits.outputTokens,
+                  },
+                }
               : {}),
             // A confirmed publication starts the pipeline watch.
             ...(ciWatch

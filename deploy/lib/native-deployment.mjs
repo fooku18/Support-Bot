@@ -18,15 +18,18 @@ export const MODEL_MODE_FILE = 'model-mode';
 export const MODEL_MODES = ['gateway', 'stub'];
 /** The coding mode of the last test:stack:up (`off` unless asked for). Env files never select it. */
 export const CODING_MODE_FILE = 'coding-mode';
-export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish', 'babysit'];
+export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish', 'babysit', 'review'];
 /**
  * `publish` is sandbox mode with `CODING_PUBLISH=on` on the agent and the CLI
  * runtime: the pipeline watch reports each task MR's pipeline, with no fix
  * run (`CI_FIX_MAX_ATTEMPTS=0`); `babysit` is `publish` with a repair budget
  * (`CI_FIX_MAX_ATTEMPTS=1`: at most one fix run per watch) and draft task
- * merge requests (`CODING_MR_DRAFT=on`), which the watch marks ready.
+ * merge requests (`CODING_MR_DRAFT=on`), which the watch marks ready;
+ * `review` is `publish` with the reviewer run before each push
+ * (`CODING_REVIEW=advise`).
  */
-export const usesSandbox = (mode) => mode === 'sandbox' || mode === 'publish' || mode === 'babysit';
+export const usesSandbox = (mode) =>
+  mode === 'sandbox' || mode === 'publish' || mode === 'babysit' || mode === 'review';
 /** The fix runs a babysit test stack allows per watch. */
 export const BABYSIT_FIX_ATTEMPTS = 1;
 export function readCodingMode(dir) {
@@ -271,6 +274,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
           'NATIVE_TEST_CODING_PUBLISH',
           'NATIVE_TEST_CI_FIX_MAX_ATTEMPTS',
           'NATIVE_TEST_CODING_MR_DRAFT',
+          'NATIVE_TEST_CODING_REVIEW',
           'NATIVE_GATEWAY_KEYS_FILE',
           'CLAUDE_MODELS',
           'CLAUDE_DEFAULT_MODEL',
@@ -303,7 +307,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     overrides: {
       ...(modelMode === 'stub' ? { NATIVE_MODEL_STUB: '1' } : {}),
       // The test stack's coding mode comes from the command, never the env file.
-      ...(codingMode === 'publish' || codingMode === 'babysit'
+      ...(codingMode === 'publish' || codingMode === 'babysit' || codingMode === 'review'
         ? { NATIVE_TEST_CODING_MODE: 'sandbox', NATIVE_TEST_CODING_PUBLISH: 'on' }
         : codingMode !== 'off'
           ? { NATIVE_TEST_CODING_MODE: codingMode }
@@ -314,6 +318,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
             NATIVE_TEST_CODING_MR_DRAFT: 'on',
           }
         : {}),
+      ...(codingMode === 'review' ? { NATIVE_TEST_CODING_REVIEW: 'advise' } : {}),
     },
     // How web_fetch reaches pages: the isolated web runtime, the Gemini page
     // reader (gateway mode only: stub mode mounts no model credentials), or none.

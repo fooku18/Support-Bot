@@ -63,6 +63,7 @@ services:
       CI_FIX_MAX_ATTEMPTS: ${NATIVE_TEST_CI_FIX_MAX_ATTEMPTS:-0}
       # On only with test:stack:up --coding-mode babysit: draft task MRs, marked ready on green.
       CODING_MR_DRAFT: ${NATIVE_TEST_CODING_MR_DRAFT:-off}
+      CODING_REVIEW: ${NATIVE_TEST_CODING_REVIEW:-off}
       ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]

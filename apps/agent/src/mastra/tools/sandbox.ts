@@ -102,10 +102,12 @@ import {
   MAX_PUBLISH_TITLE,
   publishCheckout,
   type MediaFile,
+  verificationSection,
 } from '../../domain/publication/publish-project.js';
 import {
   bundleApprovedProject,
   changedPaths,
+  checkoutDiff,
   mirrorChanges,
 } from '../../domain/publication/publisher.js';
 import { ROUTE_TEXT_MAX } from '../../domain/sandbox/route.js';
@@ -179,7 +181,9 @@ import {
 } from '../../infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
-import { BoundedFilesystem, readToolConfig } from './coding.js';
+import { BoundedFilesystem, readOnlyWorkspace, readToolConfig } from './coding.js';
+import type { ModelBinding } from '../../integrations/providers/access.js';
+import { reviewCounts, reviewSection, runReview, type ReviewOutcome } from '../agents/reviewer.js';
 import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-workspace.js';
 
 /** Every tool sandbox mode registers, in a fixed order. */
@@ -452,7 +456,14 @@ export interface SandboxToolsContext extends CodingContext {
    * the only one `publish` takes in this run.
    */
   fixOf?: string;
+  review?: { model(): ModelBinding; outputTokens: number };
 }
+
+const REVIEW_TIMEOUT_MS = 300_000;
+const REVIEW_MIN_MS = 60_000;
+const REVIEW_PUBLISH_MS = 120_000;
+const REVIEW_DIFF_CHARS = 60_000;
+const REVIEW_RULES_CHARS = 32_000;
 
 export interface SandboxBinding {
   tools: ToolsInput;
@@ -1213,6 +1224,92 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     return drift.section;
   };
 
+  const reviewWorkspace = context.review
+    ? readOnlyWorkspace(`sandbox-review-${context.workspaceId}`, mirrorFilesystem, () =>
+        context.authorize(),
+      )
+    : undefined;
+
+  const reviewInput = async (record: CheckoutRecord) => {
+    const confirmation = readPlanConfirmation(paths);
+    const plan = confirmation?.plan
+      ? renderPlanForImplementer(
+          confirmation.plan,
+          confirmation.searches ?? [],
+          confirmation.unchecked ?? [],
+          readPlanRun(paths, confirmation.runId).request,
+        )
+      : 'No confirmed plan is stored for this change.';
+    const { digest, diff, checks } = await withMirrorLock(context.workspaceId, async () => {
+      const dir = checkoutDir(record.slug);
+      const current = mirror.resolve(record.projectId);
+      const tree = await checkoutDigest(dir, SANDBOX_TREE_POLICY);
+      refuseUnverified(current, tree);
+      return {
+        digest: tree,
+        diff: await checkoutDiff(dir, record.baseCommit, REVIEW_DIFF_CHARS, context.signal),
+        checks: verificationSection(current, tree, false, context.redact),
+      };
+    });
+    await rules.seed();
+    const fence = '`'.repeat(
+      Math.max(3, ...[...diff.matchAll(/`+/g)].map((run) => run[0].length + 1)),
+    );
+    const text = [
+      `Review the change to the checkout ${record.slug} (project ${record.project}, based on ${record.baseBranch}). Paths in the workspace tools start with ${record.slug}/.`,
+      plan,
+      `# Diff against the base\n\n${fence}diff\n${diff}\n${fence}`,
+      `# Checks the author ran\n\n${checks}`,
+      `# Repository rules\n\n${rules.message(REVIEW_RULES_CHARS) ?? 'None found.'}`,
+    ].join('\n\n');
+    return { key: `${record.slug}:${digest}`, text };
+  };
+
+  const reviewed = new Map<string, string>();
+
+  const reviewCheckout = async (
+    record: CheckoutRecord,
+    review: NonNullable<SandboxToolsContext['review']>,
+  ): Promise<string> => {
+    const started = Date.now();
+    const timeoutMs = Math.min(REVIEW_TIMEOUT_MS, context.deadlineAt - REVIEW_PUBLISH_MS - started);
+    let outcome: ReviewOutcome = { unavailable: 'no time' };
+    let model = 'none';
+    let key: string | undefined;
+    if (timeoutMs >= REVIEW_MIN_MS)
+      try {
+        const input = await reviewInput(record);
+        key = input.key;
+        const earlier = reviewed.get(key);
+        if (earlier !== undefined) return earlier;
+        const binding = review.model();
+        model = binding.selection.key;
+        outcome = await runReview({
+          model: binding,
+          beforeDispatch: context.authorize,
+          workspace: reviewWorkspace!,
+          input: input.text,
+          signal: context.signal,
+          timeoutMs,
+          outputTokens: review.outputTokens,
+        });
+      } catch (error) {
+        context.signal.throwIfAborted();
+        if (error instanceof CheckoutError) throw error;
+        outcome = { unavailable: 'error' };
+        context.log.warn(
+          `coding review failed workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+        );
+      }
+    const counts = reviewCounts(outcome);
+    context.log.info(
+      `coding review workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} outcome=${'report' in outcome ? 'reported' : `unavailable:${outcome.unavailable.replace(/\s+/g, '-')}`} blocking=${counts.blocking} followup=${counts.followUp} ms=${Date.now() - started} model=${model}`,
+    );
+    const section = reviewSection(outcome);
+    if (key !== undefined && 'report' in outcome) reviewed.set(key, section);
+    return section;
+  };
+
   const publishTool = (publication: PublicationGate) =>
     createTool({
       id: 'publish',
@@ -1317,9 +1414,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 throw error;
               }
             }
-            const beyond = await beyondPlan(record, args.planDeviations ?? []);
-            const description = beyond
-              ? [args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - beyond.length - 2), beyond]
+            const sections = [
+              await beyondPlan(record, args.planDeviations ?? []),
+              context.review ? await reviewCheckout(record, context.review) : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+            const description = sections
+              ? [
+                  args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - sections.length - 2),
+                  sections,
+                ]
                   .filter(Boolean)
                   .join('\n\n')
               : args.description;

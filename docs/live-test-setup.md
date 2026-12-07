@@ -542,8 +542,8 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 ## The coding sandbox
 
 Opt-in, for `coding-sandbox.json`, `coding-rules.json`, `coding-plan-callers.json`,
-`coding-publish.json` and `coding-babysit.json` (T5) and only on a test instance.
-`test:stack:up --coding-mode sandbox` (or `publish` or `babysit`) adds
+`coding-publish.json`, `coding-babysit.json` and `coding-review.json` (T5) and only on a test instance.
+`test:stack:up --coding-mode sandbox` (or `publish`, `babysit` or `review`) adds
 `deploy/compose.sandbox.yaml`:
 
 - **`sandbox`**: `support-agent/sandbox:$NATIVE_IMAGE_TAG` under runc with
@@ -601,8 +601,8 @@ with a caller in another file for the plan to list.
 
 ## Coding publish
 
-`coding-publish.json` and `coding-babysit.json` (T5) are the scenarios that
-write to GitLab, under the [GitLab write
+`coding-publish.json`, `coding-babysit.json` and `coding-review.json` (T5) are
+the scenarios that write to GitLab, under the [GitLab write
 exception](live-test-rules.md#what-tests-may-do). In one
 thread the agent clones the live-test project, proposes a plan, and after a
 plain `Confirm plan` reply writes `SUPPORT_AGENT_PUBLISH.md`, verifies it,
@@ -675,6 +675,21 @@ after it: the same merge request at a new commit with the fixed file, read
 back as for `coding-publish.json`. The fix run's model requests count toward
 the scenario's budget. Besides `coding-publish.json`'s evidence, each run
 leaves a failed and a passed merge request pipeline on GitLab.
+
+## Coding review
+
+`coding-review.json` (T5) tests [the independent
+review](sandbox.md#independent-review) on the same project, with the same
+prerequisites as `coding-publish.json` and two catalog models.
+`test:stack:up --coding-mode review` (or `--switch-mode`) starts publish
+mode with `CODING_REVIEW=advise`. The driver sets the alternate model as
+the channel's coding and planning model, so the request is routed, the
+plan is confirmed with a plain `Confirm plan` reply, and the alternate
+model writes and publishes `SUPPORT_AGENT_REVIEW.md`. The task merge
+request's bot section must hold the reviewer's section with a report (not
+"Review: unavailable"), and the publishing run must have asked the
+channel's answer model as well, for the review. In every other publish
+scenario the section must be absent.
 
 ## Troubleshooting
 

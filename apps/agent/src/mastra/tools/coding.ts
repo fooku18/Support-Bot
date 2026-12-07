@@ -48,6 +48,24 @@ export function readToolConfig(enabled: (name: string) => boolean) {
   );
 }
 
+/** A workspace with only the read tools: no writes, commands, LSP, exports or browser. */
+export function readOnlyWorkspace(
+  id: string,
+  filesystem: LocalFilesystem,
+  authorize?: () => Promise<void>,
+): Workspace {
+  return new Workspace({
+    id,
+    filesystem,
+    tools: {
+      enabled: false,
+      ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
+      ...readToolConfig(() => true),
+      ...(authorize ? { hooks: { beforeToolCall: authorize, afterToolCall: authorize } } : {}),
+    },
+  });
+}
+
 /** The checkouts' file system, refusing to load a file above `MAX_READ_BYTES`. */
 export class BoundedFilesystem extends LocalFilesystem {
   override async readFile(...args: Parameters<LocalFilesystem['readFile']>) {
@@ -114,24 +132,11 @@ export async function createExploreBinding(
     signal: context.signal,
     transportUrl: context.transportUrl,
   });
-  const workspace = new Workspace({
-    id: `coding-${context.workspaceId}`,
-    filesystem: new BoundedFilesystem({
-      basePath: paths.checkouts,
-      contained: true,
-      allowedPaths: [],
-    }),
-    // Only the read facilities: no writes, commands, LSP, exports or browser.
-    tools: {
-      enabled: false,
-      ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
-      ...readToolConfig(() => true),
-      hooks: {
-        beforeToolCall: () => context.authorize(),
-        afterToolCall: () => context.authorize(),
-      },
-    },
-  });
+  const workspace = readOnlyWorkspace(
+    `coding-${context.workspaceId}`,
+    new BoundedFilesystem({ basePath: paths.checkouts, contained: true, allowedPaths: [] }),
+    () => context.authorize(),
+  );
   const guarded = async <T>(work: () => Promise<T>) => {
     await context.authorize();
     const result = await work();

@@ -65,7 +65,7 @@ same rules, except where a rule says "stub suite only".
   channel. Its token is scoped to the test group. Assert only facts of the
   test projects named in the scenario fixtures.
 - **GitLab writes (the one exception, gateway suite only):** the coding
-  publication scenarios (`coding-publish`, `coding-babysit`) may let the
+  publication scenarios (`coding-publish`, `coding-babysit`, `coding-review`) may let the
   agent create and update its task merge request, upload a screenshot or
   video to it and push its task branch (`support-agent/<workspace>`), also
   from the fix run of its pipeline watch (`coding-babysit`: the same task

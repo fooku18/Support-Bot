@@ -4116,6 +4116,24 @@ describe('publish scenarios', () => {
       expect(() => validateScenario({ ...resolved(), ...change })).toThrow();
   });
 
+  it('validates the shipped review scenario: every publication of a review stack has the review, no other', () => {
+    const review = resolveScenarioFixtures(
+      JSON.parse(fs.readFileSync('tests/live/scenarios/coding-review.json', 'utf8')),
+      LIVE_PROJECT_ENV,
+    );
+    expect(validateScenario(review)).toEqual(review);
+    expect(review).toMatchObject({ coding: 'review', codingModel: 'alternate' });
+    expect(review.steps[1].publication.review).toBe(true);
+    expect(() => validateScenario({ ...review, coding: 'publish' })).toThrow(
+      'invalid_publication_fixture',
+    );
+    delete review.steps[1].publication.review;
+    expect(() => validateScenario(review)).toThrow('invalid_publication_fixture');
+    const value = resolved();
+    value.steps[1].publication.review = true;
+    expect(() => validateScenario(value)).toThrow('invalid_publication_fixture');
+  });
+
   it('refuses every malformed publication fixture', () => {
     const variant = (change: (steps: Step[]) => void) => {
       const value = resolved();
@@ -4344,6 +4362,31 @@ describe('publish scenarios', () => {
       'published_media_missing',
       (o: Observed) => (o.mr!.description = description(commit(1), [upload(2)])),
     );
+    const reviewing = { ...fixture, review: true };
+    const reviewSection = (text: string) => {
+      const value = observed();
+      value.mr!.description = String(value.mr!.description).replace(
+        `[task:${workspace}]`,
+        `${text}\n[task:${workspace}]`,
+      );
+      return value;
+    };
+    const reported = reviewSection('## Independent review\n\n<details>No findings.</details>');
+    expect(() => assertPublication(inspection(), reviewing, reported, undefined)).not.toThrow();
+    expect(() => assertPublication(inspection(), fixture, reported, undefined)).toThrow(
+      'published_review_section_mismatch',
+    );
+    expect(() => assertPublication(inspection(), reviewing, observed(), undefined)).toThrow(
+      'published_review_section_mismatch',
+    );
+    expect(() =>
+      assertPublication(
+        inspection(),
+        reviewing,
+        reviewSection('## Independent review\n\nReview: unavailable (timeout).'),
+        undefined,
+      ),
+    ).toThrow('published_review_section_mismatch');
     // `acceptance`: the bot section shows the case and both labelled recordings.
     const accepting = { ...fixture, acceptance: true };
     expect(() => assertPublication(inspection(), accepting, observed(), undefined)).toThrow(
@@ -4850,6 +4893,9 @@ describe('babysit scenarios', () => {
     expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '1' })).toBe('babysit');
     expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: ' 3\n' })).toBe('babysit');
     expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '0' })).toBe('publish');
+    expect(mode({ ...publish, CODING_REVIEW: ' advise\n' })).toBe('review');
+    expect(mode({ ...publish, CODING_REVIEW: 'off' })).toBe('publish');
+    expect(mode({ CODING_MODE: 'sandbox', CODING_REVIEW: 'advise' })).toBe('sandbox');
     expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '' })).toBe('publish');
     expect(mode(publish)).toBe('publish');
     expect(mode({ CODING_MODE: 'sandbox', CI_FIX_MAX_ATTEMPTS: '1' })).toBe('sandbox');

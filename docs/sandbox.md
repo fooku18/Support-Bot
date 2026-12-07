@@ -1308,6 +1308,36 @@ the watch's read of that pass saw the merge request as a draft, among them `repa
 person must do. A failed ready write names the merge request with its link
 like the watch's other blocker reports.
 
+### Independent review
+
+`CODING_REVIEW=advise` (needs `CODING_PUBLISH=on`; default `off`) runs a
+reviewer before each push. Once `publish` has checked the verification
+and the plan, a separate model run with a fresh context gets the confirmed
+plan with the original request, the diff against the checkout's base
+commit (at most 60,000 characters), the "How I verified" checks and the
+repository rule files. It reads the checkouts with the read-only workspace
+tools (`read_file`, `list_files`, `grep`, `file_stat`) for at most 15 steps
+and reports through `report_review`: up to 12 findings, each `blocking` or
+`follow-up` with a file, an optional line and a reason, plus a summary.
+
+The findings go into the task merge request's bot section as
+`## Independent review`, collapsed and marked advisory, after the model's
+description. They never block the publication. Without a report (a
+timeout, a provider error, no `report_review` call, or less than a minute
+left in the run) the section says "Review: unavailable (reason)" and
+publication goes ahead. The review gets at most 5 minutes and leaves 2
+minutes of the run for the publication itself. The coding run waits in
+`publish` meanwhile, and the run's cancel stops the review. A later
+`publish` in the same run on the same tree reuses the report.
+
+The reviewer runs on the channel's planning model, else its answer model,
+whichever first is another model conversation than the publishing run's,
+and otherwise on the run's own model. Its requests are the run's in the
+cost ledger. Each review logs `coding review workspace slug outcome blocking
+followup ms model`. The section text passes the run's redaction; HTML is escaped,
+`@` in it mentions no one and no line starts with a quick action. Advise changes neither the coding run's tools nor its
+instructions, so switching it leaves the execution policy hash alone.
+
 ## `admin-cli sandbox-check`
 
 The deployment's self-test of the sandbox path: run from the runtime image as

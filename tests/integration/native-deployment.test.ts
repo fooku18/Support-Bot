@@ -76,7 +76,7 @@ function fixture() {
   fs.writeFileSync(
     path.join(dir, 'docker.cjs'),
     `const fs=require('fs'),root=__dirname,a=process.argv.slice(2);
-fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT})+String.fromCharCode(10));
+fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT,review:process.env.NATIVE_TEST_CODING_REVIEW})+String.fromCharCode(10));
 if(a[0]==='ps') console.log('owned');
 else if(a[0]==='inspect') console.log(fs.readFileSync(root+'/services.json','utf8'));
 else if(a.includes('exec')) {
@@ -120,6 +120,7 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     publish?: string;
     ciFix?: string;
     draft?: string;
+    review?: string;
   }> =>
     fs.existsSync(path.join(dir, 'calls.jsonl'))
       ? fs
@@ -1086,6 +1087,46 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     ).toBe(true);
     // The env file can't switch it on.
     Object.assign(f.env, { NATIVE_TEST_CODING_PUBLISH: 'on' });
+    f.save();
+    const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
+  });
+
+  it('--coding-mode review is publish mode with the reviewer in advise; no other mode and no env file sets it', () => {
+    const f = fixture();
+    Object.assign(f.env, SANDBOX_ENV);
+    f.save();
+    fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
+    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'review']);
+    expect(up.status, up.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('review\n');
+    const compose = f.calls().filter((c) => c.args[0] === 'compose');
+    expect(
+      compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.sandbox.yaml'))),
+    ).toBe(true);
+    expect(
+      compose.every(
+        (c) =>
+          c.coding === 'sandbox' &&
+          c.publish === 'on' &&
+          c.review === 'advise' &&
+          c.ciFix === undefined &&
+          c.draft === undefined,
+      ),
+    ).toBe(true);
+    const mark = f.calls().length;
+    for (const mode of ['off', 'explore', 'sandbox', 'publish', 'babysit']) {
+      const other = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', mode]);
+      expect(other.status, other.stderr).toBe(0);
+    }
+    expect(
+      f
+        .calls()
+        .slice(mark)
+        .every((c) => c.review === undefined),
+    ).toBe(true);
+    f.env.NATIVE_TEST_CODING_REVIEW = 'advise';
     f.save();
     const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
     expect(refused.status).toBe(2);

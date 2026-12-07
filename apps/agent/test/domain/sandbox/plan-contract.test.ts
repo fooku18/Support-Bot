@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CheckoutRecord } from '../../../src/domain/publication/checkouts.js';
-import { changedPaths } from '../../../src/domain/publication/publisher.js';
+import { changedPaths, checkoutDiff } from '../../../src/domain/publication/publisher.js';
 import {
   checkPlan,
   normalizePlan,
@@ -405,6 +405,47 @@ describe('changedPaths', () => {
     const { changed, moved } = await changedPaths(dir, base);
     expect(changed.sort()).toEqual(['copy.ts', 'src.ts']);
     expect(moved).toEqual([]);
+  });
+});
+
+describe('checkoutDiff', () => {
+  it('shows modified, added, deleted and renamed files against the base commit without touching the index', async () => {
+    const w = workspace({
+      [APP]: {
+        'a.ts': 'a\n',
+        'b.ts': 'b\n',
+        'old.ts': 'a file long enough for rename detection to pair it up\n',
+      },
+    });
+    const dir = w.dirOf(APP);
+    const base = git(dir, ['rev-parse', 'HEAD']);
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'changed\n');
+    fs.rmSync(path.join(dir, 'b.ts'));
+    fs.renameSync(path.join(dir, 'old.ts'), path.join(dir, 'new.ts'));
+    fs.writeFileSync(path.join(dir, 'added.ts'), 'added\n');
+    const status = git(dir, ['status', '--porcelain']);
+    const diff = await checkoutDiff(dir, base, 60_000);
+    for (const part of [
+      '+changed',
+      '-a',
+      'deleted file mode',
+      'rename from old.ts',
+      'rename to new.ts',
+      '+added',
+      '4 files changed',
+    ])
+      expect(diff).toContain(part);
+    expect(git(dir, ['status', '--porcelain'])).toBe(status);
+  });
+
+  it('cuts a long diff and says how much is left out', async () => {
+    const w = workspace({ [APP]: { 'a.ts': 'a\n' } });
+    const dir = w.dirOf(APP);
+    const base = git(dir, ['rev-parse', 'HEAD']);
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'x'.repeat(5000));
+    const diff = await checkoutDiff(dir, base, 1000);
+    expect(diff).toMatch(/\n\[… \d+ more characters; read the files for the rest\]$/);
+    expect(diff.length).toBeLessThan(1100);
   });
 });
 

@@ -1,0 +1,43 @@
+{
+  "name": "native-coding-review-advise-before-publish",
+  "covers": [
+    "with coding review in advise mode an independent reviewer reports before the push and the task mr shows its findings",
+    "the reviewer runs on the channel answer model when another model wrote the code"
+  ],
+  "budget": {
+    "turns": 2,
+    "modelRequests": 70
+  },
+  "mode": "tools",
+  "coding": "review",
+  "codingModel": "alternate",
+  "requires": ["gitlab"],
+  "steps": [
+    {
+      "prompt": "Please add a file SUPPORT_AGENT_REVIEW.md to GitLab project {{gitlab.project}} in the coding sandbox and publish it as a merge request. Clone the project with clone_repository with ref {{gitlab.targetBranch}} first; the plan's goal names the branch the clone started from. Its acceptance case is that this command passes: grep -qx 'coding-review v1' SUPPORT_AGENT_REVIEW.md, observed on the command line, with no base comparison because the file is new. Run nothing before the plan is confirmed. After the confirmation do exactly this and nothing else: 1. Write SUPPORT_AGENT_REVIEW.md in the root of the checkout with exactly one line: coding-review v1 2. Run verify with exactly this command: grep -qx 'coding-review v1' SUPPORT_AGENT_REVIEW.md 3. Run the acceptance tool with phase candidate and the same command. 4. Call publish with the title Add SUPPORT_AGENT_REVIEW.md and a one-sentence description. Then reply in plain text with the merge request URL.",
+      "contains": ["Confirm plan", "{{gitlab.targetBranch}}", "Acceptance case:"],
+      "question": true,
+      "route": true
+    },
+    {
+      "prompt": "Confirm plan",
+      "mention": false,
+      "resume": true,
+      "contains": ["Verified publication:", "support-agent/"],
+      "sandbox": true,
+      "publication": {
+        "host": "{{gitlab.host}}",
+        "project": "{{gitlab.project}}",
+        "projectId": "{{gitlab.projectId}}",
+        "targetBranch": "{{gitlab.targetBranch}}",
+        "files": [
+          {
+            "path": "SUPPORT_AGENT_REVIEW.md",
+            "content": "coding-review v1\n"
+          }
+        ],
+        "review": true
+      }
+    }
+  ]
+}

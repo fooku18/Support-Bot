@@ -169,6 +169,21 @@ const cases: Case[] = [
     mode: 'sandbox' as const,
   },
   {
+    name: 'review in advise with publish',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_REVIEW: 'advise' },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'review without publish',
+    env: { ...sandbox, CODING_REVIEW: 'advise' },
+    refused: 'CODING_REVIEW=advise requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'an unknown review value',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_REVIEW: 'enforce' },
+    refused: 'CODING_REVIEW must be one of off, advise',
+  },
+  {
     name: 'draft merge requests without publish',
     env: { ...sandbox, CODING_MR_DRAFT: 'on' },
     refused: 'CODING_MR_DRAFT=on requires CODING_PUBLISH=on',
@@ -487,6 +502,14 @@ describe('the coding switches', () => {
         { cli: true },
       ),
     ).toMatchObject({ mrDraft: true, mrReviewers: ['codereviewer', 'jane.doe'] });
+  });
+
+  it('reports the review: off by default, on under advise', () => {
+    const publish = { ...service, ...sandbox, CODING_PUBLISH: 'on' };
+    expect(codingConfiguration(publish, { cli: true })).toMatchObject({ review: false });
+    expect(
+      codingConfiguration({ ...publish, CODING_REVIEW: 'advise' }, { cli: true }),
+    ).toMatchObject({ review: true });
   });
 
   it('prints no configured value', () => {

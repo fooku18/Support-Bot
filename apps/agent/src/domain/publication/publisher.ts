@@ -446,11 +446,12 @@ export async function grepCommit(
   );
 }
 
-export async function changedPaths(
+async function withIntentIndex<T>(
   dir: string,
   commit: string,
-  signal?: AbortSignal,
-): Promise<{ changed: string[]; moved: string[] }> {
+  signal: AbortSignal | undefined,
+  work: (env: Record<string, string>) => Promise<T>,
+): Promise<T> {
   if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'changed-paths-'));
   const index = path.join(scratch, 'index');
@@ -460,6 +461,18 @@ export async function changedPaths(
     if (fs.existsSync(current)) fs.copyFileSync(current, index);
     else await git(['read-tree', commit], dir, env, 60_000, undefined, signal);
     await git(['add', '--all', '--intent-to-add'], dir, env, 60_000, undefined, signal);
+    return await work(env);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export async function changedPaths(
+  dir: string,
+  commit: string,
+  signal?: AbortSignal,
+): Promise<{ changed: string[]; moved: string[] }> {
+  return withIntentIndex(dir, commit, signal, async (env) => {
     const records: string[] = [];
     await gitRecords(
       ['diff', '--name-status', '-z', '-M', '--no-ext-diff', commit, '--'],
@@ -478,9 +491,35 @@ export async function changedPaths(
       changed.push(records[++i]!);
     }
     return { changed, moved };
-  } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
+  });
+}
+
+export async function checkoutDiff(
+  dir: string,
+  commit: string,
+  maxChars: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  return withIntentIndex(dir, commit, signal, async (env) => {
+    const diff = (extra: string[]) =>
+      git(
+        ['diff', '-M', '--no-ext-diff', '--no-color', ...extra, commit, '--'],
+        dir,
+        env,
+        60_000,
+        undefined,
+        signal,
+      );
+    const stat = await diff(['--stat=200']);
+    const patch = await diff([]).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      return `The patch could not be read (${error instanceof Error ? error.message.slice(0, 200) : 'error'}); read the files.`;
+    });
+    const text = `${stat}\n${patch}`;
+    return text.length <= maxChars
+      ? text
+      : `${text.slice(0, maxChars)}\n[… ${text.length - maxChars} more characters; read the files for the rest]`;
+  });
 }
 
 export async function readBlobHead(
