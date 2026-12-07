@@ -811,6 +811,10 @@ the proxy. No credential reaches the sandbox. The dependency's origin is
 recorded in `workspaces/<id>/git-deps.json` before the upload, and before
 the call's acquire, which may find a replaced claim; no claim loss removes it.
 
+**CI jobs.** After plan confirmation, `ci_job` lists the jobs selected from the base and candidate `.gitlab-ci.yml`. Supply `job` to run a definition's `before_script` and `script` in the checkout root. The tool resolves simple local inheritance and path-based `rules:changes`. Runner-only settings, includes and unreadable files appear as unknown. If the candidate CI configuration or changed paths cannot be read, an unresolved job failure still blocks publication. An unreadable base configuration is shown as unknown. Jobs removed by an edit to the CI file remain visible. A manual `verify` command supplies separate evidence.
+
+Run jobs on the unchanged base before editing to capture an existing failure. In a single-checkout workspace, a candidate failure is recognized automatically when the job name, script digest, working directory, exit code and complete diagnostics match that baseline. The diagnostics must contain a `path:line:` or `path:line:column:` location, or a test name on a line starting with `--- FAIL:`, `FAIL`, `FAILED` or `not ok N -`. For diagnostics such as `src/app.ts(3,5)`, use the declaration below. When the same failure is verified on base or in the target pipeline, rerun the named job with `preexisting.reason` to record the evidence explicitly. If the same name runs different base and candidate scripts, the declaration applies only to the base definition. Use this declaration for a job that can read sibling checkouts. Either path requires another passing check on the current tree. The MR lists selected jobs with their statuses and full redacted reasons for pre-existing failures. The 8,000-character verification section reserves space for pre-existing manual and CI failures and their reasons before ordinary checks. It counts omitted rows. A job that times out supplies no passing evidence. A timed-out rerun preserves an earlier failure of the same job or an outstanding `exec` failure for that command. A pass on another tree leaves the failed tree blocked. When a candidate job becomes runner-only after a local failure, it needs a passing run of a runnable candidate definition. A separate base definition has its own result. Otherwise publication can proceed when another current check passes.
+
 ### Publication
 
 `CODING_PUBLISH=on` (with `CODING_MODE=sandbox`; set the same value on the
@@ -818,8 +822,8 @@ tool runtime) adds the tools `publish`, `close_merge_request` and
 `reopen_merge_request` to every sandbox run, whatever the plan's state (a
 fix run of the pipeline watch gets `publish` only), and a publication
 section to the instructions, which pins its
-own execution policy (`sandbox-publish-6`; with
-[draft merge requests](#draft-merge-requests), `sandbox-publish-draft-2`).
+own execution policy (`sandbox-publish-7`; with
+[draft merge requests](#draft-merge-requests), `sandbox-publish-draft-3`).
 With `off`, sandbox mode stays exactly as above. Every publication starts
 [the pipeline watch](#the-pipeline-watch), which reports the task merge
 request's pipeline in the thread; `CI_FIX_MAX_ATTEMPTS` (0–10, default 0)
@@ -898,7 +902,7 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
    description (between `<!-- support-agent:start -->` and
    `<!-- support-agent:end -->`) holds the description, the media's Markdown
    (uploaded to that project only), the task, run, commit and tree, a
-   `## How I verified` table (each
+   `## How I verified` table (selected CI jobs, then each
    `verify` command, its result and its tree, then the failures declared
    pre-existing with their reasons, and on a draft "Pipeline: running; this
    merge request stays a draft until it passes."; each command, directory
@@ -961,9 +965,7 @@ have a limit (a run has its step budget) and none is forgotten; of the
 verifications `replaces` retired, the checkout keeps the 50 most recent.
 Verification records are kept per command, matched exactly after trimming
 its ends (whitespace inside it, also in quotes, counts), and working
-directory. `checkouts.json` has version 2; a checkout recorded by an
-earlier version keeps its files but starts with no verification, so
-publication needs fresh checks. `verify`'s
+directory. Version 3 of `checkouts.json` also keys a CI run on job name and script digest. Version 2 verifications remain usable as manual checks. Version 1 checkouts require fresh verification. `verify`'s
 `replaces` names the
 replaced check's `cwd` when its command is a verification or a failed check
 in more than one directory, or the replacement is refused; the retired record

@@ -236,6 +236,27 @@ describe('commands and verification records', () => {
     expect(readCheckouts(paths)[0]!.verifications[0]!.status).toBe('timed_out');
   });
 
+  it('records a timeout when the CI job changes a tracked file before it stops', async () => {
+    const checkouts = manager();
+    await checkouts.clone('example-group/test');
+    await checkouts.verify(
+      { command: 'echo changed > hello; sleep 5', timeoutMs: 200 },
+      {
+        name: 'lint',
+        scriptHash: 'a'.repeat(64),
+        beforeDigest: await digestOf(),
+        atBase: true,
+      },
+    );
+    expect(readCheckouts(paths)[0]!.verifications[0]).toMatchObject({
+      status: 'timed_out',
+      reason: 'the CI job changed its input tree',
+      treeDigest: await digestOf(),
+    });
+    await checkouts.verify({ command: 'true', timeoutMs: 5000 });
+    expect(verificationReadiness(readCheckouts(paths)[0]!, await digestOf()).ready).toBe(true);
+  });
+
   it('refuses a cwd outside the checkout before any executor call, uncounted', async () => {
     const checkouts = manager();
     await checkouts.clone('example-group/test');
@@ -283,7 +304,9 @@ describe('commands and verification records', () => {
       /a pre-existing failure needs another check that passes at this tree/,
     );
     const passed = await checkouts.verify({ command: 'true', timeoutMs: 5000 });
-    expect(passed.output).toContain('pass at this tree or are declared pre-existing there');
+    expect(passed.output).toContain(
+      'a passing check is recorded at this tree alongside pre-existing failures',
+    );
     const record = readCheckouts(paths)[0]!;
     expect(verificationReadiness(record, await digestOf()).ready).toBe(true);
     expect(verificationSummary([record], new Map([[SLUG, await digestOf()]])).status).toBe(
@@ -398,11 +421,30 @@ describe('commands and verification records', () => {
       lost,
     );
     await expect(checkouts.verify({ command: 'true', timeoutMs: 5000 })).rejects.toBe(lost);
+    const job = {
+      name: 'lint',
+      scriptHash: 'a'.repeat(64),
+      beforeDigest: await digestOf(),
+      atBase: false,
+    };
+    await expect(checkouts.verify({ command: 'false', timeoutMs: 5000 }, job)).rejects.toBe(lost);
+    await manager().verify({
+      command: 'false',
+      timeoutMs: 5000,
+      preexisting: { reason: 'Target pipeline 311 has the same failure.' },
+    });
+    expect(readCheckouts(paths)[0]!.verifications).toContainEqual(
+      expect.objectContaining({
+        ciJob: { name: job.name, scriptHash: job.scriptHash },
+        treeDigest: job.beforeDigest,
+        status: 'failed',
+      }),
+    );
     const record = readCheckouts(paths)[0]!;
     expect(record.failedChecks).toEqual([
       expect.objectContaining({ command: 'false && npx knip', treeDigest: await digestOf() }),
     ]);
-    expect(verificationReadiness(record, await digestOf()).ready).toBe(false);
+    expect(verificationReadiness(record, await digestOf()).detail).toContain('CI job lint failed');
   });
 
   it('keeps a failure of the replaced check that exec recorded on the replacement tree meanwhile', async () => {
@@ -532,7 +574,10 @@ describe('commands and verification records', () => {
     expect(state.version).toBe(CHECKOUTS_STATE_VERSION);
     const entry = { ...state.checkouts[0].verifications[0] };
     delete entry.cwd;
-    state.version = CHECKOUTS_STATE_VERSION - 1;
+    state.version = 2;
+    fs.writeFileSync(file, JSON.stringify(state));
+    expect(readCheckouts(paths)[0]!.verifications).toEqual(state.checkouts[0].verifications);
+    state.version = 1;
     state.checkouts[0].verifications = [entry];
     fs.writeFileSync(file, JSON.stringify(state));
     const record = readCheckouts(paths)[0]!;
@@ -732,6 +777,43 @@ describe('the verification section of a task merge request', () => {
     expect(section).toMatch(new RegExp(`\n… and ${401 - rows.length} more checks\n`));
     expect(section).toContain(`Pre-existing failures:\n- \`npm run lint\`: ${'r'.repeat(240)}`);
     expect(section.endsWith('stays a draft until it passes.')).toBe(true);
+  });
+
+  it('keeps declared manual and job failures visible when ordinary jobs fill the budget', () => {
+    const record = {
+      verifications: [
+        entry(1, {
+          command: 'npm run typecheck',
+          cwd: '',
+          status: 'failed',
+          exitCode: 1,
+          preexisting: 'The same type error occurs on main.',
+        }),
+      ],
+    } as CheckoutRecord;
+    const jobs = Array.from({ length: 300 }, (_, i) => ({
+      job: { name: `check-${i}` },
+      status: 'passed',
+      reason: '',
+    }));
+    jobs.push({
+      job: { name: 'lint' },
+      status: 'preexisting',
+      reason: 'Target pipeline reports the same error.',
+    });
+    const section = verificationSection(record, 'a'.repeat(64), true, (text) => text, jobs);
+    expect(section).toContain(
+      'CI job `lint` | preexisting (Target pipeline reports the same error.)',
+    );
+    expect(section).toContain('| `npm run typecheck` | failed (pre-existing) |');
+    expect(section).toContain(
+      'Pre-existing failures:\n- `npm run typecheck`: The same type error occurs on main.',
+    );
+    const shown = section
+      .split('\n')
+      .filter((line) => line.startsWith('| CI job') || line.startsWith('| `')).length;
+    expect(section).toContain(`… and ${jobs.length + 1 - shown} more checks`);
+    expect(section.length).toBeLessThanOrEqual(VERIFICATION_SECTION_BUDGET);
   });
 
   it('refuses a merge request GitLab would refuse before anything is pushed', () => {

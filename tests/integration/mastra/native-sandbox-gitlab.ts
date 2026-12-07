@@ -149,6 +149,8 @@ console.log('container proxy ' + (proxy ? 'set' : 'unset'));
 /** The suite's files on top of `tests/fixtures/repository`. */
 export function sandboxFixtureFiles(caPem: string): Record<string, string> {
   return {
+    '.gitlab-ci.yml':
+      "lint: { script: \"! grep -nE '[[:blank:]]+$' t3/published.txt\" }\nunit: { script: 'npm test --silent' }\nrunner: { image: php, script: 'php -v' }\n",
     't3/backend.cjs': BACKEND,
     't3/caller.cjs': CALLER,
     't3/image.sh': `${DEVELOP_IMAGE_SCRIPT}\n`,

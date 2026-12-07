@@ -446,8 +446,16 @@ async function client() {
     return step;
   };
   const tested = () => candidate(SANDBOX_PROJECT.path, 'npm test --silent');
+  const localLint = () => ({ name: 'ci_job', input: { job: 'lint' } });
   const PUB1 = [
+    () => published('PUBLISHED_FACT_t3 v1 \n'),
+    verified,
+    tested,
+    localLint,
+    () => publish(false),
     () => published('PUBLISHED_FACT_t3 v1\n'),
+    localLint,
+    () => ({ name: 'ci_job', input: { job: 'unit' } }),
     verified,
     tested,
     () => switched({ refuse: 'create_merge_request' }, publish(true)),
@@ -1438,10 +1446,13 @@ async function client() {
     'a-publication-gitlab-refuses-after-the-push-resolves-its-receipt-as-failed',
     async () => {
       const run = await followUp('PUB1', '100004');
-      const refused = resultOf('PUB1', 3);
+      assert.match(resultOf('PUB1', 3).text, /CI job lint failed/);
+      const localRefusal = resultOf('PUB1', 4);
+      assert.equal(localRefusal.error, true, localRefusal.text);
+      assert.match(localRefusal.text, /CI job lint failed/);
+      const refused = resultOf('PUB1', 10);
       assert.equal(refused.error, true, refused.text);
       assert.match(refused.text, /task MR creation failed: \[forbidden\]/);
-      assert.equal(resultOf('PUB1', 1).error, false, resultOf('PUB1', 1).text);
       const [receipt, ...more] = await receipts(run.runId);
       assert.equal(more.length, 0);
       assert.equal(receipt?.outcome, 'failed', JSON.stringify(receipt));
@@ -1508,6 +1519,9 @@ async function client() {
           mr.description,
         )?.[1] ?? '';
       assert(bot.includes(`Commit: ${first}`), bot);
+      assert(bot.includes('CI job `lint` | passed'), bot);
+      assert(bot.includes('CI job `unit` | passed'), bot);
+      assert(bot.includes('CI job `runner` | unknown (image'), bot);
       // The screenshot: uploaded to the task MR's project, its Markdown in the bot section.
       const upload = state.uploads.at(-1)!;
       assert.equal(upload.projectId, SANDBOX_PROJECT.id);

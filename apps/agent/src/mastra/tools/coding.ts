@@ -167,6 +167,7 @@ const RECORDED = new Set<string>([
   // Sandbox mode: what a live check asks about (commands, writes, the stack, media).
   'exec',
   'verify',
+  'ci_job',
   'start_process',
   'stop_process',
   'wait_for_port',

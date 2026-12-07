@@ -235,8 +235,8 @@ export function assignedGitlab(
 }
 
 function sandboxVersion(publish: boolean, draft: boolean): string {
-  if (!publish) return 'sandbox-3';
-  return draft ? 'sandbox-publish-draft-2' : 'sandbox-publish-6';
+  if (!publish) return 'sandbox-4';
+  return draft ? 'sandbox-publish-draft-3' : 'sandbox-publish-7';
 }
 
 /**

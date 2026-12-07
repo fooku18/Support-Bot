@@ -72,7 +72,7 @@ export function setupSandboxService(
   };
   const coding: CodingBinding = {
     mode: 'sandbox',
-    version: 'sandbox-3',
+    version: 'sandbox-4',
     publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,
     prepare: async () => undefined,

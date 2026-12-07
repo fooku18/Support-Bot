@@ -46,6 +46,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread. A coding plan shows its deliverable before confirmation. T1 exercises the sandbox-only publication refusal after a resume, and T3 `sandbox` exercises it after the named coding model takes over. [Plan tool tests](../apps/agent/test/runtime/sandbox-tools.test.ts) · [Coding handoff tests](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
 
+### Check how the bot verified a coding change
+
+- **Ask.** Which repository CI jobs did the coding change pass?
+- **Variants.** A passing job, a failure reproduced on the base, a job that has yet to run, or a job that requires GitLab.
+- **Entry point.** Open the task merge request from the coding thread and read **How I verified**.
+- **Source of truth.** [Sandbox publication](sandbox.md#publication).
+- **Prerequisites.** A confirmed coding plan, a GitLab checkout and sandbox publication enabled.
+- **Checks.** T1 exercises a matching base failure and a different candidate diagnostic. T3 `sandbox` runs a repository-defined job and reports a job that needs a runner image. [Publisher tests](../apps/agent/test/runtime/sandbox-publish.test.ts) · [Native sandbox checks](../tests/integration/mastra/native-sandbox-vertical.ts)
+- **Observable success.** The MR names the job and its result or the reason it is unproven. A failed local job blocks publication unless the job has matching base evidence or a recorded pre-existing reason, and another check passed.
+- **Boundaries.** Sandbox job evidence covers the derived scripts at the candidate tree. The pipeline watch reports the GitLab runner's outcome.
+
 ### Keep a requested change when CI fails
 
 - **Ask.** Keep an explicitly requested behavior when repairing a failed pipeline.

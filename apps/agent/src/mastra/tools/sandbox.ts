@@ -90,6 +90,7 @@ import {
   type CheckoutRecord,
   type CommandOutcome,
 } from '../../domain/publication/checkouts.js';
+import { checkoutCiJobs } from '../../domain/publication/ci-jobs.js';
 import { identityFromProject } from '../../domain/publication/gitlab-policy.js';
 import {
   isUncertainPublication,
@@ -101,6 +102,7 @@ import {
   MAX_PUBLISH_MEDIA,
   MAX_PUBLISH_TITLE,
   publishCheckout,
+  publishCiEvidence,
   type MediaFile,
   verificationSection,
 } from '../../domain/publication/publish-project.js';
@@ -196,6 +198,7 @@ export const SANDBOX_TOOLS = [
   ...SANDBOX_WORKSPACE_TOOLS,
   'exec',
   'verify',
+  'ci_job',
   'acceptance',
   'start_process',
   'process_logs',
@@ -1246,11 +1249,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       const dir = checkoutDir(record.slug);
       const current = mirror.resolve(record.projectId);
       const tree = await checkoutDigest(dir, SANDBOX_TREE_POLICY);
+      const evidence = await publishCiEvidence(dir, current, tree, context.signal);
       refuseUnverified(current, tree);
       return {
         digest: tree,
         diff: await checkoutDiff(dir, record.baseCommit, REVIEW_DIFF_CHARS, context.signal),
-        checks: verificationSection(current, tree, false, context.redact),
+        checks: verificationSection(current, tree, false, context.redact, evidence),
       };
     });
     await rules.seed();
@@ -1264,7 +1268,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       `# Checks the author ran\n\n${checks}`,
       `# Repository rules\n\n${rules.message(REVIEW_RULES_CHARS) ?? 'None found.'}`,
     ].join('\n\n');
-    return { key: `${record.slug}:${digest}`, text };
+    const checksDigest = createHash('sha256').update(checks).digest('hex');
+    return { key: `${record.slug}:${digest}:${checksDigest}`, text };
   };
 
   const reviewed = new Map<string, string>();
@@ -1557,6 +1562,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     .union([z.string(), z.number()])
     .optional()
     .describe('The cloned project (path, ID or checkout name); optional with one checkout.');
+  const preexisting = z
+    .object({ reason: z.string().min(PREEXISTING_REASON_MIN).max(PREEXISTING_REASON_MAX) })
+    .optional()
+    .describe(
+      "Declare that this check fails without your change too, with the evidence (for example the same job failing with the same diagnostics on the target branch's latest pipeline). The result stays failed and the merge request lists it; publish accepts it when another check passed.",
+    );
   const tools: ToolsInput = {
     propose_plan: createTool({
       id: 'propose_plan',
@@ -1801,12 +1812,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           .describe(
             'Retire an earlier verification command, or a check that failed in exec, of this project (a changed tree).',
           ),
-        preexisting: z
-          .object({ reason: z.string().min(PREEXISTING_REASON_MIN).max(PREEXISTING_REASON_MAX) })
-          .optional()
-          .describe(
-            "Declare that this check fails without your change too, with the evidence (for example the same job failing with the same diagnostics on the target branch's latest pipeline). The result stays failed and the merge request lists it; publish accepts it when another check passed.",
-          ),
+        preexisting,
       }),
       execute: (args) =>
         sandboxed(async (s) => {
@@ -1820,6 +1826,73 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           });
           if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
           return commandText('The check', outcome);
+        }),
+    }),
+
+    ci_job: createTool({
+      id: 'ci_job',
+      description:
+        "List the GitLab CI jobs for this change, or run a named job's repository-defined scripts in the sandbox. Before editing, run jobs on the base to record any existing failure. When the base and candidate run different scripts for the same job, a preexisting declaration applies only to the base definition.",
+      inputSchema: z.strictObject({ project, job: z.string().min(1).optional(), preexisting }),
+      execute: (args) =>
+        sandboxed(async (s) => {
+          const record = s.checkouts.resolve(args.project);
+          if (args.preexisting && args.job === undefined)
+            throw new SandboxRefusal('Name the CI job that fails on the base in job.');
+          const inputState = async () => {
+            const digests = await s.syncMirror([record.slug]);
+            const ci = await withMirrorLock(context.workspaceId, () =>
+              checkoutCiJobs(checkoutDir(record.slug), record.baseCommit, context.signal),
+            );
+            return { ...ci, digest: digests[record.slug]! };
+          };
+          let input = await inputState();
+          const { jobs } = input;
+          if (args.job === undefined)
+            return (
+              jobs
+                .map(
+                  (job) =>
+                    `${job.name ?? '.gitlab-ci.yml'}${job.base ? ' (base definition)' : ''}: ${job.reason ?? 'runnable'}`,
+                )
+                .join('\n') || 'No CI jobs found for these changes.'
+            );
+          const selected = jobs.filter(
+            (job) => job.name === args.job && job.command && job.scriptHash,
+          );
+          if (!selected.length)
+            throw new SandboxRefusal(
+              `No runnable definition of ${args.job}. List the CI jobs to see why.`,
+            );
+          const reports = [];
+          for (const job of selected) {
+            if (job !== selected[0]) input = await inputState();
+            const timeoutMs = remainingMs();
+            if (timeoutMs < 1000)
+              throw new SandboxRefusal('The run has no time left for a CI job.');
+            const outcome = await s.checkouts.verify(
+              {
+                project: record.projectId,
+                command: job.command!,
+                timeoutMs,
+                preexisting: selected.length === 1 || job.base ? args.preexisting : undefined,
+              },
+              {
+                name: args.job,
+                scriptHash: job.scriptHash!,
+                beforeDigest: input.digest,
+                atBase: input.atBase,
+              },
+            );
+            if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
+            const label = `CI job ${args.job}${job.base ? ' (base definition)' : ''}`;
+            reports.push(commandText(label, outcome));
+            if (args.preexisting && selected.length > 1 && !job.base && !outcome.ok)
+              reports.push(
+                '[preexisting not applied: this change runs a different script for this job than the base; fix the failure or restore the base script]',
+              );
+          }
+          return reports.join('\n');
         }),
     }),
 

@@ -109,7 +109,7 @@ describe('multi-repository checkouts', () => {
     const valid = fs.readFileSync(file, 'utf8');
     for (const [content, why] of [
       ['{"version":1,"checkouts":[', 'not JSON'],
-      ['{"version":3,"checkouts":[]}', 'an unknown format'],
+      ['{"version":999,"checkouts":[]}', 'an unknown format'],
       ['{"version":1,"checkouts":[{"project":"example-group/test"}]}', 'an incomplete record'],
     ]) {
       fs.writeFileSync(file, content!);

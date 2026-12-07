@@ -3490,7 +3490,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
       'A failed job is pre-existing, not yours to fix, only when the same check fails with the same diagnostics on the latest pipeline of the target branch: compare the job, its failing tests or files and their messages. A different failure in the same job, such as lint on a file this task changed, is yours to fix.',
     );
     expect(admissions[0]!.prompt).toContain(
-      "When only some failed jobs are pre-existing, fix the others and publish as above. When every failed job is pre-existing, publish after those verify runs, which records them in the merge request without a new commit; publish needs another check that passed at the same tree, so verify one that passes there if none has; if the sandbox can't run one of their checks, or no other check passes there, publish nothing and say why in one sentence.",
+      "When only some failed jobs are pre-existing, fix the others and publish as above. When every failed job is pre-existing, publish after those checks, which records them in the merge request without a new commit; publish needs another check that passed at the same tree, so verify one that passes there if none has; if the sandbox can't run one of their checks, or no other check passes there, publish nothing and say why in one sentence.",
     );
     expect(admissions[0]!.prompt).toContain(
       'when every failed job is, add that the merge request stays a draft while its pipeline fails, for a person to decide',

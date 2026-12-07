@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { checkoutCiJobs } from '../../../src/domain/publication/ci-jobs.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { GitLabProjectIdentity } from '../../../src/domain/publication/gitlab-policy.js';
 import { configureOutbound } from '../../../src/infrastructure/outbound.js';
@@ -107,6 +108,98 @@ describe('trusted Git transport (real Git remotes)', () => {
     for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(nested, String(i)), '');
     expect(await mirrorChanges(seed, 1)).toEqual([filename]);
     await expect(mirrorChanges(seed, 1, AbortSignal.abort())).rejects.toThrow();
+  });
+
+  it('selects CI jobs for all paths and keeps removed, changed and unreadable definitions visible', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const file = path.join(dir, '.gitlab-ci.yml');
+    const source = 'removed: {script: old}\nunit: {script: original}\n';
+    fs.writeFileSync(file, source);
+    git(dir, ['add', '.gitlab-ci.yml']);
+    git(dir, ['commit', '-qm', 'CI']);
+    const commit = spawnSync('git', ['rev-parse', 'HEAD'], {
+      cwd: dir,
+      encoding: 'utf8',
+    }).stdout.trim();
+    for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(dir, String(i)), '');
+    fs.mkdirSync(path.join(dir, 'z'));
+    fs.writeFileSync(path.join(dir, 'z', '.odd\nname'), '');
+    fs.writeFileSync(
+      file,
+      "unit: {script: candidate, rules: [{changes: ['z/*']}]}\nskip: {script: skip, rules: [{changes: ['elsewhere/*']}]}\n",
+    );
+    const { jobs } = await checkoutCiJobs(dir, commit);
+    expect(jobs).toMatchObject([
+      { name: 'unit', command: expect.stringContaining('candidate') },
+      { name: 'removed', base: true, reason: 'removed by this change' },
+      { name: 'unit', base: true, command: expect.stringContaining('original') },
+    ]);
+    fs.writeFileSync(file, "unit: {script: candidate, rules: [{changes: ['elsewhere/*']}]}\n");
+    expect((await checkoutCiJobs(dir, commit)).jobs).toContainEqual(
+      expect.objectContaining({
+        name: 'unit',
+        base: true,
+        command: expect.stringContaining('original'),
+      }),
+    );
+    fs.writeFileSync(file, 'include: [local.yml]\nunit: {script: candidate}\n');
+    expect((await checkoutCiJobs(dir, commit)).jobs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: null, reason: expect.stringContaining('include') }),
+        expect.objectContaining({ name: 'unit', reason: expect.stringContaining('include') }),
+      ]),
+    );
+    fs.unlinkSync(file);
+    fs.symlinkSync('README.md', file);
+    expect((await checkoutCiJobs(dir, commit)).jobs[0]).toMatchObject({
+      name: null,
+      reason: expect.stringContaining('could not be read'),
+    });
+  });
+
+  it('keeps a confirmed push uncertain when the subsequent read is denied', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const bindir = path.join(work, 'bin');
+    fs.mkdirSync(bindir);
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const marker = path.join(work, 'pushed');
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+if [ "$1" = ls-remote ] && [ -e "${marker}" ]; then
+  echo 'authentication failed' >&2
+  exit 128
+fi
+"${realGit}" "$@" || exit $?
+if [ "$1" = push ]; then touch "${marker}"; fi
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    const branch = 'support-agent/abcdef1234567890';
+    try {
+      await expect(
+        pushTaskBranch({
+          ...options,
+          stagingDir: dir,
+          taskBranch: branch,
+          expectedRemoteHead: null,
+        }),
+      ).rejects.toMatchObject({
+        terminal: false,
+        uncertain: true,
+        message: expect.stringContaining(remote.seedCommit),
+      });
+      expect(
+        spawnSync(realGit, ['rev-parse', branch], {
+          cwd: remote.remoteDir,
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe(remote.seedCommit);
+    } finally {
+      process.env.PATH = old;
+    }
   });
 
   it('clones the approved project, pins the base, and publishes the exact verified tree', async () => {

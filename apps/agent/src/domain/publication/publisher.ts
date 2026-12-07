@@ -410,10 +410,11 @@ export async function listCommitTree(
   commit: string,
   onEntry: (entry: { mode: string; oid: string; size: number; path: string }) => void,
   signal?: AbortSignal,
+  file?: string,
 ): Promise<void> {
   if (!OBJECT_ID.test(commit)) throw new PublisherError('invalid commit', true);
   await gitRecords(
-    ['ls-tree', '-rlz', '--full-tree', commit],
+    ['ls-tree', '-rlz', '--full-tree', commit, ...(file ? ['--', file] : [])],
     dir,
     trustedGitEnv(null),
     (record) => {
@@ -959,7 +960,13 @@ export async function pushTaskBranch(
   // between inspection and push, including branch creation by another writer.
   // From here on a failure the remote did not state (a transport error, a
   // timeout, a lost confirmation) may have moved the branch: uncertain.
-  let confirmed: string | null;
+  const uncertain = (error: unknown) =>
+    new PublisherError(
+      `push outcome uncertain: commit ${localHead} (${error instanceof Error ? error.message.slice(0, 300) : 'interrupted'})`,
+      false,
+      error instanceof PublisherError ? error.detail : null,
+      true,
+    );
   try {
     await git(
       [
@@ -974,18 +981,17 @@ export async function pushTaskBranch(
       undefined,
       options.signal,
     );
-    confirmed = await lsRemoteHead(identity.transportUrl, taskBranch, token);
   } catch (err) {
     if (err instanceof PublisherError && err.terminal) throw err;
-    throw new PublisherError(
-      `push outcome uncertain: ${err instanceof Error ? err.message.slice(0, 300) : 'interrupted'}`,
-      false,
-      err instanceof PublisherError ? err.detail : null,
-      true,
-    );
+    throw uncertain(err);
   }
-  if (confirmed !== localHead)
-    throw new PublisherError('push outcome uncertain: unexpected remote head', false, null, true);
+  let confirmed: string | null;
+  try {
+    confirmed = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+  } catch (err) {
+    throw uncertain(err);
+  }
+  if (confirmed !== localHead) throw uncertain(new Error('unexpected remote head'));
   return { remoteHead: confirmed, alreadyPresent: false };
 }
 

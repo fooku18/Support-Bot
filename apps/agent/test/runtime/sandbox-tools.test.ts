@@ -146,6 +146,7 @@ const MUTATING_CALLS: Array<[string, unknown]> = [
   ['mastra_workspace_delete', { path: `${SLUG}/README.md` }],
   ['exec', { command: 'touch made.txt' }],
   ['verify', { command: 'true' }],
+  ['ci_job', {}],
   ['start_process', { command: 'sleep 5' }],
   ['process_logs', { id: 'p-1' }],
   ['stop_process', { id: 'p-1' }],
@@ -199,6 +200,7 @@ describe('the sandbox tool list', () => {
         'mastra_workspace_delete',
         'exec',
         'verify',
+        'ci_job',
         'acceptance',
         'start_process',
         'process_logs',
@@ -1802,7 +1804,7 @@ describe('the record files of a workspace sandbox mode has used', () => {
     const t = await toolsFixture({ projects: [API] });
     // There once the run's tools exist: before a clone, a confirmation or a dependency.
     expect(stored(t, 'git-deps.json')).toEqual({ version: 1, dependencies: [] });
-    expect(stored(t, 'checkouts.json')).toEqual({ version: 2, checkouts: [] });
+    expect(stored(t, 'checkouts.json')).toEqual({ version: 3, checkouts: [] });
     expect(stored(t, 'sandbox-session.json')).toMatchObject({ version: 1, runs: {} });
     expect(readGitDependencies(t.paths)).toEqual([]);
     expect(await t.text('clone_repository', { project: PROJECT })).toContain(`into ${SLUG}/`);

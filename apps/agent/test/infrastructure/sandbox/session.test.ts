@@ -386,7 +386,7 @@ describe('the sandbox session', () => {
       const stored = (file: string) =>
         JSON.parse(fs.readFileSync(path.join(f.paths.root, file), 'utf8')) as unknown;
       expect(stored('git-deps.json')).toEqual({ version: 1, dependencies: [] });
-      expect(stored('checkouts.json')).toEqual({ version: 2, checkouts: [] });
+      expect(stored('checkouts.json')).toEqual({ version: 3, checkouts: [] });
       expect(stored('sandbox-session.json')).toMatchObject({ version: 1, runs: {} });
       await first.cloneRecord(PROJECT);
       fs.rmSync(path.join(f.paths.root, name));

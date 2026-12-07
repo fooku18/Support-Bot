@@ -63,6 +63,7 @@ import { candidateScopeForProject, captureCandidate, dropCandidates } from './ca
 import {
   activeVerifications,
   CheckoutError,
+  ciJobFailure,
   preexistingAt,
   refuseUnverified,
   type CheckoutManager,
@@ -70,6 +71,7 @@ import {
   type TrustedGitlab,
   type VerificationRecord,
 } from './checkouts.js';
+import { checkoutCiJobs, ciEvidence } from './ci-jobs.js';
 import { identityFromProject, validateTargetBranch } from './gitlab-policy.js';
 import { resolveWithin } from './guard.js';
 import type { PublishRecord } from './publication-record.js';
@@ -407,22 +409,58 @@ function uploadedMarkdown(result: GitlabNormalizedResult, record: CheckoutRecord
   return data.markdown;
 }
 
-function cell(text: string): string {
-  return text.replace(/\s+/g, ' ').replace(/`/g, "'").slice(0, 120).replace(/\|/g, '\\|');
+function cell(text: string, limit = 120): string {
+  return text.replace(/\s+/g, ' ').replace(/`/g, "'").slice(0, limit).replace(/\|/g, '\\|');
 }
 
 export const VERIFICATION_SECTION_BUDGET = 8000;
+
+export async function publishCiEvidence(
+  dir: string,
+  record: CheckoutRecord,
+  digest: string,
+  signal?: AbortSignal,
+) {
+  const { jobs } = await checkoutCiJobs(dir, record.baseCommit, signal);
+  const runs = activeVerifications(record);
+  const evidence = ciEvidence(jobs, runs, digest);
+  const failed = evidence.find((item) => item.status === 'failed');
+  if (failed)
+    throw new CheckoutError(
+      `publication refused: ${ciJobFailure(failed.job.name!, failed.status, failed.reason)}`,
+    );
+  const discoveryError = jobs.find((job) => job.discoveryFailed && !job.base);
+  if (discoveryError) {
+    const prior = runs.find((run) => {
+      const job = run.ciJob;
+      if (!job || run.status !== 'failed' || preexistingAt(run, digest)) return false;
+      return (
+        run.treeDigest === digest ||
+        run ===
+          runs.findLast(
+            (entry) => entry.ciJob?.name === job.name && entry.ciJob.scriptHash === job.scriptHash,
+          )
+      );
+    });
+    if (prior?.ciJob)
+      throw new CheckoutError(
+        `publication refused: CI job ${prior.ciJob.name} failed, and ${discoveryError.reason}. Restore CI job discovery and rerun ci_job.`,
+      );
+  }
+  return evidence;
+}
 
 export function verificationSection(
   record: CheckoutRecord,
   digest: string,
   draft: boolean,
   redact: (text: string) => string,
+  jobs: ReturnType<typeof ciEvidence> = [],
 ): string {
   const failing = (entry: VerificationRecord) => Number(entry.status !== 'passed');
-  const checks = activeVerifications(record).sort(
-    (a, b) => failing(b) - failing(a) || b.atMs - a.atMs,
-  );
+  const checks = activeVerifications(record)
+    .filter((entry) => !entry.ciJob)
+    .sort((a, b) => failing(b) - failing(a) || b.atMs - a.atMs);
   const label = (entry: VerificationRecord) =>
     `\`${cell(redact(entry.command))}\`${entry.cwd ? ` in \`${cell(redact(entry.cwd))}\`` : ''}`;
   const row = (entry: VerificationRecord) =>
@@ -433,21 +471,44 @@ export function verificationSection(
   const tail = draft ? ['', PIPELINE_RUNNING_LINE] : [];
   let room =
     VERIFICATION_SECTION_BUDGET -
-    [...head, '', `… and ${checks.length} more checks`, '', 'Pre-existing failures:', ...tail].join(
-      '\n',
-    ).length;
+    [
+      ...head,
+      '',
+      `… and ${checks.length + jobs.length} more checks`,
+      '',
+      'Pre-existing failures:',
+      ...tail,
+    ].join('\n').length;
   const shown: VerificationRecord[] = [];
-  for (const entry of checks) {
-    const size =
-      row(entry).length + 1 + (preexistingAt(entry, digest) ? reason(entry).length + 1 : 0);
-    if (size > room) break;
-    room -= size;
-    shown.push(entry);
+  const addManualChecks = (preexisting: boolean) => {
+    for (const entry of checks) {
+      if (preexistingAt(entry, digest) !== preexisting) continue;
+      const size = row(entry).length + 1 + (preexisting ? reason(entry).length + 1 : 0);
+      if (size > room) break;
+      room -= size;
+      shown.push(entry);
+    }
+  };
+  addManualChecks(true);
+  const jobRows: string[] = [];
+  const orderedJobs = jobs.toSorted(
+    (a, b) => Number(b.status === 'preexisting') - Number(a.status === 'preexisting'),
+  );
+  for (const { job, status, reason, treeDigest } of orderedJobs) {
+    const detail = reason
+      ? ` (${cell(redact(reason), status === 'preexisting' ? Infinity : 120)})`
+      : '';
+    const line = `| CI job \`${cell(redact(job.name ?? '.gitlab-ci.yml'))}\`${job.base ? ' (base definition)' : ''} | ${status}${detail} | ${(treeDigest ?? digest).slice(0, 12)} |`;
+    if (line.length + 1 > room) break;
+    jobRows.push(line);
+    room -= line.length + 1;
   }
+  addManualChecks(false);
   const reasons = shown.filter((entry) => preexistingAt(entry, digest));
-  const more = checks.length - shown.length;
+  const more = checks.length - shown.length + jobs.length - jobRows.length;
   return [
     ...head,
+    ...jobRows,
     ...shown.map(row),
     ...(more > 0 ? ['', `… and ${more} more checks`] : []),
     ...(reasons.length > 0 ? ['', 'Pre-existing failures:', ...reasons.map(reason)] : []),
@@ -570,6 +631,7 @@ async function publishVerifiedTree(
       (built) =>
         ` files=${built.manifest.files.length} bytes=${built.manifest.files.reduce((total, file) => total + file.size, 0)}`,
     );
+    const evidence = await publishCiEvidence(dir, current, digest, options.signal);
     refuseUnverified(current, digest);
     // The acceptance case's evidence, at exactly the trees this lock holds.
     const accepted = options.acceptance ? await options.acceptance(current, digest) : null;
@@ -580,6 +642,7 @@ async function publishVerifiedTree(
       return {
         digest,
         record: current,
+        evidence,
         accepted,
         ...(await timedPhase(options.log, 'capture', current.project, () =>
           captureCandidate(options.paths.root, dir, manifest, SANDBOX_TREE_POLICY, digest, scope),
@@ -725,7 +788,13 @@ async function publishVerifiedTree(
         `Task: ${options.workspaceId} | Run: ${options.run.runSeq} | Commit: ${commit} | Tree: ${testedTreeHash}`,
         '',
         neutralizeMarkers(
-          verificationSection(verified, digest, draft && options.draft === true, options.redact),
+          verificationSection(
+            verified,
+            digest,
+            draft && options.draft === true,
+            options.redact,
+            captured.evidence,
+          ),
         ),
         '',
         ...(options.publicationId ? [publicationMarker(options.publicationId)] : []),

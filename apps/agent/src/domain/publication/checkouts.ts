@@ -26,6 +26,7 @@
  * every run (`resetCheckouts` in mastra/tools/coding.ts).
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolFailureClass } from '../../contracts/protocol.js';
@@ -50,7 +51,7 @@ import type { TransferPolicy } from '../../../../tree-transfer/src/transfer.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { createRecordFile, sandboxWorkspaceEstablished } from '../sandbox/workspace-records.js';
 
-export const CHECKOUTS_STATE_VERSION = 2;
+export const CHECKOUTS_STATE_VERSION = 3;
 
 export interface VerificationReplacement {
   command: string;
@@ -62,6 +63,7 @@ export interface VerificationReplacement {
 export interface VerificationRecord {
   command: string;
   cwd: string;
+  ciJob?: { name: string; scriptHash: string; baseFailure?: string };
   /** Retained evidence of an explicit replacement; never an active requirement. */
   supersededBy?: VerificationReplacement & { treeDigest: string; runSeq: number; atMs: number };
   status: 'passed' | 'failed' | 'timed_out' | 'not_run';
@@ -122,6 +124,10 @@ const sameCheck = (entry: { command: string; cwd: string }, command: string, cwd
 
 const checkLabel = (entry: { command: string; cwd: string }) =>
   `${entry.command.slice(0, 120)}${entry.cwd ? ` (in ${entry.cwd.slice(0, 120)})` : ''}`;
+
+export function ciJobFailure(name: string, status: string, reason: string): string {
+  return `CI job ${name} ${status} (${reason || 'no matching base failure recorded'}). Fix it and rerun ci_job. To reproduce a base failure, restore the base tree, run ci_job there, then restore the change and rerun the job. If it also fails on base, rerun ci_job with preexisting.reason naming the matching failure. Publication needs another passing check on the current tree.`;
+}
 
 function failureNote(entry: VerificationRecord): string {
   if (entry.preexisting !== undefined)
@@ -274,8 +280,11 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
   } catch {
     throw unreadable('not JSON');
   }
-  const earlier = parsed.version === CHECKOUTS_STATE_VERSION - 1;
-  if ((parsed.version !== CHECKOUTS_STATE_VERSION && !earlier) || !Array.isArray(parsed.checkouts))
+  const earlier = parsed.version === 1;
+  if (
+    (parsed.version !== CHECKOUTS_STATE_VERSION && parsed.version !== 2 && !earlier) ||
+    !Array.isArray(parsed.checkouts)
+  )
     throw unreadable('an unknown format');
   for (const record of parsed.checkouts as unknown[]) {
     const entry = record as Partial<CheckoutRecord> | null;
@@ -380,7 +389,10 @@ export function verificationReadiness(
   record: CheckoutRecord,
   digest: string,
 ): { ready: boolean; detail: string; preexisting: number } {
-  if (activeVerifications(record).length === 0) {
+  const checks = activeVerifications(record).filter(
+    (entry) => !entry.ciJob || (entry.treeDigest === digest && entry.status !== 'timed_out'),
+  );
+  if (checks.length === 0) {
     return {
       ready: false,
       preexisting: 0,
@@ -390,9 +402,11 @@ export function verificationReadiness(
   const problems: string[] = [];
   let passed = 0;
   let preexisting = 0;
-  for (const entry of activeVerifications(record)) {
+  for (const entry of checks) {
     const command = checkLabel(entry);
     if (preexistingAt(entry, digest)) preexisting += 1;
+    else if (entry.ciJob && entry.status !== 'passed')
+      problems.push(ciJobFailure(entry.ciJob.name, entry.status, entry.reason ?? ''));
     else if (entry.status !== 'passed')
       problems.push(`\`${command}\` ${entry.status}${failureNote(entry)}`);
     else if (entry.treeDigest !== digest)
@@ -446,6 +460,7 @@ export function verificationSummary(
     for (const entry of activeVerifications(record)) {
       commands.push(`${record.project}: ${entry.command}`);
       durationMs += entry.durationMs;
+      if (entry.ciJob && entry.treeDigest !== digests.get(record.slug)) continue;
       if (entry.status !== 'passed' && entry.preexisting === undefined && status === 'passed') {
         status = entry.status;
         exitCode = entry.exitCode;
@@ -765,6 +780,7 @@ export class CheckoutManager {
     record: CheckoutRecord,
     input: { command: string; cwd?: string; timeoutMs: number },
     check: { command: string; cwd: string } | null,
+    jobInputDigest?: string,
   ) {
     const executor = this.executor();
     let ran: WorkExecResult | undefined;
@@ -777,6 +793,14 @@ export class CheckoutManager {
         },
       });
     } catch (error) {
+      if (jobInputDigest && ran && failedRun(ran))
+        return {
+          result: ran,
+          digest: jobInputDigest,
+          refused: 'mirror synchronization failed after the CI job',
+          notes: '',
+          syncError: error,
+        };
       if (check !== null && ran !== undefined && failedRun(ran))
         await this.recordFailedCheck(
           record,
@@ -816,7 +840,8 @@ export class CheckoutManager {
   ): Array<VerificationRecord | FailedCheck> {
     const command = replaces.command.trim();
     const named = [...activeVerifications(record), ...(record.failedChecks ?? [])].filter(
-      (entry) => entry.command === command && !sameCheck(entry, run.command, run.cwd),
+      (entry) =>
+        !('ciJob' in entry) && entry.command === command && !sameCheck(entry, run.command, run.cwd),
     );
     const cwds = [...new Set(named.map((entry) => entry.cwd))];
     if (replaces.cwd === undefined && cwds.length > 1)
@@ -908,14 +933,17 @@ export class CheckoutManager {
    * Runs one declared verification command and records its result against
    * the checkout's mirror digest (after mirroring the command's own changes).
    */
-  async verify(args: {
-    project?: unknown;
-    command: string;
-    cwd?: string;
-    timeoutMs: number;
-    replaces?: VerificationReplacement;
-    preexisting?: { reason: string };
-  }): Promise<CommandOutcome> {
+  async verify(
+    args: {
+      project?: unknown;
+      command: string;
+      cwd?: string;
+      timeoutMs: number;
+      replaces?: VerificationReplacement;
+      preexisting?: { reason: string };
+    },
+    job?: { name: string; scriptHash: string; beforeDigest: string; atBase: boolean },
+  ): Promise<CommandOutcome> {
     const record = this.resolve(args.project);
     const { cwd, key, command } = this.target(record, args.command, args.cwd);
     const executor = this.executor();
@@ -953,32 +981,59 @@ export class CheckoutManager {
           'replacement requires a changed tree: fix failing checks instead of retiring them',
         );
     }
-    const { result, digest, refused, notes } = await this.run(
+    const execution = await this.run(
       record,
       { command: args.command, cwd, timeoutMs: args.timeoutMs },
       { command, cwd: key },
+      job?.beforeDigest,
     );
+    const { result, digest, refused, notes } = execution;
     if (result.status === 'not_run') {
       throw new CheckoutError(`the sandbox refused the command: ${result.output.slice(0, 200)}`);
     }
     // A command whose changes were not mirrored never verified this tree.
-    const status: VerificationRecord['status'] =
+    let status: VerificationRecord['status'] =
       result.status === 'timed_out'
         ? 'timed_out'
         : result.status === 'completed' && result.exitCode === 0 && refused === null
           ? 'passed'
           : 'failed';
     const reason =
-      refused !== null && status === 'failed'
-        ? `changes not mirrored: ${refused.slice(0, 300)}`
-        : null;
+      job && digest !== job.beforeDigest
+        ? 'the CI job changed its input tree'
+        : refused !== null && status === 'failed'
+          ? `changes not mirrored: ${refused.slice(0, 300)}`
+          : null;
+    if (reason !== null && status === 'passed') status = 'failed';
     const ranToFailure = result.status === 'completed' && result.exitCode !== 0;
-    const preexisting =
-      declared !== undefined && ranToFailure && refused === null ? declared : undefined;
+    const fingerprint =
+      job &&
+      ranToFailure &&
+      reason === null &&
+      !result.truncated &&
+      this.list().length === 1 &&
+      /(?:[^\s:]+:\d+(?::\d+)?:|^\s*(?:--- FAIL:|FAIL(?:ED)?\s|not ok \d+ -)\s*\S+)/m.test(
+        result.output,
+      )
+        ? createHash('sha256')
+            .update(JSON.stringify([result.exitCode, result.output]))
+            .digest('hex')
+        : undefined;
+    const sameVerification = (entry: VerificationRecord) =>
+      sameCheck(entry, command, key) &&
+      entry.ciJob?.name === job?.name &&
+      entry.ciJob?.scriptHash === job?.scriptHash;
+    let preexisting =
+      declared !== undefined && ranToFailure && reason === null ? declared : undefined;
     const runSeq = this.options.runSeq ?? 0;
     // Read, change and write the records under the clone lock: a concurrent clone keeps its record.
     const current = await withCheckoutsLock(this.options.paths, async () => {
       const current = this.resolve(record.projectId);
+      const baseFailure = job?.atBase
+        ? fingerprint
+        : current.verifications.findLast(sameVerification)?.ciJob?.baseFailure;
+      if (job && !job.atBase && fingerprint && baseFailure === fingerprint)
+        preexisting = 'reproduced on the unchanged base with the same exit code and diagnostics';
       const old = status === 'passed' && !ranOn(digest) ? previous[0] : undefined;
       const retires = (entry: { command: string; cwd: string; treeDigest: string }) =>
         old !== undefined && entry.treeDigest !== digest && sameCheck(entry, old.command, old.cwd);
@@ -990,11 +1045,18 @@ export class CheckoutManager {
         runSeq,
         atMs: Date.now(),
       };
-      const retired = activeVerifications(current).find(retires);
+      const retired = activeVerifications(current).find((entry) => !entry.ciJob && retires(entry));
       if (retired) retired.supersededBy = supersededBy;
-      current.verifications = withRecentRetired([
+      const priorRuns = job ? activeVerifications(current).filter(sameVerification) : [];
+      const prior = priorRuns.findLast((entry) => entry.treeDigest === digest) ?? priorRuns.at(-1);
+      const keepsFailure = status === 'timed_out' && prior?.status === 'failed';
+      const verifications = [
         ...current.verifications.filter(
-          (entry) => entry.supersededBy !== undefined || !sameCheck(entry, command, key),
+          (entry) =>
+            entry.supersededBy !== undefined ||
+            !sameVerification(entry) ||
+            keepsFailure ||
+            (job && entry.status === 'failed' && entry.treeDigest !== digest),
         ),
         ...(current.failedChecks ?? []).filter(retires).map((entry): VerificationRecord => ({
           command: entry.command,
@@ -1007,7 +1069,9 @@ export class CheckoutManager {
           runSeq: entry.runSeq,
           atMs: entry.atMs,
         })),
-        {
+      ];
+      if (!keepsFailure)
+        verifications.push({
           command,
           cwd: key,
           status,
@@ -1015,22 +1079,24 @@ export class CheckoutManager {
           treeDigest: digest,
           reason,
           ...(preexisting !== undefined ? { preexisting } : {}),
+          ...(job ? { ciJob: { name: job.name, scriptHash: job.scriptHash, baseFailure } } : {}),
           durationMs: result.durationMs,
           runSeq,
           atMs: Date.now(),
-        },
-      ]);
-      if (current.failedChecks !== undefined)
+        });
+      current.verifications = withRecentRetired(verifications);
+      if (current.failedChecks !== undefined && (!job || status !== 'timed_out'))
         current.failedChecks = current.failedChecks.filter(
           (entry) => !sameCheck(entry, command, key) && !retires(entry),
         );
       this.update(current);
       return current;
     });
+    if ('syncError' in execution) throw execution.syncError;
     const readiness = verificationReadiness(current, digest);
     return {
       ok: status === 'passed',
-      output: `${result.output}${notes}\n[verification ${status}: ${args.command.slice(0, 120)} on ${record.project}${reason !== null ? ` (${reason})` : ''}${declared === undefined ? '' : declaredNote(status, preexisting !== undefined)}; ${readiness.ready ? (readiness.preexisting > 0 ? 'all declared verification commands pass at this tree or are declared pre-existing there' : 'all declared verification commands pass at this tree') : readiness.detail}]`,
+      output: `${result.output}${notes}\n[verification ${status}: ${args.command.slice(0, 120)} on ${record.project}${reason !== null ? ` (${reason})` : ''}${declared === undefined ? '' : declaredNote(status, preexisting !== undefined)}; ${readiness.ready ? `a passing check is recorded at this tree${readiness.preexisting ? ' alongside pre-existing failures' : ''}; publish checks the selected CI jobs` : readiness.detail}]`,
       evidence: `${record.project} verify ${status} exit=${result.exitCode ?? 'n/a'} tree=${digest.slice(0, 12)}`,
       uncertain: false,
       ...(refused !== null && status === 'failed'

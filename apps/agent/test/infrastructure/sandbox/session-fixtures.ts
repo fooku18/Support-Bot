@@ -36,6 +36,7 @@ export function cleanupSessionFixtures(): void {
 export async function sessionFixture(
   options: {
     commandTimeoutMs?: number;
+    files?: Record<string, string>;
     /** Images in the fake engine's store before the daemon's first start. */
     images?: FakeImage[];
     /** Further GitLab projects with their own remotes. */
@@ -44,7 +45,7 @@ export async function sessionFixture(
 ) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sandbox-session-'));
   roots.push(root);
-  const remote = makeRemote(root, 'app', FILES);
+  const remote = makeRemote(root, 'app', { ...FILES, ...options.files });
   const remotes = new Map<string, string>([[PROJECT, remote]]);
   for (const project of options.projects ?? [])
     remotes.set(project.path, makeRemote(root, `project-${project.id}`, project.files));
