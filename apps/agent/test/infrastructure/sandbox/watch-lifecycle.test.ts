@@ -122,6 +122,7 @@ const gitlab: AssignedGitlab = async (_assignment, _host, operation) => {
 };
 
 const hooks: CiWatchHooks = {
+  uncertain: async () => false,
   busy: () => false,
   fixRun: async (_watch, eventId) => {
     const state = fixRuns.get(eventId);

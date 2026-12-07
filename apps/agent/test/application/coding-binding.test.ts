@@ -598,6 +598,7 @@ describe('the task-completion sweep of the binding', () => {
     unreadyAfter = 'mark_merge_request_ready';
     const reports: Array<{ key: string; text: string }> = [];
     await poller.pass({
+      uncertain: async () => false,
       busy: () => false,
       fixRun: async () => ({ state: 'none' }),
       receipt: async () => null,
@@ -663,6 +664,7 @@ describe('the task-completion sweep of the binding', () => {
       unreadyAfter = 'mark_merge_request_ready';
       const reports: Array<{ key: string; text: string }> = [];
       await poller.pass({
+        uncertain: async () => false,
         busy: () => false,
         fixRun: async () => ({ state: 'none' }),
         receipt: async () => null,
@@ -720,6 +722,7 @@ describe('the task-completion sweep of the binding', () => {
     );
     const reports: Array<{ key: string; text: string }> = [];
     await poller.pass({
+      uncertain: async () => false,
       busy: () => false,
       fixRun: async () => ({ state: 'none' }),
       receipt: async () => null,
@@ -782,6 +785,7 @@ describe('the task-completion sweep of the binding', () => {
       });
       const reports: Array<{ key: string; text: string }> = [];
       await poller.pass({
+        uncertain: async () => false,
         busy: () => false,
         fixRun: async () => ({ state: 'none' }),
         receipt: async () => null,
@@ -855,6 +859,7 @@ describe('the task-completion sweep of the binding', () => {
     });
     const prompts: string[] = [];
     await poller.pass({
+      uncertain: async () => false,
       busy: () => false,
       fixRun: async () => ({ state: 'none' }),
       receipt: async () => null,

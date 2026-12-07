@@ -88,6 +88,7 @@ import {
   type PendingWatch,
 } from '../../domain/publication/ci-watch.js';
 import {
+  listIntents,
   readIntent,
   writeIntent,
   type PublicationIntent,
@@ -176,6 +177,7 @@ export interface CiWatchHooks {
     key: string,
     text: string,
   ): Promise<void>;
+  uncertain(thread: CiWatch['thread']): Promise<boolean>;
   stopped?(workspaceId: string, stop: WatchStop, observations: string[]): Promise<void>;
   exclusive<T>(
     workspaceId: string,
@@ -185,6 +187,8 @@ export interface CiWatchHooks {
   /** The watch ended: the workspace's task-completion check runs now. */
   ended(workspaceId: string): void;
 }
+
+type PipelineTarget = Pick<CiWatch, 'assignment' | 'host' | 'projectId' | 'sha' | 'publishedAtMs'>;
 
 interface Pipeline {
   id: number;
@@ -203,6 +207,22 @@ interface Job {
   web_url: string;
   allow_failure?: boolean;
   failure_reason?: string;
+}
+
+function isOpenMissingCase(item: PublicationItem) {
+  return item.kind === 'missing-case' && item.state.kind === 'open';
+}
+
+function applyJobResults(items: PublicationItem[], pipelineId: number, jobs: Job[]) {
+  const passed = new Map(
+    jobs.filter((job) => job.status === 'success').map((job) => [job.name, job.id]),
+  );
+  for (const item of items) {
+    if (item.job === null || item.state.kind === 'superseded' || item.state.kind === 'person')
+      continue;
+    const jobId = passed.get(item.job);
+    item.state = jobId === undefined ? { kind: 'open' } : { kind: 'pipeline', pipelineId, jobId };
+  }
 }
 
 /** Why a step ended the watch: a report key and the thread's text. */
@@ -226,7 +246,8 @@ const message = (error: unknown) =>
 const short = (sha: string) => sha.slice(0, 12);
 
 /** The task merge request in a report: its reference and its link. */
-const mrOf = (watch: CiWatch) => `task merge request !${watch.mrIid} (${watch.mrUrl})`;
+const mrOf = (watch: Pick<CiWatch, 'mrIid' | 'mrUrl'>) =>
+  `task merge request !${watch.mrIid} (${watch.mrUrl})`;
 
 /** The model's view of a log: no fence of its own can close the block. */
 function fenced(text: string): string {
@@ -490,6 +511,7 @@ export class CiWatchPoller {
           projectId: intent.projectId,
           mrIid,
           commit: sha,
+          publishedAtMs: pending.pushedAtMs,
           items: record.items,
         });
     }
@@ -522,6 +544,112 @@ export class CiWatchPoller {
       `ci watch ${pending.fixRun && watch.attempts > 0 ? 'continued' : 'started'} workspace=${workspaceId.slice(0, 16)} slug=${slug} mr=${watch.mrIid} sha=${short(watch.sha)} attempts=${watch.attempts}`,
     );
     return watch;
+  }
+
+  async acceptItem(
+    workspaceId: string,
+    reference: string,
+    actor: Pick<CiWatch['thread'], 'userId' | 'messageTs'>,
+    assignment: PublicationIntent['assignment'],
+    host: string,
+    authorize: () => Promise<void>,
+  ): Promise<string> {
+    const { storageDir } = this.options;
+    const paths = workspacePaths(storageDir, workspaceId);
+    const targets = listIntents(storageDir, workspaceId).flatMap(({ slug, intent }) => {
+      if (
+        !intent ||
+        intent.host !== host ||
+        intent.assignment.teamId !== assignment.teamId ||
+        intent.assignment.channelId !== assignment.channelId ||
+        intent.assignment.instanceId !== assignment.instanceId
+      )
+        return [];
+      const record = readPublicationItems(paths, slug);
+      return record && record.projectId === intent.projectId && record.mrIid === intent.mrIid
+        ? [{ slug, intent, record }]
+        : [];
+    });
+    const commands = targets.flatMap(({ record }) =>
+      record.items
+        .filter(isOpenMissingCase)
+        .map((item) => `\`accept !${record.mrIid} ${record.publicationId} ${item.id}\``),
+    );
+    const list = commands.length
+      ? commands.slice(0, 10).join('\n') +
+        (commands.length > 10 ? `\nand ${commands.length - 10} more` : '')
+      : 'There are no open missing cases to accept in this thread.';
+    if (!reference) return list;
+    const [mr, publicationId, itemId] = reference.split(/\s+/);
+    const target = targets.find(
+      ({ record }) => mr === `!${record.mrIid}` && record.publicationId === publicationId,
+    );
+    if (!target) return `That decision does not name a current publication.\n${list}`;
+    const { slug, record, intent } = target;
+    const item = record.items.find((candidate) => candidate.id === itemId);
+    if (!item) return `That item is not in this publication.\n${list}`;
+    if (item.state.kind !== 'open') return `${mr} item ${item.id} is already cleared.`;
+    if (item.kind !== 'missing-case')
+      return `${mr} item ${item.id} requires runner evidence. It stays open.`;
+    const stops = readStops(storageDir, workspaceId);
+    const guard = () => {
+      if (
+        stops.outstanding.length ||
+        readStops(storageDir, workspaceId).sequence !== stops.sequence ||
+        listPending(storageDir, workspaceId).length
+      )
+        throw new GitlabNotSentError('a stop or pending publication takes precedence', true);
+    };
+    guard();
+    const current = await this.recoveryMr(workspaceId, intent);
+    if (!current || current.state !== 'opened' || current.sha !== record.commit)
+      return `The open task MR and its published head could not be confirmed. No decision was recorded.\n${list}`;
+    await authorize();
+    guard();
+    item.state = { kind: 'person', userId: actor.userId, messageTs: actor.messageTs };
+    savePublicationItems(paths, slug, record);
+    const accepted = `<@${actor.userId}> accepted ${mr} item ${item.id} without an acceptance case.`;
+    const watch = readWatch(storageDir, workspaceId, slug);
+    if (watch === null)
+      return `${accepted} The watch could not be read. Check the pipeline in GitLab.`;
+    if (watch && !watch.ended)
+      return `${accepted} The watch will check the pipeline before marking ready.`;
+    if (!this.options.ready || !isDraftMergeRequest(current)) return accepted;
+    const destination = {
+      ...intent,
+      slug,
+      mrIid: record.mrIid,
+      mrUrl: String(current.web_url),
+      sha: record.commit,
+      publishedAtMs: record.publishedAtMs ?? intent.updatedAtMs,
+    };
+    try {
+      const pipeline = await this.selectedPipeline(destination);
+      if (pipeline?.status !== 'success')
+        return `${accepted} ${mr} stays a draft. ${pipeline ? `Pipeline ${pipeline.id} is ${pipeline.status}.` : 'No matching pipeline was found.'}`;
+      if (record.items.some((entry) => entry.job !== null)) {
+        const jobs = await this.pipelineJobs(destination, pipeline);
+        guard();
+        applyJobResults(record.items, pipeline.id, jobs);
+        savePublicationItems(paths, slug, record);
+      }
+      if (record.items.some((entry) => entry.state.kind === 'open'))
+        return `${accepted} Other verification items are still open. ${mr} stays a draft.`;
+      await authorize();
+      guard();
+      const result = await this.options.gitlab(
+        intent.assignment,
+        intent.host,
+        this.readyOperation(workspaceId, intent, record.mrIid, record.commit),
+        guard,
+      );
+      return (
+        accepted +
+        this.readyText(workspaceId, destination, true, result, (key, why) => new WatchEnd(key, why))
+      );
+    } catch (error) {
+      return `${accepted} Check readiness in GitLab: ${error instanceof WatchEnd ? error.text : message(error)}. Send \`accept\` to list remaining decisions or \`status\` to check the run, or mark the MR ready in GitLab when appropriate.`;
+    }
   }
 
   private async recoveryRow(
@@ -850,6 +978,9 @@ export class CiWatchPoller {
       publication && publication.publicationId === watch.publicationId
         ? openItemText(publication)
         : '';
+    const hint = publication?.items.some(isOpenMissingCase)
+      ? ' Reply `accept` to list the missing-case commands.'
+      : '';
     const final: CiWatch = {
       ...watch,
       // One report per end: the key names the watch (its start, kept across
@@ -857,7 +988,7 @@ export class CiWatchPoller {
       // also of the same commit.
       ended: {
         key: `${watch.slug}:${watch.startedAtMs}:${short(watch.sha)}:${end.key}`,
-        text: refs ? `${text} Open items: ${refs}.` : text,
+        text: refs ? `${text} Open items: ${refs}.${hint}` : text,
       },
     };
     if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return null;
@@ -1010,17 +1141,7 @@ export class CiWatchPoller {
       watch = { ...watch, attempts: watch.attempts - (spent ? 0 : 1), fix: null };
     }
 
-    const pipelines = dataOf<unknown[]>(
-      await this.read(watch, 'get_merge_request_pipelines', {
-        merge_request_iid: watch.mrIid,
-        per_page: 20,
-      }),
-      `the pipelines of ${mr}`,
-    );
-    const pipeline = await this.pipelineOf(
-      watch,
-      (Array.isArray(pipelines) ? pipelines : []).filter(isPipeline),
-    );
+    const pipeline = await this.selectedPipeline(watch);
     if (pipeline === undefined) {
       if (this.now() - watch.publishedAtMs >= WATCH_NO_PIPELINE_MS)
         throw new WatchEnd(
@@ -1049,10 +1170,8 @@ export class CiWatchPoller {
       if (
         publication?.items.some((item) => item.job !== null && item.state.kind !== 'superseded')
       ) {
-        jobs = await this.pipelineJobs(watch, pipeline);
-        const passed = new Map(
-          jobs.filter((job) => job.status === 'success').map((job) => [job.name, job.id]),
-        );
+        const selectedJobs = await this.pipelineJobs(watch, pipeline);
+        jobs = selectedJobs;
         const held = await hooks.exclusive(workspaceId, watch, async () => {
           if (
             hooks.busy(workspaceId) ||
@@ -1069,14 +1188,7 @@ export class CiWatchPoller {
             current.projectId !== watch.projectId
           )
             return false;
-          for (const item of current.items) {
-            if (item.job === null || item.state.kind === 'superseded') continue;
-            const jobId = passed.get(item.job);
-            item.state =
-              jobId === undefined
-                ? { kind: 'open' }
-                : { kind: 'pipeline', pipelineId: pipeline.id, jobId };
-          }
+          applyJobResults(current.items, pipeline.id, selectedJobs);
           savePublicationItems(paths, watch.slug, current);
           return true;
         });
@@ -1198,7 +1310,21 @@ export class CiWatchPoller {
     await this.admit(workspaceId, next, pipeline, failed, hooks);
   }
 
-  private async pipelineOf(watch: CiWatch, pipelines: Pipeline[]): Promise<Pipeline | undefined> {
+  private async selectedPipeline(watch: PipelineTarget & { mrIid: number }) {
+    const pipelines = dataOf<unknown[]>(
+      await this.read(watch, 'get_merge_request_pipelines', {
+        merge_request_iid: watch.mrIid,
+        per_page: 20,
+      }),
+      `the pipelines of !${watch.mrIid}`,
+    );
+    return this.pipelineOf(watch, (Array.isArray(pipelines) ? pipelines : []).filter(isPipeline));
+  }
+
+  private async pipelineOf(
+    watch: PipelineTarget,
+    pipelines: Pipeline[],
+  ): Promise<Pipeline | undefined> {
     for (const p of pipelines) {
       if (p.sha === watch.sha) return p;
       const created = Date.parse(p.created_at ?? '');
@@ -1208,7 +1334,7 @@ export class CiWatchPoller {
     return undefined;
   }
 
-  private async mergesHead(watch: CiWatch, sha: string): Promise<boolean> {
+  private async mergesHead(watch: PipelineTarget, sha: string): Promise<boolean> {
     const read = await this.read(watch, 'get_commit', { sha });
     if (!read.ok && read.notFound === 'commit') return false;
     const commit = dataOf<{ id?: unknown; parent_ids?: unknown } | null>(
@@ -1220,6 +1346,22 @@ export class CiWatchPoller {
     return commit.parent_ids.length > 1 && commit.parent_ids.includes(watch.sha);
   }
 
+  private readyOperation(
+    workspaceId: string,
+    intent: PublicationIntent,
+    mrIid: number,
+    sha: string,
+  ) {
+    return validateGitlabOperation('mark_merge_request_ready', {
+      project: String(intent.projectId),
+      merge_request_iid: mrIid,
+      task: workspaceId,
+      expected_target_branch: intent.targetBranch,
+      expected_sha: sha,
+      reviewers: this.options.ready?.reviewers ?? [],
+    });
+  }
+
   private async markReady(
     workspaceId: string,
     stored: CiWatch,
@@ -1228,7 +1370,6 @@ export class CiWatchPoller {
     passed: string,
     hooks: CiWatchHooks,
   ): Promise<never> {
-    const reviewers = this.options.ready?.reviewers ?? [];
     const mr = `!${watch.mrIid}`;
     const ended = (key: string, why: string) =>
       new WatchEnd(
@@ -1243,14 +1384,7 @@ export class CiWatchPoller {
         'ready-refused',
         "the agent could not read the publication's record to mark it ready",
       );
-    const operation = validateGitlabOperation('mark_merge_request_ready', {
-      project: String(watch.projectId),
-      merge_request_iid: watch.mrIid,
-      task: workspaceId,
-      expected_target_branch: intent.targetBranch,
-      expected_sha: watch.sha,
-      reviewers,
-    });
+    const operation = this.readyOperation(workspaceId, intent, watch.mrIid, watch.sha);
     const unsent = (error: unknown): never => {
       if (error instanceof GitlabNotSentError && error.final)
         throw ended('ready-refused', `it was not marked ready (${message(error)})`);
@@ -1276,6 +1410,12 @@ export class CiWatchPoller {
           watch.slug,
         );
         if (publication && publication.publicationId !== watch.publicationId) return null;
+        if (
+          publication?.items.some((item) => item.state.kind === 'person') &&
+          (listPending(this.options.storageDir, workspaceId).length ||
+            (await hooks.uncertain(watch.thread)))
+        )
+          return null;
         if (publication?.items.some((item) => item.state.kind === 'open'))
           throw new WatchEnd(
             'open-items',
@@ -1304,7 +1444,7 @@ export class CiWatchPoller {
 
   private readyText(
     workspaceId: string,
-    watch: CiWatch,
+    watch: Pick<CiWatch, 'slug' | 'mrIid' | 'projectId' | 'sha'>,
     wasDraft: boolean,
     result: GitlabNormalizedResult,
     ended: (key: string, why: string) => WatchEnd,
@@ -1318,9 +1458,7 @@ export class CiWatchPoller {
           `whether it was marked ready is unconfirmed ([${result.errorCategory ?? 'upstream'}] ${result.error ?? 'no definite answer'})`,
         );
       if (result.errorCategory === 'stale' || result.errorCategory === 'rate_limit')
-        throw new Error(
-          `marking ${mr} ready was refused for now ([${result.errorCategory}]); the next pass tries again`,
-        );
+        throw new Error(`marking ${mr} ready was refused for now ([${result.errorCategory}])`);
       throw ended(
         'ready-refused',
         `GitLab refused to mark it ready ([${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'})`,
@@ -1396,7 +1534,7 @@ export class CiWatchPoller {
   }
 
   private async pipelineJobs(
-    watch: CiWatch,
+    watch: Pick<CiWatch, 'assignment' | 'host' | 'projectId' | 'mrIid' | 'mrUrl'>,
     pipeline: Pipeline,
     perPage = JOBS_PER_PAGE,
   ): Promise<Job[]> {

@@ -1060,6 +1060,15 @@ select all of them. These controls also stop the run and its watches. The
 agent checks the control sender's authority again before closing through
 the project's assigned GitLab instance.
 
+Reply `accept` to list up to ten commands for open
+missing cases on the thread’s current publications.
+Copy the command for one item, for example `accept !42 <publicationId> case`.
+The same authority as close applies. The agent checks the current MR head and
+records the Slack actor and time on the item. A stale reference changes nothing.
+A missing case can be accepted explicitly. CI job items require runner evidence.
+With outstanding items or pending CI the MR stays a draft. After the watch ends,
+acceptance can mark the MR ready when its selected pipeline succeeded.
+
 **The record.** Before its push, inside the publication gate and after the
 mirror sync and the plan comparison, a publication writes a pending record
 `workspaces/<id>/watch/<slug>.pending` (who publishes, the receipt, the
@@ -1277,7 +1286,7 @@ cancel suspends it.
 
 Every publication with open verification items uses a draft. The items cover a selected CI job that was unproven or pre-existing and a legacy confirmation without an acceptance case. A job that failed locally still blocks publication if the change removes its definition. A ready MR with new open items is marked draft and read back at its previous head before a follow-up push. If the runtime finds the MR already draft at the guarded write, it refuses the transition. Publish again to continue on the draft. A definite push refusal triggers a guarded attempt to restore ready at that head. If GitLab does not confirm the restoration, the report asks the requester to check the MR. When GitLab reports another head, the report names that head and the observed draft or ready state. An uncertain push leaves the MR draft and reports the candidate commit.
 
-The publisher freezes the items under the publication ID before the push. Only a confirmed publication replaces the current list, including when two attempts use the same commit. The tool result and Slack end report show the MR and publication ID once, up to ten open item IDs and the number omitted. The full list survives the watch ending in the workspace at `publications/<slug>/items/current`. When the pipeline passes with items still open, check them in GitLab and mark the draft ready yourself when satisfied. A successful job of the same name in the selected pipeline clears its item. A skipped or absent job leaves the item open, including when a previous pipeline for the same head ran it successfully. A missing case requires a confirmed case and passing candidate in a later publication.
+The publisher freezes the items under the publication ID before the push. Only a confirmed publication replaces the current list, including when two attempts use the same commit. The tool result and Slack end report show the MR and publication ID once, up to ten open item IDs and the number omitted. The full list survives the watch ending in the workspace at `publications/<slug>/items/current`. When the pipeline passes with items still open, check them in GitLab and mark the draft ready yourself when satisfied. A successful job of the same name in the selected pipeline clears its item. A skipped or absent job leaves the item open, including when a previous pipeline for the same head ran it successfully. A missing case clears on a later confirmed case and passing candidate or an authorized decision on that publication.
 
 With `CODING_MR_DRAFT=on`, a new MR with no open items also starts in draft. A follow-up without open items preserves the existing state. The watch marks a draft ready when its pipeline succeeds and all items have cleared. It requests review from the users in `CODING_MR_REVIEWERS` when configured with draft mode.
 

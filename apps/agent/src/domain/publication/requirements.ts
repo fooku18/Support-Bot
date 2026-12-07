@@ -55,12 +55,14 @@ export interface PublicationItem {
   targetEvidence?: TargetProof;
   state:
     | { kind: 'open' }
+    | { kind: 'person'; userId: string; messageTs: string }
     | { kind: 'pipeline'; pipelineId: number; jobId: number }
     | { kind: 'superseded'; publicationId: string };
 }
 
 export interface PublicationItems {
   version: 1;
+  publishedAtMs?: number;
   publicationId: string;
   projectId: number;
   mrIid: number;

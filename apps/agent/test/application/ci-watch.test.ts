@@ -333,6 +333,7 @@ function poller(maxAttempts = 3) {
 }
 
 const hooks: CiWatchHooks = {
+  uncertain: async () => false,
   busy: () => busy,
   fixRun: async (watch, eventId) => {
     expect(watch.thread).toEqual(THREAD);
@@ -2723,6 +2724,132 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     });
   }
 
+  it.each(['success', 'failed'])(
+    'keeps an accepted case through a pending pipeline followed by %s',
+    async (status) => {
+      const p = draftPoller();
+      const id = '00000000-0000-4000-8000-000000000033';
+      publish(p, A, false, {
+        publicationId: id,
+        items: [
+          {
+            id: 'case',
+            kind: 'missing-case',
+            job: null,
+            reason: 'no acceptance case',
+            state: { kind: 'open' },
+          },
+        ],
+      });
+      pipeline(100, A, 'running');
+      const decide = () =>
+        p.acceptItem(
+          WS,
+          `!${IID} ${id} case`,
+          THREAD,
+          ASSIGNMENT,
+          'gitlab.example.com',
+          async () => {},
+        );
+      mr.sha = B;
+      expect(await decide()).toContain('No decision was recorded');
+      mr.sha = A;
+      expect(await decide()).toContain('The watch will check');
+      expect(await decide()).toContain('already cleared');
+      expect(readyCalls).toHaveLength(0);
+      pipeline(101, A, status);
+      jobs.set(101, [lintFailure(11)]);
+      if (status === 'success') {
+        await draftPoller().pass({ ...hooks, uncertain: async () => true });
+        expect(readyCalls).toHaveLength(0);
+        expect(watchNow()).not.toBeNull();
+      }
+      await draftPoller().pass(hooks);
+      expect(readyCalls).toHaveLength(status === 'success' ? 1 : 0);
+      expect(admissions).toHaveLength(status === 'failed' ? 1 : 0);
+      expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items[0]?.state).toEqual({
+        kind: 'person',
+        userId: THREAD.userId,
+        messageTs: THREAD.messageTs,
+      });
+    },
+  );
+
+  it('lists bounded copyable references and limits a missing-case decision to its published head', async () => {
+    const p = draftPoller();
+    const id = '00000000-0000-4000-8000-000000000033';
+    const items: PublicationItem[] = Array.from({ length: 11 }, (_, n) => ({
+      id: `case${n + 1}`,
+      kind: 'missing-case',
+      job: null,
+      reason: 'no acceptance case',
+      state: { kind: 'open' },
+    }));
+    items.unshift({
+      id: 'ci1',
+      kind: 'preexisting',
+      job: 'lint',
+      reason: 'failed on base',
+      state: { kind: 'open' },
+    });
+    publish(p, A, false, { publicationId: id, items });
+    const decide = (ref: string) =>
+      p.acceptItem(WS, ref, THREAD, ASSIGNMENT, 'gitlab.example.com', async () => {});
+    const ref = `!${IID} ${id}`;
+    const list = await decide('');
+    expect(list.split('\n')).toEqual([
+      ...items.slice(1, 11).map((item) => `\`accept ${ref} ${item.id}\``),
+      'and 1 more',
+    ]);
+    expect(await decide(`${ref} ci1`)).toContain('requires runner evidence');
+    publish(p, A, false, { publicationId: '00000000-0000-4000-8000-000000000044', items });
+    expect(await decide(`${ref} case1`)).toContain('does not name a current publication');
+    expect(
+      readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items.at(-1)?.state.kind,
+    ).toBe('open');
+    expect(readyCalls).toHaveLength(0);
+  });
+
+  it('reopens job evidence from an older green pipeline before accepting an ended watch as ready', async () => {
+    const p = draftPoller();
+    const id = '00000000-0000-4000-8000-000000000033';
+    publish(p, A, false, {
+      publicationId: id,
+      items: [
+        { id: 'ci1', kind: 'unknown', job: 'lint', reason: 'runner only', state: { kind: 'open' } },
+        {
+          id: 'case',
+          kind: 'missing-case',
+          job: null,
+          reason: 'no acceptance case',
+          state: { kind: 'open' },
+        },
+      ],
+    });
+    pipeline(100, A, 'success');
+    jobs.set(100, [{ ...lintFailure(11), status: 'success' }]);
+    await p.pass(hooks);
+    expect(watchNow()).toBeNull();
+    pipeline(101, A, 'success');
+    jobs.set(101, [{ ...lintFailure(12), status: 'skipped' }]);
+    expect(
+      await draftPoller().acceptItem(
+        WS,
+        `!${IID} ${id} case`,
+        THREAD,
+        ASSIGNMENT,
+        'gitlab.example.com',
+        async () => {},
+      ),
+    ).toContain('still open');
+    expect(
+      readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items.map(
+        (item) => item.state.kind,
+      ),
+    ).toEqual(['open', 'person']);
+    expect(readyCalls).toHaveLength(0);
+  });
+
   it('keeps publication-bound items after a restart and clears only jobs that passed in the accepted pipeline', async () => {
     const paths = workspacePaths(storageDir, WS);
     const publicationId = '00000000-0000-4000-8000-000000000011';
@@ -2754,6 +2881,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
       `!${IID} ${publicationId} ci2 (integration: unknown), case (no acceptance case)`,
     );
     expect(report.split(publicationId)).toHaveLength(2);
+    expect(report).toContain('Reply `accept`');
     expect(report).toContain('Check the listed items in GitLab and mark the MR ready yourself');
     expect(report).toContain(`!${IID} stays a draft`);
     expect(readPublicationItems(paths, SLUG)).toMatchObject({
@@ -2813,6 +2941,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(report).toContain(`!${IID} ${publicationId} ci1 (include)`);
     expect(report).toContain('ci10 (include), and 2 more');
     expect(report).not.toContain('ci11');
+    expect(report).not.toContain('Reply `accept`');
     expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toHaveLength(12);
   });
 

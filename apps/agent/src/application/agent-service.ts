@@ -1671,6 +1671,59 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
   }
 
+  async function acceptItem(identity: NativeAgentInput, reference: string) {
+    if (
+      identity.authorBotId ||
+      !SLACK_TS_PATTERN.test(identity.messageTs) ||
+      identity.messageTs === identity.rootTs
+    )
+      fail('control_message_required');
+    const taskKey = buildTaskKey(identity);
+    if (!(await threadOwner(taskKey))) fail('thread_owner_required');
+    const coding = options.coding;
+    if (!ciWatch || !coding) fail('coding_publication_unavailable');
+    const workspaceId = digest(taskKey);
+    const actor = inputIdentity(identity);
+    const held = await watchHooks().exclusive(workspaceId, { thread: actor }, async () => {
+      const r = await threadOwner(taskKey);
+      if (!r) fail('thread_owner_required');
+      if (r.accepted.messageTs > actor.messageTs) fail('stale_owner');
+      const control = { ...r, accepted: { ...r.accepted, ...actor } };
+      const authorizeAccept = async () => {
+        await authorize(r, 'task.read');
+        await authorize(control, 'task.cancel', 'gitlab');
+        if (reference.startsWith('!') && (await hasUncertainPublication(options.pool, taskKey)))
+          fail('publication_uncertain');
+      };
+      await authorizeAccept();
+      if (reference.startsWith('!')) {
+        const laterStop = await options.pool.query(
+          `SELECT 1 FROM native_agents.actions a JOIN native_agents.requests r USING (run_id)
+           WHERE r.task_key=$1 AND a.action LIKE 'requester-control:%' AND a.action > $2 LIMIT 1`,
+          [taskKey, `requester-control:${actor.messageTs}`],
+        );
+        if (laterStop.rowCount) return 'A newer stop took precedence. No decision was recorded.';
+      }
+      const context = await coding.prepare({
+        identity: control.accepted,
+        authorize: authorizeAccept,
+        signal: AbortSignal.timeout(60000),
+      });
+      if (!context) fail('service_unavailable');
+      return ciWatch.poller.acceptItem(
+        workspaceId,
+        reference,
+        actor,
+        context.gitlabAssignment,
+        context.gitlabHost,
+        authorizeAccept,
+      );
+    });
+    if (!held.held) fail(held.reason);
+    await watchReport({ thread: actor }, `accept:${actor.messageTs}`, held.value);
+    return { recorded: true };
+  }
+
   async function stopThread(identity: NativeAgentInput, close?: 'one' | 'all', project?: string) {
     if (
       identity.authorBotId ||
@@ -1878,6 +1931,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           publicationId: found.evidence?.publicationId,
         };
       },
+      uncertain: (thread) => hasUncertainPublication(options.pool, buildTaskKey(thread)),
       report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
       ended: (workspaceId) => {
         ciWatch?.recheck(workspaceId);
@@ -2164,6 +2218,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       while (pending.size) await Promise.allSettled([...pending]);
     },
     result,
+    acceptItem: (identity: NativeAgentInput, reference: string) =>
+      accept(() => acceptItem(identity, reference)),
     stopThread: (identity: NativeAgentInput, close?: 'one' | 'all', project?: string) =>
       accept(() => stopThread(identity, close, project)),
     async cancel(runId: string, actor: string, owner: string) {

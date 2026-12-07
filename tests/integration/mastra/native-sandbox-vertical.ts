@@ -67,6 +67,7 @@ import {
 } from '../../../apps/agent/src/domain/sandbox/route.js';
 import {
   readPublicationItems,
+  savePublicationItems,
   readRequirementPublication,
 } from '../../../apps/agent/src/domain/publication/requirements.js';
 import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
@@ -2056,6 +2057,36 @@ async function client() {
     return { suspended: false, checkouts: Object.keys(processes.checkouts) };
   });
 
+  function seedMissingCase() {
+    const paths = workspacePaths(storageDir, path.basename(babysitDir()));
+    const record = readPublicationItems(paths, SLUG2)!;
+    savePublicationItems(paths, SLUG2, {
+      ...record,
+      items: [
+        ...record.items.filter((item) => item.id !== 'case'),
+        {
+          id: 'case',
+          kind: 'missing-case',
+          job: null,
+          reason: 'no acceptance case',
+          state: { kind: 'open' },
+        },
+      ],
+    });
+    return `!${record.mrIid} ${record.publicationId} case`;
+  }
+
+  const beforeFix = seedMissingCase();
+  await check('accept-during-pending-ci-keeps-the-watch-for-a-later-regression', async () => {
+    await service.acceptItem(input2(`accept ${beforeFix}`, '200098'), beforeFix);
+    assert(posted.at(-1)?.text.includes('The watch will check'));
+    assert(fs.existsSync(SLUG2_WATCH()));
+    assert.equal(
+      served().filter((entry) => entry.operation === 'mark_merge_request_ready').length,
+      0,
+    );
+  });
+
   let fixRunId = '';
   await check(
     'babysit-a-failed-pipeline-starts-one-fix-run-that-publishes-to-the-same-mr',
@@ -2180,6 +2211,10 @@ async function client() {
 
   await check('babysit-the-next-pipeline-passes-and-the-watch-ends-with-one-report', async () => {
     const ws2 = path.basename(babysitDir());
+    const ref = seedMissingCase();
+    assert.notEqual(ref, beforeFix);
+    await service.acceptItem(input2(`accept ${ref}`, '200099'), ref);
+    assert(posted.at(-1)?.text.includes('The watch will check'));
     await control({
       pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 502, status: 'success' },
     });
@@ -2265,6 +2300,60 @@ async function client() {
     );
   });
 
+  await check(
+    'accept-after-watch-end-and-agent-restart-is-bound-to-the-published-item',
+    async () => {
+      const paths = workspacePaths(storageDir, path.basename(babysitDir()));
+      const reference = seedMissingCase();
+      const record = readPublicationItems(paths, SLUG2)!;
+      assert(!fs.existsSync(SLUG2_WATCH()));
+      await control({
+        mr: {
+          projectId: SECOND_PROJECT.id,
+          iid: record.mrIid,
+          title: 'Draft: Publish the babysit fact',
+        },
+      });
+      await service.close();
+      service = publishingService();
+      const event = input2('accept', '200101');
+      await assert.rejects(
+        service.acceptItem({ ...event, rootTs: '1780000000.000001' }, ''),
+        /thread_owner_required/,
+      );
+      await service.acceptItem(event, '');
+      assert(posted.at(-1)?.text.includes(`accept ${reference}`));
+      await service.acceptItem(input2('accept old item', '200102'), beforeFix);
+      assert(posted.at(-1)?.text.includes('does not name a current publication'));
+      await assert.rejects(
+        service.acceptItem({ ...event, userId: 'UPARTICIPANT' }, reference),
+        /participant revoked/,
+      );
+      assert.equal(readPublicationItems(paths, SLUG2)?.items[0]?.state.kind, 'open');
+      const from = served().length;
+      const decision = input2(`accept ${reference}`, '200103');
+      await service.acceptItem(decision, reference);
+      assert.match(posted.at(-1)!.text, /Marked ready/);
+      await service.acceptItem(decision, reference);
+      assert.deepEqual(readPublicationItems(paths, SLUG2)?.items[0]?.state, {
+        kind: 'person',
+        userId: decision.userId,
+        messageTs: decision.messageTs,
+      });
+      assert.equal(
+        served()
+          .slice(from)
+          .filter(
+            (entry) =>
+              entry.method === 'PUT' &&
+              entry.path === `/api/v4/projects/${SECOND_PROJECT.id}/merge_requests/${record.mrIid}`,
+          ).length,
+        1,
+      );
+      assert.deepEqual(pushes(served().slice(from), SECOND_PROJECT.id), []);
+    },
+  );
+
   await check('a-requester-stop-wins-while-a-fix-holds-the-task-lock-before-push', async () => {
     await control({
       pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 502, status: 'running' },
@@ -2307,7 +2396,7 @@ async function client() {
         },
       });
       await until('fix publication before push', () => waiting);
-      const stop = input2('stop', '200004');
+      const stop = input2('stop', '200005');
       await service.stopThread(stop);
       const stopFile = JSON.parse(fs.readFileSync(path.join(babysitDir(), 'stop.json'), 'utf8'));
       assert.equal(stopFile.outstanding[0].pending[SLUG2], stopFile.outstanding[0].runId);
@@ -2326,6 +2415,14 @@ async function client() {
     assert(report.text.includes(original.sha.slice(0, 12)), report.text);
     assert(report.text.includes('The CI watch ends.'), report.text);
     await until('stopped generation removed', () => !fs.existsSync(SLUG2_WATCH()));
+    const reference = seedMissingCase();
+    await service.acceptItem(input2(`accept ${reference}`, '200004'), reference);
+    assert.match(posted.at(-1)!.text, /newer stop took precedence/);
+    const items = readPublicationItems(
+      workspacePaths(storageDir, path.basename(babysitDir())),
+      SLUG2,
+    );
+    assert.equal(items?.items.find((item) => item.id === 'case')?.state.kind, 'open');
     assert.deepEqual(pushes(served().slice(from), SECOND_PROJECT.id), []);
     assert.equal(
       posted.filter((p) => p.rootTs === rootTs2 && p.text.includes('Stopped by')).length,

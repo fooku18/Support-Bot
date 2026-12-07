@@ -289,6 +289,8 @@ describe('native startup command routing at the Socket Mode call site', () => {
 
   it.each([
     ['stop', {}],
+    ['accept', { accept: '' }],
+    ['<@UBOT> accept !42 abc case', { accept: '!42 abc case' }],
     ['Close it', { close: 'one' }],
     ['close the MRs', { close: 'all' }],
     [
@@ -307,16 +309,30 @@ describe('native startup command routing at the Socket Mode call site', () => {
         thread_ts: '1792940000.000001',
         user: 'U2',
       });
+      const route = 'accept' in control ? '/agents/accept' : '/agents/stop';
       expect(calls.filter((c) => c.path.startsWith('/agents/')).map((c) => c.path)).toEqual([
-        '/agents/stop',
+        route,
       ]);
-      expect(calls.find((c) => c.path === '/agents/stop')?.body).toMatchObject({
+      expect(calls.find((c) => c.path === route)?.body).toMatchObject({
         userId: 'U2',
         messageTs: '1792940000.123456',
         ...control,
       });
     },
   );
+
+  it('stays silent on a bare accept in an unowned thread', async () => {
+    const { send, calls, responses, postMessage, postEphemeral } = await setup();
+    responses.set('/agents/accept', () =>
+      Response.json({ error: 'thread_owner_required' }, { status: 409 }),
+    );
+    await send('accept', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path.startsWith('/agents/')).map((c) => c.path)).toEqual([
+      '/agents/accept',
+    ]);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
 
   it('tells the requester how to stop a busy thread once on redelivery', async () => {
     const { send, postMessage, responses } = await setup();

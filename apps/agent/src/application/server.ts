@@ -135,6 +135,11 @@ export function startNativeAgentServer(options: {
         case '/agents/result':
           result = await options.agents.result(b.runId, b.actor, b.owner);
           break;
+        case '/agents/accept':
+          if (typeof b.accept !== 'string' || b.accept.length > 200)
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.acceptItem(b as NativeAgentInput, b.accept);
+          break;
         case '/agents/stop':
           if (
             (b.close !== undefined && b.close !== 'all' && b.close !== 'one') ||

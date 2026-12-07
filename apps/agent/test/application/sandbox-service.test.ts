@@ -252,6 +252,7 @@ it('with a pipeline watch, each pass runs the watch first, then the task-complet
     'receipt',
     'report',
     'stopped',
+    'uncertain',
   ]);
   await s.service.close();
 });

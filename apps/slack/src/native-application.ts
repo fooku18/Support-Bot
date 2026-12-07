@@ -63,8 +63,10 @@ const REQUEST_CONTROL = /^(continue(?:\s|$)|cancel$|status$)/i;
 function watchControl(
   text: string,
   botUserId: string,
-): { close?: 'one' | 'all'; project?: string } | undefined {
+): { close?: 'one' | 'all'; project?: string; accept?: string } | undefined {
   const command = withoutAttribution(text.trim().replace(new RegExp(`^<@${botUserId}>\\s*`), ''));
+  const accept = /^accept(?:\s+(!\d+\s+[\w-]+\s+[\w-]+))?$/i.exec(command);
+  if (accept) return { accept: accept[1] ?? '' };
   if (/^stop$/i.test(command)) return {};
   if (/^close the MRs$/i.test(command)) return { close: 'all' };
   if (/^close it$/i.test(command)) return { close: 'one' };
@@ -1086,7 +1088,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         watchControl(decision.request.text, installation.identity.botUserId);
       if (stop) {
         if (event.files?.length) throw new Error('native controls do not accept attachments');
-        await transport('/agents/stop', { ...decision.request, ...stop });
+        await transport(stop.accept === undefined ? '/agents/stop' : '/agents/accept', {
+          ...decision.request,
+          ...stop,
+        });
         return;
       }
       if (!newThread && REQUEST_CONTROL.test(command)) {
