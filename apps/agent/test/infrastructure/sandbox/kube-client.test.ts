@@ -2,24 +2,20 @@
  * The Kubernetes API client and the daemon client against fakes: service
  * account token per request, UID preconditions, merge patches, selectors,
  * events per UID, the SelfSubjectAccessReview readiness check, and the
- * daemon's bearer token and settle condition.
+ * daemon's settle condition.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  DaemonClient,
-  DaemonError,
-  workspaceSettled,
-} from '../../../src/infrastructure/sandbox/daemon-client.js';
+import { workspaceSettled } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import {
   inClusterConnection,
   KubeApiError,
   KubeClient,
   SANDBOX_ACCESS,
 } from '../../../src/infrastructure/sandbox/kube-client.js';
-import { FakeDaemon, SETTLED } from './fake-daemon.js';
+import { SETTLED } from './fake-daemon.js';
 import { FakeClock, FakeKube, NAMESPACE, SA_TOKEN } from './fake-kube.js';
 
 let kube: FakeKube;
@@ -182,24 +178,6 @@ describe('SelfSubjectAccessReview readiness check', () => {
 });
 
 describe('daemon client', () => {
-  let daemon: FakeDaemon;
-  beforeEach(async () => {
-    daemon = await FakeDaemon.start((key) => (key === 'k' ? 'daemon-token' : undefined));
-  });
-  afterEach(() => daemon.stop());
-
-  it('authenticates health and workspace with the bearer token', async () => {
-    const good = new DaemonClient(daemon.url('k'), 'daemon-token');
-    expect(await good.health()).toEqual({ protocol: 3, version: '0.1.0', revision: 'rev-a' });
-    expect(await good.workspace()).toEqual(SETTLED);
-    const bad = new DaemonClient(daemon.url('k'), 'other');
-    await expect(bad.health()).rejects.toMatchObject({ status: 401 });
-    const closed = new DaemonClient('http://127.0.0.1:1/', 'x');
-    const error = await closed.health().catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(DaemonError);
-    expect((error as DaemonError).status).toBe(0);
-  });
-
   it('settles once digests are in and a Docker reset is null or deleteFailed', () => {
     expect(workspaceSettled(SETTLED)).toBe(true);
     expect(workspaceSettled({ ...SETTLED, digestsPending: true })).toBe(false);

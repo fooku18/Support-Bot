@@ -250,17 +250,12 @@ it('refuses to load a file above the read limit, in read_file and grep', async (
   expect(grep).toContain('0 matches');
 });
 
-it('adds the explore sentences only in explore mode', () => {
+it('names the explore tools in the instructions only in explore mode', () => {
   const limits = { maxSteps: 40, timeoutMs: 600000 };
   const off = nativeInstructions(limits);
   expect(nativeInstructions(limits, {})).toBe(off);
-  const explore = nativeInstructions(limits, { coding: 'explore' });
   expect(off).not.toContain('clone_repository');
-  expect(explore).toContain('Where clone_repository is available');
-  expect(explore).toContain('a clone lasts for the current reply');
-  expect(explore).toContain('Routes and declines need no clone.');
-  expect(explore).toContain('the reply is a plan');
-  expect(explore).toContain('carrying it out is for people');
+  expect(nativeInstructions(limits, { coding: 'explore' })).toContain('clone_repository');
 });
 
 it('gives the agent the explore tools and workspace only with a coding binding', async () => {

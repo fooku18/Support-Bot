@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTreeManifest, manifestDigest } from '../../../../tree-transfer/src/transfer.js';
 import {
+  SANDBOX_PROTOCOL,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_GIT_BUNDLE_MAX_BYTES,
   SANDBOX_TREE_POLICY,
@@ -61,11 +62,20 @@ async function stub(handler: http.RequestListener) {
 describe('against the daemon', () => {
   it('authenticates every call and names the refusal', async () => {
     const client = await daemon();
-    expect((await client.health()).protocol).toBe(3);
+    const { version } = JSON.parse(
+      fs.readFileSync(new URL('../../../../sandbox/package.json', import.meta.url), 'utf8'),
+    ) as { version: string };
+    expect(await client.health()).toEqual({
+      protocol: SANDBOX_PROTOCOL,
+      version,
+      revision: 'rev-test',
+    });
     const wrong = new DaemonClient(client.endpoint, 'x'.repeat(40));
-    const error = await wrong.health().catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(DaemonError);
-    expect((error as DaemonError).status).toBe(401);
+    for (const call of [() => wrong.health(), () => wrong.workspace()]) {
+      const error = await call().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DaemonError);
+      expect((error as DaemonError).status).toBe(401);
+    }
   });
 
   it('uploads a tree, reports its digest and an edited file as changed', async () => {

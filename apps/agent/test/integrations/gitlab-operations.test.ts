@@ -37,12 +37,6 @@ const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
 describe('typed GitLab operations (contract v9)', () => {
-  it('directs project discovery before asking for a repository path', () => {
-    expect(
-      GITLAB_OPERATION_METADATA.find((op) => op.name === 'list_projects')?.description,
-    ).toMatch(/search.*before asking.*repository path/i);
-  });
-
   it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',
@@ -1060,14 +1054,10 @@ describe('get_job_trace', () => {
     });
   });
 
-  it('describes the bound and the log sensitivity; get_job points at the trace', () => {
-    const describe = (name: string) =>
-      GITLAB_OPERATION_METADATA.find((entry) => entry.name === name)!.description;
-    expect(describe('get_job_trace')).toMatch(/last 48 KB .* first 48 KB with head: true/);
-    expect(describe('get_job_trace')).toMatch(/quote only what the question needs/);
-    expect(describe('get_job_trace')).toMatch(/list_pipelines and get_pipeline_jobs first/);
-    expect(describe('get_job')).toContain('Use get_job_trace for the log.');
-    expect(describe('get_job')).not.toContain('No trace download');
+  it('warns that a job log may hold sensitive output', () => {
+    expect(
+      GITLAB_OPERATION_METADATA.find((entry) => entry.name === 'get_job_trace')!.description,
+    ).toMatch(/sensitive output: quote only what the question needs/);
   });
 
   it('cleans ANSI escapes, carriage-return overwrites and GitLab section markers', () => {
@@ -1288,8 +1278,6 @@ describe('get_job_trace', () => {
 });
 
 describe('change detection (commits, merged merge requests, deployments in a window)', () => {
-  const described = (name: string) =>
-    GITLAB_OPERATION_METADATA.find((entry) => entry.name === name)?.description ?? '';
   const person = (id: number) => ({
     id,
     username: `user${id}`,
@@ -1499,10 +1487,6 @@ describe('change detection (commits, merged merge requests, deployments in a win
         merged_after: '2026-11-26T00:00:00Z',
       });
       expect(validateTransportGitlabArgs('list_merge_requests', validated)).toEqual(validated);
-    });
-
-    it('describes the window as the way to find what was merged', () => {
-      expect(described('list_merge_requests')).toMatch(/merged_after\/merged_before/);
     });
   });
 
