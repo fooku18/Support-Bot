@@ -272,6 +272,12 @@ const oneLineSearch = z
   .refine((text) => !/[\r\n]/.test(text), 'a search is one line');
 const planSchema = z.object({
   goal: planText(300).describe('What the change achieves for the user, in one or two sentences.'),
+  deliverable: z
+    .enum(['merge_request', 'sandbox_only'])
+    .default('merge_request')
+    .describe(
+      'Use sandbox_only when the requester wants the changes kept in the sandbox or publication is unavailable.',
+    ),
   acceptance: acceptanceCaseSchema,
   changes: z
     .array(
@@ -1254,8 +1260,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (args) => {
         context.signal.throwIfAborted();
         await context.authorize();
-        // The gate first: nothing reaches GitLab or the sandbox before the plan's confirmation.
-        if (!confirmed()) throw new SandboxRefusal(NOT_CONFIRMED);
+        const confirmation = readPlanConfirmation(paths);
+        if (!confirmation) throw new SandboxRefusal(NOT_CONFIRMED);
+        if (confirmation.plan?.deliverable === 'sandbox_only')
+          throw new SandboxRefusal(
+            'Refused: the confirmed plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request and wait for confirmation.',
+          );
         const media = args.media ?? [];
         for (const name of media)
           if (!SANDBOX_MEDIA_NAME.test(name))

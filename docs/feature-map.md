@@ -43,7 +43,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
   **Live acceptance.** The current gateway scenarios cover other journeys. Apply the repository's [release test rules](testing.md#which-tiers-a-change-needs) to intake, delivery, or orchestration changes.
 
-- **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread.
+- **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread. A coding plan shows its deliverable before confirmation. T1 exercises the sandbox-only publication refusal after a resume, and T3 `sandbox` exercises it after the named coding model takes over. [Plan tool tests](../apps/agent/test/runtime/sandbox-tools.test.ts) · [Coding handoff tests](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
 
 ## Application Settings

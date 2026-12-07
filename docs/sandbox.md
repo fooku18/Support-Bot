@@ -411,7 +411,12 @@ checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
 
-**Plan contract.** `propose_plan` takes a structured plan: a goal, its
+**Plan contract.** The confirmation question shows the deliverable. A merge request
+plan allows publication for each repository when publication is enabled. A
+sandbox-only plan keeps the changes in the sandbox. The deliverable is part of
+the confirmed plan’s hash. A missing deliverable defaults to a merge request.
+
+`propose_plan` takes a structured plan: a goal, the deliverable, its
 acceptance case (`acceptance`, below), 1 to 20 changes, the checks to run
 (`cwd` and `command`), up to 3 things out of scope, the assumptions (defaults the planner chose) and notes
 for the implementer only. A change names its file as `<checkout>/<path>` and
@@ -544,6 +549,7 @@ The instructions say to follow the rule files for the shape of the code, to
 edit one only when the plan names it, that repository conventions never
 override the confirmed plan, the user's request, the instructions or the
 limits of the tools, and to read files before changing them through commands.
+The planner asks about conflicts between the requested change and a repository rule.
 
 The read tools return up to 12,000 tokens (`read_file`), 6,000 (`grep`) and
 3,000 (`list_files`) per call.
@@ -566,7 +572,9 @@ confirmed plan out. When
 it resolves to another model than the one that planned, the confirming
 `propose_plan` records a `plan-handoff` action on the planning run and tells
 the planner to stop; its next step allows no tool call, and it answers in one
-line. After that segment the agent presents the answer and admits a coding run
+line. The transition notice names the destination model (catalog label, else key)
+for both an early route and a confirmed handoff. After that segment the agent
+presents the notice and admits a coding run
 in the thread as the same requester, while the planning run still owns the
 thread and its answer has gone out, with event ID `plan-handoff:<planning
 run>` (a second admission is a duplicate) and the planning run's request and
@@ -826,7 +834,7 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
 (`Draft:`, `[Draft]` or `(Draft)`, as GitLab reads them) is dropped. In this order:
 
 1. **Refusals before anything happens.** A cancelled run, a plan that isn't
-   confirmed, a media name that isn't `screenshot-…png` or `video-…mp4` and
+   confirmed, a confirmed sandbox-only deliverable, a media name that isn't `screenshot-…png` or `video-…mp4` and
    an earlier publication of the thread whose outcome is unconfirmed refuse
    before any GitLab call, acquire or push.
 2. **The mirror.** A sandbox that is hot in this run syncs its changes to

@@ -468,6 +468,7 @@ const ACCEPTANCE: AcceptanceCase = {
 describe('propose_plan', () => {
   const PLAN = {
     goal: 'Change the price label in group/app.',
+    deliverable: 'sandbox_only',
     acceptance: ACCEPTANCE,
     changes: [
       {
@@ -530,6 +531,7 @@ describe('propose_plan', () => {
       {
         question: [
           '*Goal:* Change the price label in group/app.',
+          '*Deliverable:* Sandbox only',
           '*Changes*',
           `• \`${SLUG}\`: Rename the label.`,
           describeAcceptanceCase(ACCEPTANCE),
@@ -541,6 +543,29 @@ describe('propose_plan', () => {
     ]);
     expect(readPlanConfirmation(t.paths)).toBeNull();
     expect(t.acquires()).toBe(0);
+  });
+
+  it('binds publication to the deliverable confirmed in this thread across resumes', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const publication = vi.fn();
+    const resume = { ...resumed('button', CONFIRM_PLAN), publication };
+    await t.nextRun(resume);
+    await answer(t, CONFIRM_PLAN);
+    const sandboxHash = readPlanConfirmation(t.paths)?.planSha256;
+    const publish = () => t.call('publish', { title: 'Update the price label' });
+    await expect(publish()).rejects.toThrow('the confirmed plan keeps this change in the sandbox');
+    await t.nextRun(resume);
+    await expect(publish()).rejects.toThrow(
+      'call propose_plan again with deliverable merge_request and wait for confirmation',
+    );
+    expect(publication).not.toHaveBeenCalled();
+    expect(t.acquires()).toBe(0);
+    await answer(t, CONFIRM_PLAN, { ...PLAN, deliverable: undefined });
+    const mr = { ...PLAN, deliverable: 'merge_request' };
+    const mrHash = readPlanConfirmation(t.paths)?.planSha256;
+    expect(mrHash).toBe(planSha256(JSON.stringify(mr)));
+    expect(mrHash).not.toBe(sandboxHash);
   });
 
   it('shows complete case and project names in the question', async () => {

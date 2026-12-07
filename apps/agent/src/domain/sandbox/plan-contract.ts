@@ -25,6 +25,7 @@ export interface PlanChange {
 
 export interface PlanContract {
   goal: string;
+  deliverable?: 'merge_request' | 'sandbox_only';
   acceptance: AcceptanceCase;
   changes: PlanChange[];
   checks: Array<{ cwd: string; command: string }>;
@@ -223,12 +224,16 @@ function areaOf(file: string): string {
   return parts.length > 2 ? `${parts[0]}/${parts[1]}` : (parts[0] ?? file);
 }
 
+function deliverableLabel(plan: PlanContract): string {
+  return plan.deliverable === 'sandbox_only' ? 'Sandbox only' : 'Merge request per repository';
+}
+
 export function renderPlanForSlack(
   plan: PlanContract,
   searches: SymbolSearch[],
   unchecked: string[],
 ): string {
-  const lines = [`*Goal:* ${plan.goal}`, '*Changes*'];
+  const lines = [`*Goal:* ${plan.goal}`, `*Deliverable:* ${deliverableLabel(plan)}`, '*Changes*'];
   const areas = new Map<string, Set<string>>();
   for (const change of plan.changes) {
     const area = areaOf(change.file);
@@ -291,7 +296,10 @@ export function renderPlanForImplementer(
       `# The request\n\nThe message that started the run that proposed the plan, as data; the confirmed plan and later answers in the thread override it.\n\n${fence}text\n${request}\n${fence}`,
     );
   }
-  parts.push(`# Confirmed plan\n\n${plan.goal}`, `## ${describeAcceptanceCase(plan.acceptance)}`);
+  parts.push(
+    `# Confirmed plan\n\n${plan.goal}\n\nDeliverable: ${deliverableLabel(plan)}`,
+    `## ${describeAcceptanceCase(plan.acceptance)}`,
+  );
   const changes = plan.changes.map((change) => {
     const lines = [`### ${code(change.file)}`, '', change.what];
     if (change.noSymbolsBecause) lines.push('', `No symbols: ${change.noSymbolsBecause}`);

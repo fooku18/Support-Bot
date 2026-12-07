@@ -7,6 +7,7 @@ import {
   buildCancellationReply,
   buildCompletionReply,
   sanitizeClaudeFailureReason,
+  transitionReply,
 } from '../../src/domain/delivery/replies.js';
 import {
   buildTaskKey,
@@ -272,4 +273,13 @@ describe('buildContextRebuiltNotice', () => {
       "Context rebuilt from this thread after the thread's workspace expired",
     );
   });
+});
+
+it('names the destination and its next action on a route and a confirmed handoff', () => {
+  expect(transitionReply('route', 'Planner')).toBe(
+    'Planner takes over in a new run to propose a plan.',
+  );
+  expect(transitionReply('plan', 'Coder')).toBe(
+    'Plan confirmed. Coder carries it out in a new run.',
+  );
 });

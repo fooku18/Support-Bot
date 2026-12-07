@@ -100,10 +100,11 @@ export function buildAnswerFooter(
 /** The action that marks a run whose answer is the no-answer notice (stopped footer). */
 export const STOPPED_NO_ANSWER = 'stopped:no-answer';
 
-/** The answer of a planning run that handed its plan off without model text. */
-export const HANDED_OFF_REPLY = 'The plan is confirmed. The work starts in a new run.';
-/** The same for a request routed to the channel's coding model before any plan. */
-export const ROUTED_REPLY = "The channel's planning model takes the request over in a new run.";
+export function transitionReply(kind: 'route' | 'plan', model: string): string {
+  return kind === 'route'
+    ? `${model} takes over in a new run to propose a plan.`
+    : `Plan confirmed. ${model} carries it out in a new run.`;
+}
 
 /**
  * The answer of a run that ended without model text (for example a forced

@@ -79,9 +79,8 @@ import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitl
 import { GitlabNotSentError } from '../../../apps/agent/src/domain/publication/publish-project.js';
 import { PUBLICATION_UNCONFIRMED_LINE } from '../../../apps/agent/src/domain/delivery/long-answer.js';
 import {
-  HANDED_OFF_REPLY,
-  ROUTED_REPLY,
   STOPPED_NO_ANSWER,
+  transitionReply,
 } from '../../../apps/agent/src/domain/delivery/replies.js';
 import {
   BACKEND_FACT,
@@ -297,6 +296,9 @@ async function client() {
   const fetchCommand = (url: string) =>
     `node -e "fetch('${url}').then((r) => r.text()).then((t) => console.log('GOT ' + t), (e) => console.log('DOWN ' + (e.cause?.code || e.message)))"`;
   /** The first thread's case: the repository's own tests, no base comparison. */
+  const coderRoute = transitionReply('route', 'coder');
+  const coderHandoff = transitionReply('plan', 'coder');
+  const architectRoute = transitionReply('route', 'Architect');
   const PLAN_CASE = {
     case: 'greet(name) greets by name',
     fixture: "the repository's test suite",
@@ -717,6 +719,7 @@ async function client() {
       input: {
         plan: {
           goal: 'SANDBOX_T3_PCODE write planned.txt',
+          deliverable: 'sandbox_only',
           acceptance: { ...BABYSIT_CASE, case: 'planned.txt names the fact' },
           changes: [
             {
@@ -738,6 +741,7 @@ async function client() {
       name: 'exec',
       input: { command: 'echo PLANNED_FACT_t3 > planned.txt && cat planned.txt' },
     }),
+    () => ({ name: 'publish', input: { title: 'Add planned.txt', project: SECOND_PROJECT.path } }),
   ];
   type Step = { name: string; input: unknown };
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
@@ -799,7 +803,7 @@ async function client() {
       // A hand-off step (the planner's or the route's) ends without text, like
       // a staging run.
       content =
-        key === 'HPLAN' || key === 'RROUTE' || key === 'PROUTE' || key === 'PROUTE_PLANNER'
+        key === 'HPLAN' || key === 'RROUTE'
           ? []
           : [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
       reason = 'end_turn';
@@ -899,7 +903,7 @@ async function client() {
           models: [
             testSelection('test', 'synthetic'),
             testSelection('coder', 'synthetic-coder'),
-            testSelection('architect', 'synthetic-architect'),
+            { ...testSelection('architect', 'synthetic-architect'), label: 'Architect' },
           ],
         },
         admission: { global: 5, perThread: 1 },
@@ -1795,9 +1799,9 @@ async function client() {
       {
         sandboxSweepMs: 1000,
         send: async (value) => {
-          if (value.rootTs === uncertainPresentationRoot && value.text === ROUTED_REPLY)
+          if (value.rootTs === uncertainPresentationRoot && value.text === coderRoute)
             throw new Error('routing answer delivery uncertain');
-          if (value.rootTs === cancelDuringPresentationRoot && value.text === ROUTED_REPLY) {
+          if (value.rootTs === cancelDuringPresentationRoot && value.text === coderRoute) {
             const runId = value.feedbackRunId!;
             const { rows } = await pool.query(
               'SELECT owner FROM native_agents.requests WHERE run_id=$1',
@@ -2128,7 +2132,7 @@ async function client() {
     );
     const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
     // The hand-off step had no text: the run says the work starts, and isn't stopped.
-    assert.equal(done.text, HANDED_OFF_REPLY, JSON.stringify(done));
+    assert.equal(done.text, coderHandoff, JSON.stringify(done));
     assert.equal(
       (
         await pool.query('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2', [
@@ -2161,7 +2165,7 @@ async function client() {
     );
     const order = posted.slice(from).map((p) => p.text);
     assert.equal(order.length, 2, JSON.stringify(order));
-    assert.equal(order[0], HANDED_OFF_REPLY, "the planner's answer goes first");
+    assert.equal(order[0], coderHandoff, "the planner's answer goes first");
     assert.equal(answer.rootTs, rootTs3);
     const requests = (
       await pool.query(
@@ -2226,7 +2230,7 @@ async function client() {
     const started = await service.start(input4(request, '500001'));
     routingRun = started.runId;
     const done: any = await service.result(started.runId, 'UOWNER', started.owner);
-    assert.equal(done.text, ROUTED_REPLY, JSON.stringify(done));
+    assert.equal(done.text, coderRoute, JSON.stringify(done));
     assert.match(resultOf('RROUTE', 0).text, /planning model, which starts a new run/);
     const routing = recorded.filter(
       (b) => markerOf(b.messages) === 'RROUTE' && b.model === 'synthetic',
@@ -2253,7 +2257,7 @@ async function client() {
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
     // The routing answer is presented first, then the coding run's plan question.
     const order = posted.slice(from).map((p) => p.text);
-    assert.equal(order[0], ROUTED_REPLY, "the router's answer goes first");
+    assert.equal(order[0], coderRoute, "the router's answer goes first");
     const action = await pool.query(
       "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='coding-route'",
       [routingRun],
@@ -2506,7 +2510,7 @@ async function client() {
         input6('SANDBOX_T3_PROUTE write the planned fact', '700001'),
       );
       const done: any = await service.result(started.runId, 'UOWNER', started.owner);
-      assert.equal(done.text, ROUTED_REPLY, JSON.stringify(done));
+      assert.equal(done.text, architectRoute, JSON.stringify(done));
       const planner: any = await until(
         'the routed planning run',
         async () =>
@@ -2539,7 +2543,7 @@ async function client() {
         'button',
       );
       const confirmed: any = await service.result(planner.run_id, 'UOWNER', asked.owner);
-      assert.equal(confirmed.text, HANDED_OFF_REPLY, JSON.stringify(confirmed));
+      assert.equal(confirmed.text, coderHandoff, JSON.stringify(confirmed));
       const answer = await until("the coding run's answer", () =>
         posted.slice(from).find((p) => p.text.includes('SANDBOX_T3_PCODE_DONE')),
       );
@@ -2548,7 +2552,7 @@ async function client() {
         2,
         'only the handed-off coding run says the model changed',
       );
-      assert.equal(posted.slice(from)[0]!.text, ROUTED_REPLY, "the route's answer goes first");
+      assert.equal(posted.slice(from)[0]!.text, architectRoute, "the route's answer goes first");
       const coder = (
         await pool.query('SELECT accepted FROM native_agents.requests WHERE event_id=$1', [
           `plan-handoff:${planner.run_id}`,
@@ -2562,6 +2566,9 @@ async function client() {
         coding.every((b) => !b.tools.some((t: any) => t.name === 'route_to_coding')),
         'a coding run routes no further',
       );
+      const refused = resultOf('PCODE', 1);
+      assert.equal(refused.error, true, refused.text);
+      assert.match(refused.text, /the confirmed plan keeps this change in the sandbox/);
       const made = resultOf('PCODE', 0);
       assert.equal(made.error, false, made.text);
       assert.match(made.text, /PLANNED_FACT_t3/);

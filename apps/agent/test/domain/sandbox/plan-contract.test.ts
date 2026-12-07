@@ -308,6 +308,7 @@ describe('rendering', () => {
     expect(renderPlanForSlack(full, searches, [])).toBe(
       [
         '*Goal:* Show prices in euros.',
+        '*Deliverable:* Merge request per repository',
         '*Changes*',
         '• `group__app/src`: Format cents as euros.; Show the euro total.',
         describeAcceptanceCase(CASE),

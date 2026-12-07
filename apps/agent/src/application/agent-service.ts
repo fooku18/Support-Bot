@@ -11,12 +11,7 @@ import { nativeAgentOperations, readNativeRun } from '../mastra/runtime/inspecti
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerSteps } from '../mastra/agents/shared.js';
-import {
-  HANDED_OFF_REPLY,
-  noAnswerNotice,
-  ROUTED_REPLY,
-  STOPPED_NO_ANSWER,
-} from '../domain/delivery/replies.js';
+import { noAnswerNotice, transitionReply, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
@@ -147,7 +142,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * confirmed plan (the plan's text) or an early route (its handoff is on
    * the coding store).
    */
-  const handoffs = new Map<string, { kind: 'plan'; plan: string } | { kind: 'route' }>();
+  const handoffs = new Map<
+    string,
+    { kind: 'plan'; model: string; plan: string } | { kind: 'route'; model: string }
+  >();
   const pending = new Set<Promise<unknown>>();
   let settledWork = 0;
   let closing = false;
@@ -383,12 +381,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * that planned hands its confirmed plan to the coding model.
      */
     const otherModel = (phase: RunPhase) => {
-      if (!options.send) return false;
+      if (!options.send) return undefined;
       const next = resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, phase);
-      return next !== undefined && !sameModelConversation(next, model);
+      return next && !sameModelConversation(next, model) ? (next.label ?? next.key) : undefined;
     };
-    const handsOff = () => r.accepted.phase !== 'coding' && otherModel('coding');
-    const routes = () => (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
     // Coding: only for a channel whose GitLab instance is ready for this run.
     const codingContext = await options.coding?.prepare({
       identity: r.accepted,
@@ -408,6 +404,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       try {
         const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
         if (sandbox) {
+          const codingDestination = r.accepted.phase !== 'coding' && otherModel('coding');
+          const planningDestination =
+            (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
           const binding = await createSandboxBinding({
             ...codingContext,
             workspaceId: digest(r.task_key),
@@ -432,17 +431,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             sandbox,
             status: (text) => reportStatus?.(text),
             handoff: async (plan: string) => {
-              if (!handsOff() || closing) return false;
+              if (!codingDestination || closing) return false;
               await options.pool.query(
                 "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
                 [r.run_id, r.accepted.userId],
               );
-              handoffs.set(r.run_id, { kind: 'plan', plan });
+              handoffs.set(r.run_id, { kind: 'plan', model: codingDestination, plan });
               return true;
             },
             // An answer run of a channel with another planning model may route
             // the request before any plan.
-            ...(routes()
+            ...(planningDestination
               ? {
                   route: async ({ request, summary }: { request: string; summary: string }) => {
                     if (closing) fail('agent_stopping');
@@ -463,7 +462,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                       "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'coding-route',$2) ON CONFLICT DO NOTHING",
                       [r.run_id, r.accepted.userId],
                     );
-                    handoffs.set(r.run_id, { kind: 'route' });
+                    handoffs.set(r.run_id, { kind: 'route', model: planningDestination });
                   },
                 }
               : {}),
@@ -771,18 +770,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // Publication: this run's confirmed merge requests and any unconfirmed outcome of the task.
       const publications = options.coding?.publish ? await publicationReceipts(r) : [];
       const ending = steps.ending();
-      // A confirmed ending without model text answers with a notice of facts,
-      // decided before the publication lines are added. After a plan hand-off
-      // or the early route the work goes on in a new run, so that ending says
-      // so instead.
-      const handedOff = handoffs.get(r.run_id)?.kind ?? null;
-      const stopped = !result.suspended && !result.uncertain && result.noAnswer && !handedOff;
-      const answer = stopped
-        ? noAnswerNotice({ forced: ending.forced, maxSteps: options.limits.maxSteps })
-        : result.noAnswer && handedOff
-          ? handedOff === 'route'
-            ? ROUTED_REPLY
-            : HANDED_OFF_REPLY
+      const handoff = handoffs.get(r.run_id);
+      const stopped = !result.suspended && !result.uncertain && result.noAnswer && !handoff;
+      const answer = handoff
+        ? transitionReply(handoff.kind, handoff.model)
+        : stopped
+          ? noAnswerNotice({ forced: ending.forced, maxSteps: options.limits.maxSteps })
           : (result.text ?? '');
       let text = [answer, ...publications.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
