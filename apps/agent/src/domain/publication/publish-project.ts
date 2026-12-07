@@ -37,6 +37,7 @@
  *   (`publication/staging/<slug>/run-<seq>`); earlier runs' are removed.
  */
 
+import type { PublicationPhases } from './publication-phases.js';
 import type { AcceptanceVerdict } from '../sandbox/acceptance.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -153,9 +154,9 @@ export interface PublishProjectOptions {
   fetchMedia?(acceptance: AcceptanceVerdict | null): Promise<MediaFile[]>;
   /** The acceptance case's evidence check; its refusal stops publication before any remote write. */
   acceptance?: AcceptanceCheck;
-  publicationId?: string;
+  phases: PublicationPhases;
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
-  beforeRemote?(): Promise<void>;
+  beforeRemote?(publicationId: string): Promise<void>;
   draft?: boolean;
   /** Deterministic tests only (loopback GITLAB_HOST): local push transport. */
   transportUrl?: (canonicalPath: string) => string;
@@ -230,13 +231,24 @@ async function write(
   gitlab: TrustedGitlab,
   validated: ValidatedGitlabArgs,
   what: string,
+  phases: PublicationPhases,
+  target?: MrData,
 ): Promise<GitlabNormalizedResult> {
+  const effect =
+    validated.kind === 'upload_project_file'
+      ? { kind: 'upload' as const, name: validated.file_name }
+      : target
+        ? { kind: 'update' as const, mr: { iid: target.iid, url: target.web_url } }
+        : { kind: 'create' as const };
+  phases.sent(effect);
   let result: GitlabNormalizedResult;
   try {
     result = await gitlab(validated);
   } catch (err) {
-    if (err instanceof GitlabNotSentError)
+    if (err instanceof GitlabNotSentError) {
+      phases.settle('refused');
       throw new PublisherError(`${what} refused: ${err.message.slice(0, 300)}`, true);
+    }
     throw new PublisherError(
       `${what} outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'no answer'}`,
       false,
@@ -251,6 +263,7 @@ async function write(
       result.detail ?? null,
       true,
     );
+  if (!result.ok) phases.settle('refused');
   return result;
 }
 
@@ -681,6 +694,7 @@ async function publishVerifiedTree(
     throw new PublisherError('retained publication destination changed', true);
   const testedTreeHash = snapshotTreeHash(retained.files);
   const existing = await findTaskMr(options, verified, targetBranch, marker, prior?.mrIid ?? null);
+  if (existing) options.phases.foundMr({ iid: existing.iid, url: existing.web_url });
   const expectedRemoteHead =
     prior?.taskBranch === verified.taskBranch ? (prior.expectedRemoteHead ?? null) : null;
   const intent: PublicationIntent = {
@@ -797,7 +811,7 @@ async function publishVerifiedTree(
           ),
         ),
         '',
-        ...(options.publicationId ? [publicationMarker(options.publicationId)] : []),
+        publicationMarker(options.phases.publicationId),
         marker,
         BOT_END,
       ].join('\n');
@@ -815,11 +829,11 @@ async function publishVerifiedTree(
       ),
     });
     await options.authorize?.();
-    await options.beforeRemote?.();
+    await options.beforeRemote?.(options.phases.publicationId);
     // A confirmed identical head needs no second push.
     const pushed =
       expectedRemoteHead === commit
-        ? { remoteHead: commit }
+        ? { remoteHead: commit, alreadyPresent: true }
         : await timedPhase(options.log, 'push', verified.project, () =>
             pushTaskBranch({
               identity,
@@ -827,18 +841,23 @@ async function publishVerifiedTree(
               stagingDir,
               taskBranch: verified.taskBranch,
               expectedRemoteHead,
+              beforePush: () => options.phases.sent({ kind: 'push', commit }),
+              refusedPush: () => options.phases.settle('refused'),
               signal: options.signal,
             }),
           );
+    if (pushed.alreadyPresent) options.phases.alreadyPresent(commit);
+    else options.phases.settle('confirmed');
     persist({ expectedRemoteHead: pushed.remoteHead, state: 'branch_confirmed' });
     const attached: string[] = [];
     for (const { label, ...upload } of media) {
       await options.authorize?.();
       const uploaded = requireOk(
-        await write(options.gitlab, upload, `upload of ${upload.file_name}`),
+        await write(options.gitlab, upload, `upload of ${upload.file_name}`, options.phases),
         `upload of ${upload.file_name}`,
       );
       const markdown = uploadedMarkdown(uploaded, verified);
+      options.phases.settle('confirmed');
       attached.push(label ? `**${label}:** ${markdown}` : markdown);
     }
     await options.authorize?.();
@@ -868,6 +887,7 @@ async function publishVerifiedTree(
           ...(options.draft === true ? { draft: true } : {}),
         }),
         'task MR creation',
+        options.phases,
       );
       if (!created.ok && created.errorCategory === 'conflict') {
         // An open MR on the task branch appeared since the lookup. It is
@@ -890,6 +910,7 @@ async function publishVerifiedTree(
       }
     }
     if (target !== null) {
+      const updateTarget = target;
       const iid = target.iid;
       const section = botSection(target.draft, attached);
       const update = () =>
@@ -906,6 +927,8 @@ async function publishVerifiedTree(
             ...(intent.mrTitle !== null ? { title, expected_title: intent.mrTitle } : {}),
           }),
           'task MR update',
+          options.phases,
+          updateTarget,
         );
       let answer = await update();
       // GitLab refused the write (409, `stale`): a person saved the title
@@ -929,6 +952,7 @@ async function publishVerifiedTree(
         mrUrl: mr.web_url,
         mrTitle: createdMr || withoutDraftPrefix(mr.title) === title ? title : intent.mrTitle,
       });
+      options.phases.settle('confirmed', { iid: mr.iid, url: mr.web_url });
       let finalHead: string | null;
       try {
         finalHead = await lsRemoteHead(
@@ -952,6 +976,7 @@ async function publishVerifiedTree(
           true,
         );
       persist({ state: 'completed', lastError: null });
+      options.phases.complete();
     } catch (err) {
       // A journal write (a full disk, say) fails after GitLab took the write.
       if (!wrote || (err instanceof PublisherError && err.uncertain)) throw err;
@@ -967,7 +992,7 @@ async function publishVerifiedTree(
     );
     return {
       state: 'completed',
-      ...(options.publicationId ? { publicationId: options.publicationId } : {}),
+      publicationId: options.phases.publicationId,
       project: verified.project,
       commit,
       tree,

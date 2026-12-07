@@ -260,7 +260,10 @@ async function inProcessSuite() {
     recursive: true,
   });
   const metafile = await bundle(
-    { vertical: 'tests/integration/mastra/durable-answer-vertical.ts' },
+    {
+      vertical: 'tests/integration/mastra/durable-answer-vertical.ts',
+      'publication-crash': 'tests/integration/mastra/publication-crash.ts',
+    },
     root,
   );
   linkExternals(metafile, ['apps/agent', 'apps/slack', '']);
@@ -1381,7 +1384,10 @@ async function sandboxSuite() {
   mkdir(path.join(root, 'fixture'), 0o755);
   linkExternals(
     await bundle(
-      { vertical: 'tests/integration/mastra/native-sandbox-vertical.ts' },
+      {
+        vertical: 'tests/integration/mastra/native-sandbox-vertical.ts',
+        'publication-crash': 'tests/integration/mastra/publication-crash.ts',
+      },
       path.join(root, 'fixture'),
       true,
     ),

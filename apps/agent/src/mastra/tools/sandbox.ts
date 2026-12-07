@@ -49,6 +49,7 @@
  * with its own credential and uploaded as a bundle. The Compose override
  * never enters a checkout: the daemon stores it in its own directory.
  */
+import { PublicationPhases } from '../../domain/publication/publication-phases.js';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1395,6 +1396,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         let published: PublishRecord;
         try {
           published = await publication(record.project, async (beforeRemote) => {
+            const publicationId = randomUUID();
+            const phases = new PublicationPhases(
+              paths.root,
+              context.runId,
+              publicationId,
+              record.project,
+              record.taskBranch,
+            );
             // This run's hot sandbox: its last changes reach the mirror first.
             const hot = session as SandboxSession | null;
             if (hot?.started) {
@@ -1435,9 +1444,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                   .filter(Boolean)
                   .join('\n\n')
               : args.description;
-            let publicationId: string | undefined;
             if (ciWatch) {
-              publicationId = randomUUID();
               try {
                 ciWatch.begin(record.slug, record.project, Date.now(), publicationId);
                 began = true;
@@ -1494,7 +1501,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                       );
                   return acceptanceVerdict(state, current.slug, digests, checkouts);
                 },
-                publicationId,
+                phases,
                 beforeRemote,
                 transportUrl: context.transportUrl,
                 draft: context.draftMergeRequests !== undefined,

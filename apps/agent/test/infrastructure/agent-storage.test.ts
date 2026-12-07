@@ -45,7 +45,7 @@ function publicationsPool(options: { cancelled?: boolean; confirmAnswerLost?: bo
         run_id: String(params[1]),
         project: String(params[2]),
         outcome: 'uncertain',
-        evidence: null,
+        evidence: JSON.parse(String(params[3])),
       });
       return { rowCount: 1, rows: [{ run_id: params[1] }] };
     }
@@ -98,7 +98,7 @@ it('publication receipts: uncertain before the first remote effect, confirmed wi
   const gate = storage.publicationGate(identity('run-1'), async () => {});
   const outcomes: string[] = [];
   const published = await gate('group/project', async (beforeRemote) => {
-    await beforeRemote();
+    await beforeRemote('attempt-1');
     outcomes.push(rows.get('run-1\0group/project')!.outcome);
     return record('group/project');
   });
@@ -114,7 +114,7 @@ it('publication receipts: uncertain before the first remote effect, confirmed wi
   ]);
   // A second publication of the same project in the run takes the receipt through uncertain again.
   await gate('group/project', async (beforeRemote) => {
-    await beforeRemote();
+    await beforeRemote('attempt-1');
     outcomes.push(rows.get('run-1\0group/project')!.outcome);
     return record('group/project');
   });
@@ -133,7 +133,7 @@ it('publication receipts: a refusal before any remote effect leaves none, a defi
   expect(rows.size).toBe(0);
   await expect(
     gate('group/project', async (beforeRemote) => {
-      await beforeRemote();
+      await beforeRemote('attempt-1');
       throw new Error('remote rejected the push: declined');
     }),
   ).rejects.toThrow(/declined/);
@@ -143,7 +143,7 @@ it('publication receipts: a refusal before any remote effect leaves none, a defi
   });
   await expect(
     gate('group/project', async (beforeRemote) => {
-      await beforeRemote();
+      await beforeRemote('attempt-1');
       throw Object.assign(new Error('push outcome uncertain: timed out'), { uncertain: true });
     }),
   ).rejects.toThrow(/timed out/);
@@ -159,7 +159,12 @@ it('publication receipts: a refusal before any remote effect leaves none, a defi
   expect(sent).toBe(false);
   // The answer of the later run reports it.
   expect(await storage.publicationReceipts(identity('run-2'))).toEqual([
-    { run_id: 'run-1', project: 'group/project', outcome: 'uncertain', evidence: null },
+    {
+      run_id: 'run-1',
+      project: 'group/project',
+      outcome: 'uncertain',
+      evidence: { publicationId: 'attempt-1' },
+    },
   ]);
 });
 
@@ -168,7 +173,7 @@ it('publication receipts: GitLab took it but the run was cancelled meanwhile: un
   const storage = createNativeAgentStorage(pool);
   const failure = await storage
     .publicationGate(identity('run-1'), async () => {})('group/project', async (beforeRemote) => {
-      await beforeRemote();
+      await beforeRemote('attempt-1');
       return record('group/project');
     })
     .catch((error: unknown) => error);
@@ -182,7 +187,7 @@ it('publication receipts: a confirmation whose answer is lost is uncertain, neve
   const storage = createNativeAgentStorage(pool);
   const failure = await storage
     .publicationGate(identity('run-1'), async () => {})('group/project', async (beforeRemote) => {
-      await beforeRemote();
+      await beforeRemote('attempt-1');
       return record('group/project');
     })
     .catch((error: unknown) => error);

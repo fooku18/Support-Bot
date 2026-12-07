@@ -25,6 +25,7 @@ import {
   listWatches,
 } from '../../../apps/agent/src/domain/publication/ci-watch.js';
 import { transitionReply } from '../../../apps/agent/src/domain/delivery/replies.js';
+import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
 import {
@@ -630,6 +631,15 @@ const stopPoller = new CiWatchPoller({
 const stopReports: string[] = [];
 const service = createNativeAgentService({
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
+  ...(['interrupt', 'inspect-interrupted'].includes(phase)
+    ? {
+        coding: {
+          ...exploreCoding,
+          storageDir: root + '/crash-store',
+          prepare: async () => undefined,
+        },
+      }
+    : {}),
   ...(phase === 'boundary-busy'
     ? {
         coding: {
@@ -792,7 +802,7 @@ const service = createNativeAgentService({
           },
         };
       },
-  limits: { outputTokens: 256, maxSteps: 4, timeoutMs: 5000 },
+  limits: { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
 });
 const app = startNativeAgentServer({
   agents: service,
@@ -2658,7 +2668,16 @@ try {
     });
   } else if (phase === 'interrupt') {
     const input = makeInput('HOLD_MODEL', '1794740040.100040', 'uncertain-process');
+    const inFlight = new Promise<void>((resolve) => {
+      holdStarted = resolve;
+    });
     const handle = await service.start(input);
+    await inFlight;
+    crashPublishers(
+      root + '/crash-store',
+      createHash('sha256').update(buildTaskKey(input)).digest('hex'),
+      handle.runId,
+    );
     await fs.writeFile(
       `${root}/interrupted-handle.json`,
       JSON.stringify({ input, handle }, null, 2),
@@ -2676,6 +2695,8 @@ try {
       const before = gatewayCalls;
       await service.recoverInterrupted();
       assert.equal(posts().length, 1);
+      const posted = new URLSearchParams(posts()[0]).get('text');
+      assertPublicationNotices(posted ?? '');
       const total = slackBytes.length;
       await service.recoverInterrupted();
       assert.equal(slackBytes.length, total);

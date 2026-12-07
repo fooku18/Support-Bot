@@ -6,17 +6,50 @@ import type { createNativeAgentAuthority } from './agent-authority.js';
 import type { IdentityRow } from './agent-options.js';
 import type { CoordinatorConfig } from './configuration/config.js';
 import type { Pool } from 'pg';
+import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
+import { interruptedPublications } from '../domain/publication/publication-phases.js';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
-import { answerPreview, splitLongAnswer } from '../domain/delivery/long-answer.js';
+import {
+  answerPreview,
+  SLACK_MARKDOWN_CHARS,
+  splitLongAnswer,
+} from '../domain/delivery/long-answer.js';
 
 type Inspection = {
   delivery: Record<string, unknown> | null;
   suspended: Awaited<ReturnType<typeof readNativeRun>>['suspended'];
   actions: { action: string }[];
   active: boolean;
+  publications?: Awaited<
+    ReturnType<ReturnType<typeof createNativeAgentStorage>['publicationReceipts']>
+  >;
 };
+
+function interruptionNotice(
+  storageDir: string | undefined,
+  run: IdentityRow,
+  receipts: Inspection['publications'],
+) {
+  const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
+  const projects = interruptedPublications(root, run.run_id, receipts ?? []);
+  let notice =
+    'No confirmed answer. Execution stopped or was refused; no automatic replay. Submit a fresh authorized request.';
+  if (receipts?.some((receipt) => receipt.outcome === 'uncertain'))
+    notice +=
+      ' Publishing in this thread is blocked until an operator settles the unconfirmed publication receipt.';
+  const full = [notice, ...projects].join('\n\n');
+  if (full.length <= SLACK_MARKDOWN_CHARS) return full;
+  return answerPreview(
+    [
+      notice,
+      'Only the most recent publication details that fit are shown.',
+      ...projects.reverse(),
+    ].join('\n\n'),
+    SLACK_MARKDOWN_CHARS,
+  );
+}
 
 function buttonChoices(question: NonNullable<Inspection['suspended']>) {
   const options = question.options ?? [];
@@ -205,7 +238,7 @@ export function createNativeAgentDelivery(
             ).rowCount
           )
             return this.deliver(runId, actor, owner, send);
-          const inspected = cancelledBefore
+          const inspected: Inspection = cancelledBefore
             ? {
                 delivery: null,
                 suspended: undefined,
@@ -238,7 +271,7 @@ export function createNativeAgentDelivery(
                     ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
                   ].join('\n'),
                 )
-              : 'No confirmed answer. Execution stopped or was refused; no automatic replay. Submit a fresh authorized request.';
+              : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
           const action = cancelled
             ? 'notice:cancel'
             : question

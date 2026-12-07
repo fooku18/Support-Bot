@@ -938,6 +938,8 @@ export async function pushTaskBranch(
     stagingDir: string;
     taskBranch: string;
     expectedRemoteHead: string | null;
+    beforePush?(): void;
+    refusedPush?(): void;
   },
 ): Promise<{ remoteHead: string; alreadyPresent: boolean }> {
   const { identity, token, stagingDir, taskBranch, expectedRemoteHead } = options;
@@ -967,6 +969,7 @@ export async function pushTaskBranch(
       error instanceof PublisherError ? error.detail : null,
       true,
     );
+  options.beforePush?.();
   try {
     await git(
       [
@@ -982,7 +985,10 @@ export async function pushTaskBranch(
       options.signal,
     );
   } catch (err) {
-    if (err instanceof PublisherError && err.terminal) throw err;
+    if (err instanceof PublisherError && err.terminal) {
+      options.refusedPush?.();
+      throw err;
+    }
     throw uncertain(err);
   }
   let confirmed: string | null;

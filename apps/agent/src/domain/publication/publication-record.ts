@@ -35,7 +35,7 @@ export type PublishRecord = {
  */
 export type PublicationGate = (
   project: string,
-  send: (beforeRemote: () => Promise<void>) => Promise<PublishRecord>,
+  send: (beforeRemote: (publicationId: string) => Promise<void>) => Promise<PublishRecord>,
 ) => Promise<PublishRecord>;
 
 /** A publication that did not run; the message says why and what to do. */

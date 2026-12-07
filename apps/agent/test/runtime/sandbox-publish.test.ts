@@ -1280,6 +1280,28 @@ describe('the publish tool', () => {
     expect(t.gl.writes()).toHaveLength(writes);
   });
 
+  it('retains the created MR in the intent when writing its phase acknowledgement fails', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    t.gl.answers.set('create_merge_request', (validated) => {
+      const answer = t.gl.created(validated);
+      const runs = path.join(t.paths.root, 'publication', 'runs');
+      fs.renameSync(runs, runs + '.saved');
+      fs.writeFileSync(runs, '');
+      return answer;
+    });
+
+    await expect(t.call('publish', publish)).rejects.toThrow(
+      /Could not record publication progress/,
+    );
+    const [mr] = t.gl.mrs;
+    expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toMatchObject({
+      mrIid: mr!.iid,
+      mrUrl: mr!.web_url,
+    });
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
+  });
+
   it('a journal write that fails after an acknowledged MR write is uncertain, and the next publish writes nothing', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

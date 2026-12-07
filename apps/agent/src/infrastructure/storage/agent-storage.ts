@@ -260,13 +260,13 @@ export function createNativeAgentStorage(pool: Pool) {
       let admitted = false;
       let evidence;
       try {
-        evidence = await send(async () => {
+        evidence = await send(async (publicationId) => {
           await guard();
           const inserted = await pool.query(
-            `INSERT INTO native_agents.publications(task_key,run_id,project,outcome) VALUES($1,$2,$3,'uncertain')
-            ON CONFLICT (run_id,project) DO UPDATE SET outcome='uncertain',evidence=NULL
+            `INSERT INTO native_agents.publications(task_key,run_id,project,outcome,evidence) VALUES($1,$2,$3,'uncertain',$4)
+            ON CONFLICT (run_id,project) DO UPDATE SET outcome='uncertain',evidence=EXCLUDED.evidence
             WHERE native_agents.publications.outcome<>'uncertain' RETURNING run_id`,
-            [r.task_key, r.run_id, project],
+            [r.task_key, r.run_id, project, JSON.stringify({ publicationId })],
           );
           if (!inserted.rowCount) fail('publication_already_admitted');
           admitted = true;

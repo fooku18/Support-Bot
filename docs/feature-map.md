@@ -46,6 +46,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread. A coding plan shows its deliverable before confirmation. T1 exercises the sandbox-only publication refusal after a resume, and T3 `sandbox` exercises it after the named coding model takes over. [Plan tool tests](../apps/agent/test/runtime/sandbox-tools.test.ts) · [Coding handoff tests](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, the T3 `application` deploy-fence case for admission refusals, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
 
+### Find out what was published after an interruption
+
+- **Ask.** The agent stopped while publishing. Which changes reached GitLab?
+- **Variants.** A push, an upload, a new or existing merge request, or a completed publication awaiting an answer.
+- **Entry point.** Read the recovery notice in the coding thread after the agent restarts.
+- **Source of truth.** [Sandbox publication](sandbox.md#publication).
+- **Prerequisites.** An admitted publication attempt and a restarted agent with access to the task's retained workspace.
+- **Checks.** T3 `application` exercises the one-shot Slack notice after a process restart. T3 `sandbox` checks the same six interruption points against real local Git remotes and a synthetic GitLab API. [Crash fixture](../tests/integration/mastra/publication-crash.ts)
+- **Observable success.** Each project has its own outcome. The notice identifies an unconfirmed push, upload, or MR write and links a known MR.
+- **Boundaries.** When a remote write has no acknowledgement, a person checks GitLab before retrying.
+
 ### Check how the bot verified a coding change
 
 - **Ask.** Which repository CI jobs did the coding change pass?

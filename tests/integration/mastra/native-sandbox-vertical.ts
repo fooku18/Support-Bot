@@ -65,6 +65,9 @@ import {
   readRouteHandoff,
   writeRouteHandoff,
 } from '../../../apps/agent/src/domain/sandbox/route.js';
+import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
+import { publicationFooter } from '../../../apps/agent/src/integrations/gitlab/mr-bot-section.js';
+import { interruptedPublications } from '../../../apps/agent/src/domain/publication/publication-phases.js';
 import { readRequirementPublication } from '../../../apps/agent/src/domain/publication/requirements.js';
 import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
@@ -1534,7 +1537,12 @@ async function client() {
       assert(bot.includes(upload.markdown), bot);
       const [receipt] = await receipts(run.runId);
       assert.equal(receipt?.outcome, 'confirmed', JSON.stringify(receipt));
+      assert.deepEqual(
+        publicationFooter(mr.description),
+        workspaceId + ':' + receipt.evidence.publicationId,
+      );
       assert.deepEqual(receipt.evidence, {
+        publicationId: receipt.evidence.publicationId,
         state: 'completed',
         project: SANDBOX_PROJECT.path,
         commit: first,
@@ -1742,11 +1750,11 @@ async function client() {
     );
     const [receipt, ...more] = await receipts(run.runId);
     assert.equal(more.length, 0);
-    assert.deepEqual(receipt, {
-      project: SECOND_PROJECT.path,
-      outcome: 'uncertain',
-      evidence: null,
-    });
+    const attempts = fs.readdirSync(path.join(workspaceDir(), 'publication', 'runs', run.runId));
+    assert(receipt);
+    assert.deepEqual(attempts, [receipt.evidence.publicationId + '.json']);
+    assert.equal(receipt.project, SECOND_PROJECT.path);
+    assert.equal(receipt.outcome, 'uncertain');
     // GitLab took the create; its answer never came.
     const entries = run.since();
     assert.equal(pushes(entries, SECOND_PROJECT.id).length, 1);
@@ -3001,6 +3009,15 @@ async function client() {
     },
   );
 
+  await check('six-publication-crash-boundaries-survive-a-cold-read', async () => {
+    const store = path.join(root!, 'crash-fixture');
+    const runId = 'crash-boundaries';
+    crashPublishers(store, workspaceId, runId);
+    const reports = interruptedPublications(workspacePaths(store, workspaceId).root, runId, []);
+    assert.equal(reports.length, 6);
+    assertPublicationNotices(reports.join('\n'));
+    return { reports };
+  });
   await check('a-request-record-write-failure-keeps-the-ordinary-answer', async () => {
     const request = {
       ...input('SANDBOX_T3_RLOST answer me', '800001'),

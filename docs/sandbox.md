@@ -945,6 +945,21 @@ unconfirmed", every later `publish` in the thread is refused (`publication_uncer
 on GitLab. A confirmed receipt adds a "Verified publication" line with the
 merge request to the answer. The run's inspection lists the receipts.
 
+If execution ends before it retains an answer, the thread notice describes
+each project the run tried to publish. The workspace keeps
+`publication/runs/<runId>/<publicationId>.json` for each attempt, starting
+before preparation. The agent records a push, each named upload and each MR
+creation or update before dispatch, then records its confirmed or refused
+outcome. An interrupted write without an acknowledgement directs the requester
+to check GitLab. An acknowledged MR includes its number and link. A fully
+confirmed publication reports that the answer was not delivered. The notice
+uses the existing one-shot delivery receipt. When the run has no readable phase
+journal it receives the ordinary interruption notice. An unreadable journal
+adds “Some publication evidence could not be read.” Other readable attempts
+keep their outcomes. A journal write failure stops the publication before
+dispatch. If an acknowledgement cannot be persisted after a remote effect,
+the publication remains unconfirmed.
+
 **Pre-existing failures.** `verify` takes `preexisting: { reason }` (20 to
 240 characters) for a check that fails without the change too, for
 example the same job with the same diagnostics on the target branch's

@@ -1,3 +1,10 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { digest } from '../../src/application/agent-support.js';
+import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createNativeAgentDelivery,
@@ -13,6 +20,8 @@ const owner = '00000000-0000-4000-8000-000000000302';
 function fixture(
   inspection: {
     active: boolean;
+    storageDir?: string;
+    publications?: { project: string; run_id: string; outcome: string; evidence: unknown }[];
     suspended?: { question: string; toolCallId: string };
     actions?: { action: string }[];
   },
@@ -42,7 +51,11 @@ function fixture(
     accepted: { channelId: 'CCHAN', rootTs: '1794866400.000301', userId: 'UOWNER' },
   };
   const service = createNativeAgentDelivery(
-    { pool: { query }, log } as unknown as NativeAgentOptions,
+    {
+      pool: { query },
+      log,
+      coding: { storageDir: inspection.storageDir },
+    } as unknown as NativeAgentOptions,
     {
       row: async () => row,
       admit: async () => {},
@@ -66,6 +79,45 @@ function fixture(
 }
 
 describe('native presentation', () => {
+  it('keeps the newest uncertain push and the operator guidance in a bounded recovery notice', async () => {
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'interrupted-notice-'));
+    const root = workspacePaths(store, digest('task-301')).root;
+    try {
+      for (let index = 0; index < 70; index++)
+        new PublicationPhases(
+          root,
+          runId,
+          String(index),
+          'group/' + 'a'.repeat(160) + index,
+          'branch',
+        );
+      const latest = new PublicationPhases(root, runId, 'zz-latest', 'group/current', 'branch');
+      latest.sent({ kind: 'push', commit: 'b'.repeat(40) });
+      const f = fixture({
+        active: false,
+        storageDir: store,
+        publications: [
+          {
+            run_id: runId,
+            project: 'group/current',
+            outcome: 'uncertain',
+            evidence: { publicationId: 'zz-latest' },
+          },
+        ],
+      });
+      const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+      await f.service.present(runId, 'UOWNER', owner, send);
+      const text = send.mock.calls[0]![0].text;
+      expect(text.length).toBeLessThanOrEqual(SLACK_MARKDOWN_CHARS);
+      expect(text).toContain('Only the most recent');
+      expect(text).toContain('no automatic replay');
+      expect(text).toContain('until an operator settles');
+      expect(text).toMatch(/group\/current — The push .* is unconfirmed/);
+    } finally {
+      fs.rmSync(store, { recursive: true, force: true });
+    }
+  });
+
   it('never posts the failure notice for a run that still executes', async () => {
     const f = fixture({ active: true });
     const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
