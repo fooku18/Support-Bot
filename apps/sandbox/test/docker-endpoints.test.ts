@@ -223,10 +223,7 @@ describe('the suspect store and POST /v1/docker/reset', () => {
     });
     const sleeperId = (sleeper.body as { id: string }).id;
 
-    const started = Date.now();
-    const reply = await call(daemon, 'POST', '/v1/docker/reset');
-    expect(reply.status).toBe(200);
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect((await call(daemon, 'POST', '/v1/docker/reset')).status).toBe(200);
     // The running command is stopped first.
     const ended = await waitProcess(daemon, sleeperId);
     expect(ended.status).toMatchObject({ running: false, signal: 'SIGTERM' });

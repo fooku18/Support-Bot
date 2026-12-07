@@ -1490,10 +1490,13 @@ describe('the publish tool', () => {
     await t.call('verify', { command: 'true' });
     const journal = path.join(t.storageDir, 'workspaces', WORKSPACE_ID, 'publication');
     // GitLab takes the update; then the intent can't be written (a full disk, say).
+    let swapped = false;
     t.gl.answers.set('update_merge_request', (validated) => {
       t.gl.answers.delete('update_merge_request');
       const answer = t.gl.updated(validated);
-      fs.chmodSync(journal, 0o500);
+      fs.renameSync(journal, `${journal}.saved`);
+      swapped = true;
+      fs.writeFileSync(journal, '');
       return answer;
     });
     try {
@@ -1501,7 +1504,10 @@ describe('the publish tool', () => {
         /publication after the MR write outcome uncertain/,
       );
     } finally {
-      fs.chmodSync(journal, 0o700);
+      if (swapped) {
+        fs.unlinkSync(journal);
+        fs.renameSync(`${journal}.saved`, journal);
+      }
     }
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'uncertain']);
     await t.nextRun();
