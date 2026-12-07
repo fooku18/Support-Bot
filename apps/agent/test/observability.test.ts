@@ -7,6 +7,7 @@ import { createNativeDiagnostics, segmentFinishReason } from '../src/mastra/obse
 
 const marker = 'SYNTHETIC_PRIVATE_CONTENT_115';
 const runId = '00000000-0000-4000-8000-000000000115';
+const traceId = '0af7651916cd43dd8448eb211c80319c';
 const privateData = {
   messages: [{ role: 'user' as const, content: marker }],
   instructions: marker,
@@ -34,14 +35,16 @@ async function fixture(tracing?: boolean) {
   return { ...diagnostics, mastra, domain, instance };
 }
 
-it('defaults to no destinations, no persisted telemetry and no sampled spans', async () => {
+it('defaults to the span log as the only destination and no persisted telemetry', async () => {
   const f = await fixture();
   const creates = vi.spyOn(f.domain, 'batchCreateSpans');
   const metrics = vi.spyOn(f.domain, 'batchCreateMetrics');
   const logs = vi.spyOn(f.domain, 'batchCreateLogs');
+  vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
-    expect(f.instance).toBeUndefined();
-    expect(f.observability.listInstances().size).toBe(0);
+    expect(f.observability.listInstances().size).toBe(1);
+    expect(f.instance.getExporters().map((e) => e.name)).toEqual(['native-span-log']);
+    f.instance.startSpan({ type: SpanType.AGENT_RUN, name: marker, input: privateData }).end();
     f.logger.error(marker, privateData);
     f.logger.trackException(new Error(marker), privateData);
     await f.observability.flush();
@@ -58,12 +61,21 @@ it('logs only bounded native segment events with safe IDs, outcomes and numeric 
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { logger } = createNativeDiagnostics();
-  const facts = { runId, durationMs: 25, inputTokens: 10, outputTokens: 5, outcome: 'success' };
+  const facts = {
+    runId,
+    traceId,
+    durationMs: 25,
+    inputTokens: 10,
+    outputTokens: 5,
+    outcome: 'success',
+  };
   logger.info('native.segment.ended', facts);
-  logger.warn('native.segment.failed', { runId, outcome: 'unknown' });
+  logger.warn('native.segment.failed', { runId, traceId, outcome: 'unknown' });
   logger.error('native.segment.failed', { runId, errorCount: 1 });
   expect(info.mock.calls).toEqual([['native.segment.ended', facts]]);
-  expect(warn.mock.calls).toEqual([['native.segment.failed', { runId, outcome: 'unknown' }]]);
+  expect(warn.mock.calls).toEqual([
+    ['native.segment.failed', { runId, traceId, outcome: 'unknown' }],
+  ]);
   expect(error.mock.calls).toEqual([['native.segment.failed', { runId, errorCount: 1 }]]);
 });
 

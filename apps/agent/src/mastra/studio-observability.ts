@@ -9,7 +9,7 @@ import {
   type MetricEvent,
 } from '@mastra/core/observability';
 import { MastraStorageExporter, Observability } from '@mastra/observability';
-import { contentFreeSpan, safeLogFilter } from './observability.js';
+import { contentFreeSpan, safeLogFilter, spanLog } from './observability.js';
 import { generationEstimate } from './step-estimates.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -242,7 +242,7 @@ export function createPrivateDiagnostics(models: string[], options: DiagnosticsS
       configs: {
         default: {
           serviceName: options.source === 'slack' ? 'support-agent-slack' : 'support-agent-studio',
-          exporters: [new PrivateStorageExporter(allowedModels, options)],
+          exporters: [new PrivateStorageExporter(allowedModels, options), spanLog],
           spanOutputProcessors: [generationEstimate],
           logging: { enabled: true, level: 'info' },
         },

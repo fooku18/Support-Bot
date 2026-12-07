@@ -39,6 +39,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  resolveCurrentSpan,
+  SpanType,
+  type AIBaseAttributes,
+  type AnySpan,
+} from '@mastra/core/observability';
 import { TransferError } from '../../../../tree-transfer/src/transfer.js';
 import {
   CheckoutError,
@@ -538,11 +544,22 @@ export class SandboxSession {
     const records = this.records();
     for (const record of records) this.mirror(record.slug).recover();
     let handle: SandboxHandle;
+    let span: AnySpan | undefined;
     try {
       const lease = await this.hold();
       this.options.onAcquire?.();
+      span = resolveCurrentSpan()?.createChildSpan({
+        type: SpanType.GENERIC,
+        name: 'sandbox.acquire',
+        entityId: 'sandbox.acquire',
+      });
       handle = await lease.acquire(this.options.signal);
+      span?.end({ attributes: { readyMs: handle.readyMs } as AIBaseAttributes });
     } catch (error) {
+      span?.error({
+        error: error as Error,
+        attributes: (error instanceof SandboxError ? { kind: error.kind } : {}) as AIBaseAttributes,
+      });
       if (error instanceof SandboxError && error.kind === 'busy')
         throw new SandboxSessionError(
           'busy',

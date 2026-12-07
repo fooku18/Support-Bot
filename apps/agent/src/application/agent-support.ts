@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CoordinatorError } from './errors.js';
+import { CoordinatorError, mastraErrorId, refusalCode } from './errors.js';
 
 export const MAX_REQUEST_CHARS = 200_000;
 
@@ -9,17 +9,18 @@ export function fail(code: string): never {
 /** A log-safe reason: the refusal code, or the error class with its system
  * code. Messages can carry identifiers or URLs and stay out of logs. */
 export function reason(error: unknown): string {
-  if (error instanceof CoordinatorError) return error.code;
   if (!(error instanceof Error)) return 'unknown';
+  const refusal = refusalCode(error);
+  if (refusal) return refusal;
   const stage = (error as { stage?: unknown }).stage;
   const cause = error.cause instanceof Error ? ` cause=${errorLabel(error.cause)}` : '';
   return `${typeof stage === 'string' && /^[a-z-]{1,40}$/.test(stage) ? `stage=${stage} ` : ''}${errorLabel(error)}${cause}`;
 }
 function errorLabel(error: Error): string {
   const code = (error as { code?: unknown }).code;
-  return typeof code === 'string' && /^[A-Z0-9_]{2,32}$/.test(code)
-    ? `${error.name}:${code}`
-    : error.name;
+  if (typeof code === 'string' && /^[A-Z0-9_]{2,32}$/.test(code)) return `${error.name}:${code}`;
+  const id = mastraErrorId(error as { id?: unknown; domain?: unknown });
+  return id ? `${error.name}:${id}` : error.name;
 }
 export function failureCode(error: unknown): string {
   if (!(error instanceof Error)) return 'UNKNOWN';

@@ -2213,6 +2213,10 @@ try {
         assert(line, JSON.stringify(warnings.slice(warned)));
         const disabled = line.split('reason=')[1]!;
         assert.match(disabled, refusal);
+        assert(
+          loggedFor(warnings.slice(warned), h.runId, 'native guard refused', `reason=${disabled}`),
+          JSON.stringify(warnings.slice(warned)),
+        );
         return { disabled };
       } finally {
         duringModel = undefined;

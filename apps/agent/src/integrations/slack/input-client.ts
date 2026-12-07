@@ -16,6 +16,15 @@ export interface NativeInputClient {
   ): Promise<void>;
 }
 
+export class NativeInputError extends Error {
+  readonly code: string;
+  constructor(status: number) {
+    super('native input authority unavailable or changed; start a fresh thread');
+    this.name = 'NativeInputError';
+    this.code = `HTTP_${status}`;
+  }
+}
+
 /** Trusted private adapter address/credential, never resolved from a model URL
  * or serialized into a framework request, snapshot or application receipt. */
 export function createNativeInputClient(options: {
@@ -33,7 +42,7 @@ export function createNativeInputClient(options: {
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('native input authority unavailable or changed; start a fresh thread');
+      throw new NativeInputError(response.status);
     }
     return response;
   }

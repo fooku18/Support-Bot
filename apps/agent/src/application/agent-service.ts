@@ -358,7 +358,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       current.tools.filter((t) => t.ready).map((t) => [t.kind as string, JSON.stringify(t)]),
     );
     const inputSourceCheck = atMostEvery(INPUT_RECHECK_MS);
-    const guard = async (capability?: string) => {
+    const checkAuthority = async (capability?: string) => {
       if (signal.signal.aborted) fail('cancelled_no_replay');
       await stopped(r);
       const fresh = await authorize(
@@ -379,6 +379,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }
       await checkInputs(r, signal.signal, inputSourceCheck);
     };
+    const guard = (capability?: string) =>
+      checkAuthority(capability).catch((error: unknown) => {
+        options.log.warn(
+          `native guard refused run_id=${r.run_id} capability=${capability ?? '-'} reason=${reason(error)}`,
+        );
+        throw error;
+      });
     const { model, instructions } = trusted;
     const reads = {
       ...createReadServiceTools({ ...binding, authorize: guard }),
@@ -597,6 +604,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       contextTokens: modelBinding.selection.contextTokens,
     });
     let timer: NodeJS.Timeout | undefined;
+    let traceId: string | undefined;
     const beganAt = performance.now();
     const logger = runtime.mastra.getLogger();
     try {
@@ -765,6 +773,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               ...opts,
               toolCallId: input.toolCallId,
             });
+      traceId = segment.traceId;
       handle.abort = async () => {
         signal.abort();
         await segment.abort('Authorized cancellation');
@@ -868,6 +877,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }
       logger.info('native.segment.ended', {
         runId: r.run_id,
+        ...(traceId ? { traceId } : {}),
         durationMs: performance.now() - beganAt,
         ...(typeof result.usage?.inputTokens === 'number'
           ? { inputTokens: result.usage.inputTokens }
@@ -886,13 +896,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } catch (error) {
       logger.warn('native.segment.failed', {
         runId: r.run_id,
+        ...(traceId ? { traceId } : {}),
         durationMs: performance.now() - beganAt,
         errorCount: 1,
       });
       // An admitted segment is never re-started, including on an unknown snapshot
       // outcome. Inspection exposes its admission receipt, not invented success.
       if (error instanceof CoordinatorError) throw error;
-      options.log.warn(`native segment failed run_id=${r.run_id} reason=${reason(error)}`);
+      options.log.warn(
+        `native segment failed run_id=${r.run_id}${traceId ? ` trace_id=${traceId}` : ''} reason=${reason(error)}`,
+      );
       if (error instanceof NativeInputEncodingError)
         return {
           runId: r.run_id,

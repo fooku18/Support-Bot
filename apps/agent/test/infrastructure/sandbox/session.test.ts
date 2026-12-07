@@ -10,6 +10,14 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { initContextStorage } from '@mastra/core/observability/context-storage';
+import {
+  executeWithContext,
+  SpanType,
+  TracingEventType,
+  type TracingEvent,
+} from '@mastra/core/observability';
+import { Observability } from '@mastra/observability';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, writeTree } from '../../../../sandbox/test/helpers.js';
 import { checkoutDigest, readCheckouts } from '../../../src/domain/publication/checkouts.js';
@@ -417,5 +425,52 @@ describe('the sandbox session', () => {
     expect(fs.readFileSync(path.join(f.mirrorDir, 'README.md'), 'utf8')).toBe('readme\n');
     expect(f.provider.calls.filter((call) => call.startsWith('acquire'))).toHaveLength(2);
     expect(readCheckouts(f.paths)).toHaveLength(1);
+  });
+
+  it('traces each acquire as a sandbox.acquire span under the tool call, with its ready time or failure kind', async () => {
+    initContextStorage();
+    const events: TracingEvent[] = [];
+    const observability = new Observability({
+      configs: {
+        default: {
+          serviceName: 'session-test',
+          exporters: [
+            {
+              name: 'recorder',
+              exportTracingEvent: async (event: TracingEvent) => {
+                events.push(event);
+              },
+              flush: async () => {},
+              shutdown: async () => {},
+            },
+          ],
+        },
+      },
+    });
+    const tool = observability.getDefaultInstance()!.startSpan({
+      type: SpanType.TOOL_CALL,
+      name: 'exec',
+      entityId: 'exec',
+    });
+    const f = await sessionFixture();
+    await executeWithContext({ span: tool, fn: () => f.session().ensure() });
+    f.provider.failNextAcquire('busy');
+    await expect(
+      executeWithContext({ span: tool, fn: () => f.session().ensure() }),
+    ).rejects.toBeInstanceOf(SandboxSessionError);
+    tool.end();
+    await observability.shutdown();
+    const acquires = events
+      .filter((e) => e.type === TracingEventType.SPAN_ENDED)
+      .map((e) => e.exportedSpan)
+      .filter((span) => span.entityId === 'sandbox.acquire');
+    expect(acquires.map((span) => [span.type, span.parentSpanId])).toEqual([
+      [SpanType.GENERIC, tool.id],
+      [SpanType.GENERIC, tool.id],
+    ]);
+    expect(acquires[0]!.attributes).toEqual({ readyMs: expect.any(Number) });
+    expect(acquires[0]!.errorInfo).toBeUndefined();
+    expect(acquires[1]!.attributes).toEqual({ kind: 'busy' });
+    expect(acquires[1]!.errorInfo?.name).toBe('SandboxError');
   });
 });
