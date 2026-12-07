@@ -2280,10 +2280,12 @@ async function client() {
       release = resolve;
     });
     let waiting = false;
+    let stopRunId: string | undefined;
     beforeCommit = async () => {
       waiting = true;
       await gate;
     };
+    const unknownBefore = (await service.operations()).unknownNotices;
     const from = served().length;
     try {
       await control({
@@ -2310,6 +2312,7 @@ async function client() {
       const stopFile = JSON.parse(fs.readFileSync(path.join(babysitDir(), 'stop.json'), 'utf8'));
       assert.equal(stopFile.outstanding[0].pending[SLUG2], stopFile.outstanding[0].runId);
       assert.equal(stopFile.outstanding[0].thread.userId, 'UOWNER');
+      stopRunId = stopFile.outstanding[0].runId;
       await control({
         pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 511, status: 'running' },
       });
@@ -2327,6 +2330,17 @@ async function client() {
     assert.equal(
       posted.filter((p) => p.rootTs === rootTs2 && p.text.includes('Stopped by')).length,
       1,
+    );
+    const stoppedRun = stopRunId;
+    assert(stoppedRun, 'the stop recorded its run');
+    await until(
+      'stopped run settles',
+      async () => !(await service.operations()).active.includes(stoppedRun),
+    );
+    assert.equal(
+      (await service.operations()).unknownNotices,
+      unknownBefore,
+      'a stop leaves no unacknowledged notice that blocks the drain',
     );
     return { publicationId: original.publicationId, report: report.text };
   });

@@ -1666,7 +1666,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     actor: string,
   ) {
     await db.query(
-      "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2),($1,'notice:cancel',$2) ON CONFLICT DO NOTHING",
+      "WITH claimed AS (INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'cancel',$2),($1,'notice:cancel',$2) ON CONFLICT DO NOTHING RETURNING action) INSERT INTO native_agents.actions(run_id,action,actor) SELECT $1,'ack:notice:cancel',$2 FROM claimed WHERE action='notice:cancel' ON CONFLICT DO NOTHING",
       [runId, actor],
     );
   }
