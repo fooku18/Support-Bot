@@ -1327,6 +1327,37 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
     }
   }, 30_000);
 
+  it('retries an instance code search over the capture bound once with a smaller page', async () => {
+    const hit = (i: number) => ({
+      project_id: 1,
+      path: `src/${i}.ts`,
+      ref: 'main',
+      startline: 1,
+      data: `needle ${'x'.repeat(11_000)}`,
+    });
+    const { seen, fetchImpl } = fakeGitlab((request) => {
+      const perPage = Number(new URL(request.url).searchParams.get('per_page'));
+      return jsonAnswer(Array.from({ length: perPage }, (_, i) => hit(i)));
+    });
+    const { tools, close } = await readTools(gitlabRuntime(fetchImpl));
+    try {
+      const found = (await tools.search!.execute({ scope: 'blobs', search: 'needle' }, {})) as {
+        result: { ok: boolean; data?: unknown; warnings?: string[] };
+      };
+      expect(found.result.ok).toBe(true);
+      expect(found.result.data).toEqual(Array.from({ length: 5 }, (_, i) => hit(i)));
+      expect(found.result.warnings?.[0]).toBe(
+        'page 1 at per_page 20 exceeded the size limit, so it was read again as page 1 at per_page 5; keep per_page 5 for the next pages',
+      );
+      expect(seen.map((request) => new URL(request.url).searchParams.get('per_page'))).toEqual([
+        '20',
+        '5',
+      ]);
+    } finally {
+      await close();
+    }
+  }, 30_000);
+
   it('names the full paths of reachable projects when GitLab does not find the project', async () => {
     const { seen, fetchImpl } = fakeGitlab((request) => {
       const url = new URL(request.url);
@@ -1349,7 +1380,7 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
       );
       expect(seen.map((request) => request.method)).toEqual(['GET', 'GET']);
       expect(new URL(seen[1]!.url).search).toBe(
-        '?membership=true&simple=true&order_by=last_activity_at&sort=desc&search=app&page=1&per_page=100',
+        '?membership=true&simple=true&order_by=last_activity_at&sort=desc&search=app&search_namespaces=true&page=1&per_page=100',
       );
     } finally {
       await close();

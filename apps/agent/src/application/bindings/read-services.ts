@@ -35,6 +35,7 @@ import {
   hintProjectPaths,
   normalizeGitlabOutput,
   renderGitlabResultText,
+  retrySmallerSearchPage,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { validateAtlassianOperation } from '../../integrations/atlassian/atlassian-operations.js';
 import { validateDatadogArguments } from '../../integrations/datadog/datadog-schema.js';
@@ -328,11 +329,15 @@ export function nativeReadServices(options: {
               output: `failed (${validated.kind} @ ${operationScopeLabel(validated)}): [refused] ${result.refused}`,
               operationId: 'native-read',
             };
-          const normalized = await hintProjectPaths(result, async (search) => {
-            const listed = await read(search);
-            if ('refused' in listed) throw new Error('project search refused');
-            return listed;
-          });
+          const reread = async (next: ValidatedGitlabArgs) => {
+            const answer = await read(next);
+            if ('refused' in answer) throw new Error('GitLab read refused');
+            return answer;
+          };
+          const normalized = await hintProjectPaths(
+            await retrySmallerSearchPage(validated, result, reread),
+            reread,
+          );
           return {
             ok: normalized.ok,
             output: renderGitlabResultText(normalized),

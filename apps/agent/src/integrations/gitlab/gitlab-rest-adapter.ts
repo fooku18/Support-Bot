@@ -164,9 +164,14 @@ export function buildGitlabRequest(
       `users${query({ username: validated.username })}`,
       `user ${validated.username.slice(0, 64)}`,
     );
+  const projects = (
+    filter: { membership: true } | { archived: false },
+    { search, page, per_page }: { search?: string; page: number; per_page: number },
+  ) =>
+    `projects${query({ ...filter, simple: true, order_by: 'last_activity_at', sort: 'desc', search, search_namespaces: true, page, per_page })}`;
   if (validated.kind === 'list_projects') {
     return get(
-      `projects${query({ membership: true, simple: true, order_by: 'last_activity_at', sort: 'desc', search: validated.search, page: validated.page, per_page: validated.per_page })}`,
+      projects({ membership: true }, validated),
       `projects${validated.search ? ` "${validated.search.slice(0, 80)}"` : ''}`,
     );
   }
@@ -224,7 +229,9 @@ export function buildGitlabRequest(
   }
   if (validated.kind === 'search' && validated.project === undefined) {
     return get(
-      `search${query({ scope: validated.scope, search: validated.search, page: validated.page, per_page: validated.per_page })}`,
+      validated.scope === 'projects'
+        ? projects({ archived: false }, validated)
+        : `search${query({ scope: validated.scope, search: validated.search, page: validated.page, per_page: validated.per_page })}`,
       `instance search ${validated.scope} "${validated.search.slice(0, 80)}"`,
     );
   }
@@ -1250,9 +1257,7 @@ function normalizeAnswer(args: {
       ok: false,
       data: null,
       errorCategory: 'invalid_response',
-      error: args.truncated
-        ? 'the GitLab response exceeded the size limit; lower per_page or narrow the query and try again'
-        : 'GitLab returned malformed JSON',
+      error: args.truncated ? RESPONSE_TOO_LARGE : 'GitLab returned malformed JSON',
     };
   }
   try {
@@ -1290,10 +1295,9 @@ function normalizeAnswer(args: {
           );
         } else {
           const resume = position + kept;
-          let perPage = kept;
-          while (resume % perPage !== 0) perPage -= 1;
+          const next = pageStartingAt(resume, kept);
           warnings.push(
-            `only rows ${position + 1}-${resume} of this page fit the model bound and rows ${resume + 1}-${position + data.length} were omitted; continue with per_page ${perPage} and page ${resume / perPage + 1}`,
+            `only rows ${position + 1}-${resume} of this page fit the model bound and rows ${resume + 1}-${position + data.length} were omitted; continue with per_page ${next.per_page} and page ${next.page}`,
           );
         }
         data = data.slice(0, kept);
@@ -1417,6 +1421,8 @@ function normalizeTrace(
 }
 
 const PROJECT_NOT_FOUND = 'GitLab project was not found (or is not visible to this token)';
+const RESPONSE_TOO_LARGE =
+  'the GitLab response exceeded the size limit; lower per_page or narrow the query and try again';
 const MAX_PROJECT_CANDIDATES = 5;
 
 /**
@@ -1457,6 +1463,40 @@ export async function hintProjectPaths(
         ? `More than 100 reachable projects match "${name}"; search list_projects with more of the path.`
         : `No project named "${name}" is visible to this token; list_projects shows the reachable ones.`;
   return { ...result, error: `${result.error}. ${hint}` };
+}
+
+function pageStartingAt(row: number, maxPerPage: number): { page: number; per_page: number } {
+  let perPage = maxPerPage;
+  while (row % perPage !== 0) perPage -= 1;
+  return { page: row / perPage + 1, per_page: perPage };
+}
+
+export async function retrySmallerSearchPage(
+  validated: ValidatedGitlabArgs,
+  result: GitlabNormalizedResult,
+  read: (validated: ValidatedGitlabArgs) => Promise<GitlabNormalizedResult>,
+): Promise<GitlabNormalizedResult> {
+  if (validated.kind !== 'search' || result.error !== RESPONSE_TOO_LARGE || validated.per_page < 2)
+    return result;
+  const smaller = pageStartingAt(
+    (validated.page - 1) * validated.per_page,
+    Math.floor(validated.per_page / 4) || 1,
+  );
+  try {
+    const retried = await read({ ...validated, ...smaller });
+    const retry = `page ${validated.page} at per_page ${validated.per_page} exceeded the size limit, so it was read again as page ${smaller.page} at per_page ${smaller.per_page}`;
+    if (!retried.ok) return { ...retried, error: `${retried.error} (${retry})` };
+    const continued = retried.warnings.some((w) => w.includes('continue with per_page'));
+    return {
+      ...retried,
+      warnings: [
+        continued ? retry : `${retry}; keep per_page ${smaller.per_page} for the next pages`,
+        ...retried.warnings,
+      ],
+    };
+  } catch {
+    return result;
+  }
 }
 
 function classifyHttpFailure(

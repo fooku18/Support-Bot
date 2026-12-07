@@ -21,6 +21,7 @@ import {
   MAX_TRACE_BYTES,
   normalizeGitlabOutput,
   renderGitlabResultText,
+  retrySmallerSearchPage,
   type GitlabTraceData,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
@@ -209,7 +210,12 @@ describe('typed GitLab operations (contract v9)', () => {
       [
         'list_projects',
         { search: 'a b' },
-        'projects?membership=true&simple=true&order_by=last_activity_at&sort=desc&search=a%20b&page=1&per_page=20',
+        'projects?membership=true&simple=true&order_by=last_activity_at&sort=desc&search=a%20b&search_namespaces=true&page=1&per_page=20',
+      ],
+      [
+        'search',
+        { scope: 'projects', search: 'group/web-frontend' },
+        'projects?archived=false&simple=true&order_by=last_activity_at&sort=desc&search=group%2Fweb-frontend&search_namespaces=true&page=1&per_page=20',
       ],
       [
         'search',
@@ -1694,5 +1700,100 @@ describe('a project path GitLab does not find', () => {
       throw new Error('runtime unreachable');
     });
     expect(thrown.error).toBe('GitLab project was not found (or is not visible to this token)');
+  });
+});
+
+describe('a search answer over the size limit', () => {
+  const tooLarge = normalizeGitlabOutput({
+    operation: 'search',
+    project: 'instance',
+    status: 'completed',
+    httpStatus: 200,
+    output: '[{"path":"a.min.js","data":"x\n[output truncated]',
+    truncated: true,
+    page: 2,
+    per_page: 20,
+    scope: 'blobs',
+  });
+  const hits = normalizeGitlabOutput({
+    operation: 'search',
+    project: 'instance',
+    status: 'completed',
+    httpStatus: 200,
+    output: JSON.stringify([{ project_id: 1, path: 'a.ts', ref: 'main', data: 'x' }]),
+    page: 5,
+    per_page: 5,
+    scope: 'blobs',
+  });
+  const search = { kind: 'search', scope: 'blobs', search: 'x', page: 2, per_page: 20 } as const;
+
+  it('reads the same rows once more with a quarter of the page', async () => {
+    const reads: unknown[] = [];
+    const result = await retrySmallerSearchPage(search, tooLarge, async (validated) => {
+      reads.push(validated);
+      return hits;
+    });
+    expect(reads).toEqual([{ ...search, page: 5, per_page: 5 }]);
+    expect(result).toMatchObject({ ok: true, data: hits.data });
+    expect(result.warnings[0]).toBe(
+      'page 2 at per_page 20 exceeded the size limit, so it was read again as page 5 at per_page 5; keep per_page 5 for the next pages',
+    );
+  });
+
+  it('leaves the continuation to the model bound when the smaller page does not fit it either', async () => {
+    const result = await retrySmallerSearchPage(search, tooLarge, async () =>
+      normalizeGitlabOutput({
+        operation: 'search',
+        project: 'instance',
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(
+          Array.from({ length: 5 }, (_, i) => ({ path: `f${i}.ts`, data: 'x'.repeat(13_000) })),
+        ),
+        page: 5,
+        per_page: 5,
+        scope: 'blobs',
+      }),
+    );
+    expect(result.warnings).toEqual([
+      'page 2 at per_page 20 exceeded the size limit, so it was read again as page 5 at per_page 5',
+      'only rows 21-24 of this page fit the model bound and rows 25-25 were omitted; continue with per_page 4 and page 7',
+    ]);
+  });
+
+  it('says the smaller page was tried when it fails too', async () => {
+    const result = await retrySmallerSearchPage(search, tooLarge, async () => tooLarge);
+    expect(renderGitlabResultText(result)).toBe(
+      'failed (search @ instance): [invalid_response] the GitLab response exceeded the size limit; lower per_page or narrow the query and try again (page 2 at per_page 20 exceeded the size limit, so it was read again as page 5 at per_page 5)',
+    );
+  });
+
+  it('leaves other failures, other operations and a one-row page alone', async () => {
+    const reads: unknown[] = [];
+    const read = async (validated: unknown) => {
+      reads.push(validated);
+      return hits;
+    };
+    const forbidden = normalizeGitlabOutput({
+      operation: 'search',
+      project: 'instance',
+      status: 'failed',
+      httpStatus: 403,
+      output: '',
+    });
+    expect(await retrySmallerSearchPage(search, forbidden, read)).toBe(forbidden);
+    expect(await retrySmallerSearchPage({ ...search, per_page: 1 }, tooLarge, read)).toBe(tooLarge);
+    expect(
+      await retrySmallerSearchPage(
+        { kind: 'list_projects', page: 1, per_page: 20 },
+        tooLarge,
+        read,
+      ),
+    ).toBe(tooLarge);
+    expect(reads).toEqual([]);
+    const thrown = await retrySmallerSearchPage(search, tooLarge, async () => {
+      throw new Error('runtime unreachable');
+    });
+    expect(thrown).toBe(tooLarge);
   });
 });
