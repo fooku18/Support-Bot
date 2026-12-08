@@ -107,7 +107,7 @@ export class SandboxRuntime {
   /**
    * Decision 85: a user's cancel suspends the thread's sandbox (pod deleted,
    * claim kept), after the cancelled run has stopped; a "try again" resumes
-   * it warm. A suspend the parked limit defers is left to the idle sweep.
+   * it warm after fresh plan confirmation. A suspend the parked limit defers is left to the idle sweep.
    */
   async afterCancel(workspaceId: string): Promise<void> {
     const provider = this.provider;

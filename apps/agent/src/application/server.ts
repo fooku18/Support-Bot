@@ -119,6 +119,9 @@ export function startNativeAgentServer(options: {
             b.anyParticipant === true,
           );
           break;
+        case '/agents/cancel-stop':
+          result = await options.agents.cancelStop(b as NativeAgentInput, b.stoppedRunId);
+          break;
         case '/agents/resume-stop':
           if (
             b.stoppedRunId !== undefined &&

@@ -13,8 +13,8 @@
  *   change anything refuses before any acquire or mutation and tells the
  *   model to call `propose_plan` and wait. `clone_repository` then clones
  *   into the mirror only, and the read tools read the mirror on the agent.
- *   The confirmation holds for the thread: follow-up runs and runs after a
- *   cancel use the (resumed) sandbox without a new plan.
+ *   Follow-ups and length retries keep their confirmation. A requester
+ *   cancellation keeps the checkout and plan for a fresh confirmation.
  * - **Access re-check:** a sandbox thread's checkouts carry edits across
  *   runs and its git dependencies full histories, so before a run exposes
  *   them (mirror reads, the sandbox's resume, commands, clones) each
@@ -430,6 +430,8 @@ export interface SandboxToolsContext extends CodingContext {
   /** Present when this segment resumes a question. */
   resume?: PlanResume;
   request?: string;
+  /** Whether a requester cancelled the confirming run or later work in its thread. */
+  planCancelled?(record: PlanConfirmation): Promise<boolean>;
   handoffOf?: string | null;
   /** The confirmed plan (with its acceptance case) goes to the coding model: true when it does. */
   handoff?(plan: string): Promise<boolean>;
@@ -483,6 +485,7 @@ const REVIEW_DIFF_CHARS = 60_000;
 const REVIEW_RULES_CHARS = 32_000;
 
 export interface SandboxBinding {
+  cancelledPlan?: PlanConfirmation;
   confirmed(): boolean;
   tools: ToolsInput;
   rules(maxChars: number): Promise<string | null>;
@@ -734,7 +737,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     workspaceId: context.workspaceId,
     signal: context.signal,
   });
-  const confirmed = () => readPlanConfirmation(paths) !== null;
+  const previous = readPlanConfirmation(paths);
+  const cancelledPlan =
+    previous && (await context.planCancelled?.(previous)) ? previous : undefined;
+  const currentConfirmation = () => {
+    const record = readPlanConfirmation(paths);
+    return record?.runId === cancelledPlan?.runId ? null : record;
+  };
+  const confirmed = () => currentConfirmation() !== null;
   const rules = new RepositoryRules({
     checkouts: () => readCheckouts(paths),
     checkoutDir: (slug) => path.join(paths.checkouts, slug),
@@ -1194,7 +1204,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     record: CheckoutRecord,
     deviations: PlanDeviation[],
   ): Promise<string> => {
-    const confirmation = readPlanConfirmation(paths);
+    const confirmation = currentConfirmation();
     const plan = confirmation?.plan;
     if (!plan) return '';
     const changed = await withMirrorLock(context.workspaceId, async () => {
@@ -1251,7 +1261,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     : undefined;
 
   const reviewInput = async (record: CheckoutRecord) => {
-    const confirmation = readPlanConfirmation(paths);
+    const confirmation = currentConfirmation();
     const plan = confirmation?.plan
       ? renderPlanForImplementer(
           confirmation.plan,
@@ -1379,7 +1389,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (args) => {
         context.signal.throwIfAborted();
         await context.authorize();
-        const confirmation = readPlanConfirmation(paths);
+        const confirmation = currentConfirmation();
         if (!confirmation) throw new SandboxRefusal(NOT_CONFIRMED);
         if (confirmation.plan?.deliverable === 'sandbox_only')
           throw new SandboxRefusal(
@@ -2469,6 +2479,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     await sessionFor(ready).hold();
 
   return {
+    cancelledPlan,
     confirmed,
     tools,
     rules: async (maxChars) => {

@@ -1,3 +1,4 @@
+import { CANCEL_NOTICE } from '../domain/delivery/replies.js';
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
 import { digest, fail, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
@@ -290,7 +291,7 @@ export function createNativeAgentDelivery(
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);
           const text = cancelled
-            ? 'Stopped. Unconfirmed work will not restart or deliver.'
+            ? CANCEL_NOTICE
             : question
               ? answerPreview(
                   [

@@ -129,3 +129,5 @@ export function noAnswerNotice({
       : 'No confirmed publications for this run.',
   ].join('\n');
 }
+
+export const CANCEL_NOTICE = 'Stopped. Unconfirmed work will not restart or deliver.';

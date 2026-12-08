@@ -2724,6 +2724,45 @@ try {
       assert.match(JSON.stringify(recorded.slice(before)), /CARRY_FACT/);
       return { runId: a.runId };
     });
+    await check(
+      'only-the-original-requester-can-cancel-an-idle-stop-after-a-status-turn',
+      async () => {
+        const input = makeInput('a length stop to cancel', '1794740050.100077', 'idle-cancel');
+        truncateNext = true;
+        const h = await service.start(input);
+        const ended: any = await service.result(h.runId, 'UOWNER', h.owner);
+        assert.equal(ended.cause, 'length');
+        const status = {
+          ...input,
+          userId: 'UOTHER',
+          messageTs: baseTs + '.100078',
+          eventId: input.eventId + 'status',
+        };
+        const next = await service.start(status);
+        await service.result(next.runId, 'UOTHER', next.owner);
+        const control = {
+          ...status,
+          text: 'cancel',
+          canonicalText: 'cancel',
+          messageTs: ((Date.now() + 10) / 1000).toFixed(6),
+        };
+        const { stoppedRunId } = await service.thread(control, true, 'task.cancel');
+        assert.equal(stoppedRunId, h.runId);
+        await assert.rejects(service.cancelStop(control, h.runId), /cancel_requester_required/);
+        const requester = { ...control, userId: 'UOWNER' };
+        await service.cancelStop(requester, h.runId);
+        assert(stopReports.includes('Stopped. Unconfirmed work will not restart or deliver.'));
+        await assert.rejects(
+          service.start({
+            ...requester,
+            eventId: input.eventId + 'retry',
+            canonicalText: '<@UBOT> retry',
+          }),
+          /no_outstanding_stop/,
+        );
+        return { cleared: h.runId, status: next.runId };
+      },
+    );
     await check('requester-stop-closes-the-outstanding-stop-after-ownership-transfer', async () => {
       const input = makeInput('stop after status', '1794740050.100010', 'stop-after-status');
       truncateNext = true;

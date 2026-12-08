@@ -22,6 +22,7 @@ import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js'
 import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.js';
 import {
   planSha256,
+  type PlanConfirmation,
   readPlanConfirmation,
   readPlanRun,
   recordPlanConfirmation,
@@ -918,14 +919,27 @@ describe('propose_plan', () => {
     expect(await t.text('exec', { command: 'echo legacy' })).toContain('legacy');
   });
 
-  it('holds for the thread: a follow-up run and a run after a cancel use the sandbox without a new plan', async () => {
+  it('keeps the plan for follow-ups and requires confirmation again after requester cancellation', async () => {
     const t = await toolsFixture();
     await t.nextRun(resumed('button', CONFIRM_PLAN));
     await answer(t, CONFIRM_PLAN);
     await t.nextRun();
     await t.call('clone_repository', { project: PROJECT });
+    const previous = readPlanConfirmation(t.paths)!;
     t.controller().abort();
-    await t.nextRun();
+    const cancelled = {
+      planCancelled: async (record: PlanConfirmation) => record.runId === previous.runId,
+    };
+    await t.nextRun(cancelled);
+    expect(readPlanConfirmation(t.paths)).toEqual(previous);
+    const calls = [...t.provider.calls];
+    for (const [name, args] of MUTATING_CALLS)
+      await expect(t.call(name, args), name).rejects.toThrow(/plan is not confirmed/);
+    expect(t.provider.calls).toEqual(calls);
+    expect((await propose(t)).suspended).toHaveLength(1);
+    await t.nextRun({ ...cancelled, ...resumed('button', CONFIRM_PLAN) });
+    await answer(t, CONFIRM_PLAN);
+    await t.nextRun(cancelled);
     expect(await t.text('exec', { command: 'echo again' })).toContain('again');
   });
 });

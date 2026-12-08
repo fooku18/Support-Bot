@@ -407,9 +407,9 @@ requester's name. A confirmation must come from the requester the run's
 resume admits. Anything else, and "Change it", goes back to the model as
 feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
 the plan's hash and how (`button` or `reply`), with the plan itself and the
-caller check (below). The confirmation holds for the
-thread: follow-up runs, and runs after a cancel, use the sandbox without a
-new plan. Before it, the read tools read only the mirror's recorded
+caller check (below). The confirmation holds across follow-up runs and length stops. After
+the requester cancels or stops the coding run, the next coding request
+proposes the plan again. Confirming it reopens the kept sandbox. Before confirmation, the read tools read only the mirror's recorded
 checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 (a clone interrupted before its record) is refused by name and left out of
 listings, a link must resolve into a recorded checkout, and records that

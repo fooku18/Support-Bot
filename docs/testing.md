@@ -506,7 +506,7 @@ fake GitLab on `outbound`. The sandbox has no route but its proxy.
   process, with its own `CODING_PUBLISH`) and the real REST adapter; the
   clone and the push are real HTTPS Git.
 
-One thread, three runs with `CODING_PUBLISH=off`, then publication runs in
+One thread with `CODING_PUBLISH=off`, then publication runs in
 the same thread with it on. The checks:
 
 1. Before the plan is confirmed the clone goes into the mirror only, a
@@ -528,8 +528,9 @@ the same thread with it on. The checks:
 10. the run records its sandbox calls as receipts;
 11. a cancel suspends the static sandbox: the running backend stops, the
     checkout stays;
-12. a follow-up in the thread resumes (the notice comes first) without an
-    upload: the file is still there, the backend is not;
+12. after cancel or requester stop, a follow-up shows the plan again. Confirmation
+    resumes the sandbox without an upload and the file is still there. A length
+    stop and its three resume controls preserve the prior confirmation;
 13. with publication off, no write reaches the fake GitLab: no push and no
     API write, and a direct create through the tool runtime is refused
     (`CODING_PUBLISH is not on`) before any request.

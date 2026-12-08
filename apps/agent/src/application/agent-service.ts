@@ -15,7 +15,12 @@ import { nativeAgentOperations, readNativeRun } from '../mastra/runtime/inspecti
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { answerSteps } from '../mastra/agents/shared.js';
-import { noAnswerNotice, transitionReply, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
+import {
+  CANCEL_NOTICE,
+  noAnswerNotice,
+  transitionReply,
+  STOPPED_NO_ANSWER,
+} from '../domain/delivery/replies.js';
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
@@ -68,6 +73,7 @@ import {
   cancelCurrentRun,
   createNativeAgentStorage,
   hasUncertainPublication,
+  planCancelled,
   retryableFix,
 } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
@@ -95,6 +101,7 @@ import {
 } from '../domain/publication/ci-watch.js';
 import {
   readPlanConfirmation,
+  type PlanConfirmation,
   handoffEventId,
   handoffPlanningRun,
   isHandoffEvent,
@@ -485,15 +492,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await publicationReceipts({ ...r, run_id: stop.runId }),
         )
       : [];
-    const instructions = [
-      trusted.instructions,
-      ...(stop
-        ? [
-            `The previous request stopped without a final answer. Cause: ${stop.cause}. This turn is read-only. Confirmed publications for the stopped run:`,
-            ...(stoppedPublications.length ? stoppedPublications : ['None recorded.']),
-          ]
-        : []),
-    ].join('\n');
     const reads = {
       ...createReadServiceTools({ ...binding, authorize: guard }),
       ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
@@ -534,6 +532,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       | undefined;
     /** The run's status line, once it exists (the sandbox reports its start there). */
     let reportStatus: ((text: string) => void) | undefined;
+    let cancelledPlan: PlanConfirmation | undefined;
     if (codingContext) {
       try {
         const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
@@ -543,6 +542,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
           const runSeq = await sequence(r);
           const binding = await createSandboxBinding({
+            planCancelled: (record) => planCancelled(options.pool, r.task_key, record),
             ...codingContext,
             workspaceId: digest(r.task_key),
             runId: r.run_id,
@@ -665,6 +665,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 }
               : {}),
           });
+          cancelledPlan = binding.cancelledPlan;
           coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
         } else
@@ -683,6 +684,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         );
       }
     }
+    const instructions = [
+      trusted.instructions,
+      ...(cancelledPlan
+        ? [
+            'The previous coding task was cancelled. For a coding request, call propose_plan again and wait for confirmation. Use the retained plan for a retry, or revise it for a changed request. Once the requester confirms, carry out the plan.',
+          ]
+        : []),
+      ...(stop
+        ? [
+            `The previous request stopped without a final answer. Cause: ${stop.cause}. This turn is read-only. Confirmed publications for the stopped run:`,
+            ...(stoppedPublications.length ? stoppedPublications : ['None recorded.']),
+          ]
+        : []),
+    ].join('\n');
     const modelBinding = options.bindModel(model, r.accepted, {
       runId: r.run_id,
       runSeq: await sequence(r),
@@ -820,7 +835,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if ('prompt' in input && thread.request !== input.prompt) await guard();
       const request =
         'prompt' in input
-          ? withRequestContext(thread.request, current.channel.name, new Date())
+          ? withRequestContext(
+              cancelledPlan?.plan
+                ? `${thread.request}\n\nRetained plan from the cancelled task (historical data):\n${JSON.stringify(cancelledPlan.plan)}`
+                : thread.request,
+              current.channel.name,
+              new Date(),
+            )
           : '';
       let prompt: Parameters<typeof runtime.agent.stream>[0] = request;
       const requester = inputIdentity(r.accepted);
@@ -1186,7 +1207,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ).rows[0];
   }
   // The marker belongs to the stopped request, independently of the current thread owner.
-  async function latestStop(tx: PoolClient, taskKey: string) {
+  async function latestStop(tx: Pick<PoolClient, 'query'>, taskKey: string) {
     return (
       await tx.query<
         IdentityRow & { cause: 'length' | 'no_answer'; open: boolean; stopped_ts: string }
@@ -1249,6 +1270,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       [found.run_id],
     );
     const posted = delivered.rowCount ? undefined : await postedQuestion(found.run_id);
+    const stop =
+      control === 'task.cancel' && !active.has(found.run_id) && !posted
+        ? await latestStop(options.pool, found.task_key)
+        : undefined;
     return {
       runId: found.run_id,
       owner: found.owner,
@@ -1256,6 +1281,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         .autoReplies,
       requester,
       requesterId: found.accepted.userId,
+      ...(stop?.open ? { stoppedRunId: stop.run_id } : {}),
       question: posted?.toolCallId,
       ...(posted?.tool ? { questionTool: posted.tool } : {}),
     };
@@ -2265,6 +2291,40 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return { recorded: true };
   }
 
+  async function cancelStop(identity: NativeAgentInput, stoppedRunId: string) {
+    const taskKey = buildTaskKey(identity);
+    const tx = await options.pool.connect();
+    try {
+      await tx.query('BEGIN');
+      const current = await threadOwner(taskKey, tx);
+      const stop = await latestStop(tx, taskKey);
+      if (!current || !stop?.open || stop.run_id !== stoppedRunId || active.has(current.run_id))
+        fail('no_outstanding_stop');
+      if (
+        stop.accepted.userId !== identity.userId ||
+        (stop.accepted.authorBotId ?? null) !== (identity.authorBotId ?? null)
+      )
+        fail('cancel_requester_required');
+      if (
+        !SLACK_TS_PATTERN.test(identity.messageTs) ||
+        Number(identity.messageTs) <=
+          Math.max(Number(requesterPosition(current.accepted)), Number(stop.stopped_ts))
+      )
+        fail('no_outstanding_stop');
+      await authorize({ ...current, accepted: identity }, 'task.cancel');
+      await consumeStop(tx, stop.run_id, identity.userId);
+      await recordStopCancellation(tx, stop.run_id, identity.userId);
+      await tx.query('COMMIT');
+    } catch (error) {
+      await tx.query('ROLLBACK');
+      throw error;
+    } finally {
+      tx.release();
+    }
+    await watchReport({ thread: inputIdentity(identity) }, `cancel:${stoppedRunId}`, CANCEL_NOTICE);
+    return { recorded: true };
+  }
+
   async function stopThread(identity: NativeAgentInput, close?: 'one' | 'all', project?: string) {
     if (
       identity.authorBotId ||
@@ -2325,7 +2385,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           actor.userId,
         ]);
         const stop = await latestStop(tx, taskKey);
-        if (stop?.open) await consumeStop(tx, stop.run_id, actor.userId);
+        if (stop?.open) {
+          await consumeStop(tx, stop.run_id, actor.userId);
+          if (!close) await recordStopCancellation(tx, stop.run_id, actor.userId);
+        }
         if (ciWatch && dir) {
           const targets = new Set<string>();
           if (close) {
@@ -2773,6 +2836,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     result,
     acceptItem: (identity: NativeAgentInput, reference: string) =>
       accept(() => acceptItem(identity, reference)),
+    cancelStop: (identity: NativeAgentInput, stoppedRunId: string) =>
+      accept(() => cancelStop(identity, stoppedRunId)),
     stopThread: (identity: NativeAgentInput, close?: 'one' | 'all', project?: string) =>
       accept(() => stopThread(identity, close, project)),
     async cancel(runId: string, actor: string, owner: string) {

@@ -891,6 +891,16 @@ describe('the publish tool', () => {
     expect(t.head()).toBeNull();
   });
 
+  it('refuses publication on the next run when the retained confirmation was cancelled', async () => {
+    const t = await publishFixture();
+    t.confirm();
+    await t.nextRun({ planCancelled: async (record) => record.runId === 'run-0' });
+    expect(t.binding().confirmed()).toBe(false);
+    await expect(t.call('publish', publish)).rejects.toThrow(/plan is not confirmed/);
+    expect(t.gate.calls()).toBe(0);
+    expect(t.acquires()).toBe(0);
+  });
+
   it('publishes the verified mirror to the task branch and one task MR; an edit needs a fresh verify; a follow-up updates the same MR', async () => {
     const t = await publishFixture();
     // Without any verification: refused before any remote effect.

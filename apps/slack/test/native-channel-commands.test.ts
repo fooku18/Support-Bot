@@ -521,6 +521,28 @@ describe('native startup command routing at the Socket Mode call site', () => {
     }
   });
 
+  it('sends an attributed cancel of a stopped request with the actual Slack actor', async () => {
+    const { send, calls, responses } = await setup();
+    responses.set('/agents/thread', () =>
+      Response.json({
+        requester: false,
+        requesterId: 'U2',
+        runId: 'status-run',
+        stoppedRunId: 'length-run',
+        owner: 'owner',
+      }),
+    );
+    responses.set('/agents/cancel-stop', () => Response.json({ recorded: true }));
+    await send('<@UBOT|assistant> cancel\n*Sent using* <@UAPP|Claude>', {
+      thread_ts: '1792940000.000001',
+    });
+    expect(calls.find((c) => c.path === '/agents/cancel-stop')?.body).toMatchObject({
+      userId: 'U1',
+      stoppedRunId: 'length-run',
+    });
+    expect(calls.some((c) => c.path === '/agents/cancel')).toBe(false);
+  });
+
   it('reads controls decoded and falls back to the blocks when Slack sends no text', async () => {
     const { send, calls, responses } = await setup();
     responses.set('/agents/inspect', () => Response.json({ suspended: { toolCallId: 'tool-1' } }));

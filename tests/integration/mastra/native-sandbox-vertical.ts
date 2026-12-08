@@ -257,6 +257,7 @@ async function client() {
   const recorded: any[] = [];
   /** Every tool call the stub made, in order. */
   const emitted: Array<{ marker: string; name: string }> = [];
+  let truncateHeldRequest = false;
   let heldModel: (() => void) | undefined;
   let codingStep: Promise<void> | undefined;
   let codingStepReached = false;
@@ -279,7 +280,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -424,6 +425,8 @@ async function client() {
     (c: any[]) => ({ name: 'stop_process', input: { id: processId(c[11]?.result) } }),
   ];
   const RESUME = [
+    PLAN[1]!, // Try a sandbox command before re-confirmation.
+    PLAN[3]!, // Re-propose the retained plan.
     () => ({
       name: 'exec',
       input: {
@@ -803,6 +806,7 @@ async function client() {
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
     RESUME,
+    AFTERSTOP: RESUME,
     PUB1,
     PUB2,
     PUB3,
@@ -815,7 +819,7 @@ async function client() {
     BFOLLOW: [babysitPublish],
     BSTART: [babysitPublish],
     STOPFIX: [() => babysat('BABYSIT_FACT\nSTOP_MARKER\n'), ...FIX1.slice(2)],
-    BRENEW: [babysitPublish],
+    BRENEW: [BPLAN[2]!, babysitPublish],
     BREFUSE: [babysitPublish],
     BLOST: [babysitPublish],
     FIX2: [],
@@ -838,7 +842,7 @@ async function client() {
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     recorded.push(body);
     const marker = markerOf(body.messages);
-    if (marker === 'HOLD') {
+    if (marker === 'HOLD' && !truncateHeldRequest) {
       // Held until the run is cancelled (the client aborts the request).
       heldModel?.();
       return;
@@ -869,7 +873,7 @@ async function client() {
         key === 'HPLAN' || key === 'RROUTE'
           ? []
           : [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
-      reason = 'end_turn';
+      reason = marker === 'HOLD' ? 'max_tokens' : 'end_turn';
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (type: string, data: object) =>
@@ -1135,7 +1139,8 @@ async function client() {
       }),
       limits,
     });
-  let service = agentService(coding);
+  const heldRequest = 'SANDBOX_T3_HOLD wait here';
+  let service = agentService(coding, { requestText: async () => heldRequest });
 
   const baseTs = String(Math.floor(Date.now() / 1000));
   const rootTs = `${baseTs}.100001`;
@@ -1364,9 +1369,34 @@ async function client() {
   await check(
     'a-cancel-suspends-the-static-sandbox-every-process-stops-the-volume-stays',
     async () => {
+      truncateHeldRequest = true;
+      const before = recorded.length;
+      let stopped = await service.start(input(heldRequest, '100002'));
+      const control = (command: string, micros: string) => ({
+        ...input(command, micros),
+        messageTs: ((Date.now() + 10) / 1000).toFixed(6),
+      });
+      for (const [command, micros] of [
+        ['continue', '100022'],
+        ['<@UBOT> retry', '100023'],
+      ] as const) {
+        const ended: any = await service.result(stopped.runId, 'UOWNER', stopped.owner);
+        assert.equal(ended.cause, 'length');
+        stopped =
+          command === 'continue'
+            ? await service.resumeStop(control(command, micros))
+            : await service.start(control(command, micros));
+      }
+      const ended: any = await service.result(stopped.runId, 'UOWNER', stopped.owner);
+      assert.equal(ended.cause, 'length');
+      truncateHeldRequest = false;
       const held = new Promise<void>((resolve) => (heldModel = resolve));
-      const started = await service.start(input('SANDBOX_T3_HOLD wait here', '100002'));
+      const started = await service.resumeStop(control('continue', '100024'), stopped.runId);
       await held;
+      assert(
+        recorded.slice(before).every((request) => request.max_tokens === 700),
+        'length stops, text retries and Resume kept the confirmed sandbox budget',
+      );
       await service.cancel(started.runId, 'UOWNER', started.owner);
       const deadline = Date.now() + 120_000;
       while (!logs.some((l) => l.includes('static sandbox suspended'))) {
@@ -1385,17 +1415,64 @@ async function client() {
     },
   );
 
-  await check('a-follow-up-in-the-same-thread-resumes-without-an-upload', async () => {
-    const started = await service.start(input('SANDBOX_T3_RESUME is it still there?', '100003'));
+  const reconfirm = async (marker: string, micros: string) => {
+    const calls = providerCalls.length;
+    const before = recorded.length;
+    const started = await service.start(input(`SANDBOX_T3_${marker} lets try again`, micros));
+    await service.result(started.runId, 'UOWNER', started.owner);
+    const asked = await service.inspect(started.runId, 'UOWNER', started.owner);
+    assert.equal(asked.suspended?.tool, 'propose_plan', JSON.stringify(asked.suspended));
+    assert.deepEqual(asked.suspended.options, ['Confirm plan', 'Change it']);
+    assert.match(asked.suspended.question, /Implement greet/);
+    assert.match(JSON.stringify(recorded.slice(before)), /The previous coding task was cancelled/);
+    const retained = JSON.parse(fs.readFileSync(path.join(workspaceDir(), 'plan.json'), 'utf8'));
+    assert(
+      recorded
+        .slice(before)
+        .some((body) =>
+          body.messages.some(
+            (message: any) =>
+              message.role === 'user' &&
+              textOf(message.content).includes(JSON.stringify(retained.plan)),
+          ),
+        ),
+      'the new run sees the retained plan content',
+    );
+    assert.match(resultOf(marker, 0).text, /plan is not confirmed/);
+    assert(!providerCalls.slice(calls).some((call) => ['lease', 'acquire'].includes(call)));
+    await service.resume(
+      started.runId,
+      'UOWNER',
+      started.owner,
+      asked.suspended.toolCallId,
+      'Confirm plan',
+      'button',
+    );
+    return started;
+  };
+  await check('a-cancelled-resume-requires-confirmation-and-keeps-the-sandbox', async () => {
+    const started = await reconfirm('RESUME', '100003');
     const done: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert.equal(done.text, 'SANDBOX_T3_RESUME_DONE', JSON.stringify(done));
-    const text = resultOf('RESUME', 0).text;
+    const text = resultOf('RESUME', 2).text;
     assert.match(text, /^The sandbox was resumed/, text);
     assert.match(text, /MADE_FACT_t3/);
     assert.match(text, /DOWN ECONNREFUSED/, 'the backend did not survive the suspend');
     const ready = logs.filter((l) => l.includes('sandbox ready'));
     assert.match(ready.at(-1) ?? '', /resumed=true .*uploaded=0\/1/, ready.join(' | '));
     return { suspendedAt, ready: ready.at(-1) };
+  });
+
+  await check('requester-stop-also-requires-confirmation-before-a-sandbox-command', async () => {
+    const held = new Promise<void>((resolve) => (heldModel = resolve));
+    const started = await service.start(input(heldRequest, '100025'));
+    await held;
+    await service.stopThread(input('stop', '100026'));
+    await service.result(started.runId, 'UOWNER', started.owner).catch(() => undefined);
+    const next = await reconfirm('AFTERSTOP', '100027');
+    await service.result(next.runId, 'UOWNER', next.owner);
+    assert.match(resultOf('AFTERSTOP', 2).text, /MADE_FACT_t3/);
+    return { cancelled: started.runId, reconfirmed: next.runId };
   });
 
   // ---- CODING_PUBLISH=off: nothing B2 did wrote to GitLab -----------------------
@@ -2474,16 +2551,27 @@ async function client() {
       await control({
         pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 502, status: 'running' },
       });
-      const publishAgain = async (text: string, micros: string) => {
+      const publishAgain = async (text: string, micros: string, reconfirm = false) => {
         const run = await service.start(input2(text, micros));
+        if (reconfirm) {
+          const asked: any = await service.result(run.runId, 'UOWNER', run.owner);
+          assert.equal(asked.suspended?.toolName, 'propose_plan');
+          await service.resume(
+            run.runId,
+            'UOWNER',
+            run.owner,
+            asked.suspended.toolCallId,
+            'Confirm plan',
+          );
+        }
         const answer: any = await service.result(run.runId, 'UOWNER', run.owner);
         await service.present(run.runId, 'UOWNER', run.owner, async () => ({
           ts: `${baseTs}.${micros}`,
         }));
         return { runId: run.runId, text: answer.text };
       };
-      await publishAgain('SANDBOX_T3_BRENEW keep the same content', '200013');
-      assert.equal(resultOf('BRENEW', 0).error, false, resultOf('BRENEW', 0).text);
+      await publishAgain('SANDBOX_T3_BRENEW keep the same content', '200013', true);
+      assert.equal(resultOf('BRENEW', 1).error, false, resultOf('BRENEW', 1).text);
       const first = readWatch();
       const paths = workspacePaths(storageDir, path.basename(babysitDir()));
       const mr = (await fakeState()).mrs.find(

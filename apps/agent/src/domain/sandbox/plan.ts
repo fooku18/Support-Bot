@@ -1,9 +1,9 @@
 /**
  * The thread's plan confirmation (`workspaces/<id>/plan.json`, decision of
  * 2026-12-01): who confirmed which plan, when, in which run and how. The
- * confirmation is per thread: it holds across follow-up runs and after a
- * cancel, so the sandbox tools of later runs work without a new plan; a
- * newer confirmed plan replaces it. Only `propose_plan`'s resume writes it.
+ * confirmation holds across follow-up runs until a requester cancellation.
+ * The cancel action revokes authority while this file keeps the plan for
+ * re-proposal. Only `propose_plan`'s confirmed resume replaces the record.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';

@@ -50,6 +50,8 @@ import { SLACK_READ_TS } from './generated/slack-messages.js';
 const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
 
 function refusalNotice(error: unknown) {
+  if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
+    return 'Only the original requester can cancel this stopped request.';
   if (error instanceof NativeTransportRefusal && error.code === 'stop_requester_required')
     return 'Only the original requester can resume this stopped request.';
   if (error instanceof NativeTransportRefusal && error.code === 'no_outstanding_stop')
@@ -80,7 +82,10 @@ function watchControl(
   text: string,
   botUserId: string,
 ): { close?: 'one' | 'all'; project?: string; accept?: string } | undefined {
-  const command = withoutAttribution(text.trim().replace(new RegExp(`^<@${botUserId}>\\s*`), ''));
+  const mention = botUserMention(botUserId);
+  const command = withoutAttribution(text)
+    .replace(new RegExp(`^${mention.source}\\s*`), '')
+    .trim();
   const accept = /^accept(?:\s+(!\d+\s+[\w-]+\s+[\w-]+))?$/i.exec(command);
   if (accept) return { accept: accept[1] ?? '' };
   if (/^stop$/i.test(command)) return {};
@@ -135,6 +140,7 @@ const RUN_ID = /^[a-f0-9-]{36}$/;
 type AcceptedRequest = Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'];
 
 type ThreadState = {
+  stoppedRunId?: string;
   runId: string;
   owner: string;
   autoReplies: boolean;
@@ -746,11 +752,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               // current authorization and the owner atomically at admission.
               const typed = controlText(decision.request);
               const bareContinue = /^continue$/i.test(typed);
+              const cancel = /^cancel$/i.test(typed);
               let current: ThreadState;
               try {
                 current = (await transport('/agents/thread', {
                   ...decision.request,
-                  anyParticipant: Boolean(decideReply) || bareContinue,
+                  anyParticipant: Boolean(decideReply) || bareContinue || cancel,
+                  ...(!decideReply && cancel ? { control: 'task.cancel' } : {}),
                 })) as ThreadState;
               } catch (error) {
                 if (
@@ -762,6 +770,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                   return;
                 throw error;
               }
+              if (cancel && !decideReply && !current.requester && !current.stoppedRunId) return;
               if (bareContinue && !decideReply && !current.requester && current.question) return;
               const control = REQUEST_CONTROL.test(typed);
               const plan = current.questionTool === 'propose_plan';
@@ -1194,6 +1203,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                 : 'task.read',
         })) as ThreadState;
         const who = { runId: current.runId, owner: current.owner, actor: current.requesterId };
+        if (/^cancel$/i.test(command) && current.stoppedRunId) {
+          await transport('/agents/cancel-stop', {
+            ...decision.request,
+            stoppedRunId: current.stoppedRunId,
+          });
+          return;
+        }
         if (/^cancel$/i.test(command)) await adapter.cancel(who);
         else if (/^continue(?:\s|$)/i.test(command)) {
           // The suspended tool decides what answers it, so it is read first

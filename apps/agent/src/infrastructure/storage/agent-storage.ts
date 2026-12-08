@@ -9,7 +9,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
-import { routedFrom } from '../../domain/sandbox/plan.js';
+import { routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js';
 import {
   isUncertainPublication,
   PUBLICATION_UNCERTAIN_REFUSAL,
@@ -37,6 +37,26 @@ export async function cancelCurrentRun(
     [runId, actor, taskKey, owner],
   );
   if (!current.rowCount) fail('stale_owner');
+}
+
+/** The confirming run and its successors are serialized by the segment lock.
+ * A confirmation is written on an admitted resume. Any further resumes of
+ * that run also precede its successors. Use the workspace timestamp when the
+ * resume receipt is absent. */
+export async function planCancelled(
+  db: Pick<PoolClient, 'query'>,
+  taskKey: string,
+  record: PlanConfirmation,
+): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 FROM native_agents.actions c JOIN native_agents.requests r USING (run_id)
+      WHERE r.task_key=$1 AND c.action='cancel'
+        AND (c.run_id=$2 OR c.created_at >= COALESCE(
+          (SELECT max(created_at) FROM native_agents.actions WHERE run_id=$2 AND action LIKE 'resume:%'),
+          to_timestamp($3::double precision / 1000))) LIMIT 1`,
+    [taskKey, record.runId, record.confirmedAtMs],
+  );
+  return Boolean(result.rowCount);
 }
 
 export async function hasUncertainPublication(client: Pick<PoolClient, 'query'>, taskKey: string) {
