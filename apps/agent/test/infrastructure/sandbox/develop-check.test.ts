@@ -337,56 +337,50 @@ describe('the develop level', () => {
     closed(c, report);
   });
 
-  it('uses SANDBOX_CHECK_NPM_REGISTRY for npm ci', async () => {
-    await start();
-    const report = await develop({ npmRegistry: new URL('https://registry.example.com/') });
-    expect(step(report, 'd2')).toMatchObject({ status: 'pass', registry: 'configured' });
-  });
-
-  it('skips the call from a Compose service without SANDBOX_CHECK_CLUSTER_URL', async () => {
-    await start();
-    const report = await develop({ clusterUrl: null });
+  it('retries a failed npm ci once against SANDBOX_CHECK_NPM_REGISTRY, and skips the call from a Compose service without SANDBOX_CHECK_CLUSTER_URL', async () => {
+    await start({ failFirst: 1 });
+    const report = await develop({
+      npmRegistry: new URL('https://registry.example.com/'),
+      clusterUrl: null,
+    });
     expect(report.result, formatReport(report)).toBe('pass');
+    expect(step(report, 'd2')).toMatchObject({
+      status: 'pass',
+      retried: true,
+      registry: 'configured',
+    });
     expect(step(report, 'd6')).toMatchObject({
       status: 'skipped',
       detail: 'SANDBOX_CHECK_CLUSTER_URL is not set',
     });
   });
-
-  it('retries a failed npm ci once', async () => {
-    await start({ failFirst: 1 });
-    const report = await develop();
-    expect(step(report, 'd2')).toMatchObject({ status: 'pass', retried: true });
-  });
 });
 
 describe('a failing develop step fails and the close still runs', () => {
-  it('d1: an ignored file that comes back', async () => {
-    const c = await start();
+  it('d1, d2, d6, d7, d9, d10: faults in independent steps fail each step alone, in one run', async () => {
+    const port = await closedPort();
+    const c = await start({
+      videoBytes: SANDBOX_VIDEO_MAX_BYTES + 1,
+      docker: { noProxyConfig: true },
+    });
+    // The daemon never gets the bundle, but the check is told it did.
+    c.intercept = async (method, route) =>
+      method === 'PUT' && route.startsWith('/v1/git-deps/')
+        ? {
+            status: 200,
+            body: `${JSON.stringify({
+              result: {
+                repository: '/workspace/.git-deps/x.git',
+                urls: ['git@git.sandbox-check.invalid:sandbox-check/dependency.git'],
+              },
+            })}\n`,
+          }
+        : null;
     const report = await develop(
-      {},
+      { clusterUrl: new URL(`tcp://cluster.example.org:${port}`) },
       {
         developFixture: await testFixture((files) => {
           files['.gitignore'] = 'node_modules/\n';
-        }),
-      },
-    );
-    expect(step(report, 'd1')).toMatchObject({
-      status: 'fail',
-      detail: 'the ignored file .env came back',
-    });
-    // The checkout is there: the other steps still run.
-    expect(step(report, 'd2').status).toBe('pass');
-    expect(report.result).toBe('fail');
-    closed(c, report);
-  });
-
-  it('d2: a package whose integrity does not match, after one retry', async () => {
-    const c = await start();
-    const report = await develop(
-      {},
-      {
-        developFixture: await testFixture((files) => {
           files['package-lock.json'] = files['package-lock.json']!.replace(
             /"integrity": "sha512-[^"]+"/,
             `"integrity": "sha512-${Buffer.alloc(64).toString('base64')}"`,
@@ -394,10 +388,29 @@ describe('a failing develop step fails and the close still runs', () => {
         }),
       },
     );
-    expect(step(report, 'd2')).toMatchObject({
-      status: 'fail',
-      detail: expect.stringMatching(/^npm ci failed twice \(exit 1\): .*but got sha512-/s),
+    expect(statuses(report), formatReport(report)).toEqual({
+      ...Object.fromEntries(ORDER.map((id) => [id, 'pass'])),
+      '4': 'fail',
+      '5': 'skipped',
+      d1: 'fail',
+      d2: 'fail',
+      d6: 'fail',
+      d7: 'fail',
+      d9: 'fail',
+      d10: 'fail',
     });
+    expect(step(report, 'd1').detail).toBe('the ignored file .env came back');
+    expect(step(report, 'd2').detail).toMatch(
+      /^npm ci failed twice \(exit 1\): .*but got sha512-/s,
+    );
+    expect(step(report, 'd6').detail).toContain(`cluster.example.org:${port}: no TCP connection`);
+    expect(step(report, 'd7').detail).toContain('too-large');
+    expect(step(report, 'd9').detail).toMatch(
+      /^the container has no proxy variable; allowed\.example\.com/,
+    );
+    expect(step(report, 'd10').detail).toMatch(
+      /^the clone of git@git\.sandbox-check\.invalid:sandbox-check\/dependency\.git inside docker run did not resolve to the bundle \(exit [1-9]/,
+    );
     closed(c, report);
   });
 
@@ -418,62 +431,6 @@ describe('a failing develop step fails and the close still runs', () => {
       d9: 'pass',
     });
     expect(step(report, 'd5').detail).toBe('the fixture stack is not up (step d4 failed)');
-    closed(c, report);
-  });
-
-  it('d6: an in-cluster service the Compose service cannot reach', async () => {
-    const port = await closedPort();
-    const c = await start();
-    const report = await develop({ clusterUrl: new URL(`tcp://cluster.example.org:${port}`) });
-    expect(step(report, 'd6')).toMatchObject({
-      status: 'fail',
-      detail: expect.stringContaining(`cluster.example.org:${port}: no TCP connection`),
-    });
-    closed(c, report);
-  });
-
-  it('d7: a video above the bound', async () => {
-    const c = await start({ videoBytes: SANDBOX_VIDEO_MAX_BYTES + 1 });
-    const report = await develop();
-    expect(step(report, 'd7')).toMatchObject({
-      status: 'fail',
-      detail: expect.stringContaining('too-large'),
-    });
-    closed(c, report);
-  });
-
-  it('d9: a plain docker run without the proxy', async () => {
-    const c = await start({ docker: { noProxyConfig: true } });
-    const report = await develop();
-    expect(step(report, 'd9')).toMatchObject({
-      status: 'fail',
-      detail: expect.stringMatching(/^the container has no proxy variable; allowed\.example\.com/),
-    });
-    closed(c, report);
-  });
-
-  it('d10: a clone that does not resolve to the bundle', async () => {
-    const c = await start();
-    // The daemon never gets the bundle, but the check is told it did.
-    c.intercept = async (method, route) =>
-      method === 'PUT' && route.startsWith('/v1/git-deps/')
-        ? {
-            status: 200,
-            body: `${JSON.stringify({
-              result: {
-                repository: '/workspace/.git-deps/x.git',
-                urls: ['git@git.sandbox-check.invalid:sandbox-check/dependency.git'],
-              },
-            })}\n`,
-          }
-        : null;
-    const report = await develop();
-    expect(step(report, 'd10')).toMatchObject({
-      status: 'fail',
-      detail: expect.stringMatching(
-        /^the clone of git@git\.sandbox-check\.invalid:sandbox-check\/dependency\.git inside docker run did not resolve to the bundle \(exit [1-9]/,
-      ),
-    });
     closed(c, report);
   });
 
