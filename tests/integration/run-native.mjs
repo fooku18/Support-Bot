@@ -1768,6 +1768,7 @@ try {
   fs.writeFileSync(path.join(root, 'failure.txt'), String(e?.stack ?? e));
   console.error(String(e));
 } finally {
+  const teardownStarted = Date.now();
   // Reverse start order: clients stop before their database.
   for (const name of pgs.toReversed()) {
     try {
@@ -1789,7 +1790,7 @@ try {
         );
       }
       fs.writeFileSync(path.join(root, `${name}.log`), run('docker', ['logs', name]));
-      if (state.Running) docker('stop', name);
+      if (state.Running) docker('stop', ...(name.endsWith('-pg') ? [] : ['--time', '0']), name);
       const c = JSON.parse(docker('inspect', '--size', name))[0];
       fs.writeFileSync(
         path.join(root, `${name}.container.json`),
@@ -1874,6 +1875,7 @@ try {
     } catch (e) {
       fs.appendFileSync(path.join(root, 'retention-failure.txt'), `chown: ${e}\n`);
     }
+  summary.teardown = Math.round((Date.now() - teardownStarted) / 100) / 10;
   const seconds = Math.round((Date.now() - started) / 1000);
   fs.writeFileSync(
     path.join(root, 'summary.json.tmp'),
@@ -1894,12 +1896,12 @@ try {
     ),
   );
   fs.renameSync(path.join(root, 'summary.json.tmp'), path.join(root, 'summary.json'));
-  const phases = Object.entries(summary.timings ?? {})
-    .map(([name, seconds]) => `${name} ${seconds}`)
+  const parts = [...Object.entries(summary.timings ?? {}), ['teardown', summary.teardown]]
+    .map(([name, value]) => `${name} ${value}`)
     .join(', ');
   console.log(
     `Native ${suite} suite ${failed ? 'FAILED' : 'passed'}: ${records} test records, ${seconds} s. Evidence: ${root}`,
   );
-  if (phases) console.log(`Parts in s: ${phases}`);
+  console.log(`Parts in s: ${parts}`);
 }
 process.exitCode = failed ? 1 : 0;
