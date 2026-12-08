@@ -41,7 +41,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Retry a run that stopped without an answer
 
 - **Ask.** Retry work after the assistant stopped without an answer.
-- **Variants.** A stopped automatic answer retries with read-only authority. A stopped coding run retries in its original phase.
+- **Variants.** Slack app attribution is accepted on a requester retry. A stopped automatic answer retries with read-only authority. A stopped coding run retries in its original phase.
 - **Entry point.** The original requester mentions the assistant with `retry` in the same Slack thread. Other mentioned questions about the stop can use the authorized read tools. A requester `stop` ends the retry opportunity.
 - **Source of truth.** [Output cap and admission plan](../plans/output-cap.md).
 - **Prerequisites.** An outstanding stop, the original requester, current thread authorization and the unchanged original Slack message.

@@ -2036,7 +2036,9 @@ try {
       );
       assert.equal((await service.thread(input)).owner, h.owner);
       for (const [n, actor, text] of [
-        [2, 'UOWNER', 'what happened?'],
+        [2, 'UOWNER', '<@UBOT|assistant> what happened?\nretry'],
+        [8, 'UOWNER', '<@UBOT|assistant> retry please\n*Sent using* <@UAPP|Claude>'],
+        [9, 'UOWNER', '<@UOTHER|assistant> retry\n*Sent using* <@UAPP|Claude>'],
         [3, 'UOTHER', 'what happened?'],
         [4, 'UOTHER', '<@UBOT> retry'],
       ] as const) {
@@ -2099,7 +2101,9 @@ try {
         input.canonicalText,
       );
       const attempts = await Promise.allSettled(
-        [5, 6].map((n) => service.start(turn(n, 'UOWNER', '<@UBOT> retry'))),
+        [5, 6].map((n) =>
+          service.start(turn(n, 'UOWNER', '<@UBOT|assistant> retry\n*Sent using* <@UAPP|Claude>')),
+        ),
       );
       const wins = attempts.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []));
       assert.equal(wins.length, 1);

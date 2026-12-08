@@ -37,13 +37,12 @@ import {
 } from './slackclient.js';
 import { buildTaskKey, parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from './taskkey.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
+import { createNewThreadDecider, createReplyDecider, type ThreadMessage } from './reply-decider.js';
 import {
-  createNewThreadDecider,
-  createReplyDecider,
+  botUserMention,
+  flattenMessageContent,
   withoutAttribution,
-  type ThreadMessage,
-} from './reply-decider.js';
-import { flattenMessageContent } from './generated/slack-message-content.js';
+} from './generated/slack-message-content.js';
 import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
 
 const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
@@ -1093,7 +1092,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       slack: installation.slack,
     });
     const command = controlText(decision.request)
-      .replace(new RegExp(`<@${installation.identity.botUserId}>`, 'g'), '')
+      .replace(botUserMention(installation.identity.botUserId), '')
       .trim();
     // A plan question is answered with planReply's text, never `command`:
     // that is display text and drops the bot's mention anywhere
@@ -1199,7 +1198,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       if (
         error instanceof NativeTransportRefusal &&
         error.code === 'thread_owner_required' &&
-        !decision.request.text.includes(`<@${installation.identity.botUserId}>`)
+        !botUserMention(installation.identity.botUserId).test(decision.request.text)
       )
         return;
       if (newThread) {

@@ -471,6 +471,39 @@ describe('native startup command routing at the Socket Mode call site', () => {
     });
   });
 
+  it.each([
+    ['continue use A', 'task.steer'],
+    ['CANCEL', 'task.cancel'],
+    ['status', 'task.read'],
+    ['retry', 'task.start'],
+  ])('routes each mention of %s once across the two Slack envelopes', async (command, control) => {
+    const { send, calls, responses } = await setup();
+    responses.set('/agents/inspect', () => Response.json({ suspended: { toolCallId: 'tool-1' } }));
+    for (const [ts, text] of [
+      ['1792940000.000002', `<@UBOT> ${command}`],
+      ['1792940000.000003', `<@UBOT|assistant> ${command}\n*Sent using* <@UAPP|Claude>`],
+    ] as const) {
+      const thread = { ts, thread_ts: '1792940000.000001' };
+      await send(text, thread);
+      const dispatched = calls.length;
+      await send(text, { ...thread, type: 'message' });
+      // An eligible message copy would look up the thread before routing.
+      expect(calls.slice(dispatched).some((c) => c.path === '/agents/thread')).toBe(false);
+    }
+    if (control === 'task.start') {
+      expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
+    } else {
+      expect(calls.filter((c) => c.path === '/agents/thread').map((c) => c.body)).toEqual(
+        Array(2).fill(expect.objectContaining({ control, userId: 'U1' })),
+      );
+    }
+    if (control === 'task.steer') {
+      expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual(
+        Array(2).fill(expect.objectContaining({ answer: 'use A' })),
+      );
+    }
+  });
+
   it('reads controls decoded and falls back to the blocks when Slack sends no text', async () => {
     const { send, calls, responses } = await setup();
     responses.set('/agents/inspect', () => Response.json({ suspended: { toolCallId: 'tool-1' } }));

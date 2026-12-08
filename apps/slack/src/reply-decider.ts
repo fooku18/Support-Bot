@@ -1,3 +1,5 @@
+import { withoutAttribution } from './generated/slack-message-content.js';
+
 export type ReplyDecision =
   | { reply: true; reason: 'decider' | 'files_only'; probability?: number; failure?: undefined }
   | {
@@ -20,7 +22,6 @@ export type ReplyDecider = (
   recent?: ThreadMessage[],
 ) => Promise<ReplyDecision>;
 
-const APP_ATTRIBUTION = /\*?Sent using\*?\s*<@[UW][A-Z0-9]+(\|[^>]*)?>/gi;
 const MAX_TEXT = 2000;
 const MAX_RECENT = 3;
 const MAX_RECENT_TEXT = 500;
@@ -30,13 +31,8 @@ const AUTHOR = {
   other: 'another person',
 };
 
-export function withoutAttribution(text: string) {
-  return text.replace(APP_ATTRIBUTION, '').trim();
-}
-
 function readable(text: string) {
-  return text
-    .replace(APP_ATTRIBUTION, '')
+  return withoutAttribution(text)
     .replace(/<@[UW][A-Z0-9]+\|([^>]+)>/g, '@$1')
     .replace(/<@[UW][A-Z0-9]+>/g, '@someone')
     .replace(/<!subteam\^[A-Z0-9]+\|([^>]+)>/g, '$1')

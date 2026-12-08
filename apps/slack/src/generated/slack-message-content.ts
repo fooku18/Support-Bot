@@ -21,6 +21,16 @@
  * The result is capped per message.
  */
 
+/** Remove the attribution Slack apps append when posting for a user. */
+export function withoutAttribution(text: string) {
+  return text.replace(/\*?Sent using\*?\s*<@[UW][A-Z0-9]+(\|[^>]*)?>/gi, '').trim();
+}
+
+/** The paired bot's user mention, with or without Slack's display label. */
+export function botUserMention(botUserId: string) {
+  return new RegExp(`<@${botUserId}(?:\\|[^<>\\r\\n]*)?>`, 'g');
+}
+
 /** Per-message cap on the flattened content (UTF-8 bytes, marker included). */
 export const MAX_MESSAGE_CONTENT_BYTES = 16 * 1024;
 /**

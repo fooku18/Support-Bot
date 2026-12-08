@@ -3,7 +3,7 @@ import { postMessage, type QuestionChoices, type SlackDeps } from './slackclient
 import { fileDescriptors } from './file-descriptors.js';
 import { nativeInputFiles } from './generated/native-inputs.js';
 import { longAnswerMessage, type AnswerFileReceipt } from './generated/long-answer.js';
-import { flattenMessageContent } from './generated/slack-message-content.js';
+import { botUserMention, flattenMessageContent } from './generated/slack-message-content.js';
 
 export class NativeAgentRefusal extends Error {
   constructor(
@@ -43,7 +43,7 @@ function unmentionedRequest(event: MentionEvent, identity: BotIdentity): Mention
   const decision = decideMention(normalized, identity);
   if (
     decision.kind !== 'accept' ||
-    flattenMessageContent(event, Infinity).includes(`<@${identity.botUserId}>`) ||
+    botUserMention(identity.botUserId).test(flattenMessageContent(event, Infinity)) ||
     // Reserved channel commands require a direct mention. Never turn an
     // unmentioned command or typo into an automatic model request.
     /^\s*!/.test(decision.request.canonicalText)

@@ -19,6 +19,7 @@ import { noAnswerNotice, transitionReply, STOPPED_NO_ANSWER } from '../domain/de
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
+import { botUserMention, withoutAttribution } from '../contracts/slack-message-content.js';
 import { planReplyFeedback } from '../contracts/plan-confirmation.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
@@ -1452,7 +1453,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         fail('thread_requires_explicit_mention');
       // task.start verified that installationId is this workspace's bot user ID.
       const mention = `<@${safe.installationId}>`;
-      const command = accepted.canonicalText.trim().split(/\s+/);
+      const ownMention = botUserMention(safe.installationId);
+      const command = withoutAttribution(accepted.canonicalText)
+        .replace(ownMention, mention)
+        .split(/\s+/);
       const retry =
         !automatic &&
         !fix &&
@@ -1481,8 +1485,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const original = await options
           .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
           .catch(() => null);
-        const instruction = original?.replace(mention, '').trim();
-        if (!instruction || (original?.includes(mention) && instruction.toLowerCase() === 'retry'))
+        const source = original && withoutAttribution(original).replace(ownMention, mention);
+        const instruction = source?.replace(mention, '').trim();
+        if (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry'))
           fail('retry_source_unavailable');
         if (!(await consumeStop(tx, stop.run_id, safe.userId))) fail('no_outstanding_stop');
         safe.phase = stop.accepted.phase;
