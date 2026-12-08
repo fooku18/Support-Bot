@@ -602,6 +602,51 @@ describe('native live driver', () => {
       'delivery_bytes_mismatch',
     );
   });
+  it('reconstructs Slack mention and date tokens from their rich text nodes', () => {
+    const text =
+      '<@UREQ> due <!date^1796690820^{date_short_pretty} at {time}|2026-12-08 00:47 UTC>';
+    const delivery = {
+      outcome: 'delivered',
+      operation_id: 'op',
+      slack_ts: '1.2',
+      sha256: hash(text),
+      bytes: Buffer.byteLength(text),
+    };
+    const date = {
+      type: 'date',
+      timestamp: 1796690820,
+      format: '{date_short_pretty} at {time}',
+      fallback: '2026-12-08 00:47 UTC',
+    };
+    const message = (node: Record<string, unknown>) => ({
+      ts: '1.2',
+      user: 'UAPP',
+      text,
+      metadata: {
+        event_type: 'support_agent_delivery',
+        event_payload: { operation_id: 'op', answer: true },
+      },
+      blocks: [
+        {
+          type: 'rich_text',
+          elements: [
+            {
+              type: 'rich_text_section',
+              elements: [{ type: 'user', user_id: 'UREQ' }, { type: 'text', text: ' due ' }, node],
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      assertAnswer([message(date)], { delivery }, 'UAPP', { contains: ['<@UREQ>', 'due'] }),
+    ).toMatchObject({ sha256: hash(text) });
+    expect(() =>
+      assertAnswer([message({ ...date, timestamp: 1796690880 })], { delivery }, 'UAPP', {
+        contains: [],
+      }),
+    ).toThrow('delivery_bytes_mismatch');
+  });
   it('refuses incomplete inspection identity rather than hiding it as an absent run', () => {
     let calls = 0;
     expect(() =>
@@ -684,9 +729,131 @@ describe('native live driver', () => {
         { ...scenario, steps: [{ ...scenario.steps[0], unknown: true }] },
         'invalid_native_scenario',
       ],
+      ...[
+        { contains: ['x'], timeoutSeconds: 30 },
+        { contains: [], timeoutSeconds: 60 },
+        { contains: ['x'], timeoutSeconds: 60, unknown: true },
+      ].map((followup): [Record<string, unknown>, string] => [
+        { ...scenario, steps: [{ ...scenario.steps[0], followup }] },
+        'invalid_native_scenario',
+      ]),
+      [
+        {
+          ...scenario,
+          steps: [
+            { prompt: 'held', wait: false, followup: { contains: ['x'], timeoutSeconds: 60 } },
+          ],
+        },
+        'invalid_native_scenario',
+      ],
+      [
+        {
+          ...scenario,
+          isolation: { ...scenario.isolation, followup: { contains: ['x'], timeoutSeconds: 60 } },
+        },
+        'invalid_native_scenario',
+      ],
     ];
     for (const [value, code] of refused)
       expect(() => validateScenario(value), JSON.stringify(value)).toThrow(exactly(code));
+    const followup = JSON.parse(
+      fs.readFileSync('tests/live/scenarios/scheduled-followup.json', 'utf8'),
+    );
+    expect(validateScenario(followup)).toBe(followup);
+  });
+  it('waits for the follow-up run of the step request and checks its answer', async () => {
+    const messages: Array<Record<string, unknown>> = [];
+    const report: { attempts: Array<{ state?: string; followup?: Record<string, unknown> }> } = {
+      attempts: [],
+    };
+    const app = (ts: string, text: string, op: string) => ({
+      ts,
+      user: 'UAPP',
+      text,
+      metadata: {
+        event_type: 'support_agent_delivery',
+        event_payload: { operation_id: op, answer: true },
+      },
+    });
+    const run = (runId: string, messageTs: string, ts: string, text: string, op: string) => ({
+      runId,
+      messageTs,
+      active: false,
+      delivery: {
+        outcome: 'delivered',
+        operation_id: op,
+        slack_ts: ts,
+        sha256: hash(text),
+        bytes: Buffer.byteLength(text),
+      },
+    });
+    const slack = async (method: string, body: Record<string, unknown> = {}) => {
+      if (method === 'auth.test')
+        return { team_id: 'TTEST', user_id: 'USENDER', bot_id: 'BSENDER' };
+      if (method === 'chat.postMessage') {
+        messages.push(
+          { ts: '1.1', user: 'USENDER', text: body.text },
+          app('1.2', 'SCHEDULED', 'op1'),
+        );
+        return { ts: '1.1', channel: 'CTEST' };
+      }
+      if (method === 'conversations.replies') {
+        if (late && report.attempts[0]?.followup?.state === 'passed' && ++reads === 2)
+          messages.push(app('1.4', 'RESULT=51', 'op3'));
+        return { messages, response_metadata: { next_cursor: '' } };
+      }
+      throw Error('unexpected');
+    };
+    let late = false,
+      reads = 0;
+    const flow = (followupTs: string, other?: string, lateAnswer = false, lateRun = false) => {
+      late = lateAnswer;
+      reads = 0;
+      let polls = 0;
+      messages.length = 0;
+      report.attempts = [];
+      return runScenario({
+        scenario: {
+          ...scenario,
+          isolation: undefined,
+          steps: [
+            {
+              prompt: 'schedule it',
+              contains: ['SCHEDULED'],
+              followup: { contains: ['RESULT=51'], timeoutSeconds: 60 },
+            },
+          ],
+        },
+        slack,
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async () => {
+          if (report.attempts[0]?.state !== 'passed')
+            return run('run1', '1.1', '1.2', 'SCHEDULED', 'op1');
+          if (lateRun && report.attempts[0]?.followup?.state === 'passed')
+            return { runId: 'run3', messageTs: followupTs, active: true };
+          if (++polls === 1) return { runId: 'run2', messageTs: followupTs, active: true };
+          if (other) return { runId: other, messageTs: followupTs, active: true };
+          if (polls === 2) messages.push(app('1.3', 'RESULT=51', 'op2'));
+          return run('run2', followupTs, '1.3', 'RESULT=51', 'op2');
+        },
+      });
+    };
+    await flow('1.1');
+    expect(report.attempts[0]).toMatchObject({
+      state: 'passed',
+      followup: { state: 'passed', runId: 'run2' },
+    });
+    await expect(flow('9.9')).rejects.toThrow(exactly('followup_run_identity_mismatch'));
+    await expect(flow('1.1', 'run3')).rejects.toThrow(exactly('followup_ran_twice'));
+    await expect(flow('1.1', undefined, true)).rejects.toThrow(
+      exactly('followup_unexpected_answer'),
+    );
+    await expect(flow('1.1', undefined, false, true)).rejects.toThrow(
+      exactly('followup_unexpected_run'),
+    );
   });
   it('checks private harness identity without any network or Docker', async () => {
     const { root, env, write } = fixture();

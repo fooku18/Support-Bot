@@ -110,8 +110,8 @@ with different model IDs in `.env.testing`.
   credentials, the GitLab test project and the service fixtures; see
   [scenario prerequisites](#scenario-prerequisites).
 
-Without tool instances only `answer-continuity.json` and `steer.json` run
-(`--tools none`).
+Without tool instances only `answer-continuity.json`, `steer.json` and
+`scheduled-followup.json` run (`--tools none`).
 
 For route qualification, run the baseline gateway suite first. An operator
 can preselect another catalog key in the designated channel and run the
@@ -280,6 +280,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `service-tools.json`       | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                                | The model picks each read-only service tool                                                                                              |
 | `web-search.json`          | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`                   | Hosted search within the selected provider                                                                                               |
 | `web-fetch.json`           | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6                             | Direct page fetch                                                                                                                        |
+| `scheduled-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                           | The model schedules a follow-up that runs minutes later in the same thread                                                               |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.
@@ -786,23 +787,24 @@ the instance in stub mode.
 
 Scenario fields beyond prompts and expected text:
 
-| Field                 | Meaning                                                                                                                                            |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `requires`            | Gateway only: tool kinds the scenario needs besides those its steps imply (`webSearch`, `webFetch`); see [tools per scenario](#tools-per-scenario) |
-| `covers`, `budget`    | The gate fields of a gateway scenario (see below)                                                                                                  |
-| `question` / `resume` | The run asks with `ask_user`; the next step answers with `continue <answer>` and the same run resumes                                              |
-| `wait: false`         | The step's run is not awaited; the next step must be `cancel`, or a `delete` of it once the run's status line shows                                |
-| `cancel`              | Posts the `cancel` control; the held run must stop, post the Stopped notice and never deliver                                                      |
-| `channelSettings`     | Stub only: `enabled: false`, `blocked: true`, `model: "alternate"`, a `prompt` text, or `"restore"` each                                           |
-| `refused`             | Stub only: the request must start no run and get no answer within `settleSeconds` (default 20)                                                     |
-| `edit`, `delete`      | Stub only: edits or deletes an earlier step's message; any new app message within `settleSeconds` fails the step                                   |
-| `longAnswer`          | The answer arrives as a preview and `answer.md`; `previewContains` and `previewExcludes` check the preview                                         |
-| `table`               | Stub only: Slack must return a native table whose cells reconstruct the retained answer.                                                           |
-| `stopped`             | The answer's footer must be `⚠️ Stopped` (the run ended without a final answer); any other answer step fails with that footer                      |
-| `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                 |
-| `attachments`         | Files uploaded with the mention                                                                                                                    |
-| `discovery`           | A gateway step of a scenario with tools (`"mode": "tools"`) that only reads                                                                        |
-| `publication`         | Publish scenarios: the task MR the step's run must publish (`host`, `project`, `projectId`, `targetBranch`, `files`, `media`, `followUp`, `watch`) |
+| Field                 | Meaning                                                                                                                                                                                                                                                     |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `requires`            | Gateway only: tool kinds the scenario needs besides those its steps imply (`webSearch`, `webFetch`); see [tools per scenario](#tools-per-scenario)                                                                                                          |
+| `covers`, `budget`    | The gate fields of a gateway scenario (see below)                                                                                                                                                                                                           |
+| `question` / `resume` | The run asks with `ask_user`; the next step answers with `continue <answer>` and the same run resumes                                                                                                                                                       |
+| `wait: false`         | The step's run is not awaited; the next step must be `cancel`, or a `delete` of it once the run's status line shows                                                                                                                                         |
+| `cancel`              | Posts the `cancel` control; the held run must stop, post the Stopped notice and never deliver                                                                                                                                                               |
+| `channelSettings`     | Stub only: `enabled: false`, `blocked: true`, `model: "alternate"`, a `prompt` text, or `"restore"` each                                                                                                                                                    |
+| `refused`             | Stub only: the request must start no run and get no answer within `settleSeconds` (default 20)                                                                                                                                                              |
+| `edit`, `delete`      | Stub only: edits or deletes an earlier step's message; any new app message within `settleSeconds` fails the step                                                                                                                                            |
+| `longAnswer`          | The answer arrives as a preview and `answer.md`; `previewContains` and `previewExcludes` check the preview                                                                                                                                                  |
+| `table`               | Stub only: Slack must return a native table whose cells reconstruct the retained answer.                                                                                                                                                                    |
+| `followup`            | `contains` and `timeoutSeconds` (60 to 900): the step's answer scheduled a follow-up; the agent starts one more run for the step's request in time and its answer contains every text; the scenario is BLOCKED (`followups_required`) unless `FOLLOWUPS=on` |
+| `stopped`             | The answer's footer must be `⚠️ Stopped` (the run ended without a final answer); any other answer step fails with that footer                                                                                                                               |
+| `messageAttachments`  | Slack message attachments (fields, blocks) posted with the mention                                                                                                                                                                                          |
+| `attachments`         | Files uploaded with the mention                                                                                                                                                                                                                             |
+| `discovery`           | A gateway step of a scenario with tools (`"mode": "tools"`) that only reads                                                                                                                                                                                 |
+| `publication`         | Publish scenarios: the task MR the step's run must publish (`host`, `project`, `projectId`, `targetBranch`, `files`, `media`, `followUp`, `watch`)                                                                                                          |
 
 `channelSettings` uses the settings service API with `E2E_ADMIN_TOKEN`. It reads the exact prior settings first and
 restores them at the end, also after a failure; an unconfirmed restore fails

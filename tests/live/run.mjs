@@ -382,6 +382,7 @@ export function validateScenario(value, file) {
         'handoff',
         'route',
         'stopped',
+        'followup',
       ]) ||
       (step.table !== undefined && (step.table !== true || !stub)) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
@@ -403,6 +404,24 @@ export function validateScenario(value, file) {
           step.question !== true ||
           (value.codingModel ?? value.planningModel) === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
+      (step.followup !== undefined &&
+        (!keys(step.followup, ['contains', 'timeoutSeconds']) ||
+          step.wait === false ||
+          step.refused ||
+          step.question ||
+          step.cancel ||
+          step.resume ||
+          step.steer ||
+          step === value.isolation ||
+          !Array.isArray(step.followup.contains) ||
+          !step.followup.contains.length ||
+          step.followup.contains.length > 12 ||
+          !step.followup.contains.every(
+            (x) => typeof x === 'string' && x.length > 0 && x.length <= 300,
+          ) ||
+          !Number.isSafeInteger(step.followup.timeoutSeconds) ||
+          step.followup.timeoutSeconds < 60 ||
+          step.followup.timeoutSeconds > 900)) ||
       (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
         (step.sandbox !== true || !SANDBOX_CODING_MODES.includes(value.coding))) ||
@@ -1254,6 +1273,25 @@ function sectionText(section) {
       continue;
     }
     if (
+      node.type === 'user' &&
+      typeof node.user_id === 'string' &&
+      /^[UW][A-Z0-9]+$/.test(node.user_id) &&
+      !Object.values(node.style ?? {}).some(Boolean)
+    ) {
+      part += `<@${node.user_id}>`;
+      continue;
+    }
+    if (
+      node.type === 'date' &&
+      Number.isSafeInteger(node.timestamp) &&
+      typeof node.format === 'string' &&
+      node.url === undefined &&
+      !Object.values(node.style ?? {}).some(Boolean)
+    ) {
+      part += `<!date^${node.timestamp}^${node.format}${typeof node.fallback === 'string' ? `|${node.fallback}` : ''}>`;
+      continue;
+    }
+    if (
       node.type !== 'text' ||
       typeof node.text !== 'string' ||
       Object.values(node.style ?? {}).some(Boolean)
@@ -1489,7 +1527,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         console.log(JSON.stringify({requests,inference}));
       } else if(op==='coding') {
         const mode=(process.env.CODING_MODE||'').trim()||'off';
-        console.log(JSON.stringify({mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':(process.env.CODING_REVIEW||'').trim()==='advise'?'review':'publish'):mode}));
+        console.log(JSON.stringify({followups:(process.env.FOLLOWUPS||'').trim()==='on',mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':(process.env.CODING_REVIEW||'').trim()==='advise'?'review':'publish'):mode}));
       } else if(op==='model') {
         console.log(JSON.stringify(await call('http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT+'/agents/model',process.env.SERVICE_TOKEN,body)));
       } else if(op==='identity'||op==='publication') {
@@ -2122,7 +2160,9 @@ export async function runScenario({
   /** Watches a thread for `seconds`: no run other than the scenario's earlier
    * runs, and no new app message or working reaction on `messageTs`. */
   async function settle(rootTs, messageTs, seconds, appBefore, excludes, code) {
-    const known = new Set(report.attempts.map((a) => a.runId).filter(Boolean));
+    const known = new Set(
+      report.attempts.flatMap((a) => [a.runId, a.followup?.runId]).filter(Boolean),
+    );
     for (let i = 0; i < Math.ceil(seconds / 2); i++) {
       await delay(2000);
       const current = await observe(rootTs);
@@ -2322,6 +2362,38 @@ export async function runScenario({
       await delay(15000);
     }
   }
+  async function awaitFollowup(value, entry, rootTs) {
+    const f = value.followup;
+    entry.followup ??= { state: 'waiting' };
+    save();
+    const deadline = Date.now() + f.timeoutSeconds * 1000;
+    for (;;) {
+      const current = await observe(rootTs, entry);
+      if (current && current.runId !== entry.runId) {
+        if (current.messageTs !== entry.messageTs)
+          throw new LiveError('followup_run_identity_mismatch');
+        if (!entry.followup.runId) {
+          entry.followup.runId = current.runId;
+          save();
+        } else if (entry.followup.runId !== current.runId)
+          throw new LiveError('followup_ran_twice');
+        if (current.delivery?.outcome === 'delivered') {
+          const answer = assertAnswer(await threadMessages(slack, channel, rootTs), current, bot, {
+            contains: f.contains,
+            excludes: [],
+          });
+          if (answer.footer?.startsWith('⚠️ Stopped · ')) throw new LiveError('followup_stopped');
+          Object.assign(entry.followup, { state: 'passed', answer: withoutPreview(answer) });
+          save();
+          return;
+        }
+        if (current.suspended || (!current.active && current.receipt))
+          throw new LiveError('followup_not_successful');
+      }
+      if (Date.now() >= deadline) throw new LiveError('followup_timeout');
+      await delay(10000);
+    }
+  }
   async function step(value, rootTs, index) {
     if (isChangeStep(value)) return change(value, index);
     if (value.mention === false && !rootTs) fail('unmentioned_step_requires_thread');
@@ -2399,6 +2471,8 @@ export async function runScenario({
         // A watch the earlier run left unfinished continues; a passed one stands.
         if (value.publication?.watch && retained.watch?.state !== 'passed')
           await watchPipeline(value, retained, rootTs);
+        if (value.followup && retained.followup?.state !== 'passed')
+          await awaitFollowup(value, retained, rootTs);
         return rootTs;
       }
       const sent = (await threadMessages(slack, channel, rootTs)).filter(
@@ -2710,6 +2784,7 @@ export async function runScenario({
           });
           save();
           if (value.publication?.watch) await watchPipeline(value, entry, rootTs);
+          if (value.followup) await awaitFollowup(value, entry, rootTs);
           return rootTs;
         }
         // A resume waits while the adapter hands the answer to the suspended run.
@@ -2759,16 +2834,22 @@ export async function runScenario({
   // Recheck every delivered operation once more for late duplicates or edits.
   // A question, held or cancel attempt has no answer; a resumed run delivers once.
   const answered = report.attempts.filter((a) => a.answer);
+  const delivered = [
+    ...answered,
+    ...report.attempts
+      .filter((a) => a.followup?.answer)
+      .map((a) => ({ rootTs: a.rootTs, runId: a.followup.runId, answer: a.followup.answer })),
+  ];
   if (
     answered.length !==
       report.attempts.filter(
         (a) => !a.question && !a.cancelled && !a.refused && !a.change && a.state !== 'held',
       ).length ||
-    new Set(answered.map((a) => a.runId)).size !== answered.length ||
-    new Set(answered.map((a) => a.answer.operationId)).size !== answered.length
+    new Set(delivered.map((a) => a.runId)).size !== delivered.length ||
+    new Set(delivered.map((a) => a.answer.operationId)).size !== delivered.length
   )
     throw new LiveError('scenario_reused_prior_execution');
-  for (const entry of answered) {
+  for (const entry of delivered) {
     const current = {
       delivery: {
         ...entry.answer,
@@ -2784,6 +2865,31 @@ export async function runScenario({
       identity.installation.botUserId,
       { contains: [], excludes: [], ...(entry.answer.file ? { longAnswer: {} } : {}) },
     );
+  }
+  for (const rootTs of new Set(report.attempts.filter((a) => a.followup).map((a) => a.rootTs))) {
+    const current = await inspect(rootTs, auth);
+    const recorded = report.attempts
+      .filter((a) => a.rootTs === rootTs)
+      .flatMap((a) => [
+        a.runId,
+        a.routingRunId,
+        a.followup?.runId,
+        ...(a.watch?.fixRuns ?? []).map((f) => f.runId),
+      ]);
+    if (current?.runId && !recorded.includes(current.runId))
+      throw new LiveError('followup_unexpected_run');
+    const known = new Set(
+      delivered.filter((a) => a.rootTs === rootTs).map((a) => a.answer.operationId),
+    );
+    if (
+      (await threadMessages(slack, channel, rootTs)).some(
+        (m) =>
+          m.user === identity.installation.botUserId &&
+          m.metadata?.event_payload?.answer &&
+          !known.has(m.metadata.event_payload.operation_id),
+      )
+    )
+      throw new LiveError('followup_unexpected_answer');
   }
 }
 const SWITCH_MODE_HINT =
@@ -2976,9 +3082,11 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     report.images = imageIds(services);
     // The agent's effective coding mode, read in its container, must be the
     // scenario's: its `coding` mode for a coding scenario, off for every other one.
-    report.codingMode = (deps.nativeRead ?? nativeRead)(d, 'coding', {})?.mode;
+    const modes = (deps.nativeRead ?? nativeRead)(d, 'coding', {});
+    report.codingMode = modes?.mode;
     if (report.codingMode !== (scenario.coding ?? 'off'))
       fail(scenario.coding ? 'coding_mode_required' : 'coding_mode_off_required');
+    if (scenario.steps.some((s) => s.followup) && !modes?.followups) fail('followups_required');
     // Work of an earlier run (a failed scenario's last request, a delivery)
     // usually settles within seconds. Wait for it, bounded, before blocking.
     const readStatus = deps.status ?? status;
@@ -3114,6 +3222,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
             a.routingRunId,
             a.runId,
             ...(a.watch?.fixRuns ?? []).map((f) => f.runId),
+            a.followup?.runId,
           ])
           .filter(Boolean),
       ),

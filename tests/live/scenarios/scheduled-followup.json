@@ -1,0 +1,24 @@
+{
+  "name": "Scheduled follow-up runs later in the same thread",
+  "covers": ["model schedules a follow-up that runs later in the same thread"],
+  "budget": {
+    "turns": 2,
+    "modelRequests": 10
+  },
+  "steps": [
+    {
+      "prompt": "Use no tools except your follow-up scheduling. Schedule a follow-up three minutes from now with this instruction: compute 17 times 3 and reply exactly FOLLOWUP_RESULT=<the number>. Then confirm with FOLLOWUP_SCHEDULED and the scheduled time.",
+      "contains": ["FOLLOWUP_SCHEDULED"],
+      "excludes": ["FOLLOWUP_RESULT=51"],
+      "followup": {
+        "contains": ["FOLLOWUP_RESULT=51"],
+        "timeoutSeconds": 420
+      }
+    }
+  ],
+  "isolation": {
+    "prompt": "Without tools, has anyone in THIS thread asked for a computation? If not, reply exactly NO_FOLLOWUP_CONTEXT. Do not guess.",
+    "contains": ["NO_FOLLOWUP_CONTEXT"],
+    "excludes": ["FOLLOWUP_RESULT", "51"]
+  }
+}
