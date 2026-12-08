@@ -278,6 +278,18 @@ async function probedSeconds(client: DaemonClient, name: string): Promise<number
   return seconds;
 }
 
+/** Waits for a started process's port; on a timeout, says whether it still runs and what it printed. */
+async function listening(client: DaemonClient, id: string, port: number) {
+  if (await client.waitForPort(port, 60_000)) return;
+  const status = await client.processStatus(id).catch((error: unknown) => ({
+    running: 'unknown',
+    output: `no status: ${error instanceof Error ? error.message : String(error)}`,
+  }));
+  throw new Error(
+    `port ${port} never opened (process running: ${status.running}, output: ${tail(status.output) || 'none'})`,
+  );
+}
+
 function expect(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -679,7 +691,7 @@ async function main(): Promise<void> {
     const id = await client.startProcess({
       command: `node -e ${shellQuote(SERVER_SCRIPT(34567, 'ok'))}`,
     });
-    expect(await client.waitForPort(34567, 60_000), 'port 34567 never opened');
+    await listening(client, id, 34567);
     const status = await eventually('the log line', async () => {
       const value = await client.processStatus(id);
       return value.output.includes('listening on 34567') ? value : undefined;
@@ -1043,7 +1055,7 @@ async function main(): Promise<void> {
       command: `node -e ${shellQuote(SERVER_SCRIPT(34568, '<html><body style="background:#2a6"><h1>contract</h1></body></html>'))}`,
     });
     try {
-      expect(await client.waitForPort(34568, 60_000), 'port 34568 never opened');
+      await listening(client, id, 34568);
       const shot = await client.screenshot({
         url: 'http://127.0.0.1:34568/',
         width: 800,
@@ -1078,7 +1090,7 @@ async function main(): Promise<void> {
       command: `node -e ${shellQuote(SERVER_SCRIPT(34569, ANIMATED_PAGE))}`,
     });
     try {
-      expect(await client.waitForPort(34569, 60_000), 'port 34569 never opened');
+      await listening(client, id, 34569);
       const video = await client.video({
         url: 'http://127.0.0.1:34569/',
         seconds: 2,
@@ -1121,7 +1133,7 @@ async function main(): Promise<void> {
       command: `node -e ${shellQuote(SERVER_SCRIPT(34570, page, 5000))}`,
     });
     try {
-      expect(await client.waitForPort(34570, 60_000), 'port 34570 never opened');
+      await listening(client, id, 34570);
       const video = await client.video({
         url: 'http://127.0.0.1:34570/',
         seconds: 2,
