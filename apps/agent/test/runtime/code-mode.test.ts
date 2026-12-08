@@ -115,11 +115,9 @@ describe('Code Mode in isolated-vm', () => {
     expect(f.tool.description).toContain('declare function external_list_branches');
     expect(f.tool.description).not.toMatch(/external_(?:publish|create_|update_|delete_)/);
     const out = await f.run(`
-      const [project, branches] = await Promise.all([
-        external_get_project({ project: 'g/p' }),
-        external_list_branches({ project: 'g/p' }),
-      ]);
+      const branches = await external_list_branches({ project: 'g/p' });
       console.log('branches', branches.data.length);
+      const project = await external_get_project({ project: 'g/p' });
       return { project: project.data.path_with_namespace,
         branches: branches.data.map((b: { name: string }) => b.name) };
     `);
