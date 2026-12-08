@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildContextRebuiltNotice,
-  claudeFailureLabel,
-  buildClaudeFailureReply,
-  buildCancellationReply,
-  buildCompletionReply,
-  transitionReply,
-} from '../../src/domain/delivery/replies.js';
+import { transitionReply } from '../../src/domain/delivery/replies.js';
+import { FAILURE_LABELS } from '../../src/integrations/providers/failure.js';
 import {
   buildTaskKey,
   compareTs,
@@ -155,10 +149,8 @@ describe('message identity and merge', () => {
 describe('storage_pressure failure category', () => {
   it('is a known category with a distinct thread-visible label', () => {
     expect(isClaudeFailureCategory('storage_pressure')).toBe(true);
-    expect(claudeFailureLabel('storage_pressure')).toBe(
-      'Storage capacity is full — new work paused',
-    );
-    expect(claudeFailureLabel('storage_pressure')).not.toBe(claudeFailureLabel('config'));
+    expect(FAILURE_LABELS.storage_pressure).toBe('Storage capacity is full — new work paused');
+    expect(FAILURE_LABELS.storage_pressure).not.toBe(FAILURE_LABELS.config);
   });
 });
 
@@ -184,45 +176,6 @@ describe('registry summary', () => {
         'outbox',
       ]),
     ).toBe(false);
-  });
-});
-
-describe('user-facing reply text', () => {
-  const internal = /\[(op|rev):|Task C|coding run|support-agent\//;
-
-  it('states failures and cancellations without task identifiers', () => {
-    const texts = [
-      buildClaudeFailureReply({ reason: 'Model inference timed out' }),
-      buildCancellationReply({ outcome: 'confirmed', mrUrl: 'https://gitlab.example/mr/2' }),
-      buildCompletionReply({ contextRevision: 1, acceptedMessageCount: 2 }),
-    ];
-    expect(texts[0]).toBe('❌ The request failed: Model inference timed out.');
-    expect(texts[1]).toBe(
-      '🛑 Cancelled. The active request was stopped before further work started.\nMerge request: https://gitlab.example/mr/2',
-    );
-    for (const text of texts) {
-      expect(text).not.toMatch(internal);
-    }
-  });
-});
-
-describe('buildContextRebuiltNotice', () => {
-  it('names the cause of a rebuilt context in one short footer line', () => {
-    expect(buildContextRebuiltNotice('reset', null)).toBe(
-      'Context rebuilt from this thread after a service reset',
-    );
-    expect(buildContextRebuiltNotice('rotation', 'model_changed')).toBe(
-      'Context rebuilt from this thread after a model change',
-    );
-    expect(buildContextRebuiltNotice('rotation', 'prompt_changed')).toBe(
-      'Context rebuilt from this thread after a channel prompt change',
-    );
-    expect(buildContextRebuiltNotice('rotation', 'policy_changed')).toBe(
-      'Context rebuilt from this thread after a tool change',
-    );
-    expect(buildContextRebuiltNotice('rotation', 'storage_expired')).toBe(
-      "Context rebuilt from this thread after the thread's workspace expired",
-    );
   });
 });
 

@@ -159,29 +159,6 @@ export function isAgentToolCategory(value: unknown): value is AgentToolCategory 
   return typeof value === 'string' && (AGENT_TOOL_CATEGORIES as readonly string[]).includes(value);
 }
 
-/** Categorical cancellation evidence; never carries provider internals. */
-export const CANCELLATION_CONFIRMED = 'confirmed';
-
-export const CANCELLATION_PROVIDER_UNCONFIRMED = 'provider_unconfirmed';
-
-export const CANCELLATION_EFFECTS_UNCERTAIN = 'effects_uncertain';
-
-export const CANCELLATION_LEASE_EXPIRED = 'lease_expired';
-
-/**
- * A queued follow-up run its author turned into steering of the active run
- * (ephemeral *Steer the current run*). Withdrawn silently: the thread gets
- * no cancellation reply, the steering receipts tell what happened.
- */
-export const CANCELLATION_CONVERTED_TO_STEERING = 'converted_to_steering';
-
-export type CancellationOutcome =
-  | typeof CANCELLATION_CONFIRMED
-  | typeof CANCELLATION_PROVIDER_UNCONFIRMED
-  | typeof CANCELLATION_EFFECTS_UNCERTAIN
-  | typeof CANCELLATION_LEASE_EXPIRED
-  | typeof CANCELLATION_CONVERTED_TO_STEERING;
-
 /**
  * Upper bound of an admin channel system prompt in UTF-16 code units; same
  * bound as the admin service (`apps/admin/src/prompts.ts`).

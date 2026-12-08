@@ -203,29 +203,6 @@ export function parseDeliveryMetadata(metadata: unknown): DeliveryMetadata | nul
   };
 }
 
-/** Categorical cancellation evidence; never carries provider internals. */
-export const CANCELLATION_CONFIRMED = 'confirmed';
-
-export const CANCELLATION_PROVIDER_UNCONFIRMED = 'provider_unconfirmed';
-
-export const CANCELLATION_EFFECTS_UNCERTAIN = 'effects_uncertain';
-
-export const CANCELLATION_LEASE_EXPIRED = 'lease_expired';
-
-/**
- * A queued follow-up run its author turned into steering of the active run
- * (ephemeral *Steer the current run*). Withdrawn silently: the thread gets
- * no cancellation reply, the steering receipts tell what happened.
- */
-export const CANCELLATION_CONVERTED_TO_STEERING = 'converted_to_steering';
-
-export type CancellationOutcome =
-  | typeof CANCELLATION_CONFIRMED
-  | typeof CANCELLATION_PROVIDER_UNCONFIRMED
-  | typeof CANCELLATION_EFFECTS_UNCERTAIN
-  | typeof CANCELLATION_LEASE_EXPIRED
-  | typeof CANCELLATION_CONVERTED_TO_STEERING;
-
 /**
  * Upper bound of a question's answer the agent's resume accepts, in UTF-16
  * code units. The Slack adapter forwards a reply to a pending plan whole or
