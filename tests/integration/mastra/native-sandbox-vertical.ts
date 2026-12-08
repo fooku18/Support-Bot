@@ -61,6 +61,7 @@ import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/con
 import { nativeInstructions } from '../../../apps/agent/src/application/instructions.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { digest } from '../../../apps/agent/src/application/agent-support.js';
+import { LATE_CORRECTION } from '../../../apps/agent/src/mastra/runtime/corrections.js';
 import {
   readRouteHandoff,
   writeRouteHandoff,
@@ -259,6 +260,8 @@ async function client() {
   let heldModel: (() => void) | undefined;
   let codingStep: Promise<void> | undefined;
   let codingStepReached = false;
+  let revisionStep: Promise<void> | undefined;
+  let revisionStepReached = false;
   const textOf = (content: unknown): string =>
     typeof content === 'string'
       ? content
@@ -643,7 +646,11 @@ async function client() {
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => handoffPlan([]),
     checkedHandoffPlan,
-    checkedHandoffPlan,
+    async () => {
+      revisionStepReached = true;
+      await revisionStep;
+      return checkedHandoffPlan();
+    },
   ];
   const HCODE = [
     async () => {
@@ -2626,14 +2633,25 @@ async function client() {
     const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
     const feedback = 'Keep the diagnostic in stdout.';
-    await service.resume(
-      started.runId,
-      'UOWNER',
-      asked.owner,
-      asked.suspended.toolCallId,
-      feedback,
-      'reply',
-    );
+    const late = 'Also name the file HANDOFF_LATE_t3.';
+    const handedOffLate = `${coderHandoff}\n\n${LATE_CORRECTION}`;
+    let releaseRevision!: () => void;
+    revisionStep = new Promise((resolve) => (releaseRevision = resolve));
+    try {
+      await service.resume(
+        started.runId,
+        'UOWNER',
+        asked.owner,
+        asked.suspended.toolCallId,
+        feedback,
+        'reply',
+      );
+      await until("the planner's revision step", () => revisionStepReached);
+      const queued = await service.start(input3(late, '400004'));
+      assert.equal((queued as { steered?: boolean }).steered, true, JSON.stringify(queued));
+    } finally {
+      releaseRevision();
+    }
     const revised: any = await service.result(started.runId, 'UOWNER', asked.owner);
     assert(revised.suspended?.toolCallId);
     let release!: () => void;
@@ -2650,7 +2668,11 @@ async function client() {
       );
       const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
       // The hand-off step had no text: the run says the work starts, and isn't stopped.
-      assert.equal(done.text, coderHandoff, JSON.stringify(done));
+      assert.equal(done.text, handedOffLate, JSON.stringify(done));
+      assert(
+        !JSON.stringify(recorded.filter((b) => markerOf(b.messages) === 'HPLAN')).includes(late),
+        'no planner step reads the correction',
+      );
       await until("the coding run's first step", () => codingStepReached);
       const steered = await service.start(input3(correction, '400003'));
       assert.equal((steered as { steered?: boolean }).steered, true, JSON.stringify(steered));
@@ -2697,7 +2719,7 @@ async function client() {
     );
     const order = posted.slice(from).map((p) => p.text);
     assert.equal(order.length, 2, JSON.stringify(order));
-    assert.equal(order[0], coderHandoff, "the planner's answer goes first");
+    assert.equal(order[0], handedOffLate, "the planner's answer goes first");
     assert.equal(answer.rootTs, rootTs3);
     const requests = (
       await pool.query(
