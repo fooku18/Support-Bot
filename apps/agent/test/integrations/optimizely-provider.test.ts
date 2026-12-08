@@ -50,7 +50,7 @@ describe('Optimizely operations', () => {
       ['flag', { flagKey: 'f/archive' }],
       ['flag', { flagKey: 'f', method: 'PATCH' }],
       ['results', { flagKey: 'f', experimentId: '7001' }],
-      ['changes', { flagKey: 'f', since: '2026-01-01' }],
+      ['changes', { flagKey: 'f', page: 2 }],
       ['search', { query: 'x'.repeat(101) }],
       ['search', { query: 'a', archived: 'yes' }],
     ] as const)
@@ -338,6 +338,90 @@ describe('Optimizely provider', () => {
     expect(change.otherChanges).toEqual(['audience_conditions']);
     expect(result.output).not.toContain(PERSONAL_USER_ID);
     expect(result.output).not.toContain(PERSONAL_EMAIL);
+  });
+
+  it('lists every change of a project in a window, each naming its flag and rule', async () => {
+    const rule = (flag: string, name: string, created: string) => ({
+      created,
+      environment: { key: 'production' },
+      entity: {
+        type: 'rule',
+        name,
+        api_url: `https://api.optimizely.com/v2/projects/1001/flags/${flag}/rules/production/edit/x`,
+      },
+      summary: `Updated rule '${name}'`,
+      source: 'ui',
+      user: { email: 'editor@example.com' },
+      changes: [{ property: 'enabled', before: false, after: true }],
+    });
+    const api = fakeOptimizely({
+      '/v2/changes': () =>
+        Response.json([
+          rule('uts_proxy', 'A/A test', '2026-12-01T10:27:00Z'),
+          { ...rule('x', 'Project setting', '2026-12-01T10:00:00Z'), entity: { type: 'project' } },
+        ]),
+    });
+    const { provider } = await ready(api);
+    const result = await read(provider, {
+      kind: 'changes',
+      project: 'Shop',
+      since: '2026-12-01T10:00:00Z',
+      until: '2026-12-01T11:00:00Z',
+    });
+    expect(api.seen.at(-1)!.url).toBe(
+      '/v2/changes?project_id=1001&per_page=25&start_time=2026-12-01T10%3A00%3A00Z&end_time=2026-12-01T11%3A00%3A00Z',
+    );
+    expect(result.data).toMatchObject({
+      since: '2026-12-01T10:00:00Z',
+      until: '2026-12-01T11:00:00Z',
+    });
+    expect(result.data.changes).toMatchObject([
+      { flag: 'uts_proxy', name: 'A/A test', entity: 'rule', time: '2026-12-01T10:27:00Z' },
+      { entity: 'project' },
+    ]);
+    expect(result.data.changes[1]).not.toHaveProperty('flag');
+    expect(result.data.note).toMatch(/^Every change in the window/);
+  });
+
+  it('narrows a flag history to a window, and validates the window', async () => {
+    const { provider, api } = await ready();
+    const windowed = await read(provider, {
+      kind: 'changes',
+      flagKey: 'shop_banner',
+      project: 'Shop',
+      since: '2026-11-01T00:00:00Z',
+    });
+    expect(windowed.data).toMatchObject({ flag: 'shop_banner', since: '2026-11-01T00:00:00Z' });
+    expect(windowed.data.note).toMatch(/^The last 25 changes in the window/);
+    expect(api.seen.at(-1)!.url).toBe(
+      '/v2/changes?project_id=1001&per_page=25&start_time=2026-11-01T00%3A00%3A00Z&entity=flag%3A501&entity=ruleset%3A9001&entity=ruleset%3A9002',
+    );
+    expect(validateOptimizelyOperation('changes', { since: '2026-12-01T12:00:00+02:00' })).toEqual({
+      kind: 'changes',
+      since: '2026-12-01T10:00:00Z',
+    });
+    expect(() => validateOptimizelyOperation('changes', {})).toThrow(
+      "name a flagKey, or since for the project's changes",
+    );
+    expect(() => validateOptimizelyOperation('changes', { until: '2026-12-01T10:00:00Z' })).toThrow(
+      "name a flagKey, or since for the project's changes",
+    );
+    for (const bad of [
+      '2026-12-01',
+      'yesterday',
+      '2026-13-01T00:00:00Z',
+      '2026-11-31T00:00:00Z',
+      5,
+    ])
+      expect(() => validateOptimizelyOperation('changes', { since: bad }), String(bad)).toThrow(
+        'since must be an RFC 3339 timestamp',
+      );
+    expect(() =>
+      validateOptimizelyOperation('changes', {
+        since: '2026-12-01T11:00:00Z',
+        until: '2026-12-01T10:00:00Z',
+      }),
+    ).toThrow('since must not be later than until');
   });
 
   it('marks readiness stale when a call is rejected, and maps errors to fixed sentences', async () => {

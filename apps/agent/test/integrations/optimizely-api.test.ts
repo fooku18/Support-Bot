@@ -107,6 +107,14 @@ describe('Optimizely read surface', () => {
       },
     ],
     [
+      'a project-wide change list without a window',
+      { name: 'changes', projectId: '1001', entities: [] },
+    ],
+    [
+      'a change window that is not a UTC timestamp',
+      { name: 'changes', projectId: '1001', entities: [], startTime: '2026-12-01T10:00:00+02:00' },
+    ],
+    [
       'a control character in the search',
       {
         name: 'flags',

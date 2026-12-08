@@ -7,6 +7,7 @@ export const NUMERIC_ID = /^[0-9]{1,20}$/;
 export const PROJECTS_PER_PAGE = 100;
 const MAX_QUERY_CHARS = 100;
 const MAX_ENTITIES = 4;
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 export type OptimizelyEntity = { type: 'flag' | 'ruleset'; id: string };
 
@@ -19,7 +20,13 @@ export type OptimizelyEndpoint =
   | { name: 'variations'; projectId: string; flagKey: string }
   | { name: 'audience'; audienceId: string }
   | { name: 'results'; experimentId: string }
-  | { name: 'changes'; projectId: string; entities: OptimizelyEntity[] };
+  | {
+      name: 'changes';
+      projectId: string;
+      entities: OptimizelyEntity[];
+      startTime?: string;
+      endTime?: string;
+    };
 
 const TEMPLATES: Record<OptimizelyEndpoint['name'], RegExp> = {
   projects: /^\/v2\/projects$/,
@@ -43,7 +50,7 @@ const QUERY_KEYS: Record<OptimizelyEndpoint['name'], readonly string[]> = {
   variations: [],
   audience: [],
   results: [],
-  changes: ['project_id', 'per_page', 'entity'],
+  changes: ['project_id', 'per_page', 'entity', 'start_time', 'end_time'],
 };
 
 export class OptimizelyRequestError extends Error {
@@ -96,11 +103,22 @@ export function buildOptimizelyUrl(endpoint: OptimizelyEndpoint): URL {
       url.pathname = `/v2/experiments/${id(endpoint.experimentId, 'experiment')}/results`;
       break;
     case 'changes':
-      if (endpoint.entities.length < 1 || endpoint.entities.length > MAX_ENTITIES)
+      if (
+        endpoint.entities.length > MAX_ENTITIES ||
+        (endpoint.entities.length === 0 && endpoint.startTime === undefined)
+      )
         throw new OptimizelyRequestError('invalid change filter');
       url.pathname = '/v2/changes';
       url.searchParams.set('project_id', id(endpoint.projectId, 'project'));
       url.searchParams.set('per_page', '25');
+      for (const [param, value] of [
+        ['start_time', endpoint.startTime],
+        ['end_time', endpoint.endTime],
+      ] as const) {
+        if (value === undefined) continue;
+        if (!TIMESTAMP.test(value)) throw new OptimizelyRequestError('invalid change window');
+        url.searchParams.set(param, value);
+      }
       for (const entity of endpoint.entities) {
         if (entity.type !== 'flag' && entity.type !== 'ruleset')
           throw new OptimizelyRequestError('invalid change filter');

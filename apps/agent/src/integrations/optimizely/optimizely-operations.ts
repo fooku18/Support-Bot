@@ -15,7 +15,7 @@ export type ValidatedOptimizelyArgs =
   | { kind: 'search'; query: string; project?: string; archived: boolean }
   | { kind: 'flag'; flagKey: string; project?: string; environment: string }
   | { kind: 'results'; flagKey: string; project?: string; environment: string; ruleKey?: string }
-  | { kind: 'changes'; flagKey: string; project?: string };
+  | { kind: 'changes'; flagKey?: string; project?: string; since?: string; until?: string };
 
 export class OptimizelyOperationError extends Error {
   override name = 'OptimizelyOperationError';
@@ -25,12 +25,14 @@ const FIELDS: Record<OptimizelyOperation, string[]> = {
   search: ['query', 'project', 'archived'],
   flag: ['flagKey', 'project', 'environment'],
   results: ['flagKey', 'project', 'environment', 'ruleKey'],
-  changes: ['flagKey', 'project'],
+  changes: ['flagKey', 'project', 'since', 'until'],
 };
 
 export function isOptimizelyOperation(value: unknown): value is OptimizelyOperation {
   return typeof value === 'string' && (OPTIMIZELY_OPERATIONS as readonly string[]).includes(value);
 }
+
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
 
 function printable(value: string): boolean {
   return ![...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
@@ -98,8 +100,35 @@ export function validateOptimizelyOperation(
         ...(ruleKey === undefined ? {} : { ruleKey }),
       });
     }
-    case 'changes':
-      return withProject({ kind: 'changes' as const, flagKey: key('flagKey') });
+    case 'changes': {
+      const time = (name: string): string | undefined => {
+        const value = input[name];
+        if (value === undefined) return undefined;
+        const [year, month, day] =
+          typeof value === 'string' ? value.split(/[-T]/, 3).map(Number) : [];
+        if (
+          typeof value !== 'string' ||
+          !RFC3339.test(value) ||
+          Number.isNaN(Date.parse(value)) ||
+          new Date(Date.UTC(year!, month! - 1, day!)).getUTCDate() !== day
+        )
+          throw new OptimizelyOperationError(`${name} must be an RFC 3339 timestamp`);
+        return new Date(value).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      };
+      const flagKey = optionalKey('flagKey');
+      const since = time('since');
+      const until = time('until');
+      if (flagKey === undefined && since === undefined)
+        throw new OptimizelyOperationError("name a flagKey, or since for the project's changes");
+      if (since !== undefined && until !== undefined && since > until)
+        throw new OptimizelyOperationError('since must not be later than until');
+      return withProject({
+        kind: 'changes' as const,
+        ...(flagKey === undefined ? {} : { flagKey }),
+        ...(since === undefined ? {} : { since }),
+        ...(until === undefined ? {} : { until }),
+      });
+    }
   }
 }
 
@@ -159,5 +188,5 @@ export const OPTIMIZELY_DESCRIPTIONS: Record<OptimizelyOperation, string> = {
   search: `Search the Optimizely flags of one configured project by text in the flag key, name or description (not rule keys, IDs or audience names; rule keys usually contain the flag key). Returns up to 100 flags with their status and rules per environment (running experiments first). "partial" means more flags matched: narrow the query, never conclude a key is missing from a partial answer. Set archived to search archived flags, which explains SDK errors like "Feature key X is not in datafile". An empty query lists the configured projects and their environments. ${READ_ONLY}`,
   flag: `Read one Optimizely flag by its exact key: description, owner, variables with defaults, the other environments in one line each, and for one environment (default production) the rules in evaluation order with type, status, audiences and their conditions, traffic per variation in percent, variable values per variation, metrics, hypothesis, start and update times, the results page URL and the number of allow-listed users. A variation with the flag off serves the variable defaults. ${READ_ONLY}`,
   results: `Read the results of an experiment rule of one Optimizely flag: per metric (primary first) and variation the samples, value, lift with confidence interval and significance as Optimizely last calculated them, and the reach. Name the flag and environment (default production); ruleKey is needed only when the flag has more than one experiment rule. A results page URL contains the project ID; find its flag with optimizely_search or optimizely_flag. Results are as fresh as Optimizely's last calculation (see is_stale and lastCalculated). ${READ_ONLY}`,
-  changes: `Read the last 25 changes of one Optimizely flag and its rulesets, newest first: time, environment, summary, source, author e-mail, and per changed property the before and after values where they are plain settings (enabled, status, traffic, variation percentages). Use it for "who changed X" and "when was X turned on". ${READ_ONLY}`,
+  changes: `Read up to 25 Optimizely changes, newest first: time, environment, summary, source, author e-mail, and per changed property the before and after values where they are plain settings (enabled, status, traffic, variation percentages). With flagKey: the changes of that flag and its rulesets ("who changed X", "when was X turned on"). Without it, since (and optionally until, RFC 3339) lists every change in the project in that window, each naming its flag and rule: use it for "what changed in Optimizely before this alert" when no flag is known. 25 rows means there may be more: move until back to the oldest time shown. ${READ_ONLY}`,
 };

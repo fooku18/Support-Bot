@@ -730,7 +730,16 @@ export function createServiceToolDefinitions(
       tool(
         OPTIMIZELY_TOOLS.changes,
         `${OPTIMIZELY_DESCRIPTIONS.changes}${projectNote}`,
-        { flagKey, project },
+        {
+          flagKey: flagKey.optional().describe('Exact flag key; omit to list the project by time'),
+          project,
+          since: z
+            .string()
+            .max(40)
+            .optional()
+            .describe('RFC 3339 start of the window; required without flagKey'),
+          until: z.string().max(40).optional().describe('RFC 3339 end of the window'),
+        },
         call('changes'),
       ),
     );

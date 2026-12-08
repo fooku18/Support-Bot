@@ -857,14 +857,46 @@ export class OptimizelyApiProvider {
     get: (e: OptimizelyEndpoint, what: string) => Promise<unknown>,
     maxBytes: number,
   ): Promise<OptimizelyCallResult> {
+    const window = {
+      ...(args.since === undefined ? {} : { startTime: args.since }),
+      ...(args.until === undefined ? {} : { endTime: args.until }),
+    };
+    if (args.flagKey === undefined) {
+      const changes = arr(
+        await get(
+          { name: 'changes', projectId: project.projectId, entities: [], ...window },
+          'change history',
+        ),
+      ).map((raw) => {
+        const entity = obj(obj(raw).entity);
+        const flag = /\/flags\/([A-Za-z0-9_-]{1,64})(?:\/|$)/.exec(str(entity.api_url) ?? '')?.[1];
+        return {
+          ...projectChange(raw),
+          ...(flag === undefined ? {} : { flag }),
+          name: cap(str(entity.name), 200),
+        };
+      });
+      return fit(
+        {
+          ...where,
+          since: args.since,
+          ...(args.until === undefined ? {} : { until: args.until }),
+          changes,
+          note:
+            changes.length >= 25
+              ? 'The newest 25 changes in the window; there may be more: set until to the oldest time shown.'
+              : 'Every change in the window, newest first. Audience, allow-list and variable values are not shown.',
+        },
+        [['changes']],
+        maxBytes,
+      );
+    }
+    const flagKey = args.flagKey;
     const flag = obj(
-      await get(
-        { name: 'flag', projectId: project.projectId, flagKey: args.flagKey },
-        `flag ${args.flagKey}`,
-      ),
+      await get({ name: 'flag', projectId: project.projectId, flagKey }, `flag ${flagKey}`),
     );
     const flagId = str(flag.id);
-    if (flagId === null) throw new CallFailure('invalid_json', `flag ${args.flagKey}`);
+    if (flagId === null) throw new CallFailure('invalid_json', `flag ${flagKey}`);
     const entities: Array<{ type: 'flag' | 'ruleset'; id: string }> = [
       { type: 'flag', id: flagId },
     ];
@@ -880,26 +912,31 @@ export class OptimizelyApiProvider {
           {
             name: 'ruleset',
             projectId: project.projectId,
-            flagKey: args.flagKey,
+            flagKey,
             environment,
           },
-          `ruleset of ${args.flagKey} in ${environment}`,
+          `ruleset of ${flagKey} in ${environment}`,
         ),
       );
       const id = str(ruleset.id);
       if (id !== null) entities.push({ type: 'ruleset', id });
     }
     const changes = arr(
-      await get({ name: 'changes', projectId: project.projectId, entities }, 'change history'),
+      await get(
+        { name: 'changes', projectId: project.projectId, entities, ...window },
+        'change history',
+      ),
     ).map(projectChange);
     return fit(
       {
         ...where,
-        flag: args.flagKey,
+        flag: flagKey,
+        ...(args.since === undefined ? {} : { since: args.since }),
+        ...(args.until === undefined ? {} : { until: args.until }),
         environments,
         ...(notCovered.length > 0 ? { rulesetChangesNotRead: notCovered } : {}),
         changes,
-        note: 'The last 25 changes, newest first. Audience, allow-list and variable values are not shown.',
+        note: `The last 25 changes${args.since === undefined && args.until === undefined ? '' : ' in the window'}, newest first. Audience, allow-list and variable values are not shown.`,
       },
       [['changes']],
       maxBytes,

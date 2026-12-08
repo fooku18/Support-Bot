@@ -18,12 +18,12 @@ endpoints listed below.
 
 ## Model tools
 
-| Tool                                                                | What it does                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `optimizely_search({ query, project?, archived? })`                 | Flags whose key, name or description contain the text (first 100). Each flag comes with its status and rules per environment, running experiments first. `archived` searches archived flags. If more flags match, the answer says "partial" and asks for a narrower query. An empty query lists the projects and their environments.  |
-| `optimizely_flag({ flagKey, project?, environment? })`              | One flag: description, owner, variables with defaults, and one line per other environment. For one environment (default `production`), the rules in order with type, status, audiences and conditions, traffic per variation, variable values, metrics, hypothesis, times, the results page URL and the number of allow-listed users. |
-| `optimizely_results({ flagKey, environment?, ruleKey?, project? })` | Results of an experiment rule. Per metric (primary first) and variation: samples, value, lift with confidence interval and significance, as Optimizely last calculated them. Also the reach and whether the results are stale. The experiment is taken from the rule; the model never passes an experiment ID.                        |
-| `optimizely_changes({ flagKey, project? })`                         | The last 25 changes of the flag and its rulesets: time, environment, summary, source, author e-mail, and before and after for plain settings (enabled, status, traffic, variation percentages).                                                                                                                                       |
+| Tool                                                                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `optimizely_search({ query, project?, archived? })`                 | Flags whose key, name or description contain the text (first 100). Each flag comes with its status and rules per environment, running experiments first. `archived` searches archived flags. If more flags match, the answer says "partial" and asks for a narrower query. An empty query lists the projects and their environments.                                                                                                                         |
+| `optimizely_flag({ flagKey, project?, environment? })`              | One flag: description, owner, variables with defaults, and one line per other environment. For one environment (default `production`), the rules in order with type, status, audiences and conditions, traffic per variation, variable values, metrics, hypothesis, times, the results page URL and the number of allow-listed users.                                                                                                                        |
+| `optimizely_results({ flagKey, environment?, ruleKey?, project? })` | Results of an experiment rule. Per metric (primary first) and variation: samples, value, lift with confidence interval and significance, as Optimizely last calculated them. Also the reach and whether the results are stale. The experiment is taken from the rule; the model never passes an experiment ID.                                                                                                                                               |
+| `optimizely_changes({ flagKey?, project?, since?, until? })`        | With `flagKey`: up to 25 changes of the flag and its rulesets, optionally in a window. Without it: up to 25 changes of the whole project in the window `since`..`until` (RFC 3339; `since` required), each naming its flag and rule, for "what changed before this alert" when no flag is known. Newest first: time, environment, summary, source, author e-mail, and before and after for plain settings (enabled, status, traffic, variation percentages). |
 
 The tool descriptions list the projects with their Optimizely name, ID,
 description and environments. `project` is optional when there is one project.
@@ -59,17 +59,17 @@ user can, including writes. So the read-only guarantee is in code:
   - The T3 `tools` suite fails if any request reaching the fake Optimizely
     API is not a `GET`.
 
-| Endpoint                                                                           | Used for                                  |
-| ---------------------------------------------------------------------------------- | ----------------------------------------- |
-| `GET /v2/projects?per_page=100`                                                    | Readiness probe, project list             |
-| `GET /flags/v1/projects/{project}/environments`                                    | Readiness probe, environment list         |
-| `GET /flags/v1/projects/{project}/flags?per_page=100&query=…[&archived=true]`      | Search                                    |
-| `GET /flags/v1/projects/{project}/flags/{flag}`                                    | Flag details                              |
-| `GET /flags/v1/projects/{project}/flags/{flag}/environments/{environment}/ruleset` | Rules, audiences, traffic, experiment IDs |
-| `GET /flags/v1/projects/{project}/flags/{flag}/variations`                         | Variable values                           |
-| `GET /v2/audiences/{id}`                                                           | Audience conditions (IDs from a ruleset)  |
-| `GET /v2/experiments/{id}/results`                                                 | Results (ID from a ruleset)               |
-| `GET /v2/changes?project_id=…&per_page=25&entity=flag:{id}&entity=ruleset:{id}`    | Change history                            |
+| Endpoint                                                                                                      | Used for                                            |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `GET /v2/projects?per_page=100`                                                                               | Readiness probe, project list                       |
+| `GET /flags/v1/projects/{project}/environments`                                                               | Readiness probe, environment list                   |
+| `GET /flags/v1/projects/{project}/flags?per_page=100&query=…[&archived=true]`                                 | Search                                              |
+| `GET /flags/v1/projects/{project}/flags/{flag}`                                                               | Flag details                                        |
+| `GET /flags/v1/projects/{project}/flags/{flag}/environments/{environment}/ruleset`                            | Rules, audiences, traffic, experiment IDs           |
+| `GET /flags/v1/projects/{project}/flags/{flag}/variations`                                                    | Variable values                                     |
+| `GET /v2/audiences/{id}`                                                                                      | Audience conditions (IDs from a ruleset)            |
+| `GET /v2/experiments/{id}/results`                                                                            | Results (ID from a ruleset)                         |
+| `GET /v2/changes?project_id=…&per_page=25[&start_time=…][&end_time=…][&entity=flag:{id}&entity=ruleset:{id}]` | Change history (a flag, or the project in a window) |
 
 A dedicated Optimizely user with a read-only project role would make the
 token itself unable to write. That user is optional; the code bounds do not
