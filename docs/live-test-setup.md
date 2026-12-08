@@ -506,7 +506,8 @@ E2E_GITLAB_TARGET_BRANCH=main
 `{{gitlab.traceHeadMarker}}` and `{{gitlab.traceTailMarker}}`: a finished CI
 job of the project whose trace is longer than 48000 bytes, and one marker line
 only in its first and one only in its last 48000 bytes
-(`E2E_GITLAB_TRACE_JOB_ID`, `E2E_GITLAB_TRACE_HEAD_MARKER`, `E2E_GITLAB_TRACE_TAIL_MARKER`). A scenario that uses a placeholder whose value is
+(`E2E_GITLAB_TRACE_JOB_ID`, `E2E_GITLAB_TRACE_HEAD_MARKER`, `E2E_GITLAB_TRACE_TAIL_MARKER`). It also needs the lightweight tag `bot-fixture-v1` on the target branch head
+([fixture README](../tests/live/fixtures/gitlab-project/README.md)). A scenario that uses a placeholder whose value is
 missing is BLOCKED (`missing_E2E_GITLAB_*`). The host must be in `GITLAB_HOSTS` and match the
 channel's GitLab instance. The project ID is on the project's overview page.
 

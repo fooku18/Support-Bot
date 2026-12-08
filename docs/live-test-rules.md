@@ -70,7 +70,7 @@ same rules, except where a rule says "stub suite only".
   video to it and push its task branch (`support-agent/<workspace>`), also
   from the fix run of its pipeline watch (`coding-babysit`: the same task
   merge request, never a new one), and the fixture setup may push the test
-  project's fixture files. The merge request pipelines these pushes start
+  project's fixture files and create its one fixture tag (`bot-fixture-v1`). The merge request pipelines these pushes start
   run the fixture's own jobs. Only in the one live-test project named
   by `.env.e2e`'s `E2E_GITLAB_PROJECT`, which the operator chose for these
   writes; it is not the deployment's test project. Never merge, close or

@@ -361,7 +361,7 @@ Use the [designated test instance](live-test-setup.md) and the test GitLab
 group named in the scenario fixtures. Run
 [`gitlab-discovery.json`](../tests/live/scenarios/gitlab-discovery.json)
 against the selected release revision before recording a live pass. It
-covers the typed reads and a long job trace. Without a model, the T3
+covers the typed reads, a long job trace and the tag list. Without a model, the T3
 [`tools` suite](testing.md#native-integration-suites-t3) runs reads through
 the CLI runtime and the egress proxy against a synthetic
 GitLab host, and the three publication writes: refused by a tool runtime with
