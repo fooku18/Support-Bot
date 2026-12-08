@@ -336,6 +336,16 @@ export function renderPlanForImplementer(
   return parts.join('\n\n');
 }
 
+export const unpublishedPlanCheckouts = (plan: PlanContract, published: string[]) =>
+  [
+    ...new Set(
+      plannedFiles(plan)
+        .filter((file) => !isGenerated(file))
+        .map(checkoutOf)
+        .filter((slug) => !published.includes(slug)),
+    ),
+  ].sort();
+
 export function planDrift(
   plan: PlanContract,
   slug: string,

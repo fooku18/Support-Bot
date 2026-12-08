@@ -1151,6 +1151,12 @@ describe('the publish tool', () => {
             symbols: [],
             noSymbolsBecause: 'Documentation only.',
           },
+          {
+            file: 'group__other/x.js',
+            what: 'Use fixed.',
+            symbols: [],
+            noSymbolsBecause: 'Another checkout.',
+          },
         ],
         checks: [],
         assumptions: [],
@@ -1195,6 +1201,9 @@ describe('the publish tool', () => {
         { file: `/workspace/${SLUG}/src/main.js`, reason: 'Renamed to match the entry point.' },
       ],
     });
+    expect(t.results.at(-1)).toContain(
+      'The confirmed plan also changes files in group__other, with no merge request in this thread yet',
+    );
     const mr = t.gl.mrs[0]!;
     expect(mr.description).toContain(
       [
@@ -1220,6 +1229,13 @@ describe('the publish tool', () => {
     expect(mr.description).toContain(
       '- `example-group__app/src/extra.js` (not in the plan): A shared helper.',
     );
+
+    await t.nextRun({ fixOf: SLUG });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/fix.js`, content: 'f\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', publish);
+    expect(t.results.at(-1)).toContain('merge request !1');
+    expect(t.results.at(-1)).not.toContain('The confirmed plan also changes');
 
     await t.nextRun({ handoffOf: 'run-2' });
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/most.js`, content: 'm\n' });

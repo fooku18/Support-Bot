@@ -113,6 +113,7 @@ import {
   bundleApprovedProject,
   changedPaths,
   checkoutDiff,
+  listIntents,
   mirrorChanges,
 } from '../../domain/publication/publisher.js';
 import { ROUTE_TEXT_MAX } from '../../domain/sandbox/route.js';
@@ -161,6 +162,7 @@ import {
   MAX_LISTED_CALLERS,
   normalizePlan,
   plannedFiles,
+  unpublishedPlanCheckouts,
   planDrift,
   renderCallerCheck,
   renderPlanForImplementer,
@@ -1552,10 +1554,28 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           // poller's recovery starts the watch from the confirmed receipt.
           watchFailed(error);
         }
+        let unpublished: string[] = [];
+        try {
+          const plan = readPlanConfirmation(paths)?.plan;
+          if (plan && context.fixOf === undefined)
+            unpublished = unpublishedPlanCheckouts(plan, [
+              record.slug,
+              ...listIntents(context.storageDir, context.workspaceId).map(({ slug }) => slug),
+            ]);
+        } catch (error) {
+          context.log.warn(
+            `unpublished plan checkouts not read workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+          );
+        }
         await context.authorize();
         return withNotices(
           (session as SandboxSession | null)?.takeNotices() ?? [],
-          [publishedText(published, openItems, context.draftMergeRequests), watching]
+          [
+            publishedText(published, openItems, context.draftMergeRequests),
+            watching,
+            unpublished.length > 0 &&
+              `The confirmed plan also changes files in ${unpublished.join(', ')}, with no merge request in this thread yet: publish those too, or say in your answer which planned changes you left out and why.`,
+          ]
             .filter(Boolean)
             .join(' '),
         );

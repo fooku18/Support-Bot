@@ -11,6 +11,7 @@ import {
   renderPlanForImplementer,
   renderPlanForSlack,
   searchBase,
+  unpublishedPlanCheckouts,
   workspacePath,
   type PlanContract,
   type PlanSymbol,
@@ -589,5 +590,22 @@ describe('planDrift', () => {
       ['src/price.ts', 'src/cart.ts', 'docs/price.md', 'package-lock.json'],
     ])
       expect(planDrift(withLock, APP, changed, []).missing).toEqual([]);
+  });
+
+  it('names the planned checkouts without a task merge request; a planned lockfile alone does not count', () => {
+    expect(unpublishedPlanCheckouts(planned, [APP])).toEqual([WEB]);
+    expect(unpublishedPlanCheckouts(planned, [APP, WEB])).toEqual([]);
+    const lockOnly = plan([], {
+      changes: [
+        ...planned.changes.slice(0, 2),
+        {
+          file: `${WEB}/package-lock.json`,
+          what: 'x',
+          symbols: [],
+          noSymbolsBecause: 'The lockfile follows package.json.',
+        },
+      ],
+    });
+    expect(unpublishedPlanCheckouts(lockOnly, [APP])).toEqual([]);
   });
 });
