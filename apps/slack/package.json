@@ -16,17 +16,17 @@
   },
   "dependencies": {
     "@slack/socket-mode": "3.2.0",
-    "@slack/web-api": "8.5.0",
+    "@slack/web-api": "8.6.0",
     "dotenv": "18.0.10",
-    "undici": "8.14.0"
+    "undici": "8.14.1"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
     "@types/ws": "8.18.2",
-    "tsx": "4.23.13",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.2",
-    "ws": "8.23.1",
-    "esbuild": "0.28.2"
+    "ws": "8.23.1"
   }
 }

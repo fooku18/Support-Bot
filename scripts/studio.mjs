@@ -268,6 +268,19 @@ try {
       ]);
       state.provisioned = true;
       save();
+    } else {
+      docker([
+        'run',
+        '--rm',
+        '--network',
+        'none',
+        '-v',
+        `${state.socket}:/run/native-postgres`,
+        '-e',
+        'NATIVE_PG_SOCKET=/run/native-postgres',
+        image,
+        'upgrade',
+      ]);
     }
     let telemetryNetwork;
     if (observabilitySource === 'native') {

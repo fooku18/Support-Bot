@@ -41,7 +41,9 @@ npm run studio -- stop --instance-dir /absolute/test-instance
 
 Stopping retains conversations, PostgreSQL volumes and resource
 records under the instance's `studio/` directory. Starting again preserves that
-state. Source edits require stop/start to regenerate the entrypoint bundle.
+state and runs the image's `upgrade` on the retained store first, so a newer
+framework's tables and columns reach it. Source edits require stop/start to
+regenerate the entrypoint bundle.
 
 ## What is shared
 

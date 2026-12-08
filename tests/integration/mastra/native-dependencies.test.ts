@@ -175,6 +175,7 @@ describe('Studio workspace deployment', () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-studio-workspaces-'));
   let create: string[];
   let maintenance: string[];
+  let upgrade: string[] | undefined;
   beforeAll(async () => {
     fs.writeFileSync(path.join(state, 'password'), 'synthetic');
     fs.writeFileSync(
@@ -213,6 +214,7 @@ describe('Studio workspace deployment', () => {
         };
       },
       docker: (args: string[]) => {
+        if (args[0] === 'run' && args.at(-1) === 'upgrade') upgrade = args;
         if (args[0] === 'run' && args.includes('STUDIO_OBSERVABILITY_READY=/ready/ready.json')) {
           maintenance = args;
           fs.writeFileSync(
@@ -346,6 +348,21 @@ describe('Studio workspace deployment', () => {
     expect(maintenance.join(' ')).not.toMatch(/runtime_password|gateway_keys|runtime\.env/);
     expect(maintenance).not.toContain(`${state}:/studio`);
     expect(maintenance).toContain(`${repo}/node_modules:/studio/node_modules:ro`);
+  });
+
+  it('upgrades a provisioned store over its maintenance socket alone', () => {
+    expect(upgrade).toEqual([
+      'run',
+      '--rm',
+      '--network',
+      'none',
+      '-v',
+      'synthetic-socket:/run/native-postgres',
+      '-e',
+      'NATIVE_PG_SOCKET=/run/native-postgres',
+      'support-agent/native-answer:synthetic',
+      'upgrade',
+    ]);
   });
 
   it('executes the generated ESM banner with a bound CommonJS require', () => {

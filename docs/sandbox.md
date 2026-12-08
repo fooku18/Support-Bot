@@ -57,8 +57,8 @@ build argument `REVISION`; `unknown` for a local build).
 | containerd (`containerd.io`)                  | 2.4.2                                                         |
 | Compose v2 plugin, buildx plugin              | 5.8.1, 0.39.1                                                 |
 | go-task                                       | 3.54.0, release archive verified by SHA-256                   |
-| Node and npm                                  | Node 26.13.1, copied from the runtime's pinned Node base      |
-| Playwright Chromium (headless shell), ffmpeg  | the build `playwright-core` pins (1.65.1: Chromium 159)       |
+| Node and npm                                  | Node 26.14.0, copied from the runtime's pinned Node base      |
+| Playwright Chromium (headless shell), ffmpeg  | the build `playwright-core` pins (1.65.2: Chromium 159)       |
 | git, jq, iproute2, util-linux, procps, ffmpeg | Ubuntu's packages of the pinned base; ffmpeg with libx264     |
 | tini                                          | Ubuntu's 0.19.0, PID 1                                        |
 
@@ -1535,7 +1535,7 @@ revisions, then one line per step, then the result:
   "sandboxRevision": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
   "steps": [
     {"step":"1","name":"acquire","status":"pass","ms":21480,"readyMs":21470,"readyTimeoutSeconds":300,"attempts":1,"protocol":1,"sandboxVersion":"0.1.0","nodeName":"node-pool-a-7x2k"},
-    {"step":"2","name":"workspace","status":"pass","ms":4120,"node":"v26.13.1","files":3,"port":34127,"changed":1},
+    {"step":"2","name":"workspace","status":"pass","ms":4120,"node":"v26.14.0","files":3,"port":34127,"changed":1},
     {"step":"3","name":"proxy","status":"pass","ms":5630,"checks":[{"target":"registry.npmjs.org:443","via":"proxy","expect":"success","pass":true,"detail":"origin answered 200","retried":false,"ms":412}]},
     {"step":"6a","name":"suspend-resume","status":"pass","ms":48210,"suspendMs":9120,"resumeMs":37800,"readyMs":28400,"image":"built","networkStateReset":true,"dockerStateReset":false,"nodeName":"node-pool-a-7x2k","checks":[{"check":"the marker survived","pass":true}]},
     {"step":"7","name":"close","status":"pass","ms":11050}

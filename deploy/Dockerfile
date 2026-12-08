@@ -5,8 +5,8 @@
 # Test target: model-stub (test:stack:up --model-mode stub only).
 # All dependencies are locked; no credentials enter images.
 
-# Node 26.13.1, Debian 12 (bookworm) slim, pinned to the linux/amd64 manifest.
-FROM node:26.13.1-bookworm-slim@sha256:18a166e2d50578afe933434857ed2d9059bd1aa398a223e9c89eb4302354f079 AS base
+# Node 26.14.0, Debian 12 (bookworm) slim, pinned to the linux/amd64 manifest.
+FROM node:26.14.0-bookworm-slim@sha256:6e51a111eda76beb77c2d4ff863d21727f0a4e11239afd06280c4a00b0b68c3a AS base
 
 # Marks every Support Agent image, prod and test, for deploy/docker/docker-gc.sh,
 # which removes them once they are dangling (untagged). Every target must
@@ -237,7 +237,7 @@ ENTRYPOINT ["/usr/local/bin/support-agent"]
 # linux/amd64 manifest; Node comes from base. It does not derive from base,
 # so its root stage sets the cleanup label itself.
 # --------------------------------------------------------------------------
-FROM ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a AS sandbox-base
+FROM ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 AS sandbox-base
 LABEL org.support-agent.image=1
 
 # The sentinel image (apps/sandbox/README.md): a static C binary, packed as a
