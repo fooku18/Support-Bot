@@ -184,7 +184,6 @@ describe('model input of the native answer agent', () => {
     ['searchJiraIssuesUsingJql', { jql: 'project = PEX' }, `ok (native-read):\n${output}`],
   ])('passes the %s result to the model as its text once', async (tool, input, text) => {
     const { result } = await run(tool, input, gitlabOk);
-    expect(String(result.content).length).toBe(text.length);
     expect(result.content).toBe(text);
     expect(String(result.content).split('PEX-1000').length - 1).toBe(1);
     expect(result.is_error).toBeUndefined();
@@ -195,7 +194,6 @@ describe('model input of the native answer agent', () => {
     const { result } = await run('search', { scope: 'issues', search: 'checkout' }, gitlabOk, {
       followUp: true,
     });
-    expect(String(result.content).length).toBe(text.length);
     expect(result.content).toBe(text);
     expect(String(result.content).split('PEX-1000').length - 1).toBe(1);
     expect(result.is_error).toBeUndefined();

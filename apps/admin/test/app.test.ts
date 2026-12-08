@@ -1439,10 +1439,7 @@ describe('admin app', () => {
         label: 'Slack users',
       });
       const id = ((await created.json()) as { instance: View }).instance.id;
-      (store as unknown as { run(sql: string, ...args: unknown[]): void }).run(
-        'UPDATE installations SET bot_token_enc = NULL WHERE team_id = ?',
-        'T0TEAM1',
-      );
+      await store.run('UPDATE installations SET bot_token_enc = NULL WHERE team_id = ?', 'T0TEAM1');
       expect(await store.toolInstance(id)).toMatchObject({ hasCredential: false });
       expect(
         (

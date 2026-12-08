@@ -212,7 +212,7 @@ describe('Optimizely provider', () => {
     expect(api.seen.length).toBe(before);
   });
 
-  it('searches flags with running experiments first and marks a partial page', async () => {
+  it('searches flags with running experiments first, and returns a whole page without a partial note', async () => {
     const { provider } = await ready();
     const { data } = await read(provider, {
       kind: 'search',
@@ -363,6 +363,7 @@ describe('Optimizely provider', () => {
       { ...BOUNDS, maxOutputBytes: 1500 },
     );
     expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(1500);
-    if (result.status === 'completed') expect(JSON.parse(result.output).truncated).toBeTruthy();
+    expect(result.status).toBe('completed');
+    expect(JSON.parse(result.output).truncated).toBeTruthy();
   });
 });

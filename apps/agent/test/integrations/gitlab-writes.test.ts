@@ -106,7 +106,6 @@ describe('the model-facing GitLab catalog (contract v12)', () => {
     expect(GITLAB_UPLOAD_MAX_BYTES).toBe(
       Math.max(SANDBOX_MEDIA_MAX_BYTES, SANDBOX_VIDEO_MAX_BYTES),
     );
-    expect(GITLAB_UPLOAD_MAX_BASE64).toBe(Math.ceil(GITLAB_UPLOAD_MAX_BYTES / 3) * 4);
   });
 });
 

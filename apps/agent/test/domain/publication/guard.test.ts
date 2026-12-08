@@ -67,12 +67,13 @@ describe('workspace containment', () => {
     }
   });
 
-  it('denies symlink escapes', () => {
+  it('denies symlink escapes', (ctx) => {
     const link = path.join(root, 'evil-link');
     try {
       fs.symlinkSync(path.join(other, 'secret.txt'), link);
     } catch {
-      return; // symlink creation unavailable; skip
+      ctx.skip(); // symlink creation unavailable
+      return;
     }
     expect(() => resolveWithin(root, 'evil-link')).toThrow(ContainmentError);
   });

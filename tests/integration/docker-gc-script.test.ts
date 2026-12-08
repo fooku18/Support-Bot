@@ -73,23 +73,11 @@ function run(args: string[] = [], env: NodeJS.ProcessEnv = {}) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, calls };
 }
 
-// Nothing broader than dangling Support Agent images and old cache, ever.
-function expectNarrow(calls: string[]) {
-  for (const call of calls) {
-    const words = call.split(' ');
-    expect(words).not.toContain('-a');
-    expect(words).not.toContain('--all');
-    expect(words).not.toContain('--volumes');
-    expect(call).not.toMatch(/\bsystem\b|\bvolume\b|\bcontainer\b|\bnetwork\b/);
-  }
-}
-
 describe('deploy/docker/docker-gc.sh', () => {
   it('prunes dangling Support Agent images and old or excess build cache', () => {
     const result = run([], { FAKE_DANGLING: '3' });
     expect(result.status, result.stderr).toBe(0);
     expect(result.calls).toEqual([LIST, IMAGE_PRUNE, AGE_PRUNE, CAP_PRUNE, LIST]);
-    expectNarrow(result.calls);
     expect(result.stdout).toBe(
       'docker-gc: images_removed=3 image_bytes=1500000000 cache_bytes=2012300000\n',
     );

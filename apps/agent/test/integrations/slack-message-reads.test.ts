@@ -221,6 +221,9 @@ describe('adapter client', () => {
   });
 
   it('gives each refusal its own sentence, with or without search', async () => {
+    expect(new Set(Object.values(SLACK_READ_REFUSAL_TEXT)).size).toBe(
+      Object.keys(SLACK_READ_REFUSAL_TEXT).length,
+    );
     for (const [refused, sentence] of Object.entries(SLACK_READ_REFUSAL_TEXT)) {
       for (const search of [false, true]) {
         if (search && ['bot_not_member', 'requester_not_member'].includes(refused)) continue;

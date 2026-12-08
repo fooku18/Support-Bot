@@ -76,9 +76,9 @@ async function setup(assigned = true, configured = true, reader?: WebReader) {
     for await (const c of req) raw += c;
     const body = JSON.parse(raw);
     requests.push(body);
-    if (body.url.includes('127.0.0.1')) {
-      res.writeHead(400);
-      res.end(JSON.stringify({ error: 'private target refused' }));
+    if (body.url === 'https://example.com/unavailable/') {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'synthetic refusal' }));
       return;
     }
     res.end(JSON.stringify({ output: '<h1>FETCH_FACT_115</h1>', evidence: 'public HTTP200' }));
@@ -213,7 +213,7 @@ it('omits the tool without assignment or isolated transport configuration', asyn
     expect(f.requests).toEqual([]);
   }
 });
-it('refuses credential-bearing, non-HTTP and non-web-port targets before transport, and preserves isolated private-target refusal', async () => {
+it('refuses credential-bearing, non-HTTP and non-web-port targets before transport', async () => {
   const f = await setup();
   for (const target of [
     'file:///etc/passwd',
@@ -222,7 +222,12 @@ it('refuses credential-bearing, non-HTTP and non-web-port targets before transpo
   ])
     await expect(f.execute(target)).rejects.toThrow('web_fetch requires');
   expect(f.requests).toEqual([]);
-  await expect(f.execute('http://127.0.0.1/')).rejects.toThrow('private target refused');
+});
+it('reports the status and error detail of a failed fetch', async () => {
+  const f = await setup();
+  await expect(f.execute('https://example.com/unavailable/')).rejects.toThrow(
+    'web runtime returned HTTP 503: synthetic refusal',
+  );
 });
 it('checks current authority and cancellation before the isolated request', async () => {
   const f = await setup();

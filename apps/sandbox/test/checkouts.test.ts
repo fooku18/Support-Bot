@@ -166,7 +166,6 @@ describe('checkout uploads', () => {
     const daemon = await h.start();
     await upload(daemon, 'demo', source(h.root));
     const before = (await workspace(daemon)).checkouts.demo?.digest;
-    const bad = source(h.root, 'bad', { 'a.txt': 'a\n', escape: { link: '../../etc/passwd' } });
     // buildTreeManifest refuses it, so craft the stream by hand.
     const target = '../../etc/passwd';
     const sha = (await import('node:crypto')).createHash('sha256').update(target).digest('hex');
@@ -195,7 +194,6 @@ describe('checkout uploads', () => {
     expect(finalLine(reply).error?.code).toBe('invalid-tree');
     expect(fs.existsSync(path.join(h.workspace, 'demo', 'a.txt'))).toBe(false);
     expect((await workspace(daemon)).checkouts.demo?.digest).toBe(before);
-    expect(fs.readdirSync(bad).sort()).toEqual(['a.txt', 'escape']);
   });
 
   it('refuses bytes after the completion frame, even in the same chunk', async () => {

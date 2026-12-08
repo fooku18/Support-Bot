@@ -3,18 +3,15 @@
 //
 // Usage: docker.mjs <default socket> <record dir> <docker args...>
 // `DOCKER_HOST=unix://…` wins over the default socket, as with the real CLI.
-// Every call's arguments are appended to `<record>/cli-args.log`, with the
-// git variables of its environment, so the command shim can be checked.
+// Every call's arguments are appended to `<record>/cli-args.log`, so the
+// command shim can be checked.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 
 const [defaultSocket, recordDir, ...args] = process.argv.slice(2);
 const socketPath = process.env.DOCKER_HOST?.replace('unix://', '') || defaultSocket;
-fs.appendFileSync(
-  path.join(recordDir, 'cli-args.log'),
-  `${JSON.stringify({ args, gitConfigGlobal: process.env.GIT_CONFIG_GLOBAL ?? null })}\n`,
-);
+fs.appendFileSync(path.join(recordDir, 'cli-args.log'), `${JSON.stringify({ args })}\n`);
 
 const request = http.request({ socketPath, path: '/cli', method: 'POST' }, (res) => {
   if (args[0] === 'events') {
