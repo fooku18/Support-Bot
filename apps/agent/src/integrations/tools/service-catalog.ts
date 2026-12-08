@@ -263,7 +263,14 @@ export function createServiceToolDefinitions(
         .min(0)
         .max(99)
         .optional()
-        .describe('Rows already returned on this page. Use the offset in the omission notice.'),
+        .describe(
+          'Rows already returned on this page. Use with page_token from the omission notice.',
+        ),
+      page_token: z
+        .string()
+        .uuid()
+        .optional()
+        .describe('Snapshot token from the same omission notice. Omit when starting a page.'),
       per_page: perPageSchema,
     });
     registerGitlab('get_merge_request', {

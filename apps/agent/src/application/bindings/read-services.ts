@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { NativeAgentOptions } from '../agent-options.js';
 import { coordinatorRunConfiguration, type CoordinatorConfig } from '../configuration/config.js';
 import {
@@ -33,6 +34,7 @@ import {
 } from '../../integrations/gitlab/gitlab-operations.js';
 import {
   hintProjectPaths,
+  mergeRequestIdentity,
   normalizeGitlabOutput,
   renderGitlabResultText,
   retrySmallerSearchPage,
@@ -158,6 +160,9 @@ export function nativeReadServices(options: {
       'optimizely',
       op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
     );
+    // Per binding, so a continuation cannot cross runs or GitLab instances.
+    // Holds the identities already returned, never rows.
+    const mrPages = new Map<string, { query: string; returned: readonly string[] }>();
     const limits = { timeoutMs: 30000, maxOutputBytes: 48000 };
     const ref = (instanceId: string | undefined) => {
       signal.throwIfAborted();
@@ -288,14 +293,42 @@ export function nativeReadServices(options: {
           if (!cli || !gitlab || typeof operation !== 'string') return unavailable();
           if (!(GITLAB_READ_OPERATIONS as readonly string[]).includes(operation))
             return unavailable();
-          const { page_offset: offset = 0, ...filters } = args as Record<string, unknown>;
+          const {
+            page_offset: offset = 0,
+            page_token: pageToken,
+            ...filters
+          } = args as Record<string, unknown>;
           const list = operation === 'list_merge_requests';
           if (
             list &&
             (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 99)
           )
             throw new Error('Invalid merge request page offset');
+          const validatedArgs = validateGitlabOperation(operation, list ? filters : args);
+          const query = list ? JSON.stringify(validatedArgs) : '';
+          const started = typeof pageToken === 'string' ? mrPages.get(pageToken) : undefined;
+          if (
+            list &&
+            (offset !== 0 || pageToken !== undefined) &&
+            (!started || started.query !== query || offset !== started.returned.length)
+          ) {
+            throw new Error(
+              'Merge request continuation unavailable for this query. Restart the page without page_offset or page_token and replace its earlier results.',
+            );
+          }
+          // A continuation reads the page again and skips the rows already
+          // returned, so a reordered page loses no row and only rows the
+          // credential still reads reach the model. Every partial answer
+          // issues its own token, so an issued history never changes.
+          const mrPage = list
+            ? {
+                offset: Number(offset),
+                token: randomUUID(),
+                ...(started ? { returned: started.returned } : {}),
+              }
+            : undefined;
           const read = async (validated: ValidatedGitlabArgs) => {
+            signal.throwIfAborted();
             const response = await gitlabViaRuntime(
               {
                 ...ref(gitlab.instanceId),
@@ -314,9 +347,9 @@ export function nativeReadServices(options: {
               return { refused: (response.refused ?? response.output).slice(0, 300) };
             // Bounded fields and collections, the trace report, the decoded
             // repository file.
-            return normalizeGitlabOutput({
+            const normalized = normalizeGitlabOutput({
               operation: validated.kind,
-              ...(list ? { mergeRequestListOffset: Number(offset) } : {}),
+              mergeRequestListPage: validated.kind === 'list_merge_requests' ? mrPage : undefined,
               project: operationScopeLabel(validated),
               status: response.status,
               httpStatus: response.httpStatus,
@@ -328,13 +361,28 @@ export function nativeReadServices(options: {
               ...(validated.kind === 'search' ? { scope: validated.scope } : {}),
               textMeta: response.textMeta,
             });
+            if (
+              mrPage &&
+              normalized.ok &&
+              Array.isArray(normalized.data) &&
+              normalized.pagination.next_page_offset !== undefined
+            ) {
+              if (mrPages.size >= 16) mrPages.delete(mrPages.keys().next().value!);
+              mrPages.set(mrPage.token, {
+                query,
+                returned: [
+                  ...(mrPage.returned ?? []),
+                  ...normalized.data.map(mergeRequestIdentity),
+                ],
+              });
+            }
+            return normalized;
           };
-          const validated = validateGitlabOperation(operation, list ? filters : args);
-          const result = await read(validated);
+          const result = await read(validatedArgs);
           if ('refused' in result)
             return {
               ok: false,
-              output: `failed (${validated.kind} @ ${operationScopeLabel(validated)}): [refused] ${result.refused}`,
+              output: `failed (${validatedArgs.kind} @ ${operationScopeLabel(validatedArgs)}): [refused] ${result.refused}`,
               operationId: 'native-read',
             };
           const reread = async (next: ValidatedGitlabArgs) => {
@@ -343,7 +391,7 @@ export function nativeReadServices(options: {
             return answer;
           };
           const normalized = await hintProjectPaths(
-            await retrySmallerSearchPage(validated, result, reread),
+            await retrySmallerSearchPage(validatedArgs, result, reread),
             reread,
           );
           return {

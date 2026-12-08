@@ -159,6 +159,90 @@ describe('native read binding under tool runtime readiness', () => {
     ]);
   });
 
+  it('continues a partial MR page after the unread MR moves ahead of the returned rows', async () => {
+    const rows = ['A', 'B', 'C'].map((title, index) => ({
+      title,
+      iid: index + 1,
+      project_id: 7,
+      labels: ['x'.repeat(4500)],
+    }));
+    let page = rows;
+    let reads = 0;
+    let denied = false;
+    const runtime = await cliRuntime((res) => {
+      if (reads++ === 0) return report({ instances: [gitlabReady()] })(res);
+      res.end(
+        JSON.stringify(
+          denied
+            ? { status: 'failed', httpStatus: 403, output: '{"message":"403 Forbidden"}' }
+            : { status: 'completed', httpStatus: 200, output: JSON.stringify(page) },
+        ),
+      );
+    });
+    const binding = await bind(['gitlab'], runtime.url);
+    const list = (args: Record<string, unknown>) =>
+      binding.services.gitlab('list_merge_requests', { project: 'g/p', per_page: 20, ...args });
+    const first = await list({});
+    expect(first.data).toMatchObject([{ title: 'A' }, { title: 'B' }]);
+    page = [rows[2]!, rows[0]!, rows[1]!];
+    const page_token = /page_token ([\w-]+)/.exec(first.output)?.[1];
+    const continuation = { page_offset: 2, page_token };
+    const next = await list(continuation);
+    expect(next.data).toMatchObject([{ title: 'C' }]);
+    expect(next.output).not.toContain('more may exist');
+    // A concurrent fresh read of the same query sees the reordered page.
+    expect((await list({})).data).toMatchObject([{ title: 'C' }, { title: 'A' }]);
+    expect((await list(continuation)).data).toEqual(next.data);
+    await expect(list({ ...continuation, page: 2 })).rejects.toThrow(/Restart the page/);
+    await expect(list({ page_offset: 2 })).rejects.toThrow(/Restart the page/);
+    // Every read reaches GitLab: readiness, two first reads, two continuations.
+    expect(reads).toBe(5);
+    // A fresh page without C's project (GitLab filters by access) releases no C.
+    page = [rows[0]!, rows[1]!];
+    const filtered = await list(continuation);
+    expect(filtered.data).toEqual([]);
+    expect(filtered.output).not.toContain('"C"');
+    // Withdrawn GitLab access refuses the continuation.
+    denied = true;
+    const refused = await list(continuation);
+    expect(refused.ok).toBe(false);
+    expect(refused).not.toHaveProperty('data');
+    expect(refused.output).not.toContain('"C"');
+  });
+
+  it('keeps an issued MR continuation valid after an earlier offset is replayed', async () => {
+    const rows = ['A', 'B', 'C', 'D', 'E'].map((title, index) => ({
+      title,
+      iid: index + 1,
+      project_id: 7,
+      labels: ['x'.repeat(4500)],
+    }));
+    let page = rows;
+    let reads = 0;
+    const runtime = await cliRuntime((res) => {
+      if (reads++ === 0) return report({ instances: [gitlabReady()] })(res);
+      res.end(
+        JSON.stringify({ status: 'completed', httpStatus: 200, output: JSON.stringify(page) }),
+      );
+    });
+    const binding = await bind(['gitlab'], runtime.url);
+    const list = (args: Record<string, unknown>) =>
+      binding.services.gitlab('list_merge_requests', { project: 'g/p', per_page: 20, ...args });
+    const token = (output: string) => /page_token ([\w-]+)/.exec(output)?.[1];
+    const first = await list({});
+    expect(first.data).toMatchObject([{ title: 'A' }, { title: 'B' }]);
+    const second = await list({ page_offset: 2, page_token: token(first.output) });
+    expect(second.data).toMatchObject([{ title: 'C' }, { title: 'D' }]);
+    expect(token(second.output)).not.toBe(token(first.output));
+    // A replay of the first continuation on a changed page leaves the second token intact.
+    page = [rows[0]!, rows[1]!, rows[3]!, rows[4]!];
+    const replay = await list({ page_offset: 2, page_token: token(first.output) });
+    expect(replay.data).toMatchObject([{ title: 'D' }, { title: 'E' }]);
+    const third = { page_offset: 4, page_token: token(second.output) };
+    expect((await list(third)).data).toMatchObject([{ title: 'E' }]);
+    await expect(list({ ...third, page_offset: 3 })).rejects.toThrow(/Restart the page/);
+  });
+
   it('answers without the runtime tools while the tool runtime reports a sync error', async () => {
     const runtime = await cliRuntime(
       report({ instances: [gitlabReady()], syncError: 'admin unreachable' }),

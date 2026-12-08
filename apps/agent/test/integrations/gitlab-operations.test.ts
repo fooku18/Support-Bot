@@ -1282,7 +1282,8 @@ describe('get_job_trace', () => {
         page,
         per_page: perPage,
         output: JSON.stringify(input),
-        mergeRequestListOffset: excerpt,
+        mergeRequestListPage:
+          excerpt === undefined ? undefined : { offset: excerpt, token: 'snapshot' },
       });
     for (;;) {
       const current = rows.slice((page - 1) * perPage, page * perPage);
@@ -1296,9 +1297,10 @@ describe('get_job_trace', () => {
       }
       const omitted = current.length - batch.length - offset;
       if (omitted) {
-        const match = /^(\d+) rows omitted on page (\d+).*page_offset (\d+)\./.exec(
-          result.warnings[0]!,
-        );
+        const match =
+          /^(\d+) rows omitted on page (\d+).*page_offset (\d+), page_token snapshot\./.exec(
+            result.warnings[0]!,
+          );
         expect(match?.slice(1)).toEqual([
           String(omitted),
           String(page),
@@ -1313,6 +1315,31 @@ describe('get_job_trace', () => {
     expect(ids).toEqual(rows.map((r) => r.iid));
     expect(read('list_merge_requests', [rows[0]]).data).toEqual([rows[0]]);
     expect(read('get_merge_request', rows[0]).data).toEqual(rows[0]);
+  });
+
+  it('asks for a fresh MR page when a continuation would pass the offset contract', () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({
+      iid: 200 + i,
+      project_id: 7,
+      labels: ['x'.repeat(4500)],
+    }));
+    const result = normalizeGitlabOutput({
+      operation: 'list_merge_requests',
+      project: 'g/p',
+      status: 'completed',
+      httpStatus: 200,
+      page: 1,
+      per_page: 100,
+      output: JSON.stringify(rows),
+      mergeRequestListPage: {
+        offset: 98,
+        token: 'snapshot',
+        returned: Array.from({ length: 98 }, (_, i) => `7!${i + 1}`),
+      },
+    });
+    expect(result.data).toMatchObject([{ iid: 200 }, { iid: 201 }]);
+    expect(result.pagination.next_page_offset).toBeUndefined();
+    expect(result.warnings[0]).toMatch(/keeps changing\. Read page 1 again without page_offset/);
   });
 
   it('drops whole rows of a page over the model bound and points at the first omitted row', () => {

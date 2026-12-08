@@ -1118,7 +1118,12 @@ export interface GitlabNormalizedResult {
   project: string;
   /** Bounded normalized payload (already truncated with markers where needed). */
   data: unknown;
-  pagination: { page?: number; per_page?: number; next_page?: number | null };
+  pagination: {
+    page?: number;
+    per_page?: number;
+    next_page?: number | null;
+    next_page_offset?: number;
+  };
   truncated: boolean;
   warnings: string[];
   errorCategory?: GitlabErrorCategory;
@@ -1227,7 +1232,11 @@ function normalizeAnswer(args: {
   per_page?: number;
   scope?: string;
   /** Model-facing MR list only. Publication reads keep the full MR projection. */
-  mergeRequestListOffset?: number;
+  /**
+   * `returned`: identities already returned from this page. When given, the
+   * fresh page minus those rows continues the list instead of `offset`.
+   */
+  mergeRequestListPage?: { offset: number; token: string; returned?: readonly string[] };
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
 }): GitlabNormalizedResult {
@@ -1320,25 +1329,37 @@ function normalizeAnswer(args: {
       );
     const rows = Array.isArray(parsed) ? parsed.length : 0;
     let omitted = 0;
+    let nextOffset: number | undefined;
     if (
       args.operation === 'list_merge_requests' &&
-      args.mergeRequestListOffset !== undefined &&
+      args.mergeRequestListPage !== undefined &&
       Array.isArray(data)
     ) {
-      const offset = args.mergeRequestListOffset;
+      const { offset, token, returned } = args.mergeRequestListPage;
+      const seen = returned && new Set(returned);
+      const unread = seen
+        ? data.filter((entry) => !seen.has(mergeRequestIdentity(entry)))
+        : data.slice(offset);
       const listed = [];
       let bytes = 2;
-      for (const entry of data.slice(offset)) {
+      for (const entry of unread) {
         const row = mergeRequestExcerpt(entry);
         const size = Buffer.byteLength(JSON.stringify(row)) + (listed.length ? 1 : 0);
         if (bytes + size > MR_LIST_BYTES) break;
         listed.push(row);
         bytes += size;
       }
-      omitted = Math.max(0, data.length - offset - listed.length);
-      if (omitted) {
+      omitted = unread.length - listed.length;
+      // A page that keeps gaining rows can outgrow the 0-99 offset contract.
+      if (omitted && offset + listed.length > 99) {
         warnings.push(
-          `${omitted} rows omitted on page ${args.page}. Continue with page ${args.page}, per_page ${args.per_page}, page_offset ${offset + listed.length}.`,
+          `${omitted} rows omitted on page ${args.page}, which keeps changing. Read page ${args.page} again without page_offset and page_token and replace its earlier results.`,
+        );
+        truncated = true;
+      } else if (omitted) {
+        nextOffset = offset + listed.length;
+        warnings.push(
+          `${omitted} rows omitted on page ${args.page}. Continue with page ${args.page}, per_page ${args.per_page}, page_offset ${nextOffset}, page_token ${token}.`,
         );
         truncated = true;
       }
@@ -1381,13 +1402,17 @@ function normalizeAnswer(args: {
         : null;
     if (nextPage !== null) {
       warnings.push(
-        `page ${args.page} is full (${rows} rows): more may exist; read page ${nextPage} before treating the list as complete${args.mergeRequestListOffset === undefined ? '' : ' (reset page_offset to 0)'}`,
+        `page ${args.page} is full (${rows} rows): more may exist; read page ${nextPage} before treating the list as complete${args.mergeRequestListPage === undefined ? '' : ' (omit page_offset and page_token)'}`,
       );
     }
     return {
       ...base,
       ok: true,
-      pagination: { ...base.pagination, next_page: nextPage },
+      pagination: {
+        ...base.pagination,
+        next_page: nextPage,
+        ...(nextOffset === undefined ? {} : { next_page_offset: nextOffset }),
+      },
       data,
       truncated,
       warnings,
@@ -1715,6 +1740,12 @@ const MR_FIELDS = [
   'user_notes_count',
 ] as const;
 const MR_LIST_BYTES = 12_000;
+/** A merge request row's identity across projects: `<project_id>!<iid>`. */
+export function mergeRequestIdentity(value: unknown): string {
+  const row = (value ?? {}) as Record<string, unknown>;
+  return `${String(row.project_id)}!${String(row.iid)}`;
+}
+
 function mergeRequestExcerpt(value: unknown) {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     throw new Error('unexpected GitLab merge request row');

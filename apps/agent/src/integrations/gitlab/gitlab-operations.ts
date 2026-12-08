@@ -1623,7 +1623,7 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
   },
   {
     name: 'list_merge_requests',
-    description: `List merge requests, most recently updated first by default (state opened by default; also closed, merged, all). ${LIST_SCOPE_NOTE(formatList(MR_NARROWING_FILTERS))} Filters: author_username, assignee_username, reviewer_username, search, labels, milestone (title, or None/Any), draft, source_branch, target_branch, date ranges; order_by created_at or updated_at, sort asc or desc. merged_after/merged_before (RFC 3339) list what was merged in that window (state defaults to merged): use them, not updated_*, for "what changed". Results include a description excerpt, author, assignees, reviewers and merge status. Use get_merge_request for details. Follow the page_offset in an omission notice. ${DATE_NOTE} ${PROJECT_NOTE}`,
+    description: `List merge requests, most recently updated first by default (state opened by default; also closed, merged, all). ${LIST_SCOPE_NOTE(formatList(MR_NARROWING_FILTERS))} Filters: author_username, assignee_username, reviewer_username, search, labels, milestone (title, or None/Any), draft, source_branch, target_branch, date ranges; order_by created_at or updated_at, sort asc or desc. merged_after/merged_before (RFC 3339) list what was merged in that window (state defaults to merged): use them, not updated_*, for "what changed". Results include a description excerpt, author, assignees, reviewers and merge status. Use get_merge_request for details. Continue a partial page with the same filters and the page_offset and page_token in its omission notice. ${DATE_NOTE} ${PROJECT_NOTE}`,
   },
   {
     name: 'get_merge_request',
