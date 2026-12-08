@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: 26.14.0
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: T0 typecheck
@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: 26.14.0
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: T1 agent tests
@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: 26.14.0
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: T1 package tests
@@ -86,7 +86,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: 26.14.0
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Pull the pinned PostgreSQL image
@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.13.1
+          node-version: 26.14.0
           cache: npm
       - run: npm ci --no-audit --no-fund
       # T3 `tools` runs the local native-answer, cli-runtime and egress images; `application`
