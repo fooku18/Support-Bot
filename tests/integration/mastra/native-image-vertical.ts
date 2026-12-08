@@ -326,7 +326,11 @@ const server = http.createServer(async (req, res) => {
     json({ ok: true, message_ts: `1794700000.${String(ephemeral.length).padStart(6, '0')}` });
     return;
   }
-  if (path === '/api/chat.postMessage' && !api.get('metadata')) {
+  if (
+    path === '/api/chat.postMessage' &&
+    (!api.get('metadata') ||
+      JSON.parse(api.get('metadata')!).event_type === 'support_agent_run_status')
+  ) {
     statuses.push(Object.fromEntries(api));
     json({ ok: true, ts: `1794700002.${String(statuses.length).padStart(6, '0')}` });
     return;
