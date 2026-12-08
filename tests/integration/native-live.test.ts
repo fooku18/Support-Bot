@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -3417,7 +3418,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
   });
 
   it('keeps the coding mode when it switches and restores the model mode', async () => {
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'model-coding-'));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'model-coding-'));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
@@ -4170,7 +4171,7 @@ describe('sandbox scenarios', () => {
   });
 
   it('switches to sandbox mode for the scenario and always restores off', async () => {
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'sandbox-mode-'));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'sandbox-mode-'));
     try {
       fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
       const calls: string[] = [];
@@ -4957,7 +4958,7 @@ describe('publish scenarios', () => {
   });
 
   it('switches to publish mode for the scenario and always restores off', async () => {
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'publish-mode-'));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'publish-mode-'));
     try {
       fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
       const calls: string[] = [];
@@ -5428,7 +5429,7 @@ describe('live-test GitLab project fixtures', () => {
     expect(ci.lint.rules).toEqual([{ if: '$CI_PIPELINE_SOURCE == "merge_request_event"' }]);
     expect(ci.lint.script).toHaveLength(1);
     // The job's script under POSIX sh in a synthetic repository.
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'lint-fixture-'));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'lint-fixture-'));
     try {
       const git = (...args: string[]) =>
         expect(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status).toBe(0);
@@ -5502,7 +5503,7 @@ describe('explore scenarios', () => {
   });
 
   it('switches the coding mode for the scenario and always restores off', async () => {
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'coding-mode-'));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'coding-mode-'));
     try {
       fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
       const calls: string[] = [];
@@ -5575,7 +5576,7 @@ describe('explore scenarios', () => {
 });
 describe('the environment lock around mode switches', () => {
   const setup = () => {
-    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'switch-lock-'));
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'switch-lock-'));
     fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
     const composeProject = `native-lock-${path.basename(dir).toLowerCase()}`;
     const lockPath = environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST });
@@ -5762,7 +5763,7 @@ it.each(['directory', 'project', 'port', 'disabled', 'direct-disabled', 'endpoin
   'L2 refuses %s before running any stack command',
   async (reason) => {
     const f = fixture();
-    const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-target-'));
+    const home = fs.mkdtempSync(path.join(tmpdir(), 'mcp-target-'));
     const designated = path.join(home, 'support-agent-mcp-test');
     fs.symlinkSync(reason === 'directory' ? home : f.root, designated);
     const os = await import('node:os');
@@ -5920,7 +5921,7 @@ it.each(['match', 'missing', 'classification', 'duplicate'])(
 async function l2EvidenceFixture() {
   const f = fixture();
   f.setMode('stub');
-  const home = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'mcp-evidence-'));
+  const home = fs.mkdtempSync(path.join(tmpdir(), 'mcp-evidence-'));
   fs.symlinkSync(f.root, path.join(home, 'support-agent-mcp-test'));
   const os = await import('node:os');
   const homedir = vi.spyOn(os.default, 'homedir').mockReturnValue(home);
