@@ -35,7 +35,7 @@ import {
   cleanupFixtures,
   closedPort,
   egressProxy,
-  freePort,
+  freePorts,
   httpServer,
   httpsFiles,
   httpsOrigin,
@@ -122,7 +122,7 @@ async function testFixture(
   delete lock.packages['node_modules/ms'];
   const manifest = JSON.parse(DEVELOP_FIXTURE['package.json']!);
   manifest.dependencies = { 'check-dep': '1.0.0' };
-  const [web, api] = [await freePort(), await freePort()];
+  const [web, api] = await freePorts(2);
   const files: Record<string, string> = {
     ...DEVELOP_FIXTURE,
     'package.json': JSON.stringify(manifest, null, 2),

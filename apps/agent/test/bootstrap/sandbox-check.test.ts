@@ -16,7 +16,7 @@ import {
   certificate,
   cleanupFixtures,
   egressProxy,
-  freePort,
+  freePorts,
   httpsOrigin,
 } from '../infrastructure/sandbox/check-fixtures.js';
 import { POD_YAML, PVC_YAML } from '../infrastructure/sandbox/template-fixtures.js';
@@ -279,7 +279,7 @@ describe('the command', () => {
       },
     });
     // No dependency (npm ci offline) and ports free here; the steps are the develop tests'.
-    const [web, api] = [await freePort(), await freePort()];
+    const [web, api] = await freePorts(2);
     const lock = JSON.parse(DEVELOP_FIXTURE['package-lock.json']!);
     lock.packages = { '': { name: lock.name, version: lock.version } };
     const fixture = {
