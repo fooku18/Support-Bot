@@ -113,7 +113,7 @@ export function validateScenario(value, file) {
       Object.keys(value.steps[0]).some((k) => !['prompt', 'contains'].includes(k)))
   )
     fail('invalid_mcp_instance_check');
-  if (!l2 && /\bSTUB_MCP\b/.test(JSON.stringify(value))) fail('stub_scenario_needs_no_tools');
+  if (!l2 && /STUB_MCP\b/.test(JSON.stringify(value))) fail('stub_scenario_needs_no_tools');
   const keys = (v, allowed) =>
     v &&
     typeof v === 'object' &&
@@ -3600,7 +3600,7 @@ async function runOneInMode({ root, values, deps }) {
   let codingState;
   try {
     const raw = JSON.parse(fs.readFileSync(path.resolve(values.scenario), 'utf8'));
-    if (raw.name === 'mcp-org-chart' || /\bSTUB_MCP\b/.test(JSON.stringify(raw))) {
+    if (raw.name === 'mcp-org-chart' || /STUB_MCP\b/.test(JSON.stringify(raw))) {
       if (path.resolve(values.scenario) !== path.join(repoRoot, l2Path)) return 2;
       validateScenario(raw, values.scenario);
     }

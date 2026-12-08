@@ -5558,6 +5558,18 @@ describe('explicit MCP instance check', () => {
     expect(validateScenario(scenario, file)).toEqual(scenario);
     expect(() => validateScenario(scenario)).toThrow('stub_scenario_needs_no_tools');
     expect(() =>
+      validateScenario({
+        ...scenario,
+        steps: [
+          {
+            ...scenario.steps[0],
+            prompt: `STUB_HOLD 30
+${scenario.steps[0].prompt}`,
+          },
+        ],
+      }),
+    ).toThrow('stub_scenario_needs_no_tools');
+    expect(() =>
       validateScenario(
         { ...scenario, steps: [{ ...scenario.steps[0], prompt: 'STUB_MCP other read {}' }] },
         file,
