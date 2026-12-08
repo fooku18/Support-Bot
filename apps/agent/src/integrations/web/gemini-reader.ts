@@ -210,5 +210,11 @@ export async function readWebPage(
     '',
     reading.slice(0, MAX_TEXT_CHARS) +
       (cut || reading.length > MAX_TEXT_CHARS ? '\n[…truncated]' : ''),
+    ...(/^NOT_ON_PAGE\b/.test(reading)
+      ? [
+          '',
+          'This page does not answer the question. That is no evidence that it did not happen: a page can show only part of a list or load its content by script.',
+        ]
+      : []),
   ].join('\n');
 }

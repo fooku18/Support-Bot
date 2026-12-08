@@ -157,6 +157,17 @@ describe('page reads', () => {
     expect(String(init.body)).not.toContain(KEY);
   });
 
+  it('says that a page without the answer is no evidence of absence, and only then', async () => {
+    const hint = 'That is no evidence that it did not happen';
+    const missing = await read(
+      reader(() => json(answer('NOT_ON_PAGE The page lists incidents from July 27 on.'))).value,
+    );
+    expect(missing).toContain('NOT_ON_PAGE The page lists incidents');
+    expect(missing).toContain(hint);
+    const found = await read(reader(() => json(answer('The port is 8123.'))).value);
+    expect(found).not.toContain(hint);
+  });
+
   it('accepts a redirected page and reports both URLs', async () => {
     const f = reader(() =>
       json(
