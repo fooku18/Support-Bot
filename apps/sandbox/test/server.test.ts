@@ -205,7 +205,7 @@ describe('start and stop', () => {
     const marker = path.join(h.workspace, '.sandbox', 'clean-stop');
     expect(fs.existsSync(marker)).toBe(false);
     const started = await call(daemon, 'POST', '/v1/processes', {
-      json: { command: 'echo $$ > pid; exec sleep 30' },
+      json: { command: 'echo $$ > pid.tmp && mv pid.tmp pid; exec sleep 30' },
     });
     const id = (started.body as { id: string }).id;
     const pidFile = path.join(h.workspace, 'pid');
