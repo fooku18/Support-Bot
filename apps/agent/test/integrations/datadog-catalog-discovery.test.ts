@@ -31,7 +31,7 @@ describe('Datadog catalog discovery', () => {
   });
 
   it.each([{}, { search: '   ' }, { names: ['unknown'] }, { names: ['read_1'], search: 'metric' }])(
-    'refuses an ambiguous, empty or unavailable selection without returning the catalog',
+    'refuses an ambiguous, empty or unavailable selection without returning the catalog: %o',
     (input) => {
       const result = describeDatadogCatalog(catalog, input);
       expect(result.ok).toBe(false);

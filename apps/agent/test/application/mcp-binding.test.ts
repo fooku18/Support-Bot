@@ -62,7 +62,7 @@ it.each([
   { ready: false },
   { toolCatalogHash: '1'.repeat(32) },
   { tools: [{ ...tools[0], inputSchema: { type: 'object' } }] },
-])('compares the catalog to the compiled assignment and served schemas', (change) => {
+])('compares the catalog to the compiled assignment and served schemas: %o', (change) => {
   expect(() => verifyMcpServer(assigned, { ...wire, ...change })).toThrow('unavailable');
 });
 it('checks per-server grants for describe and call, hides prose and validates before dispatch', async () => {

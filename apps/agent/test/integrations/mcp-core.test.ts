@@ -93,7 +93,7 @@ it.each(['auto', 'custom'] as const)(
 );
 
 it.each([{ $async: true }, { $schema: 'https://example.invalid/schema' }])(
-  'refuses unsupported input and output validators',
+  'refuses unsupported input and output validators: %o',
   (keywords) => {
     const schema = { type: 'object', ...keywords };
     const catalog = partitionMcpCatalog([{ name: 'read', inputSchema: schema }], {
@@ -298,7 +298,7 @@ it('validates successful structured output from each discovery page and after re
 const bounds = { timeoutMs: 1000, maxOutputBytes: 256 };
 
 it.each(['Q7jV9xZ2pL4sD6wB'.repeat(300), '918374625019', '918374625019918374'])(
-  'removes synthetic credential echoes across discovery, readiness, catalog and calls',
+  'removes synthetic credential echoes across discovery, readiness, catalog and calls (token %$)',
   async (token) => {
     const echoValue = /^\d+$/.test(token) ? Number(token) : token;
     const chunks = new Set(

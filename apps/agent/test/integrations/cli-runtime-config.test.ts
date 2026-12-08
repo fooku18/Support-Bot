@@ -63,30 +63,33 @@ const refused: Array<{ env: Record<string, string>; reason: string }> = [
   })),
 ];
 
-it.each(refused)('config-check and startup refuse alike: $reason', async ({ env, reason }) => {
-  const lines: string[] = [];
-  expect(
-    runCliRuntimeConfigCheck(['--offline', '--role', 'cli-runtime'], env, (line) =>
-      lines.push(line),
-    ),
-  ).toBe(1);
-  expect(lines).toHaveLength(1);
-  expect(lines[0]).not.toContain('synthetic-pasted-secret');
-  expect(lines[0]).toContain(`config-check: cli-runtime configuration refused: ${reason}`);
-  // Startup reads process.env: replace every variable the rules look at.
-  for (const name of [
-    'CLI_RUNTIME_TOKEN',
-    'CLI_RUNTIME_PORT',
-    'EGRESS_PROXY_URL',
-    'MCP_DENY_CIDRS',
-    'MCP_MESH_ROUTED_HOSTS',
-    'MCP_EGRESS_PROXY_URL',
-    'CODING_PUBLISH',
-    ...FORBIDDEN_CLI_RUNTIME_ENV,
-  ])
-    vi.stubEnv(name, env[name] ?? '');
-  await expect(startCliRuntimeServer()).rejects.toThrow(reason);
-});
+it.each(refused)(
+  'config-check and startup refuse alike: $reason (row %$)',
+  async ({ env, reason }) => {
+    const lines: string[] = [];
+    expect(
+      runCliRuntimeConfigCheck(['--offline', '--role', 'cli-runtime'], env, (line) =>
+        lines.push(line),
+      ),
+    ).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('synthetic-pasted-secret');
+    expect(lines[0]).toContain(`config-check: cli-runtime configuration refused: ${reason}`);
+    // Startup reads process.env: replace every variable the rules look at.
+    for (const name of [
+      'CLI_RUNTIME_TOKEN',
+      'CLI_RUNTIME_PORT',
+      'EGRESS_PROXY_URL',
+      'MCP_DENY_CIDRS',
+      'MCP_MESH_ROUTED_HOSTS',
+      'MCP_EGRESS_PROXY_URL',
+      'CODING_PUBLISH',
+      ...FORBIDDEN_CLI_RUNTIME_ENV,
+    ])
+      vi.stubEnv(name, env[name] ?? '');
+    await expect(startCliRuntimeServer()).rejects.toThrow(reason);
+  },
+);
 
 it('accepts a clean configuration with its admitted hosts and port', () => {
   const lines: string[] = [];

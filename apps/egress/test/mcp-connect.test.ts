@@ -20,7 +20,7 @@ it.each([
   { ADMIN_INTERNAL_TOKEN: '' },
   { ADMIN_INTERNAL_TOKEN: 'short' },
   { SUPPORT_AGENT_MCP_SUBNET: '0.0.0.0/0' },
-])('refuses invalid listener configuration', (patch) => {
+])('refuses invalid listener configuration: %j', (patch) => {
   expect(() => mcpEgressConfiguration({ ...env, ...patch })).toThrow();
 });
 

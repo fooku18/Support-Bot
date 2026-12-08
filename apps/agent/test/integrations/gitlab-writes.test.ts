@@ -164,7 +164,7 @@ describe('create_merge_request', () => {
     [{ remove_source_branch: true }, /unknown argument "remove_source_branch"/],
     [{ assignee_ids: [1] }, /unknown argument "assignee_ids"/],
     [{ draft: 'yes' }, /draft must be a boolean/],
-  ])('refuses %j', (fields, message) => {
+  ])('refuses %j (%s)', (fields, message) => {
     expect(() => create(fields)).toThrow(message);
   });
 
@@ -326,7 +326,7 @@ describe('update_merge_request', () => {
       { title: '[Draft] (Draft) ', expected_title: 'T' },
       /title must have text besides a draft mark/,
     ],
-  ])('refuses %j', (fields, message) => {
+  ])('refuses %j (%s)', (fields, message) => {
     expect(() => update(fields)).toThrow(message);
   });
 });

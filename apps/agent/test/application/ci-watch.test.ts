@@ -3968,7 +3968,7 @@ describe('comparison with the recorded target commit', () => {
     ['inconclusive', failure + '\nunknown assertion'],
     ['inconclusive', 'src/new.ts:1: extra MR failure' + '\n'.repeat(49_000) + failure],
     ['inconclusive', failure + '\n' + failure],
-  ])('reports %s in the normal fix prompt', async (outcome, trace) => {
+  ])('reports %s in the normal fix prompt (row %$)', async (outcome, trace) => {
     const p = poller();
     setup(p, trace);
     await p.pass(hooks);

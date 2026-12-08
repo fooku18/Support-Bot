@@ -8,5 +8,6 @@ export default defineConfig({
     // Code Mode's isolated-vm needs this flag in the process that creates isolates.
     pool: 'forks',
     execArgv: ['--no-node-snapshot'],
+    taskTitleValueFormatTruncate: 100,
   },
 });

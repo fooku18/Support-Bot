@@ -150,7 +150,7 @@ it.each([
   ['malformed', () => Promise.resolve(Response.json(null))],
   ['malformed', () => Promise.resolve(new Response('not json'))],
 ])(
-  'answers the requester and stays silent for others when the model is unavailable: %s',
+  'answers the requester and stays silent for others when the model is unavailable: %s (row %$)',
   async (failure, result) => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(result);
     await expect(createReplyDecider(env)!('and for yesterday?', false, true)).resolves.toEqual({

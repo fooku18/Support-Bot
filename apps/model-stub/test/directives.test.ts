@@ -247,7 +247,7 @@ it.each([
   '👤 Lookup failed. Contact support at support@example.invalid',
   'Contact me at person@example.invalid for details',
   '👤 root@example.invalid\n└── 👤 child@example.invalid',
-])('rejects prose or a tree exceeding the requested depth', (tree) => {
+])('rejects prose or a tree exceeding the requested depth: %j', (tree) => {
   expect(
     mcpResultMarker(
       JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } }),
@@ -269,7 +269,7 @@ it('derives depth and node count from connected branches', () => {
 it.each([
   '└── Lookup failed. Contact support at support@example.invalid',
   '├── 👤 child@example.invalid\n│   └── Lookup failed. Contact support at support@example.invalid',
-])('rejects a malformed descendant record', (children) => {
+])('rejects a malformed descendant record: %j', (children) => {
   const tree = '👤 root@example.invalid\n' + children;
   const response = JSON.stringify({ result: { ok: true, output: JSON.stringify([{ tree }]) } });
   expect(mcpResultMarker(response, '{"max_depth":3}')).toBe('STUB_MCP_ERROR');
