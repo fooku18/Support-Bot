@@ -133,6 +133,14 @@ function counted(input: AsyncIterable<Uint8Array>): {
   };
 }
 
+const treeDigest = (root: string, files: TreeManifestEntry[]): string =>
+  manifestDigest({
+    version: TREE_TRANSFER_VERSION,
+    root,
+    files,
+    totalBytes: files.reduce((sum, entry) => sum + entry.size, 0),
+  });
+
 /**
  * The checkouts under `/workspace/<slug>`. Each is a git repository of its
  * own at `/workspace/<slug>/.git` (remote-less, owned by the command
@@ -727,12 +735,7 @@ export class Checkouts {
       const { dir, base } = this.existing(slug);
       const { entries: files, unreadable } = await this.current(slug, dir);
       if (unreadable[0] !== undefined) throw unreadable[0];
-      return manifestDigest({
-        version: TREE_TRANSFER_VERSION,
-        root: base.root,
-        files,
-        totalBytes: files.reduce((sum, entry) => sum + entry.size, 0),
-      });
+      return treeDigest(base.root, files);
     });
   }
 
@@ -780,6 +783,7 @@ export class Checkouts {
           .slice(0, MAX_OMITTED)
           .map((entryPath) => entryPath.slice(0, 1024)),
         reason: reason.slice(0, 1000),
+        digest: null,
       });
       const scratch = `${SANDBOX_SCRATCH_DIR}/`;
       if (
@@ -842,7 +846,14 @@ export class Checkouts {
           });
         }
         return validateWorkChanges(
-          { files, deleted, complete: true, omitted: [], reason: null },
+          {
+            files,
+            deleted,
+            complete: true,
+            omitted: [],
+            reason: null,
+            digest: treeDigest(base.root, current),
+          },
           bounds,
         );
       } catch (err) {

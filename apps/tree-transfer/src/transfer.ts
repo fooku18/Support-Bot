@@ -1037,6 +1037,7 @@ export interface WorkChanges {
   omitted: string[];
   /** Why an incomplete change set was not returned (path-specific); null when complete. */
   reason: string | null;
+  digest: string | null;
 }
 
 export interface WorkChangeBounds {
@@ -1079,7 +1080,7 @@ export function validateWorkChanges(parsed: unknown, bounds: WorkChangeBounds): 
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
     throw new TransferError('changes are not an object');
   const value = parsed as Record<string, unknown>;
-  exactKeys(value, ['files', 'deleted', 'complete', 'omitted', 'reason'], 'changes');
+  exactKeys(value, ['files', 'deleted', 'complete', 'omitted', 'reason', 'digest'], 'changes');
   if (typeof value.complete !== 'boolean') throw new TransferError('changes.complete is invalid');
   if (value.reason !== null && (typeof value.reason !== 'string' || value.reason.length > 1000))
     throw new TransferError('changes.reason is invalid');
@@ -1094,15 +1095,19 @@ export function validateWorkChanges(parsed: unknown, bounds: WorkChangeBounds): 
   if (!value.complete) {
     if (value.files.length > 0 || value.deleted.length > 0)
       throw new TransferError('incomplete changes carry entries');
+    if (value.digest !== null) throw new TransferError('incomplete changes carry a digest');
     return {
       files: [],
       deleted: [],
       complete: false,
       omitted: value.omitted as string[],
       reason: (value.reason as string | null) ?? 'changes could not be returned',
+      digest: null,
     };
   }
   if (value.reason !== null) throw new TransferError('complete changes carry a reason');
+  if (typeof value.digest !== 'string' || !/^[0-9a-f]{64}$/.test(value.digest))
+    throw new TransferError('changes.digest is invalid');
   if (value.files.length > bounds.maxFiles)
     throw new TransferError(`changes exceed the file-count bound (${bounds.maxFiles})`);
   if (value.deleted.length > (bounds.maxDeleted ?? bounds.maxFiles))
@@ -1157,5 +1162,5 @@ export function validateWorkChanges(parsed: unknown, bounds: WorkChangeBounds): 
     seen.add(entryPath);
     return entryPath;
   });
-  return { files, deleted, complete: true, omitted: [], reason: null };
+  return { files, deleted, complete: true, omitted: [], reason: null, digest: value.digest };
 }

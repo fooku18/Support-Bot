@@ -459,7 +459,7 @@ export function createSandboxWorkspace(
         beforeToolCall: () => options.authorize(),
         afterToolCall: async () => {
           const slugs = filesystem.takeDirty();
-          if (slugs.length > 0) await session.syncMirror(slugs);
+          if (slugs.length > 0) await session.syncMirror(slugs, { singleWalk: true });
           await options.authorize();
         },
       },

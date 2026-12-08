@@ -60,7 +60,7 @@ describe('static provider lifecycle', () => {
     await provider.reconcile();
     const first = await provider.acquire(WS1);
     expect(await new DaemonClient(first.endpoint, first.token).health()).toMatchObject({
-      protocol: 3,
+      protocol: 4,
     });
     expect(first).toMatchObject({ resumed: false, adopted: false, podName: null, claimUid: null });
     await provider.suspend(WS1);

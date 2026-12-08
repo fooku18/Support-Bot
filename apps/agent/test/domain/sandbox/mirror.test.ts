@@ -170,6 +170,7 @@ describe('the checkout mirror', () => {
       complete: true,
       omitted: [],
       reason: null,
+      digest: 'f'.repeat(64),
     });
     const file = (p: string) => ({ ...good, path: p });
     const link = (p: string, target: string) => ({

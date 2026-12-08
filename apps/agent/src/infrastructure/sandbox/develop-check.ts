@@ -237,6 +237,8 @@ export async function developSteps(ctx: DevelopContext): Promise<void> {
     const mirrorDigest = await mirror.digest();
     if (mirrorDigest !== daemonDigest || applied.digest !== daemonDigest)
       problems.push("the mirror's digest differs from the daemon's");
+    if (changes.digest !== daemonDigest)
+      problems.push("the change set's digest differs from the daemon's");
     if (problems.length > 0) throw new StepFailure(problems.join('; '));
     return {
       files: upload.files,

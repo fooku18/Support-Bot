@@ -391,7 +391,7 @@ describe('protocol edges', () => {
 
   it('decodes a multibyte path split across two chunks exactly (B1-R4-01)', async () => {
     const line = Buffer.from(
-      `${JSON.stringify({ result: { files: [], deleted: ['café.txt'], complete: true, omitted: [], reason: null } })}\n`,
+      `${JSON.stringify({ result: { files: [], deleted: ['café.txt'], complete: true, omitted: [], reason: null, digest: 'a'.repeat(64) } })}\n`,
     );
     // Split inside the two bytes of "é".
     const cut = line.indexOf(Buffer.from('é')) + 1;

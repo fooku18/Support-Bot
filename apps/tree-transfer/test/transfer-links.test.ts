@@ -435,7 +435,14 @@ describe('v2 stream with links', () => {
 
 describe('WorkChanges union', () => {
   const bounds = { maxFiles: 10, maxFileBytes: 100, maxTotalBytes: 200 };
-  const base = { files: [], deleted: [], complete: true, omitted: [], reason: null };
+  const base = {
+    files: [],
+    deleted: [],
+    complete: true,
+    omitted: [],
+    reason: null,
+    digest: 'a'.repeat(64),
+  };
 
   it('accepts files and links and keeps the union exact', () => {
     const parsed = validateWorkChanges(
@@ -489,10 +496,20 @@ describe('WorkChanges union', () => {
       },
       { ...base, complete: 'yes' },
       { ...base, files: [{ kind: 'symlink', path: 'a', mode: '120000', target: 'x'.repeat(201) }] },
-      { files: [], deleted: [], complete: true, omitted: [] },
+      { files: [], deleted: [], complete: true, omitted: [], digest: 'a'.repeat(64) },
+      { files: [], deleted: [], complete: true, omitted: [], reason: null },
+      { ...base, digest: null },
+      { ...base, digest: 'A'.repeat(64) },
+      { ...base, complete: false, reason: 'too large', digest: 'a'.repeat(64) },
     ];
     for (const value of bad)
       expect(() => validateWorkChanges(value, bounds)).toThrow(TransferError);
+  });
+
+  it('carries the digest of a complete change set and none of an incomplete one', () => {
+    expect(validateWorkChanges(base, bounds).digest).toBe('a'.repeat(64));
+    const incomplete = { ...base, complete: false, reason: 'too large', digest: null };
+    expect(validateWorkChanges(incomplete, bounds).digest).toBeNull();
   });
 
   it('checks the base64 of a large file without overflowing the stack', () => {

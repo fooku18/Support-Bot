@@ -71,6 +71,7 @@ import {
   DaemonError,
   daemonRefused,
   workspaceSettled,
+  type ChangesResponse,
   type WorkspaceReport,
 } from './daemon-client.js';
 import type { DockerCheckResult } from '../../../../sandbox/src/protocol.js';
@@ -769,21 +770,24 @@ export class SandboxSession {
    * checkout whose change set was refused; those keep their last accepted
    * mirror, the others are synced.
    */
-  async syncMirror(slugs?: string[]): Promise<Record<string, string>> {
-    const result = await this.serialized(async () => this.syncLocked(slugs));
+  async syncMirror(
+    slugs?: string[],
+    options: { singleWalk?: boolean } = {},
+  ): Promise<Record<string, string>> {
+    const result = await this.serialized(async () => this.syncLocked(slugs, options.singleWalk));
     const refused = Object.values(result.refused);
     if (refused.length > 0) throw new SandboxSessionError('mirror', refused.join('\n'));
     return result.digests;
   }
 
-  private async syncLocked(slugs?: string[]): Promise<SyncResult> {
+  private async syncLocked(slugs?: string[], singleWalk = false): Promise<SyncResult> {
     const client = await this.readyLocked();
     const wanted = slugs === undefined ? null : new Set(slugs);
     const result: SyncResult = { digests: {}, refused: {} };
     for (const record of this.records()) {
       if (wanted !== null && !wanted.has(record.slug)) continue;
       try {
-        result.digests[record.slug] = await this.syncCheckout(client, record.slug);
+        result.digests[record.slug] = await this.syncCheckout(client, record.slug, singleWalk);
       } catch (error) {
         if (!(error instanceof MirrorRefusal)) throw this.wrapUnreachable(error);
         this.options.log.warn(
@@ -796,10 +800,14 @@ export class SandboxSession {
   }
 
   /** One checkout's sync; a mismatch (files changed while read) is tried once more. */
-  private async syncCheckout(client: DaemonClient, slug: string): Promise<string> {
+  private async syncCheckout(
+    client: DaemonClient,
+    slug: string,
+    singleWalk: boolean,
+  ): Promise<string> {
     const mirror = this.mirror(slug);
     for (let attempt = 1; ; attempt += 1) {
-      let changes: unknown;
+      let changes: ChangesResponse;
       try {
         changes = await client.changes(slug, this.options.signal);
       } catch (error) {
@@ -818,10 +826,12 @@ export class SandboxSession {
         }
         throw error;
       }
-      const complete = (changes as { complete: boolean }).complete;
-      const daemonDigest = complete ? await this.daemonDigest(client, slug) : '';
+      const digest =
+        singleWalk || !changes.complete
+          ? (changes.digest ?? '')
+          : await this.daemonDigest(client, slug);
       try {
-        return (await mirror.apply(changes, daemonDigest)).digest;
+        return (await mirror.apply(changes, digest)).digest;
       } catch (error) {
         if (!(error instanceof MirrorRefusal) || error.kind !== 'mismatch' || attempt >= 2)
           throw error;

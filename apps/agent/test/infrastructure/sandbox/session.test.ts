@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initContextStorage } from '@mastra/core/observability/context-storage';
 import {
   executeWithContext,
@@ -25,6 +25,7 @@ import {
   readGitDependencies,
   recordGitDependency,
 } from '../../../src/domain/sandbox/git-dependencies.js';
+import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import { SandboxSessionError } from '../../../src/infrastructure/sandbox/session.js';
 import { SETTLED } from './fake-daemon.js';
 import {
@@ -37,6 +38,7 @@ import {
 } from './session-fixtures.js';
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cleanupHarnesses();
   cleanupSessionFixtures();
 });
@@ -73,7 +75,9 @@ describe('the sandbox session', () => {
     expect(f.uploads()).toBe(1);
     fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'edited in the sandbox\n');
     writeTree(f.sandboxDir(), { '.env': 'TOKEN=local\n', 'src/new.js': 'new\n' });
-    const digests = await session.syncMirror();
+    const reports = vi.spyOn(DaemonClient.prototype, 'workspace');
+    const digests = await session.syncMirror([SLUG], { singleWalk: true });
+    expect(reports).not.toHaveBeenCalled();
     expect(fs.readFileSync(path.join(f.mirrorDir, 'README.md'), 'utf8')).toBe(
       'edited in the sandbox\n',
     );
@@ -81,6 +85,12 @@ describe('the sandbox session', () => {
     expect(fs.existsSync(path.join(f.mirrorDir, '.env'))).toBe(false);
     expect(digests[SLUG]).toBe(await mirrorDigest(f.mirrorDir));
     expect(digests[SLUG]).toBe((await f.client().workspace()).checkouts[SLUG]?.digest);
+    reports.mockClear();
+    fs.writeFileSync(path.join(f.sandboxDir(), 'README.md'), 'published\n');
+    const twoWalks = await session.syncMirror([SLUG]);
+    expect(reports).toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(f.mirrorDir, 'README.md'), 'utf8')).toBe('published\n');
+    expect(twoWalks[SLUG]).toBe(await mirrorDigest(f.mirrorDir));
     expect(session.takeNotices()).toEqual([]);
   });
 

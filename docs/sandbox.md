@@ -26,8 +26,8 @@ request needs `Authorization: Bearer <SANDBOX_TOKEN>`, the health check too.
 The daemon listens only once `dockerd` is ready, so a `tcpSocket` readiness
 probe on 8080 means "ready for work".
 
-`GET /v1/health` answers `{protocol, version, revision}` (protocol 3 for
-acceptance recording import and scratch-file isolation). The agent refuses a
+`GET /v1/health` answers `{protocol, version, revision}` (protocol 4: a
+complete `changes` answer carries the tree digest of its walk). The agent refuses a
 daemon whose `protocol` differs from its own (the pod is deleted and both
 values are reported) and logs a different `revision`. The wire contract is
 [`apps/sandbox/src/protocol.ts`](../apps/sandbox/src/protocol.ts); the
@@ -329,7 +329,11 @@ uploaded. After every step that may change files (a file tool's write, a
 command, a stopped background process) the agent fetches the checkout's
 changes from the daemon (only files git doesn't ignore), validates them and
 applies them to the mirror as one batch, which counts only when the
-mirror's tree digest then equals the sandbox's. A change set that is
+mirror's tree digest then equals the sandbox's. After a file tool's write
+that digest is the one of the change set's own walk; every other step waits
+for a second walk (`GET /v1/workspace`), so a tree that a running process
+changed during the walk is refused before it can become evidence or be
+published. A change set that is
 incomplete (too large, unreadable), unsafe (a path out of the checkout, a
 link that leaves it, `.git`) or doesn't match is refused with what to do
 next, and the mirror stays as it was; an interrupted batch is rolled back on

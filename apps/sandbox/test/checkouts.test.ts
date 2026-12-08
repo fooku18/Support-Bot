@@ -385,6 +385,7 @@ describe('changes', () => {
       complete: true,
       omitted: [],
       reason: null,
+      digest: (await workspace(daemon)).checkouts.demo?.digest,
     });
 
     fs.writeFileSync(path.join(checkout, 'src/index.ts'), 'export const answer = 43;\n');
@@ -396,6 +397,9 @@ describe('changes', () => {
     // transfers; the same name deeper in the tree does.
     writeTree(checkout, { '.acceptance/after.webm': 'video\n', 'src/.acceptance/x': 'x\n' });
     const changes = await changesOf(daemon);
+    const report = await workspace(daemon);
+    expect(report.digestsPending).toBe(false);
+    expect(changes.digest).toBe(report.checkouts.demo?.digest);
     expect(changes.deleted).toEqual(['docs/readme.md']);
     expect(changes.files.map((entry) => entry.path).sort()).toEqual([
       'src/.acceptance/x',

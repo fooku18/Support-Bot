@@ -9,6 +9,7 @@
  * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` and
  * `DELETE /v1/compose-overrides` (additive: an older agent never calls
  * them). Protocol 3 reserves the acceptance scratch directory and adds media import.
+ * Protocol 4 adds the tree digest of the walk to a complete `changes` answer.
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -27,7 +28,7 @@
 import type { TransferPolicy, WorkChangeBounds } from '../../tree-transfer/src/transfer.js';
 
 /** Integer the agent and the daemon must agree on; a mismatch deletes the pod. */
-export const SANDBOX_PROTOCOL = 3;
+export const SANDBOX_PROTOCOL = 4;
 /** The daemon listens here, only after dockerd is ready. */
 export const SANDBOX_PORT = 8080;
 /** Media type of a checkout upload (`PUT /v1/checkouts/<slug>/tree`). */
