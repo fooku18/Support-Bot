@@ -778,12 +778,11 @@ describe('uploads over a file that cannot be inspected', () => {
     const head = git(checkout, 'rev-parse', 'main');
     const obsolete = path.join(checkout, 'docs/readme.md');
     const lstat = fs.lstatSync;
-    let inspections = 0;
-    // The check before the commit passes; the removal's own inspection (by its
-    // name in its pinned parent) fails.
+    // The check before the commit passes; the removal's own inspection fails.
     vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
-      const named = String(target).endsWith('/readme.md');
-      if (named && (inspections += 1) === 2) throw fsError('EIO', 'lstat', obsolete);
+      if (String(target).endsWith('/readme.md') && target !== obsolete) {
+        throw fsError('EIO', 'lstat', obsolete);
+      }
       return lstat(target, options);
     }) as typeof fs.lstatSync);
     const rest = withoutReadme();

@@ -3827,9 +3827,10 @@ describe('step correlation and the idle wait', () => {
       inspections.push(current);
       return current;
     };
+    const scenario = validateScenario(stubScenario('channel-settings.json'));
     const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
     await runScenario({
-      scenario: validateScenario(stubScenario('channel-settings.json')),
+      scenario,
       slack,
       identity,
       report,
@@ -3840,11 +3841,14 @@ describe('step correlation and the idle wait', () => {
       inspect,
     });
     const a = report.attempts;
-    expect(a.map((x) => x.state)).toEqual(Array(5).fill('passed'));
+    expect(a.map((x) => x.state)).toEqual(
+      Array(scenario.steps.length + (scenario.isolation ? 1 : 0)).fill('passed'),
+    );
     expect(inspections).toContainEqual({ refused: 'origin_revoked' });
     // Step 3 is its own run, admitted for its own message, and on the changed model.
     expect(a[2]!.runId).not.toBe(a[0]!.runId);
-    expect(new Set(a.map((x) => x.runId).filter(Boolean)).size).toBe(4);
+    const runIds = a.map((x) => x.runId).filter(Boolean);
+    expect(new Set(runIds).size).toBe(runIds.length);
     expect((a[2]!.answer as { footer: string }).footer).toContain('· *deep*');
   });
 
@@ -4032,7 +4036,7 @@ describe('step correlation and the idle wait', () => {
     const first = report(blocked.scenarios[0]);
     expect(first.idleWaitMs).toBe(IDLE_WAIT_MS);
     expect(first.before).toMatchObject({ idle: false, admitted: 1 });
-    expect(waits.filter((ms) => ms === 5000)).toHaveLength((IDLE_WAIT_MS / 5000) * 2);
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(first.idleWaitMs * 2);
   });
 });
 

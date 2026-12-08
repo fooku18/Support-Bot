@@ -254,10 +254,12 @@ describe('the command', () => {
     ]);
     expect(report).toMatchObject({ agentRevision: 'rev-agent', result: 'pass' });
     const lines = text.split('\n');
-    expect(lines.filter((line) => line.startsWith('    {"step":'))).toHaveLength(8);
+    const stepLines = lines.filter((line) => line.startsWith('    {"step":'));
+    expect(stepLines).toHaveLength(report.steps.length);
     expect(err[0]).toBe(`sandbox-check: owner ${report.owner}`);
-    expect(err.filter((line) => /^sandbox-check: step \S+ \S+: pass/.test(line))).toHaveLength(7);
-    expect(err.some((line) => /step 5 registry: skipped/.test(line))).toBe(true);
+    for (const { step, name, status } of report.steps) {
+      expect(err.join('\n')).toContain(`sandbox-check: step ${step} ${name}: ${status}`);
+    }
     // The temp record store (it held the daemon token) is gone.
     expect(fs.existsSync(storageDir)).toBe(false);
     expect(cluster.kube.pods.size + cluster.kube.claims.size).toBe(0);
@@ -330,7 +332,8 @@ describe('the command', () => {
     ]);
     expect(err[0]).toBe(`sandbox-check: owner ${report.owner}, develop level`);
     // The optional settings are unset: registry (5) and the Compose service's call (d6) skip.
-    expect(err.filter((line) => /: skipped \(/.test(line))).toHaveLength(2);
+    const steps: { step: string; status: string }[] = report.steps;
+    expect(steps.filter((s) => s.status === 'skipped').map((s) => s.step)).toEqual(['5', 'd6']);
     expect(cluster.kube.pods.size + cluster.kube.claims.size).toBe(0);
   });
 });

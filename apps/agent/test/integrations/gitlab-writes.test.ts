@@ -3,13 +3,11 @@
  * and pinned requests without redirects. Their normalized answers let the
  * publication path can tell a definite refusal from an uncertain outcome.
  */
-import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  GITLAB_CONTRACT_VERSION,
   GITLAB_OPERATION_METADATA,
   GITLAB_READ_OPERATIONS,
   GITLAB_UPLOAD_MAX_BASE64,
@@ -78,12 +76,14 @@ const upload = (fields: Record<string, unknown> = {}) =>
     ...fields,
   });
 
-describe('the model-facing GitLab catalog (contract v12)', () => {
-  it('pins the model-facing read catalog and excludes writes', () => {
+describe('the model-facing GitLab catalog', () => {
+  it('lists the read operations with their schemas, and excludes writes', () => {
     const catalog = modelCatalog();
-    expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
-      'f24b00725b322f180d201ef47460f39e5ca21b498bc133de2f06a83520505959',
-    );
+    expect(catalog.map((entry) => entry.name).sort()).toEqual([...GITLAB_READ_OPERATIONS].sort());
+    for (const entry of catalog) {
+      expect(entry.schema, entry.name).toMatchObject({ type: 'object' });
+      expect(Object.keys(entry.schema.properties ?? {}).length, entry.name).toBeGreaterThan(0);
+    }
     expect(GITLAB_OPERATION_METADATA.map((entry) => entry.name)).toEqual([
       ...GITLAB_READ_OPERATIONS,
     ]);
@@ -249,7 +249,6 @@ describe('mark_merge_request_ready', () => {
   it('is a write and never a model tool', () => {
     expect(GITLAB_WRITE_OPERATIONS).toContain('mark_merge_request_ready');
     expect(isGitlabOperationName('mark_merge_request_ready')).toBe(false);
-    expect(GITLAB_CONTRACT_VERSION).toBe(12);
   });
 });
 

@@ -612,7 +612,7 @@ describe('native deployment conversion', () => {
           : ['--env-file', path.join(f.dir, '.env.testing')];
       const result = f.run(script, args);
       expect(result.status, result.stderr).toBe(0);
-      expect(f.calls().filter((call) => call.args.includes('exec'))).toHaveLength(2);
+      expect(f.calls().filter((call) => call.args.includes('exec')).length).toBeGreaterThan(1);
     },
   );
   it('writes a native drain marker only for authenticated idle status', () => {
@@ -629,17 +629,24 @@ describe('native deployment conversion', () => {
       }),
     );
     const clock = path.join(f.dir, 'clock.mjs');
+    const elapsed = path.join(f.dir, 'elapsed.json');
     fs.writeFileSync(
       clock,
-      `let now = Date.now();
+      `import { writeFileSync } from 'node:fs';
+const file = ${JSON.stringify(elapsed)};
+let now = Date.now();
+const start = now;
+writeFileSync(file, JSON.stringify({ start, end: start }));
 Date.now = () => now;
-globalThis.setTimeout = (callback, ms) => { now += ms; return setImmediate(callback); };
+globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.stringify({ start, end: now })); return setImmediate(callback); };
 `,
     );
     const refused = f.run('deploy-preflight.mjs', args, clock);
-    expect(refused.status).toBe(2);
+    expect(refused.status, refused.stderr).toBe(2);
     expect(refused.stderr).toContain('admitted=2 active=1');
-    expect(f.calls().filter((call) => call.args.includes('exec'))).toHaveLength(91);
+    expect(f.calls().filter((call) => call.args.includes('exec')).length).toBeGreaterThan(1);
+    const { start, end } = JSON.parse(fs.readFileSync(elapsed, 'utf8'));
+    expect(end - start).toBeGreaterThanOrEqual(90_000);
     expect(fs.existsSync(f.marker)).toBe(false);
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),

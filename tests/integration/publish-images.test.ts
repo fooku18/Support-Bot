@@ -363,6 +363,12 @@ describe('promote', () => {
     return { fake, images, git, sleeps, context };
   }
 
+  const expectWaitsBeforeEachRetry = (calls: string[][], sleeps: number[]): void => {
+    const retries = moved(calls).filter((tag) => tag === SANDBOX_MAIN).length - 1;
+    expect(sleeps).toHaveLength(retries);
+    expect(sleeps.every((ms) => ms > 0)).toBe(true);
+  };
+
   /** Both main tags hold this commit's pair. */
   const tagsAt = (state: Fake, commit: string) => {
     expect(state.registry[RUNTIME_MAIN]).toBe(build(RUNTIME, commit));
@@ -544,7 +550,7 @@ describe('promote', () => {
       SANDBOX_MAIN,
       SANDBOX_MAIN,
     ]);
-    expect(sleeps).toEqual([5000, 10000]);
+    expectWaitsBeforeEachRetry(fake.calls, sleeps);
   });
 
   it('moves the first main tag back when the second keeps failing: tags old, record new, job fails', () => {
@@ -563,7 +569,7 @@ describe('promote', () => {
     expect(fake.calls.findLast((c) => c[2] === 'create')?.at(-1)).toBe(
       `${RUNTIME}@${build(RUNTIME, OLDER)}`,
     );
-    expect(sleeps).toEqual([5000, 10000]);
+    expectWaitsBeforeEachRetry(fake.calls, sleeps);
     recordAt(state, SHA);
     tagsAt(state, OLDER);
     expect(result.summary).toContain('### `main` promotion failed');

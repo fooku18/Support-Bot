@@ -68,7 +68,7 @@ function rehash(input: ReturnType<typeof fixture>) {
 
 it('accepts complete actual compiler output for every tool kind', () => {
   const source = fixture();
-  expect(source.toolAssignments[0]!.tools).toHaveLength(9);
+  expect(source.toolAssignments[0]!.tools).toHaveLength(TOOL_KINDS.length);
   expect(parseCoordinatorAdminDocument(source).document).toEqual(source);
 });
 

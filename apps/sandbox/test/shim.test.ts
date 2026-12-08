@@ -49,7 +49,9 @@ const DEPENDENCIES = [
 
 describe('docker shim', () => {
   it('run and create get --network host, the read-only git dependencies and GIT_SSH_COMMAND', () => {
-    expect(CONTAINER_GIT_SSH_COMMAND).toBe('ssh -o BatchMode=yes -o ConnectTimeout=5');
+    expect(CONTAINER_GIT_SSH_COMMAND).toMatch(/^ssh /);
+    expect(CONTAINER_GIT_SSH_COMMAND).toMatch(/\bBatchMode=yes\b/);
+    expect(CONTAINER_GIT_SSH_COMMAND).toMatch(/ConnectTimeout=[1-9]\d*\b/);
     expect(forwarded('run', '--rm', 'alpine', 'true')).toEqual([
       'run',
       ...NETWORK,

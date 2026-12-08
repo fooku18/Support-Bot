@@ -1258,8 +1258,9 @@ it('a withdrawal claims the question notice and records itself in one statement 
   expect(t.statesAfterInserts.some((state) => state.has(claim) && !state.has(failure))).toBe(false);
   // Under the run's notice lock (C-R12-01).
   const locks = t.s.client.query.mock.calls.map(([sql]) => String(sql));
-  expect(locks).toContain('SELECT pg_advisory_lock(hashtextextended($1,1153))');
-  expect(locks).toContain('SELECT pg_advisory_unlock(hashtextextended($1,1153))');
+  const lock = locks.find((sql) => /^SELECT pg_advisory_lock\(/.test(sql));
+  expect(lock, 'the report holds a lock').toBeDefined();
+  expect(locks).toContain(lock!.replace('pg_advisory_lock(', 'pg_advisory_unlock('));
   expect(t.sent).toEqual([
     "CI watch expired. The fix run's open question is withdrawn; a new request in this thread starts fresh.",
   ]);
