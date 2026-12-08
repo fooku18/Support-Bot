@@ -30,8 +30,14 @@ export function slackDate(at: Date): string {
   return `<!date^${Math.floor(at.getTime() / 1000)}^{date_short_pretty} at {time}|${utc(at)}>`;
 }
 
-export function followupPrompt(createdAt: Date, dueAt: Date, instruction: string): string {
-  return `Scheduled follow-up: the requester asked on ${utc(createdAt)} for this at ${utc(dueAt)}. Do it now and answer in this thread.\n\n${instruction}`;
+export function followupPrompt(
+  createdAt: Date,
+  dueAt: Date,
+  instruction: string,
+  requester: string,
+): string {
+  const who = /^[UW][A-Z0-9]+$/.test(requester) ? ` <@${requester}>` : '';
+  return `Scheduled follow-up: the requester${who} asked on ${utc(createdAt)} for this at ${utc(dueAt)}. Do it now and answer in this thread. Mention someone only if the instruction asks for it.\n\n${instruction}`;
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;

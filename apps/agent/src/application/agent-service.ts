@@ -1950,7 +1950,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         options.log.info(`native followup skipped id=${f.id} reason=coding_thread`);
         continue;
       }
-      const prompt = followupPrompt(f.created_at, f.due_at, f.instruction);
+      const prompt = followupPrompt(f.created_at, f.due_at, f.instruction, f.accepted.userId);
       const accepted: NativeAgentInput = {
         ...inputIdentity(f.accepted),
         eventId: followupEventId(f.id),

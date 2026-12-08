@@ -494,7 +494,8 @@ const peer = http.createServer(async (req, res) => {
     followupTools.push(tools.includes('schedule_followup'));
     const fact = prompt.match(/FOLLOWUP_FACT_[0-9]/)?.[0];
     if (prompt.includes('Scheduled follow-up')) {
-      content = [{ type: 'text', text: `FOLLOWUP_DONE ${fact} <@UOWNER>` }];
+      const mention = prompt.match(/the requester (<@[UW][A-Z0-9]+>)/)?.[1] ?? 'NO_REQUESTER';
+      content = [{ type: 'text', text: `FOLLOWUP_DONE ${fact} ${mention}` }];
     } else if (!prompt.includes('tool_result')) {
       content = [
         {
@@ -503,7 +504,7 @@ const peer = http.createServer(async (req, res) => {
           name: 'schedule_followup',
           input: {
             at: new Date(Date.now() + 61_000).toISOString(),
-            instruction: `Check ${fact} again.`,
+            instruction: `Check ${fact} again and mention the requester.`,
           },
         },
       ];
@@ -1969,7 +1970,7 @@ try {
       assert.deepEqual(followupTools, [true, true, true, true]);
       const pending = (await row(fired.taskKey))[0]!;
       assert.equal(pending.state, 'pending');
-      assert.equal(pending.instruction, 'Check FOLLOWUP_FACT_1 again.');
+      assert.equal(pending.instruction, 'Check FOLLOWUP_FACT_1 again and mention the requester.');
       await service.stopThread({
         ...stopped.input,
         messageTs: baseTs + '.100203',

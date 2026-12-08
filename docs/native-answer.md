@@ -236,7 +236,7 @@ requester can ask for something later in the same thread, from one minute to
 seven days ahead, at most three pending per thread. The follow-up is stored in
 `native_agents.followups` with its instruction until it fires, is cancelled or
 is skipped. A one-minute pass admits each due follow-up as the requester who
-scheduled it, under that requester's current authority, with the continuation
+scheduled it (its prompt names the requester's mention, for "tag me"), under that requester's current authority, with the continuation
 checks of a CI fix run (an existing thread owner, no open question, the
 previous answer presented), read-only and with the thread read up to the
 moment it fires. The admitting transaction marks it fired, so a crash before

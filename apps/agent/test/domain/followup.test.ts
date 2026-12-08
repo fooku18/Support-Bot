@@ -42,8 +42,11 @@ describe('follow-ups', () => {
     expect(slackDate(now)).toBe(
       '<!date^1796673600^{date_short_pretty} at {time}|2026-12-07 20:00 UTC>',
     );
-    expect(followupPrompt(now, later(3_600_000), 'Check the pipeline.')).toBe(
-      'Scheduled follow-up: the requester asked on 2026-12-07 20:00 UTC for this at 2026-12-07 21:00 UTC. Do it now and answer in this thread.\n\nCheck the pipeline.',
+    expect(followupPrompt(now, later(3_600_000), 'Check the pipeline.', 'UREQ')).toBe(
+      'Scheduled follow-up: the requester <@UREQ> asked on 2026-12-07 20:00 UTC for this at 2026-12-07 21:00 UTC. Do it now and answer in this thread. Mention someone only if the instruction asks for it.\n\nCheck the pipeline.',
+    );
+    expect(followupPrompt(now, later(60_000), 'x', 'B0BOT')).toMatch(
+      /^Scheduled follow-up: the requester asked/,
     );
   });
 
