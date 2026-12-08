@@ -2,7 +2,7 @@ import { anthropic } from '@ai-sdk/anthropic';
 import { openai } from '@ai-sdk/openai';
 import type { InputProcessor, ToolSearchProcessor } from '@mastra/core/processors';
 import type { MastraCompositeStore } from '@mastra/core/storage';
-import { askUserTool } from '@mastra/core/tools';
+import { askUserTool, createTool } from '@mastra/core/tools';
 import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { ContextBudgetProcessor, type RulesMessage } from '../runtime/context-budget.js';
@@ -11,6 +11,7 @@ import { createAnswerModel } from '../runtime/model.js';
 import { DEFAULT_LENGTH_RETRIES } from '../../application/output-budget.js';
 import { lengthGuard } from '../length-guard.js';
 import { stepEstimates } from '../step-estimates.js';
+import { currentTime } from '../../integrations/slack/message-client.js';
 
 export interface NativeAgentConfiguration {
   /** Exact inline input documents for either native template. */
@@ -40,6 +41,19 @@ export interface NativeAgentConfiguration {
 }
 
 const MODEL_CALL_TIMEOUT_MS = 600_000;
+
+const askUserAtCurrentTime = createTool({
+  id: askUserTool.id,
+  description: askUserTool.description,
+  inputSchema: askUserTool.inputSchema,
+  suspendSchema: askUserTool.suspendSchema,
+  resumeSchema: askUserTool.resumeSchema,
+  async execute(input, context) {
+    const result = await askUserTool.execute!(input, context);
+    if (context?.agent?.resumeData === undefined || !result || result.isError) return result;
+    return { ...result, content: `${result.content}\n${currentTime(new Date())}` };
+  },
+});
 
 const TOOL_LABELS: Record<string, string> = {
   gitlab: 'GitLab',
@@ -225,7 +239,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       },
     }),
     tools: {
-      ask_user: askUserTool,
+      ask_user: askUserAtCurrentTime,
       ...(options.webSearch && options.model.selection.webSearch
         ? {
             web_search:

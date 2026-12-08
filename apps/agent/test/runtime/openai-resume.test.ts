@@ -1,5 +1,5 @@
 import { InMemoryStore } from '@mastra/core/storage';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NativeRuntimeOptions } from '../../src/mastra/runtime/agent.js';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
@@ -44,6 +44,10 @@ function complete() {
 }
 
 describe('OpenAI Responses durable execution', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('replays encrypted reasoning and the tool output after a cold clarification resume', async () => {
     const requests: Record<string, unknown>[] = [];
     const question = {
@@ -132,6 +136,8 @@ describe('OpenAI Responses durable execution', () => {
     };
     const first = createNativeRuntime(options);
     const second = createNativeRuntime(options);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T09:47:00Z'));
     try {
       const memory = { thread: 'test-thread', resource: 'test-workspace' };
       const started = await runNativeSegment(
@@ -140,6 +146,7 @@ describe('OpenAI Responses durable execution', () => {
       expect(started.uncertain).toBe(false);
       expect(started.suspended).toMatchObject({ toolCallId: question.call_id });
       expect(requests).toHaveLength(1);
+      vi.setSystemTime(new Date('2026-12-03T08:05:31Z'));
       const resumed = await runNativeSegment(
         await second.agent.resume(started.runId, 'violet', {
           memory,
@@ -158,7 +165,9 @@ describe('OpenAI Responses durable execution', () => {
           expect.objectContaining({
             type: 'function_call_output',
             call_id: question.call_id,
-            output: expect.stringContaining('violet'),
+            output: expect.stringContaining(
+              'User answered: violet\\nCurrent time: 2026-12-03T08:05Z.',
+            ),
           }),
         ]),
       });
