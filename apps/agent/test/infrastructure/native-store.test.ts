@@ -93,6 +93,8 @@ describe('checkNativeStorage', () => {
     followup: true,
     followup_state: true,
     followup_text: true,
+    followup_due: true,
+    followup_count: true,
   };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
@@ -121,7 +123,13 @@ describe('checkNativeStorage', () => {
   });
 
   it('refuses a missing follow-up insert or update grant', async () => {
-    for (const missing of ['followup', 'followup_state', 'followup_text'])
+    for (const missing of [
+      'followup',
+      'followup_state',
+      'followup_text',
+      'followup_due',
+      'followup_count',
+    ])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native follow-ups unavailable',
       );

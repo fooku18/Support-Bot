@@ -1,20 +1,39 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import { FOLLOWUP_INSTRUCTION_MAX, FOLLOWUP_PENDING_MAX } from '../../domain/followup.js';
+import {
+  FOLLOWUP_INSTRUCTION_MAX,
+  FOLLOWUP_PENDING_MAX,
+  RECURRING_RUNS_MAX,
+  type FollowupRequest,
+} from '../../domain/followup.js';
 
 type ScheduleFollowup = (
-  at: string,
+  request: FollowupRequest,
   instruction: string,
-) => Promise<{ scheduled: string } | { error: string }>;
+) => Promise<{ scheduled: string; until?: string } | { error: string }>;
 
 export function followupTool(schedule: ScheduleFollowup) {
   return createTool({
     id: 'schedule_followup',
-    description: `Schedule a follow-up in this thread when the requester asks you to do something later ("in 2 hours", "tomorrow at 9"). When it is due, you run again in this thread as the requester and post the result. Work out \`at\` from the current time in the request; at most 7 days ahead and ${FOLLOWUP_PENDING_MAX} pending per thread. Write \`instruction\` so it stands on its own: what to check or do, and whom to mention. Mention only people the requester named, as <@USERID>; for the requester themselves ("tag me") write "mention the requester", since the follow-up is given their mention, when available, when it runs. Confirm the follow-up with the returned \`scheduled\` text, which Slack shows in each reader's time zone. Replying \`stop\` in the thread cancels pending follow-ups.`,
+    description: `Schedule a follow-up in this thread when the requester asks you to do something later ("in 2 hours", "tomorrow at 9") or repeatedly ("every weekday at 9", "every hour until Friday"). When it is due, you run again in this thread as the requester and post the result. For one run, work out \`at\` from the current time in the request, at most 7 days ahead. For a repeating one, give \`cron\` and the requester's \`timezone\` instead; runs are at least an hour apart and end at \`until\` (default 7 days, at most 30) or after ${RECURRING_RUNS_MAX} runs. At most ${FOLLOWUP_PENDING_MAX} pending per thread. Write \`instruction\` so it stands on its own for one run: what to check or do, and whom to mention. Mention only people the requester named, as <@USERID>; for the requester themselves ("tag me") write "mention the requester", since the follow-up is given their mention, when available, when it runs. Confirm with the returned \`scheduled\` (the first run) and \`until\` texts, which Slack shows in each reader's time zone, and say that replying \`stop\` in the thread cancels pending follow-ups.`,
     inputSchema: z.object({
-      at: z.string().describe('When to run, ISO 8601 with a zone, e.g. 2026-12-08T09:00:00Z'),
+      at: z
+        .string()
+        .optional()
+        .describe('One run: when, ISO 8601 with a zone, e.g. 2026-12-08T09:00:00Z'),
+      cron: z
+        .string()
+        .optional()
+        .describe(
+          'Repeating runs: five cron fields, minute hour day month weekday, e.g. 0 9 * * 1-5',
+        ),
+      timezone: z
+        .string()
+        .optional()
+        .describe('With cron: the IANA zone the requester means, e.g. Europe/Berlin'),
+      until: z.string().optional().describe('With cron: when the runs end, ISO 8601 with a zone'),
       instruction: z.string().trim().min(1).max(FOLLOWUP_INSTRUCTION_MAX),
     }),
-    execute: async ({ at, instruction }) => schedule(at, instruction),
+    execute: async ({ instruction, ...request }) => schedule(request, instruction),
   });
 }

@@ -33,6 +33,7 @@ describe('native migrations', () => {
       '0003-publications',
       '0004-mcp-run-pins',
       '0005-followups',
+      '0006-recurring-followups',
     ]);
     expect([...names].sort()).toEqual(names);
   });
@@ -42,13 +43,19 @@ describe('native migrations', () => {
       '0003-publications',
       '0004-mcp-run-pins',
       '0005-followups',
+      '0006-recurring-followups',
     ]);
   });
 
   it('lets an image that predates 0003-publications run on a store that has it', () => {
     expect(migrationStatus('native', names.slice(0, 2), names)).toEqual({
       pending: [],
-      ahead: ['0003-publications', '0004-mcp-run-pins', '0005-followups'],
+      ahead: [
+        '0003-publications',
+        '0004-mcp-run-pins',
+        '0005-followups',
+        '0006-recurring-followups',
+      ],
     });
   });
 

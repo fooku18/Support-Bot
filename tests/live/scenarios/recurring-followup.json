@@ -1,0 +1,24 @@
+{
+  "name": "Recurring follow-up runs on its schedule in the same thread",
+  "covers": ["model schedules a recurring follow-up with cron time zone and end"],
+  "budget": {
+    "turns": 2,
+    "modelRequests": 10
+  },
+  "steps": [
+    {
+      "prompt": "Use no tools except your follow-up scheduling. Schedule a recurring follow-up that runs every hour at the minute four minutes after the current time, in time zone UTC, ending ten minutes from now, with this instruction: compute 18 times 3 and reply exactly RECURRING_RESULT=<the number>. Then confirm with RECURRING_SCHEDULED, the first run and the end.",
+      "contains": ["RECURRING_SCHEDULED"],
+      "excludes": ["RECURRING_RESULT=54"],
+      "followup": {
+        "contains": ["RECURRING_RESULT=54"],
+        "timeoutSeconds": 480
+      }
+    }
+  ],
+  "isolation": {
+    "prompt": "Without tools, has anyone in THIS thread asked for a computation? If not, reply exactly NO_FOLLOWUP_CONTEXT. Do not guess.",
+    "contains": ["NO_FOLLOWUP_CONTEXT"],
+    "excludes": ["RECURRING_RESULT", "54"]
+  }
+}

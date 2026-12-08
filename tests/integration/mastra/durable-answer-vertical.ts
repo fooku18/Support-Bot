@@ -504,7 +504,9 @@ const peer = http.createServer(async (req, res) => {
           id: `followup-${gatewayCalls}`,
           name: 'schedule_followup',
           input: {
-            at: new Date(Date.now() + 61_000).toISOString(),
+            ...(prompt.includes('SCHEDULE_RECURRING')
+              ? { cron: `${(new Date().getUTCMinutes() + 30) % 60} * * * *`, timezone: 'UTC' }
+              : { at: new Date(Date.now() + 61_000).toISOString() }),
             instruction: `Check ${fact} again and mention the requester.`,
           },
         },
@@ -2047,6 +2049,79 @@ try {
       await service.result(h.runId, 'UOWNER', h.owner);
       assert.deepEqual(followupReads.at(-1), { after: fired.input.messageTs });
       return { through: read.through, answers: answers().length };
+    });
+    await check('recurring-followup-moves-on-skips-a-missed-run-and-stops', async () => {
+      const input = makeInput(
+        'SCHEDULE_RECURRING FOLLOWUP_FACT_3',
+        '1794740050.100204',
+        'followup-FOLLOWUP_FACT_3',
+      );
+      const h = await service.start(input);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      const taskKey = buildTaskKey(input);
+      const row = async () =>
+        (
+          await pool.query(
+            `SELECT id, state, instruction, due_at, occurrences, cron, timezone, expires_at
+               FROM native_agents.followups WHERE task_key=$1`,
+            [taskKey],
+          )
+        ).rows[0];
+      const scheduled = await row();
+      assert.equal(scheduled.timezone, 'UTC');
+      const minute = scheduled.due_at.getUTCMinutes();
+      assert.equal(scheduled.cron, `${minute} * * * *`);
+      assert.equal(scheduled.expires_at - scheduled.due_at, 50 * 3_600_000);
+      const answers = () =>
+        followupSends.filter((text) => text.includes('FOLLOWUP_DONE FOLLOWUP_FACT_3'));
+      const until = async (done: () => Promise<boolean> | boolean, what: string) => {
+        const deadline = Date.now() + 60_000;
+        while (!(await done())) {
+          assert(Date.now() < deadline, what);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      };
+      const fire = async (runs: number) => {
+        await pool.query('UPDATE native_agents.followups SET due_at=now() WHERE id=$1', [
+          scheduled.id,
+        ]);
+        await until(() => answers().length === runs, `occurrence ${runs} never ran`);
+        await until(
+          async () => (await row()).occurrences === runs,
+          `occurrence ${runs} not counted`,
+        );
+      };
+      await fire(1);
+      const moved = await row();
+      assert.equal(moved.state, 'pending');
+      assert.equal(moved.instruction, 'Check FOLLOWUP_FACT_3 again and mention the requester.');
+      assert(moved.due_at > new Date());
+      assert.equal(moved.due_at.getUTCMinutes(), minute);
+      await pool.query(
+        "UPDATE native_agents.followups SET due_at=now() - interval '2 hours' WHERE id=$1",
+        [scheduled.id],
+      );
+      await until(async () => (await row()).due_at > new Date(), 'missed run never moved on');
+      assert.equal((await row()).occurrences, 1);
+      assert.equal(answers().length, 1);
+      await fire(2);
+      const events = (
+        await pool.query(
+          'SELECT event_id FROM native_agents.requests WHERE task_key=$1 AND event_id LIKE $2 ORDER BY event_id',
+          [taskKey, 'followup:%'],
+        )
+      ).rows.map((r: { event_id: string }) => r.event_id);
+      assert.deepEqual(events, [`followup:${scheduled.id}`, `followup:${scheduled.id}:1`]);
+      await service.stopThread({
+        ...input,
+        messageTs: baseTs + '.100205',
+        text: 'stop',
+        canonicalText: 'stop',
+      });
+      const stopped = await row();
+      assert.deepEqual([stopped.state, stopped.instruction], ['cancelled', '']);
+      return { events };
     });
   } else if (phase === 'boundary-busy') {
     await check('read-only-length-stop-survives-status-turns-and-retries-once', async () => {

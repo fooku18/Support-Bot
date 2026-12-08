@@ -120,8 +120,10 @@ import {
   followupEventId,
   followupId,
   followupPrompt,
-  followupTime,
+  followupSchedule,
+  nextOccurrence,
   slackDate,
+  type FollowupRequest,
   slackTime,
 } from '../domain/followup.js';
 import { followupTool } from '../mastra/tools/followup.js';
@@ -148,6 +150,11 @@ const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
 const FENCE_DURATION_MS = 900_000;
 const FOLLOWUP_PASS_MS = 60 * 1000;
+const FOLLOWUP_ENDING_REFUSALS = new Set([
+  'origin_revoked',
+  'authorization_revoked',
+  'followup_coding_thread',
+]);
 /** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
 /** Appended to a watch's report that withdrew its fix run's question (C-R10-02). */
 const FIX_QUESTION_WITHDRAWN =
@@ -732,9 +739,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !codingThread(r.task_key)
         ? {
             direct: {
-              schedule_followup: followupTool(async (at, instruction) => {
+              schedule_followup: followupTool(async (request, instruction) => {
                 await guard();
-                return scheduleFollowup(r, at, instruction);
+                return scheduleFollowup(r, request, instruction);
               }),
             },
           }
@@ -1400,8 +1407,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           predecessorEvent?: string;
           retryMessageTs?: string;
           contextThrough?: string;
-          /** A due follow-up's ID: admitted once, only while it is pending. */
-          followup?: string;
+          /** A due follow-up occurrence: admitted once, only while it is pending. */
+          followup?: { id: string; occurrence: number };
         } = false,
     resumeStop?: true | string,
   ) {
@@ -1575,11 +1582,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.readOnly = true;
         // Claimed after the task row (`threadOwner` locked it), as `stop` cancels:
         // one of the two wins, and a refusal below rolls the claim back.
-        const claimed = await tx.query(
-          "UPDATE native_agents.followups SET state='fired', instruction='' WHERE id=$1 AND task_key=$2 AND state='pending'",
-          [fix.followup, r.task_key],
+        const { id, occurrence } = fix.followup;
+        const claimed = await tx.query<{ cron: string | null; timezone: string; expires_at: Date }>(
+          `SELECT cron, timezone, expires_at FROM native_agents.followups
+            WHERE id=$1 AND task_key=$2 AND state='pending' AND occurrences=$3 FOR UPDATE`,
+          [id, r.task_key, occurrence],
         );
-        if (!claimed.rowCount) fail('followup_not_pending');
+        const f = claimed.rows[0];
+        if (!f) fail('followup_not_pending');
+        const next = f.cron && nextOccurrence(f.cron, f.timezone, new Date());
+        if (next && next < f.expires_at)
+          await tx.query(
+            'UPDATE native_agents.followups SET due_at=$2, occurrences=occurrences+1 WHERE id=$1',
+            [id, next],
+          );
+        else
+          await tx.query(
+            "UPDATE native_agents.followups SET state='fired', instruction='' WHERE id=$1",
+            [id],
+          );
       }
       if (
         expectedOwner !== undefined &&
@@ -1930,9 +1951,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const dir = options.coding?.storageDir;
     return !!dir && !!readPlanConfirmation(workspacePaths(dir, digest(taskKey)));
   }
-  async function scheduleFollowup(r: IdentityRow, requested: string, instruction: string) {
-    const at = followupTime(requested, new Date());
-    if (typeof at === 'string') return { error: at };
+  async function scheduleFollowup(r: IdentityRow, request: FollowupRequest, instruction: string) {
+    const schedule = followupSchedule(request, new Date());
+    if (typeof schedule === 'string') return { error: schedule };
+    const { dueAt, recurrence } = schedule;
     // A plan confirmed earlier in this run makes it a coding thread too.
     if (codingThread(r.task_key))
       return { error: 'Follow-ups are unavailable in a coding thread.' };
@@ -1950,10 +1972,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         return { error: 'This request was stopped; nothing was scheduled.' };
       }
       const added = await tx.query(
-        `INSERT INTO native_agents.followups(id,run_id,task_key,due_at,instruction)
-         SELECT $1,$2,$3,$4,$5
+        `INSERT INTO native_agents.followups(id,run_id,task_key,due_at,instruction,cron,timezone,expires_at)
+         SELECT $1,$2,$3,$4,$5,$7,$8,$9
           WHERE (SELECT count(*) FROM native_agents.followups WHERE task_key=$3 AND state='pending') < $6`,
-        [randomUUID(), r.run_id, r.task_key, at, instruction, FOLLOWUP_PENDING_MAX],
+        [
+          randomUUID(),
+          r.run_id,
+          r.task_key,
+          dueAt,
+          instruction,
+          FOLLOWUP_PENDING_MAX,
+          recurrence?.cron ?? null,
+          recurrence?.timezone ?? null,
+          recurrence?.expiresAt ?? null,
+        ],
       );
       await tx.query('COMMIT');
       if (!added.rowCount)
@@ -1964,31 +1996,64 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } finally {
       tx.release();
     }
-    options.log.info(`native followup scheduled run_id=${r.run_id} due=${at.toISOString()}`);
-    return { scheduled: slackDate(at) };
+    options.log.info(
+      `native followup scheduled run_id=${r.run_id} due=${dueAt.toISOString()}${recurrence ? ` cron="${recurrence.cron}" until=${recurrence.expiresAt.toISOString()}` : ''}`,
+    );
+    return recurrence
+      ? { scheduled: slackDate(dueAt), until: slackDate(recurrence.expiresAt) }
+      : { scheduled: slackDate(dueAt) };
+  }
+  async function skipFollowup(id: string, why: string) {
+    await options.pool.query(
+      "UPDATE native_agents.followups SET state='skipped', instruction='' WHERE id=$1 AND state='pending'",
+      [id],
+    );
+    options.log.info(`native followup skipped id=${id} reason=${why}`);
   }
   /**
    * Admits each due follow-up in its thread as the requester who scheduled
-   * it, under that requester's current authority. A refusal leaves it
-   * pending for a later pass; one still waiting an hour after it was due is
-   * skipped. `start` marks it fired in the transaction that admits its run.
+   * it, under that requester's current authority. A revoked origin or
+   * authorization ends it; another refusal leaves it pending for a later
+   * pass. One still waiting an hour after it was due is skipped, or moves to
+   * its next run if it recurs. `start` marks it fired, or moves a recurring
+   * one on, in the transaction that admits its run.
    */
   async function fireFollowups(send: NativeAgentSender) {
-    const skipped = await options.pool.query<{ id: string }>(
-      `UPDATE native_agents.followups SET state='skipped', instruction=''
-        WHERE state='pending' AND due_at < now() - $1 * interval '1 millisecond' RETURNING id`,
+    const missed = await options.pool.query<{
+      id: string;
+      cron: string | null;
+      timezone: string;
+      expires_at: Date;
+    }>(
+      `SELECT id, cron, timezone, expires_at FROM native_agents.followups
+        WHERE state='pending' AND due_at < now() - $1 * interval '1 millisecond'`,
       [FOLLOWUP_GRACE_MS],
     );
-    for (const { id } of skipped.rows) options.log.info(`native followup skipped id=${id}`);
+    for (const f of missed.rows) {
+      const next = f.cron && nextOccurrence(f.cron, f.timezone, new Date());
+      if (next && next < f.expires_at) {
+        const moved = await options.pool.query(
+          "UPDATE native_agents.followups SET due_at=$2 WHERE id=$1 AND state='pending'",
+          [f.id, next],
+        );
+        if (moved.rowCount)
+          options.log.info(`native followup missed id=${f.id} next=${next.toISOString()}`);
+      } else await skipFollowup(f.id, 'missed');
+    }
     const { rows } = await options.pool.query<{
       id: string;
       task_key: string;
       due_at: Date;
       created_at: Date;
       instruction: string;
+      cron: string | null;
+      timezone: string;
+      expires_at: Date;
+      occurrences: number;
       accepted: NativeAgentInput;
     }>(
-      `SELECT f.id, f.task_key, f.due_at, f.created_at, f.instruction, r.accepted
+      `SELECT f.id, f.task_key, f.due_at, f.created_at, f.instruction, f.cron, f.timezone,
+              f.expires_at, f.occurrences, r.accepted
          FROM native_agents.followups f JOIN native_agents.requests r USING (run_id)
         WHERE f.state='pending' AND f.due_at <= now() ORDER BY f.due_at LIMIT 20`,
     );
@@ -1996,17 +2061,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (admissionRefusal()) return;
       if (running.has(digest(f.task_key))) continue;
       if (codingThread(f.task_key)) {
-        await options.pool.query(
-          "UPDATE native_agents.followups SET state='skipped', instruction='' WHERE id=$1 AND state='pending'",
-          [f.id],
-        );
-        options.log.info(`native followup skipped id=${f.id} reason=coding_thread`);
+        await skipFollowup(f.id, 'coding_thread');
         continue;
       }
-      const prompt = followupPrompt(f.created_at, f.due_at, f.instruction, f.accepted.userId);
+      const prompt = followupPrompt(
+        f.created_at,
+        f.due_at,
+        f.instruction,
+        f.accepted.userId,
+        f.cron ? { cron: f.cron, timezone: f.timezone, expiresAt: f.expires_at } : undefined,
+      );
       const accepted: NativeAgentInput = {
         ...inputIdentity(f.accepted),
-        eventId: followupEventId(f.id),
+        eventId: followupEventId(f.id, f.occurrences),
         text: prompt,
         canonicalText: prompt,
       };
@@ -2016,11 +2083,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           start(accepted, undefined, false, false, {
             current: () => true,
             assigned: async () => true,
-            followup: f.id,
+            followup: { id: f.id, occurrence: f.occurrences },
           }),
         );
       } catch (error) {
-        options.log.info(`native followup deferred id=${f.id} reason=${reason(error)}`);
+        const code = error instanceof CoordinatorError ? error.code : '';
+        if (FOLLOWUP_ENDING_REFUSALS.has(code)) await skipFollowup(f.id, code);
+        else options.log.info(`native followup deferred id=${f.id} reason=${reason(error)}`);
         continue;
       }
       if ('duplicate' in started) continue;

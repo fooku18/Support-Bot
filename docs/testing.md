@@ -110,8 +110,8 @@ with different model IDs in `.env.testing`.
   credentials, the GitLab test project and the service fixtures; see
   [scenario prerequisites](#scenario-prerequisites).
 
-Without tool instances only `answer-continuity.json`, `steer.json` and
-`scheduled-followup.json` run (`--tools none`).
+Without tool instances only `answer-continuity.json`, `steer.json`,
+`scheduled-followup.json` and `recurring-followup.json` run (`--tools none`).
 
 For route qualification, run the baseline gateway suite first. An operator
 can preselect another catalog key in the designated channel and run the
@@ -281,6 +281,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `web-search.json`          | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`                   | Hosted search within the selected provider                                                                                               |
 | `web-fetch.json`           | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6                             | Direct page fetch                                                                                                                        |
 | `scheduled-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                           | The model schedules a follow-up that runs minutes later in the same thread                                                               |
+| `recurring-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                           | The model schedules a recurring follow-up with a cron, a time zone and an end; its one run comes minutes later in the same thread        |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.

@@ -233,16 +233,19 @@ user and run, a later click replaces it) and confirms it privately. The admin
 
 With `FOLLOWUPS=on` the agent offers `schedule_followup` in answer runs: a
 requester can ask for something later in the same thread, from one minute to
-seven days ahead, at most three pending per thread. The follow-up is stored in
+seven days ahead, or on a recurring five-field cron schedule in a named IANA
+time zone, at least an hour apart, until an end (default seven days, at most 30) or for at most 50 runs; at most three pending per thread. The follow-up is stored in
 `native_agents.followups` with its instruction until it fires, is cancelled or
 is skipped. A one-minute pass admits each due follow-up as the requester who
 scheduled it (its prompt names the requester's mention, for "tag me"), under that requester's current authority, with the continuation
 checks of a CI fix run (an existing thread owner, no open question, the
 previous answer presented), read-only and with the thread read up to the
-moment it fires. The admitting transaction marks it fired, so a crash before
-admission leaves it pending and an admitted one is never replayed. A refusal
-leaves it pending; one not admitted within an hour of its time is skipped
-silently. A follow-up can't schedule another, has no Slack search, can't be
+moment it fires. The admitting transaction marks it fired, or moves a
+recurring one to its next run, so a crash before admission leaves it pending
+and an admitted run is never replayed (each run has its own event ID). A
+revoked origin or authorization ends it; another refusal leaves it pending.
+One not admitted within an hour of its time is skipped silently; a recurring
+one moves to its next run instead. A follow-up can't schedule another, has no Slack search, can't be
 retried with `retry`, and is refused in a planning or coding thread. `stop` in
 the thread cancels its pending follow-ups. See
 [the plan](../plans/scheduled-followups.md).

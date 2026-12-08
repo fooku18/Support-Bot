@@ -114,6 +114,18 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
             CHECK (state IN ('pending','fired','cancelled','skipped')),
           created_at timestamptz NOT NULL DEFAULT now())`),
   },
+  {
+    name: '0006-recurring-followups',
+    up: (client) =>
+      client.query(`
+        ALTER TABLE native_agents.followups
+          ADD COLUMN cron text,
+          ADD COLUMN timezone text,
+          ADD COLUMN expires_at timestamptz,
+          ADD COLUMN occurrences integer NOT NULL DEFAULT 0,
+          ADD CONSTRAINT followups_recurrence CHECK (
+            (cron IS NULL) = (timezone IS NULL) AND (cron IS NULL) = (expires_at IS NULL))`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

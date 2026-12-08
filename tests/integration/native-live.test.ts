@@ -757,10 +757,10 @@ describe('native live driver', () => {
     ];
     for (const [value, code] of refused)
       expect(() => validateScenario(value), JSON.stringify(value)).toThrow(exactly(code));
-    const followup = JSON.parse(
-      fs.readFileSync('tests/live/scenarios/scheduled-followup.json', 'utf8'),
-    );
-    expect(validateScenario(followup)).toBe(followup);
+    for (const file of ['scheduled-followup.json', 'recurring-followup.json']) {
+      const followup = JSON.parse(fs.readFileSync(`tests/live/scenarios/${file}`, 'utf8'));
+      expect(validateScenario(followup)).toBe(followup);
+    }
   });
   it('waits for the follow-up run of the step request and checks its answer', async () => {
     const messages: Array<Record<string, unknown>> = [];
