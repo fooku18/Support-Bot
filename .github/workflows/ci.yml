@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   static:
-    name: T0 and T2
+    name: T0 static checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -34,6 +34,20 @@ jobs:
         run: npm run knip
       - name: T0 format
         run: npm run format:check
+
+  root:
+    name: T2 root tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - name: T2 root tests
         run: npm test
 
@@ -125,17 +139,18 @@ jobs:
   checks:
     name: checks
     runs-on: ubuntu-24.04
-    needs: [static, agent, packages, integration, tools]
+    needs: [static, root, agent, packages, integration, tools]
     if: always()
     steps:
       # A skipped or cancelled job must not count as passed.
       - name: Require every job to succeed
         env:
           STATIC: ${{ needs.static.result }}
+          ROOT: ${{ needs.root.result }}
           AGENT: ${{ needs.agent.result }}
           PACKAGES: ${{ needs.packages.result }}
           INTEGRATION: ${{ needs.integration.result }}
           TOOLS: ${{ needs.tools.result }}
         run: |
-          echo "static=$STATIC agent=$AGENT packages=$PACKAGES integration=$INTEGRATION tools=$TOOLS"
-          test "$STATIC" = success && test "$AGENT" = success && test "$PACKAGES" = success && test "$INTEGRATION" = success && test "$TOOLS" = success
+          echo "static=$STATIC root=$ROOT agent=$AGENT packages=$PACKAGES integration=$INTEGRATION tools=$TOOLS"
+          test "$STATIC" = success && test "$ROOT" = success && test "$AGENT" = success && test "$PACKAGES" = success && test "$INTEGRATION" = success && test "$TOOLS" = success
