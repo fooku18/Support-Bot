@@ -5,6 +5,8 @@ import { nativeInputFiles } from './generated/native-inputs.js';
 import { longAnswerMessage, type AnswerFileReceipt } from './generated/long-answer.js';
 import { botUserMention, flattenMessageContent } from './generated/slack-message-content.js';
 
+const PROFILE_LOOKUP_MS = 2000;
+
 export class NativeAgentRefusal extends Error {
   constructor(
     readonly operation: string,
@@ -85,6 +87,22 @@ export function createNativeAgentAdapter(options: {
     }
     return response.json();
   }
+  async function requesterTimeZone(user: string) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const response = await Promise.race([
+        options.slack.receiptWebClient?.users.info({ user }),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), PROFILE_LOOKUP_MS);
+        }),
+      ]);
+      return typeof response?.user?.tz === 'string' ? response.user.tz : undefined;
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   return {
     async mention(
       event: MentionEvent,
@@ -100,8 +118,10 @@ export function createNativeAgentAdapter(options: {
         fileDescriptors(event.files, accepted.messageTs),
         accepted.messageTs,
       );
+      const timeZone = accepted.authorBotId ? undefined : await requesterTimeZone(accepted.userId);
       return call(expectedOwner ? 'followup' : 'start', {
         ...accepted,
+        ...(timeZone ? { timeZone } : {}),
         ...(typeof event.action_token === 'string' ? { actionToken: event.action_token } : {}),
         eventId,
         ...(files.length ? { files } : {}),

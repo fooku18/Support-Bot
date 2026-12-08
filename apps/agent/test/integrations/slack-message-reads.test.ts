@@ -354,3 +354,15 @@ it('puts the channel and the current time ahead of a request', () => {
   );
   expect(withRequestContext('hi', null, now)).toBe('Current time: 2026-12-02T09:45Z.\n\nhi');
 });
+
+it("adds the requester's local time in their Slack time zone", () => {
+  expect(withRequestContext('hi', null, new Date('2026-12-02T09:45Z'), 'Europe/Berlin')).toBe(
+    'Current time: 2026-12-02T09:45Z (Europe/Berlin: 2026-12-02 10:45).\n\nhi',
+  );
+  expect(withRequestContext('hi', null, new Date('2026-07-02T23:30Z'), 'Europe/Berlin')).toBe(
+    'Current time: 2026-07-02T23:30Z (Europe/Berlin: 2026-07-03 01:30).\n\nhi',
+  );
+  expect(withRequestContext('hi', null, new Date('2026-12-02T09:45Z'), 'Not/AZone')).toBe(
+    'Current time: 2026-12-02T09:45Z.\n\nhi',
+  );
+});

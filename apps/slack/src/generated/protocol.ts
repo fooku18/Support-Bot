@@ -302,6 +302,8 @@ export interface IntakeRequest {
    * Passed to the run in memory; never stored, inspected or logged.
    */
   actionToken?: string;
+  /** The requester's IANA time zone from their Slack profile, when the adapter could read it. */
+  timeZone?: string;
 }
 
 export interface SlackFileDescriptorDto {

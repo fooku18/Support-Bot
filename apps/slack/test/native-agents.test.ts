@@ -337,3 +337,53 @@ it('forwards the action token of an unmentioned reply as a follow-up', async () 
     expectedOwner: 'owner',
   });
 });
+it("forwards the requester's Slack time zone and starts without it when the profile read fails", async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => Response.json({ runId: 'run', owner: 'owner' }));
+  const info = vi.fn().mockResolvedValueOnce({ ok: true, user: { tz: 'Europe/Berlin' } });
+  info.mockRejectedValueOnce(new Error('ratelimited'));
+  const withProfile = createNativeAgentAdapter({
+    baseUrl: 'http://native.internal',
+    token: 'service-only',
+    identity,
+    slack: { receiptWebClient: { users: { info } } } as unknown as SlackDeps,
+  });
+  const event = {
+    type: 'app_mention',
+    channel: 'CTEST',
+    user: 'UACTOR',
+    ts: '1794740000.1',
+    text: 'Q',
+  };
+  await withProfile.mention(event, 'EV1');
+  await withProfile.mention(event, 'EV2');
+  expect(info).toHaveBeenCalledWith({ user: 'UACTOR' });
+  expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body)).timeZone).toBe('Europe/Berlin');
+  expect(JSON.parse(String(fetch.mock.calls[1]![1]?.body))).not.toHaveProperty('timeZone');
+});
+it('starts in UTC when the profile lookup stalls', async () => {
+  vi.useFakeTimers();
+  try {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => Response.json({ runId: 'run', owner: 'owner' }));
+    const stalled = createNativeAgentAdapter({
+      baseUrl: 'http://native.internal',
+      token: 'service-only',
+      identity,
+      slack: {
+        receiptWebClient: { users: { info: () => new Promise(() => {}) } },
+      } as unknown as SlackDeps,
+    });
+    const started = stalled.mention(
+      { type: 'app_mention', channel: 'CTEST', user: 'UACTOR', ts: '1794740000.1', text: 'Q' },
+      'EV1',
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    await started;
+    expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).not.toHaveProperty('timeZone');
+  } finally {
+    vi.useRealTimers();
+  }
+});

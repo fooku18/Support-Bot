@@ -40,7 +40,11 @@ import {
 } from '../domain/files/native-inputs.js';
 import { skippedInput, threadInputs, withSkippedInputs } from '../domain/files/thread-inputs.js';
 import type { SlackFileDescriptorDto } from '../contracts/dto.js';
-import { withRequestContext, withThreadContext } from '../integrations/slack/message-client.js';
+import {
+  knownTimeZone,
+  withRequestContext,
+  withThreadContext,
+} from '../integrations/slack/message-client.js';
 import {
   nativeInputMessage,
   nativeInputParts,
@@ -841,6 +845,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 : thread.request,
               current.channel.name,
               new Date(),
+              r.accepted.timeZone,
             )
           : '';
       let prompt: Parameters<typeof runtime.agent.stream>[0] = request;
@@ -1460,6 +1465,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       text: '',
       canonicalText: '',
       authorBotId: accepted.authorBotId ?? null,
+      ...(knownTimeZone(accepted.timeZone) ? { timeZone: accepted.timeZone } : {}),
       ...(files.length ? { files } : {}),
       ...(fix && fix.retryMessageTs ? { retryMessageTs: fix.retryMessageTs } : {}),
       // A follow-up reads the thread up to now, not just up to the request that scheduled it.
