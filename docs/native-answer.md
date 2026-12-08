@@ -41,6 +41,27 @@ including the merge request receipts in `publications`. Answer attachments use
 `nativeInputHandler` and `createNativeInputClient`, then native inline messages.
 No file sandbox or FileUploadProcessor is created.
 
+Where the application keeps its own mechanism instead of a Mastra feature:
+
+- Each segment builds its own `Mastra` instance. The agent is assembled from the
+  run's pins: instructions, tool and MCP pins, model binding, guard and workspace.
+  Mastra's workers (schedules, recovery, background tasks) would need a long-lived
+  instance with `startWorkers()`, and none of them is used.
+- Every tool that reads data or has an external effect checks current authority
+  itself: read tools, MCP tools, Code Mode, explore and sandbox tools,
+  `schedule_followup`, and the workspace tool hooks. `ask_user` and `chart` have no external effect.
+  Agent-level tool hooks are not used, because under `createDurableAgent` Mastra
+  does not apply them to tools loaded through `ToolSearchProcessor`.
+- Slack runs through the own Socket Mode adapter rather than Mastra channels.
+  Channels need Mastra's HTTP server and an Events API webhook, keep their dedupe
+  in memory, and leave the check of who may talk to the agent to the application.
+  The adapter acknowledges an event only after durable intake and rechecks Slack
+  authority before every post.
+- Prompt text stays out of `native_agents` (`accepted` keeps no text) and out of
+  telemetry. Mastra memory keeps each thread's input and response messages,
+  including tool results, in `framework` for the 40-message history, and
+  `deliveries.text` keeps the answer.
+
 The application resolves the selected key in the deployment catalog and
 binds the route, model, connection and hosted-search capability to the
 admitted segment. All model SDKs share a guarded in-process HTTP transport.

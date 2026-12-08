@@ -92,7 +92,7 @@ async function scriptedModel(replies: Reply[]) {
 }
 
 /** One traced durable run. `refuseAt` refuses the nth authority check: 1 is the
- * tool catalog of step 1, 2 its provider dispatch, 3 the hook before the tool. */
+ * tool catalog of step 1, 2 its provider dispatch. */
 async function traced(replies: Reply[], options: { refuseAt?: number; failStep?: number } = {}) {
   const events: TracingEvent[] = [];
   const recorder = {
@@ -196,14 +196,6 @@ it('keeps a refusal at provider dispatch with its class and stack on the model s
     r.failed.find((s) => s.type === SpanType.MODEL_STEP),
     'TraceRefusal',
   );
-});
-
-it('records no failed span for a refusal in the tool hook: the tool does not run and the run goes on', async () => {
-  const r = await traced([{ tool: 'probe' }, 'text'], { refuseAt: 3 });
-  expect(r.failure).toBeUndefined();
-  expect(r.current).toEqual([]);
-  expect(r.failed).toEqual([]);
-  expect(r.ended.filter((s) => s.type === SpanType.TOOL_CALL)).toEqual([]);
 });
 
 it('keeps a thrown tool error with its class and stack on the tool call span', async () => {

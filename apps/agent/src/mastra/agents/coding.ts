@@ -39,10 +39,6 @@ export function createNativeAgent(
       ...common,
       id: NATIVE_AGENT_ID,
       name: 'Support Agent',
-      hooks: {
-        beforeToolCall: beforeDispatch,
-        afterToolCall: beforeDispatch,
-      },
       workspace: options.coding?.workspace,
       tools: { ...options.coding?.tools, ...options.direct, ...common.tools },
       inputProcessors: [

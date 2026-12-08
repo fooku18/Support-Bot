@@ -913,7 +913,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         if (!confirmed()) {
           context.signal.throwIfAborted();
           if (!READ_TOOLS.has(name)) throw new SandboxRefusal(NOT_CONFIRMED);
-          await precheck({ authorize: false });
+          await precheck({ authorize: true });
           const relative = mirrorPath(input);
           await mirrorFilesystem.refuseUnrecorded((relative as { path?: unknown } | null)?.path);
           const output = await shape.execute(relative, toolContext);
@@ -922,25 +922,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 (await rules.forPath(pathOf(input), (file) => mirrorFilesystem.realpath(file)))
             : output;
         }
-        return sandboxed(
-          async (s) => {
-            const { tools: sandboxWorkspaceTools, realpath } = await sandboxToolsFor(s);
-            const tool = sandboxWorkspaceTools[name];
-            if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
-            if (WRITE_TOOLS.has(name)) {
-              await context.authorize();
-              const refusal = await rules.beforeWrite(pathOf(input), realpath);
-              if (refusal !== null) throw new SandboxRefusal(refusal);
-            }
-            const output = await tool.execute(input, toolContext);
-            const text = typeof output === 'string' ? output : JSON.stringify(output);
-            return name === READ_FILE
-              ? text + (await rules.forPath(pathOf(input), realpath))
-              : text;
-          },
-          // The workspace's own hooks authorize before and after the call.
-          { authorize: false },
-        );
+        return sandboxed(async (s) => {
+          const { tools: sandboxWorkspaceTools, realpath } = await sandboxToolsFor(s);
+          const tool = sandboxWorkspaceTools[name];
+          if (!tool) throw new Error(`the sandbox workspace tool ${name} is missing`);
+          if (WRITE_TOOLS.has(name)) {
+            await context.authorize();
+            const refusal = await rules.beforeWrite(pathOf(input), realpath);
+            if (refusal !== null) throw new SandboxRefusal(refusal);
+          }
+          const output = await tool.execute(input, toolContext);
+          const text = typeof output === 'string' ? output : JSON.stringify(output);
+          return name === READ_FILE ? text + (await rules.forPath(pathOf(input), realpath)) : text;
+        });
       },
     } as ToolsInput[string];
   }

@@ -227,6 +227,31 @@ describe('the sandbox tool list', () => {
   });
 });
 
+describe('the workspace tool guard', () => {
+  it.each([false, true])(
+    'a refused authority check stops a workspace read before any GitLab call (confirmed: %s)',
+    async (confirmed) => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      if (confirmed) t.confirm();
+      let projectReads = 0;
+      await t.nextRun({
+        authorize: async () => {
+          throw new Error('service_binding_revoked');
+        },
+        gitlab: async (operation) => {
+          if (operation.kind === 'get_project') projectReads++;
+          return t.gitlab(operation);
+        },
+      });
+      await expect(
+        t.call('mastra_workspace_read_file', { path: `${SLUG}/README.md` }),
+      ).rejects.toThrow('service_binding_revoked');
+      expect(projectReads).toBe(0);
+    },
+  );
+});
+
 describe('the plan gate', () => {
   it('before the user confirms the plan: zero sandbox acquire and zero mutating calls, also with a mirror and a sandbox handle in the thread', async () => {
     const t = await toolsFixture();

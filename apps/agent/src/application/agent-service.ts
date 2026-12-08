@@ -396,10 +396,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const cfg = await authorize(r, 'task.start');
     const current = coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId);
     const trusted = await definition(r.accepted, cfg);
-    // core@1.83.0 restores its saved instructions on cold resume. Public resume
-    // instructions do not replace them (retained repro). Settings changed before
-    // a segment is admitted require a fresh request (the failure notice, or a
-    // refused `continue`); never start a segment under stale settings.
+    // Settings apply to new requests only. Settings changed before a segment is
+    // admitted require a fresh request (the failure notice, or a refused
+    // `continue`); never start a segment under stale settings.
     if (trusted.hash !== r.execution_policy_hash) fail('execution_policy_changed_start_fresh');
     // Phase C: a fix run's prompt carries job logs read through its watch's
     // GitLab assignment. Checked before anything runs and with every
@@ -723,9 +722,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !codingThread(r.task_key)
         ? {
             direct: {
-              schedule_followup: followupTool((at, instruction) =>
-                scheduleFollowup(r, at, instruction),
-              ),
+              schedule_followup: followupTool(async (at, instruction) => {
+                await guard();
+                return scheduleFollowup(r, at, instruction);
+              }),
             },
           }
         : {}),

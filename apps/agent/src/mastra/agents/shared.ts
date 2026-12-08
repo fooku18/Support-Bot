@@ -2,7 +2,6 @@ import { anthropic } from '@ai-sdk/anthropic';
 import { openai } from '@ai-sdk/openai';
 import type { InputProcessor, ToolSearchProcessor } from '@mastra/core/processors';
 import type { MastraCompositeStore } from '@mastra/core/storage';
-import type { MastraModelConfig } from '@mastra/core/llm';
 import { askUserTool } from '@mastra/core/tools';
 import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
@@ -146,7 +145,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   const attributionProcessor: InputProcessor = {
     id: 'studio-model-attribution',
     processInputStep({ runId, providerOptions, abort, requestContext }) {
-      // Mastra 1.83's durable processor bridge omits its runId argument.
+      // Mastra 1.86's durable processor bridge omits its runId argument.
       // Its execution claim is server-owned, refreshed on resume and never
       // serialized into the durable request context.
       const claims = requestContext?.get('mastra__durableExecutions');
@@ -214,9 +213,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
     : model;
   return {
     instructions: options.instructions,
-    // Mastra 1.83 types both v4 entry points as stream results. The SDK implements
-    // the runtime v4 contract, including an ordinary generation result.
-    model: boundModel as unknown as MastraModelConfig,
+    model: boundModel,
     memory: new Memory({
       storage: options.storage,
       options: {

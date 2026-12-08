@@ -9,7 +9,7 @@ export const TELEMETRY_SCHEMA = 'native_observability';
 export const TELEMETRY_ROLE = 'native_observability';
 const seal = 'support-agent-private-observability@1';
 
-/** Core 1.83's startWorkers() calls init() even with disableInit; unlike the PG
+/** Core 1.86's startWorkers() calls init() even with disableInit; unlike the PG
  * adapter, its composite init bypasses that flag and initializes domain DDL.
  * Honor the supported flag at this runtime boundary. Provisioning stays in the
  * separate maintenance process; startup already checks schema/role readiness. */
