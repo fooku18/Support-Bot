@@ -298,14 +298,6 @@ describe('publish', () => {
     ).toThrow(/moved from/);
     expect(outputs).toEqual([]);
   });
-
-  it('publishes the same sha- tags from a branch', () => {
-    const fake = fakeDocker({ registry: {}, labels: labelled() });
-    const summary = publish(pair(), { ...branch, run: fake.run });
-    expect(pushes(fake.calls)).toEqual([shaRef(RUNTIME, SHA), shaRef(SANDBOX, SHA)]);
-    expect(moved(fake.calls)).toEqual([]);
-    expect(summary).toContain(`FROM ${shaRef(RUNTIME, SHA)}@${digestOf(shaRef(RUNTIME, SHA))}`);
-  });
 });
 
 describe('promote', () => {

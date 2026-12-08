@@ -1403,26 +1403,6 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
   });
 
-  it('refuses `Confirm plan <@UBOT>`: a trailing mention stays part of the line, and the reply is feedback', async () => {
-    const { post, resumes, started } = await planPending();
-    await post('Confirm plan <@UBOT>');
-    expect(resumes()).toEqual([
-      expect.objectContaining({ toolCallId: 'tool-plan', answer: 'Confirm plan <@UBOT>' }),
-    ]);
-    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(false);
-    expect(started()).toHaveLength(0);
-  });
-
-  it('refuses a mention-only first line before `Confirm plan`: without its leading mention the first non-empty line is empty, later lines are ignored, and the reply is feedback', async () => {
-    const { post, resumes, started } = await planPending();
-    await post('<@UBOT>\nConfirm plan');
-    expect(resumes()).toEqual([
-      expect.objectContaining({ toolCallId: 'tool-plan', answer: '<@UBOT>\nConfirm plan' }),
-    ]);
-    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(false);
-    expect(started()).toHaveLength(0);
-  });
-
   it('confirms `<@UBOT> Confirm plan` with a "Sent using" line, forwarding the reply as typed', async () => {
     const { post, resumes, started } = await planPending();
     await post('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');

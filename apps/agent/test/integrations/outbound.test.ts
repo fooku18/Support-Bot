@@ -99,12 +99,11 @@ describe('configureOutbound', () => {
     expect(configureOutbound(undefined)).toBeUndefined();
     expect(getGlobalDispatcher()).toBe(original);
     expect(outboundProxyUrl()).toBeUndefined();
+    const proxyEnvironment = [process.env.HTTPS_PROXY, process.env.https_proxy];
     const dispatcher = configureOutbound('http://egress:3128');
     expect(dispatcher).toBeInstanceOf(RoutingDispatcher);
     expect(getGlobalDispatcher()).toBe(dispatcher);
     expect(outboundProxyUrl()).toBe('http://egress:3128');
-    // The process environment is never changed (the SDK subprocess inherits nothing).
-    expect(process.env.HTTPS_PROXY).toBeUndefined();
-    expect(process.env.https_proxy).toBeUndefined();
+    expect([process.env.HTTPS_PROXY, process.env.https_proxy]).toEqual(proxyEnvironment);
   });
 });

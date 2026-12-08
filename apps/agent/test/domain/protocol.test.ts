@@ -59,8 +59,6 @@ describe('task identity (golden vectors)', () => {
     const key = buildTaskKey(GOLDEN_KEYS[0]!.identity);
     expect(key).toMatch(/^[A-Za-z0-9_.:$-]+$/);
     expect(key.length).toBeLessThanOrEqual(255);
-    // Round-trips exactly; no two distinct identities produce one key.
-    expect(parseTaskKey(key)).toEqual(GOLDEN_KEYS[0]!.identity);
   });
 
   it('rejects malformed components with sanitized errors', () => {

@@ -78,11 +78,9 @@ describe('workspace containment', () => {
   });
 
   it('denies other-task paths', () => {
-    const sibling = path.dirname(root);
     expect(() => resolveWithin(root, path.relative(root, path.join(other, 'secret.txt')))).toThrow(
       ContainmentError,
     );
-    void sibling;
   });
 });
 
