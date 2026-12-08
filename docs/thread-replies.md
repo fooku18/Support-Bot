@@ -41,7 +41,12 @@ in one of its channels (for example an incident bot's card or a monitoring
 alert). A trusted bot is identified by its bot ID alone. The run belongs to
 the author of the message: its user, or for a classic integration that posts
 without a bot user (Datadog's), its bot ID. Such a bot counts as a member of
-exactly the channels it is trusted in. The thread then follows the rules above.
+exactly the channels it is trusted in, or of every channel when its entry is
+set to **All channels**. The thread then follows the rules above. A bot that
+is not a trusted sender in the channel starts nothing. A bot message that
+is not a trusted sender in such a channel is logged (`bot message skipped
+reason=sender_not_trusted`). Posts of the application itself and of trusted
+senders leave no line.
 
 Edits, joins, other bots, thread replies, unmentioned `!` commands and
 messages that mention the bot (they take the mention path) start nothing.

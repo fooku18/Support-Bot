@@ -33,6 +33,7 @@ import {
 export interface TrustedBotSender {
   botId: string;
   channelIds: string[];
+  allChannels?: true;
 }
 
 export interface InstallationRow {

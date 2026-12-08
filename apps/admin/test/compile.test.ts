@@ -101,10 +101,19 @@ describe('compileDocument', () => {
       { botId: 'B0ALERT', channelIds: ['C0CHAN2'] },
     ];
     const document = compileDocument(2, {
-      installations: [{ ...installation, trustedBotSenders: senders }],
+      installations: [
+        {
+          ...installation,
+          trustedBotSenders: [...senders, { botId: 'B0FEED', channelIds: [], allChannels: true }],
+        },
+      ],
       channels: [],
     });
-    expect(document.installations[0]?.trustedBotSenders).toEqual(senders);
+    expect(document.installations[0]?.trustedBotSenders).toEqual([
+      ...senders,
+      { botId: 'B0FEED', channelIds: [], allChannels: true },
+    ]);
+    expect(JSON.stringify(document)).not.toContain('"allChannels":false');
     expect(JSON.stringify(document)).not.toContain('xoxb-');
   });
 

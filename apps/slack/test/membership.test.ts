@@ -56,4 +56,20 @@ describe('installation/channel membership', () => {
     expect(await isChannelMember(installation, 'C1', 'BOTHER')).toBe(false);
     expect(members).not.toHaveBeenCalled();
   });
+  it('admits a userless bot requester with all channels scope in any channel', async () => {
+    const members = vi.fn();
+    const installation = testInstallation(
+      {
+        ...identity,
+        trustedBotSenders: [
+          { teamId: 'TLOCAL', botId: 'BDATADOG', channelIds: [], allChannels: true },
+        ],
+      },
+      { conversations: { members } },
+    );
+    expect(await isChannelMember(installation, 'C1', 'BDATADOG')).toBe(true);
+    expect(await isChannelMember(installation, 'CUNLISTED', 'BDATADOG')).toBe(true);
+    expect(await isChannelMember(installation, 'C1', 'BOTHER')).toBe(false);
+    expect(members).not.toHaveBeenCalled();
+  });
 });

@@ -11,6 +11,7 @@ const installation = {
   trustedBotSenders: [
     { botId: 'BHARNESS', channelIds: ['CTEST'] },
     { botId: 'BALERT', channelIds: ['CALERTS', 'COPS'] },
+    { botId: 'BFEED', channelIds: [], allChannels: true },
   ],
 };
 const document = { installations: [installation] } as unknown as CoordinatorAdminDocument;
@@ -31,6 +32,19 @@ it('admits each trusted bot sender only in its own channels', () => {
   expect(acceptedOriginAllowed(document, task('CALERTS'), bot('BOTHER', 'UOTHER'))).toBe(false);
   expect(
     acceptedOriginAllowed(document, task('CALERTS'), {
+      authorKind: 'human',
+      botId: null,
+      userId: 'UPERSON',
+    }),
+  ).toBe(true);
+});
+
+it('admits an all channels sender in every channel, and only that bot', () => {
+  expect(acceptedOriginAllowed(document, task('CUNLISTED'), bot('BFEED', 'UFEED'))).toBe(true);
+  expect(acceptedOriginAllowed(document, task('CUNLISTED'), bot('BFEED', 'BFEED'))).toBe(true);
+  expect(acceptedOriginAllowed(document, task('CUNLISTED'), bot('BALERT', 'UALERT'))).toBe(false);
+  expect(
+    acceptedOriginAllowed(document, task('CUNLISTED'), {
       authorKind: 'human',
       botId: null,
       userId: 'UPERSON',

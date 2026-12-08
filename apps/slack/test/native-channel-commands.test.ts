@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Installation } from '../src/installations.js';
 import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
 import { testInstallation } from './helpers/installations.js';
@@ -43,6 +44,7 @@ afterEach(async () => {
   await adapter?.close();
   adapter = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 async function setup(env: Record<string, string> = {}) {
@@ -705,8 +707,52 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
     expect(ack).toHaveBeenCalledOnce();
     fixtures.newThreads = true;
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) =>
+      lines.push(args.map(String).join(' ')),
+    );
+    await send(
+      'Alert #1 is open',
+      { type: 'message', bot_id: 'BINCIDENT', subtype: 'bot_message' },
+      'EvBot',
+    );
+    expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+    expect(lines).toEqual([
+      expect.stringContaining(
+        'bot message skipped reason=sender_not_trusted channel=C1 message_ts=1792940000.123456 event_id=EvBot',
+      ),
+    ]);
+    lines.length = 0;
+    await send(
+      'Alert #2 is open',
+      { type: 'message', bot_id: 'B1', subtype: 'bot_message' },
+      'EvSelf',
+    );
+    expect(lines).toEqual([]);
+    const senders = (fixtures.installation as Installation).identity.trustedBotSenders;
+    senders.push({ teamId: 'T1', botId: 'BINCIDENT', channelIds: ['C1'] });
+    await send(
+      'Alert #3 is open',
+      { type: 'message', bot_id: 'BINCIDENT', subtype: 'bot_message' },
+      'EvTrustedBot',
+    );
+    expect(lines).toEqual([]);
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    await send(
+      'Status: resolved',
+      {
+        type: 'message',
+        thread_ts: '1792940000.000001',
+        bot_id: 'BINCIDENT',
+        subtype: 'bot_message',
+      },
+      'EvTrustedReply',
+    );
+    expect(lines).toEqual([]);
+    expect(calls.filter((c) => c.path === '/agents/thread').length).toBeGreaterThan(0);
+    senders.length = 0;
     await send('cancel', { type: 'message' });
-    expect(calls.find((c) => c.path === '/agents/start')?.body).toMatchObject({
+    expect(calls.filter((c) => c.path === '/agents/start').at(-1)?.body).toMatchObject({
       newThread: true,
       rootTs: '1792940000.123456',
       messageTs: '1792940000.123456',
@@ -716,13 +762,13 @@ describe('native startup command routing at the Socket Mode call site', () => {
       Response.json({ error: 'new_threads_disabled' }, { status: 409 }),
     );
     await send('checkout is down', { type: 'message' });
-    expect(ack).toHaveBeenCalledTimes(3);
+    expect(ack).toHaveBeenCalledTimes(7);
     responses.set('/agents/start', () => new Response('unavailable', { status: 503 }));
     await send('checkout is down', { type: 'message' });
-    expect(ack).toHaveBeenCalledTimes(3);
+    expect(ack).toHaveBeenCalledTimes(7);
     expect(postEphemeral).not.toHaveBeenCalled();
     await send('<@UBOT> checkout is down', { type: 'message' });
-    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(3);
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(4);
     const before = calls.length;
     await send('Status: resolved', {
       type: 'message',

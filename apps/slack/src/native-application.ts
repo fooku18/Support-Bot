@@ -10,6 +10,7 @@ import {
 } from './outbound.js';
 import { createSocketModeReceiver, type EnvelopeArgs } from './receiver.js';
 import { decideMention, requesterOf, type MentionEvent } from './intake.js';
+import { matchesTrustedBotSender } from './generated/trusted-bot-sender.js';
 import {
   createNativeAgentAdapter,
   nativeAgentSender,
@@ -741,7 +742,22 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                 }
                 return void (await intake(root, eventId, installation, undefined, false, true));
               }
-              if (answersNewThreads && event.bot_id) return;
+              if (
+                answersNewThreads &&
+                event.bot_id &&
+                event.bot_id !== installation.identity.botId &&
+                !matchesTrustedBotSender(
+                  event,
+                  installation.identity.teamId,
+                  event.channel,
+                  installation.identity.trustedBotSenders,
+                )
+              ) {
+                log.info(
+                  `bot message skipped reason=sender_not_trusted channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
+                );
+                return;
+              }
               const normalized = nativeThreadReply(event, installation.identity);
               if (!normalized) return;
               const decision = decideMention(normalized, installation.identity);

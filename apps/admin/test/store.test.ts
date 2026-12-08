@@ -134,6 +134,26 @@ describe('admin store channel settings', () => {
     await store.close();
   });
 
+  it('refuses a sender scope the runtime could not load, and keeps an all channels sender', async () => {
+    const store = await AdminStore.open({ path: ':memory:' }, KEY);
+    await configure(store);
+    const everywhere = { botId: 'B0FEED', channelIds: [], allChannels: true as const };
+    for (const scope of [
+      { allChannels: undefined },
+      { allChannels: false },
+      { channelIds: ['C0CHAN1'] },
+    ]) {
+      await expect(
+        store.setTrustedBotSenders('test', 'T0TEAM1', [{ ...everywhere, ...scope }] as never),
+      ).rejects.toThrow(/trusted bot sender/);
+    }
+    await store.setTrustedBotSenders('test', 'T0TEAM1', [everywhere]);
+    expect(
+      (await store.currentDocument())!.installations.map((row) => row.trustedBotSenders),
+    ).toEqual([[{ botId: 'B0FEED', channelIds: [], allChannels: true }]]);
+    await store.close();
+  });
+
   it('forgets the automatic reply choice when the workspace is removed', async () => {
     const store = await AdminStore.open({ path: ':memory:' }, KEY);
     await configure(store);

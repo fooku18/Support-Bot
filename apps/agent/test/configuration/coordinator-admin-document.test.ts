@@ -82,6 +82,21 @@ it('retains every compiled admin section, source identity and exact channel choi
   expect(parsed.document.toolAssignments[0]!.systemPrompt).toBe('Exact channel instructions');
 });
 
+it('accepts an all channels sender with an empty channel list', () => {
+  const source = document();
+  source.installations[0]!.trustedBotSenders.push({
+    botId: 'BFEED',
+    channelIds: [],
+    allChannels: true,
+  });
+  expect(parseCoordinatorAdminDocument(rehash(source)).trustedEditSenders).toContainEqual({
+    teamId: 'TTEAM',
+    botId: 'BFEED',
+    channelIds: [],
+    allChannels: true,
+  });
+});
+
 it('refuses malformed or omitted sections even when their document hash is recomputed', () => {
   const mutations: Array<(v: ReturnType<typeof document>) => void> = [
     (v) => {
@@ -92,6 +107,18 @@ it('refuses malformed or omitted sections even when their document hash is recom
     },
     (v) => {
       v.installations[0]!.trustedBotSenders[0]!.channelIds = [];
+    },
+    (v) => {
+      const sender = v.installations[0]!.trustedBotSenders[0]!;
+      sender.channelIds = [];
+      Reflect.set(sender, 'allChannels', 'true');
+    },
+    (v) => {
+      const sender = v.installations[0]!.trustedBotSenders[0]!;
+      Reflect.set(sender, 'allChannels', false);
+    },
+    (v) => {
+      Reflect.set(v.installations[0]!.trustedBotSenders[0]!, 'allChannels', true);
     },
     (v) => {
       v.installations[0]!.trustedBotSenders[1]!.botId = 'BTEST';

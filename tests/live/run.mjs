@@ -1906,7 +1906,9 @@ export async function runScenario({
   const trusted = identity.installation.trustedBotSenders.find(
     (sender) =>
       sender.botId === auth.bot_id &&
-      (channelId === undefined || sender.channelIds.includes(channelId)),
+      (channelId === undefined ||
+        sender.allChannels === true ||
+        sender.channelIds.includes(channelId)),
   );
   if (
     auth.team_id !== identity.installation.teamId ||
@@ -1915,6 +1917,7 @@ export async function runScenario({
   )
     fail('sender_identity_not_designated');
   const channel = channelId ?? trusted.channelIds[0];
+  if (channel === undefined) fail('sender_channel_not_designated');
   const bot = identity.installation.botUserId;
   /** Kind → instance ID of an assignment view. */
   const ids = (view) =>
@@ -3173,8 +3176,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     save();
     report.toolsManaged = Boolean(admin);
     if (
-      !identity.installation.trustedBotSenders.some((sender) =>
-        sender.channelIds.includes(channelId),
+      !identity.installation.trustedBotSenders.some(
+        (sender) => sender.allChannels === true || sender.channelIds.includes(channelId),
       )
     )
       fail('designated_channel_not_trusted');

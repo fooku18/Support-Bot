@@ -63,7 +63,12 @@ async function setup(
     originPages?: Array<Array<Record<string, unknown>>>;
     originChannel?: Channel;
     originMembers?: string[];
-    trustedBotSenders?: Array<{ teamId: string; botId: string; channelIds: string[] }>;
+    trustedBotSenders?: Array<{
+      teamId: string;
+      botId: string;
+      channelIds: string[];
+      allChannels?: true;
+    }>;
     replies?: () => Promise<unknown>;
     history?: Array<Record<string, unknown>>;
     historyMore?: boolean;
@@ -767,6 +772,24 @@ describe('channel thread listings', () => {
       trustedBotSenders: [{ teamId: 'T1', botId: 'BDD', channelIds: ['C1'] }],
     });
     expect((await integration.channel({}, userless)).status).toBe(200);
+    expect(await integration.linked({}, userless).then((r) => r.json())).toEqual({
+      refused: 'requester_not_member',
+    });
+    await adapter!.close();
+    const everywhere = await setup({
+      history,
+      threads,
+      origin: [{ ...alert, ts: rootTs, user: undefined, bot_id: 'BDD' }],
+      trustedBotSenders: [{ teamId: 'T1', botId: 'BDD', channelIds: [], allChannels: true }],
+    });
+    expect(await everywhere.linked({}, userless).then((r) => r.json())).toMatchObject({
+      channelId: 'C2',
+    });
+    expect(
+      await everywhere
+        .linked({ channelId: 'C1', messageTs: rootTs }, userless)
+        .then((r) => r.json()),
+    ).toMatchObject({ channelId: 'C1' });
     await adapter!.close();
     const untrusted = await setup({
       history,

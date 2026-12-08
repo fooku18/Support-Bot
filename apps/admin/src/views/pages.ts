@@ -184,11 +184,11 @@ export function workspacesPage(
           (sender) =>
             html`<div class="row">
               <span class="id">${sender.botId}</span>
-              <span>${sender.channelIds.join(', ')}</span>
+              <span>${sender.allChannels ? 'all channels' : sender.channelIds.join(', ')}</span>
               ${confirmButton(
                 `/workspaces/${row.teamId}/trusted-senders/${sender.botId}/delete`,
                 'Remove sender',
-                'The bot can no longer talk to the agent in these channels.',
+                'The bot can no longer talk to the agent as a person.',
                 context.csrf,
               )}
             </div>`,
@@ -196,9 +196,11 @@ export function workspacesPage(
         <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-senders">
           ${csrfField(context.csrf)}
           <label class="field">Bot ID <input name="botId" required /></label>
+          <label class="field">Channel IDs, comma-separated <input name="channelIds" /></label>
           <label class="field"
-            >Channel IDs, comma-separated <input name="channelIds" required
-          /></label>
+            ><input type="checkbox" name="allChannels" /> All channels (leave channel IDs empty):
+            the bot counts as a person in every channel</label
+          >
           <button type="submit" class="quiet">${icon('plus')}Add sender</button>
         </form>
       </details>`,

@@ -26,7 +26,7 @@ interface TeamEntry {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSenders: { botId: string; channelIds: string[] }[];
+  trustedBotSenders: { botId: string; channelIds: string[]; allChannels?: true }[];
 }
 
 const TEAM_A: TeamEntry = {
@@ -371,6 +371,54 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     await sync();
     expect(reg.get('TAAA')).toBeUndefined();
     expect(log.lines.some((line) => line.includes('the application itself'))).toBe(true);
+  });
+
+  it('reads an all channels sender and follows a scope change without fetching the token again', async () => {
+    const listed = { ...TEAM_A, trustedBotSenders: [{ botId: 'BAUTO', channelIds: ['CAAA'] }] };
+    const everywhere = {
+      ...TEAM_A,
+      trustedBotSenders: [{ botId: 'BAUTO', channelIds: [], allChannels: true as const }],
+    };
+    reset([listed], 1);
+    const { registry: reg, sync } = registry();
+    await sync();
+    admin.state.version = 2;
+    admin.state.teams = [everywhere];
+    await sync();
+    expect(reg.configVersion).toBe(2);
+    expect(reg.get('TAAA')?.identity.trustedBotSenders).toEqual([
+      { teamId: 'TAAA', botId: 'BAUTO', channelIds: [], allChannels: true },
+    ]);
+    admin.state.version = 3;
+    admin.state.teams = [listed];
+    await sync();
+    expect(reg.get('TAAA')?.identity.trustedBotSenders).toEqual([
+      { teamId: 'TAAA', botId: 'BAUTO', channelIds: ['CAAA'] },
+    ]);
+    expect(admin.state.tokenRequests).toEqual(['TAAA']);
+    expect(slack.calls.filter((c) => c.method === 'auth.test')).toHaveLength(1);
+  });
+
+  it('rejects a malformed sender scope and keeps the last applied document', async () => {
+    const listed = { ...TEAM_A, trustedBotSenders: [{ botId: 'BAUTO', channelIds: ['CAAA'] }] };
+    reset([listed], 1);
+    const { registry: reg, sync } = registry();
+    await sync();
+    for (const sender of [
+      { botId: 'BAUTO', channelIds: ['CAAA'], allChannels: 'true' },
+      { botId: 'BAUTO', channelIds: ['CAAA'], allChannels: false },
+      { botId: 'BAUTO', channelIds: ['CAAA'], allChannels: true },
+      { botId: 'BAUTO', channelIds: [] },
+      { botId: 'BAUTO' },
+    ]) {
+      admin.state.version += 1;
+      admin.state.teams = [{ ...TEAM_A, trustedBotSenders: [sender] }] as unknown as TeamEntry[];
+      await expect(reg.syncOnce()).rejects.toThrow(/malformed/);
+      expect(reg.configVersion).toBe(1);
+      expect(reg.get('TAAA')?.identity.trustedBotSenders).toEqual([
+        { teamId: 'TAAA', botId: 'BAUTO', channelIds: ['CAAA'] },
+      ]);
+    }
   });
 
   it('knows the channels that answer new threads from the last applied document', async () => {

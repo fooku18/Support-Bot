@@ -276,6 +276,9 @@ export function createApp(deps: AppDeps): AdminApp {
   const parseSender = (value: unknown): TrustedBotSender => {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
+    const allChannels = body.allChannels;
+    if (allChannels !== undefined && typeof allChannels !== 'boolean')
+      throw new HttpError(400, 'allChannels must be a boolean');
     const channelIds = [
       ...new Set(
         (Array.isArray(body.channelIds)
@@ -286,13 +289,14 @@ export function createApp(deps: AppDeps): AdminApp {
           .filter(Boolean),
       ),
     ];
-    if (
-      !BOT_ID.test(botId) ||
-      channelIds.length === 0 ||
-      !channelIds.every((id) => CHANNEL_ID.test(id))
-    ) {
-      throw new HttpError(400, 'a trusted bot sender needs a bot ID and channel IDs');
+    if (!BOT_ID.test(botId)) throw new HttpError(400, 'a trusted bot sender needs a bot ID');
+    if (allChannels === true) {
+      if (channelIds.length > 0)
+        throw new HttpError(400, 'an all channels trusted bot sender takes no channel IDs');
+      return { botId, channelIds, allChannels: true };
     }
+    if (channelIds.length === 0 || !channelIds.every((id) => CHANNEL_ID.test(id)))
+      throw new HttpError(400, 'a trusted bot sender needs channel IDs');
     return { botId, channelIds };
   };
   const parseSenders = (value: unknown): TrustedBotSender[] => {
@@ -1221,7 +1225,10 @@ export function createApp(deps: AppDeps): AdminApp {
       const teamId = installation.teamId;
       const tail = parts.slice(2).join('/');
       if (req.method === 'POST' && tail === 'trusted-senders') {
-        const sender = parseSender(req.body);
+        const sender = parseSender({
+          ...req.body,
+          allChannels: req.body.allChannels === 'on' ? true : undefined,
+        });
         const document = await store.setTrustedBotSenders(actor, teamId, (current) => {
           if (current.some((row) => row.botId === sender.botId))
             throw new StoreError(`${sender.botId} is listed already; remove it first`, 409);

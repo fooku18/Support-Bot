@@ -8,7 +8,7 @@ interface Installation {
   teamName: string;
   botUserId: string;
   botId: string;
-  trustedBotSenders: { botId: string; channelIds: string[] }[];
+  trustedBotSenders: { botId: string; channelIds: string[]; allChannels?: true }[];
   installedAt: number | null;
 }
 
@@ -66,10 +66,15 @@ export function parseCoordinatorAdminDocument(value: unknown) {
       const senderBots = new Set<unknown>();
       for (const raw of row.trustedBotSenders as unknown[]) {
         const sender = object(raw);
-        keys(sender, ['botId', 'channelIds']);
+        if (sender.allChannels === undefined) keys(sender, ['botId', 'channelIds']);
+        else if (sender.allChannels === true) keys(sender, ['botId', 'channelIds', 'allChannels']);
+        else fail();
         id(sender.botId, /^B[A-Z0-9]{1,31}$/);
-        if (!Array.isArray(sender.channelIds) || sender.channelIds.length === 0) fail();
-        for (const channel of sender.channelIds as unknown[]) id(channel, /^[CG][A-Z0-9]{1,31}$/);
+        if (!Array.isArray(sender.channelIds)) fail();
+        if (sender.allChannels === true) {
+          if (sender.channelIds.length !== 0) fail();
+        } else if (sender.channelIds.length === 0) fail();
+        for (const channel of sender.channelIds) id(channel, /^[CG][A-Z0-9]{1,31}$/);
         if (sender.botId === row.botId) fail();
         if (senderBots.has(sender.botId)) fail();
         senderBots.add(sender.botId);

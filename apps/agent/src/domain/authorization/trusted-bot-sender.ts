@@ -1,12 +1,14 @@
 /**
  * Trusted bot senders of one installation (configured in the admin service),
  * shared by intake and context retrieval: each is one bot accepted as a
- * person in its listed channels of that workspace.
+ * person in its listed channels of that workspace, or with `allChannels`
+ * in every channel of it.
  */
 export interface TrustedBotSender {
   teamId: string;
   channelIds: string[];
   botId: string;
+  allChannels?: true;
 }
 
 export function matchesTrustedBotSender(
@@ -18,7 +20,7 @@ export function matchesTrustedBotSender(
   return senders.some(
     (sender) =>
       teamId === sender.teamId &&
-      sender.channelIds.includes(channelId) &&
+      (sender.allChannels === true || sender.channelIds.includes(channelId)) &&
       message.bot_id === sender.botId,
   );
 }

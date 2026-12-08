@@ -122,6 +122,21 @@ describe('configured trusted bot senders', () => {
     );
   });
 
+  it('accepts a trusted bot with all channels scope in any channel', () => {
+    const configured = {
+      ...identity,
+      trustedBotSenders: [{ ...alertSender, channelIds: [], allChannels: true as const }],
+    };
+    const post = { ...automationMention, bot_id: 'BALERT', user: 'UALERT' };
+    expect(decideMention(post, configured).kind).toBe('accept');
+    expect(decideMention({ ...post, channel: 'CUNLISTED' }, configured).kind).toBe('accept');
+    expect(decideMention({ ...post, bot_id: 'BOTHER' }, configured).kind).toBe('ignore');
+    expect(decideMention({ ...post, user: undefined }, configured)).toMatchObject({
+      kind: 'accept',
+      request: { userId: 'BALERT', authorBotId: 'BALERT' },
+    });
+  });
+
   it('names the requester by user, or by bot ID only for a userless bot post', () => {
     expect(requesterOf({ user: 'UALERT', bot_id: 'BALERT' })).toBe('UALERT');
     expect(requesterOf({ bot_id: 'BALERT' })).toBe('BALERT');

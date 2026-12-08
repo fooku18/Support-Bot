@@ -985,6 +985,24 @@ describe('admin app', () => {
       (await store.currentDocument())?.installations.find((row) => row.teamId === 'T0TEAM1')
         ?.trustedBotSenders,
     ).toEqual([sender, alert]);
+    const everywhere = { botId: 'B0FEED', channelIds: [], allChannels: true };
+    for (const bad of [
+      { ...everywhere, allChannels: 'true' },
+      { ...alert, allChannels: true },
+      { botId: 'B0EMPTY', channelIds: [] },
+      { ...everywhere, allChannels: false },
+    ])
+      expect(
+        (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: [bad] })).status,
+      ).toBe(400);
+    expect(
+      (await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: [everywhere, sender] }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await store.currentDocument())?.installations.find((row) => row.teamId === 'T0TEAM1')
+        ?.trustedBotSenders,
+    ).toEqual([everywhere, sender]);
     expect((await api('/installations/T0TEAM1', 'PATCH', { trustedBotSenders: [] })).status).toBe(
       200,
     );
@@ -1052,19 +1070,27 @@ describe('admin app', () => {
     expect(saved.status).toBe(303);
     const alertForm = { botId: 'B0ALERT', channelIds: 'C0ALERTS, C0OPS' };
     expect((await fetch(senders, form({ ...alertForm, csrf }, cookie))).status).toBe(303);
+    const everywhereForm = { botId: 'B0FEED', allChannels: 'on' };
+    expect((await fetch(senders, form({ ...everywhereForm, csrf }, cookie))).status).toBe(303);
+    expect(
+      (await fetch(senders, form({ ...everywhereForm, channelIds: 'C0OPS', csrf }, cookie))).status,
+    ).toBe(400);
+    expect((await fetch(senders, form({ botId: 'B0EMPTY', csrf }, cookie))).status).toBe(400);
     const duplicate = { ...senderForm, channelIds: 'C0GENERAL C0OPS' };
     expect((await fetch(senders, form({ ...duplicate, csrf }, cookie))).status).toBe(409);
     expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
       { botId: 'B0SENDER', channelIds: ['C0GENERAL'] },
       { botId: 'B0ALERT', channelIds: ['C0ALERTS', 'C0OPS'] },
+      { botId: 'B0FEED', channelIds: [], allChannels: true },
     ]);
     const listed = await (await call('/workspaces', { headers: { cookie } })).text();
-    expect(listed).toContain('B0SENDER, B0ALERT');
+    expect(listed).toContain('B0SENDER, B0ALERT, B0FEED');
+    expect(listed).toContain('all channels');
     const removed = await fetch(`${senders}/B0ALERT/delete`, form({ csrf }, cookie));
     expect(removed.status).toBe(303);
     expect(
       (await store.installation('T0TEAM1'))?.trustedBotSenders.map((row) => row.botId),
-    ).toEqual(['B0SENDER']);
+    ).toEqual(['B0SENDER', 'B0FEED']);
     const audit = (await store.listAudit(20)).find(
       (entry) => entry.action === 'installation.trustedBotSenders',
     );

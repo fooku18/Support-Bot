@@ -434,6 +434,17 @@ export class AdminStore {
         if (new Set(senders.map((sender) => sender.botId)).size !== senders.length) {
           throw new StoreError('each trusted bot sender needs its own bot ID');
         }
+        if (
+          senders.some((sender) =>
+            sender.allChannels === true
+              ? sender.channelIds.length > 0
+              : sender.allChannels !== undefined || sender.channelIds.length === 0,
+          )
+        ) {
+          throw new StoreError(
+            'a trusted bot sender is all channels with channel IDs, or selected channels without channel IDs',
+          );
+        }
         await this.run(
           'UPDATE installations SET trusted_bot_senders_json = ?, updated_at = ? WHERE team_id = ?',
           JSON.stringify(senders),
@@ -1939,7 +1950,8 @@ function installationFromRow(row: Row): Installation {
     botUserId: String(row.bot_user_id),
     botId: String(row.bot_id),
     trustedBotSenders: (JSON.parse(String(row.trusted_bot_senders_json)) as TrustedBotSender[]).map(
-      ({ botId, channelIds }) => ({ botId, channelIds }),
+      ({ botId, channelIds, allChannels }) =>
+        allChannels === true ? { botId, channelIds, allChannels } : { botId, channelIds },
     ),
     scopes: String(row.scopes),
     installedBy: String(row.installed_by),

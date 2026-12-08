@@ -60,7 +60,7 @@ interface DocumentInstallation {
   teamId: string;
   botUserId: string;
   botId: string;
-  trustedBotSenders: { botId: string; channelIds: string[] }[];
+  trustedBotSenders: { botId: string; channelIds: string[]; allChannels?: true }[];
   /** Last OAuth install: a reinstall (possibly a new bot token) re-keys the team. */
   installedAt: number | null;
 }
@@ -471,11 +471,13 @@ function parseDocument(raw: unknown): ConfigDocument | null {
     const trustedBotSenders: DocumentInstallation['trustedBotSenders'] = [];
     for (const item of senders as unknown[]) {
       const sender = (item ?? {}) as Record<string, unknown>;
+      const allChannels = sender.allChannels === true;
       if (
         typeof sender.botId !== 'string' ||
         !BOT_ID.test(sender.botId) ||
         !Array.isArray(sender.channelIds) ||
-        sender.channelIds.length === 0 ||
+        !(sender.allChannels === undefined || allChannels) ||
+        (allChannels ? sender.channelIds.length !== 0 : sender.channelIds.length === 0) ||
         !sender.channelIds.every((id) => typeof id === 'string' && CHANNEL_ID.test(id))
       ) {
         return null;
@@ -483,6 +485,7 @@ function parseDocument(raw: unknown): ConfigDocument | null {
       trustedBotSenders.push({
         botId: sender.botId,
         channelIds: [...(sender.channelIds as string[])],
+        ...(allChannels ? { allChannels: true } : {}),
       });
     }
     teams.add(row.teamId);
