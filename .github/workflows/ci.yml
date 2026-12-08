@@ -37,6 +37,26 @@ jobs:
       - name: T2 root tests
         run: npm test
 
+  agent:
+    name: T1 agent tests (${{ matrix.shard }}/2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: T1 agent tests
+        run: npm run test -w @support-agent/agent -- --shard=${{ matrix.shard }}/2
+
   packages:
     name: T1 package tests
     runs-on: ubuntu-24.04
@@ -51,10 +71,31 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: T1 package tests
-        run: npm run test:packages
+        run: |
+          for dir in apps/*; do
+            [ "$dir" = apps/agent ] || npm run test -w "$dir" --if-present || exit 1
+          done
 
   integration:
-    name: T3 application and tools
+    name: T3 application
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Pull the pinned PostgreSQL image
+        run: docker pull postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
+      - name: T3 application
+        run: npm run test:native:integration -- --suite application
+
+  tools:
+    name: T3 tools
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -69,16 +110,12 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       # T3 `tools` runs the local native-answer, cli-runtime and egress images; `application`
-      # and `tools` both start the pinned PostgreSQL image.
+      # starts the pinned PostgreSQL image.
       - name: Build the T3 tools images
         run: |
           docker build -f deploy/Dockerfile --target native-answer -t "support-agent/native-answer:$IMAGE_TAG" .
           docker build -f deploy/Dockerfile --target cli-runtime -t "support-agent/cli-runtime:$IMAGE_TAG" .
           docker build -f deploy/Dockerfile --target egress -t "support-agent/egress:$IMAGE_TAG" .
-      - name: Pull the pinned PostgreSQL image
-        run: docker pull postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3
-      - name: T3 application
-        run: npm run test:native:integration -- --suite application
       - name: T3 tools
         run: npm run test:native:integration -- --suite tools --image-tag "$IMAGE_TAG"
       # The publish workflow's main promotion, against a local registry.
@@ -88,15 +125,17 @@ jobs:
   checks:
     name: checks
     runs-on: ubuntu-24.04
-    needs: [static, packages, integration]
+    needs: [static, agent, packages, integration, tools]
     if: always()
     steps:
       # A skipped or cancelled job must not count as passed.
       - name: Require every job to succeed
         env:
           STATIC: ${{ needs.static.result }}
+          AGENT: ${{ needs.agent.result }}
           PACKAGES: ${{ needs.packages.result }}
           INTEGRATION: ${{ needs.integration.result }}
+          TOOLS: ${{ needs.tools.result }}
         run: |
-          echo "static=$STATIC packages=$PACKAGES integration=$INTEGRATION"
-          test "$STATIC" = success && test "$PACKAGES" = success && test "$INTEGRATION" = success
+          echo "static=$STATIC agent=$AGENT packages=$PACKAGES integration=$INTEGRATION tools=$TOOLS"
+          test "$STATIC" = success && test "$AGENT" = success && test "$PACKAGES" = success && test "$INTEGRATION" = success && test "$TOOLS" = success
