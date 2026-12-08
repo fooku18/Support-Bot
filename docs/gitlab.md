@@ -18,9 +18,9 @@ text of the file, cut at 12 000 characters. A binary file, or a file larger
 than 60 000 bytes, comes back without content and with a `content_note`. The
 tool runtime decodes the file before it redacts credentials from the result.
 
-| Kind | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read | `get_project`, `list_projects`, `get_issue`, `list_issues`, `get_issue_notes`, `search`, `list_branches`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `get_merge_request_commits`, `get_merge_request_notes`, `get_merge_request_pipelines`, `list_pipelines`, `get_pipeline`, `get_pipeline_jobs`, `get_job`, `get_job_trace`, `list_repository_tree`, `get_repository_file`, `get_commit`, `list_commits`, `list_deployments` |
+| Kind | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read | `get_project`, `list_projects`, `get_issue`, `list_issues`, `get_issue_notes`, `search`, `list_branches`, `list_tags`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `get_merge_request_commits`, `get_merge_request_notes`, `get_merge_request_pipelines`, `list_pipelines`, `get_pipeline`, `get_pipeline_jobs`, `get_job`, `get_job_trace`, `list_repository_tree`, `get_repository_file`, `get_commit`, `list_commits`, `list_deployments` |
 
 "What changed" in a project and a time window takes three reads:
 `list_commits` (`since`, `until`, optionally a `ref` and a `path`),
@@ -33,6 +33,20 @@ window is not taken as complete. GitLab has no group-wide commit or
 deployment list, so these name one project. The tools refuse an argument
 they do not know instead of dropping it, so a misspelled filter never widens
 a read.
+
+`list_tags` lists a project's tags, newest first, optionally by a name filter
+(`^v7`, `.0$`), newest tag first by creation date (a lightweight tag sorts by
+its commit's date). Each row keeps the tag's name, message and creation date
+(annotated tags only; a lightweight tag has neither) and the tagged commit's
+SHA, title and date; release notes, `protected` and commit e-mail addresses
+stay out. In projects that release by tag it shows what was released and
+when. Whether a merged change made it into a release is `list_commits` with
+the tag as `ref`, from the earliest commit date of the merge request's commits
+until just after its `merged_at` (a rebase can date them days before the
+merge), matched by SHA. A title match is only a lead until `get_commit`'s
+message and author confirm it. A squash, or a rebase at merge, can land a
+commit with a new SHA and another title, so no match means inconclusive, not
+unreleased.
 
 The model's tools are these reads only. It cannot comment, open or change
 issues or merge requests, merge, retry jobs, start pipelines, or change

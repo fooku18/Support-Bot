@@ -50,6 +50,7 @@ export const GITLAB_READ_OPERATIONS = [
   'get_issue_notes',
   'search',
   'list_branches',
+  'list_tags',
   'list_merge_requests',
   'get_merge_request',
   'get_merge_request_diffs',
@@ -739,6 +740,7 @@ export type ValidatedGitlabArgs =
       per_page: number;
     }
   | { kind: 'list_branches'; project: string; search?: string; page: number; per_page: number }
+  | { kind: 'list_tags'; project: string; search?: string; page: number; per_page: number }
   | ({
       kind: 'list_merge_requests';
       /** Exclusive with group; neither means instance-wide. */
@@ -1052,11 +1054,12 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         ...parsePagination(input, operation),
       };
     }
-    case 'list_branches': {
+    case 'list_branches':
+    case 'list_tags': {
       assertNoUnknownKeys(input, ['project', 'search', 'page', 'per_page'], operation);
       const search = parseOptionalSearch(input.search, operation, false);
       return {
-        kind: 'list_branches',
+        kind: operation,
         project: project(),
         ...(search !== undefined ? { search } : {}),
         ...parsePagination(input, operation),
@@ -1615,6 +1618,10 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
     description: `List a project's branches (optional search). ${PROJECT_NOTE}`,
   },
   {
+    name: 'list_tags',
+    description: `List a project's tags, newest tag first (by creation date; for a lightweight tag, its commit's date), optionally matching search (^prefix or suffix$). Projects that release by tag (versions like v1.2.3) show here what was released and when. Rows: name, message and created date (annotated tags only; a lightweight tag's commit date is only the earliest it can have been released), and the tagged commit (SHA, title, committed date). A merged change is in a release only if the commit that landed is in the tag's history: list_commits with ref set to the tag, since the earliest committed date in get_merge_request_commits and until just after merged_at, shows it, matched by SHA. A title match (a squash commit is usually titled like the merge request) is only a lead until get_commit's message and author confirm it. A squash or a rebase at merge can land a commit with a new SHA and another title, so no match means inconclusive, not unreleased. ${PROJECT_NOTE}`,
+  },
+  {
     name: 'list_merge_requests',
     description: `List merge requests, most recently updated first by default (state opened by default; also closed, merged, all). ${LIST_SCOPE_NOTE(formatList(MR_NARROWING_FILTERS))} Filters: author_username, assignee_username, reviewer_username, search, labels, milestone (title, or None/Any), draft, source_branch, target_branch, date ranges; order_by created_at or updated_at, sort asc or desc. merged_after/merged_before (RFC 3339) list what was merged in that window (state defaults to merged): use them, not updated_*, for "what changed". Results include author, assignees, reviewers and merge status. ${DATE_NOTE} ${PROJECT_NOTE}`,
   },
@@ -1672,7 +1679,7 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
   },
   {
     name: 'list_commits',
-    description: `List a project's commits, newest first, on the default branch or ref, optionally only those touching path, and within since/until (RFC 3339). Rows: SHA, title, author name, committed date, URL; get_commit has the message. For "what changed" in a window combine it with list_merge_requests (merged_after/merged_before) and list_deployments. ${PROJECT_NOTE}`,
+    description: `List a project's commits, newest first, on the default branch or ref, optionally only those touching path, and within since/until (RFC 3339). Rows: SHA, title, author name, committed date, URL; get_commit has the message. For "what changed" in a window combine it with list_merge_requests (merged_after/merged_before), list_deployments and list_tags. For a regression, list the owning project's commits in the days before it started rather than searching commits by keyword. ${PROJECT_NOTE}`,
   },
   {
     name: 'list_deployments',

@@ -259,6 +259,11 @@ export function buildGitlabRequest(
         `${base}/repository/branches${query({ search: validated.search, page: validated.page, per_page: validated.per_page })}`,
         `branches${at}`,
       );
+    case 'list_tags':
+      return get(
+        `${base}/repository/tags${query({ search: validated.search, order_by: 'updated', sort: 'desc', page: validated.page, per_page: validated.per_page })}`,
+        `tags${at}`,
+      );
     case 'get_merge_request':
       return get(
         `${base}/merge_requests/${validated.merge_request_iid}`,
@@ -1752,8 +1757,14 @@ function boundEntry(
         default:
           return bounded;
       }
-    case 'list_branches': {
-      const out = pick(bounded, ['name', 'default', 'protected', 'merged', 'web_url']);
+    case 'list_branches':
+    case 'list_tags': {
+      const out = pick(
+        bounded,
+        operation === 'list_tags'
+          ? ['name', 'message', 'created_at']
+          : ['name', 'default', 'protected', 'merged', 'web_url'],
+      );
       if (typeof bounded.commit === 'object' && bounded.commit !== null) {
         out.commit = pick(bounded.commit as Record<string, unknown>, [
           'id',

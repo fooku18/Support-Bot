@@ -1620,6 +1620,77 @@ describe('change detection (commits, merged merge requests, deployments in a win
       ]);
     });
   });
+
+  describe('list_tags', () => {
+    it('lists a project tags newest first, optionally by name', () => {
+      expect(request('list_tags', { project: 'g/p', search: '^v7' })).toMatchObject({
+        endpoint:
+          'projects/g%2Fp/repository/tags?search=%5Ev7&order_by=updated&sort=desc&page=1&per_page=20',
+        resourceIdentity: 'tags@g/p',
+      });
+      expect(request('list_tags', { project: 'g/p' }).endpoint).toBe(
+        'projects/g%2Fp/repository/tags?order_by=updated&sort=desc&page=1&per_page=20',
+      );
+    });
+
+    it('validates its arguments strictly', () => {
+      expect(() => validateGitlabOperation('list_tags', {})).toThrow(/project/);
+      for (const unknown of ['order_by', 'sort', 'ref']) {
+        expect(
+          () => validateGitlabOperation('list_tags', { project: 'g/p', [unknown]: 'x' }),
+          unknown,
+        ).toThrow(`list_tags: unknown argument "${unknown}"`);
+      }
+      expect(() => validateGitlabOperation('list_tags', { project: 'g/p', search: ' ' })).toThrow(
+        'list_tags: search must be a non-empty string up to 512 characters',
+      );
+      const validated = validateGitlabOperation('list_tags', { project: 'g/p', search: 'v7' });
+      expect(validateTransportGitlabArgs('list_tags', validated)).toEqual(validated);
+    });
+
+    it('reduces each tag to its name, message, date and tagged commit', () => {
+      const listed = normalizeGitlabOutput({
+        operation: 'list_tags',
+        project: 'g/p',
+        httpStatus: 200,
+        status: 'completed',
+        output: JSON.stringify([
+          {
+            name: 'v7.12.0',
+            message: 'v7.12.0',
+            target: 'bb2c4923'.padEnd(40, '0'),
+            commit: {
+              id: 'aa11bb22'.padEnd(40, '0'),
+              short_id: 'aa11bb22',
+              title: 'Release 7.12.0',
+              message: 'Release 7.12.0\n\nlong body',
+              author_email: 'a@example.com',
+              committer_email: 'c@example.com',
+              committed_date: '2026-09-04T11:15:00Z',
+              parent_ids: ['b'.repeat(40)],
+              web_url: 'https://h/g/p/-/commit/aa11bb22',
+            },
+            release: { tag_name: 'v7.12.0', description: 'notes' },
+            protected: true,
+            created_at: '2026-09-04T11:16:18Z',
+          },
+        ]),
+      });
+      expect(listed.data).toEqual([
+        {
+          name: 'v7.12.0',
+          message: 'v7.12.0',
+          created_at: '2026-09-04T11:16:18Z',
+          commit: {
+            id: 'aa11bb22'.padEnd(40, '0'),
+            short_id: 'aa11bb22',
+            title: 'Release 7.12.0',
+            committed_date: '2026-09-04T11:15:00Z',
+          },
+        },
+      ]);
+    });
+  });
 });
 
 describe('a project path GitLab does not find', () => {

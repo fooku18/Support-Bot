@@ -224,6 +224,17 @@ export function createServiceToolDefinitions(
       page: pageSchema,
       per_page: perPageSchema,
     });
+    registerGitlab('list_tags', {
+      project: projectArg,
+      search: z
+        .string()
+        .min(1)
+        .max(512)
+        .optional()
+        .describe('Tag name filter: ^prefix, suffix$ or a substring'),
+      page: pageSchema,
+      per_page: perPageSchema,
+    });
     registerGitlab('list_merge_requests', {
       project: listProject,
       group: listGroup,
