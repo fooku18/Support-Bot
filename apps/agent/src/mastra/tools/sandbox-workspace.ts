@@ -428,6 +428,8 @@ export class SandboxFilesystem extends MastraFilesystem {
   }
 }
 
+const WRITE_LOCK_TIMEOUT_MS = 300_000;
+
 /**
  * The Mastra Workspace on the sandbox's working copy with the given tools
  * (default `SANDBOX_WORKSPACE_TOOLS`): after every tool call the checkouts
@@ -452,6 +454,7 @@ export function createSandboxWorkspace(
       enabled: false,
       ...Object.fromEntries(tools.map((name) => [name, { enabled: true }])),
       ...readToolConfig((name) => tools.includes(name)),
+      writeLockTimeoutMs: WRITE_LOCK_TIMEOUT_MS,
       hooks: {
         beforeToolCall: () => options.authorize(),
         afterToolCall: async () => {

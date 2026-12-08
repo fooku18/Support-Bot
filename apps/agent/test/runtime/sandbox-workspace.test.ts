@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createWorkspaceTools } from '@mastra/core/workspace';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
@@ -26,6 +26,7 @@ import {
 type Executable = { execute(args: unknown, context: unknown): Promise<unknown> };
 
 afterEach(async () => {
+  vi.useRealTimers();
   await cleanupHarnesses();
   cleanupSessionFixtures();
 });
@@ -174,6 +175,38 @@ describe('the sandbox workspace tools', () => {
     await w.session.syncMirror([SLUG]);
     expect(fs.readFileSync(path.join(w.mirrorDir, 'moved.md'), 'utf8')).toBe('fresh\nappended\n');
     await w.mirrored();
+  });
+
+  it('keeps a write whose after-tool work outlasts the 30 s Mastra write lock', async () => {
+    const f = await sessionFixture();
+    const session = f.session();
+    await session.cloneRecord(PROJECT);
+    let calls = 0;
+    let reached!: () => void;
+    const afterWrite = new Promise<void>((resolve) => (reached = resolve));
+    const { workspace } = createSandboxWorkspace(session, {
+      id: 'sandbox-slow-sync',
+      authorize: async () => {
+        calls += 1;
+        if (calls !== 2) return;
+        reached();
+        await new Promise((resolve) => setTimeout(resolve, 31_000));
+      },
+    });
+    const tools = (await createWorkspaceTools(workspace)) as Record<string, Executable>;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const write = tools.mastra_workspace_write_file!.execute(
+      { path: `${SLUG}/slow.md`, content: 'slow\n' },
+      {},
+    );
+    const settled = write.then(
+      () => 'written',
+      (error: unknown) => (error as Error).message,
+    );
+    await afterWrite;
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await settled).toBe('written');
+    expect(fs.readFileSync(path.join(f.mirrorDir, 'slow.md'), 'utf8')).toBe('slow\n');
   });
 
   it('fails the tool call with the refusal when its sync is refused', async () => {

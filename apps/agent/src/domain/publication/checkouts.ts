@@ -46,8 +46,13 @@ import {
   validateTargetBranch,
 } from './gitlab-policy.js';
 import { cloneApprovedProject } from './publisher.js';
-import { buildCandidateManifestAsync, type WorkExecResult } from './candidate-manifest.js';
-import type { TransferPolicy } from '../../../../tree-transfer/src/transfer.js';
+import type { WorkExecResult } from './candidate-manifest.js';
+import {
+  FileHashCache,
+  buildTreeManifestAsync,
+  manifestDigest,
+  type TransferPolicy,
+} from '../../../../tree-transfer/src/transfer.js';
 import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { createRecordFile, sandboxWorkspaceEstablished } from '../sandbox/workspace-records.js';
 
@@ -367,9 +372,26 @@ export function resolveCheckout(checkouts: CheckoutRecord[], project: unknown): 
   return match;
 }
 
+const MAX_CACHED_TREES = 8;
+const treeHashes = new Map<string, FileHashCache>();
+
+function hashesOf(dir: string): FileHashCache {
+  const key = path.resolve(dir);
+  const hashes = treeHashes.get(key) ?? new FileHashCache();
+  treeHashes.delete(key);
+  treeHashes.set(key, hashes);
+  for (const oldest of treeHashes.keys()) {
+    if (treeHashes.size <= MAX_CACHED_TREES) break;
+    treeHashes.delete(oldest);
+  }
+  return hashes;
+}
+
 /** Tree digest of a checkout (content manifest, `.git` excluded). */
 export async function checkoutDigest(dir: string, transfer: TransferPolicy): Promise<string> {
-  return (await buildCandidateManifestAsync(dir, transfer)).digest;
+  return manifestDigest(
+    await buildTreeManifestAsync(dir, transfer, 'checkout', { hashes: hashesOf(dir) }),
+  );
 }
 
 export function preexistingAt(entry: VerificationRecord, digest: string): boolean {

@@ -359,6 +359,53 @@ function manifestEntry(
   };
 }
 
+interface CachedHash {
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+  sha256: string;
+}
+
+const sameVersion = (cached: CachedHash, stat: fs.Stats): boolean =>
+  cached.size === stat.size &&
+  cached.mtimeMs === stat.mtimeMs &&
+  cached.ctimeMs === stat.ctimeMs &&
+  cached.ino === stat.ino;
+
+export class FileHashCache {
+  private entries = new Map<string, CachedHash>();
+
+  constructor(private readonly racyMs = 2_000) {}
+
+  lookup(entryPath: string, stat: fs.Stats): CachedHash | undefined {
+    const cached = this.entries.get(entryPath);
+    return cached !== undefined && sameVersion(cached, stat) ? cached : undefined;
+  }
+
+  entry(
+    before: fs.Stats,
+    after: fs.Stats,
+    readStartedMs: number,
+    sha256: string,
+  ): CachedHash | undefined {
+    const version = {
+      size: before.size,
+      mtimeMs: before.mtimeMs,
+      ctimeMs: before.ctimeMs,
+      ino: before.ino,
+      sha256,
+    };
+    if (!sameVersion(version, after) || before.ctimeMs > readStartedMs - this.racyMs)
+      return undefined;
+    return version;
+  }
+
+  replace(next: Map<string, CachedHash>): void {
+    this.entries = next;
+  }
+}
+
 const drifted = (childRelative: string): TransferError =>
   new TransferError(`file changed during manifest build: ${childRelative.slice(0, 80)}`);
 
@@ -472,11 +519,13 @@ export async function buildTreeManifestAsync(
   rootDir: string,
   policy: TransferPolicy,
   rootLabel = 'checkout',
-  options: { skipSpecialFiles?: boolean } = {},
+  options: { skipSpecialFiles?: boolean; hashes?: FileHashCache } = {},
 ): Promise<TreeManifest> {
   const files: TreeManifestEntry[] = [];
   let totalBytes = 0;
   const buffer = Buffer.alloc(256 * 1024);
+  const { hashes } = options;
+  const nextHashes = new Map<string, CachedHash>();
   const walk = async (relative: string): Promise<void> => {
     const current = relative.length === 0 ? rootDir : path.join(rootDir, relative);
     let entries: fs.Dirent[];
@@ -507,6 +556,17 @@ export async function buildTreeManifestAsync(
         files.push(link);
         continue;
       }
+      if (hashes !== undefined) {
+        const stat = await fs.promises.lstat(full).catch(() => null);
+        const cached = stat?.isFile() === true ? hashes.lookup(childRelative, stat) : undefined;
+        if (stat !== null && cached !== undefined) {
+          totalBytes = admitFile(policy, files.length, totalBytes, stat.size, childRelative);
+          files.push(manifestEntry(childRelative, { ...cached, mode: stat.mode }));
+          nextHashes.set(childRelative, cached);
+          continue;
+        }
+      }
+      const readStartedMs = Date.now();
       let handle: fs.promises.FileHandle;
       try {
         handle = await fs.promises.open(full, NOFOLLOW_READ);
@@ -526,19 +586,17 @@ export async function buildTreeManifestAsync(
           hash.update(buffer.subarray(0, bytesRead));
         }
         if (read !== stat.size) throw drifted(childRelative);
-        files.push(
-          manifestEntry(childRelative, {
-            mode: stat.mode,
-            size: stat.size,
-            sha256: hash.digest('hex'),
-          }),
-        );
+        const sha256 = hash.digest('hex');
+        files.push(manifestEntry(childRelative, { mode: stat.mode, size: stat.size, sha256 }));
+        const cached = hashes?.entry(stat, await handle.stat(), readStartedMs, sha256);
+        if (cached !== undefined) nextHashes.set(childRelative, cached);
       } finally {
         await handle.close();
       }
     }
   };
   await walk('');
+  hashes?.replace(nextHashes);
   return finishManifest(files, rootLabel, totalBytes);
 }
 
