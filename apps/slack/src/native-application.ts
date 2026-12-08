@@ -32,6 +32,7 @@ import {
   markQuestionAnswered,
   QUESTION_ACTION,
   FEEDBACK_ACTION,
+  RESUME_STOP_ACTION,
   FEEDBACK_VOTES,
   type FeedbackVote,
 } from './slackclient.js';
@@ -44,13 +45,24 @@ import {
   withoutAttribution,
 } from './generated/slack-message-content.js';
 import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
+import { SLACK_READ_TS } from './generated/slack-messages.js';
 
 const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
 
 function refusalNotice(error: unknown) {
-  if (error instanceof NativeAgentRefusal && error.code === 'retry_requires_original_files')
+  if (error instanceof NativeTransportRefusal && error.code === 'stop_requester_required')
+    return 'Only the original requester can resume this stopped request.';
+  if (error instanceof NativeTransportRefusal && error.code === 'no_outstanding_stop')
+    return 'This stop is no longer available to resume.';
+  if (
+    (error instanceof NativeAgentRefusal || error instanceof NativeTransportRefusal) &&
+    error.code === 'retry_requires_original_files'
+  )
     return 'The original request had files that a retry cannot carry over. Mention me in a new thread with the request and its files.';
-  if (error instanceof NativeAgentRefusal && error.code === 'retry_source_unavailable')
+  if (
+    (error instanceof NativeAgentRefusal || error instanceof NativeTransportRefusal) &&
+    error.code === 'retry_source_unavailable'
+  )
     return 'I couldn’t recover the original request to retry it. Mention me in a new thread with the full request to start over.';
   return error instanceof NativeAgentRefusal && error.code === 'native_agent_fenced'
     ? FENCED_NOTICE
@@ -562,6 +574,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           // Slack refuses a longer markdown block; long answers come as preview and file.
           (body.answerFile === undefined && body.text.length > SLACK_MARKDOWN_CHARS) ||
           (body.footer !== undefined && typeof body.footer !== 'string') ||
+          (body.resumeStopRunId !== undefined &&
+            (!RUN_ID.test(String(body.resumeStopRunId)) || body.runId !== body.resumeStopRunId)) ||
           (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId))) ||
           (body.runId !== undefined && !RUN_ID.test(String(body.runId)))
         )
@@ -668,6 +682,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           track(
             (async () => {
               if (await commands.interaction(envelope, installation)) return;
+              if (await resumeStopClick(envelope, installation)) return;
               if (await feedbackClick(envelope, installation)) return;
               if (!(await questionClick(envelope, installation))) await envelope.ack();
             })(),
@@ -729,11 +744,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                 return void (await intake(normalized, eventId, installation));
               // Silence unrelated threads and other participants. The service rechecks
               // current authorization and the owner atomically at admission.
+              const typed = controlText(decision.request);
+              const bareContinue = /^continue$/i.test(typed);
               let current: ThreadState;
               try {
                 current = (await transport('/agents/thread', {
                   ...decision.request,
-                  anyParticipant: Boolean(decideReply),
+                  anyParticipant: Boolean(decideReply) || bareContinue,
                 })) as ThreadState;
               } catch (error) {
                 if (
@@ -745,7 +762,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                   return;
                 throw error;
               }
-              const typed = controlText(decision.request);
+              if (bareContinue && !decideReply && !current.requester && current.question) return;
               const control = REQUEST_CONTROL.test(typed);
               const plan = current.questionTool === 'propose_plan';
               if (
@@ -935,6 +952,58 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return true;
   }
 
+  async function resumeStopClick(envelope: EnvelopeArgs, installation: Installation) {
+    const b = envelope.body as {
+      team?: { id?: string };
+      user?: { id?: string };
+      channel?: { id?: string };
+      container?: { message_ts?: string; thread_ts?: string };
+      message?: { thread_ts?: string };
+      actions?: Array<{ action_id?: string; value?: string; action_ts?: string }>;
+    };
+    const action = b.actions?.find((a) => a.action_id === RESUME_STOP_ACTION);
+    if (!action) return false;
+    await envelope.ack();
+    const rootTs = b.container?.thread_ts ?? b.message?.thread_ts;
+    const channel = b.channel?.id;
+    const user = b.user?.id;
+    const ts = b.container?.message_ts;
+    if (
+      b.team?.id !== installation.identity.teamId ||
+      !channel ||
+      !user ||
+      !ts ||
+      !rootTs ||
+      !action.value ||
+      !RUN_ID.test(action.value) ||
+      !action.action_ts ||
+      !SLACK_READ_TS.test(action.action_ts)
+    )
+      return true;
+    const event: MentionEvent = {
+      type: 'app_mention',
+      channel,
+      user,
+      ts,
+      thread_ts: rootTs,
+      text: 'continue',
+    };
+    const decision = decideMention(event, installation.identity);
+    if (decision.kind !== 'accept') return true;
+    try {
+      const handle = (await transport('/agents/resume-stop', {
+        ...decision.request,
+        stoppedRunId: action.value,
+        messageTs: action.action_ts,
+        eventId: `resume-stop:${action.value}:${action.action_ts}`,
+      })) as { runId: string; owner: string };
+      void present(handle, user, { event, installation }, { react: false });
+    } catch (error) {
+      await refuse(installation, channel, user, rootTs, refusalNotice(error));
+    }
+    return true;
+  }
+
   async function feedbackClick(envelope: EnvelopeArgs, installation: Installation) {
     const b = envelope.body as {
       team?: { id?: string };
@@ -1112,31 +1181,60 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       }
       if (!newThread && REQUEST_CONTROL.test(command)) {
         if (event.files?.length) throw new Error('native controls do not accept attachments');
+        const bareContinue = /^continue$/i.test(command);
         const current = (await transport('/agents/thread', {
           ...decision.request,
           anyParticipant: true,
-          control: /^cancel$/i.test(command)
-            ? 'task.cancel'
-            : /^continue(?:\s|$)/i.test(command)
-              ? 'task.steer'
-              : 'task.read',
-        })) as { runId: string; owner: string; requesterId: string };
+          control: bareContinue
+            ? undefined
+            : /^cancel$/i.test(command)
+              ? 'task.cancel'
+              : /^continue(?:\s|$)/i.test(command)
+                ? 'task.steer'
+                : 'task.read',
+        })) as ThreadState;
         const who = { runId: current.runId, owner: current.owner, actor: current.requesterId };
         if (/^cancel$/i.test(command)) await adapter.cancel(who);
         else if (/^continue(?:\s|$)/i.test(command)) {
           // The suspended tool decides what answers it, so it is read first
           // (review B2-R3-05).
           const inspected = (await adapter.inspect(who)) as {
+            actions?: Array<{ action: string }>;
             suspended?: { toolCallId: string; tool?: 'propose_plan' };
           };
-          if (!inspected.suspended) throw new Error('no native question awaits an answer');
+          // A failed or cancelled run can retain its suspended snapshot. A live
+          // question still takes precedence while its Slack notice is in flight.
+          const withdrawn = inspected.actions?.some(
+            ({ action }) => action === 'cancel' || action === 'notice:failure',
+          );
+          const suspended = withdrawn ? undefined : inspected.suspended;
+          if (!suspended && bareContinue) {
+            const handle = (await transport('/agents/resume-stop', {
+              ...decision.request,
+              ...(event.action_token ? { actionToken: event.action_token } : {}),
+              eventId,
+            })) as { runId: string; owner: string };
+            void present(handle, decision.request.userId, { event, installation });
+            return;
+          }
+          if (!suspended) throw new Error('no native question awaits an answer');
           // A plan question is decided on the reply as Slack delivered it,
           // never on the text after `continue` (`continue Confirm plan` is
           // feedback, and a bare `continue` too), and answered as the replier
           // this control admitted: the agent's resume authorization decides
           // whether they may confirm. An ordinary question takes the text
           // after `continue`, which must not be empty.
-          const plan = inspected.suspended.tool === 'propose_plan';
+          if (bareContinue && !current.requester) {
+            // A stop belongs to its original requester even after ownership
+            // changes. Steering the current owner's question has its own grant.
+            const allowed = (await transport('/agents/thread', {
+              ...decision.request,
+              anyParticipant: true,
+              control: 'task.steer',
+            })) as ThreadState;
+            if (allowed.owner !== current.owner) throw new Error('thread owner changed');
+          }
+          const plan = suspended.tool === 'propose_plan';
           const reply = plan
             ? planReply(decision.request)
             : command.slice('continue'.length).trim();
@@ -1145,7 +1243,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           await adapter.resume({
             ...who,
             ...(plan ? { actor: decision.request.userId } : {}),
-            toolCallId: inspected.suspended.toolCallId,
+            toolCallId: suspended.toolCallId,
             answer: reply,
             via: 'reply',
           });

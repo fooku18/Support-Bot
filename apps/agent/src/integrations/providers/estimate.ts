@@ -1,3 +1,5 @@
+import type { ModelRoute } from '../../contracts/model-catalog.js';
+
 export interface TokenRates {
   input: number;
   output: number;
@@ -48,6 +50,47 @@ export function stepEstimate(rates: TokenRates | undefined, usage: unknown): num
     usd += count * rate;
   }
   return bounded(usd) && usd < 1_000_000 ? usd : null;
+}
+
+/** Price only token classes the provider accounted for. SDK adapters can
+ * default missing cache telemetry to zero while translating the wire response. */
+export function providerEstimate(rates: TokenRates | undefined, route: ModelRoute, usage: unknown) {
+  const u = object(usage);
+  let input = u.input_tokens;
+  let output = u.output_tokens;
+  let read: unknown;
+  let write: unknown;
+  if (route === 'vertex-gemini') {
+    // generateContent consumes cached content. Creating it is a separate API.
+    read = u.cachedContentTokenCount;
+    write = 0;
+    const toolInput = u.toolUsePromptTokenCount ?? 0;
+    if (tokens(u.promptTokenCount) && tokens(toolInput)) input = u.promptTokenCount + toolInput;
+    const candidates = u.candidatesTokenCount ?? 0;
+    const thoughts = u.thoughtsTokenCount ?? 0;
+    if (
+      (u.candidatesTokenCount !== undefined || u.thoughtsTokenCount !== undefined) &&
+      tokens(candidates) &&
+      tokens(thoughts)
+    )
+      output = candidates + thoughts;
+  } else if (route === 'openai') {
+    read = object(u.input_tokens_details).cached_tokens;
+    write = object(u.input_tokens_details).cache_write_tokens;
+  } else {
+    read = u.cache_read_input_tokens;
+    write = u.cache_creation_input_tokens;
+    // Anthropic reports uncached input separately. Multi-iteration usage
+    // may include separately priced models, outside our single-model estimate.
+    if (Array.isArray(u.iterations) && u.iterations.length) return null;
+    if (tokens(input) && tokens(read) && tokens(write)) input += read + write;
+  }
+  return stepEstimate(rates, {
+    raw: {
+      inputTokens: { total: input, cacheRead: read, cacheWrite: write },
+      outputTokens: { total: output },
+    },
+  });
 }
 
 const fields = {

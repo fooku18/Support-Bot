@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { providerEstimate } from './estimate.js';
 import type { ModelBinding } from './access.js';
 import { ModelRequestAdmissionError, admitModelRequest } from './request-budget.js';
 import type { RequestObservation } from './ledger.js';
@@ -6,7 +7,9 @@ import { ExecutorError } from './error.js';
 import { answerFailure, providerHttpFailure } from '../../mastra/runtime/failure.js';
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 
-type Usage = Pick<RequestObservation, 'inputTokens' | 'outputTokens'>;
+type Usage = Pick<RequestObservation, 'inputTokens' | 'outputTokens'> & {
+  providerUsage?: Record<string, unknown>;
+};
 const MAX_ACCOUNTING_LINE = 256 * 1024;
 const defaultLog = createStageLogger('model-transport');
 
@@ -64,6 +67,7 @@ function readEvent(line: string, usage: Usage, stream: { terminal: boolean; erro
     const event = JSON.parse(payload);
     const data =
       event.message?.usage ?? event.response?.usage ?? event.usageMetadata ?? event.usage;
+    if (data && typeof data === 'object') usage.providerUsage = { ...usage.providerUsage, ...data };
     const input = data?.input_tokens ?? data?.promptTokenCount;
     const candidates = data?.candidatesTokenCount ?? 0;
     const thoughts = data?.thoughtsTokenCount ?? 0;
@@ -242,8 +246,18 @@ export function guardedModelFetch(options: {
           durationMs: elapsed(),
           status,
           outcome,
-          ...usage,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
         });
+        // The wire observation owns the ledger row, including a rejected
+        // response or a stream that reported usage before being interrupted.
+        if (status >= 200 && status < 300 && (outcome === 'completed' || usage.providerUsage))
+          binding.accounting?.sink.recordStep?.(
+            binding.accounting.run,
+            outcome === 'completed'
+              ? providerEstimate(binding.rates?.(), route, usage.providerUsage)
+              : null,
+          );
       };
       try {
         const response = await (binding.fetchImpl ?? fetch)(url, {

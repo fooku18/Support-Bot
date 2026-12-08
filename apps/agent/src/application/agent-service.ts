@@ -22,6 +22,7 @@ import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js'
 import { botUserMention, withoutAttribution } from '../contracts/slack-message-content.js';
 import { planReplyFeedback } from '../contracts/plan-confirmation.js';
 import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
+import { SLACK_READ_TS } from '../contracts/slack-messages.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
 import {
@@ -163,6 +164,12 @@ const FIX_BUSY = new Set([
   'answer_presentation_pending',
 ]);
 
+/** A button retry is ordered at the click; its Slack authority still names the
+ * requester's original message. A scheduled follow-up has no new requester action. */
+function requesterPosition(input: NativeAgentInput) {
+  return input.retryMessageTs && input.contextThrough ? input.contextThrough : input.messageTs;
+}
+
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
  * recovery is off: a dead process needs a new explicit request, never a replay. */
@@ -295,7 +302,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const through = r.accepted.contextThrough;
     if ((through ?? r.accepted.messageTs) === r.accepted.rootTs)
       return { seen: true, request: prompt };
-    const after = await threadSeenThrough(r, conversation);
+    const position = requesterPosition(r.accepted);
+    const after = await threadSeenThrough(r, conversation, position);
     try {
       const { attachments, ...context } = await options.messages.thread(
         r.accepted,
@@ -304,7 +312,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         through,
       );
       return {
-        seen: true,
+        // A bounded click read can omit messages on either side of the
+        // original Slack source. Leave them eligible for the next turn.
+        seen: position === r.accepted.messageTs || (!context.truncated && context.omitted === 0),
         attachments,
         request: context.messages.length ? withThreadContext(prompt, context, after) : prompt,
       };
@@ -1038,7 +1048,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
               [r.run_id, STOPPED_NO_ANSWER, r.accepted.userId],
             );
-            if (!(await latestStop(lock, r.task_key))?.open)
+            if (!(await latestStop(lock, r.task_key))?.open) {
               await lock.query(
                 'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                 [
@@ -1047,6 +1057,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                   r.accepted.userId,
                 ],
               );
+              text +=
+                '\nThe original requester can press Resume or reply “continue” in this thread to start a fresh run. Mentioning the assistant with “retry” also works.';
+            }
             await retain(r, text, lock);
             await lock.query('COMMIT');
           } catch (error) {
@@ -1386,9 +1399,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           owner?: string;
           predecessorEvent?: string;
           retryMessageTs?: string;
+          contextThrough?: string;
           /** A due follow-up's ID: admitted once, only while it is pending. */
           followup?: string;
         } = false,
+    resumeStop?: true | string,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -1416,6 +1431,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(fix && fix.retryMessageTs ? { retryMessageTs: fix.retryMessageTs } : {}),
       // A follow-up reads the thread up to now, not just up to the request that scheduled it.
       ...(fix && fix.followup ? { contextThrough: slackTime(new Date()) } : {}),
+      ...(fix && fix.contextThrough ? { contextThrough: fix.contextThrough } : {}),
     };
     const r: IdentityRow = {
       run_id: randomUUID(),
@@ -1437,6 +1453,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       accepted.canonicalText.length > maxText
     )
       fail('invalid_input');
+    // Slack signs the interaction, but the notice is bot-authored. Keep the
+    // stopped request's verified Slack source for this run's authority checks.
+    if (typeof resumeStop === 'string') {
+      const source = (
+        await options.pool.query<IdentityRow>(
+          'SELECT * FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
+          [resumeStop, r.task_key],
+        )
+      ).rows[0];
+      if (!source) fail('no_outstanding_stop');
+      if (
+        source.accepted.userId !== safe.userId ||
+        (source.accepted.authorBotId ?? null) !== safe.authorBotId
+      )
+        fail('stop_requester_required');
+      const sourceTs = source.accepted.retryMessageTs ?? source.accepted.messageTs;
+      if (!SLACK_READ_TS.test(accepted.messageTs) || accepted.messageTs <= sourceTs)
+        fail('no_outstanding_stop');
+      safe.contextThrough = accepted.messageTs;
+      safe.messageTs = sourceTs;
+    }
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
     const channel = coordinatorRunConfiguration(
       admissionConfig,
@@ -1473,7 +1510,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
     const old = await previous();
     if (old) return duplicate(old);
+    const automatic = newThread || expectedOwner !== undefined;
+    // task.start verified that installationId is this workspace's bot user ID.
+    const mention = `<@${safe.installationId}>`;
+    const ownMention = botUserMention(safe.installationId);
+    const command = withoutAttribution(accepted.canonicalText)
+      .replace(ownMention, mention)
+      .split(/\s+/);
+    const retry =
+      !automatic &&
+      !fix &&
+      !files.length &&
+      command.length === 2 &&
+      ((command[0] === mention && command[1]?.toLowerCase() === 'retry') ||
+        (command[1] === mention && command[0]?.toLowerCase() === 'retry'));
+    // A stop control must take the task lock even when a successor is active.
     if (
+      !resumeStop &&
+      !retry &&
       !newThread &&
       !fix &&
       !files.length &&
@@ -1504,7 +1558,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await tx.query('ROLLBACK');
         return duplicate(existing);
       }
-      const automatic = newThread || expectedOwner !== undefined;
       const stop = current ? await latestStop(tx, r.task_key) : undefined;
       if (routedFrom(safe.eventId) !== null) {
         const planner = role('planning');
@@ -1536,30 +1589,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           codingThread(r.task_key))
       )
         fail('thread_requires_explicit_mention');
-      // task.start verified that installationId is this workspace's bot user ID.
-      const mention = `<@${safe.installationId}>`;
-      const ownMention = botUserMention(safe.installationId);
-      const command = withoutAttribution(accepted.canonicalText)
-        .replace(ownMention, mention)
-        .split(/\s+/);
-      const retry =
-        !automatic &&
-        !fix &&
-        !files.length &&
-        command.length === 2 &&
-        ((command[0] === mention && command[1]?.toLowerCase() === 'retry') ||
-          (command[1] === mention && command[0]?.toLowerCase() === 'retry'));
+      if (resumeStop) {
+        if (!stop?.open || (typeof resumeStop === 'string' && stop.run_id !== resumeStop))
+          fail('no_outstanding_stop');
+        if (
+          stop.accepted.userId !== safe.userId ||
+          (stop.accepted.authorBotId ?? null) !== safe.authorBotId
+        )
+          fail('stop_requester_required');
+        if (current && (await openQuestion(current.run_id)))
+          fail('thread_requires_explicit_control');
+      }
       if (retry && stop && !stop.open) fail('no_outstanding_stop');
       if (
-        retry &&
+        (retry || resumeStop) &&
         stop?.open &&
         stop.accepted.userId === safe.userId &&
         (stop.accepted.authorBotId ?? null) === safe.authorBotId
       ) {
         if (
-          !SLACK_TS_PATTERN.test(safe.messageTs) ||
-          Number(safe.messageTs) <=
-            Math.max(Number(stop.accepted.messageTs), Number(stop.stopped_ts))
+          typeof resumeStop !== 'string' &&
+          (!SLACK_TS_PATTERN.test(safe.messageTs) ||
+            Number(safe.messageTs) <=
+              Math.max(Number(requesterPosition(stop.accepted)), Number(stop.stopped_ts)))
         )
           fail('no_outstanding_stop');
         if (stop.accepted.files?.length) fail('retry_requires_original_files');
@@ -1776,6 +1828,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         current: () => true,
         assigned: async () => true,
         retryMessageTs: r.accepted.retryMessageTs,
+        contextThrough: r.accepted.contextThrough,
       };
       let started;
       for (let attempt = 1; ; attempt++) {
@@ -2106,7 +2159,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const held = await watchHooks().exclusive(workspaceId, { thread: actor }, async () => {
       const r = await threadOwner(taskKey);
       if (!r) fail('thread_owner_required');
-      if (r.accepted.messageTs > actor.messageTs) fail('stale_owner');
+      if (requesterPosition(r.accepted) > actor.messageTs) fail('stale_owner');
       const control = { ...r, accepted: { ...r.accepted, ...actor } };
       const authorizeAccept = async () => {
         await authorize(r, 'task.read');
@@ -2158,7 +2211,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     for (;;) {
       const r = await threadOwner(taskKey);
       if (!r) fail('thread_owner_required');
-      if (r.accepted.messageTs > identity.messageTs) fail('stale_owner');
+      if (requesterPosition(r.accepted) > identity.messageTs) fail('stale_owner');
       await authorize(r, 'task.read');
       await authorize(
         { ...r, accepted: { ...r.accepted, ...actor } },
@@ -2435,8 +2488,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ).rows[0] ?? null;
     return {
       runId,
-      // The Slack message that started the run; callers correlate by it.
-      messageTs: r.accepted.messageTs,
+      // The requester message or button click that started the run.
+      messageTs: requesterPosition(r.accepted),
       ...(routedFrom(r.accepted.eventId) ? { routingRunId: routedFrom(r.accepted.eventId) } : {}),
       native,
       suspended,
@@ -2618,6 +2671,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     start(accepted: NativeAgentInput, newThread = false) {
       return accept(() => start(accepted, undefined, false, newThread));
+    },
+    resumeStop(accepted: NativeAgentInput, stoppedRunId?: string) {
+      if (accepted.files?.length) fail('invalid_input');
+      return accept(() => start(accepted, undefined, false, false, false, stoppedRunId ?? true));
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');

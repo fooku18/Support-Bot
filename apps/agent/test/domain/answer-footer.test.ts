@@ -63,7 +63,6 @@ it('includes the effective cap, retries, recovery budget and confirmed receipts 
     'Retries attempted: 0',
     'the step limit',
     'MR !7 confirmed',
-    'mention the assistant with “retry”',
   ])
     expect(notice).toContain(text);
 });

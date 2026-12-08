@@ -1282,7 +1282,7 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
           {},
         )) as {
           result: { ok: boolean; output: string; data?: Record<string, unknown> };
-          content: Array<{ text: string }>;
+          beforeData: string;
         };
 
       const text = await read('notes.md');
@@ -1298,8 +1298,8 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
         encoding: 'text',
         content: '# On call\nPage the owner.\ntoken [redacted]\nold [redacted]\n',
       });
-      expect(text.content[0]!.text).toMatch(/^ok \(get_repository_file @ g\/p\):\n/);
-      expect(text.content[0]!.text).toContain('Page the owner.');
+      expect(text.beforeData).toMatch(/^ok \(get_repository_file @ g\/p\):\n/);
+      expect(JSON.stringify(text).split('Page the owner.')).toHaveLength(2);
       expect(JSON.stringify(text)).not.toContain(SECRET);
       // The read path asks for the coding path's capture bound.
       expect(requests.at(-1)).toMatchObject({
@@ -1373,9 +1373,9 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
       const missing = (await tools.get_repository_file!.execute(
         { project: 'frontend/app', file_path: 'package.json', ref: 'main' },
         {},
-      )) as { result: { ok: boolean }; content: Array<{ text: string }> };
+      )) as { result: { ok: boolean; output: string } };
       expect(missing.result.ok).toBe(false);
-      expect(missing.content[0]!.text).toBe(
+      expect(missing.result.output).toBe(
         'failed (get_repository_file @ frontend/app): [not_found] GitLab project was not found (or is not visible to this token). Projects named "app" this token can reach: top/frontend/app. Use the full path, starting at the top-level group.',
       );
       expect(seen.map((request) => request.method)).toEqual(['GET', 'GET']);

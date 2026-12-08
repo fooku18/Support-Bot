@@ -179,15 +179,22 @@ export function createNativeAgentStorage(pool: Pool) {
   }
   /** The newest earlier request whose finished segment gave this model
    * conversation the thread up to it; null when the conversation has none. */
-  async function threadSeenThrough(r: IdentityRow, conversation: { epoch: string }) {
+  async function threadSeenThrough(
+    r: IdentityRow,
+    conversation: { epoch: string },
+    before: string,
+  ) {
     const { rows } = await pool.query<{ ts: string | null }>(
       `SELECT max(r.accepted->>'messageTs') AS ts FROM native_agents.requests r
        JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action=$2
        WHERE r.task_key=$1 AND r.run_id<>$3 AND r.accepted->>'messageTs' < $4`,
-      [r.task_key, `thread-seen:${conversation.epoch}`, r.run_id, r.accepted.messageTs],
+      [r.task_key, `thread-seen:${conversation.epoch}`, r.run_id, before],
     );
     return rows[0]?.ts ?? null;
   }
+  // The receipt advances only to the verified Slack message. A button or
+  // scheduled read can reach later without skipping replies or their files
+  // on the next ordinary turn.
   async function recordThreadSeen(r: IdentityRow, conversation: { epoch: string }) {
     await pool.query(
       'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',

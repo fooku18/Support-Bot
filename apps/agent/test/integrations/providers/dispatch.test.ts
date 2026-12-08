@@ -385,6 +385,7 @@ it('does not retry failed OAuth and cancels only the caller waiting for a shared
 it('accounts once for success, failure and cancellation and refuses unexpected dispatches first', async () => {
   const selection = testSelection('claude', 'claude-fixture', true);
   const recordRequest = vi.fn();
+  const recordStep = vi.fn();
   const beforeDispatch = vi.fn();
   const authorizeSearch = vi.fn();
   const fetchImpl = vi.fn<typeof fetch>();
@@ -393,7 +394,7 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
     access: { connection: 'anthropic', apiKey: 'synthetic-anthropic' },
     fetchImpl,
     accounting: {
-      sink: { recordRequest },
+      sink: { recordRequest, recordStep },
       run: {
         instance: 'fixture',
         teamId: 'TTEAM',
@@ -434,11 +435,25 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
   );
   const abort = new AbortController();
   fetchImpl.mockResolvedValueOnce(
-    new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } }),
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode('data: {"message":{"usage":{"input_tokens":7}}}\n\n'),
+          );
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    ),
   );
   const stream = await dispatch(endpoint, { method: 'POST', body, signal: abort.signal });
+  const reader = stream.body!.getReader();
+  await reader.read();
   abort.abort();
-  await stream.body?.cancel();
+  await reader.cancel();
+  // One completed response and one interrupted after usage; neither the
+  // rejected local call nor the HTTP refusal consumed a billed step.
+  expect(recordStep.mock.calls.map(([, usd]) => usd)).toEqual([null, null]);
   expect(fetchImpl.mock.calls.map(([, init]) => init?.redirect)).toEqual([
     'error',
     'error',

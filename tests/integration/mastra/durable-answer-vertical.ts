@@ -245,6 +245,7 @@ const warnings: string[] = [];
 const infos: string[] = [];
 let appClosed = false;
 const threadReads: Array<string | null> = [];
+let postStopReplyTs: string | undefined;
 const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
 let revokeOnRead = false;
@@ -713,8 +714,25 @@ const service = createNativeAgentService({
             JSON.stringify([buildTaskKey(identity), identity.userId, identity.messageTs]),
           ) ?? null,
         messages: {
-          thread: async (_identity, after) => {
+          thread: async (identity, after, _signal, through) => {
             threadReads.push(after);
+            const bound = through ?? identity.messageTs;
+            if (postStopReplyTs && postStopReplyTs > (after ?? '') && postStopReplyTs < bound) {
+              if (through) assert.equal(identity.messageTs, identity.rootTs);
+              return {
+                messages: [
+                  {
+                    ts: postStopReplyTs,
+                    date: '2026-12-01T00:00:00Z',
+                    userId: 'UOWNER',
+                    botName: null,
+                    text: 'POST_STOP_REQUIREMENT',
+                  },
+                ],
+                omitted: 1,
+                truncated: true,
+              };
+            }
             return { messages: [], omitted: 0, truncated: false };
           },
         },
@@ -1338,6 +1356,17 @@ try {
           text: '<@UBOT> retry',
           canonicalText: '<@UBOT> retry',
         }),
+        /retry_requires_original_files/,
+      );
+      await assert.rejects(
+        service.resumeStop(
+          {
+            ...input,
+            messageTs: ((Date.now() + 1000) / 1000).toFixed(6),
+            eventId: input.eventId + '-button',
+          },
+          handle.runId,
+        ),
         /retry_requires_original_files/,
       );
       assert.equal(gatewayCalls, calls);
@@ -2116,10 +2145,15 @@ try {
         JSON.stringify([buildTaskKey(input), input.userId, input.messageTs]),
         input.canonicalText,
       );
+      await assert.rejects(
+        service.resumeStop(turn(7, 'UOTHER', 'continue'), h.runId),
+        /stop_requester_required/,
+      );
+      truncateNext = true;
+      postStopReplyTs = turn(20, 'UOWNER', 'a reply before the click').messageTs;
+      const clicks = [25, 26].map((n) => turn(n, 'UOWNER', ''));
       const attempts = await Promise.allSettled(
-        [5, 6].map((n) =>
-          service.start(turn(n, 'UOWNER', '<@UBOT|assistant> retry\n*Sent using* <@UAPP|Claude>')),
-        ),
+        clicks.map((click) => service.resumeStop(click, h.runId)),
       );
       const wins = attempts.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []));
       assert.equal(wins.length, 1);
@@ -2128,15 +2162,56 @@ try {
       const recovered = await accepted(fresh.runId);
       assert.equal(recovered.readOnly, true);
       assert.equal(recovered.phase, undefined);
+      assert.equal(recovered.messageTs, input.messageTs);
+      assert(clicks.some((click) => click.messageTs === recovered.contextThrough));
+      assert.equal(
+        (await service.inspect(fresh.runId, 'UOWNER', fresh.owner)).messageTs,
+        recovered.contextThrough,
+      );
+      await assert.rejects(
+        service.stopThread({ ...turn(27, 'UOWNER', 'stop'), messageTs: postStopReplyTs }),
+        /stale_owner/,
+      );
       assert.equal(recovered.retryMessageTs, input.messageTs);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'thread-seen:%'",
+            [fresh.runId],
+          )
+        ).rowCount,
+        0,
+      );
       assert(Number(threadReads.at(-1)) >= Number(input.messageTs));
       const lastMessage = (recorded.at(-1) as any).messages.at(-1);
       assert.equal(lastMessage.role, 'user');
       assert(JSON.stringify(lastMessage.content).includes(input.text));
+      assert(JSON.stringify(lastMessage.content).includes('POST_STOP_REQUIREMENT'));
       assert.equal(codingPreparations, before);
       assert(!JSON.stringify((recorded.at(-1) as any).tools).includes('route_to_coding'));
+      // The button belongs to the old stop even after its replacement stops.
       await assert.rejects(
-        service.start(turn(7, 'UOWNER', '<@UBOT> retry')),
+        service.resumeStop(turn(11, 'UOWNER', ''), h.runId),
+        /no_outstanding_stop/,
+      );
+      truncateNext = true;
+      const continued = await service.resumeStop(turn(35, 'UOWNER', 'continue'));
+      await service.result(continued.runId, 'UOWNER', continued.owner);
+      assert.equal((await accepted(continued.runId)).retryMessageTs, input.messageTs);
+      // The bounded click read omitted a reply. The next turn can still read that range.
+      assert(threadReads.at(-1)! < postStopReplyTs);
+      postStopReplyTs = undefined;
+      const attributedRetries = await Promise.allSettled(
+        [13, 14].map((n) =>
+          service.start(turn(n, 'UOWNER', '<@UBOT|assistant> retry\n*Sent using* <@UAPP|Claude>')),
+        ),
+      );
+      const retried = attributedRetries.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []));
+      assert.equal(retried.length, 1);
+      await service.result(retried[0]!.runId, 'UOWNER', retried[0]!.owner);
+      assert.equal((await accepted(retried[0]!.runId)).retryMessageTs, input.messageTs);
+      await assert.rejects(
+        service.start(turn(15, 'UOWNER', '<@UBOT> retry')),
         /no_outstanding_stop/,
       );
       return {
@@ -2404,6 +2479,54 @@ try {
       userId,
       text: `<@UBOT> ${text}`,
       canonicalText: `<@UBOT> ${text}`,
+    });
+    await check('stop-retries-cannot-steer-an-active-successor', async () => {
+      const input = makeInput('HOLD_BOUNDARY original task', '1794740050.100074', 'retry-active');
+      truncateNext = true;
+      const firstCall = holdFirst();
+      const stopped = await service.start(input);
+      await firstCall;
+      releaseBoundary?.();
+      assert.partialDeepStrictEqual(
+        await service.result(stopped.runId, input.userId, stopped.owner),
+        {
+          cause: 'length',
+        },
+      );
+      originalRequests.set(
+        JSON.stringify([buildTaskKey(input), input.userId, input.messageTs]),
+        input.canonicalText,
+      );
+      const control = (suffix: string, text: string) => ({
+        ...input,
+        eventId: input.eventId + suffix,
+        messageTs: (Date.now() / 1000).toFixed(6),
+        text,
+        canonicalText: text,
+      });
+      const secondCall = holdFirst();
+      const fresh = await service.resumeStop(control('-click', 'continue'), stopped.runId);
+      await secondCall;
+      try {
+        await assert.rejects(
+          service.resumeStop(control('-second-click', 'continue'), stopped.runId),
+          /task_busy/,
+        );
+        await assert.rejects(service.resumeStop(control('-continue', 'continue')), /task_busy/);
+        await assert.rejects(
+          service.start(control('-retry', '<@UBOT|assistant> retry\n*Sent using* <@UAPP|Claude>')),
+          /task_busy/,
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      await service.result(fresh.runId, input.userId, fresh.owner);
+      const corrections = await pool.query(
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'steer:%'",
+        [fresh.runId],
+      );
+      assert.equal(corrections.rowCount, 0);
+      return { stopped: stopped.runId, fresh: fresh.runId, corrections: corrections.rowCount };
     });
     await check('requester-correction-reaches-the-running-task-once', async () => {
       const input = makeInput('HOLD_BOUNDARY STEER_TARGET', '1794740050.100060', 'steer-active');
@@ -3138,7 +3261,7 @@ try {
       // This suite runs with timeoutMs 5000, under the 90 s reserved for the
       // final answer, so the deadline forces every step to answer.
       const notice =
-        'This run ended without a final answer as its time was running short. Mention me in this thread to ask for a summary or another attempt.';
+        'This run ended without a final answer as its time was running short. Mention me in this thread to ask for a summary or another attempt.\nThe original requester can press Resume or reply “continue” in this thread to start a fresh run. Mentioning the assistant with “retry” also works.';
       assert.equal(result.text, notice);
       const retained = await pool.query(
         'SELECT text, outcome FROM native_agents.deliveries WHERE run_id=$1',
@@ -3159,6 +3282,7 @@ try {
       assert.equal((await service.deliver(h.runId, 'UOWNER', h.owner, send)).duplicate, true);
       assert.equal(sent.length, 1);
       assert.equal(sent[0].text, notice);
+      assert.equal(sent[0].resumeStopRunId, h.runId);
       assert.match(sent[0].footer, /^⚠️ Stopped · \*/);
       return { runId: h.runId, footer: sent[0].footer };
     });

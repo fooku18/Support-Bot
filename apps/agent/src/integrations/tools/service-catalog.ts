@@ -257,6 +257,13 @@ export function createServiceToolDefinitions(
       order_by: z.enum(MR_ORDER_BY).optional().describe('Sort key (default updated_at)'),
       sort,
       page: pageSchema,
+      page_offset: z
+        .number()
+        .int()
+        .min(0)
+        .max(99)
+        .optional()
+        .describe('Rows already returned on this page. Use the offset in the omission notice.'),
       per_page: perPageSchema,
     });
     registerGitlab('get_merge_request', {

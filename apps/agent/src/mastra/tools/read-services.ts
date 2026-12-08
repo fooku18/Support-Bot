@@ -14,6 +14,27 @@ import type { ServiceToolHandlers } from '../../integrations/tools/runtime-clien
 import type { EffectiveToolName } from '../../integrations/tools/tool-profile.js';
 import { OPTIMIZELY_TOOLS } from '../../integrations/optimizely/optimizely-operations.js';
 
+// Keep the broker's structured result for scripts. When the model text embeds
+// that JSON, store only the surrounding header and warnings alongside it.
+function storedRead({ result, content }: BrokerToolReply) {
+  const text = content.map((part) => part.text).join('\n');
+  const { output, ...fields } = result;
+  const json = JSON.stringify(result.data);
+  if (result.ok && json !== undefined) {
+    const at = text.indexOf(json);
+    if (at >= 0)
+      return {
+        result: fields,
+        beforeData: text.slice(0, at),
+        afterData: text.slice(at + json.length),
+      };
+  }
+  // Plain text, errors and specialized renderings (such as a job trace).
+  return text.endsWith(output)
+    ? { result, prefix: text.slice(0, text.length - output.length) }
+    : { result, modelText: text };
+}
+
 /** Reuse typed service contracts, never the broker's execution/state machine.
  * Credential-owning transports stay behind trusted closures. Search requiring
  * an action token is omitted unless the existing scoped transport qualified it. */
@@ -82,9 +103,25 @@ export function createReadServiceTools(options: {
           await options.authorize(capability);
           const result = await d.handler(args);
           await options.authorize(capability);
-          return result;
+          return storedRead(result);
         },
         toModelOutput: (reply) => {
+          const read = reply as ReturnType<typeof storedRead> | undefined;
+          if (read && typeof read.beforeData === 'string')
+            return {
+              type: 'text',
+              value: read.beforeData + JSON.stringify(read.result.data) + read.afterData,
+            };
+          if (
+            read &&
+            typeof read === 'object' &&
+            ('prefix' in read || 'modelText' in read) &&
+            'output' in read.result
+          )
+            return {
+              type: 'text',
+              value: read.modelText ?? (read.prefix ?? '') + read.result.output,
+            };
           const content = (reply as Partial<BrokerToolReply> | null)?.content;
           return Array.isArray(content)
             ? { type: 'text', value: content.map((part) => part.text).join('\n') }

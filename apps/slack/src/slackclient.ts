@@ -196,6 +196,7 @@ function choiceBlock(choices: QuestionChoices) {
   };
 }
 
+export const RESUME_STOP_ACTION = 'resume_stopped_request';
 export const FEEDBACK_ACTION = 'answer_feedback';
 export const FEEDBACK_VOTES = { up: 'Helpful', down: 'Not helpful' } as const;
 export type FeedbackVote = keyof typeof FEEDBACK_VOTES;
@@ -250,6 +251,7 @@ export async function postMessage(
     footer?: string | null;
     choices?: QuestionChoices;
     feedbackRunId?: string;
+    resumeStopRunId?: string;
     delivery: DeliveryMetadata;
   },
 ): Promise<PostResult> {
@@ -268,6 +270,21 @@ export async function postMessage(
       blocks: [
         ...partBlocks(sent, args.footer),
         ...(args.choices ? [choiceBlock(args.choices)] : []),
+        ...(args.resumeStopRunId
+          ? [
+              {
+                type: 'actions',
+                elements: [
+                  {
+                    type: 'button',
+                    text: { type: 'plain_text', text: 'Resume' },
+                    action_id: RESUME_STOP_ACTION,
+                    value: args.resumeStopRunId,
+                  },
+                ],
+              },
+            ]
+          : []),
         ...(args.feedbackRunId ? [feedbackBlock(args.feedbackRunId)] : []),
       ] as never,
       metadata: deliveryMetadata(args.delivery),

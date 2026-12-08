@@ -8,7 +8,7 @@
       "contains": [
         "the model's reply reached its output limit",
         "Retries attempted: 2.",
-        "mention the assistant"
+        "press Resume or reply “continue”"
       ],
       "excludes": ["STUB_TRUNCATED_PAYLOAD"]
     },
@@ -16,6 +16,13 @@
     {
       "prompt": "STUB_SYSTEM This turn is read-only",
       "contains": ["STUB_SYSTEM This turn is read-only"]
+    },
+    {
+      "prompt": "continue",
+      "mention": false,
+      "stopped": true,
+      "contains": ["the model's reply reached its output limit", "Retries attempted: 2."],
+      "excludes": ["STUB_TRUNCATED_PAYLOAD"]
     },
     {
       "prompt": "retry",

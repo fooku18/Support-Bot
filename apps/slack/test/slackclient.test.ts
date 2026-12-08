@@ -11,6 +11,7 @@ import {
   MAX_FOOTER_CHARS,
   QUESTION_ACTION,
   FEEDBACK_ACTION,
+  RESUME_STOP_ACTION,
   SLACK_TEXT_CHARS,
   SlackPostError,
 } from '../src/slackclient.js';
@@ -217,6 +218,39 @@ describe('answer footer', () => {
       },
     ]);
     expect(flattenOwnAnswer({ text: args.text, blocks: args.blocks })).toBe('The answer.');
+  });
+
+  it('renders Resume with the stopped run as its value, outside the answer text', async () => {
+    const post = vi.fn(async (_args: unknown) => ({ ok: true, message: { ts: '1.000005' } }));
+    const webClient = { chat: { postMessage: post } } as unknown as WebClient;
+    await postMessage(
+      { webClient, botUserId: 'UBOT' },
+      {
+        channel: 'CTEST',
+        thread_ts: '1.000001',
+        text: 'Stopped.',
+        resumeStopRunId: 'stopped-run',
+        delivery: { operationId: 'out-stop', revision: 1, answer: true },
+      },
+    );
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Stopped.',
+        blocks: expect.arrayContaining([
+          {
+            type: 'actions',
+            elements: [
+              {
+                type: 'button',
+                text: { type: 'plain_text', text: 'Resume' },
+                action_id: RESUME_STOP_ACTION,
+                value: 'stopped-run',
+              },
+            ],
+          },
+        ]),
+      }),
+    );
   });
 
   it('omits an empty footer and bounds a long one', () => {

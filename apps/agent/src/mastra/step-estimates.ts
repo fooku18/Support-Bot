@@ -1,7 +1,7 @@
 import { SpanType, type SpanOutputProcessor } from '@mastra/core/observability';
 import type { OutputProcessor } from '@mastra/core/processors';
 import type { ModelBinding } from '../integrations/providers/access.js';
-import { stepEstimate } from '../integrations/providers/estimate.js';
+import { providerEstimate } from '../integrations/providers/estimate.js';
 
 const totals = new Map<string, { model: string; usd: number | null }>();
 
@@ -17,8 +17,8 @@ export function stepEstimates(
       const keys = claims && typeof claims === 'object' ? Object.keys(claims) : [];
       const id = keys.length === 1 ? keys[0] : undefined;
       const model = forRun && id ? forRun(id) : binding;
-      const usd = stepEstimate(model.rates?.(), usage);
-      model.accounting?.sink.recordStep?.(model.accounting.run, usd);
+      const sdk = usage?.raw as { raw?: unknown } | undefined;
+      const usd = providerEstimate(model.rates?.(), model.selection.route, sdk?.raw);
       const generation = tracingContext?.currentSpan?.findParent(SpanType.MODEL_GENERATION);
       if (!generation) return messages;
       const key = `${generation.traceId}:${generation.id}`;

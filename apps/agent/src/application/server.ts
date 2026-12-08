@@ -119,6 +119,14 @@ export function startNativeAgentServer(options: {
             b.anyParticipant === true,
           );
           break;
+        case '/agents/resume-stop':
+          if (
+            b.stoppedRunId !== undefined &&
+            (typeof b.stoppedRunId !== 'string' || !/^[0-9a-f-]{36}$/.test(b.stoppedRunId))
+          )
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.resumeStop(b as NativeAgentInput, b.stoppedRunId);
+          break;
         case '/agents/start':
           result = await options.agents.start(b as NativeAgentInput, b.newThread === true);
           break;

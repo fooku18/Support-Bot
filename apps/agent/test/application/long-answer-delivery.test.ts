@@ -48,7 +48,7 @@ function fixture(text: string) {
       return { rows: [], rowCount: 1 };
     }
     // The stopped:no-answer marker: an answer from the model here.
-    if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2'))
+    if (sql.startsWith('SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN'))
       return { rows: [], rowCount: 0 };
     throw new Error(`unexpected query: ${sql}`);
   });

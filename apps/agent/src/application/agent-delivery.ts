@@ -431,12 +431,13 @@ export function createNativeAgentDelivery(
           try {
             // Read after the claim won: a notice in place of the model's answer
             // (recorded before it was retained) gets the stopped footer.
-            const stopped = !!(
+            const markers = (
               await options.pool.query(
-                'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+                "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,'outstanding:length','outstanding:no_answer')",
                 [runId, STOPPED_NO_ANSWER],
               )
-            ).rowCount;
+            ).rows;
+            const stopped = markers.some((row) => row.action === STOPPED_NO_ANSWER);
             // Above Slack's limit the message carries a preview, and the full
             // answer goes to the thread as a file in the same one-shot delivery.
             const long = splitLongAnswer(d.text);
@@ -455,6 +456,9 @@ export function createNativeAgentDelivery(
                 { stopped },
               ),
               feedbackRunId: runId,
+              ...(markers.some((row) => row.action.startsWith('outstanding:'))
+                ? { resumeStopRunId: runId }
+                : {}),
               requesterUserId: r.accepted.userId,
               ...(long ? { answerFile: long.file, authority: { runId, actor, owner } } : {}),
             });

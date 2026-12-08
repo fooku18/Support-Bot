@@ -98,7 +98,7 @@ export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
   readOnly?: true;
   retryMessageTs?: string;
-  /** A follow-up's thread read reaches this Slack time instead of `messageTs`. */
+  /** Thread context through a follow-up's firing time or a requester's Resume click. */
   contextThrough?: string;
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
@@ -121,6 +121,7 @@ export type NativeAgentSender = (value: {
   /** Context line under a final answer (check mark and model); absent on notices. */
   footer?: string;
   feedbackRunId?: string;
+  resumeStopRunId?: string;
   runId?: string;
   /** The full answer when `text` is only its preview (long answers). */
   answerFile?: NativeAnswerFile;

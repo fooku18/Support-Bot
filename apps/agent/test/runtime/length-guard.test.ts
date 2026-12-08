@@ -77,6 +77,7 @@ function fixture(
         ],
         usageMetadata: {
           promptTokenCount: 9,
+          cachedContentTokenCount: 0,
           candidatesTokenCount: 3,
           thoughtsTokenCount: 7,
           totalTokenCount: 19,
@@ -133,7 +134,7 @@ it('retries a thinking-only Vertex response, charges both attempts and counts th
   expect(await f.start()).toMatchObject({ text: 'Finished.', uncertain: false });
   expect(f.requests).toHaveLength(2);
   expect(f.requests[1]).toContain('64 tokens incl. reasoning');
-  expect(f.recordStep).toHaveBeenCalledTimes(2);
+  expect(f.recordStep.mock.calls.map(([, usd]) => usd)).toEqual([19, 19]);
   expect(f.recordRequest.mock.calls.map((c) => c[1].outputTokens)).toEqual([10, 10]);
   expect(f.stepEnded.mock.calls[0]?.[0]).toMatchObject({
     model: 'gemini-fixture',

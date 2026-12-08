@@ -288,6 +288,13 @@ export function nativeReadServices(options: {
           if (!cli || !gitlab || typeof operation !== 'string') return unavailable();
           if (!(GITLAB_READ_OPERATIONS as readonly string[]).includes(operation))
             return unavailable();
+          const { page_offset: offset = 0, ...filters } = args as Record<string, unknown>;
+          const list = operation === 'list_merge_requests';
+          if (
+            list &&
+            (typeof offset !== 'number' || !Number.isInteger(offset) || offset < 0 || offset > 99)
+          )
+            throw new Error('Invalid merge request page offset');
           const read = async (validated: ValidatedGitlabArgs) => {
             const response = await gitlabViaRuntime(
               {
@@ -309,6 +316,7 @@ export function nativeReadServices(options: {
             // repository file.
             return normalizeGitlabOutput({
               operation: validated.kind,
+              ...(list ? { mergeRequestListOffset: Number(offset) } : {}),
               project: operationScopeLabel(validated),
               status: response.status,
               httpStatus: response.httpStatus,
@@ -321,7 +329,7 @@ export function nativeReadServices(options: {
               textMeta: response.textMeta,
             });
           };
-          const validated = validateGitlabOperation(operation, args);
+          const validated = validateGitlabOperation(operation, list ? filters : args);
           const result = await read(validated);
           if ('refused' in result)
             return {

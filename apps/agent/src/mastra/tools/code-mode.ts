@@ -41,12 +41,13 @@ export const CODE_MODE_READ_SHAPE =
 export function codeModeReadResult(value: unknown): unknown {
   const result = (value as { result?: unknown } | null)?.result as
     { ok?: unknown; output?: unknown; data?: unknown; warnings?: unknown } | undefined;
-  if (typeof result?.ok !== 'boolean' || typeof result.output !== 'string') return value;
-  if (!result.ok) return { ok: false, output: result.output };
-  if (result.data !== undefined)
+  if (typeof result?.ok !== 'boolean') return value;
+  if (result.ok && result.data !== undefined)
     return Array.isArray(result.warnings) && result.warnings.length > 0
       ? { ok: true, data: result.data, warnings: result.warnings }
       : { ok: true, data: result.data };
+  if (typeof result.output !== 'string') return value;
+  if (!result.ok) return { ok: false, output: result.output };
   try {
     return { ok: true, data: JSON.parse(result.output) as unknown };
   } catch {

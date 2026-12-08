@@ -82,7 +82,7 @@ describe('the model-facing GitLab catalog (contract v12)', () => {
   it('pins the model-facing read catalog and excludes writes', () => {
     const catalog = modelCatalog();
     expect(createHash('sha256').update(JSON.stringify(catalog)).digest('hex')).toBe(
-      '0ec4611a4a51356cc161e1190c47e6605cd8ee768f9d43b8f6062a90bed147fc',
+      'f24b00725b322f180d201ef47460f39e5ca21b498bc133de2f06a83520505959',
     );
     expect(GITLAB_OPERATION_METADATA.map((entry) => entry.name)).toEqual([
       ...GITLAB_READ_OPERATIONS,

@@ -127,6 +127,5 @@ export function noAnswerNotice({
     length.publications.length
       ? ['Confirmed publications:', ...length.publications].join('\n')
       : 'No confirmed publications for this run.',
-    'The original requester can mention the assistant with “retry” in this thread to start a fresh run.',
   ].join('\n');
 }

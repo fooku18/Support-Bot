@@ -67,7 +67,10 @@ export function setupSandboxService(
     if (sql.startsWith('SELECT q.run_id, q.owner FROM native_agents.requests q JOIN'))
       return { rows: [], rowCount: 0 };
     // The stopped:no-answer marker: an answer from the model here.
-    if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2'))
+    if (
+      sql.startsWith('SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN') ||
+      sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2')
+    )
       return { rows: [], rowCount: 0 };
     throw new Error(`unexpected query: ${sql}`);
   });

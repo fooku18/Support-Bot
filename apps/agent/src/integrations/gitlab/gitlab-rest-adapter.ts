@@ -1226,6 +1226,8 @@ function normalizeAnswer(args: {
   page?: number;
   per_page?: number;
   scope?: string;
+  /** Model-facing MR list only. Publication reads keep the full MR projection. */
+  mergeRequestListOffset?: number;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
 }): GitlabNormalizedResult {
@@ -1318,7 +1320,30 @@ function normalizeAnswer(args: {
       );
     const rows = Array.isArray(parsed) ? parsed.length : 0;
     let omitted = 0;
-    if (Array.isArray(data)) {
+    if (
+      args.operation === 'list_merge_requests' &&
+      args.mergeRequestListOffset !== undefined &&
+      Array.isArray(data)
+    ) {
+      const offset = args.mergeRequestListOffset;
+      const listed = [];
+      let bytes = 2;
+      for (const entry of data.slice(offset)) {
+        const row = mergeRequestExcerpt(entry);
+        const size = Buffer.byteLength(JSON.stringify(row)) + (listed.length ? 1 : 0);
+        if (bytes + size > MR_LIST_BYTES) break;
+        listed.push(row);
+        bytes += size;
+      }
+      omitted = Math.max(0, data.length - offset - listed.length);
+      if (omitted) {
+        warnings.push(
+          `${omitted} rows omitted on page ${args.page}. Continue with page ${args.page}, per_page ${args.per_page}, page_offset ${offset + listed.length}.`,
+        );
+        truncated = true;
+      }
+      data = listed;
+    } else if (Array.isArray(data)) {
       const sizes = data.map((row) => JSON.stringify(row).length + 1);
       let size = sizes.reduce((sum, rowSize) => sum + rowSize, 1);
       let kept = data.length;
@@ -1356,7 +1381,7 @@ function normalizeAnswer(args: {
         : null;
     if (nextPage !== null) {
       warnings.push(
-        `page ${args.page} is full (${rows} rows): more may exist; read page ${nextPage} before treating the list as complete`,
+        `page ${args.page} is full (${rows} rows): more may exist; read page ${nextPage} before treating the list as complete${args.mergeRequestListOffset === undefined ? '' : ' (reset page_offset to 0)'}`,
       );
     }
     return {
@@ -1689,6 +1714,28 @@ const MR_FIELDS = [
   'milestone',
   'user_notes_count',
 ] as const;
+const MR_LIST_BYTES = 12_000;
+function mergeRequestExcerpt(value: unknown) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('unexpected GitLab merge request row');
+  const row = { ...value } as Record<string, unknown>;
+  delete row.publication_footer;
+  if (typeof row.description === 'string') {
+    const excerpt = Array.from(row.description).slice(0, 240).join('');
+    if (excerpt !== row.description) row.description_truncated = true;
+    row.description = excerpt;
+  }
+  if (Buffer.byteLength(JSON.stringify(row)) <= MR_LIST_BYTES - 2) return row;
+  // Even an unusually large labels/people list must leave room for its row.
+  return {
+    iid: row.iid,
+    project_id: row.project_id,
+    title: typeof row.title === 'string' ? Array.from(row.title).slice(0, 160).join('') : undefined,
+    description: row.description,
+    fields_truncated: true,
+  };
+}
+
 /** People fields are reduced to these keys; people arrays are capped. */
 const PERSON_FIELDS = ['id', 'username', 'name'] as const;
 const MAX_PEOPLE = 20;

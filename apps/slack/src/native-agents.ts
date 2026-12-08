@@ -148,6 +148,7 @@ export function nativeAgentSender(slack: SlackDeps) {
     footer?: string;
     choices?: QuestionChoices;
     feedbackRunId?: string;
+    resumeStopRunId?: string;
     /** Set for a long answer: `text` is its preview, the file its full text. */
     answerFileReceipt?: AnswerFileReceipt;
   }) =>
@@ -160,6 +161,7 @@ export function nativeAgentSender(slack: SlackDeps) {
       footer: value.footer ?? null,
       choices: value.choices,
       feedbackRunId: value.feedbackRunId,
+      resumeStopRunId: value.resumeStopRunId,
       delivery: {
         operationId: value.operationId,
         answer: true,

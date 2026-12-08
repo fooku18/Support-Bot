@@ -4,7 +4,7 @@ import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
 import { testInstallation } from './helpers/installations.js';
 import { CONFIGURE_ACTION, CONFIGURE_CALLBACK } from '../src/channel-commands.js';
-import { FEEDBACK_ACTION, QUESTION_ACTION } from '../src/slackclient.js';
+import { FEEDBACK_ACTION, QUESTION_ACTION, RESUME_STOP_ACTION } from '../src/slackclient.js';
 import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
 // The agent's rule, to read what the adapter forwards as the agent will.
@@ -996,6 +996,54 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(started()[1]).toMatchObject({ text: '<@UBOT> please use pnpm' });
   });
 
+  it('submits the clicked stop and signed actor, presents a win and privately explains a refusal', async () => {
+    const { interact, calls, responses, postEphemeral } = await setup();
+    const stopped = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+    const click = (user: string) =>
+      interact({
+        type: 'block_actions',
+        team: { id: 'T1' },
+        user: { id: user },
+        channel: { id: 'C1' },
+        container: {
+          type: 'message',
+          message_ts: '1792940000.000002',
+          thread_ts: '1792940000.000001',
+        },
+        actions: [
+          {
+            type: 'button',
+            action_id: RESUME_STOP_ACTION,
+            value: stopped,
+            action_ts: '1792940000.000005',
+          },
+        ],
+      });
+    await click('U1');
+    expect(calls.filter((c) => c.path === '/agents/resume-stop')).toMatchObject([
+      {
+        body: {
+          stoppedRunId: stopped,
+          userId: 'U1',
+          rootTs: '1792940000.000001',
+          messageTs: '1792940000.000005',
+        },
+      },
+    ]);
+    expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
+    responses.set('/agents/resume-stop', () =>
+      Response.json({ error: 'stop_requester_required' }, { status: 409 }),
+    );
+    await click('U2');
+    expect(postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: 'U2',
+        text: 'Only the original requester can resume this stopped request.',
+      }),
+    );
+    expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
+  });
+
   it('stores a feedback click through admin and confirms it privately', async () => {
     const { interact, calls, responses, postEphemeral } = await setup();
     const run = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
@@ -1298,6 +1346,35 @@ describe('plan confirmation from the Slack reply to the resume', () => {
   }
 
   const thread = { thread_ts: '1792940000.000001' };
+
+  it('resumes an outstanding stop on attributed continue only when no question is pending', async () => {
+    const t = await setup();
+    await t.send('<@UBOT|assistant> continue\n*Sent using* <@U0SENDER|Claude>', thread);
+    expect(t.calls.filter((c) => c.path === '/agents/resume-stop')).toHaveLength(1);
+    expect(t.calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+  });
+
+  it.each([
+    { actions: [{ action: 'notice:failure' }], path: '/agents/resume-stop' },
+    { actions: [], path: '/agents/resume' },
+  ])(
+    'routes bare continue to $path for a snapshot with $actions and no posted question',
+    async ({ actions, path }) => {
+      const t = await setup();
+      t.responses.set('/agents/inspect', () =>
+        Response.json({
+          suspended: { toolCallId: 'pending', tool: 'propose_plan' },
+          actions,
+        }),
+      );
+      await t.send('<@UBOT|assistant> continue\n*Sent using* <@U0SENDER|Claude>', thread);
+      expect(
+        t.calls
+          .filter((c) => ['/agents/resume-stop', '/agents/resume'].includes(c.path))
+          .map((c) => c.path),
+      ).toEqual([path]);
+    },
+  );
 
   it('resumes `continue Confirm plan` on a pending plan as feedback, with the reply as typed', async () => {
     // Review B2-R2-01: the control strips `continue`, and the plan must not

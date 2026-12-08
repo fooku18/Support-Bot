@@ -1257,6 +1257,64 @@ describe('get_job_trace', () => {
     expect(cut).toContain('[truncated');
   });
 
+  it('pages byte-bounded MR excerpts through every omitted row and keeps full publication and detail reads', () => {
+    const rows = Array.from({ length: 53 }, (_, iid) => ({
+      iid,
+      project_id: 7,
+      title: 'Title',
+      description: '🌍'.repeat(850),
+      labels: iid === 17 ? ['x'.repeat(14000)] : [],
+    }));
+    let offset = 0;
+    let page = 1;
+    const perPage = 20;
+    const ids = [];
+    const read = (
+      operation: 'get_merge_request' | 'list_merge_requests',
+      input: unknown,
+      excerpt?: number,
+    ) =>
+      normalizeGitlabOutput({
+        operation,
+        project: 'g/p',
+        status: 'completed',
+        httpStatus: 200,
+        page,
+        per_page: perPage,
+        output: JSON.stringify(input),
+        mergeRequestListOffset: excerpt,
+      });
+    for (;;) {
+      const current = rows.slice((page - 1) * perPage, page * perPage);
+      const result = read('list_merge_requests', current, offset);
+      const batch = result.data as typeof rows;
+      expect(batch.length).toBeGreaterThan(0);
+      expect(Buffer.byteLength(JSON.stringify(batch))).toBeLessThanOrEqual(12000);
+      for (const row of batch) {
+        expect(row.description).toBe('🌍'.repeat(240));
+        ids.push(row.iid);
+      }
+      const omitted = current.length - batch.length - offset;
+      if (omitted) {
+        const match = /^(\d+) rows omitted on page (\d+).*page_offset (\d+)\./.exec(
+          result.warnings[0]!,
+        );
+        expect(match?.slice(1)).toEqual([
+          String(omitted),
+          String(page),
+          String(offset + batch.length),
+        ]);
+        offset = Number(match![3]);
+      } else if (result.pagination.next_page) {
+        page = result.pagination.next_page;
+        offset = 0;
+      } else break;
+    }
+    expect(ids).toEqual(rows.map((r) => r.iid));
+    expect(read('list_merge_requests', [rows[0]]).data).toEqual([rows[0]]);
+    expect(read('get_merge_request', rows[0]).data).toEqual(rows[0]);
+  });
+
   it('drops whole rows of a page over the model bound and points at the first omitted row', () => {
     const diffs = Array.from({ length: 20 }, (_, i) => ({
       old_path: `src/file-${i + 1}.ts`,

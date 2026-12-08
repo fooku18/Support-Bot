@@ -46,7 +46,12 @@ describe('model input of the native answer agent', () => {
           type: 'message',
           model: 'fixture',
           content: [],
-          usage: { input_tokens: 9, output_tokens: 0 },
+          usage: {
+            input_tokens: 9,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+          },
         },
       });
       if (requests.length <= 2) {

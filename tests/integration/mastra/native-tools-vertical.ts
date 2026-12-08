@@ -276,13 +276,16 @@ async function client(): Promise<void> {
   };
   const call = async (tools: Record<string, any>, name: string, args: unknown) => {
     assert(tools[name], `tool ${name} is not offered`);
-    // The service catalog answers { result, content }; `result` is the read.
     const answer = await tools[name].execute(args, {});
     assert(
       answer?.result,
       `tool ${name} returned no result: ${JSON.stringify(answer).slice(0, 300)}`,
     );
-    return answer.result;
+    // Exercise the same projection that supplies direct model text. The
+    // structured result keeps the data that a Code Mode script receives.
+    const rendered = tools[name].toModelOutput(answer);
+    assert.equal(rendered.type, 'text');
+    return { ...answer.result, modelText: rendered.value };
   };
   const upstream = (): UpstreamRecord[] =>
     fs.existsSync(requestLog)
@@ -456,8 +459,8 @@ async function client(): Promise<void> {
     // The runtime decodes the file before it redacts: the credential the
     // file echoes inside its base64 content is redacted in the decoded text.
     assert.equal(result.data.content, `${GITLAB_FILE_TEXT}echo [redacted]\n`);
-    assert.match(result.output, /^ok \(get_repository_file @ fixture\/project\):\n/);
-    assert.match(result.output, /TOOLS_FACT_gitlab_file at release\/2026\.11/);
+    assert.match(result.modelText, /^ok \(get_repository_file @ fixture\/project\):\n/);
+    assert.match(result.modelText, /TOOLS_FACT_gitlab_file at release\/2026\.11/);
     return { request: `${read.method} ${read.path}${read.raw}`, bytes: result.data.size };
   });
 
@@ -695,26 +698,26 @@ async function client(): Promise<void> {
       maxResults: 5,
     });
     assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
-    assert.match(result.output, /KAN-1/);
-    assert.match(result.output, /TOOLS_FACT_jira/);
+    assert.match(result.modelText, /KAN-1/);
+    assert.match(result.modelText, /TOOLS_FACT_jira/);
     return { ok: result.ok };
   });
 
   await check('datadog-read-through-egress', async () => {
     const matches = await call(full.tools, 'datadog_describe_tools', { search: 'logs' });
     assert.equal(matches.ok, true);
-    const [match] = JSON.parse(matches.output);
+    const [match] = matches.data ?? JSON.parse(matches.output);
     assert.equal(match.name, 'search_datadog_logs');
     assert.equal(match.inputSchema, undefined);
     const schema = await call(full.tools, 'datadog_describe_tools', { names: [match.name] });
     assert.equal(schema.ok, true);
-    assert.equal(JSON.parse(schema.output)[0].inputSchema.type, 'object');
+    assert.equal((schema.data ?? JSON.parse(schema.output))[0].inputSchema.type, 'object');
     const result = await call(full.tools, 'datadog_call', {
       tool: 'search_datadog_logs',
       arguments: { query: 'env:prod status:error' },
     });
     assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
-    assert.match(result.output, /TOOLS_FACT_datadog/);
+    assert.match(result.modelText, /TOOLS_FACT_datadog/);
     assert(upstream().some((r) => r.rpc === 'tools/call search_datadog_logs'));
     return { ok: result.ok };
   });
@@ -722,14 +725,14 @@ async function client(): Promise<void> {
   await check('cloudflare-read-through-egress', async () => {
     const result = await call(full.tools, 'cloudflare_get', { path: '/user/tokens/verify' });
     assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
-    assert.match(result.output, /"active"/);
+    assert.match(result.modelText, /"active"/);
     return { ok: result.ok };
   });
 
   await check('optimizely-read-through-egress-with-get-only', async () => {
     const result = await call(full.tools, 'optimizely_flag', { flagKey: OPTIMIZELY_FLAG });
     assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
-    assert.match(result.output, /TOOLS_FACT_optimizely/);
+    assert.match(result.modelText, /TOOLS_FACT_optimizely/);
     const reads = upstream().filter((r) => r.host === 'api.optimizely.com');
     assert(reads.length >= 4, `only ${reads.length} Optimizely requests`);
     for (const r of reads) {
@@ -742,8 +745,8 @@ async function client(): Promise<void> {
   await check('slack-read-through-egress', async () => {
     const result = await call(full.tools, 'slack_get_user', { user: SLACK_FIXTURE_USER });
     assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
-    assert.match(result.output, /TOOLS_FACT_slack Fixture Person/);
-    assert.match(result.output, /\[redacted\]/, 'the echoed credential must be redacted');
+    assert.match(result.modelText, /TOOLS_FACT_slack Fixture Person/);
+    assert.match(result.modelText, /\[redacted\]/, 'the echoed credential must be redacted');
     assert.deepEqual(leaks(result), []);
     return { ok: result.ok, redacted: true };
   });
