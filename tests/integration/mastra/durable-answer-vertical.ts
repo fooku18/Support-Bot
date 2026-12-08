@@ -1985,10 +1985,10 @@ try {
       const row = async (taskKey: string) =>
         (
           await pool.query(
-            'SELECT id, state, instruction FROM native_agents.followups WHERE task_key=$1',
+            'SELECT id, state, instruction, due_at FROM native_agents.followups WHERE task_key=$1',
             [taskKey],
           )
-        ).rows as Array<{ id: string; state: string; instruction: string }>;
+        ).rows as Array<{ id: string; state: string; instruction: string; due_at: Date }>;
       const schedule = async (fact: string, ts: string) => {
         const input = makeInput(`SCHEDULE_FOLLOWUP ${fact}`, ts, `followup-${fact}`);
         const h = await service.start(input);
@@ -2002,6 +2002,8 @@ try {
       const pending = (await row(fired.taskKey))[0]!;
       assert.equal(pending.state, 'pending');
       assert.equal(pending.instruction, 'Check FOLLOWUP_FACT_1 again and mention the requester.');
+      const ahead = pending.due_at.getTime() - Date.now();
+      assert(ahead > 30_000 && ahead < 66_000, `due about one minute ahead, not ${ahead} ms`);
       await service.stopThread({
         ...stopped.input,
         messageTs: baseTs + '.100203',
@@ -2013,7 +2015,13 @@ try {
         [['cancelled', '']],
       );
       const answers = () => followupSends.filter((text) => text.includes('FOLLOWUP_DONE'));
-      const deadline = Date.now() + 120_000;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(answers().length, 0, 'a follow-up fired before its time');
+      await pool.query(
+        'UPDATE native_agents.followups SET due_at=now() WHERE task_key = ANY($1::text[])',
+        [[fired.taskKey, stopped.taskKey]],
+      );
+      const deadline = Date.now() + 60_000;
       while (answers().length === 0) {
         assert(Date.now() < deadline, 'follow-up never fired');
         await new Promise((resolve) => setTimeout(resolve, 500));
