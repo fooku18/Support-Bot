@@ -68,6 +68,14 @@ let failed = false;
 let records = 0;
 const summary = {};
 
+function timingsBetween(marks) {
+  return Object.fromEntries(
+    marks.flatMap(([name, at], i) =>
+      marks[i + 1] ? [[name, Math.round((marks[i + 1][1] - at) / 100) / 10]] : [],
+    ),
+  );
+}
+
 function run(cmd, args, { env = process.env, timeout = 180000, input, stdout, log } = {}) {
   const result = spawnSync(cmd, args, {
     env,
@@ -464,7 +472,9 @@ async function inProcessSuite() {
     NATIVE_TEST_PG_PORT: port,
     NATIVE_TEST_PG_PASSWORD: runtimePassword,
   };
+  const marks = [];
   for (const phase of phases) {
+    marks.push([phase, Date.now()]);
     reserve();
     const log = path.join(root, `${phase}.log`);
     if (killed[phase]) {
@@ -506,6 +516,11 @@ async function inProcessSuite() {
     fs.writeFileSync(log, (result.stdout ?? '') + (result.stderr ?? ''));
     if (result.status !== 0) throw new Error(`${phase} failed`);
   }
+  marks.push(['end', Date.now()]);
+  summary.timings = {
+    setup: Math.round((marks[0][1] - started) / 100) / 10,
+    ...timingsBetween(marks),
+  };
 }
 
 // --- backup: real entrypoints inside the native-answer image -----------------
@@ -1083,6 +1098,7 @@ function toolsContainer(name, image, { network, aliases = [], user, args = [], e
 }
 
 async function toolsSuite() {
+  const marks = [['setup', Date.now()]];
   const runtimeImage = `support-agent/cli-runtime:${tag}`;
   const egressImage = `support-agent/egress:${tag}`;
   summary.images = Object.fromEntries(
@@ -1256,6 +1272,7 @@ async function toolsSuite() {
         `type=bind,src=${ca},dst=${caInImage},readonly`,
       ],
     });
+  marks.push(['client', Date.now()]);
   docker('start', client);
   for (const [name] of runtimes) docker('start', name);
 
@@ -1276,6 +1293,7 @@ async function toolsSuite() {
         }
       });
   const decisions = logOf(egress);
+  marks.push(['post', Date.now()]);
   const denied = (host) =>
     decisions.some((d) => d.event === 'denied' && d.reason === 'host' && d.host === host);
   const post = [];
@@ -1303,6 +1321,8 @@ async function toolsSuite() {
     JSON.stringify({ suite: 'tools', tests: post }, null, 2),
   );
   if (post.some((t) => t.status !== 'pass')) throw new Error('tools post-checks failed');
+  marks.push(['end', Date.now()]);
+  summary.timings = timingsBetween(marks);
 }
 
 // --- sandbox: the agent in sandbox mode against a sandbox container -----------
@@ -1874,8 +1894,12 @@ try {
     ),
   );
   fs.renameSync(path.join(root, 'summary.json.tmp'), path.join(root, 'summary.json'));
+  const phases = Object.entries(summary.timings ?? {})
+    .map(([name, seconds]) => `${name} ${seconds}`)
+    .join(', ');
   console.log(
     `Native ${suite} suite ${failed ? 'FAILED' : 'passed'}: ${records} test records, ${seconds} s. Evidence: ${root}`,
   );
+  if (phases) console.log(`Parts in s: ${phases}`);
 }
 process.exitCode = failed ? 1 : 0;
