@@ -1,6 +1,7 @@
 import { DEFAULT_OUTPUT_TOKENS } from '../../application/output-budget.js';
 import { isStandardSchemaWithJSON, standardSchemaToJSONSchema } from '@mastra/core/schema';
 import { TripWire } from '@mastra/core/agent';
+import { isCorrectionText } from './corrections.js';
 import type {
   ProcessInputStepArgs,
   ProcessLLMRequestArgs,
@@ -151,11 +152,18 @@ function shrinkLatest(group: Group, total: number, limit: number): number {
 
 const note = (text: string): PromptMessage => ({ role: 'user', content: [{ type: 'text', text }] });
 
+const isCorrection = (group: Group) =>
+  group.messages.every(
+    (message) =>
+      message.role === 'user' &&
+      message.content.every((part) => part.type === 'text' && isCorrectionText(part.text)),
+  );
+
 /**
  * Fits a provider prompt into `limit` estimated tokens without losing what the
- * user asked. The opening request of the history window, the current request
- * and the latest turn are kept. Old tool results shrink to a short receipt
- * first, oldest first; only then are whole older turns left out, and then the
+ * user asked. The opening request of the history window, the current request,
+ * the requester's corrections after it and the latest turn are kept. Old tool
+ * results shrink to a short receipt first, oldest first; only then are whole older turns left out, and then the
  * latest step's results, largest first. A note marks each left-out range, and
  * a history that opens on an assistant turn gets one in front, so the model
  * never reads a gap as an empty user message.
@@ -169,9 +177,10 @@ export function fitContext(prompt: Prompt, limit: number): Prompt {
   let total =
     groups.reduce((sum, group) => sum + group.tokens, 0) +
     (turns[0]!.role === 'assistant' ? missing : 0);
-  const current = turns.findLast((group) => group.role === 'user');
-  const latest = turns.at(-1)!;
-  const pinned = new Set([opening, current, latest]);
+  const current = turns.findLast((group) => group.role === 'user' && !isCorrection(group));
+  const latest = turns.findLast((group) => !isCorrection(group)) ?? turns.at(-1)!;
+  const corrections = turns.slice(turns.indexOf(current!) + 1).filter(isCorrection);
+  const pinned = new Set([opening, current, latest, ...corrections]);
   if (total <= limit && opening) return prompt;
   const omitted = estimatePromptTokens(note(OMITTED_HISTORY_NOTE));
   const drop = (group: Group) => {

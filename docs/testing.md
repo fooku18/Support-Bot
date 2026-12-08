@@ -110,7 +110,8 @@ with different model IDs in `.env.testing`.
   credentials, the GitLab test project and the service fixtures; see
   [scenario prerequisites](#scenario-prerequisites).
 
-Without tool instances only `answer-continuity.json` runs (`--tools none`).
+Without tool instances only `answer-continuity.json` and `steer.json` run
+(`--tools none`).
 
 For route qualification, run the baseline gateway suite first. An operator
 can preselect another catalog key in the designated channel and run the
@@ -252,6 +253,7 @@ Stub suite (T4), `tests/live/scenarios/stub/`:
 | `long-reply.json`        | None  |                                             | A 16000-character answer arrives as a preview and `answer.md`; a follow-up recalls a line past the limit                     |
 | `no-answer.json`         | None  |                                             | A resumed run that ends without text delivers the no-answer notice under `⚠️ Stopped`, without narration                     |
 | `output-cap.json`        | None  |                                             | A partial response stops, an unmentioned follow-up is silent, a status turn is read-only and the original requester retries. |
+| `steer.json`             | None  |                                             | A mention during a held one-step run is acknowledged with 👀; its answer names the late correction; no second answer arrives |
 | `message-lifecycle.json` | None  |                                             | An edited mention starts nothing; a deleted held request and a deleted root get no answer                                    |
 | `channel-settings.json`  | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel is refused; a model and prompt change take effect                                                         |
 
@@ -274,6 +276,7 @@ Gateway suite (T5), `tests/live/scenarios/`:
 | `coding-publish.json`      | `gitlab`                                      | As `coding-sandbox.json`, plus [publication](live-test-setup.md#coding-publish)                            | A verified change with a screenshot published to a task MR, then a follow-up commit to the same MR                                       |
 | `coding-babysit.json`      | `gitlab`                                      | As `coding-publish.json`, plus [a runner for `lint`](live-test-setup.md#coding-babysit)                    | The task MR opens as a draft, its pipeline fails, a fix run publishes to the same MR, the watch marks it ready and reports the pass once |
 | `coding-review.json`       | `gitlab`                                      | As `coding-publish.json`                                                                                   | With `CODING_REVIEW=advise`, the answer model reviews the alternate coding model's change and the task MR shows its findings             |
+| `steer.json`               | None                                          |                                                                                                            | The model follows a correction sent while it works through dependent tool steps                                                          |
 | `service-tools.json`       | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                                | The model picks each read-only service tool                                                                                              |
 | `web-search.json`          | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`                   | Hosted search within the selected provider                                                                                               |
 | `web-fetch.json`           | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6                             | Direct page fetch                                                                                                                        |

@@ -64,6 +64,8 @@ export function setupSandboxService(
       return { rows: owned ? [{}] : [], rowCount: Number(owned) };
     }
     if (sql.includes("accepted->>'phase'='coding'")) return { rows: [], rowCount: 0 };
+    if (sql.startsWith('SELECT q.run_id, q.owner FROM native_agents.requests q JOIN'))
+      return { rows: [], rowCount: 0 };
     // The stopped:no-answer marker: an answer from the model here.
     if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2'))
       return { rows: [], rowCount: 0 };

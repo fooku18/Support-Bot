@@ -103,6 +103,7 @@ let revision = 1;
 let autoReplies = true;
 let phaseAssignments = phase === 'boundary-busy';
 let truncateNext = false;
+let failServicesOnce = false;
 let lengthScript: ('length' | 'load' | 'read' | 'ask' | 'hold')[] = [];
 let billedSteps = 0;
 let codingPreparations = 0;
@@ -546,6 +547,16 @@ const peer = http.createServer(async (req, res) => {
       },
     ];
     reason = 'tool_use';
+  } else if (prompt.includes('STEER_TARGET') && !prompt.includes('tool_result')) {
+    content = [{ type: 'tool_use', id: 'steer-step', name: 'search_tools', input: { query: 'x' } }];
+    reason = 'tool_use';
+  } else if (prompt.includes('STEER_TARGET')) {
+    content = [
+      {
+        type: 'text',
+        text: prompt.includes('CORRECTION_FACT') ? 'Steered: CORRECTION_FACT.' : 'Not steered.',
+      },
+    ];
   } else
     content = [
       {
@@ -866,6 +877,10 @@ const service = createNativeAgentService({
         cli: { url: `http://127.0.0.1:${port}`, token: 'synthetic-runtime' },
       })
     : async (i, signal, run) => {
+        if (failServicesOnce) {
+          failServicesOnce = false;
+          throw new Error('services_unavailable');
+        }
         serviceRuns.push(run);
         return {
           unavailable: [],
@@ -1585,7 +1600,7 @@ try {
       const a = await attach('text/plain', '220002', Buffer.from('DATA_FACT_CANCELLED'));
       await barrier;
       const next = { ...a.input, eventId: a.input.eventId + '-busy', files: [] };
-      await assert.rejects(service.start(next), /task_busy/);
+      await assert.rejects(service.followup(next, a.handle.owner), /task_busy/);
       assert.equal(
         (await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [next.eventId]))
           .rowCount,
@@ -2339,7 +2354,7 @@ try {
         canonicalText: 'NEXT',
       };
       try {
-        await assert.rejects(service.start(followup), /task_busy/);
+        await assert.rejects(service.followup(followup, a.owner), /task_busy/);
         assert.equal((await service.inspect(a.runId, 'UOWNER', a.owner)).active, true);
         assert.equal(
           (
@@ -2367,6 +2382,148 @@ try {
         /Native answer/,
       );
       return { a, b, gatewayCalls };
+    });
+    const holdFirst = () =>
+      new Promise<void>((resolve) => {
+        boundaryStarted = () => {
+          boundaryStarted = () => releaseBoundary?.();
+          resolve();
+        };
+      });
+    const correctionOf = (
+      input: ReturnType<typeof makeInput>,
+      suffix: string,
+      ts: string,
+      text: string,
+      userId = 'UOWNER',
+    ) => ({
+      ...input,
+      eventId: `${input.eventId}-${suffix}`,
+      messageTs: `${baseTs}.${ts}`,
+      userId,
+      text: `<@UBOT> ${text}`,
+      canonicalText: `<@UBOT> ${text}`,
+    });
+    await check('requester-correction-reaches-the-running-task-once', async () => {
+      const input = makeInput('HOLD_BOUNDARY STEER_TARGET', '1794740050.100060', 'steer-active');
+      const started = holdFirst();
+      const a = await service.start(input);
+      await started;
+      const correction = correctionOf(input, 'steer', '100061', 'CORRECTION_FACT');
+      try {
+        const steered = await service.start(correction);
+        assert.deepEqual(steered, { runId: a.runId, owner: a.owner, steered: true });
+        assert.deepEqual(await service.start(correction), { ...steered, duplicate: true });
+        await assert.rejects(
+          service.start(correctionOf(input, 'other', '100062', 'OTHER_FACT', 'UOTHER')),
+          /task_busy/,
+        );
+        await assert.rejects(
+          service.followup(correctionOf(input, 'auto', '100063', 'AUTO_FACT'), a.owner),
+          /task_busy/,
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      const result = JSON.stringify(await service.result(a.runId, 'UOWNER', a.owner));
+      assert.match(result, /Steered: CORRECTION_FACT/);
+      assert.doesNotMatch(result, /arrived after I finished/);
+      assert.deepEqual(await service.start(correction), {
+        runId: a.runId,
+        owner: a.owner,
+        steered: true,
+        duplicate: true,
+      });
+      const stored = await pool.query(
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'steer:%'",
+        [a.runId],
+      );
+      assert.deepEqual(stored.rows, [{ action: `steer:${correction.eventId}` }]);
+      const prompts = JSON.stringify(recorded);
+      assert(!prompts.includes('OTHER_FACT') && !prompts.includes('AUTO_FACT'));
+      return { runId: a.runId };
+    });
+    await check('unmentioned-reply-steers-a-read-only-run', async () => {
+      const root = makeInput('first question', '1794740050.100068', 'steer-auto');
+      const first = await service.start(root);
+      await service.result(first.runId, 'UOWNER', first.owner);
+      const unmentioned = (suffix: string, ts: string, text: string) => ({
+        ...root,
+        eventId: `${root.eventId}-${suffix}`,
+        messageTs: `${baseTs}.${ts}`,
+        text,
+        canonicalText: text,
+      });
+      const started = holdFirst();
+      const a = await service.followup(
+        unmentioned('hold', '100069', 'HOLD_BOUNDARY STEER_TARGET'),
+        first.owner,
+      );
+      await started;
+      try {
+        assert.deepEqual(
+          await service.followup(unmentioned('steer', '100070', 'CORRECTION_FACT'), a.owner),
+          { runId: a.runId, owner: a.owner, steered: true },
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      assert.match(
+        JSON.stringify(await service.result(a.runId, 'UOWNER', a.owner)),
+        /Steered: CORRECTION_FACT/,
+      );
+      return { runId: a.runId };
+    });
+    await check('late-correction-is-named-in-the-answer', async () => {
+      const input = makeInput('HOLD_BOUNDARY LATE_TARGET', '1794740050.100064', 'steer-late');
+      const started = holdFirst();
+      const a = await service.start(input);
+      await started;
+      try {
+        assert.deepEqual(await service.start(correctionOf(input, 'steer', '100065', 'LATE_FACT')), {
+          runId: a.runId,
+          owner: a.owner,
+          steered: true,
+        });
+      } finally {
+        releaseBoundary?.();
+      }
+      const result = JSON.stringify(await service.result(a.runId, 'UOWNER', a.owner));
+      assert.match(result, /Native answer/);
+      assert.match(result, /arrived after I finished/);
+      return { runId: a.runId };
+    });
+    await check('correction-during-a-question-reaches-the-resumed-segment', async () => {
+      const input = makeInput('HOLD_BOUNDARY ASK_TARGET', '1794740050.100066', 'steer-carry');
+      const started = holdFirst();
+      const a = await service.start(input);
+      await started;
+      try {
+        assert.deepEqual(
+          await service.start(correctionOf(input, 'steer', '100067', 'CARRY_FACT')),
+          { runId: a.runId, owner: a.owner, steered: true },
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      const asked = (await service.result(a.runId, 'UOWNER', a.owner)) as any;
+      assert(asked.suspended, JSON.stringify(asked));
+      failServicesOnce = true;
+      await assert.rejects(
+        service.resume(a.runId, 'UOWNER', a.owner, asked.suspended.toolCallId, 'ANSWER_TARGET'),
+        /services_unavailable/,
+      );
+      const before = recorded.length;
+      const resumed = await service.resume(
+        a.runId,
+        'UOWNER',
+        a.owner,
+        asked.suspended.toolCallId,
+        'ANSWER_TARGET',
+      );
+      await service.result(resumed.runId, 'UOWNER', resumed.owner);
+      assert.match(JSON.stringify(recorded.slice(before)), /CARRY_FACT/);
+      return { runId: a.runId };
     });
     await check('requester-stop-closes-the-outstanding-stop-after-ownership-transfer', async () => {
       const input = makeInput('stop after status', '1794740050.100010', 'stop-after-status');

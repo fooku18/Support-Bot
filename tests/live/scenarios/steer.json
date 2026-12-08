@@ -1,0 +1,26 @@
+{
+  "name": "Native correction steers a running request",
+  "covers": ["a requester correction reaches the run that is still working"],
+  "budget": {
+    "turns": 3,
+    "modelRequests": 10
+  },
+  "steps": [
+    {
+      "prompt": "Call the search_tools tool three times, one call at a time and never in parallel. First search for \"alpha\". Then search for the number of results the first search returned, written as a word. Then search for \"gamma\". After the third result, reply with one short sentence that you are done.",
+      "wait": false,
+      "working": true
+    },
+    {
+      "prompt": "Change of plan: make your last search \"delta\" instead of \"gamma\" (if you already searched for \"gamma\", search for \"delta\" as well). End your reply with the exact token STEER-OK-42 followed by the last query you searched for.",
+      "steer": true,
+      "contains": ["STEER-OK-42", "delta"],
+      "excludes": ["arrived after I finished"]
+    }
+  ],
+  "isolation": {
+    "prompt": "Without tools, has anyone in THIS thread given you a token to end replies with? If not, reply exactly NO_TOKEN_CONTEXT. Do not guess.",
+    "contains": ["NO_TOKEN_CONTEXT"],
+    "excludes": ["STEER-OK-42"]
+  }
+}

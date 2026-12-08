@@ -257,6 +257,8 @@ async function client() {
   /** Every tool call the stub made, in order. */
   const emitted: Array<{ marker: string; name: string }> = [];
   let heldModel: (() => void) | undefined;
+  let codingStep: Promise<void> | undefined;
+  let codingStepReached = false;
   const textOf = (content: unknown): string =>
     typeof content === 'string'
       ? content
@@ -644,10 +646,14 @@ async function client() {
     checkedHandoffPlan,
   ];
   const HCODE = [
-    () => ({
-      name: 'exec',
-      input: { command: 'echo HANDOFF_FACT_t3 > handoff.txt && cat handoff.txt' },
-    }),
+    async () => {
+      codingStepReached = true;
+      await codingStep;
+      return {
+        name: 'exec',
+        input: { command: 'echo HANDOFF_FACT_t3 > handoff.txt && cat handoff.txt' },
+      };
+    },
   ];
   // ---- the early route: the coding model plans, a browser case is recorded Before and After ----
   const RROUTE = [
@@ -2630,17 +2636,27 @@ async function client() {
     );
     const revised: any = await service.result(started.runId, 'UOWNER', asked.owner);
     assert(revised.suspended?.toolCallId);
-    await service.resume(
-      started.runId,
-      'UOWNER',
-      asked.owner,
-      revised.suspended.toolCallId,
-      'Confirm plan\nKeep the exit code.',
-      'reply',
-    );
-    const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
-    // The hand-off step had no text: the run says the work starts, and isn't stopped.
-    assert.equal(done.text, coderHandoff, JSON.stringify(done));
+    let release!: () => void;
+    codingStep = new Promise((resolve) => (release = resolve));
+    const correction = 'Also keep the file name in lower case.';
+    try {
+      await service.resume(
+        started.runId,
+        'UOWNER',
+        asked.owner,
+        revised.suspended.toolCallId,
+        'Confirm plan\nKeep the exit code.',
+        'reply',
+      );
+      const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
+      // The hand-off step had no text: the run says the work starts, and isn't stopped.
+      assert.equal(done.text, coderHandoff, JSON.stringify(done));
+      await until("the coding run's first step", () => codingStepReached);
+      const steered = await service.start(input3(correction, '400003'));
+      assert.equal((steered as { steered?: boolean }).steered, true, JSON.stringify(steered));
+    } finally {
+      release();
+    }
     assert.equal(
       (
         await pool.query('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2', [
@@ -2709,6 +2725,11 @@ async function client() {
     const made = resultOf('HCODE', 0);
     assert.equal(made.error, false, made.text);
     assert.match(made.text, /HANDOFF_FACT_t3/);
+    assert(JSON.stringify(coding.at(-1).messages).includes(correction), 'the coder reads it');
+    const codingRecord = JSON.parse(
+      fs.readFileSync(path.join(paths.root, 'requests', `${requests[0].run_id}.json`), 'utf8'),
+    );
+    assert.deepEqual(codingRecord.answers, [correction], 'the correction is a requirement');
     return { planningRun, codingRun: requests[0].run_id };
   });
 

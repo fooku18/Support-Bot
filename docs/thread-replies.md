@@ -13,10 +13,14 @@ access. It ignores unrelated messages, copies of explicit mentions and
 unmentioned `!` commands. A reply that is also sent to the channel counts
 as a thread reply. Other participants can make an explicit mention
 subject to channel policy. An unmentioned message that cannot start a
-follow-up, for example while the current run is still working
-(`task_busy`), or anything but the requester's answer while a posted
-question is open (`thread_requires_explicit_control`), stays silent; the adapter logs
-`automatic reply refused reason=…`.
+follow-up logs `automatic reply refused reason=…`. For other participants it
+stays silent. The requester gets a thread reply while the current run is
+still working (`task_busy`, naming the mention that adds to the run and
+`stop`), for a reply with files while a posted question is open
+(`thread_requires_explicit_control`; a text reply answers the question), at
+capacity and during an update or shutdown. While a read-only run outside
+planning and coding works, the requester's unmentioned reply corrects it
+instead ([request progress](agent-progress.md)).
 Mentions, request controls and service outages still get a private
 refusal notice.
 

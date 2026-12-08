@@ -38,6 +38,25 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** At the confirmed time the assistant posts the answer in the thread, with any mention the requester asked for; after `stop` nothing is posted.
 - **Boundaries.** One-off only, no recurring schedules. No listing of pending follow-ups. A follow-up not admitted within an hour of its time is skipped without a notice. Live acceptance needs a gateway run in the test channel.
 
+### Correct a running request
+
+- **Ask.** Tell the assistant something while it is still working, for example a correction, without stopping it.
+- **Variants.** A mention during any run. An unmentioned reply during a read-only run outside planning and coding. A correction that arrives too late for the answer, or while the run asks a question.
+- **Entry point.** The requester of the active run mentions the assistant with the correction in the same Slack thread.
+- **Source of truth.** [Request progress and controls](agent-progress.md) · [Plan](../plans/steer-running-task.md).
+- **Prerequisites.** The requester of a run that is working in this process, and current `task.steer` authorization. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `apps/agent/test/runtime/corrections.test.ts` shows the correction in the next model request and in later history, and `apps/agent/test/runtime/context-budget.test.ts` keeps the request and its corrections under budget pressure. T1 `apps/slack/test/native-channel-commands.test.ts` adds the 👀 reaction without a new presentation. T3 `application` steers a held run once, refuses other participants and unmentioned replies to write-capable work, keeps redeliveries duplicates during and after the run, names a late correction in the answer and carries one across a question, also past a refused resume. T3 `sandbox` records a correction a coding run read as a requirement. T4 checks the 👀 and the late-correction line in Slack; T5 steers a held run's dependent tool steps.
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/steer.json --run --switch-mode
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/steer.json --run --gateway-ready
+  ```
+
+- **Observable success.** 👀 appears on the correction, no separate answer arrives for it, and the run's answer follows the correction or ends with the line that it arrived too late.
+- **Boundaries.** Corrections stay in process memory until the run reads them; a restart drops unread ones. A correction with files gets the busy reply. Another participant's unmentioned reply stays silent and their mention gets a private refusal. An edited or deleted correction is not withdrawn.
+
 ### Retry a run that stopped without an answer
 
 - **Ask.** Retry work after the assistant stopped without an answer.

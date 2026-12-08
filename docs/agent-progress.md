@@ -30,8 +30,23 @@ an answer. Pass files with a normal work request.
 In an existing thread, `stop` cancels the active run and ends its current CI
 watches. An authorized participant can also close the thread's task merge
 requests with the [requester controls](sandbox.md#the-pipeline-watch).
-If a requester sends a follow-up while the run is busy, the thread reply
-explains how to stop it.
+
+While a run works, its requester can correct it: mention the assistant in the thread
+with the correction, for example `@assistant use the staging branch`. 👀 on the
+message means the run queued it; the run reads queued corrections before its
+next model call. A planning run that has handed its plan to the coding model
+reads none; its answer names them as late. With automatic thread replies on, an unmentioned reply
+corrects a read-only run outside planning and coding the same way, unless the
+[reply decider](thread-replies.md#reply-decider) skips it. A planning or
+coding run, or a channel with automatic replies off, needs the mention. If
+the run finishes before it reads the correction, its answer ends with a line
+that says so; reply again if it still applies. A correction queued before the
+run asks a question reaches it when it resumes. Once the question is posted,
+an unmentioned reply or `continue <answer>` answers it; a mention answers only
+a pending plan. A correction the run has not read yet
+is lost if the run fails or the agent restarts. Files and messages of other
+participants don't correct a run; for the requester's unmentioned reply, the
+thread reply explains how to add to the run or stop it.
 
 The agent can suspend a run with Mastra's `ask_user` tool. The question and
 its continuation state are retained across a restart. The app checks the

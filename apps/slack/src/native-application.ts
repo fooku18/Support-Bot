@@ -1182,7 +1182,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           runId: string;
           owner: string;
           duplicate?: boolean;
+          steered?: boolean;
         };
+        if (accepted.steered) {
+          log.info(
+            `native correction ${accepted.duplicate ? 'duplicate' : 'accepted'} event_id=${eventId} run_id=${accepted.runId}`,
+          );
+          await addReaction(installation.slack, {
+            channel: event.channel,
+            timestamp: decision.request.messageTs,
+            name: 'eyes',
+          }).catch(() => log.warn('correction indication unavailable'));
+          return;
+        }
         // Slack redelivers an event it saw unacknowledged; the service returns
         // the admitted run, and presentation joins it.
         if (accepted.duplicate)
@@ -1215,7 +1227,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         );
         if (error.code === 'automatic_replies_disabled') return;
         const feedback: Record<string, string> = {
-          task_busy: 'A run is active in this thread. Reply `stop` to stop it and its CI watch.',
+          task_busy:
+            'A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch.',
           thread_requires_explicit_control:
             'A question is waiting in this thread. Answer it or reply `stop`.',
           native_capacity: 'The agent is at capacity. Try again later.',

@@ -273,14 +273,32 @@ export function validateScenario(value, file) {
       fail('stub_suite_only_step');
   }
   // A held step (`wait: false`) is not awaited; the next step cancels it with
-  // the `cancel` control or deletes its message.
+  // the `cancel` control, deletes its message, or steers it with a correction
+  // whose answer is the held run's.
   for (const [index, step] of value.steps.entries()) {
     if (isChangeStep(step)) continue;
     if (step.wait !== undefined && step.wait !== false) fail('invalid_native_scenario');
     if (step.cancel !== undefined && step.cancel !== true) fail('invalid_native_scenario');
     if (
+      step.steer !== undefined &&
+      (step.steer !== true ||
+        value.steps[index - 1]?.wait !== false ||
+        step.mention === false ||
+        step.working ||
+        step.question ||
+        step.resume ||
+        step.cancel ||
+        step.attachments ||
+        step.messageAttachments)
+    )
+      fail('invalid_native_scenario');
+    if (
       step.wait === false &&
-      (!(value.steps[index + 1]?.cancel || value.steps[index + 1]?.delete?.step === index) ||
+      (!(
+        value.steps[index + 1]?.cancel ||
+        value.steps[index + 1]?.steer ||
+        value.steps[index + 1]?.delete?.step === index
+      ) ||
         step.question ||
         step.resume ||
         step.webSearch ||
@@ -355,6 +373,7 @@ export function validateScenario(value, file) {
         'resume',
         'wait',
         'cancel',
+        'steer',
         'messageAttachments',
         'discovery',
         'explore',
@@ -2312,6 +2331,9 @@ export async function runScenario({
     const resumed = value.resume ? report.attempts[index - 1] : undefined;
     if (value.resume && (!resumed?.question || !resumed.runId))
       fail('resume_requires_suspended_question');
+    const steered = value.steer ? report.attempts[index - 1] : undefined;
+    if (value.steer && !['held', 'passed'].includes(steered?.state))
+      fail('steer_requires_held_run');
     if (retained) {
       if (
         retained.promptHash !== hash(value.prompt) ||
@@ -2424,8 +2446,8 @@ export async function runScenario({
         ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
         : value.route
           ? current.messageTs === entry.messageTs && !current.routed
-          : resumed
-            ? current.runId === resumed.runId
+          : (resumed ?? steered)
+            ? current.runId === (resumed ?? steered).runId
             : current.messageTs === entry.messageTs);
     if (value.refused) {
       // The request must start no run and get no answer (its refusal notice is
@@ -2444,6 +2466,21 @@ export async function runScenario({
       Object.assign(entry, { state: 'passed', refused: { ts: entry.messageTs } });
       save();
       return rootTs;
+    }
+    if (value.steer && !entry.correctionAcknowledged) {
+      const deadline = Date.now() + 20000;
+      for (;;) {
+        const message = (await threadMessages(slack, channel, rootTs)).find(
+          (m) => m.ts === entry.messageTs,
+        );
+        if (message?.reactions?.some((r) => r.name === 'eyes' && r.users?.includes(bot))) {
+          entry.correctionAcknowledged = true;
+          save();
+          break;
+        }
+        if (Date.now() >= deadline) fail('correction_not_acknowledged');
+        await delay(1000);
+      }
     }
     if (value.working && !entry.workingObserved) {
       const deadline = Date.now() + 20000;

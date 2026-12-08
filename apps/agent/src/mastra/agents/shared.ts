@@ -7,6 +7,7 @@ import { askUserTool } from '@mastra/core/tools';
 import { Memory } from '@mastra/memory';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { ContextBudgetProcessor, type RulesMessage } from '../runtime/context-budget.js';
+import { correctionText } from '../runtime/corrections.js';
 import { createAnswerModel } from '../runtime/model.js';
 import { DEFAULT_LENGTH_RETRIES } from '../../application/output-budget.js';
 import { lengthGuard } from '../length-guard.js';
@@ -34,6 +35,7 @@ export interface NativeAgentConfiguration {
   lengthRetries?: number;
   canRetryLength?(): boolean;
   stepEnded?(fields: Record<string, string | number>): void;
+  corrections?(): string[];
   maxSteps: number;
   timeoutMs: number;
 }
@@ -161,6 +163,15 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       return answerNow(systemMessages);
     },
   };
+  const corrections = options.corrections;
+  const correctionsProcessor: InputProcessor = {
+    id: 'requester-corrections',
+    async processInputStep({ sendSignal }) {
+      if (!sendSignal) return;
+      for (const text of corrections!())
+        await sendSignal({ type: 'user', contents: correctionText(text) });
+    },
+  };
   const unavailable = (options.unavailableTools ?? []).map((tool) => TOOL_LABELS[tool] ?? tool);
   const unavailableProcessor: InputProcessor = {
     id: 'unavailable-tools',
@@ -230,6 +241,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
     inputProcessors: [
       ...(forRun ? [attributionProcessor] : []),
       ...(unavailable.length > 0 ? [unavailableProcessor] : []),
+      ...(corrections ? [correctionsProcessor] : []),
       lastStepProcessor,
       new ContextBudgetProcessor(
         options.contextTokens,

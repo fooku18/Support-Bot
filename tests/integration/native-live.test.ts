@@ -1123,6 +1123,21 @@ describe('native live driver', () => {
       // A footer exists only on a delivered answer.
       [{ ...ask, steps: [{ ...ask.steps[0], stopped: true }] }, 'invalid_native_scenario'],
       [{ ...stub, steps: [{ ...stub.steps[0], stopped: 'yes' }] }, 'invalid_native_scenario'],
+      // A correction steers the held step before it, and only by a mention.
+      [
+        { ...stub, steps: [{ prompt: 'STUB_REPLY x', contains: ['x'], steer: true }] },
+        'invalid_native_scenario',
+      ],
+      [
+        {
+          ...stub,
+          steps: [
+            { prompt: 'STUB_HOLD 9', wait: false },
+            { prompt: 'STUB_REPLY x', contains: ['x'], steer: true, mention: false },
+          ],
+        },
+        'invalid_native_scenario',
+      ],
     ];
     for (const [value, code] of refused)
       expect(() => validateScenario(value), JSON.stringify(value)).toThrow(exactly(code));
@@ -1144,6 +1159,7 @@ describe('native live driver', () => {
       'message-lifecycle.json',
       'no-answer.json',
       'output-cap.json',
+      'steer.json',
       'thread-followup.json',
     ]);
     for (const name of names) {

@@ -352,6 +352,23 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
   });
 
+  it('marks a correction the running task took and starts no presentation for it', async () => {
+    const { send, calls, postMessage, responses, installation } = await setup();
+    responses.set('/agents/start', () =>
+      Response.json({ runId: 'synthetic-run', owner: 'U1', steered: true }),
+    );
+    await send('<@UBOT> use the staging branch', {
+      thread_ts: '1792940000.000001',
+      ts: '1792940000.000009',
+    });
+    expect(installation.slack.webClient.reactions.add).toHaveBeenCalledWith(
+      expect.objectContaining({ timestamp: '1792940000.000009', name: 'eyes' }),
+    );
+    expect(installation.slack.webClient.reactions.add).toHaveBeenCalledOnce();
+    expect(calls.some((c) => c.path === '/agents/present')).toBe(false);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
   it('starts an unmentioned follow-up only when the reply decider says it is meant for the bot', async () => {
     const { send, calls, responses, ack } = await setup({
       THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',

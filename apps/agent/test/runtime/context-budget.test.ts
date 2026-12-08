@@ -11,6 +11,7 @@ import {
   rulesMessageChars,
 } from '../../src/mastra/runtime/context-budget.js';
 import { RULES_HEADER } from '../../src/domain/publication/repository-rules.js';
+import { correctionText } from '../../src/mastra/runtime/corrections.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type Message = Prompt[number];
@@ -133,6 +134,43 @@ describe('context budget', () => {
     expect(text(fitted)).toContain('older answer 29');
     expect(text(fitted)).not.toContain('older question 0 ');
     expect(fitted.filter((m) => text(m).includes(OMITTED_HISTORY_NOTE))).toHaveLength(1);
+  });
+
+  it("keeps the current request and the requester's corrections after it", () => {
+    const prompt: Prompt = [
+      system,
+      user('OPENING question'),
+      answer('OPENING answer'),
+      user('CURRENT question'),
+      ...Array.from({ length: 40 }, (_, i) => step(`own-${i}`, 'OWN_RESULT')).flat(),
+      user(correctionText('USE STAGING')),
+      ...step('latest', 'LATEST_RESULT'),
+    ];
+    const fitted = fitContext(prompt, 1_000);
+    expect(total(fitted)).toBeLessThanOrEqual(1_000);
+    expect(text(fitted)).toContain('CURRENT question');
+    expect(text(fitted)).toContain('USE STAGING');
+    expect(text(fitted)).toContain(OMITTED_HISTORY_NOTE);
+    expect(fitted.at(-1)).toEqual(prompt.at(-1));
+    expect(paired(fitted)).toBe(true);
+  });
+
+  it('keeps the latest tool step whole when a correction arrives right after it', () => {
+    const prompt: Prompt = [
+      system,
+      user('OPENING question'),
+      answer('OPENING answer'),
+      user('CURRENT question'),
+      ...Array.from({ length: 40 }, (_, i) => step(`own-${i}`, 'OWN_RESULT')).flat(),
+      ...step('latest', 'LATEST_RESULT '.repeat(120)),
+      user(correctionText('USE STAGING')),
+    ];
+    const fitted = fitContext(prompt, 1_000);
+    expect(total(fitted)).toBeLessThanOrEqual(1_000);
+    expect(text(fitted)).toContain('CURRENT question');
+    expect(text(fitted).split('LATEST_RESULT').length - 1).toBe(120);
+    expect(fitted.at(-1)).toEqual(prompt.at(-1));
+    expect(paired(fitted)).toBe(true);
   });
 
   it('never shrinks the latest tool step of a running turn', () => {
