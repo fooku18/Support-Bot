@@ -458,10 +458,28 @@ describe('the digest pass', () => {
     await digestPass(service);
     expect(notices).toEqual([
       {
-        key: `mr-digest:${HOST}:42:7:${at(START)}:end`,
+        key: `mr-digest:${HOST}:42:7:${at(START)}:${at(START)}:end`,
         text: `Comment digests of task merge request !7 (${row().mrUrl}) stopped: ${why}.`,
       },
     ]);
+    expect(state()).toBeNull();
+  });
+
+  it('keeps a watch renewed while its expiry note goes, and notes its later end', async () => {
+    const service = digests();
+    await pending(service);
+    clock += 7 * 24 * 60 * MIN;
+    const renewed = at(clock);
+    interleave = () => {
+      row().digest = { ...state()!, since: renewed };
+    };
+    await digestPass(service);
+    expect(notices.map(({ text }) => text)).toEqual([expect.stringContaining('no digest for 7')]);
+    expect(state()).toMatchObject({ since: renewed, pending: [{ noteId: 1 }] });
+    row().status = 'merged';
+    await digestPass(service);
+    expect(notices).toHaveLength(2);
+    expect(notices[1]!.text).toContain('it was merged');
     expect(state()).toBeNull();
   });
 

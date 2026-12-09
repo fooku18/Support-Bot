@@ -168,8 +168,8 @@ function place({ position }: DiscussionNote): Pick<PendingNote, 'path' | 'line'>
  * The state after a read of the merge request's discussions. Skipped: system
  * notes, internal ones, the token user's own (`ownUserId`), the ones a mention
  * handles (`mention`), and notes of a discussion already resolved when they
- * are first seen. A pending comment takes its current text, and goes when it
- * was deleted or is one to skip now; with `partial` (a discussion was left
+ * are first seen. A pending comment takes its current text and place, and goes
+ * when it was deleted or is one to skip now; with `partial` (a discussion was left
  * out of the read) the ones of a discussion not read stay as they are. An
  * edit counts only when its body changed; a discussion resolved before and
  * unresolved now was reopened and counts as new, with its last comment that
@@ -201,7 +201,10 @@ export function observe(
   const resolved = new Set(state.resolved);
   const pending = state.pending.flatMap((held) => {
     const note = readNotes.get(held.noteId);
-    if (note) return skipped(note) ? [] : [{ ...held, body: note.body }];
+    if (note)
+      return skipped(note)
+        ? []
+        : [{ ...held, body: note.body, path: undefined, line: undefined, ...place(note) }];
     return context.partial && !readIds.has(held.discussionId) ? [held] : [];
   });
   let more = state.more;
@@ -211,7 +214,10 @@ export function observe(
     const at = pending.findIndex(
       (held) => held.noteId === entry.noteId && held.discussionId === entry.discussionId,
     );
-    if (at >= 0) pending[at] = { ...entry, kind: pending[at]!.kind === 'new' ? 'new' : entry.kind };
+    const held = pending[at];
+    // Its time stays: changes to a waiting comment never put off its digest.
+    if (held)
+      pending[at] = { ...entry, kind: held.kind === 'new' ? 'new' : entry.kind, at: held.at };
     else if (pending.length < PENDING_KEPT) pending.push(entry);
     else more++;
   };

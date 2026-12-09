@@ -136,6 +136,23 @@ describe('what a read adds', () => {
     expect(resolved.pending).toEqual([{ ...first.pending[0]!, body: 'redacted' }]);
   });
 
+  it('shows the current place of a pending diff comment', () => {
+    const placed = (position?: DiscussionNote['position']) => [
+      discussion('a', note(2, 'text', position ? { position } : {})),
+    ];
+    const first = read(optedIn(T0), placed({ new_path: 'src/a.ts', new_line: 12 }));
+    const where = (state: MrDigestState) =>
+      state.pending.map(({ path, line }) => [path, line] as const);
+    expect(where(first)).toEqual([['src/a.ts', 12]]);
+    // A push moved the line, then took it away, then the comment has no place.
+    const moved = read(first, placed({ new_path: 'src/b.ts', new_line: 30 }));
+    expect(where(moved)).toEqual([['src/b.ts', 30]]);
+    expect(digestText(MR, moved.pending)).toContain('`src/b.ts:30`');
+    const noLine = read(moved, placed({ new_path: 'src/b.ts' }));
+    expect(where(noLine)).toEqual([['src/b.ts', undefined]]);
+    expect(where(read(noLine, placed()))).toEqual([[undefined, undefined]]);
+  });
+
   it('takes no comment from before the opt-in out of a discussion left out of the first read', () => {
     const first = read(optedIn(T0), [], undefined, undefined, true);
     const before = note(1, 'old', { created_at: at(T0 - MIN), updated_at: at(T0 - MIN) });
@@ -171,6 +188,17 @@ describe('what a read adds', () => {
       discussion('a', note(2, 'better text', { updated_at: at(T0 + 5 * MIN) })),
     ]);
     expect(edited.pending).toMatchObject([{ noteId: 2, kind: 'new', body: 'better text' }]);
+  });
+
+  it('keeps the time a waiting comment came, so edits never put off its digest', () => {
+    let state = read(optedIn(T0), [discussion('a', note(2, 'text'))]);
+    const came = Date.parse(state.pending[0]!.at);
+    for (let edit = 1; edit <= 7; edit++) {
+      const now = came + edit * 2 * MIN;
+      state = read(state, [discussion('a', note(2, `text ${edit}`, { updated_at: at(now) }))], now);
+    }
+    expect(state.pending).toMatchObject([{ body: 'text 7', at: at(came) }]);
+    expect(digestDue(state, came + DIGEST_MAX_WAIT_MS)).toBe(true);
   });
 
   it('counts a reopened discussion as new, with its last comment', () => {

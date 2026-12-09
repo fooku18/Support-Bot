@@ -1699,10 +1699,13 @@ the thread, in batches. No model reads them.
   mention pass recorded, and comments of a discussion that was already
   resolved when the agent first saw them. Each
   read also updates the comments waiting for a digest: they take their current
-  text, and one that was deleted, became internal or now mentions the bot
-  (with `CODING_MR_MENTIONS=on`) is dropped. While a discussion is left out,
+  text, file and line, and one that was deleted, became internal or now
+  mentions the bot (with `CODING_MR_MENTIONS=on`) is dropped. While a discussion is left out,
   waiting comments whose discussion is not in the read stay as they are. A
-  change after the last read before a digest is not in that digest.
+  change after the last read before a digest is not in that digest. Reopening a
+  resolved discussion without writing a comment may change neither the merge
+  request's `updated_at` nor its `user_notes_count`; the agent then notices it
+  only with the next change on the merge request.
 - **When it sends.** A digest goes once no new comment came for 3 minutes,
   at the latest 15 minutes after its first one, at most 10 per merge request
   and UTC day. One pass takes up to 50 merge requests with digests on, and the

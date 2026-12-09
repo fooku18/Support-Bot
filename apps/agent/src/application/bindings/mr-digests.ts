@@ -261,9 +261,14 @@ export class MergeRequestDigests {
     // Each message is a thread notice, once per key: a send that surely did
     // not reach the adapter throws, and the next pass sends it again.
     if (end !== null) {
-      await hooks.notice(row, digestKey(row, state, 'end'), digestEndedText(row, end));
+      await hooks.notice(
+        row,
+        digestKey(row, state, `${state.since}:end`),
+        digestEndedText(row, end),
+      );
+      // Renewed while the note went: the watch goes on, and its later end has its own note.
       await this.change(hooks.db, row, (current) =>
-        current?.optedInAt === state.optedInAt ? null : undefined,
+        current?.optedInAt === state.optedInAt && current.since === state.since ? null : undefined,
       );
       this.options.log.info(`mr digest off ${named(row)} reason=${end}`);
       return;
