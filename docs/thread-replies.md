@@ -72,11 +72,13 @@ public and private channel message events used by this feature. See the
 With a decision model configured, the bot considers the unmentioned
 messages of everyone in the thread, not only the requester's. A message
 starts a follow-up only when the model judges it meant for the bot: a
-request, also about its earlier reply or work (such as its merge
-requests), feedback on that work such as a correction or a problem found
-in it, a question or an answer. The follow-up runs as the person who
-wrote it, with their authorization. Thanks, reactions, remarks, small
-talk and messages meant for someone else stay silent.
+request, also a short one such as "create MR" or "go ahead" or one about
+its earlier work (such as its merge requests), feedback on that work such
+as a correction or a problem found in it, a question or an answer. The
+follow-up runs as the person who wrote it, with their authorization. It has
+no coding tools: it can answer and, with `FOLLOWUPS=on`, schedule a
+follow-up, but starting a code change needs a mention. Thanks, reactions,
+remarks, small talk and messages meant for someone else stay silent.
 
 Files without text from the requester and the request controls above skip
 the model; files without text from others stay silent. The model is also skipped for a message that would
