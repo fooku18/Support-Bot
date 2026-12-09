@@ -1440,19 +1440,23 @@ change on a task merge request by mentioning the bot in a comment on it.
 - **The checks, in order.** A To-Do without a comment (a description
   mention) or whose comment the discussions don't hold is recorded `failed`
   and closed without a reply. The pass looks the comment up with a trusted
-  read of the discussions that the model's bounds don't trim, 20 to a page; a
+  read of the discussions that the model's bounds don't trim (each note
+  whole, up to GitLab's own bound of 1 000 000 characters), 20 to a page; a
   page past the tool runtime's answer bound is read again in pages of 5,
   and one of those in pages of 1. When an answer was still cut off, a
   single discussion passes the bound, or the comment is not in the first
   1 000 discussions, it records nothing and the To-Do stays pending. A comment by
   the token's own user is `ignored_own`. A comment that doesn't mention the
   token's user itself is passed over: its To-Do is marked done, nothing is
-  recorded and nothing is replied. GitLab gives every member of a mentioned
+  recorded and nothing is replied; a queued mention whose author edited the
+  name out since is recorded `done`, so later passes don't read it again. GitLab gives every member of a mentioned
   group a `mentioned` To-Do, the token's user too, so `@team please rename
 this helper` to colleagues is no request to the bot. The comment must hold
   `@<token user>` as a whole GitLab user reference (case-insensitive, not
   part of an address, not the start of a longer username such as
-  `@<token user>.helper`, and not inside code); the To-Do's action alone
+  `@<token user>.helper`, and only in Markdown prose: not in a fenced code
+  block of backticks or tildes, of any fence length, and not in a code span
+  of any backtick run's length); the To-Do's action alone
   never counts. A merge request without an open
   record of the polling GitLab instance (not a task merge request, one the
   agent opened before `CODING_MR_STATUS=on`, or another bot user's task
@@ -1492,7 +1496,9 @@ this helper` to colleagues is no request to the bot. The comment must hold
   leave the model waiting for one.
   The run has its own model conversation and reads no Slack message or
   file: its prompt holds the merge request's title, description, the
-  comment (its own fenced field, kept whole within its bound) and the rest
+  comment (its own fenced field, kept whole within its bound; a longer one
+  keeps its head, a marker of the cut, and the passage that mentions the
+  bot, such as a request after a pasted CI log) and the rest
   of its discussion (the notes nearest the comment, cut first) as untrusted
   text, and the confirmed plan when the workspace has one. Its instructions
   leave out the Slack channel's saved memory, and its request names no
@@ -1554,7 +1560,10 @@ this helper` to colleagues is no request to the bot. The comment must hold
   does a run the requester stopped from Slack (`stop` or `cancel`), once,
   besides the Slack stop's own message. A run whose presentation itself
   fails (the requester lost the thread meanwhile, or Slack can't be read)
-  still replies once, with the fixed authority or unavailable refusal: its
+  still replies once, with the fixed authority or unavailable refusal; so
+  does a run whose answer delivery withheld (the requester's authorization
+  was revoked after the answer was retained): the authority refusal for an
+  authorization reason, the unavailable one otherwise. Its
   To-Do is done, so nothing else would answer the comment. "Working on it"
   is written, and the admission recorded, before the run's presentation
   starts, so the answer's status edit is always the last.

@@ -7,8 +7,9 @@
  *
  * - a comment by the token's own user is ignored;
  * - a comment that does not mention the token's user itself (`@<user>` as a
- *   whole reference) is passed over without a reply: a group's mention gives
- *   the token's user a `mentioned` To-Do too, and asks the group, not the bot;
+ *   whole reference, in Markdown prose) is passed over without a reply: a
+ *   group's mention gives the token's user a `mentioned` To-Do too, and asks
+ *   the group, not the bot (a queued one, edited since, is recorded `done`);
  * - a merge request without an open task record of this assignment, or one
  *   GitLab no longer answers as `opened`, gets the fixed scope refusal
  *   (another bot user's task merge request is out of scope; one of another
@@ -46,6 +47,7 @@ import { CheckoutError } from '../../domain/publication/checkouts.js';
 import { holdsOtherProjects } from '../../domain/publication/publish-project.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import {
+  closeQueuedMention,
   queuedMentions,
   recordMention,
   recordedMentions,
@@ -177,8 +179,9 @@ export function mentionRefusalFor(error: unknown): 'authority' | 'unavailable' {
 /**
  * A mention run's presentation. One that ends in an error (its answer or
  * notice could not be presented, for example because the requester lost
- * the thread) still answers the comment once, with the fixed refusal: its
- * To-Do is done, so nothing else would. `claim` takes the run's one GitLab
+ * the thread) or whose answer delivery withheld (the requester's authority
+ * ended after the answer was retained) still answers the comment once, with
+ * the fixed refusal: its To-Do is done, so nothing else would. `claim` takes the run's one GitLab
  * reply (false: it replied, or tried, already). Never throws.
  */
 export async function presentMentionRun(steps: {
@@ -188,20 +191,27 @@ export async function presentMentionRun(steps: {
   refuse(refusal: 'authority' | 'unavailable'): Promise<void>;
   log: StageLogger;
 }): Promise<void> {
+  let refusal: 'authority' | 'unavailable';
   try {
-    await steps.present();
-    return;
+    const presented = (await steps.present()) as { outcome?: unknown; reason?: unknown } | null;
+    // The answer was withheld (its requester's authority ended after it was
+    // retained): nothing was sent, so the comment gets the fixed refusal.
+    if (presented?.outcome !== 'withheld') return;
+    const reason = typeof presented.reason === 'string' ? presented.reason : 'unknown';
+    steps.log.warn(`native mention run answer withheld run_id=${steps.runId} reason=${reason}`);
+    refusal = MENTION_AUTHORITY_CODE.test(reason) ? 'authority' : 'unavailable';
   } catch (error) {
     steps.log.warn(
       `native mention run presentation refused run_id=${steps.runId} reason=${message(error)}`,
     );
-    try {
-      if (await steps.claim()) await steps.refuse(mentionRefusalFor(error));
-    } catch (failure) {
-      steps.log.warn(
-        `native mention refusal unconfirmed run_id=${steps.runId} reason=${message(failure)}`,
-      );
-    }
+    refusal = mentionRefusalFor(error);
+  }
+  try {
+    if (await steps.claim()) await steps.refuse(refusal);
+  } catch (failure) {
+    steps.log.warn(
+      `native mention refusal unconfirmed run_id=${steps.runId} reason=${message(failure)}`,
+    );
   }
 }
 
@@ -328,8 +338,10 @@ export class GitlabMentions {
         );
       }
     const recorded = await recordedMentions(hooks.db, assignment.host, [...todos.keys()]);
+    const queuedIds = new Set<number>();
     // Queued mentions whose To-Do GitLab no longer lists are answered too.
-    for (const queued of await queuedMentions(hooks.db, assignment.host, assignment.instanceId))
+    for (const queued of await queuedMentions(hooks.db, assignment.host, assignment.instanceId)) {
+      queuedIds.add(queued.todoId);
       if (!todos.has(queued.todoId))
         todos.set(queued.todoId, {
           id: queued.todoId,
@@ -338,6 +350,7 @@ export class GitlabMentions {
           noteId: queued.noteId,
           url: '',
         });
+    }
     for (const todo of todos.values()) {
       if (hooks.halted()) return;
       // Recorded: only marking it done is left (a restart, or a failed mark).
@@ -347,7 +360,7 @@ export class GitlabMentions {
         continue;
       }
       try {
-        await this.answer(assignment, todo, hooks);
+        await this.answer(assignment, todo, hooks, outcome === 'queued' || queuedIds.has(todo.id));
       } catch (error) {
         this.options.log.warn(
           `gitlab mention kept todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} reason=${message(error)}`,
@@ -397,7 +410,13 @@ export class GitlabMentions {
     });
   }
 
-  private async answer(assignment: Assignment, todo: Todo, hooks: GitlabMentionHooks) {
+  /** `queued`: the To-Do has a queued row (a mention a busy thread kept). */
+  private async answer(
+    assignment: Assignment,
+    todo: Todo,
+    hooks: GitlabMentionHooks,
+    queued: boolean,
+  ) {
     const record = (outcome: MentionOutcome, noteId = todo.noteId, runId: string | null = null) =>
       recordMention(hooks.db, {
         host: assignment.host,
@@ -427,8 +446,11 @@ export class GitlabMentions {
       return;
     }
     // A group's mention (or a longer name's) asks someone else: no reply,
-    // nothing recorded (deciding again gives the same answer).
+    // nothing new recorded (deciding again gives the same answer). A queued
+    // mention whose comment no longer names the bot is `done`, so no later
+    // pass reads it again.
     if (!mentionsUser(note.body, self.username)) {
+      if (queued) await closeQueuedMention(hooks.db, assignment.host, todo.id);
       await this.done(assignment, todo);
       this.options.log.info(
         `gitlab mention passed over todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} reason=not_addressed`,
@@ -496,6 +518,7 @@ export class GitlabMentions {
     )?.plan;
     const prompt = mentionPrompt({
       mention,
+      addressee: self.username,
       mrUrl: row.mrUrl,
       title: typeof mr.title === 'string' ? mr.title : '',
       description: typeof mr.description === 'string' ? mr.description : '',

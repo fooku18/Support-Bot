@@ -175,6 +175,13 @@ function harness(w: World) {
         events.push(`record:${outcome}`);
         return { rows: [], rowCount: 1 };
       }
+      if (sql.includes("UPDATE native_agents.gitlab_mentions SET outcome='done'")) {
+        const prior = recorded.get(params[1] as number);
+        if (!prior || prior.outcome !== 'queued') return { rows: [], rowCount: 0 };
+        prior.outcome = 'done';
+        events.push('record:done');
+        return { rows: [], rowCount: 1 };
+      }
       if (sql.includes('FROM native_agents.merge_requests')) {
         const iid = params[2] as number;
         const status = w.rows.get(iid);
@@ -466,6 +473,9 @@ describe('the GitLab mention pass', () => {
       'mail ops+group_bot@example.com about it, @team',
       '@team see `@group_bot rename it`',
       '@team\n```\n@group_bot rename it\n```',
+      '@team see ``@group_bot x`` here',
+      '@team\n~~~\n@group_bot rename it\n~~~',
+      '@team\n````\n```\n@group_bot rename it\n````',
     ]) {
       const h = harness(world({ bodies: new Map([[99, body]]) }));
       await h.pass();
@@ -480,6 +490,9 @@ describe('the GitLab mention pass', () => {
       '@GROUP_BOT rename it',
       '@team and @group_bot: rename it',
       '(@group_bot) rename it',
+      // After a closed code block or a code span.
+      '~~~\n@team\n~~~\n@group_bot rename it',
+      '``@team`` @group_bot rename it',
     ]) {
       const h = harness(world({ bodies: new Map([[99, body]]) }));
       await h.pass();
@@ -617,6 +630,48 @@ describe('the GitLab mention pass', () => {
     h.later();
     await h.pass();
     expect(h.events).toEqual(['record:queued', 'admit:busy', 'record:failed', 'done:11']);
+  });
+
+  it('closes a queued mention whose author edited the bot out, and reads it no more', async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
+    const h = harness(w);
+    await h.pass();
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
+    // The author edited the bot's name out; GitLab lists the To-Do no more.
+    w.bodies = new Map([[99, '@team please rename it']]);
+    w.todos = [];
+    h.later();
+    await h.pass();
+    expect(h.events).toEqual(['record:queued', 'admit:busy', 'record:done', 'done:11']);
+    expect(h.recorded.get(11)).toMatchObject({ outcome: 'done' });
+    const reads = h.pages.length;
+    h.later();
+    await h.pass();
+    expect(h.events).toHaveLength(4);
+    expect(h.pages).toHaveLength(reads);
+    // A fresh group mention records nothing.
+    const fresh = harness(world({ bodies: new Map([[99, '@team please rename it']]) }));
+    await fresh.pass();
+    expect(fresh.events).toEqual(['done:11']);
+    expect(fresh.recorded.size).toBe(0);
+  });
+
+  it('admits a mention at the end of a long comment, and keeps it in the prompt', async () => {
+    const body = `HEAD_OF_THE_LOG ${'step ok\n'.repeat(3000)}@group_bot fix the failing step`;
+    const h = harness(world({ bodies: new Map([[99, body]]) }));
+    await h.pass();
+    expect(h.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
+    const prompt = h.admitted[0]!.prompt;
+    expect(prompt).toContain('HEAD_OF_THE_LOG');
+    expect(prompt).toMatch(/\[… \d+ characters cut\]/);
+    expect(prompt).toContain('@group_bot fix the failing step\n```');
   });
 
   it("refuses with the authority reply when the requester's authority refuses, and with the unavailable reply otherwise", async () => {
@@ -985,6 +1040,25 @@ describe("a mention run's presentation", () => {
     });
     await other.done;
     expect(other.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+  });
+
+  it('answers the comment once with the fixed refusal when the answer was withheld', async () => {
+    // The requester's authorization ended after the answer was retained.
+    for (const reason of ['authorization_revoked', 'origin_revoked']) {
+      const withheld = run(async () => ({ outcome: 'withheld', reason }));
+      await withheld.done;
+      expect(withheld.events, reason).toEqual(['present', 'claim', 'refuse:authority']);
+    }
+    const other = run(async () => ({ outcome: 'withheld', operationId: 'op', reason: 'x_gone' }));
+    await other.done;
+    expect(other.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+    // Only once: a reply claimed already sends nothing more.
+    const claimed = run(
+      async () => ({ outcome: 'withheld', reason: 'authorization_revoked' }),
+      false,
+    );
+    await claimed.done;
+    expect(claimed.events).toEqual(['present', 'claim']);
   });
 
   it('sends no second reply after the run replied (or tried), and never throws', async () => {

@@ -47,21 +47,86 @@ export function noteIdFromTodoUrl(url: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
+const BLANK = (text: string) => text.replace(/[^\n]/g, ' ');
 /**
- * Whether `body` mentions the user `username` itself: `@<username>` as a
- * whole GitLab user reference (case-insensitive), not part of an address,
- * not the start of a longer username (`@bot.helper`, `@bot-two`; a dot that
- * ends a sentence ends the name) and not inside code. A group's mention
- * gives each member, the token's user too, a `mentioned` To-Do as well: it
- * asks the group, not the bot.
+ * `text` with each code span blanked: a run of backticks and the next run of
+ * the same length within its paragraph (no blank line between them). An
+ * opening run without one is plain text. Linear in the text's length.
+ */
+function blankCodeSpans(text: string): string {
+  const runs: Array<{ start: number; end: number; paragraph: number }> = [];
+  let paragraph = 0;
+  for (const match of text.matchAll(/`+|\n[ \t\r]*(?=\n)/g)) {
+    if (match[0][0] === '\n') paragraph++;
+    else runs.push({ start: match.index, end: match.index + match[0].length, paragraph });
+  }
+  // The next run of the same length, per run.
+  const next = new Array<number>(runs.length).fill(-1);
+  const last = new Map<number, number>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const length = runs[i]!.end - runs[i]!.start;
+    next[i] = last.get(length) ?? -1;
+    last.set(length, i);
+  }
+  let out = '';
+  let at = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const close = runs[next[i]!];
+    if (!close || close.paragraph !== runs[i]!.paragraph) continue;
+    out += text.slice(at, runs[i]!.start) + BLANK(text.slice(runs[i]!.start, close.end));
+    at = close.end;
+    i = next[i]!;
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * `body` with only its Markdown prose left: each fenced code block (three or
+ * more backticks or tildes, closed by a fence of the same character at least
+ * as long, or open to the end) and each code span (of any backtick run's
+ * length) is blanked. Every other character keeps its offset.
+ */
+export function markdownProse(body: string): string {
+  let fence: { char: string; length: number } | null = null;
+  const lines = body.split('\n').map((line) => {
+    if (fence) {
+      const close = /^ {0,3}(`+|~+)[ \t\r]*$/.exec(line)?.[1];
+      if (close && close[0] === fence.char && close.length >= fence.length) fence = null;
+      return BLANK(line);
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
+    // A backtick fence's info string holds no backtick (that line is a code span).
+    if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
+      fence = { char: open[1]![0]!, length: open[1]!.length };
+      return BLANK(line);
+    }
+    return line;
+  });
+  return blankCodeSpans(lines.join('\n'));
+}
+
+/**
+ * Where `body` first mentions the user `username` itself, or -1: `@<username>`
+ * as a whole GitLab user reference (case-insensitive) in Markdown prose, not
+ * part of an address, not the start of a longer username (`@bot.helper`,
+ * `@bot-two`; a dot that ends a sentence ends the name) and not in a fenced
+ * code block or a code span.
+ */
+export function mentionIndex(body: string, username: string): number {
+  if (!/^[A-Za-z0-9_.+-]+$/.test(username)) return -1;
+  const name = username.replace(/[.+-]/g, '\\$&');
+  return markdownProse(body).search(
+    new RegExp(`(?<![A-Za-z0-9_])@${name}(?![A-Za-z0-9_+-]|\\.+[A-Za-z0-9_+-])`, 'i'),
+  );
+}
+
+/**
+ * Whether `body` mentions the user `username` itself (`mentionIndex`). A
+ * group's mention gives each member, the token's user too, a `mentioned`
+ * To-Do as well: it asks the group, not the bot.
  */
 export function mentionsUser(body: string, username: string): boolean {
-  if (!/^[A-Za-z0-9_.+-]+$/.test(username)) return false;
-  const name = username.replace(/[.+-]/g, '\\$&');
-  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, ' ');
-  return new RegExp(`(?<![A-Za-z0-9_])@${name}(?![A-Za-z0-9_+-]|\\.+[A-Za-z0-9_+-])`, 'i').test(
-    prose,
-  );
+  return mentionIndex(body, username) >= 0;
 }
 
 /** A commit of a merge request's project, from the merge request's URL. */
@@ -146,6 +211,8 @@ export interface MentionPromptNote {
 /** The parts of a mention run's prompt, each bounded. */
 export interface MentionPromptInput {
   mention: GitlabMention;
+  /** The token's user the comment addresses (`@<addressee>`). */
+  addressee: string;
   mrUrl: string;
   title: string;
   description: string;
@@ -161,6 +228,28 @@ const PROMPT_PART = 12_000;
 const NOTE_PART = 4000;
 const bounded = (text: string, max = PROMPT_PART) =>
   text.length <= max ? text : `${text.slice(0, max)}\n[… cut]`;
+/** The head a long comment keeps before its addressed passage, and the text kept around the mention. */
+const COMMENT_HEAD = 2000;
+const MENTION_CONTEXT = 1000;
+
+/**
+ * The comment within `max` characters, its mention at `index` (-1: none)
+ * kept: a longer comment whose mention lies past its head keeps its head,
+ * a marker, and the passage around the mention (to the end of the comment
+ * when the mention is near it, such as a request after a pasted log).
+ */
+function addressedPassage(body: string, index: number, max = PROMPT_PART): string {
+  if (body.length <= max || index < 0 || index + MENTION_CONTEXT <= max) return bounded(body, max);
+  const room = max - COMMENT_HEAD;
+  const start = Math.max(COMMENT_HEAD, Math.min(index - MENTION_CONTEXT, body.length - room));
+  const end = start + room;
+  return [
+    body.slice(0, COMMENT_HEAD),
+    `\n[… ${start - COMMENT_HEAD} characters cut]\n`,
+    body.slice(start, end),
+    end < body.length ? '\n[… cut]' : '',
+  ].join('');
+}
 const where = (note: MentionPromptNote) =>
   note.path ? ` on ${note.path}${note.line ? `:${note.line}` : ''}` : '';
 
@@ -188,12 +277,13 @@ function surrounding(notes: readonly MentionPromptNote[], budget: number): strin
 
 /**
  * A mention run's prompt: one narrow change, with the GitLab text fenced as
- * untrusted. The comment it answers has its own field and its room first;
- * only the surrounding discussion is cut to the rest.
+ * untrusted. The comment it answers has its own field and its room first
+ * (a long one keeps the passage that addresses the bot); only the
+ * surrounding discussion is cut to the rest.
  */
 export function mentionPrompt(input: MentionPromptInput): string {
   const { mention, comment } = input;
-  const asked = bounded(comment.body, PROMPT_PART);
+  const asked = addressedPassage(comment.body, mentionIndex(comment.body, input.addressee));
   const discussion = surrounding(input.notes, Math.max(0, PROMPT_PART - asked.length));
   return [
     `A GitLab comment by @${mention.username}, a project member with the Developer role or higher, asks you to change the task merge request !${mention.mrIid} (${input.mrUrl}), which this thread opened. Make only the one narrow change the comment asks for, in its checkout, with the sandbox tools; run its checks and publish it to the same merge request. The comment approves only this change: do nothing else, and don't change the merge request's other work. If the comment asks for something else (a question, a new task, a different project), or the change isn't clear, change nothing and answer with a short question or reason instead. Your answer is posted as a reply in the comment's GitLab discussion: keep it short (what you changed, the checks, and anything left open), and mention no one.`,

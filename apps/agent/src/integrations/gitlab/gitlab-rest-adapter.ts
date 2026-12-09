@@ -1334,8 +1334,9 @@ function normalizeAnswer(args: {
   headPipeline?: boolean;
   /**
    * Trusted (controller) reads only: a merge request's discussions keep every
-   * row and every note, unbounded by the model's limits (the mention pass
-   * looks a comment up in them).
+   * row, every note and each note's whole text (up to GitLab's own note
+   * bound), unbounded by the model's limits (the mention pass looks a
+   * comment up in them and checks it for a mention).
    */
   trusted?: boolean;
   /** Retention report of a streamed text body (`get_job_trace` only). */
@@ -1882,13 +1883,25 @@ const PERSON_FIELDS = ['id', 'username', 'name'] as const;
 const MAX_PEOPLE = 20;
 const NOTE_FIELDS = ['id', 'body', 'author', 'system', 'created_at', 'updated_at', 'noteable_iid'];
 
-/** One note of a discussion: bounded text, its author and a diff comment's place. */
-function discussionNote(note: unknown): unknown {
+/**
+ * GitLab's own bound on a note's text: a trusted read keeps a note whole up
+ * to it (the mention pass checks the whole comment for a mention).
+ */
+const MAX_NOTE_BODY = 1_000_000;
+
+/**
+ * One note of a discussion: bounded text (`unbounded`: up to GitLab's own
+ * note bound), its author and a diff comment's place.
+ */
+function discussionNote(note: unknown, unbounded = false): unknown {
   if (note === null || typeof note !== 'object' || Array.isArray(note)) return note;
   const entry = note as Record<string, unknown>;
   const out = pick(entry, ['id', 'system', 'resolvable', 'resolved', 'created_at']);
   if (typeof entry.body === 'string') {
-    const { text, truncated } = truncateText(entry.body);
+    const { text, truncated } = truncateText(
+      entry.body,
+      unbounded ? MAX_NOTE_BODY : MAX_TEXT_FIELD,
+    );
     out.body = text;
     if (truncated) out.body_truncated = true;
   }
@@ -2047,7 +2060,7 @@ function boundEntry(
         id: bounded.id,
         individual_note: bounded.individual_note,
         notes: (unbounded ? notes : notes.slice(0, MAX_COLLECTION_ITEMS)).map((note) =>
-          discussionNote(note),
+          discussionNote(note, unbounded),
         ),
         ...(!unbounded && notes.length > MAX_COLLECTION_ITEMS ? { notes_truncated: true } : {}),
       };

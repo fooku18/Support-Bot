@@ -127,3 +127,16 @@ export async function settleMention(
     [runId, outcome],
   );
 }
+
+/**
+ * A queued mention whose comment no longer names the token's user (its
+ * author edited the name out): `done`, so later passes don't read it again.
+ * A To-Do without a row records nothing.
+ */
+export async function closeQueuedMention(db: Db, host: string, todoId: number): Promise<void> {
+  await db.query(
+    `UPDATE native_agents.gitlab_mentions SET outcome='done'
+     WHERE host=$1 AND todo_id=$2 AND outcome='queued'`,
+    [host, todoId],
+  );
+}

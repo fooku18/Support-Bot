@@ -1335,6 +1335,31 @@ describe('the operations of GitLab mentions (contract v13)', () => {
     expect(rows).toHaveLength(100);
     expect(rows[99]!.notes).toHaveLength(150);
     expect(rows.some((row) => row.notes_truncated)).toBe(false);
+    // A long note (a pasted CI log with a mention at its end) stays whole in
+    // the trusted read; the model's read cuts it.
+    const long = `${'log line\n'.repeat(3000)}@bot fix it`;
+    const longNote = (trusted: boolean) =>
+      (
+        normalizeGitlabOutput({
+          operation: 'get_merge_request_discussions',
+          project: '4242',
+          status: 'completed',
+          httpStatus: 200,
+          output: JSON.stringify([
+            {
+              id: DISCUSSION,
+              notes: [{ id: 1, body: long, system: false, author: { id: 9, username: 'dev' } }],
+            },
+          ]),
+          page: 1,
+          per_page: 20,
+          ...(trusted ? { trusted: true } : {}),
+        }).data as Array<{ notes: Array<{ body: string; body_truncated?: true }> }>
+      )[0]!.notes[0]!;
+    expect(longNote(true)).toEqual(expect.objectContaining({ body: long }));
+    expect(longNote(true).body_truncated).toBeUndefined();
+    expect(longNote(false).body_truncated).toBe(true);
+    expect(longNote(false).body).not.toContain('@bot fix it');
     expect(discussion[0]!.notes[0]).toMatchObject({
       id: 99,
       body: '@bot rename it',
