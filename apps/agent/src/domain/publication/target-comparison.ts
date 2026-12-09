@@ -4,6 +4,7 @@ import {
   type GitlabTraceData,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import type { ComparisonAnchor } from './ci-watch.js';
+import { literal } from './mr-digest.js';
 
 interface Job {
   id: number;
@@ -290,7 +291,7 @@ export async function compareTarget(
         }
       }
     }
-    outcomes.push(job.name + ': ' + outcome);
+    outcomes.push(literal(job.name) + ': ' + outcome);
   }
   return {
     proven,

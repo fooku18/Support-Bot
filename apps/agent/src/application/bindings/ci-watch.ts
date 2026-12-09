@@ -95,6 +95,7 @@ import {
 } from '../../domain/publication/publisher.js';
 import { MAX_REQUEST_CHARS } from '../agent-support.js';
 import type { MergeRequestInputs } from '../../domain/publication/mr-status.js';
+import { literal } from '../../domain/publication/mr-digest.js';
 import type { AssignedGitlab } from './task-completion.js';
 
 /** Pipeline states that end the watch without a fix: a person's or a manual job's turn. */
@@ -782,7 +783,7 @@ export class CiWatchPoller {
         if (!check.failures.length || undecided.length) {
           const names = undecided
             .slice(0, 10)
-            .map((job) => job.name)
+            .map((job) => literal(job.name))
             .join(', ');
           const remaining = names
             ? ` Still unconfirmed: ${names}${undecided.length > 10 ? ' and more' : ''}.`
@@ -1980,7 +1981,7 @@ export class CiWatchPoller {
       if (job.failure_reason !== FIXABLE_REASON || deploys)
         throw new WatchEnd(
           'unfixable',
-          `Pipeline ${where} of ${mrOf(watch)} failed in job ${job.name} (${deploys ? 'a deploy or release job' : job.failure_reason || 'no failure reason'}), which needs more than a code change in the sandbox. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
+          `Pipeline ${where} of ${mrOf(watch)} failed in job ${literal(job.name)} (${deploys ? 'a deploy or release job' : job.failure_reason || 'no failure reason'}), which needs more than a code change in the sandbox. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
         );
     }
     return failed;
