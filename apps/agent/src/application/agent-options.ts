@@ -117,8 +117,10 @@ export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
   readOnly?: true;
   retryMessageTs?: string;
-  /** Thread context through a follow-up's firing time or a requester's Resume click. */
+  /** Thread context through a follow-up's firing time or a requester's button click. */
   contextThrough?: string;
+  /** The answer run whose offered change this run carries out (a Create MR click). */
+  changeOf?: string;
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
   /**
@@ -146,6 +148,8 @@ export type NativeAgentSender = (value: {
   footer?: string;
   feedbackRunId?: string;
   resumeStopRunId?: string;
+  /** The answer gets the Create MR button, with its run as the value. */
+  createChangeRunId?: string;
   runId?: string;
   /** The full answer when `text` is only its preview (long answers). */
   answerFile?: NativeAnswerFile;

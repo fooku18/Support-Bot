@@ -7,6 +7,7 @@ import type { createNativeAgentAuthority } from './agent-authority.js';
 import type { IdentityRow } from './agent-options.js';
 import type { CoordinatorConfig } from './configuration/config.js';
 import type { Pool } from 'pg';
+import { CHANGE_OFFER } from '../domain/sandbox/change.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js';
 import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
@@ -203,6 +204,8 @@ export function createNativeAgentDelivery(
      * whatever presents them (`CODING_MR_MENTIONS=on`), any other run's to `send`.
      */
     senderFor?(r: IdentityRow, send: NativeAgentSender): NativeAgentSender;
+    /** Whether `r`'s thread can still start the change its answer offers. */
+    changeOfferable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
   },
 ) {
   const { row, admit, runModel } = receipts;
@@ -213,6 +216,7 @@ export function createNativeAgentDelivery(
     inspect,
     answerable = async () => true,
     senderFor = (_r: IdentityRow, send: NativeAgentSender) => send,
+    changeOfferable = async () => false,
   } = callbacks;
   /** Whether `r`'s notice `action` is a mention run's GitLab reply to send again. */
   const mentionNoticeUnsent = (r: IdentityRow, action: string) =>
@@ -522,11 +526,19 @@ export function createNativeAgentDelivery(
               ? []
               : (
                   await options.pool.query(
-                    "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,'outstanding:length','outstanding:no_answer')",
-                    [runId, STOPPED_NO_ANSWER],
+                    "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,$3,'coding-route','outstanding:length','outstanding:no_answer')",
+                    [runId, STOPPED_NO_ANSWER, CHANGE_OFFER],
                   )
                 ).rows;
-            const stopped = markers.some((row) => row.action === STOPPED_NO_ANSWER);
+            const marked = (action: string) => markers.some((row) => row.action === action);
+            const stopped = marked(STOPPED_NO_ANSWER);
+            // A stop's notice or a route's handover is not the answer the offer
+            // was made for. A failed check costs the button, never the answer.
+            const offersChange =
+              marked(CHANGE_OFFER) &&
+              !stopped &&
+              !marked('coding-route') &&
+              (await changeOfferable(r, admitted.cfg).catch(() => false));
             // Above Slack's limit the message carries a preview, and the full
             // answer goes to the thread as a file in the same one-shot delivery.
             const long = splitLongAnswer(d.text);
@@ -548,6 +560,7 @@ export function createNativeAgentDelivery(
               ...(markers.some((row) => row.action.startsWith('outstanding:'))
                 ? { resumeStopRunId: runId }
                 : {}),
+              ...(offersChange ? { createChangeRunId: runId } : {}),
               requesterUserId: r.accepted.userId,
               ...(long ? { answerFile: long.file, authority: { runId, actor, owner } } : {}),
             });

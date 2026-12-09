@@ -29,12 +29,26 @@ export const request: NativeAgentInput = {
   authorBotId: null,
 };
 
+const GITLAB = {
+  id: 'ti_4242000000000001',
+  teamId: 'T1',
+  kind: 'gitlab',
+  label: 'Synthetic GitLab',
+  status: 'enabled',
+  credentialVersion: 1,
+  host: 'gitlab.example.com',
+  settings: {},
+  hasCredential: true,
+};
+
 export function setupSandboxService(
   extra: Partial<CodingBinding> = {},
   more: {
     send?: NativeAgentSender;
     mergeRequestStatus?: NativeAgentOptions['mergeRequestStatus'];
     codingModel?: boolean;
+    /** The channel has a ready GitLab assignment (read on every configuration read). */
+    gitlab?: () => boolean;
     /** Answers queries the default handler doesn't know (null: not handled). */
     query?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** The task lock's advisory lock answer. */
@@ -131,8 +145,23 @@ export function setupSandboxService(
           codingModelAssignments: more.codingModel
             ? [{ teamId: 'T1', channelId: null, modelKey: 'coder' }]
             : [],
-          toolInstances: [],
-          channelTools: [],
+          toolInstances: more.gitlab?.() ? [GITLAB] : [],
+          toolStatuses: more.gitlab?.()
+            ? [
+                {
+                  instanceId: GITLAB.id,
+                  state: 'ready',
+                  detail: 'synthetic',
+                  credentialVersion: 1,
+                  reporter: 'fixture',
+                  toolsCount: 24,
+                  reportedAt: Date.now(),
+                },
+              ]
+            : [],
+          channelTools: more.gitlab?.()
+            ? [{ teamId: 'T1', channelId: 'C1', kind: 'gitlab', instanceId: GITLAB.id }]
+            : [],
         } as never),
         {
           modelPolicy: {

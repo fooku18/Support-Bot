@@ -245,6 +245,10 @@ member may vote; the adapter stores the click through the admin
 user and run, a later click replaces it) and confirms it privately. The admin
 **Costs** page lists the latest 50 voted answers with their counts.
 
+An answer that names a concrete code fix can also have a **Create MR** button,
+where the channel can publish merge requests. Only the requester's click counts;
+it starts a run that proposes a plan. See [Create MR](sandbox.md#sandbox-mode).
+
 With `FOLLOWUPS=on` the agent offers `schedule_followup` in answer runs: a
 requester can ask for something later in the same thread, from one minute to
 seven days ahead, or on a recurring five-field cron schedule in a named IANA

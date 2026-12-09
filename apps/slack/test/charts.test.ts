@@ -242,6 +242,30 @@ describe('posting charts', () => {
     });
   });
 
+  it('keeps the Create MR button on the post without charts', async () => {
+    const post = vi
+      .fn()
+      .mockRejectedValueOnce(
+        Object.assign(new Error('invalid_blocks'), { data: { error: 'invalid_blocks' } }),
+      )
+      .mockResolvedValueOnce({ ok: true, message: { ts: '1.2' } });
+    const webClient = { chat: { postMessage: post } } as unknown as WebClient;
+    await postMessage(
+      { webClient, botUserId: 'UBOT' },
+      {
+        channel: 'C1',
+        thread_ts: '1.0',
+        text,
+        feedbackRunId: 'run-1',
+        createChangeRunId: 'run-1',
+        delivery,
+      },
+    );
+    const buttons = post.mock.calls.map(([args]) => args.blocks.at(-1));
+    expect(buttons[0].elements[0]).toMatchObject({ action_id: 'create_change', value: 'run-1' });
+    expect(buttons[1]).toEqual(buttons[0]);
+  });
+
   it('never posts again for other failures or answers without charts', async () => {
     for (const [answer, error] of [
       [text, 'not_in_channel'],

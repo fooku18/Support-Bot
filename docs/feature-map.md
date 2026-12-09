@@ -87,6 +87,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The open question resumes the original run with the reply, and the response stays in its original thread. After a requester cancels or stops a confirmed coding run, the next coding request shows the plan again. Confirm plan resumes work on the kept checkout. A coding plan shows its deliverable before confirmation. T1 exercises the sandbox-only publication refusal after a resume, and T3 `sandbox` exercises it after the named coding model takes over. T3 `sandbox` also fails the closing model request of a route and of a confirmed plan and still sees one transition notice and one next run each. [Plan tool tests](../apps/agent/test/runtime/sandbox-tools.test.ts) · [Coding handoff tests](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Boundaries.** The T4 recipe uses an unmentioned text reply. Use the T1 interaction cases for button and `continue <answer>` routing, the T3 `application` deploy-fence case for admission refusals, and check restart recovery separately when changing persistence. [Ask/resume scenario](../tests/live/scenarios/stub/ask-resume.json) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Continuation state](agent-progress.md)
 
+### Start a merge request from an answer
+
+- **Ask.** The answer names the code fix. Let the assistant make it.
+- **Variants.** An answer to a mention or to an unmentioned reply (read-only). A channel with its own planning model or with one model. A long answer sent as a preview and a file.
+- **Entry point.** The requester presses Create MR under the answer, then confirms the plan in the thread.
+- **Source of truth.** [Create MR](sandbox.md#sandbox-mode), `offer_change` and the admission in the agent service.
+- **Prerequisites.** `CODING_MODE=sandbox`, `CODING_PUBLISH=on`, a ready GitLab assignment in the channel, and a thread without a confirmed plan or publication.
+- **Checks.** T1 covers the prompt's fence, the button's delivery (long answer, post without charts; none for a stopped or routed run), each admission refusal and the adapter's click: a double click, a later press and every private notice. T3 `sandbox` offers from a read-only reply without coding tools, refuses another person and a revoked requester, starts one run for presses at once, plans on the planning model without a sandbox, hands the confirmed plan to the coding model, refuses presses during an open stop or plan, resumes a stopped change, and checks which kinds of run have the tool. [Admission tests](../apps/agent/test/application/create-change.test.ts) · [Delivery tests](../apps/agent/test/application/long-answer-delivery.test.ts) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Sandbox checks](../tests/integration/mastra/native-sandbox-vertical.ts)
+- **Observable success.** One plan question appears in the thread. Nothing runs in the sandbox before Confirm plan.
+- **Boundaries.** Scripted models call the tool in T3. When a real model offers the button, and Slack's rendering of it, need T5; there is no T4 or T5 scenario yet.
+
 ### Find out what was published after an interruption
 
 - **Ask.** The agent stopped while publishing. Which changes reached GitLab?

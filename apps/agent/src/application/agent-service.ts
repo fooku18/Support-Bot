@@ -52,6 +52,7 @@ import {
 } from '../mastra/runtime/native-inputs.js';
 import {
   coordinatorRunConfiguration,
+  type CoordinatorConfig,
   resolveChannelModel,
   type RunPhase,
 } from './configuration/config.js';
@@ -77,6 +78,7 @@ import {
 import {
   cancelCurrentRun,
   createNativeAgentStorage,
+  hasPublication,
   hasUncertainPublication,
   planCancelled,
   retryableFix,
@@ -120,6 +122,13 @@ import {
   ROUTED_PROMPT_MAX,
   writeRouteHandoff,
 } from '../domain/sandbox/route.js';
+import {
+  CHANGE_OFFER,
+  changeEventId,
+  changePrompt,
+  isChangeEvent,
+} from '../domain/sandbox/change.js';
+import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { sameModelConversation } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
@@ -215,10 +224,12 @@ const FIX_BUSY = new Set([
   'answer_presentation_pending',
 ]);
 
-/** A button retry is ordered at the click; its Slack authority still names the
- * requester's original message. A scheduled follow-up has no new requester action. */
+/** A button's run (Resume, Create MR) is ordered at the click; its Slack authority still names
+ * the requester's original message. A scheduled follow-up has no new requester action. */
 function requesterPosition(input: NativeAgentInput) {
-  return input.retryMessageTs && input.contextThrough ? input.contextThrough : input.messageTs;
+  return (input.retryMessageTs || input.changeOf) && input.contextThrough
+    ? input.contextThrough
+    : input.messageTs;
 }
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
@@ -826,6 +837,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         );
       }
     }
+    // Independent of the coding tools: a read-only run has none of them, and
+    // the click it can offer starts another run.
+    const offersChange =
+      !mention &&
+      !stop &&
+      !r.accepted.phase &&
+      !r.accepted.changeOf &&
+      // Only the requester can press the button: a bot can't.
+      !r.accepted.authorBotId &&
+      !followupId(r.accepted.eventId) &&
+      !fixRunSlug(r.accepted.eventId) &&
+      (await changeRefusal(r, cfg)) === null;
     const instructions = [
       trusted.instructions,
       ...(cancelledPlan && !mention
@@ -892,21 +915,34 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       instructions,
       tools: reads,
       unavailableTools: mention ? [] : binding.unavailable.map((u) => u.tool),
-      ...(followupSend &&
-      !mention &&
-      !r.accepted.phase &&
-      !followupId(r.accepted.eventId) &&
-      !fixRunSlug(r.accepted.eventId) &&
-      !codingThread(r.task_key)
-        ? {
-            direct: {
+      direct: {
+        ...(followupSend &&
+        !mention &&
+        !r.accepted.phase &&
+        !followupId(r.accepted.eventId) &&
+        !fixRunSlug(r.accepted.eventId) &&
+        !codingThread(r.task_key)
+          ? {
               schedule_followup: followupTool(async (request, instruction) => {
                 await guard();
                 return scheduleFollowup(r, request, instruction);
               }),
-            },
-          }
-        : {}),
+            }
+          : {}),
+        ...(offersChange
+          ? {
+              offer_change: offerChangeTool(async () => {
+                await guard();
+                if ((await changeRefusal(r, await options.configuration())) !== null) return false;
+                await options.pool.query(
+                  'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                  [r.run_id, CHANGE_OFFER, r.accepted.userId],
+                );
+                return true;
+              }),
+            }
+          : {}),
+      },
       codeMode,
       coding,
       nativeInputs: !!options.inputs,
@@ -943,7 +979,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       admitted = true;
       if (coding && codingContext && options.coding?.mode === 'sandbox' && ciWatch) {
         const parentRunId =
-          routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
+          routedFrom(r.accepted.eventId) ??
+          handoffPlanningRun(r.accepted.eventId) ??
+          r.accepted.changeOf ??
+          null;
         const generated =
           parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null || !!mention;
         let answer: string | undefined;
@@ -1012,11 +1051,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         timer = setTimeout(() => signal.abort(), options.limits.timeoutMs);
         timer.unref();
         await admit(r, 'input-acquire');
-        // A routed coding run starts a fresh conversation on another model:
-        // the files the thread showed the support model are reacquired for it
-        // (each source authorized again, within this run's bounds) instead of
-        // counting as already exposed.
-        const prior = routedFrom(r.accepted.eventId) !== null ? [] : await inputReceipts(r);
+        // A routed coding run, or one a Create MR click started, can start a
+        // fresh conversation on another model: the files the thread showed the
+        // support model are reacquired for it (each source authorized again,
+        // within this run's bounds) instead of counting as already exposed.
+        const prior =
+          routedFrom(r.accepted.eventId) !== null || isChangeEvent(r.accepted.eventId)
+            ? []
+            : await inputReceipts(r);
         const union = new Map(prior.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]));
         for (const file of own) {
           const key = `${file.id}:${file.sourceTs}`;
@@ -1637,8 +1679,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           followup?: { id: string; occurrence: number };
           /** `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers. */
           mention?: GitlabMention;
+          /** The planning run's `changeOf`, kept by the coding run it hands over to. */
+          changeOf?: string;
         } = false,
     resumeStop?: true | string,
+    /** A Create MR click: the answer run whose offered change it starts. */
+    createChange?: string,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -1669,6 +1715,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(fix && fix.followup ? { contextThrough: slackTime(new Date()) } : {}),
       ...(fix && fix.contextThrough ? { contextThrough: fix.contextThrough } : {}),
       ...(fix && fix.mention ? { mention: fix.mention } : {}),
+      ...(fix && fix.changeOf ? { changeOf: fix.changeOf } : {}),
     };
     if (safe.mention && safe.eventId !== mentionEventId(safe.mention.host, safe.mention.noteId))
       fail('invalid_input');
@@ -1692,26 +1739,28 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       accepted.canonicalText.length > maxText
     )
       fail('invalid_input');
-    // Slack signs the interaction, but the notice is bot-authored. Keep the
-    // stopped request's verified Slack source for this run's authority checks.
-    if (typeof resumeStop === 'string') {
+    // Slack signs the interaction, but the notice or answer is bot-authored. Keep
+    // the clicked request's verified Slack source for this run's authority checks.
+    const clicked = createChange ?? (typeof resumeStop === 'string' ? resumeStop : undefined);
+    if (clicked !== undefined) {
+      const gone = createChange ? 'change_offer_unavailable' : 'no_outstanding_stop';
       const source = (
         await options.pool.query<IdentityRow>(
           'SELECT * FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
-          [resumeStop, r.task_key],
+          [clicked, r.task_key],
         )
       ).rows[0];
-      if (!source) fail('no_outstanding_stop');
+      if (!source) fail(gone);
       if (
         source.accepted.userId !== safe.userId ||
         (source.accepted.authorBotId ?? null) !== safe.authorBotId
       )
-        fail('stop_requester_required');
+        fail(createChange ? 'change_requester_required' : 'stop_requester_required');
       const sourceTs = source.accepted.retryMessageTs ?? source.accepted.messageTs;
-      if (!SLACK_READ_TS.test(accepted.messageTs) || accepted.messageTs <= sourceTs)
-        fail('no_outstanding_stop');
+      if (!SLACK_READ_TS.test(accepted.messageTs) || accepted.messageTs <= sourceTs) fail(gone);
       safe.contextThrough = accepted.messageTs;
       safe.messageTs = sourceTs;
+      if (createChange) safe.changeOf = createChange;
     }
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
     const channel = coordinatorRunConfiguration(
@@ -1765,6 +1814,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         (command[1] === mention && command[0]?.toLowerCase() === 'retry'));
     // A stop control must take the task lock even when a successor is active.
     if (
+      !createChange &&
       !resumeStop &&
       !retry &&
       !newThread &&
@@ -1807,6 +1857,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       else {
         const pinned = await threadPhase(tx);
         if (pinned) safe.phase = pinned;
+        else if (createChange) {
+          // As the early route: another planning model plans the change.
+          const [answerer, planner, coder] = [role('answer'), role('planning'), role('coding')];
+          if (answerer && planner && !sameModelConversation(planner, answerer))
+            safe.phase = coder && sameModelConversation(planner, coder) ? 'coding' : 'planning';
+        }
+      }
+      if (createChange) {
+        if (stop?.open) fail('change_stop_outstanding');
+        if (current && (await openQuestion(current.run_id)))
+          fail('thread_requires_explicit_control');
+        const refusal = await changeRefusal(r, admissionConfig, tx);
+        if (refusal) fail(refusal);
+        const request = await offeredChange(tx, r.task_key, createChange);
+        if (!request) fail('change_offer_unavailable');
+        prompt = request;
       }
       if (fix && fix.followup) {
         // A follow-up answers; it never continues planning or coding.
@@ -1872,9 +1938,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (fixRunSlug(stop.accepted.eventId) || followupId(stop.accepted.eventId))
           fail('retry_source_unavailable');
         const messageTs = stop.accepted.retryMessageTs ?? stop.accepted.messageTs;
-        const original = await options
-          .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
-          .catch(() => null);
+        // A Create MR run asked for its answer's change, not the request the answer settled.
+        const original = stop.accepted.changeOf
+          ? await offeredChange(tx, r.task_key, stop.accepted.changeOf)
+          : await options
+              .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
+              .catch(() => null);
         const source = original && withoutAttribution(original).replace(ownMention, mention);
         const instruction = source?.replace(mention, '').trim();
         if (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry'))
@@ -1882,6 +1951,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (!(await consumeStop(tx, stop.run_id, safe.userId))) fail('no_outstanding_stop');
         safe.phase = stop.accepted.phase;
         safe.readOnly = stop.accepted.readOnly;
+        safe.changeOf = stop.accepted.changeOf;
         safe.retryMessageTs = messageTs;
         prompt = `Retry the stopped request as a fresh run. Use the thread and confirmed receipts for context.\n\n${original}`;
       } else if (automatic || (stop?.open && !fix)) {
@@ -2085,6 +2155,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         assigned: async () => true,
         retryMessageTs: r.accepted.retryMessageTs,
         contextThrough: r.accepted.contextThrough,
+        changeOf: r.accepted.changeOf,
       };
       let started;
       for (let attempt = 1; ; attempt++) {
@@ -2185,6 +2256,40 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   function codingThread(taskKey: string) {
     const dir = options.coding?.storageDir;
     return !!dir && !!readPlanConfirmation(workspacePaths(dir, digest(taskKey)));
+  }
+  /**
+   * Why `r`'s thread can't start a merge request in `cfg`, or null when it
+   * can. Judged when an answer run may offer one, when its answer is
+   * delivered and when the button is pressed.
+   */
+  async function changeRefusal(
+    r: Pick<IdentityRow, 'task_key' | 'accepted'>,
+    cfg: CoordinatorConfig,
+    db: Pick<PoolClient, 'query'> = options.pool,
+  ): Promise<'change_unavailable' | 'change_already_started' | null> {
+    if (
+      options.coding?.mode !== 'sandbox' ||
+      !options.coding.publish ||
+      !coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId).tools.some(
+        (tool) => tool.kind === 'gitlab' && tool.ready,
+      )
+    )
+      return 'change_unavailable';
+    // The receipts outlive the workspace that holds the plan.
+    return codingThread(r.task_key) || (await hasPublication(db, r.task_key))
+      ? 'change_already_started'
+      : null;
+  }
+  /** The prompt for the change that the answer run offered in this thread, or null. */
+  async function offeredChange(tx: PoolClient, taskKey: string, answerRunId: string) {
+    const { rows } = await tx.query<{ text: string }>(
+      `SELECT d.text FROM native_agents.deliveries d
+         JOIN native_agents.requests r ON r.run_id=d.run_id AND r.task_key=$2
+         JOIN native_agents.actions a ON a.run_id=d.run_id AND a.action=$3
+        WHERE d.run_id=$1`,
+      [answerRunId, taskKey, CHANGE_OFFER],
+    );
+    return rows[0] ? changePrompt(rows[0].text) : null;
   }
   async function scheduleFollowup(r: IdentityRow, request: FollowupRequest, instruction: string) {
     const schedule = followupSchedule(request, new Date());
@@ -3330,6 +3435,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     inspect,
     answerable: fixAnswerable,
     senderFor: (r, send) => (r.accepted.mention ? mentionSender(r, r.accepted.mention) : send),
+    changeOfferable: async (r, cfg) => (await changeRefusal(r, cfg)) === null,
   });
   const createdAt = new Date();
   let deferredRecovery: NodeJS.Timeout | undefined;
@@ -3489,6 +3595,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     resumeStop(accepted: NativeAgentInput, stoppedRunId?: string) {
       if (accepted.files?.length) fail('invalid_input');
       return accept(() => start(accepted, undefined, false, false, false, stoppedRunId ?? true));
+    },
+    /** The requester's Create MR click under `answerRunId`'s answer: one run per answer. */
+    createChange(accepted: NativeAgentInput, answerRunId: string) {
+      if (accepted.files?.length) fail('invalid_input');
+      return accept(() =>
+        start(
+          { ...accepted, eventId: changeEventId(answerRunId) },
+          undefined,
+          false,
+          false,
+          false,
+          undefined,
+          answerRunId,
+        ),
+      );
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');

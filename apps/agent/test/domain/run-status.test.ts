@@ -40,9 +40,10 @@ describe('run status lines', () => {
     expect(toolStatus(name, args)).toBe(line);
   });
 
-  it('shows nothing for a question to the user', () => {
+  it('shows nothing for a question to the user or a Create MR offer', () => {
     expect(toolStatus('ask_user', {})).toBeUndefined();
     expect(toolStatus('propose_plan', {})).toBeUndefined();
+    expect(toolStatus('offer_change', {})).toBeUndefined();
   });
 
   it.each([
