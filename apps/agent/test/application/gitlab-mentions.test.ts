@@ -257,10 +257,10 @@ describe('the GitLab mention pass', () => {
     expect(h.recorded.size).toBe(0);
   });
 
-  it("refuses with the authority reply when the requester's authority refuses, and records why", async () => {
-    for (const [authority, outcome] of [
-      [true, 'refused_authority'],
-      [false, 'failed'],
+  it("refuses with the authority reply when the requester's authority refuses, and with the unavailable reply otherwise", async () => {
+    for (const [authority, outcome, refusal] of [
+      [true, 'refused_authority', 'authority'],
+      [false, 'failed', 'unavailable'],
     ] as const) {
       const h = harness(
         world({ admission: { outcome: 'refused', reason: 'authorization_revoked', authority } }),
@@ -269,7 +269,7 @@ describe('the GitLab mention pass', () => {
       expect(h.events).toEqual([
         'admit:refused',
         `record:${outcome}`,
-        'reply:authority',
+        `reply:${refusal}`,
         'done:11',
       ]);
     }

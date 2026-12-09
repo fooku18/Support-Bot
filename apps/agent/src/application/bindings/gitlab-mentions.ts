@@ -56,7 +56,11 @@ const DISCUSSION_PAGES = 10;
 export type MentionAdmission =
   | { outcome: 'started'; runId: string }
   | { outcome: 'busy'; reason: string }
-  /** `authority`: the thread's requester may not start it (any other refusal: failed). */
+  /**
+   * `authority`: the thread's requester may not start it (`refused_authority`,
+   * the authority refusal); any other refusal, for example an unconfirmed
+   * publication in the thread, is `failed` with the unavailable refusal.
+   */
   | { outcome: 'refused'; reason: string; authority: boolean };
 
 export interface GitlabMentionHooks {
@@ -325,7 +329,9 @@ export class GitlabMentions {
       this.options.log.warn(
         `gitlab mention admission refused todo=${todo.id} reason=${admitted.reason}`,
       );
-      return refuse(admitted.authority ? 'refused_authority' : 'failed', 'authority');
+      return admitted.authority
+        ? refuse('refused_authority', 'authority')
+        : refuse('failed', 'unavailable');
     }
     await record('admitted', note.id, admitted.runId);
     await this.done(assignment, todo);

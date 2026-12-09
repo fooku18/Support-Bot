@@ -195,6 +195,8 @@ export const MENTION_REFUSALS = {
   access: 'Only project members with the Developer role or higher can ask me for a change here.',
   authority:
     "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread.",
+  unavailable:
+    "I can't take this change on now. Ask in the Slack thread of the request that opened this merge request.",
 } as const;
 export type MentionRefusal = keyof typeof MENTION_REFUSALS;
 /** GitLab's discussion IDs: 40 hex characters. */
