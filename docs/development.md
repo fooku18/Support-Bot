@@ -131,13 +131,13 @@ path inventory; its original commands and outcomes remain unchanged. Follow
 `AGENTS.md` is the shared project instruction entrypoint. Claude Code must support
 its `AGENTS.md` fallback; do not add a competing `CLAUDE.md`. Project skills live
 in `.agents/skills/`, with relative directory symlinks in `.claude/skills/`.
-Both clients invoke the shared deployment guard from their respective hook
-configurations.
+Both clients invoke the shared deployment guard and the Linear reminder Stop
+hook from their respective hook configurations.
 
 Run the configuration and hook behavior checks with:
 
 ```sh
-SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npx --no-install vitest run tests/integration/agent-config.test.ts tests/integration/native-deployment.test.ts
+SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npx --no-install vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts tests/integration/native-deployment.test.ts
 ```
 
 These checks validate repository configuration, not a developer's local trust.

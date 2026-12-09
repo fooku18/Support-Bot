@@ -11,6 +11,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "project_root=\"$(git rev-parse --show-toplevel)\" && CLAUDE_PROJECT_DIR=\"$project_root\" node \"$project_root/.agents/hooks/linear-reminder.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

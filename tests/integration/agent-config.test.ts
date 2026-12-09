@@ -25,15 +25,14 @@ afterAll(() => {
     rmSync(scratch, { recursive: true, force: true });
 });
 
+type HookGroup = {
+  matcher?: string;
+  hooks: Array<{ type: string; command: string; timeout: number }>;
+};
 type HookConfig = {
   disableAllHooks?: boolean;
   allowManagedHooksOnly?: boolean;
-  hooks: {
-    PreToolUse: Array<{
-      matcher: string;
-      hooks: Array<{ type: string; command: string; timeout: number }>;
-    }>;
-  };
+  hooks: { PreToolUse: Array<HookGroup & { matcher: string }>; Stop: HookGroup[] };
 };
 const readJson = (file: string) => JSON.parse(readFileSync(path.join(root, file), 'utf8'));
 const fixtures = readJson('tests/fixtures/hook-commands.json').commands as Array<{
@@ -78,7 +77,7 @@ it('registers the same synchronous deployment guard in both clients', () => {
     const config = readJson(file) as HookConfig;
     expect(config.disableAllHooks).not.toBe(true);
     expect(config.allowManagedHooksOnly).not.toBe(true);
-    expect(Object.keys(config.hooks)).toEqual(['PreToolUse']);
+    expect(Object.keys(config.hooks)).toEqual(['PreToolUse', 'Stop']);
     const groups = config.hooks.PreToolUse;
     expect(groups).toHaveLength(1);
     expect(new RegExp(groups[0]!.matcher).test('Bash')).toBe(true);
@@ -88,6 +87,20 @@ it('registers the same synchronous deployment guard in both clients', () => {
     expect(groups[0]!.hooks[0]!.command).toContain('/.agents/hooks/deploy-guard.mjs');
   }
   expect(existsSync(path.join(root, '.agents/hooks/deploy-guard.mjs'))).toBe(true);
+});
+
+it('registers the same synchronous Linear reminder as the only Stop hook in both clients', () => {
+  for (const file of ['.claude/settings.json', '.codex/hooks.json']) {
+    const groups = (readJson(file) as HookConfig).hooks.Stop;
+    expect(groups).toHaveLength(1);
+    // Stop has no matcher in either client.
+    expect(groups[0]).not.toHaveProperty('matcher');
+    expect(groups[0]!.hooks).toHaveLength(1);
+    expect(groups[0]!.hooks[0]).toMatchObject({ type: 'command', timeout: 10 });
+    expect(groups[0]!.hooks[0]).not.toHaveProperty('async', true);
+    expect(groups[0]!.hooks[0]!.command).toContain('/.agents/hooks/linear-reminder.mjs');
+  }
+  expect(existsSync(path.join(root, '.agents/hooks/linear-reminder.mjs'))).toBe(true);
 });
 
 describe.each([
@@ -103,6 +116,21 @@ describe.each([
   symlinkSync(path.join(root, '.agents/hooks'), path.join(repo, '.agents/hooks'), 'dir');
   writeFileSync(path.join(repo, '.env'), 'COMPOSE_PROJECT_NAME=support-agent\n');
   writeFileSync(path.join(repo, '.env.testing'), 'COMPOSE_PROJECT_NAME=support-agent-test\n');
+
+  function stopCommand(input: Record<string, unknown>) {
+    const commands = config.hooks.Stop.flatMap(({ hooks }) => hooks.map(({ command }) => command));
+    expect(commands).toHaveLength(1);
+    const env = { ...process.env };
+    delete env.CLAUDE_PROJECT_DIR;
+    if (provider === 'Claude') env.CLAUDE_PROJECT_DIR = repo;
+    return spawnSync('sh', ['-c', commands[0]!], {
+      cwd: nested,
+      env,
+      encoding: 'utf8',
+      input: JSON.stringify({ hook_event_name: 'Stop', cwd: nested, ...input }),
+      timeout: 10_000,
+    });
+  }
 
   function guardCommand(command: string) {
     const commands = config.hooks.PreToolUse.filter(({ matcher }) =>
@@ -168,6 +196,24 @@ describe.each([
     } finally {
       rmSync(marker, { force: true });
       rmSync(legacy, { force: true });
+    }
+  });
+
+  it('reminds once about the Linear issue when a turn on an issue branch ends', () => {
+    // The fixture repository has no commits; its untracked files are the work.
+    execFileSync('git', ['-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/kau-5-config']);
+    try {
+      expect(stopCommand({ stop_hook_active: true }).stdout).toBe('');
+      const first = stopCommand({ stop_hook_active: false });
+      expect(first.status, first.stderr).toBe(0);
+      expect(JSON.parse(first.stdout)).toMatchObject({ decision: 'block' });
+      expect(JSON.parse(first.stdout).reason).toContain('update Linear issue KAU-5.');
+      const again = stopCommand({ stop_hook_active: false });
+      expect(again.status).toBe(0);
+      expect(again.stdout).toBe('');
+    } finally {
+      execFileSync('git', ['-C', repo, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+      rmSync(path.join(repo, '.git/linear-reminder.json'), { force: true });
     }
   });
 });

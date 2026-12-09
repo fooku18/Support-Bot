@@ -56,14 +56,15 @@ section at the end of the description.
 
 ## Track
 
-| State        | Use it when                                                                                                                                                        |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Backlog      | Idea or draft, not scheduled.                                                                                                                                      |
-| Todo         | Plan agreed, not started.                                                                                                                                          |
-| In Progress  | You are implementing or verifying. Review feedback sends it back here.                                                                                             |
-| Human Review | It waits on a person: PR review or merge, credentials, an env edit, a deploy, production acceptance. Assign that person; add **Operator gate** for operator steps. |
-| Done         | Merged and deployed (or merged, for test-only tooling), live result labelled.                                                                                      |
-| Canceled     | Abandoned or superseded; add **Superseded** and link the successor.                                                                                                |
+| State        | Use it when                                                                                                                                                                                                                                                                |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backlog      | Idea or draft, not scheduled.                                                                                                                                                                                                                                              |
+| Todo         | Plan agreed, not started.                                                                                                                                                                                                                                                  |
+| In Progress  | You are implementing. Review feedback that needs real rework sends it back here.                                                                                                                                                                                           |
+| Agent Review | The PR is open: CI, bot reviews and agent review rounds are running, and no person is needed yet. Linear sets it when the PR opens.                                                                                                                                        |
+| Human Review | It waits on a person: a decision, PR merge, credentials, an env edit, a deploy, production acceptance. Assign that person and say exactly what is needed; add **Operator gate** for operator steps. A PR that is green and reviewed goes here, assigned to whoever merges. |
+| Done         | Merged and deployed (or merged, for test-only tooling), live result labelled.                                                                                                                                                                                              |
+| Canceled     | Abandoned or superseded; add **Superseded** and link the successor.                                                                                                                                                                                                        |
 
 - Labels: one Type (Feature, Improvement, Bug), one Area (Slack, GitLab,
   Admin, Tools, Inference, Platform, Testing), one Live label once a live run
@@ -80,6 +81,8 @@ section at the end of the description.
   change is described in the PR body, lasting behaviour in `docs/`, and
   deployment evidence in the deployment repository. Never reference a closed
   issue as the only record of anything.
+- Update the issue whenever the state of the work changes, not only at the
+  end. A Stop hook reminds you on `kau-` branches.
 - Put discussion, questions and status reports in comments. Start each comment
   with a signature line such as `🤖 Claude Code for <person>`, because you post
   under your person's Linear account.

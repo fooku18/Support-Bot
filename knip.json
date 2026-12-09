@@ -12,6 +12,7 @@
     ".": {
       "entry": [
         ".agents/hooks/deploy-guard.mjs",
+        ".agents/hooks/linear-reminder.mjs",
         "scripts/*.mjs",
         "tests/integration/mastra/*-vertical.ts",
         "tests/integration/mastra/mcp-network-fixture.mjs",
