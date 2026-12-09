@@ -56,6 +56,9 @@ import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
 import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-watch.js';
+import { GitlabMentions } from '../../../apps/agent/src/application/bindings/gitlab-mentions.js';
+import { MergeRequestStatus } from '../../../apps/agent/src/application/bindings/mr-status.js';
+import { recordMergeRequest } from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
 import type { CodingBinding } from '../../../apps/agent/src/application/bindings/coding.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { nativeInstructions } from '../../../apps/agent/src/application/instructions.js';
@@ -84,7 +87,10 @@ import { DaemonClient } from '../../../apps/agent/src/infrastructure/sandbox/dae
 import type { SandboxProvider } from '../../../apps/agent/src/infrastructure/sandbox/provider.js';
 import { migrateNative } from '../../../apps/agent/src/infrastructure/storage/native-migrations.js';
 import { configureOutbound } from '../../../apps/agent/src/infrastructure/outbound.js';
-import { operationScopeLabel } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
+import {
+  MENTION_REFUSALS,
+  operationScopeLabel,
+} from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
 import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import { GitlabNotSentError } from '../../../apps/agent/src/domain/publication/publish-project.js';
 import { PUBLICATION_UNCONFIRMED_LINE } from '../../../apps/agent/src/domain/delivery/long-answer.js';
@@ -95,6 +101,7 @@ import {
 import {
   BACKEND_FACT,
   CONTROL_HEADER,
+  GITLAB_DEVELOPER,
   GITLAB_REVIEWER,
   GITLAB_USER,
   PROBE_ANSWER,
@@ -280,7 +287,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -818,6 +825,14 @@ async function client() {
     BPLAN,
     BFOLLOW: [babysitPublish],
     BSTART: [babysitPublish],
+    // A GitLab mention run: one narrow change on a person's push, no plan.
+    // The confirmed plan's acceptance case still holds: its candidate runs again.
+    MENTION: [
+      () => babysat('BABYSIT_FACT\nMENTION_FACT\n'),
+      babysitCheck,
+      babysitCandidate,
+      babysitPublish,
+    ],
     STOPFIX: [() => babysat('BABYSIT_FACT\nSTOP_MARKER\n'), ...FIX1.slice(2)],
     BRENEW: [BPLAN[2]!, babysitPublish],
     BREFUSE: [babysitPublish],
@@ -1952,7 +1967,7 @@ async function client() {
   const uncertainPresentationRoot = `${baseTs}.590003`;
   let cancelledDuringPresentation: string | undefined;
   /** The publishing service; the restart below creates a second one like it. */
-  const publishingService = () =>
+  const publishingService = (mentionWatch: Partial<NonNullable<CodingBinding['watch']>> = {}) =>
     agentService(
       {
         ...coding,
@@ -1971,6 +1986,7 @@ async function client() {
           // The thread's channel keeps its GitLab assignment in these checks;
           // its loss is covered by the service's tests.
           assigned: async () => true,
+          ...mentionWatch,
         },
       },
       {
@@ -2706,6 +2722,210 @@ async function client() {
       );
       assert.equal(requests.rowCount, 0);
       return { report: report.text };
+    },
+  );
+
+  await check(
+    'a-gitlab-mention-rehydrates-the-checkout-and-publishes-on-the-persons-push',
+    async () => {
+      // CODING_MR_MENTIONS=on. The babysit thread's merge request, reopened
+      // and ready, gets a person's push and then a Developer's comment that
+      // mentions the token's user. The checkout's publication journal names
+      // the agent's last push, so the run rehydrates the task branch at the
+      // person's commit and publishes on it, keeps the merge request ready
+      // and answers in the comment's discussion.
+      const mr = (await fakeState()).mrs.find(
+        (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
+      )!;
+      await control({
+        mr: {
+          projectId: SECOND_PROJECT.id,
+          iid: babysitIid,
+          state: 'opened',
+          title: 'Publish the babysit fact',
+        },
+      });
+      // The person's push: one commit on the task branch, written in the bare repository.
+      const index = path.join(root!, 'person-index');
+      const person = (args: string[], input?: string) =>
+        execFileSync(
+          'git',
+          ['--git-dir', bareRepository(path.join(root!, 'gitlab'), SECOND_PROJECT), ...args],
+          {
+            encoding: 'utf8',
+            input,
+            env: {
+              PATH: process.env.PATH,
+              HOME: '/nonexistent',
+              GIT_CONFIG_NOSYSTEM: '1',
+              GIT_CONFIG_GLOBAL: '/dev/null',
+              GIT_CONFIG_COUNT: '1',
+              GIT_CONFIG_KEY_0: 'safe.directory',
+              GIT_CONFIG_VALUE_0: '*',
+              GIT_INDEX_FILE: index,
+              GIT_AUTHOR_NAME: GITLAB_DEVELOPER.name,
+              GIT_AUTHOR_EMAIL: 'developer@example.com',
+              GIT_COMMITTER_NAME: GITLAB_DEVELOPER.name,
+              GIT_COMMITTER_EMAIL: 'developer@example.com',
+            },
+          },
+        ).trim();
+      const before = person(['rev-parse', `refs/heads/${mr.source_branch}`]);
+      person(['read-tree', before]);
+      const blob = person(['hash-object', '-w', '--stdin'], 'PERSON_FACT\n');
+      person(['update-index', '--add', '--cacheinfo', `100644,${blob},person.txt`]);
+      const pushed = person([
+        'commit-tree',
+        person(['write-tree']),
+        '-p',
+        before,
+        '-m',
+        'A person adds person.txt',
+      ]);
+      person(['update-ref', `refs/heads/${mr.source_branch}`, pushed, before]);
+      fs.rmSync(index, { force: true });
+      const opened = await pool.query(
+        'SELECT run_id, task_key FROM native_agents.requests WHERE event_id=$1',
+        [input2('', '200001').eventId],
+      );
+      await recordMergeRequest(pool, {
+        host: 'gitlab.example.com',
+        projectId: SECOND_PROJECT.id,
+        mrIid: babysitIid,
+        taskKey: opened.rows[0].task_key,
+        assignmentId: INSTANCE,
+        canonicalPath: SECOND_PROJECT.path,
+        mrUrl: `https://gitlab.example.com/${SECOND_PROJECT.path}/-/merge_requests/${babysitIid}`,
+        sourceBranch: mr.source_branch,
+        targetBranch: mr.target_branch,
+        openedRunId: opened.rows[0].run_id,
+      });
+      const watchGitlab = async (_assignment: unknown, _host: string, operation: any) =>
+        trustedGitlab(operation);
+      /** The service with the mention pass; each one reads the To-Dos at once. */
+      const mentionService = () =>
+        publishingService({
+          status: new MergeRequestStatus({ storageDir, gitlab: watchGitlab, log }),
+          mentions: new GitlabMentions({ storageDir, gitlab: watchGitlab, log }),
+          holds: async () => true,
+        });
+      const mention = (todoId: number, noteId: number, discussionId: string) =>
+        control({
+          mention: {
+            projectId: SECOND_PROJECT.id,
+            iid: babysitIid,
+            todoId,
+            noteId,
+            discussionId,
+            body: `@${GITLAB_USER.username} SANDBOX_T3_MENTION add the mention fact to babysit.txt`,
+            author: { id: GITLAB_DEVELOPER.id, username: GITLAB_DEVELOPER.username },
+          },
+        });
+      const outcomeOf = (todoId: number) =>
+        until(`the settled mention ${todoId}`, async () => {
+          const found = await pool.query(
+            'SELECT outcome FROM native_agents.gitlab_mentions WHERE todo_id=$1',
+            [todoId],
+          );
+          return found.rows[0]?.outcome !== 'admitted' && found.rows[0]?.outcome;
+        });
+      // The thread's publication left unconfirmed above refuses the mention:
+      // the unavailable refusal, the To-Do closed, no run.
+      await mention(900, 800, 'e'.repeat(40));
+      await service.close();
+      service = mentionService();
+      assert.equal(
+        await outcomeOf(900),
+        'failed',
+        logs.filter((line) => /mention/.test(line)).join('\n'),
+      );
+      await until('the refusal in the discussion', async () =>
+        (await fakeState()).notes.some((n) => n.discussionId === 'e'.repeat(40) && n.id !== 800),
+      );
+      const refused = await fakeState();
+      assert.deepEqual(
+        refused.notes.filter((n) => n.discussionId === 'e'.repeat(40)).map((n) => n.body),
+        [
+          `@${GITLAB_USER.username} SANDBOX_T3_MENTION add the mention fact to babysit.txt`,
+          MENTION_REFUSALS.unavailable,
+        ],
+      );
+      assert.deepEqual(refused.todos, [{ id: 900, noteId: 800, state: 'done' }]);
+      assert.equal(
+        refused.mrs.find((m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid)!.sha,
+        pushed,
+      );
+      // A later Slack publication settles an unconfirmed one; the check settles it here.
+      await pool.query(
+        "UPDATE native_agents.publications SET outcome='failed' WHERE task_key=$1 AND outcome='uncertain'",
+        [opened.rows[0].task_key],
+      );
+      const discussionId = 'd'.repeat(40);
+      await mention(901, 801, discussionId);
+      const from = served().length;
+      await service.close();
+      service = mentionService();
+      assert.equal(
+        await outcomeOf(901),
+        'done',
+        logs.filter((line) => /mention/.test(line)).join('\n'),
+      );
+      const reply = await until('the reply in the discussion', async () =>
+        (await fakeState()).notes.find((n) => n.discussionId === discussionId && n.id !== 801),
+      );
+      const state = await fakeState();
+      const after = state.mrs.find(
+        (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
+      )!;
+      for (const [index, step] of callsOf('MENTION').entries())
+        assert.equal(step.result?.error, false, `MENTION step ${index}: ${step.result?.text}`);
+      assert.notEqual(after.sha, pushed, `a new commit: ${reply.body}`);
+      assert.equal(person(['rev-parse', `${after.sha}^`]), pushed, "on the person's push");
+      assert.equal(person(['show', `${after.sha}:person.txt`]), 'PERSON_FACT');
+      assert.equal(person(['show', `${after.sha}:babysit.txt`]), 'BABYSIT_FACT\nMENTION_FACT');
+      assert.equal(after.title, 'Publish the babysit fact', 'still ready');
+      const entries = served().slice(from);
+      const writes = entries
+        .filter((e) => e.method !== 'GET' && e.operation)
+        .map((e) => e.operation);
+      assert(!writes.includes('mark_merge_request_draft'), JSON.stringify(writes));
+      assert(!writes.includes('mark_merge_request_ready'), JSON.stringify(writes));
+      assert.equal(
+        reply.body.split('\n').some((line) => /^\s*\//.test(line)),
+        false,
+        'no quick action',
+      );
+      assert(
+        reply.body.includes(
+          `https://gitlab.example.com/${SECOND_PROJECT.path}/-/commit/${after.sha}`,
+        ),
+        reply.body,
+      );
+      assert.equal(
+        state.notes.filter((n) => n.discussionId === discussionId).length,
+        2,
+        'one reply',
+      );
+      assert.deepEqual(state.todos, [
+        { id: 900, noteId: 800, state: 'done' },
+        { id: 901, noteId: 801, state: 'done' },
+      ]);
+      const recordedMention = await pool.query(
+        'SELECT outcome, run_id FROM native_agents.gitlab_mentions WHERE todo_id=901',
+      );
+      assert.equal(recordedMention.rows[0]?.outcome, 'done');
+      const run = await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+        recordedMention.rows[0].run_id,
+      ]);
+      assert.equal(run.rows[0].accepted.userId, 'UOWNER', "the request's requester");
+      // The run's own Slack answer went to GitLab: nothing in the thread names it.
+      assert(!posted.some((p) => p.text.includes('SANDBOX_T3_MENTION_DONE')));
+      await service.close();
+      service = publishingService();
+      // Closed again: the mention publication's watch ends at its next check.
+      await control({ mr: { projectId: SECOND_PROJECT.id, iid: babysitIid, state: 'closed' } });
+      await until('the mention watch to end', () => !fs.existsSync(SLUG2_WATCH()));
+      return { commit: after.sha, reply: reply.id };
     },
   );
 

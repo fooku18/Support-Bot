@@ -29,6 +29,12 @@ import {
 } from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
 import {
+  GitlabMentions,
+  type GitlabMentionHooks,
+  type MentionAdmission,
+} from '../../../apps/agent/src/application/bindings/gitlab-mentions.js';
+import { settleMention } from '../../../apps/agent/src/infrastructure/storage/gitlab-mentions.js';
+import {
   readStops,
   listPending,
   listWatches,
@@ -55,7 +61,10 @@ import { handleEnvelope } from '../../../apps/slack/src/receiver.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { gitlabViaRuntime } from '../../../apps/agent/src/integrations/tools/runtime-client.js';
-import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
+import {
+  GITLAB_CONTRACT_VERSION,
+  validateGitlabOperation,
+} from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
 import { nativeInputHandler } from '../../../apps/slack/src/native-inputs.js';
 import { createNativeInputClient } from '../../../apps/agent/src/integrations/slack/input-client.js';
 import { fileDescriptors } from '../../../apps/slack/src/file-descriptors.js';
@@ -313,7 +322,7 @@ const peer = http.createServer(async (req, res) => {
             gitlab: {
               ready: true,
               host: 'gitlab.synthetic.invalid',
-              contractVersion: discoveryState.malformed ? 0 : 12,
+              contractVersion: discoveryState.malformed ? 0 : GITLAB_CONTRACT_VERSION,
             },
           },
         ],
@@ -1882,6 +1891,7 @@ try {
           'actions',
           'deliveries',
           'followups',
+          'gitlab_mentions',
           'merge_requests',
           'publications',
           'requests',
@@ -3692,6 +3702,140 @@ try {
           [{ mr_iid: 7, status: 'open', ended: false }],
         );
         return { edits: shown.length, notices: notices.length };
+      });
+  } else if (phase === 'gitlab-mentions' || phase === 'gitlab-mentions-cold') {
+    // CODING_MR_MENTIONS=on: the mention pass's records, written by the
+    // runtime role, keep a To-Do from being answered twice across a restart
+    // (the next phase is a new process); a busy thread's To-Do stays pending
+    // and is admitted after the restart.
+    const host = 'gitlab.example.com';
+    const sent: string[] = [];
+    let markFails = phase === 'gitlab-mentions';
+    const todos = [
+      { id: 11, iid: 7 },
+      { id: 12, iid: 9 },
+    ];
+    const ok = (operation: string, data: unknown) =>
+      ({
+        ok: true,
+        operation,
+        project: '42',
+        data,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+      }) as never;
+    const gitlab = async (_assignment: unknown, _host: string, operation: any) => {
+      switch (operation.kind) {
+        case 'list_todos':
+          return ok(
+            operation.kind,
+            operation.action === 'mentioned'
+              ? todos.map((todo) => ({
+                  id: todo.id,
+                  target_type: 'MergeRequest',
+                  target_url: `https://${host}/group/project/-/merge_requests/${todo.iid}#note_${100 + todo.iid}`,
+                  target: { iid: todo.iid, project_id: 42 },
+                }))
+              : [],
+          );
+        case 'get_merge_request_discussions':
+          return ok(operation.kind, [
+            {
+              id: 'd'.repeat(40),
+              notes: [
+                {
+                  id: 100 + operation.merge_request_iid,
+                  body: '@bot rename it',
+                  system: false,
+                  author: { id: 7, username: 'dev' },
+                },
+              ],
+            },
+          ]);
+        case 'get_current_user':
+          return ok(operation.kind, { id: 500 });
+        case 'get_project_member':
+          return ok(operation.kind, { id: 7, access_level: 30, state: 'active' });
+        case 'get_merge_request':
+          return ok(operation.kind, { title: 'T', description: 'D' });
+        case 'reply_to_merge_request_discussion':
+          sent.push(`reply:${operation.refusal ?? 'body'}:${operation.merge_request_iid}`);
+          return ok(operation.kind, { id: 1 });
+        case 'mark_todo_done':
+          sent.push(`done:${operation.todo_id}`);
+          return markFails
+            ? ({ ok: false, operation: operation.kind, errorCategory: 'upstream' } as never)
+            : ok(operation.kind, { id: operation.todo_id });
+        default:
+          throw new Error(`unexpected ${operation.kind}`);
+      }
+    };
+    const mentions = new GitlabMentions({
+      storageDir: root,
+      gitlab: gitlab as never,
+      log: { info() {}, warn() {}, error() {} },
+    });
+    let admission: MentionAdmission = { outcome: 'busy', reason: 'task_busy' };
+    const hooks: GitlabMentionHooks = {
+      db: pool,
+      admit: async () => admission,
+      status: async () => {},
+      halted: () => false,
+    };
+    const records = async () =>
+      (
+        await pool.query(
+          `SELECT todo_id::int AS todo, note_id::int AS note, mr_iid AS iid, outcome, run_id IS NOT NULL AS run
+             FROM native_agents.gitlab_mentions WHERE host=$1 ORDER BY todo_id`,
+          [host],
+        )
+      ).rows;
+    if (phase === 'gitlab-mentions')
+      await check('gitlab-mention-recorded-once-and-busy-left-pending', async () => {
+        const input = makeInput('GITLAB_MENTIONS', '1794740069.100069', 'gitlab-mentions');
+        const result = (await startAndWait(input)) as any;
+        await recordMergeRequest(pool, {
+          host,
+          projectId: 42,
+          mrIid: 7,
+          taskKey: buildTaskKey(input),
+          assignmentId: 'gitlab-test',
+          canonicalPath: 'group/project',
+          mrUrl: `https://${host}/group/project/-/merge_requests/7`,
+          sourceBranch: 'support-agent/0123456789abcdef',
+          targetBranch: 'main',
+          openedRunId: result.runId,
+        });
+        await fs.writeFile(`${root}/gitlab-mention-run.json`, JSON.stringify(result.runId));
+        await mentions.pass(hooks);
+        // !7 is busy (pending, no record); !9 has no task record: one refusal.
+        assert.deepEqual(sent, ['reply:scope:9', 'done:12']);
+        assert.deepEqual(await records(), [
+          { todo: 12, note: 109, iid: 9, outcome: 'refused_scope', run: false },
+        ]);
+        // The runtime role changes an outcome and its run only, and deletes nothing.
+        await assert.rejects(
+          pool.query('UPDATE native_agents.gitlab_mentions SET todo_id=0 WHERE false'),
+        );
+        await assert.rejects(pool.query('DELETE FROM native_agents.gitlab_mentions WHERE false'));
+        return { records: 1 };
+      });
+    else
+      await check('a-restart-admits-the-pending-mention-and-answers-none-twice', async () => {
+        const runId = JSON.parse(await fs.readFile(`${root}/gitlab-mention-run.json`, 'utf8'));
+        admission = { outcome: 'started', runId };
+        markFails = false;
+        await mentions.pass(hooks);
+        // The recorded To-Do is only marked done; the pending one is admitted.
+        assert.deepEqual(sent, ['done:11', 'done:12']);
+        await settleMention(pool, runId);
+        await settleMention(pool, runId);
+        assert.deepEqual(await records(), [
+          { todo: 11, note: 107, iid: 7, outcome: 'done', run: true },
+          { todo: 12, note: 109, iid: 9, outcome: 'refused_scope', run: false },
+        ]);
+        return { records: 2 };
       });
   } else if (phase === 'interrupt') {
     const input = makeInput('HOLD_MODEL', '1794740040.100040', 'uncertain-process');

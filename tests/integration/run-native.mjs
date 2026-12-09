@@ -307,7 +307,7 @@ async function inProcessSuite() {
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
   const all =
-    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim';
+    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim,0009-gitlab-mentions';
   assert.equal(sql(migrations), all, 'fresh store migrated');
   // The publications table as the catalog shows it, its identity, and the
   // runtime's receipt grants (has_*_privilege is true for any listed one).
@@ -335,11 +335,19 @@ async function inProcessSuite() {
     AND NOT has_function_privilege('public','native_agents.release_notice_claim(uuid,text)','EXECUTE')
     AND NOT has_table_privilege('native_answer','native_agents.actions','DELETE')`;
   assert.equal(sql(noticeRelease), 't', 'fresh store grants only the notice release');
+  // A mention's record: its outcome and run change, nothing else, and none goes.
+  const mentionRecords = `SELECT has_table_privilege('native_answer','native_agents.gitlab_mentions','INSERT')
+    AND has_column_privilege('native_answer','native_agents.gitlab_mentions','outcome','UPDATE')
+    AND has_column_privilege('native_answer','native_agents.gitlab_mentions','run_id','UPDATE')
+    AND NOT has_column_privilege('native_answer','native_agents.gitlab_mentions','todo_id','UPDATE')
+    AND NOT has_table_privilege('native_answer','native_agents.gitlab_mentions','DELETE')`;
+  assert.equal(sql(mentionRecords), 't', 'fresh store grants the mention records');
   // A store provisioned before #51 and migrations: the empty publications
   // table is still there (the orphan), as is exports.
   const orphanOid = sql(tableOid);
   sql(`DROP TABLE native_agents.schema_migrations;
     DROP TABLE native_agents.followups;
+    DROP TABLE native_agents.gitlab_mentions;
     DROP TABLE native_agents.merge_requests;
     DROP FUNCTION native_agents.release_notice_claim(uuid,text);
     ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
@@ -352,11 +360,12 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim\n/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions\n/,
     'adopt a store from before migrations',
   );
   assert.equal(sql(migrations), all, 'adopted store migrated');
   assert.equal(sql(noticeRelease), 't', 'adopted store grants only the notice release');
+  assert.equal(sql(mentionRecords), 't', 'adopted store grants the mention records');
   assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
   assert.equal(sql(tableOid), orphanOid, 'orphan publications table adopted without DDL');
   assert.equal(
@@ -379,8 +388,9 @@ async function inProcessSuite() {
   assert.equal(seal, sealed, 'seal unchanged');
   // A store migrated to 0002 (after #51, after migrations) has no publications table.
   const before0003 = (table) =>
-    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim');
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim','0009-gitlab-mentions');
       DROP TABLE native_agents.followups;
+      DROP TABLE native_agents.gitlab_mentions;
       DROP TABLE native_agents.merge_requests;
       DROP FUNCTION native_agents.release_notice_claim(uuid,text);
       ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
@@ -391,7 +401,7 @@ async function inProcessSuite() {
   assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
   assert.match(
     String(added.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions\n/,
     'apply only 0003-publications',
   );
   assert.equal(sql(migrations), all, 'store migrated to 0003');
@@ -407,7 +417,7 @@ async function inProcessSuite() {
   assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
   assert.match(
     String(recreated.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions\n/,
   );
   assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
   assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
@@ -468,6 +478,8 @@ async function inProcessSuite() {
     'followups',
     'mr-status',
     'mr-status-cold',
+    'gitlab-mentions',
+    'gitlab-mentions-cold',
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is
