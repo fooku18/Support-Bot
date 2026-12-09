@@ -38,6 +38,8 @@ import {
   claimMentionReply,
   releaseMentionReply,
   settleMention,
+  unsentMentionNotice,
+  unsentMentionRuns,
 } from '../../../apps/agent/src/infrastructure/storage/gitlab-mentions.js';
 import {
   readStops,
@@ -3896,6 +3898,55 @@ try {
             )
           ).rows.map((row: { action: string }) => row.action),
           ['gitlab-reply-unsent:1', 'gitlab-reply-unsent:2'],
+        );
+        // A stopped mention run's notice whose reply was given back is sent
+        // again by the pass, until a claim takes it or it is acknowledged.
+        const noticeRun = randomUUID();
+        const noticeOwner = randomUUID();
+        await pool.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+          'mention-notice-' + noticeRun,
+          noticeOwner,
+        ]);
+        await pool.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+           VALUES($1,$2,$3,$4,$5,'synthetic')`,
+          [
+            noticeRun,
+            'mention-notice-' + noticeRun,
+            'gitlab-mention:' + noticeRun,
+            noticeOwner,
+            JSON.stringify({ userId: 'UREQ', mention: { noteId: 107 } }),
+          ],
+        );
+        for (const action of ['cancel', 'notice:cancel', 'notice:mention-cancel'])
+          await pool.query(
+            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)',
+            [noticeRun, action, 'UREQ'],
+          );
+        const waiting = async () =>
+          (await unsentMentionRuns(pool)).filter((found) => found.run_id === noticeRun);
+        const unsent = () => unsentMentionNotice(pool, noticeRun, 'notice:mention-cancel');
+        assert.deepEqual(await waiting(), []);
+        assert.equal(await claimMentionReply(pool, noticeRun, 107, 'UREQ'), true);
+        assert.equal(await releaseMentionReply(pool, noticeRun, 107, 'UREQ'), 1);
+        assert.deepEqual(await waiting(), [
+          { run_id: noticeRun, owner: noticeOwner, actor: 'UREQ' },
+        ]);
+        assert.equal(await unsent(), true);
+        assert.equal(await claimMentionReply(pool, noticeRun, 107, 'UREQ'), true);
+        assert.deepEqual(await waiting(), []);
+        assert.equal(await unsent(), false);
+        assert.equal(await releaseMentionReply(pool, noticeRun, 107, 'UREQ'), 2);
+        await pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'ack:notice:mention-cancel','UREQ')",
+          [noticeRun],
+        );
+        assert.deepEqual(await waiting(), []);
+        assert.equal(await unsent(), false);
+        // The Slack run above is no mention run: never sent again by the pass.
+        assert.deepEqual(
+          (await unsentMentionRuns(pool)).filter((found) => found.run_id === runId),
+          [],
         );
         await assert.rejects(
           pool.query('DELETE FROM native_agents.actions WHERE run_id=$1', [runId]),

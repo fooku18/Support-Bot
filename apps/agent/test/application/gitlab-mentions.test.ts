@@ -1170,6 +1170,48 @@ describe("a mention run's reply", () => {
     ).rejects.toMatchObject({ name: 'AnswerNotSent', final: true });
   });
 
+  it('counts a reply that failed before it went to the CLI runtime as not sent', async () => {
+    const mention: GitlabMention = {
+      host: HOST,
+      projectId: 42,
+      mrIid: 7,
+      noteId: 801,
+      discussionId: DISCUSSION,
+      userId: 900,
+      username: 'developer',
+      assignmentId: INSTANCE,
+      targetBranch: 'main',
+    };
+    const replyFailing = (dispatched: boolean, error: Error) => {
+      const kinds: string[] = [];
+      const mentions = new GitlabMentions({
+        storageDir: os.tmpdir(),
+        gitlab: async (_assignment, _host, operation, beforeSend) => {
+          kinds.push(operation.kind);
+          if (dispatched) beforeSend?.();
+          throw error;
+        },
+        holds: async () => true,
+        log,
+      });
+      const sent = sendMentionReply({
+        runId: RUN,
+        send: () => mentions.replyToRun(TASK_KEY, mention, { refusal: 'unavailable' }),
+        release: async () => 1,
+        log,
+      });
+      return { kinds, sent };
+    };
+    // The runtime's readiness check timed out: the request never left, so
+    // the claim goes back and a later pass sends it.
+    const early = replyFailing(false, new Error('tool runtime readiness timed out'));
+    await expect(early.sent).rejects.toMatchObject({ name: 'AnswerNotSent', final: false });
+    expect(early.kinds).toEqual(['reply_to_merge_request_discussion']);
+    // Once dispatched, a lost connection is an uncertain send: the claim stays.
+    const lost = new Error('connection to the isolated tool runtime failed before a response');
+    await expect(replyFailing(true, lost).sent).rejects.toBe(lost);
+  });
+
   it('keeps the claim when the reply may have reached GitLab, or the claim cannot be given back', async () => {
     const uncertain = reply(new Error('GitLab answered no ID for the reply'));
     const thrown = await uncertain.sent.catch((error: unknown) => error);

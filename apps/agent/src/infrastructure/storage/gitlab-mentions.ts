@@ -169,6 +169,57 @@ export async function releaseMentionReply(
   return attempt;
 }
 
+/** The notices that are a mention run's GitLab reply: its cancellation and its interruption. */
+export const MENTION_NOTICES = ['notice:mention-cancel', 'notice:failure'] as const;
+
+/**
+ * Whether a mention run's recorded notice `action` (one of
+ * `MENTION_NOTICES`) waits to be sent again: the runtime refused its GitLab
+ * reply before its POST, which gave the reply claim back with an unsent
+ * attempt (`gitlab-reply-unsent:<n>`), and nothing took the claim since.
+ */
+export async function unsentMentionNotice(db: Db, runId: string, action: string): Promise<boolean> {
+  const found = await db.query(
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM native_agents.actions
+                            WHERE run_id=$1 AND action LIKE 'gitlab-reply-unsent:%')
+                AND NOT EXISTS (SELECT 1 FROM native_agents.actions
+                                WHERE run_id=$1 AND (action LIKE 'gitlab-reply:%' OR action=$2))`,
+    [runId, `ack:${action}`],
+  );
+  return !!found.rowCount;
+}
+
+/**
+ * The mention runs of their thread's current owner whose GitLab reply the
+ * runtime refused before its POST, and which nothing took since: a retained
+ * answer (of a run neither stopped nor noticed), or a cancellation or
+ * interruption notice not acknowledged.
+ */
+export async function unsentMentionRuns(
+  db: Db,
+): Promise<Array<{ run_id: string; owner: string; actor: string }>> {
+  const found = await db.query<{ run_id: string; owner: string; actor: string }>(
+    `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
+       FROM native_agents.tasks t
+       JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
+      WHERE r.accepted ? 'mention'
+        AND EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                    AND a.action LIKE 'gitlab-reply-unsent:%')
+        AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                        AND a.action LIKE 'gitlab-reply:%')
+        AND ((EXISTS (SELECT 1 FROM native_agents.deliveries d
+                       WHERE d.run_id=r.run_id AND d.outcome='retained')
+              AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                              AND a.action IN ('cancel','notice:failure','notice:cancel')))
+             OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                        AND a.action = ANY($1::text[])
+                        AND NOT EXISTS (SELECT 1 FROM native_agents.actions k
+                                        WHERE k.run_id=r.run_id AND k.action='ack:' || a.action)))`,
+    [MENTION_NOTICES],
+  );
+  return found.rows;
+}
+
 /**
  * An admitted mention's run sent its reply: `done`, or `failed` when the
  * reply was the fixed refusal.

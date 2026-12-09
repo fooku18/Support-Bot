@@ -7,6 +7,7 @@ import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  AnswerNotSent,
   createNativeAgentDelivery,
   withdrawQuestion,
 } from '../../src/application/agent-delivery.js';
@@ -28,6 +29,11 @@ function fixture(
     mention?: Record<string, unknown>;
     /** The run was stopped before its presentation (a `cancel` action). */
     cancelled?: boolean;
+    /**
+     * A mention run's GitLab reply was refused before its POST: its claim
+     * given back with an unsent attempt, and not taken since.
+     */
+    unsent?: boolean;
   },
   policyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
@@ -38,6 +44,8 @@ function fixture(
       return inspection.cancelled ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [], rowCount: 0 };
+    if (/gitlab-reply-unsent:%[\s\S]*NOT EXISTS[\s\S]*gitlab-reply:%' OR action=\$2/.test(sql))
+      return inspection.unsent ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (sql.startsWith('INSERT INTO native_agents.actions')) {
       // One action per run, as the table's key keeps it.
       if ((inspection.actions ?? []).some((a) => a.action === params[1]))
@@ -233,6 +241,85 @@ describe('native presentation', () => {
       notice: 'notice:cancel',
     });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a mention run's cancellation or interruption notice again after the runtime refused it before its POST", async () => {
+    const mention = { host: 'gitlab.example.com', projectId: 42, mrIid: 3, noteId: 99 };
+    const commit = 'c'.repeat(40);
+    const publications = [
+      {
+        run_id: runId,
+        project: 'group/app',
+        outcome: 'confirmed',
+        evidence: {
+          publicationId: 'p1',
+          mrIid: 3,
+          mrUrl: 'https://gitlab.example.com/group/app/-/merge_requests/3',
+          commit,
+        },
+      },
+    ];
+    for (const [notice, cancelled] of [
+      ['notice:mention-cancel', true],
+      ['notice:failure', false],
+    ] as const) {
+      // A GitLab 503 in the runtime's merge request check: nothing was sent,
+      // and the sender gave the reply claim back.
+      const refused = vi.fn<NativeAgentSender>(async () => {
+        throw new AnswerNotSent('merge request reply not sent (attempt 1 of 10)', false);
+      });
+      const first = fixture({ active: false, cancelled, mention, publications });
+      expect(await first.service.present(runId, 'UOWNER', owner, refused)).toMatchObject({
+        notice,
+        outcome: 'unsent',
+        final: false,
+      });
+      // The next pass sends the recorded notice again, with its commit link.
+      const send = vi.fn<NativeAgentSender>(async () => ({ ts: 'gitlab-note:1234' }));
+      const again = fixture({
+        active: false,
+        cancelled,
+        mention,
+        publications,
+        actions: [{ action: notice }],
+        unsent: true,
+      });
+      expect(await again.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+        notice,
+        outcome: 'delivered',
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]![0].text).toBe(refused.mock.calls[0]![0].text);
+      expect(send.mock.calls[0]![0].text).toContain(`/-/commit/${commit}.`);
+      // A claim taken since (or an acknowledged notice): never sent again.
+      const taken = fixture({
+        active: false,
+        cancelled,
+        mention,
+        publications,
+        actions: [{ action: notice }],
+      });
+      expect(await taken.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+        duplicate: true,
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      // The last attempt ends in the presentation's fallback.
+      const last = fixture({ active: false, cancelled, mention, publications });
+      const final = vi.fn<NativeAgentSender>(async () => {
+        throw new AnswerNotSent('merge request reply not sent (attempt 10 of 10)', true);
+      });
+      expect(await last.service.present(runId, 'UOWNER', owner, final)).toMatchObject({
+        outcome: 'unsent',
+        final: true,
+      });
+    }
+    // A Slack run's notice is never sent twice.
+    const slack = fixture({ active: false, actions: [{ action: 'notice:failure' }], unsent: true });
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    expect(await slack.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      duplicate: true,
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('never posts the failure notice for a run that still executes', async () => {

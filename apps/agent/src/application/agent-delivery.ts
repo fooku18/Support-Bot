@@ -12,6 +12,7 @@ import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js'
 import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
 import { interruptedPublications } from '../domain/publication/publication-phases.js';
 import { mentionRunReply } from '../domain/publication/mentions.js';
+import { MENTION_NOTICES, unsentMentionNotice } from '../infrastructure/storage/gitlab-mentions.js';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
@@ -213,6 +214,11 @@ export function createNativeAgentDelivery(
     answerable = async () => true,
     senderFor = (_r: IdentityRow, send: NativeAgentSender) => send,
   } = callbacks;
+  /** Whether `r`'s notice `action` is a mention run's GitLab reply to send again. */
+  const mentionNoticeUnsent = (r: IdentityRow, action: string) =>
+    !!r.accepted.mention &&
+    (MENTION_NOTICES as readonly string[]).includes(action) &&
+    unsentMentionNotice(options.pool, r.run_id, action);
   /** Current recipient authority for an answer in `outcome` (`retained` before
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
@@ -370,7 +376,11 @@ export function createNativeAgentDelivery(
               'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
               [runId, action, actor, digest(text)],
             );
-            if (!admitted.rowCount) return { duplicate: true, notice: action };
+            // A mention run's notice is its GitLab reply: one the runtime
+            // refused before its POST gave its reply claim back, so it is
+            // sent again (the claim keeps it to one send at a time).
+            if (!admitted.rowCount && !(await mentionNoticeUnsent(r, action)))
+              return { duplicate: true, notice: action };
             if (action === 'notice:failure')
               options.log.warn(
                 asked
@@ -394,6 +404,18 @@ export function createNativeAgentDelivery(
               else options.log.warn(`native notice unconfirmed run_id=${runId} notice=${action}`);
               return { notice: action, outcome: sent.ts ? 'delivered' : 'uncertain' };
             } catch (error) {
+              // Definitely not sent: a later presentation sends it again.
+              if (error instanceof AnswerNotSent) {
+                options.log.warn(
+                  `native notice not sent run_id=${runId} notice=${action} final=${error.final} reason=${reason(error)}`,
+                );
+                return {
+                  notice: action,
+                  outcome: 'unsent',
+                  final: error.final,
+                  reason: error.message,
+                };
+              }
               options.log.warn(
                 `native notice unconfirmed run_id=${runId} notice=${action} reason=${reason(error)}`,
               );

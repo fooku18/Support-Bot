@@ -191,9 +191,10 @@ export function mentionRefusalFor(error: unknown): 'authority' | 'unavailable' {
  * notice could not be presented, for example because the requester lost
  * the thread) or whose answer delivery withheld (the requester's authority
  * ended after the answer was retained) still answers the comment once, with
- * the fixed refusal: its To-Do is done, so nothing else would. An answer the
- * runtime refused before its POST is retained again for a later pass, and
- * its last attempt ends in the fixed refusal. `claim` takes the run's one GitLab
+ * the fixed refusal: its To-Do is done, so nothing else would. An answer or
+ * notice whose reply never reached GitLab (refused before its POST, or
+ * before it went to the runtime) is sent again by a later pass, and its last
+ * attempt ends in the fixed refusal. `claim` takes the run's one GitLab
  * reply (false: it replied, or tried, already). Never throws.
  */
 export async function presentMentionRun(steps: {
@@ -630,7 +631,9 @@ export class GitlabMentions {
    * A mention run's answer (or its fixed refusal), as the one reply in the
    * comment's discussion, through the assignment of the merge request's
    * publication. The reply's note ID; throws when GitLab did not confirm it
-   * (it is never sent again).
+   * (it is never sent again). A failure before the request went to the CLI
+   * runtime (its readiness check, for example) reached nothing on GitLab: it
+   * throws `GitlabNotSentError`, so the send is tried again.
    */
   async replyToRun(
     taskKey: string,
@@ -639,24 +642,31 @@ export class GitlabMentions {
   ): Promise<number> {
     const thread = parseTaskKey(taskKey);
     if (!thread) throw new Error('the run names no thread');
-    const data = ok(
-      await this.call(
+    let dispatched = false;
+    let result: GitlabNormalizedResult;
+    try {
+      result = await this.options.gitlab(
         {
-          host: mention.host,
           teamId: thread.teamId,
           channelId: thread.channelId,
           instanceId: mention.assignmentId,
         },
-        'reply_to_merge_request_discussion',
-        {
+        mention.host,
+        validateGitlabOperation('reply_to_merge_request_discussion', {
           project: mention.projectId,
           merge_request_iid: mention.mrIid,
           discussion_id: mention.discussionId,
           ...reply,
+        }),
+        () => {
+          dispatched = true;
         },
-      ),
-      'the reply was not sent',
-    ) as { id?: unknown };
+      );
+    } catch (error) {
+      if (dispatched || error instanceof GitlabNotSentError) throw error;
+      throw new GitlabNotSentError(`the reply was not sent: ${message(error)}`);
+    }
+    const data = ok(result, 'the reply was not sent') as { id?: unknown };
     if (!positive(data.id)) throw new Error('GitLab answered no ID for the reply');
     return data.id;
   }
