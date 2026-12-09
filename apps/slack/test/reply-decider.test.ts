@@ -269,7 +269,11 @@ describe('new thread decider', () => {
 
 describe('choice criteria sent to the decider', () => {
   it.each([
-    ['The assistant was making slides earlier.', 'silent', 'third-person remark about the assistant'],
+    [
+      'The assistant was making slides earlier.',
+      'silent',
+      'third-person remark about the assistant',
+    ],
     ['The assistant’s answer was helpful.', 'silent', 'including praise'],
     [
       'The assistant’s answer omitted Poland; please add it.',

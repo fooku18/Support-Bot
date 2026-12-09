@@ -91,11 +91,11 @@ The decider is any model that serves a classification API (`POST /v1/classify`),
 such as a self-hosted classifier. Configure it on the
 adapter:
 
-| Variable                         | Value                                                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Variable                         | Value                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `THREAD_REPLY_DECIDER_URL`       | Full endpoint URL, such as `https://decider.example/v1/classify`. Unset turns the decider off. |
-| `THREAD_REPLY_DECIDER_MODEL`     | Model name, such as `decider-model`. Required with the URL.                                        |
-| `THREAD_REPLY_DECIDER_CLIENT_ID` | Optional `x-client-id` header.                                                                  |
+| `THREAD_REPLY_DECIDER_MODEL`     | Model name, such as `decider-model`. Required with the URL.                                    |
+| `THREAD_REPLY_DECIDER_CLIENT_ID` | Optional `x-client-id` header.                                                                 |
 
 For a new thread the decider gets a different question: does the message
 raise an alert or a problem, or ask something? It sees whether a person or

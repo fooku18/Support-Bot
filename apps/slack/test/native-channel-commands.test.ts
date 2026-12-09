@@ -599,7 +599,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
     await send('<@UBOT> check the build');
     expect(postEphemeral).toHaveBeenLastCalledWith(
-      expect.objectContaining({ text: 'The assistant is being updated. Try again in a few minutes.' }),
+      expect.objectContaining({
+        text: 'The assistant is being updated. Try again in a few minutes.',
+      }),
     );
     for (const body of [JSON.stringify({ error: 'native_agent_closing' }), 'bad gateway']) {
       responses.set('/agents/start', () => new Response(body, { status: 503 }));
@@ -792,9 +794,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
     responses.set('/v1/classify', () => decider());
     await send('Thanks all for the quick reaction yesterday', { type: 'message' });
     expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(1);
-    expect(
-      (calls.find((c) => c.path === '/v1/classify')?.body as { state: string }).state,
-    ).toMatch(/^A person posted/);
+    expect((calls.find((c) => c.path === '/v1/classify')?.body as { state: string }).state).toMatch(
+      /^A person posted/,
+    );
     expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
     expect(ack).toHaveBeenCalledOnce();
     decider = () =>
