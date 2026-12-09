@@ -518,9 +518,9 @@ describe('the task-completion sweep of the binding', () => {
       expected_sha: 'a'.repeat(40),
       reviewers: [],
     });
-    await expect(
-      assignedGitlab(source, false)(assignment, 'gitlab.example.com', ready),
-    ).rejects.toThrow('only the pipeline watch marks a draft ready');
+    await expect(assignedGitlab(source)(assignment, 'gitlab.example.com', ready)).rejects.toThrow(
+      'the sweeps only read',
+    );
     const close = validateGitlabOperation('set_merge_request_state', {
       project: '7',
       merge_request_iid: 3,
@@ -529,10 +529,14 @@ describe('the task-completion sweep of the binding', () => {
       expected_target_branch: 'main',
     });
     await expect(
-      assignedGitlab(source, true)(assignment, 'gitlab.example.com', close),
-    ).rejects.toThrow('the pipeline watch only marks a draft ready');
+      assignedGitlab(source, ['mark_merge_request_ready'])(assignment, 'gitlab.example.com', close),
+    ).rejects.toThrow('this caller only sends mark_merge_request_ready');
     expect(runtimeCalls).toEqual([]);
-    await assignedGitlab(source, true)(assignment, 'gitlab.example.com', ready);
+    await assignedGitlab(source, ['mark_merge_request_ready'])(
+      assignment,
+      'gitlab.example.com',
+      ready,
+    );
     expect(runtimeCalls.map((c) => c.operation)).toEqual(['mark_merge_request_ready']);
   });
 
@@ -556,7 +560,7 @@ describe('the task-completion sweep of the binding', () => {
       }),
       truncated: false,
     });
-    const read = await assignedGitlab(source, false)(
+    const read = await assignedGitlab(source)(
       assignment,
       'gitlab.example.com',
       validateGitlabOperation('get_merge_request', { project: '7', merge_request_iid: 3 }),

@@ -64,6 +64,11 @@ export type CodingConfiguration =
        * per task merge request in the thread.
        */
       mrStatus: boolean;
+      /**
+       * `CODING_MR_MENTIONS=on`: a `@<bot>` comment by a project developer on a
+       * task merge request starts a run that changes it and replies there.
+       */
+      mrMentions: boolean;
     };
 
 export interface AgentConfiguration {
@@ -125,6 +130,9 @@ export function codingConfiguration(
   const mrStatus = choice(env, 'CODING_MR_STATUS', ['off', 'on'] as const, 'off');
   if (mrStatus === 'on' && publish !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_STATUS=on requires CODING_PUBLISH=on');
+  const mrMentions = choice(env, 'CODING_MR_MENTIONS', ['off', 'on'] as const, 'off');
+  if (mrMentions === 'on' && mrStatus !== 'on')
+    throw new RuntimeConfigurationError('CODING_MR_MENTIONS=on requires CODING_MR_STATUS=on');
   const mrReviewers = reviewers(env);
   if (mrReviewers.length > 0 && mrDraft !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on');
@@ -153,6 +161,7 @@ export function codingConfiguration(
     mrReviewers,
     review: review === 'advise',
     mrStatus: mrStatus === 'on',
+    mrMentions: mrMentions === 'on',
   };
 }
 

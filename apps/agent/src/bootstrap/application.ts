@@ -315,6 +315,7 @@ export async function startNativeAnswerProcess(
                       mrReviewers: coding.mrReviewers,
                       review: coding.review,
                       mrStatus: coding.mrStatus,
+                      mrMentions: coding.mrMentions,
                     }
                   : {}),
               }),

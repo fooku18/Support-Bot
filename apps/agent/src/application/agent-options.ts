@@ -121,6 +121,11 @@ export type NativeAgentInput = IntakeRequest & {
   contextThrough?: string;
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
+  /**
+   * `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers, its
+   * run-scoped approval of one change to the task merge request.
+   */
+  mention?: import('../domain/publication/mentions.js').GitlabMention;
 };
 export interface IdentityRow {
   run_id: string;

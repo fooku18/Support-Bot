@@ -14,6 +14,8 @@ export function createNativeAgent(
     codeMode?: NativeAgentConfiguration['tools'];
     /** Offered directly, outside tool search and Code Mode. */
     direct?: ToolsInput;
+    /** False: no tool search (and no chart); only the direct and coding tools. */
+    toolSearch?: false;
     /** Explore: the thread's workspace (read tools) and clone_repository; sandbox: its tools. */
     coding?: {
       workspace?: AnyWorkspace;
@@ -42,16 +44,20 @@ export function createNativeAgent(
       workspace: options.coding?.workspace,
       tools: { ...options.coding?.tools, ...options.direct, ...common.tools },
       inputProcessors: [
-        new ToolSearchProcessor({
-          tools: { ...options.tools, ...options.codeMode, chart: chartTool },
-          storage: 'context',
-          search: { topK: 3, autoLoad: true },
-          injectCatalog: true,
-          filter: async () => {
-            await (allowed ??= options.beforeDispatch());
-            return true;
-          },
-        }),
+        ...(options.toolSearch === false
+          ? []
+          : [
+              new ToolSearchProcessor({
+                tools: { ...options.tools, ...options.codeMode, chart: chartTool },
+                storage: 'context',
+                search: { topK: 3, autoLoad: true },
+                injectCatalog: true,
+                filter: async () => {
+                  await (allowed ??= options.beforeDispatch());
+                  return true;
+                },
+              }),
+            ]),
         ...common.inputProcessors,
       ],
     }),

@@ -161,11 +161,22 @@ export function createNativeAgentDelivery(
      * answer is withdrawn like one after a settings change.
      */
     answerable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
+    /**
+     * The sender of `r`'s answer and notices: a mention run's go to GitLab
+     * whatever presents them (`CODING_MR_MENTIONS=on`), any other run's to `send`.
+     */
+    senderFor?(r: IdentityRow, send: NativeAgentSender): NativeAgentSender;
   },
 ) {
   const { row, admit, runModel } = receipts;
   const { authorize, recipient, policyCurrent } = authority;
-  const { track, result, inspect, answerable = async () => true } = callbacks;
+  const {
+    track,
+    result,
+    inspect,
+    answerable = async () => true,
+    senderFor = (_r: IdentityRow, send: NativeAgentSender) => send,
+  } = callbacks;
   /** Current recipient authority for an answer in `outcome` (`retained` before
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
@@ -235,6 +246,7 @@ export function createNativeAgentDelivery(
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
+          send = senderFor(r, send);
           let cancelledBefore = (
             await options.pool.query(
               "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
@@ -380,6 +392,7 @@ export function createNativeAgentDelivery(
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
+          send = senderFor(r, send);
           const before = await currentRecipient(r, 'retained');
           if ('withheld' in before) return { outcome: 'withheld', reason: before.withheld };
           // Every executed run records its model before its first segment, so

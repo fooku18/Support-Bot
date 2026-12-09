@@ -104,6 +104,7 @@ import {
   MAX_PUBLISH_MEDIA,
   MAX_PUBLISH_TITLE,
   publishCheckout,
+  resumeTaskMergeRequest,
   publishCiEvidence,
   type MediaFile,
   verificationSection,
@@ -477,6 +478,14 @@ export interface SandboxToolsContext extends CodingContext {
    * the only one `publish` takes in this run.
    */
   fixOf?: string;
+  /**
+   * A mention run (`CODING_MR_MENTIONS=on`): the task merge request a GitLab
+   * comment asks to change. The comment approves the change for this run
+   * (nothing goes to the plan record); `publish` takes only its checkout,
+   * which is resumed or cloned again from its branch before the first step.
+   * A ready merge request stays ready.
+   */
+  mention?: { projectId: number; mrIid: number };
   review?: { model(): ModelBinding; outputTokens: number };
 }
 
@@ -746,7 +755,36 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     const record = readPlanConfirmation(paths);
     return record?.runId === cancelledPlan?.runId ? null : record;
   };
-  const confirmed = () => currentConfirmation() !== null;
+  // A mention run's approval is the comment: it holds for this run only.
+  const confirmed = () => context.mention !== undefined || currentConfirmation() !== null;
+  // A mention run's checkout, before any step: why it can't be changed, or null.
+  let mentionProblem: string | null = null;
+  if (context.mention) {
+    try {
+      const resumed = await resumeTaskMergeRequest(
+        {
+          paths,
+          storageDir: context.storageDir,
+          workspaceId: context.workspaceId,
+          gitlabHost: context.gitlabHost,
+          gitlab: context.gitlab,
+          assignment: context.gitlabAssignment,
+          checkouts: mirror,
+          run: { runId: context.runId, runSeq: context.runSeq },
+          mirrorLock: (work) => withMirrorLock(context.workspaceId, work),
+          transportUrl: context.transportUrl,
+        },
+        context.mention,
+      );
+      context.log.info(
+        `mention checkout ${resumed.rehydrated ? 'rehydrated' : 'resumed'} workspace=${context.workspaceId.slice(0, 16)} slug=${resumed.slug}`,
+      );
+    } catch (error) {
+      context.signal.throwIfAborted();
+      mentionProblem = `Refused: the merge request's checkout can't be prepared (${error instanceof Error ? context.redact(error.message).slice(0, 300) : 'error'}). Change nothing; say so in your answer.`;
+      context.log.warn(`mention checkout refused workspace=${context.workspaceId.slice(0, 16)}`);
+    }
+  }
   const rules = new RepositoryRules({
     checkouts: () => readCheckouts(paths),
     checkoutDir: (slug) => path.join(paths.checkouts, slug),
@@ -859,6 +897,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     context.signal.throwIfAborted();
     if (options.authorize) await context.authorize();
     if (!confirmed()) throw new SandboxRefusal(NOT_CONFIRMED);
+    if (mentionProblem !== null) throw new SandboxRefusal(mentionProblem);
     const provider = context.sandbox.provider;
     const unavailable = context.sandbox.unavailable();
     if (provider === null || unavailable !== null)
@@ -1392,8 +1431,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         context.signal.throwIfAborted();
         await context.authorize();
         const confirmation = currentConfirmation();
-        if (!confirmation) throw new SandboxRefusal(NOT_CONFIRMED);
-        if (confirmation.plan?.deliverable === 'sandbox_only')
+        if (mentionProblem !== null) throw new SandboxRefusal(mentionProblem);
+        if (!confirmation && !context.mention) throw new SandboxRefusal(NOT_CONFIRMED);
+        if (!context.mention && confirmation?.plan?.deliverable === 'sandbox_only')
           throw new SandboxRefusal(
             'Refused: the confirmed plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request and wait for confirmation.',
           );
@@ -1410,6 +1450,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         if (context.fixOf !== undefined && record.slug !== context.fixOf)
           throw new SandboxRefusal(
             `Refused: this CI fix run publishes only the checkout ${context.fixOf}, whose task merge request's pipeline failed; nothing was published.`,
+          );
+        if (context.mention && record.projectId !== context.mention.projectId)
+          throw new SandboxRefusal(
+            `Refused: this run publishes only the checkout of the merge request !${context.mention.mrIid} the GitLab comment is on; nothing was published.`,
           );
         const ciWatch = context.watch;
         const watchFailed = (error: unknown) =>
@@ -1541,6 +1585,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 beforeRemote,
                 transportUrl: context.transportUrl,
                 draft: context.draftMergeRequests !== undefined,
+                ...(context.mention ? { keepReady: true } : {}),
               },
               { project: record.projectId, title: args.title, description },
             );
@@ -2467,13 +2512,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         }
       : {}),
     ...(context.publication ? { publish: publishTool(context.publication) } : {}),
-    ...(context.publication && context.fixOf === undefined
+    ...(context.publication && context.fixOf === undefined && !context.mention
       ? {
           close_merge_request: mergeRequestStateTool('close'),
           reopen_merge_request: mergeRequestStateTool('reopen'),
         }
       : {}),
   };
+
+  // A mention run asks nobody: its answer is the reply on GitLab.
+  if (context.mention) delete tools.propose_plan;
 
   // A run of a thread with a confirmed plan holds the sandbox's lifecycle lock
   // for its whole duration, so no sweeper suspends it between the run's steps;
