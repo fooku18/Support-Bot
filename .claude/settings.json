@@ -12,6 +12,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/linear-reminder.mjs",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
