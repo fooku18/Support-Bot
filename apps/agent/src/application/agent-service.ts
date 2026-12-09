@@ -1145,7 +1145,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           options.log.info(
             `native tool step run_id=${r.run_id} tool=${name} ms=${ms ?? 'unknown'}${failed ? ' failed' : ''}`,
           ),
-      ).finally(() => status.close());
+      )
+        .catch((error: unknown): Awaited<ReturnType<typeof runNativeSegment>> => {
+          // After a recorded handoff only the closing model request is left, and
+          // the next run starts without it: its failure is not the run's outcome.
+          if (!handoffs.has(r.run_id) || signal.signal.aborted) throw error;
+          options.log.warn(
+            `native handoff closing step failed run_id=${r.run_id} reason=${reason(error)}`,
+          );
+          return {
+            runId: r.run_id,
+            text: undefined,
+            noAnswer: true,
+            suspended: undefined,
+            finishReason: 'error',
+            usage: { inputTokens: undefined, outputTokens: undefined, totalTokens: undefined },
+            webSearch: [],
+            webFetch: [],
+            coding: [],
+            uncertain: true,
+            progress: [],
+          };
+        })
+        .finally(() => status.close());
       const unread = handle.corrections.close();
       if (unread.length && result.suspended) carried.set(r.run_id, unread);
       if (thread.seen && !result.uncertain) await recordThreadSeen(r, conversation);
@@ -1227,7 +1249,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
           : answer;
-      if (!result.suspended && !result.uncertain && text.trim()) {
+      // A handoff's answer is its fixed line, also when the closing step failed.
+      if (!result.suspended && (!result.uncertain || handoff) && text.trim()) {
         text = mention
           ? text
           : withConversationNotice(unread.length ? `${text}\n\n${LATE_CORRECTION}` : text);

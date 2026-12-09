@@ -88,6 +88,20 @@ Hosted search executes inside a model request, so current search authority
 is rechecked at the final dispatch boundary rather than an application tool hook.
 Revocation or replacement fences subsequent dispatches and delivery.
 
+A model request that fails before its answer starts is sent again at most
+three times, within the request's own deadline. Every dispatch checks current
+authority again and has its own row in the cost ledger.
+
+- A dropped or refused connection is retried after 250 ms, 1 s and 3 s.
+- HTTP 429, 502 and 503 are retried after 2 s, 5 s and 15 s, or later when
+  `Retry-After` asks for it. A `Retry-After` above 30 s ends the request, and
+  no retry starts later than 2 minutes after the first dispatch.
+
+Any other status, and a failure after the answer started, ends the run with
+the failure notice. No other model takes over. Each failed dispatch is logged
+as `model dispatch failed run_id=… attempt=… status=…`; `retry_in_ms=none`
+marks a refusal that is not retried.
+
 Actual provider-executed call/result pairs produce counts-only receipts in the
 existing native action records. Queries and result bodies are not copied there.
 The live `tests/live/scenarios/web-search.json` scenario requires a new confirmed

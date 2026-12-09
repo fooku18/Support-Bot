@@ -574,7 +574,8 @@ confirmed plan out. When
 it resolves to another model than the one that planned, the confirming
 `propose_plan` records a `plan-handoff` action on the planning run and tells
 the planner to stop; its next step allows no tool call, and it answers in one
-line. The transition notice names the destination model (catalog label, else key)
+line. If that closing model request fails, the handoff goes on and the thread
+still gets the transition notice, also for an early route. The transition notice names the destination model (catalog label, else key)
 for both an early route and a confirmed handoff. After that segment the agent
 presents the notice and admits a coding run
 in the thread as the same requester, while the planning run still owns the

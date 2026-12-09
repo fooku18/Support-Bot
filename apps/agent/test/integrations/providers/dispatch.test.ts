@@ -429,7 +429,7 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
   expect(fetchImpl).not.toHaveBeenCalled();
   fetchImpl.mockResolvedValueOnce(Response.json({ usage: { input_tokens: 7, output_tokens: 3 } }));
   await (await dispatch(endpoint, { method: 'POST', body })).json();
-  fetchImpl.mockResolvedValueOnce(new Response('private provider detail', { status: 429 }));
+  fetchImpl.mockResolvedValueOnce(new Response('private provider detail', { status: 500 }));
   await expect(dispatch(endpoint, { method: 'POST', body })).rejects.toThrow(
     'Model provider request failed',
   );
@@ -461,12 +461,12 @@ it('accounts once for success, failure and cancellation and refuses unexpected d
   ]);
   expect(recordRequest.mock.calls.map(([, observation]) => observation)).toMatchObject([
     { status: 200, outcome: 'completed', inputTokens: 7, outputTokens: 3 },
-    { status: 429, outcome: 'failed' },
+    { status: 500, outcome: 'failed' },
     { status: 200, outcome: 'interrupted' },
   ]);
 });
 
-describe('connection failures before a response', () => {
+describe('failures before an answer', () => {
   const endpoint = 'https://api.anthropic.com/v1/messages';
   const socketClosed = (code = 'UND_ERR_SOCKET') =>
     new TypeError('fetch failed', {
@@ -582,20 +582,134 @@ describe('connection failures before a response', () => {
     expect(second.warn.mock.calls[0]![0]).toContain('reconnect=false');
   });
 
-  it('logs HTTP failures without reconnecting and stops when authority is revoked', async () => {
-    const http = setup();
-    http.fetchImpl.mockResolvedValueOnce(new Response('private provider detail', { status: 503 }));
-    await expect(http.send()).rejects.toThrow('Model provider request failed');
-    expect(http.fetchImpl).toHaveBeenCalledOnce();
-    expect(http.warn.mock.calls[0]![0]).toMatch(/attempt=1 status=503 redirected=false/);
+  const refused = (status: number, retryAfter?: string) =>
+    new Response('private provider detail', {
+      status,
+      ...(retryAfter === undefined ? {} : { headers: { 'retry-after': retryAfter } }),
+    });
+  const answered = () => Response.json({ usage: { input_tokens: 7, output_tokens: 3 } });
 
-    const revoked = setup();
-    revoked.fetchImpl.mockRejectedValueOnce(socketClosed());
-    revoked.beforeDispatch
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('revoked'));
-    await expect(revoked.send()).rejects.toThrow('revoked');
-    expect(revoked.fetchImpl).toHaveBeenCalledOnce();
+  it.each([429, 502, 503])(
+    'retries a %i, re-authorizes the dispatch and accounts both attempts',
+    async (status) => {
+      const http = setup();
+      http.fetchImpl.mockResolvedValueOnce(refused(status)).mockResolvedValueOnce(answered());
+      sleep.mockClear();
+      await (await http.send()).json();
+      expect(http.fetchImpl).toHaveBeenCalledTimes(2);
+      expect(http.beforeDispatch).toHaveBeenCalledTimes(2);
+      expect(http.authorizeSearch).toHaveBeenCalledTimes(2);
+      expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([2000]);
+      expect(http.rows()).toMatchObject([
+        { status, outcome: 'failed' },
+        { status: 200, outcome: 'completed', inputTokens: 7, outputTokens: 3 },
+      ]);
+      const line = http.warn.mock.calls[0]![0] as string;
+      expect(line).toMatch(
+        new RegExp(`attempt=1 status=${status} redirected=false elapsed_ms=\\d+ retry_in_ms=2000$`),
+      );
+      expect(line).not.toContain('private');
+    },
+  );
+
+  it('gives up after three more dispatches, shared with the reconnects', async () => {
+    const http = setup();
+    http.fetchImpl.mockImplementation(async () => refused(429));
+    sleep.mockClear();
+    await expect(http.send()).rejects.toThrow('Model provider request failed');
+    expect(http.fetchImpl).toHaveBeenCalledTimes(4);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([2000, 5000, 15_000]);
+    expect(http.warn.mock.calls[3]![0]).toContain('attempt=4 status=429');
+    expect(http.warn.mock.calls[3]![0]).toContain('retry_in_ms=none');
+
+    const mixed = setup();
+    mixed.fetchImpl
+      .mockRejectedValueOnce(socketClosed())
+      .mockResolvedValueOnce(refused(503))
+      .mockRejectedValueOnce(socketClosed())
+      .mockResolvedValueOnce(refused(503));
+    sleep.mockClear();
+    await expect(mixed.send()).rejects.toThrow('Model provider request failed');
+    expect(mixed.fetchImpl).toHaveBeenCalledTimes(4);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([250, 5000, 3000]);
+  });
+
+  it.each([400, 401, 404, 408, 500, 504])('does not retry a %i', async (status) => {
+    const http = setup();
+    http.fetchImpl.mockResolvedValueOnce(refused(status));
+    await expect(http.send()).rejects.toThrow();
+    expect(http.fetchImpl).toHaveBeenCalledOnce();
+    expect(http.warn.mock.calls[0]![0]).toContain('retry_in_ms=none');
+  });
+
+  it('follows Retry-After up to 30 seconds', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:00:00Z'), toFake: ['Date'] });
+    try {
+      for (const [header, wait] of [
+        ['30', 30_000],
+        ['Thu, 01 Jan 2026 00:00:20 GMT', 20_000],
+        // Shorter than the own delay, in the past or unreadable: the own delay.
+        ['0', 2000],
+        ['Wed, 31 Dec 2025 23:59:00 GMT', 2000],
+        ['soon', 2000],
+      ] as const) {
+        const http = setup();
+        http.fetchImpl
+          .mockResolvedValueOnce(refused(429, header))
+          .mockResolvedValueOnce(answered());
+        sleep.mockClear();
+        await (await http.send()).json();
+        expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([wait]);
+      }
+      for (const header of ['31', 'Thu, 01 Jan 2026 00:01:00 GMT']) {
+        const http = setup();
+        http.fetchImpl.mockResolvedValueOnce(refused(429, header));
+        await expect(http.send()).rejects.toThrow('Model provider request failed');
+        expect(http.fetchImpl).toHaveBeenCalledOnce();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts no retry later than two minutes after the first dispatch', async () => {
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      let now = 0;
+      clock.mockImplementation(() => now);
+      const slow = (ms: number) => async () => {
+        now += ms;
+        return refused(429);
+      };
+      const http = setup();
+      http.fetchImpl.mockImplementationOnce(slow(95_000)).mockImplementationOnce(slow(21_000));
+      await expect(http.send()).rejects.toThrow('Model provider request failed');
+      // 95 s + 2 s is inside the window, 116 s + 5 s is not.
+      expect(http.fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('stops retrying when the run is cancelled or its authority is revoked', async () => {
+    const cancelled = setup();
+    cancelled.fetchImpl.mockResolvedValueOnce(refused(503));
+    sleep.mockRejectedValueOnce(new Error('aborted'));
+    await expect(cancelled.send()).rejects.toThrow('Model inference timed out');
+    expect(cancelled.fetchImpl).toHaveBeenCalledOnce();
+
+    for (const failure of [
+      () => Promise.reject(socketClosed()),
+      () => Promise.resolve(refused(429)),
+    ]) {
+      const revoked = setup();
+      revoked.fetchImpl.mockImplementationOnce(failure);
+      revoked.beforeDispatch
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('revoked'));
+      await expect(revoked.send()).rejects.toThrow('revoked');
+      expect(revoked.fetchImpl).toHaveBeenCalledOnce();
+    }
   });
 });
 
