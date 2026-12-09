@@ -16,10 +16,10 @@ import type { GitLabProjectIdentity } from '../../../src/domain/publication/gitl
 import { configureOutbound } from '../../../src/infrastructure/outbound.js';
 import {
   buildStagingCommit,
+  changedPaths,
   cloneApprovedProject,
   cloneTaskBranch,
   lsRemoteHead,
-  mirrorChanges,
   pushTaskBranch,
   readIntent,
   writeIntent,
@@ -99,16 +99,22 @@ describe('trusted Git transport (real Git remotes)', () => {
     return { manifest, read: (rel: string) => fs.createReadStream(path.join(dir, rel)) };
   };
 
-  it('keeps bounded, unquoted status paths and observes cancellation', async () => {
+  it('lists unquoted changed paths against a commit, committed ones too, and observes cancellation', async () => {
     const seed = path.join(path.dirname(remote.remoteDir), 'seed');
     const filename = 'a\nと';
     fs.writeFileSync(path.join(seed, filename), '');
     const nested = path.join(seed, ...Array<string>(10).fill('界'.repeat(75)));
     fs.mkdirSync(nested, { recursive: true });
-    // Git's quoted porcelain would exceed the 8 MiB buffered transport limit.
+    // Git's quoted output would exceed the 8 MiB buffered transport limit.
     for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(nested, String(i)), '');
-    expect(await mirrorChanges(seed, 1)).toEqual([filename]);
-    await expect(mirrorChanges(seed, 1, AbortSignal.abort())).rejects.toThrow();
+    const { changed } = await changedPaths(seed, remote.seedCommit);
+    expect(changed).toHaveLength(1001);
+    expect(changed).toContain(filename);
+    // A clean status is no base: what was committed since is changed too.
+    git(seed, ['add', '-A']);
+    git(seed, ['commit', '-qm', 'later']);
+    expect((await changedPaths(seed, remote.seedCommit)).changed).toHaveLength(1001);
+    await expect(changedPaths(seed, remote.seedCommit, AbortSignal.abort())).rejects.toThrow();
   });
 
   it('selects CI jobs for all paths and keeps removed, changed and unreadable definitions visible', async () => {

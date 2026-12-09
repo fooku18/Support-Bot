@@ -115,7 +115,6 @@ import {
   changedPaths,
   checkoutDiff,
   listIntents,
-  mirrorChanges,
 } from '../../domain/publication/publisher.js';
 import { ROUTE_TEXT_MAX } from '../../domain/sandbox/route.js';
 import {
@@ -2163,17 +2162,21 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 signal,
               ),
             );
-          // The baseline belongs on the base revisions: what the mirrors changed is shown.
+          // The baseline belongs on the base revisions: what the mirrors changed
+          // against each recorded base is shown. A checkout cloned at a merge
+          // request's head has that branch's merge base as its base, so a
+          // clean status alone doesn't put it there.
           const changed: string[] = [];
           const before = await s.syncMirror(participants.map((record) => record.slug));
           if (phase === 'baseline') {
-            for (const record of participants)
-              for (const file of await mirrorChanges(
-                path.join(paths.checkouts, record.slug),
-                5,
+            for (const record of participants) {
+              const { changed: files } = await changedPaths(
+                checkoutDir(record.slug),
+                record.baseCommit,
                 context.signal,
-              ))
-                changed.push(`${record.slug}/${file}`);
+              );
+              for (const file of files.slice(0, 5)) changed.push(`${record.slug}/${file}`);
+            }
           }
           const run = await s.checkouts.acceptance({
             beforeStart: phase === 'candidate' ? () => clearAcceptanceCandidate(paths) : undefined,

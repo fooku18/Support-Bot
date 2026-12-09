@@ -3854,9 +3854,10 @@ try {
         admission = { outcome: 'started', runId, present: () => {} };
         markFails = false;
         await mentions.pass(hooks);
-        // The recorded To-Do is only marked done; the queued one is admitted
-        // from the table, though GitLab no longer lists its To-Do.
-        assert.deepEqual(sent, ['done:12', 'done:11']);
+        // Oldest To-Do first: the queued one is admitted from the table,
+        // though GitLab no longer lists its To-Do; the recorded one is only
+        // marked done.
+        assert.deepEqual(sent, ['done:11', 'done:12']);
         await settleMention(pool, runId);
         await settleMention(pool, runId);
         assert.deepEqual(await records(), [

@@ -582,6 +582,22 @@ describe('the GitLab mention pass', () => {
     expect(h.admitted).toHaveLength(2);
   });
 
+  it('answers a queued mention before a newer To-Do when a push resolved its To-Do', async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
+    const h = harness(w);
+    await h.pass();
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
+    // A push resolved To-Do 11; a newer comment raised To-Do 12.
+    w.todos = [{ id: 12, iid: 3, note: 100 }];
+    w.authors.set(100, { id: 7, username: 'dev' });
+    w.admission = { outcome: 'started', runId: RUN };
+    h.later();
+    await h.pass();
+    // The older instruction runs first, so the newer one is not overwritten by it.
+    expect(h.admitted.map((a) => a.mention.noteId)).toEqual([99, 99, 100]);
+    expect(h.events.filter((e) => e.startsWith('done:'))).toEqual(['done:11', 'done:12']);
+  });
+
   it('keeps a mention queued, with no reply, when its admission failed for a reason that may pass', async () => {
     const w = world();
     const h = harness(w);

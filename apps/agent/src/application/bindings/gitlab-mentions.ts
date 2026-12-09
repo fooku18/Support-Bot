@@ -351,7 +351,9 @@ export class GitlabMentions {
           url: '',
         });
     }
-    for (const todo of todos.values()) {
+    // Oldest first, by To-Do ID: a queued mention whose To-Do a push resolved
+    // runs before a newer one, which would otherwise be overwritten by it.
+    for (const todo of [...todos.values()].sort((a, b) => a.id - b.id)) {
       if (hooks.halted()) return;
       // Recorded: only marking it done is left (a restart, or a failed mark).
       const outcome = recorded.get(todo.id);

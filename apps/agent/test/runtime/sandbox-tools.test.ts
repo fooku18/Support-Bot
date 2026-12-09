@@ -5,6 +5,7 @@
  * mutation, the run's hold on the lifecycle lock, resumes, commands,
  * processes, Compose, media and git dependencies.
  */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -2365,7 +2366,7 @@ describe('the acceptance case', () => {
 
   it('a browser defect: the baseline reproduces it on the base with its Before video, the candidate passes with After, and publish evidence goes stale on an edit', async () => {
     const t = await ready();
-    const status = vi.spyOn(publisher, 'mirrorChanges');
+    const status = vi.spyOn(publisher, 'changedPaths');
     const baseline = await t.text('acceptance', {
       phase: 'baseline',
       command: FLOW,
@@ -2425,6 +2426,22 @@ describe('the acceptance case', () => {
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/fixed.txt`, content: 'fix\n' });
     const result = await t.text('acceptance', { phase: 'baseline', command: 'false' });
     expect(result).toMatch(/not on the base revisions: example-group__app\/fixed\.txt/);
+    expect(readAcceptance(t.paths)!.baseline).toMatchObject({ atBase: false });
+  });
+
+  it('a baseline on a checkout past its recorded base is off the base revisions, though its status is clean', async () => {
+    const t = await ready();
+    // As a checkout cloned at a merge request's head after a person's push:
+    // its base is the merge base, and the head holds their change committed.
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/pushed.txt`, content: 'push\n' });
+    const mirror = path.join(t.paths.checkouts, SLUG);
+    for (const args of [
+      ['add', '-A'],
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'push'],
+    ])
+      expect(spawnSync('git', args, { cwd: mirror }).status).toBe(0);
+    const result = await t.text('acceptance', { phase: 'baseline', command: 'false' });
+    expect(result).toMatch(/not on the base revisions: example-group__app\/pushed\.txt/);
     expect(readAcceptance(t.paths)!.baseline).toMatchObject({ atBase: false });
   });
 

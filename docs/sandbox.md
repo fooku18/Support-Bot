@@ -640,7 +640,10 @@ case, under the plan gate and the run's budget:
 
 - `baseline`, before the first edit: for a defect it shows the reported
   behaviour, so a failing assertion is expected. It records whether every
-  checkout of the case was still at its base revision.
+  checkout of the case was still at its base revision: no change against
+  its recorded base commit, committed or not (a checkout cloned at a
+  merge request's head has the merge base as its base, so a pushed change
+  counts).
 - `candidate`, after the change: it must pass, and publication checks it is
   current.
 - `blocked`, with the reason: a service or fixture the case needs is
@@ -1512,7 +1515,9 @@ this helper` to colleagues is no request to the bot. The comment must hold
   the mention `queued`; later passes admit it from the table, also once
   GitLab no longer lists its To-Do (a push of the token's user resolves its
   pending To-Dos on that merge request); one whose merge request merged or
-  closed in the meantime gets the fixed scope refusal. While a mention run is active, a
+  closed in the meantime gets the fixed scope refusal. A pass answers its
+  To-Dos and queued mentions oldest first (by To-Do ID), so a newer
+  instruction runs after an older one. While a mention run is active, a
   Slack message in the thread never steers it: it is no correction of that
   run, and the thread is busy.
 - **Resume or rehydrate.** An existing checkout is trusted only against its
