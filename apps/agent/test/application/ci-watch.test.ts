@@ -4271,6 +4271,17 @@ describe('comparison with the recorded target commit', () => {
     expect(admissions[0]?.prompt).toContain('- unit (stage test)');
     expect(admissions[0]?.prompt).not.toContain('- lint (stage test)');
   });
+
+  it('names a proven job with Slack control characters raw in the fix prompt', async () => {
+    const p = poller();
+    setup(p);
+    jobs.get(100)![0]!.name = 'test & lint';
+    jobs.get(80)![0]!.name = 'test & lint';
+    jobs.get(100)!.push({ ...lintFailure(1001), name: 'unit' });
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('test & lint: already failing on the target branch');
+    expect(admissions[0]?.prompt).not.toContain('&amp;');
+  });
 });
 
 describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => {
