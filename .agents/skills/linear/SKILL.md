@@ -75,14 +75,21 @@ section at the end of the description.
   ([testing.md](../../../docs/testing.md)). Record deployment revision, time,
   rollback reference and evidence before moving to Done
   ([production-recovery.md](../../../docs/production-recovery.md)).
+- Done and Canceled issues are deleted, because the workspace is on Linear's
+  free plan (250 issues). Before closing one, make sure nothing is lost: the
+  change is described in the PR body, lasting behaviour in `docs/`, and
+  deployment evidence in the deployment repository. Never reference a closed
+  issue as the only record of anything.
 - Put discussion, questions and status reports in comments. Start each comment
   with a signature line such as `🤖 Claude Code for <person>`, because you post
   under your person's Linear account.
 
 ## Link code
 
-Name branches with the issue ID (Linear's "copy git branch name") and mention
-the ID in the PR, so Linear links them. The PR body stays the change record in
+Name branches `kau-123-short-public-slug`: the issue ID plus a few words that
+are fine in a public repository. Do not use Linear's "copy git branch name"; it
+copies the issue title, which may contain internal names. Mention the ID in the
+PR title or body, so Linear links them. The PR body stays the change record in
 the repository; evidence and internal details stay in the issue. Never put
 credentials into issues, comments or attachments.
 
