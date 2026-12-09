@@ -266,7 +266,7 @@ isolated web runtime, never both.
 
 - **Gemini page reader** (no extra service): Google retrieves the page with
   Gemini's URL context tool, and a Gemini Flash model answers the agent's
-  question about it ([plan](../plans/web-fetch-gemini.md)). Set
+  question about it. Set
   `NATIVE_WEB_FETCH_MODEL` to a Gemini Flash model that supports the URL
   context tool, for example `gemini-3.5-flash`. Put one test Gemini API key
   in `$D/secrets/web-reader` with the other secrets in step 5 (owner root,

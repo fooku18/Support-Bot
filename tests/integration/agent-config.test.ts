@@ -44,8 +44,9 @@ const fixtures = readJson('tests/fixtures/hook-commands.json').commands as Array
 it('exposes every shared skill to Claude through a relative directory link', () => {
   const shared = path.join(root, '.agents/skills');
   const claude = path.join(root, '.claude/skills');
-  const names = readdirSync(shared).sort();
-  expect(readdirSync(claude).sort()).toEqual(names);
+  const list = (dir: string) => (existsSync(dir) ? readdirSync(dir).sort() : []);
+  const names = list(shared);
+  expect(list(claude)).toEqual(names);
   for (const name of names) {
     const source = path.join(shared, name);
     const link = path.join(claude, name);
@@ -56,9 +57,7 @@ it('exposes every shared skill to Claude through a relative directory link', () 
 });
 
 it('keeps AGENTS.md as the single project instruction entrypoint', () => {
-  expect(readFileSync(path.join(root, 'AGENTS.md'), 'utf8')).toContain(
-    '.agents/skills/plan/SKILL.md',
-  );
+  expect(readFileSync(path.join(root, 'AGENTS.md'), 'utf8')).toContain('.agents/hooks/');
   // Claude Code supports AGENTS.md fallback. A competing file would shadow it.
   for (const file of ['CLAUDE.md', 'CLAUDE.local.md', '.claude/CLAUDE.md']) {
     expect(existsSync(path.join(root, file)), `${file} would shadow AGENTS.md`).toBe(false);

@@ -8,6 +8,3 @@ package-lock.json
 **/package-lock.json
 # Operator-owned local configuration is not source.
 .claude/settings.local.json
-# Approved handoff artifacts are retained in their original formatting.
-plans/remote-mcp-servers.md
-plans/remote-mcp-servers-mock-a.html

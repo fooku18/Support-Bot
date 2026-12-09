@@ -18,7 +18,7 @@ import { createNativeAgent, NATIVE_AGENT_ID } from '../../src/mastra/agents/codi
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 
 // The pinned Mastra's tracing of a failed durable run, as the trace log
-// exporter relies on it (plans/segment-failure-diagnostics.md, the spike).
+// exporter relies on it.
 // A Mastra upgrade that changes it fails here first.
 
 const servers: http.Server[] = [];

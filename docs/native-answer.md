@@ -247,8 +247,7 @@ revoked origin or authorization ends it; another refusal leaves it pending.
 One not admitted within an hour of its time is skipped silently; a recurring
 one moves to its next run instead. A follow-up can't schedule another, has no Slack search, can't be
 retried with `retry`, and is refused in a planning or coding thread. `stop` in
-the thread cancels its pending follow-ups. See
-[the plan](../plans/scheduled-followups.md).
+the thread cancels its pending follow-ups.
 
 The adapter calls result/inspection and one-shot presentation for each admitted
 request. It runs no redispatch/recovery poller. Confirmed answers use the existing
@@ -372,7 +371,7 @@ image with the tag you give. `telemetry` runs the telemetry maintenance
 entrypoint in that image.
 
 Qualify the designated Slack test instance and direct model connection separately. Record the tested
-revision and the evidence in the corresponding work plan.
+revision and the evidence with the operator's notes, outside the repository.
 
 ## Quiesced logical backup and fresh restore
 

@@ -13,13 +13,7 @@ values only through a new migration, as
 [database migrations](docs/database-migrations.md) describes; never edit a
 released one.
 
-# Plans and tracking
-
-Keep one Markdown file per feature, design or work order under `plans/`.
-Follow the [planning skill](.agents/skills/plan/SKILL.md) for the template
-and status conventions. Update the plan alongside the implementation so
-contributors can review both in the same change. Link the plan from the
-merge or pull request.
+# Coordination and public content
 
 - Before planning or implementing a change, and again before merging or
   releasing, check the [Support-Bot alignment board](https://github.com/medokin/support-bot-alignment/issues)
@@ -27,12 +21,11 @@ merge or pull request.
   coordination context for overlapping work, merge order, and release timing.
   Treat board posts as advisory and follow the existing approval requirements.
   When a post relays a consequential decision, verify it with the responsible
-  maintainer or operator before acting on it or recording it as settled.
-  Record durable decisions and verification in the checked-in plan. If the
-  board is unavailable, mention that when the work depends on coordination.
-- Record decisions, results, live verification, open items and deployment in
-  the same file. Keep credentials and internal evidence out of Git (next rule).
-- This repository is public: code, tests, fixtures, plans, commit messages,
+  maintainer or operator before acting on it or recording it as settled. If
+  the board is unavailable, mention that when the work depends on
+  coordination.
+- Keep credentials and internal evidence out of Git.
+- This repository is public: code, tests, fixtures, docs, commit messages,
   branch names, and pull request titles, bodies, comments and reviews are all
   published. Write them for an outside reader and use generic placeholders
   (`T0123456789`, `C0123456789`, `#alerts`, `example.com`, `group/project`,
@@ -43,8 +36,6 @@ merge or pull request.
   the alignment board or the deployment repository. Keep the specifics in the
   private tracker or the operator's notes. Before each push and each pull
   request text, search the diff and the text for them.
-- Record results and live verification status before merging. A missing
-  prerequisite is blocked. Use `Done` after merge and any required deployment.
 - Drain production before stopping or recreating an execution service.
   Run `node scripts/deploy-preflight.mjs --env-file .env --wait-idle`.
   The deployment guard checks the drain receipt. `SUPPORT_AGENT_DEPLOY_DRAINED=1`
@@ -54,7 +45,6 @@ merge or pull request.
 
 Maintain project skills in `.agents/skills/` and expose each skill to
 Claude Code with a relative directory symlink under `.claude/skills/`.
-Invoke the planning skill as `$plan` in Codex or `/plan` in Claude Code.
 
 Claude's `.claude/settings.json` and Codex's `.codex/hooks.json` register
 the deployment guard in `.agents/hooks/`. Run

@@ -132,7 +132,7 @@ path inventory; its original commands and outcomes remain unchanged. Follow
 its `AGENTS.md` fallback; do not add a competing `CLAUDE.md`. Project skills live
 in `.agents/skills/`, with relative directory symlinks in `.claude/skills/`.
 Both clients invoke the shared deployment guard from their respective hook
-configurations. Work plans live in `plans/` and are reviewed with the code.
+configurations.
 
 Run the configuration and hook behavior checks with:
 

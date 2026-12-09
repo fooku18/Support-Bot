@@ -11,8 +11,7 @@ With `CODING_MODE=sandbox` the agent develops in one sandbox per Slack
 thread, after the user confirmed its plan ([sandbox mode](#sandbox-mode)).
 With `CODING_PUBLISH=on` as well, it publishes a verified change to one task
 merge request per repository ([publication](#publication)).
-`admin-cli sandbox-check` proves the sandbox path on its own. The design and
-its status are in [the plan](../plans/k8s-coding-sandbox.md).
+`admin-cli sandbox-check` proves the sandbox path on its own.
 
 ## The daemon
 
