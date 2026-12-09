@@ -113,6 +113,34 @@ export async function recordMention(db: Db, mention: MentionRecord): Promise<boo
 }
 
 /**
+ * Takes a mention run's one GitLab reply (`gitlab-reply:<note>`), before
+ * the send, so an uncertain send is never repeated: true when this call took
+ * it. `refusal`: the fixed refusal takes it in place of the run's answer, so
+ * the same statement withholds a retained answer (one a transient Slack error
+ * left), which no later presentation of the thread then waits on.
+ */
+export async function claimMentionReply(
+  db: Db,
+  runId: string,
+  noteId: number,
+  actor: string,
+  refusal = false,
+): Promise<boolean> {
+  const claim = `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)
+     ON CONFLICT DO NOTHING RETURNING run_id`;
+  const claimed = await db.query(
+    refusal
+      ? `WITH claim AS (${claim}),
+         withheld AS (UPDATE native_agents.deliveries d SET outcome='withheld' FROM claim
+                      WHERE d.run_id=claim.run_id AND d.outcome='retained' RETURNING d.run_id)
+         SELECT run_id FROM claim`
+      : claim,
+    [runId, `gitlab-reply:${noteId}`, actor],
+  );
+  return !!claimed.rowCount;
+}
+
+/**
  * An admitted mention's run sent its reply: `done`, or `failed` when the
  * reply was the fixed refusal.
  */

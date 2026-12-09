@@ -142,7 +142,7 @@ import {
   type GitlabMentionHooks,
   type MentionAdmission,
 } from './bindings/gitlab-mentions.js';
-import { settleMention } from '../infrastructure/storage/gitlab-mentions.js';
+import { claimMentionReply, settleMention } from '../infrastructure/storage/gitlab-mentions.js';
 import { readMergeRequest } from '../infrastructure/storage/merge-requests.js';
 import {
   FOLLOWUP_GRACE_MS,
@@ -2888,14 +2888,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return presentMentionRun({
       runId: r.run_id,
       present: () => delivery.present(r.run_id, actor, owner, mentionSender(r, mention)),
-      // The same claim as the run's answer: one reply per run.
-      claim: async () =>
-        !!(
-          await options.pool.query(
-            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id',
-            [r.run_id, `gitlab-reply:${mention.noteId}`, r.accepted.userId],
-          )
-        ).rowCount,
+      // The same claim as the run's answer: one reply per run. It withholds
+      // a retained answer, so the thread's later mentions don't wait on it.
+      claim: () =>
+        claimMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId, true),
       refuse: async (refusal) => {
         const mentions = ciWatch?.mentions;
         if (!mentions) throw new Error('mentions are off');
@@ -2904,6 +2900,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           `native mention reply run_id=${r.run_id} note=${noteId} refusal=${refusal}`,
         );
         await settleMention(options.pool, r.run_id, 'failed');
+        const tracked = await readMergeRequest(options.pool, mention).catch(() => null);
+        if (
+          tracked?.status === 'open' &&
+          tracked.taskKey === r.task_key &&
+          tracked.assignmentId === mention.assignmentId
+        )
+          await mentionReplied(r, mention, tracked);
       },
       log: options.log,
     });
@@ -2918,11 +2921,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return async (value) => {
       const mentions = ciWatch?.mentions;
       if (!mentions) throw new Error('mentions are off');
-      const claimed = await options.pool.query(
-        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id',
-        [r.run_id, `gitlab-reply:${mention.noteId}`, r.accepted.userId],
-      );
-      if (!claimed.rowCount) throw new Error('this run replied on GitLab already');
+      if (!(await claimMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId)))
+        throw new Error('this run replied on GitLab already');
       const tracked = await readMergeRequest(options.pool, mention);
       if (
         !tracked ||
@@ -2950,22 +2950,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         (error: unknown) =>
           options.log.warn(`gitlab mention not settled run_id=${r.run_id} reason=${reason(error)}`),
       );
-      // A publication's pipeline watch shows its own line; otherwise the reply.
-      const published = (await publicationReceipts(r).catch(() => [])).some(
-        (p) => p.outcome === 'confirmed',
-      );
-      if (!published)
-        await ciWatch?.status
-          ?.update(
-            tracked,
-            { watchText: `Replied to a GitLab comment by @${mention.username}.` },
-            mergeRequestHooks(),
-          )
-          .catch((error: unknown) =>
-            options.log.warn(`mr status kept run_id=${r.run_id} reason=${reason(error)}`),
-          );
+      await mentionReplied(r, mention, tracked);
       return { ts: `gitlab-note:${noteId}` };
     };
+  }
+  /**
+   * The merge request's status line once GitLab confirmed a mention run's
+   * reply (its answer or the fixed refusal): a publication's pipeline watch
+   * shows its own line; otherwise the reply. Never throws.
+   */
+  async function mentionReplied(r: IdentityRow, mention: GitlabMention, tracked: MergeRequestRow) {
+    const published = (await publicationReceipts(r).catch(() => [])).some(
+      (p) => p.outcome === 'confirmed',
+    );
+    if (!published)
+      await ciWatch?.status
+        ?.update(
+          tracked,
+          { watchText: `Replied to a GitLab comment by @${mention.username}.` },
+          mergeRequestHooks(),
+        )
+        .catch((error: unknown) =>
+          options.log.warn(`mr status kept run_id=${r.run_id} reason=${reason(error)}`),
+        );
   }
   function gitlabMentionHooks(): GitlabMentionHooks {
     return {
@@ -3134,7 +3141,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                           AND a.action IN ('cancel','notice:failure','notice:cancel'))
           AND (SELECT max(a.created_at) FROM native_agents.actions a WHERE a.run_id=r.run_id
                 AND (a.action='start' OR a.action LIKE 'resume:%'))
-              BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz`,
+              BETWEEN (CASE
+                -- A mention run without its GitLab reply: its To-Do is done,
+                -- so nothing else would answer the comment, however late.
+                WHEN r.accepted ? 'mention' AND NOT EXISTS (
+                  SELECT 1 FROM native_agents.actions a
+                   WHERE a.run_id=r.run_id AND a.action LIKE 'gitlab-reply:%')
+                THEN '-infinity'::timestamptz
+                ELSE $1::timestamptz - interval '6 hours' END) AND $1::timestamptz`,
       [createdAt.toISOString()],
     );
     const readRow = row;

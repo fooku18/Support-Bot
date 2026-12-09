@@ -1564,7 +1564,14 @@ this helper` to colleagues is no request to the bot. The comment must hold
   does a run whose answer delivery withheld (the requester's authorization
   was revoked after the answer was retained): the authority refusal for an
   authorization reason, the unavailable one otherwise. Its
-  To-Do is done, so nothing else would answer the comment. "Working on it"
+  To-Do is done, so nothing else would answer the comment. The refusal
+  takes the run's one reply and, in the same statement, withholds an answer
+  a transient Slack error left retained, so the thread's later mentions
+  don't wait on it; once GitLab confirms the refusal, the status message
+  shows "Replied to a GitLab comment by @user." as after an answer. A
+  restart presents an interrupted mention run that has not taken its reply
+  however long ago it started (other runs only within six hours): its
+  result, its interruption notice or the fixed refusal. "Working on it"
   is written, and the admission recorded, before the run's presentation
   starts, so the answer's status edit is always the last.
 - **Inputs.** A mention run's input check covers its own inputs only, and it
