@@ -235,12 +235,18 @@ export function createNativeAgentStorage(pool: Pool) {
     const [, key, effort] = action.split(':');
     return { key: key!, ...(isModelEffort(effort) ? { effort } : {}) };
   }
-  async function inputReceipts(r: IdentityRow): Promise<NativeInputReceipt[]> {
+  /**
+   * The input receipts of `r`'s task, or with `ownRun` only `r`'s own (a
+   * mention run sees no earlier run's Slack file).
+   */
+  async function inputReceipts(r: IdentityRow, ownRun = false): Promise<NativeInputReceipt[]> {
     // Delivery can still expose legacy answers. Effect authorization checks
     // every retained source. Admission keeps the original task-wide bound.
     const rows = await pool.query<{ input_receipts: NativeInputReceipt[] }>(
-      "SELECT input_receipts FROM native_agents.requests WHERE task_key=$1 AND input_receipts <> '[]'::jsonb",
-      [r.task_key],
+      ownRun
+        ? "SELECT input_receipts FROM native_agents.requests WHERE run_id=$1 AND input_receipts <> '[]'::jsonb"
+        : "SELECT input_receipts FROM native_agents.requests WHERE task_key=$1 AND input_receipts <> '[]'::jsonb",
+      [ownRun ? r.run_id : r.task_key],
     );
     const bySource = new Map<string, NativeInputReceipt>();
     for (const receipt of rows.rows.flatMap((row) => row.input_receipts)) {

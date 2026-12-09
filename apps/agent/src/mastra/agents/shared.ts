@@ -38,6 +38,8 @@ export interface NativeAgentConfiguration {
   corrections?(): string[];
   maxSteps: number;
   timeoutMs: number;
+  /** False: no `ask_user` (a mention run's answer is its GitLab reply; it can't wait). */
+  questions?: false;
 }
 
 const MODEL_CALL_TIMEOUT_MS = 600_000;
@@ -239,7 +241,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       },
     }),
     tools: {
-      ask_user: askUserAtCurrentTime,
+      ...(options.questions === false ? {} : { ask_user: askUserAtCurrentTime }),
       ...(options.webSearch && options.model.selection.webSearch
         ? {
             web_search:

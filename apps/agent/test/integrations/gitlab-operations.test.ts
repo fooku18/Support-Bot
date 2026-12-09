@@ -36,7 +36,7 @@ import { createReadServiceTools } from '../../src/mastra/tools/read-services.js'
 const request = (operation: string, args: Record<string, unknown>) =>
   buildGitlabRequest(validateGitlabOperation(operation, args));
 
-describe('typed GitLab operations (contract v12)', () => {
+describe('typed GitLab operations (contract v13)', () => {
   it('names no write, deleting, settings or raw access operation', () => {
     for (const name of [
       'create_merge_request',
@@ -78,6 +78,9 @@ describe('typed GitLab operations (contract v12)', () => {
       'get_current_user',
       'find_user',
       'get_failed_pipeline_triggers',
+      'list_todos',
+      'get_merge_request_discussions',
+      'get_project_member',
     ]);
     expect(isGitlabOperationName('get_current_user')).toBe(false);
     expect(isGitlabTransportOperationName('get_current_user')).toBe(true);

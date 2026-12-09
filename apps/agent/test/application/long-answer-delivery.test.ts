@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import { savePublicationItems } from '../../src/domain/publication/requirements.js';
 import {
+  AnswerNotSent,
   confirmedStopPublications,
   createNativeAgentDelivery,
 } from '../../src/application/agent-delivery.js';
@@ -36,6 +37,11 @@ function fixture(text: string) {
       if (delivery.outcome !== 'retained') return { rows: [], rowCount: 0 };
       delivery.outcome = 'uncertain';
       return { rows: [delivery], rowCount: 1 };
+    }
+    if (sql.includes("SET outcome='retained' WHERE run_id=$1 AND outcome='uncertain'")) {
+      if (delivery.outcome !== 'uncertain') return { rows: [], rowCount: 0 };
+      delivery.outcome = 'retained';
+      return { rows: [{ run_id: runId }], rowCount: 1 };
     }
     if (sql.includes("SET outcome='delivered'")) {
       delivery.outcome = 'delivered';
@@ -221,5 +227,23 @@ describe('long answer delivery', () => {
     });
     expect(send).toHaveBeenCalledOnce();
     expect(f.actions).toEqual([]);
+  });
+
+  it('retains an answer the sender definitely did not send, for a later guarded send', async () => {
+    const f = fixture('A short answer.');
+    let refusals = 1;
+    const send = vi.fn<NativeAgentSender>(async () => {
+      if (refusals-- > 0) throw new AnswerNotSent('merge request reply not sent', false);
+      return { ts: 'gitlab-note:1234' };
+    });
+    expect(await f.service.deliver(runId, 'UOWNER', owner, send)).toMatchObject({
+      outcome: 'unsent',
+      final: false,
+    });
+    expect(f.delivery.outcome).toBe('retained');
+    expect(await f.service.deliver(runId, 'UOWNER', owner, send)).toMatchObject({
+      outcome: 'delivered',
+    });
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });

@@ -18,7 +18,7 @@ import {
 import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
 import { digest, fail } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
-import { nativeInstructions } from './instructions.js';
+import { MENTION_RUN, nativeInstructions } from './instructions.js';
 import { composeInstructions } from './instruction-tiers.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 
@@ -75,12 +75,15 @@ export function createNativeAgentAuthority(
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
     const model = resolveChannelModel(cfg, identity.teamId, identity.channelId, identity.phase);
     if (!model) fail('model_unavailable');
+    const base = identity.readOnly ? nativeInstructions(options.limits) : options.instructions;
     const instructions = composeInstructions(
-      identity.readOnly ? nativeInstructions(options.limits) : options.instructions,
+      // A mention run's approval is its comment, not a confirmed plan.
+      identity.mention ? `${base}\n\n${MENTION_RUN}` : base,
       {
         workspace: current.channel.workspacePrompt,
         channel: current.channel.systemPrompt,
-        memory: await options.channelInstructions(identity),
+        // A mention run writes to GitLab: no Slack channel's saved memory.
+        memory: identity.mention ? '' : await options.channelInstructions(identity),
       },
     );
     return {
@@ -101,6 +104,8 @@ export function createNativeAgentAuthority(
           inputs: options.inputs ? NATIVE_INPUT_VERSION : null,
           agent: NATIVE_AGENT_VERSION,
           ...(fixRunSlug(identity.eventId) ? { fixRequirements: 2 } : {}),
+          // A mention run has the coding tools only and answers on GitLab.
+          ...(identity.mention ? { mention: 2 } : {}),
           // Only a coding deployment's runs carry it, so coding off keeps the hash.
           ...(options.coding ? { coding: options.coding.version } : {}),
         }),
@@ -153,7 +158,12 @@ export function createNativeAgentAuthority(
     remote: (check: () => Promise<void>) => Promise<void> = (check) => check(),
   ) {
     if (!options.inputs) return;
-    const receipts = await inputReceipts(r);
+    // A mention run reads no Slack message or file, and its model
+    // conversation is its own: only its own receipts (none) are inputs it
+    // can see. A file an earlier Slack run of the thread used, deleted
+    // since, is not its input. The run's requester, source message and
+    // channel are checked by `authorize` all the same.
+    const receipts = await inputReceipts(r, !!r.accepted.mention);
     if (!receipts.length) return;
     // Check both the current recipient and each original exposure's requester.
     // Owner is the current task owner; the historical identity is immutable.

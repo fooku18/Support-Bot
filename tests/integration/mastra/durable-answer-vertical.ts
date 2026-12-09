@@ -26,8 +26,22 @@ import {
   clearShownHash,
   recordMergeRequest,
   reopenMergeRequest,
+  saveInputs,
 } from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
+import {
+  GitlabMentions,
+  type GitlabMentionHooks,
+  type MentionAdmission,
+} from '../../../apps/agent/src/application/bindings/gitlab-mentions.js';
+import {
+  claimMentionReply,
+  recordMention,
+  releaseMentionReply,
+  settleMention,
+  unsentMentionNotice,
+  unsentMentionRuns,
+} from '../../../apps/agent/src/infrastructure/storage/gitlab-mentions.js';
 import {
   readStops,
   listPending,
@@ -55,7 +69,10 @@ import { handleEnvelope } from '../../../apps/slack/src/receiver.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { gitlabViaRuntime } from '../../../apps/agent/src/integrations/tools/runtime-client.js';
-import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
+import {
+  GITLAB_CONTRACT_VERSION,
+  validateGitlabOperation,
+} from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
 import { nativeInputHandler } from '../../../apps/slack/src/native-inputs.js';
 import { createNativeInputClient } from '../../../apps/agent/src/integrations/slack/input-client.js';
 import { fileDescriptors } from '../../../apps/slack/src/file-descriptors.js';
@@ -313,7 +330,7 @@ const peer = http.createServer(async (req, res) => {
             gitlab: {
               ready: true,
               host: 'gitlab.synthetic.invalid',
-              contractVersion: discoveryState.malformed ? 0 : 12,
+              contractVersion: discoveryState.malformed ? 0 : GITLAB_CONTRACT_VERSION,
             },
           },
         ],
@@ -1882,6 +1899,7 @@ try {
           'actions',
           'deliveries',
           'followups',
+          'gitlab_mentions',
           'merge_requests',
           'publications',
           'requests',
@@ -3692,6 +3710,346 @@ try {
           [{ mr_iid: 7, status: 'open', ended: false }],
         );
         return { edits: shown.length, notices: notices.length };
+      });
+  } else if (phase === 'gitlab-mentions' || phase === 'gitlab-mentions-cold') {
+    // CODING_MR_MENTIONS=on: the mention pass's records, written by the
+    // runtime role, keep a To-Do from being answered twice across a restart
+    // (the next phase is a new process); a busy thread's mention stays
+    // queued and is admitted after the restart, also once a push of the
+    // token's user resolved its To-Do (GitLab lists it no more).
+    const host = 'gitlab.example.com';
+    const sent: string[] = [];
+    let markFails = phase === 'gitlab-mentions';
+    const todos =
+      phase === 'gitlab-mentions'
+        ? [
+            { id: 11, iid: 7 },
+            { id: 12, iid: 9 },
+          ]
+        : [{ id: 12, iid: 9 }];
+    const ok = (operation: string, data: unknown) =>
+      ({
+        ok: true,
+        operation,
+        project: '42',
+        data,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+      }) as never;
+    /** The channels the pass read through; `CSTALE` gave the instance up. */
+    const readThrough = new Set<string>();
+    const gitlab = async (assignment: { channelId: string }, _host: string, operation: any) => {
+      readThrough.add(assignment.channelId);
+      switch (operation.kind) {
+        case 'list_todos':
+          return ok(
+            operation.kind,
+            operation.action === 'mentioned'
+              ? todos.map((todo) => ({
+                  id: todo.id,
+                  target_type: 'MergeRequest',
+                  target_url: `https://${host}/group/project/-/merge_requests/${todo.iid}#note_${100 + todo.iid}`,
+                  target: { iid: todo.iid, project_id: 42 },
+                }))
+              : [],
+          );
+        case 'get_merge_request_discussions':
+          return ok(operation.kind, [
+            {
+              id: 'd'.repeat(40),
+              notes: [
+                {
+                  id: 100 + operation.merge_request_iid,
+                  body: '@bot rename it',
+                  system: false,
+                  author: { id: 7, username: 'dev' },
+                },
+              ],
+            },
+          ]);
+        case 'get_current_user':
+          return ok(operation.kind, { id: 500, username: 'bot' });
+        case 'get_project_member':
+          return ok(operation.kind, { id: 7, access_level: 30, state: 'active' });
+        case 'get_merge_request':
+          return ok(operation.kind, { title: 'T', description: 'D', state: 'opened' });
+        case 'reply_to_merge_request_discussion':
+          sent.push(`reply:${operation.refusal ?? 'body'}:${operation.merge_request_iid}`);
+          return ok(operation.kind, { id: 1 });
+        case 'mark_todo_done':
+          sent.push(`done:${operation.todo_id}`);
+          return markFails
+            ? ({ ok: false, operation: operation.kind, errorCategory: 'upstream' } as never)
+            : ok(operation.kind, { id: operation.todo_id });
+        default:
+          throw new Error(`unexpected ${operation.kind}`);
+      }
+    };
+    const mentions = new GitlabMentions({
+      storageDir: root,
+      gitlab: gitlab as never,
+      holds: async (_teamId, channelId) => channelId !== 'CSTALE',
+      log: { info() {}, warn() {}, error() {} },
+    });
+    let admission: MentionAdmission = { outcome: 'busy', reason: 'task_busy' };
+    const hooks: GitlabMentionHooks = {
+      db: pool,
+      admit: async () => admission,
+      status: async () => {},
+      halted: () => false,
+      resend: async () => {},
+    };
+    const records = async () =>
+      (
+        await pool.query(
+          `SELECT todo_id::int AS todo, note_id::int AS note, mr_iid AS iid, outcome, run_id IS NOT NULL AS run
+             FROM native_agents.gitlab_mentions WHERE host=$1 ORDER BY todo_id`,
+          [host],
+        )
+      ).rows;
+    if (phase === 'gitlab-mentions')
+      await check('gitlab-mention-recorded-once-and-busy-left-pending', async () => {
+        const input = makeInput('GITLAB_MENTIONS', '1794740069.100069', 'gitlab-mentions');
+        const result = (await startAndWait(input)) as any;
+        await recordMergeRequest(pool, {
+          host,
+          projectId: 42,
+          mrIid: 7,
+          taskKey: buildTaskKey(input),
+          assignmentId: 'gitlab-test',
+          canonicalPath: 'group/project',
+          mrUrl: `https://${host}/group/project/-/merge_requests/7`,
+          sourceBranch: 'support-agent/0123456789abcdef',
+          targetBranch: 'main',
+          openedRunId: result.runId,
+        });
+        // Another channel of the same instance (one group token) that gave
+        // GitLab up: its task merge request, the newest, is passed over.
+        const stale = {
+          host,
+          projectId: 42,
+          mrIid: 8,
+          taskKey: buildTaskKey({ ...input, channelId: 'CSTALE' }),
+          assignmentId: 'gitlab-test',
+          canonicalPath: 'group/project',
+          mrUrl: `https://${host}/group/project/-/merge_requests/8`,
+          sourceBranch: 'support-agent/fedcba9876543210',
+          targetBranch: 'main',
+          openedRunId: result.runId,
+        };
+        await recordMergeRequest(pool, stale);
+        await fs.writeFile(`${root}/gitlab-mention-run.json`, JSON.stringify(result.runId));
+        await mentions.pass(hooks);
+        assert.deepEqual([...readThrough], [input.channelId]);
+        await saveInputs(pool, stale, { status: 'closed' });
+        // !7 is busy (queued, its To-Do pending); !9 has no task record: one refusal.
+        assert.deepEqual(sent, ['reply:scope:9', 'done:12']);
+        assert.deepEqual(await records(), [
+          { todo: 11, note: 107, iid: 7, outcome: 'queued', run: false },
+          { todo: 12, note: 109, iid: 9, outcome: 'refused_scope', run: false },
+        ]);
+        // The runtime role changes an outcome and its run only, and deletes nothing.
+        await assert.rejects(
+          pool.query('UPDATE native_agents.gitlab_mentions SET todo_id=0 WHERE false'),
+        );
+        await assert.rejects(pool.query('DELETE FROM native_agents.gitlab_mentions WHERE false'));
+        return { records: 2 };
+      });
+    else
+      await check('a-restart-admits-the-queued-mention-and-answers-none-twice', async () => {
+        const runId = JSON.parse(await fs.readFile(`${root}/gitlab-mention-run.json`, 'utf8'));
+        admission = { outcome: 'started', runId, present: () => {} };
+        markFails = false;
+        await mentions.pass(hooks);
+        // Oldest To-Do first: the queued one is admitted from the table,
+        // though GitLab no longer lists its To-Do; the recorded one is only
+        // marked done.
+        assert.deepEqual(sent, ['done:11', 'done:12']);
+        await settleMention(pool, runId);
+        await settleMention(pool, runId);
+        assert.deepEqual(await records(), [
+          { todo: 11, note: 107, iid: 7, outcome: 'done', run: true },
+          { todo: 12, note: 109, iid: 9, outcome: 'refused_scope', run: false },
+        ]);
+        // A reply the runtime refused before its POST: the runtime role gives
+        // the claim back through the function and counts the attempt; a claim
+        // it doesn't hold, or another action, is never released.
+        assert.equal(await claimMentionReply(pool, runId, 107, 'UREQ'), true);
+        assert.equal(await claimMentionReply(pool, runId, 107, 'UREQ'), false);
+        assert.equal(await releaseMentionReply(pool, runId, 107, 'UREQ'), 1);
+        await assert.rejects(releaseMentionReply(pool, runId, 107, 'UREQ'), /not held/);
+        assert.equal(await claimMentionReply(pool, runId, 107, 'UREQ'), true);
+        assert.equal(await releaseMentionReply(pool, runId, 107, 'UREQ'), 2);
+        assert.equal(
+          (
+            await pool.query('SELECT native_agents.release_mention_reply($1,$2,$3) AS attempt', [
+              runId,
+              'start',
+              'UREQ',
+            ])
+          ).rows[0].attempt,
+          null,
+        );
+        assert.deepEqual(
+          (
+            await pool.query(
+              "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'gitlab-reply%' ORDER BY action",
+              [runId],
+            )
+          ).rows.map((row: { action: string }) => row.action),
+          ['gitlab-reply-unsent:1', 'gitlab-reply-unsent:2'],
+        );
+        // A stopped mention run's notice whose reply was given back is sent
+        // again by the pass, until a claim takes it or it is acknowledged.
+        const noticeRun = randomUUID();
+        const noticeOwner = randomUUID();
+        await pool.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+          'mention-notice-' + noticeRun,
+          noticeOwner,
+        ]);
+        await pool.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+           VALUES($1,$2,$3,$4,$5,'synthetic')`,
+          [
+            noticeRun,
+            'mention-notice-' + noticeRun,
+            'gitlab-mention:' + noticeRun,
+            noticeOwner,
+            JSON.stringify({ userId: 'UREQ', mention: { noteId: 107 } }),
+          ],
+        );
+        for (const action of ['cancel', 'notice:cancel', 'notice:mention-cancel'])
+          await pool.query(
+            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)',
+            [noticeRun, action, 'UREQ'],
+          );
+        const waiting = async () =>
+          (await unsentMentionRuns(pool)).filter((found) => found.run_id === noticeRun);
+        const unsent = () => unsentMentionNotice(pool, noticeRun, 'notice:mention-cancel');
+        assert.deepEqual(await waiting(), []);
+        assert.equal(await claimMentionReply(pool, noticeRun, 107, 'UREQ'), true);
+        assert.equal(await releaseMentionReply(pool, noticeRun, 107, 'UREQ'), 1);
+        assert.deepEqual(await waiting(), [
+          { run_id: noticeRun, owner: noticeOwner, actor: 'UREQ' },
+        ]);
+        assert.equal(await unsent(), true);
+        assert.equal(await claimMentionReply(pool, noticeRun, 107, 'UREQ'), true);
+        assert.deepEqual(await waiting(), []);
+        assert.equal(await unsent(), false);
+        assert.equal(await releaseMentionReply(pool, noticeRun, 107, 'UREQ'), 2);
+        await pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'ack:notice:mention-cancel','UREQ')",
+          [noticeRun],
+        );
+        assert.deepEqual(await waiting(), []);
+        assert.equal(await unsent(), false);
+        // A mention run whose withheld answer's refusal never left, in a
+        // thread a later Slack run owns now: still sent again (its
+        // presentation turns the stale owner into the fixed refusal).
+        const staleRun = randomUUID();
+        const staleOwner = randomUUID();
+        await pool.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+          'mention-stale-' + staleRun,
+          randomUUID(),
+        ]);
+        await pool.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+           VALUES($1,$2,$3,$4,$5,'synthetic')`,
+          [
+            staleRun,
+            'mention-stale-' + staleRun,
+            'gitlab-mention:' + staleRun,
+            staleOwner,
+            JSON.stringify({ userId: 'UREQ', mention: { noteId: 108 } }),
+          ],
+        );
+        const stale = async () =>
+          (await unsentMentionRuns(pool)).filter((found) => found.run_id === staleRun);
+        assert.equal(await claimMentionReply(pool, staleRun, 108, 'UREQ', true), true);
+        assert.deepEqual(await stale(), []);
+        assert.equal(await releaseMentionReply(pool, staleRun, 108, 'UREQ'), 1);
+        assert.deepEqual(await stale(), [{ run_id: staleRun, owner: staleOwner, actor: 'UREQ' }]);
+        assert.equal(await claimMentionReply(pool, staleRun, 108, 'UREQ', true), true);
+        assert.deepEqual(await stale(), []);
+        // A terminal run of an admitted mention whose reply claim was never
+        // taken (its insert failed, so no attempt was counted): selected by
+        // its retained answer or its recorded notice, until a claim takes it,
+        // and no more once its mention is settled.
+        for (const [index, reply] of (['answer', 'notice'] as const).entries()) {
+          const lostRun = randomUUID();
+          const lostOwner = randomUUID();
+          await pool.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+            'mention-lost-' + lostRun,
+            lostOwner,
+          ]);
+          await pool.query(
+            `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+             VALUES($1,$2,$3,$4,$5,'synthetic')`,
+            [
+              lostRun,
+              'mention-lost-' + lostRun,
+              'gitlab-mention:' + lostRun,
+              lostOwner,
+              JSON.stringify({ userId: 'UREQ', mention: { noteId: 120 + index } }),
+            ],
+          );
+          const lost = async () =>
+            (await unsentMentionRuns(pool)).filter((found) => found.run_id === lostRun);
+          if (reply === 'answer')
+            await pool.query(
+              `INSERT INTO native_agents.deliveries VALUES($1,$2,'answer','synthetic',6,'retained',NULL)`,
+              [lostRun, randomUUID()],
+            );
+          else
+            await pool.query(
+              "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'notice:failure','UREQ')",
+              [lostRun],
+            );
+          // Not yet the run of an admitted mention: not selected.
+          assert.deepEqual(await lost(), [], reply);
+          assert.equal(
+            await recordMention(pool, {
+              host: 'lost.gitlab.example.com',
+              todoId: 9000 + index,
+              noteId: 120 + index,
+              projectId: 42,
+              mrIid: 7,
+              assignmentId: 'gitlab-test',
+              outcome: 'admitted',
+              runId: lostRun,
+            }),
+            true,
+          );
+          assert.deepEqual(
+            await lost(),
+            [{ run_id: lostRun, owner: lostOwner, actor: 'UREQ' }],
+            reply,
+          );
+          if (reply === 'answer') {
+            // Settled (its reply went out): no more without an unsent attempt.
+            await settleMention(pool, lostRun);
+            assert.deepEqual(await lost(), [], reply);
+            continue;
+          }
+          assert.equal(await unsentMentionNotice(pool, lostRun, 'notice:failure'), true);
+          assert.equal(await claimMentionReply(pool, lostRun, 120 + index, 'UREQ'), true);
+          assert.deepEqual(await lost(), [], reply);
+          assert.equal(await unsentMentionNotice(pool, lostRun, 'notice:failure'), false);
+          // Given back with an attempt: selected again.
+          assert.equal(await releaseMentionReply(pool, lostRun, 120 + index, 'UREQ'), 1);
+          assert.equal((await lost()).length, 1, reply);
+          assert.equal(await unsentMentionNotice(pool, lostRun, 'notice:failure'), true);
+        }
+        // The Slack run above is no mention run: never sent again by the pass.
+        assert.deepEqual(
+          (await unsentMentionRuns(pool)).filter((found) => found.run_id === runId),
+          [],
+        );
+        await assert.rejects(
+          pool.query('DELETE FROM native_agents.actions WHERE run_id=$1', [runId]),
+        );
+        return { records: 2 };
       });
   } else if (phase === 'interrupt') {
     const input = makeInput('HOLD_MODEL', '1794740040.100040', 'uncertain-process');

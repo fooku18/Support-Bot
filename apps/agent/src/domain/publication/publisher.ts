@@ -368,41 +368,6 @@ async function gitRecords(
   });
 }
 
-/**
- * The paths a mirror checkout changed against its clone's commit (`git
- * status`, untracked files included, ignored ones not), at most `max`:
- * empty means the checkout is at its base revision. The mirror's `.git` is
- * the agent's own clone; no hook or credential is involved.
- */
-export async function mirrorChanges(
-  checkoutDir: string,
-  max = 20,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const paths: string[] = [];
-  await gitRecords(
-    [
-      '-c',
-      'core.fsmonitor=false',
-      '-c',
-      'core.hooksPath=/dev/null',
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-      '--no-renames',
-    ],
-    checkoutDir,
-    trustedGitEnv(null),
-    (record) => {
-      if (paths.length < max) paths.push(record.slice(3));
-    },
-    30_000,
-    signal,
-  );
-  return paths;
-}
-
 const OBJECT_ID = /^[0-9a-f]{40,64}$/;
 
 export async function listCommitTree(
@@ -599,6 +564,55 @@ export async function cloneApprovedProject(
     baseCommit: await git(['rev-parse', 'HEAD'], checkoutDir, trustedGitEnv(null)),
     baseTree: await git(['rev-parse', 'HEAD^{tree}'], checkoutDir, trustedGitEnv(null)),
   };
+}
+
+/**
+ * A task merge request's branch as a checkout (`CODING_MR_MENTIONS=on`):
+ * the task branch with its history and the target branch, through the same
+ * trusted transport and pinned identity as `cloneApprovedProject`. The
+ * checkout is on the task branch at `expectedHead`; its base is the merge
+ * base with the target branch. A head other than `expectedHead` refuses.
+ */
+export async function cloneTaskBranch(
+  options: PublisherOptions & { checkoutDir: string; taskBranch: string; expectedHead: string },
+): Promise<{ baseCommit: string }> {
+  const { identity, token, checkoutDir, taskBranch } = options;
+  assertDestination(identity, taskBranch);
+  if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
+    throw new PublisherError('clone target must be empty', true);
+  fs.mkdirSync(checkoutDir, { recursive: true });
+  const timeoutMs = options.commandTimeoutMs ?? 300_000;
+  const env = trustedGitEnv(token);
+  await git(
+    [
+      'clone',
+      '--single-branch',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--branch',
+      taskBranch,
+      identity.transportUrl,
+      '.',
+    ],
+    checkoutDir,
+    env,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  const local = trustedGitEnv(null);
+  if ((await git(['rev-parse', 'HEAD'], checkoutDir, local)) !== options.expectedHead)
+    throw new PublisherError('the task branch moved while it was cloned; try again', true);
+  const target = `refs/remotes/origin/${identity.targetBranch}`;
+  await git(
+    ['fetch', '--no-tags', identity.transportUrl, `+refs/heads/${identity.targetBranch}:${target}`],
+    checkoutDir,
+    env,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  return { baseCommit: await git(['merge-base', 'HEAD', target], checkoutDir, local) };
 }
 
 /**

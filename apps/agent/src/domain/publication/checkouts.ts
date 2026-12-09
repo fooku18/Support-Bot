@@ -45,7 +45,7 @@ import {
   taskBranchName,
   validateTargetBranch,
 } from './gitlab-policy.js';
-import { cloneApprovedProject } from './publisher.js';
+import { cloneApprovedProject, cloneTaskBranch } from './publisher.js';
 import type { WorkExecResult } from './candidate-manifest.js';
 import {
   FileHashCache,
@@ -730,6 +730,90 @@ export class CheckoutManager {
       },
       record,
     };
+  }
+
+  /**
+   * `CODING_MR_MENTIONS=on`: replaces the checkout of a task merge
+   * request's project with its task branch at `head` (the merge request's
+   * head), based on the merge base with `targetBranch`. Its slug stays; its
+   * verifications go (they were of another tree).
+   */
+  rehydrate(target: {
+    projectId: number;
+    targetBranch: string;
+    head: string;
+    slug?: string;
+  }): Promise<CheckoutRecord> {
+    return withCheckoutsLock(this.options.paths, async () => {
+      const lookup = await this.options.gitlab({
+        kind: 'get_project',
+        project: String(target.projectId),
+      });
+      const data = (lookup.ok ? lookup.data : null) as Record<string, unknown> | null;
+      if (data === null || data.id !== target.projectId)
+        throw new CheckoutError(
+          `GitLab project ${target.projectId} is not readable: [${lookup.errorCategory ?? 'upstream'}] ${lookup.error ?? 'lookup failed'}`,
+        );
+      const identity = identityFromProject(
+        this.options.gitlabHost,
+        { id: data.id, path_with_namespace: data.path_with_namespace },
+        validateTargetBranch(target.targetBranch),
+        this.options.transportUrl,
+      );
+      const existing = this.list().find((entry) => entry.projectId === identity.projectId);
+      const slug =
+        existing?.slug ??
+        target.slug ??
+        freeSlug(this.list(), identity.canonicalPath, identity.projectId);
+      const dir = path.join(this.options.paths.checkouts, slug);
+      const staging = path.join(this.options.paths.tmp, `clone-${identity.projectId}`);
+      fs.rmSync(staging, { recursive: true, force: true });
+      const taskBranch = taskBranchName(this.options.workspaceId);
+      let cloned: { baseCommit: string };
+      try {
+        cloned = await cloneTaskBranch({
+          identity,
+          token: this.options.gitlabToken,
+          checkoutDir: staging,
+          taskBranch,
+          expectedHead: target.head,
+          signal: this.options.signal,
+        });
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.mkdirSync(this.options.paths.checkouts, { recursive: true });
+        fs.renameSync(staging, dir);
+      } catch (err) {
+        fs.rmSync(staging, { recursive: true, force: true });
+        throw new CheckoutError(
+          `clone of ${identity.canonicalPath} (${taskBranch}) failed: ${err instanceof Error ? err.message.slice(0, 200) : 'git failed'}`,
+        );
+      }
+      const record: CheckoutRecord = {
+        host: identity.host,
+        project: identity.canonicalPath,
+        projectId: identity.projectId,
+        slug,
+        defaultBranch: typeof data.default_branch === 'string' ? data.default_branch : '',
+        baseBranch: identity.targetBranch,
+        taskBranch,
+        baseCommit: cloned.baseCommit,
+        webUrl: typeof data.web_url === 'string' ? data.web_url : null,
+        clonedAtMs: Date.now(),
+        verifications: [],
+      };
+      try {
+        this.update(record);
+      } catch (err) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw new CheckoutError(
+          `clone of ${identity.canonicalPath} could not be recorded: ${err instanceof Error ? err.name : 'error'}`,
+        );
+      }
+      this.options.log.info(
+        `checkout rehydrated project=${record.project} id=${record.projectId} base=${record.baseCommit.slice(0, 12)} head=${target.head.slice(0, 12)}`,
+      );
+      return record;
+    });
   }
 
   private describe(record: CheckoutRecord, verb: string): string {

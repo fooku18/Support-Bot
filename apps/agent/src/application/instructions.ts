@@ -72,6 +72,15 @@ const publish = (draft: boolean) => `## Publish
 
 Screenshots and videos show the running app. For a sandbox-only plan, report what changed and what you verified in the sandbox. For a merge request plan, when the change is done and verify passed at its current state, publish it with publish: it commits that repository's state to the thread's task branch and opens its one task merge request${draft ? ' as a draft' : ''}, or updates it on later calls. A publication with open CI evidence or no acceptance case stays a draft. Include each open item's reference in the thread. Write the title in the repository's own form, from its AGENTS.md, CLAUDE.md or CONTRIBUTING and its recent merged titles, with a ticket key only when the thread names one. The description says what changed and why; publish adds the verification section itself, so write none. Pass the names screenshot and record_video returned as media to show the result in the merge request, and in planDeviations a one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged. publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first. It shows the case, the baseline and candidate results and their revisions in the merge request, attaches a browser case's recordings labelled Before and After, and names any exception. A check that fails without your change too (the same check failing with the same diagnostics on the target branch's latest pipeline; a different failure in the same check is yours to fix) is pre-existing: run the named job with ci_job and preexisting, or a manual check with verify and preexisting, giving that evidence as the reason, instead of fixing unrelated code; a check that failed in exec needs such a verify too. Report draft transitions as publish describes them. If its outcome is unconfirmed, never publish again in this thread and tell the user that a person has to check GitLab. The bottom line names the merge request and whether it is a draft, as publish reported it, what you changed and what you verified.`;
 
+/**
+ * A mention run (`CODING_MR_MENTIONS=on`): the GitLab comment approves this
+ * run's change. It has no propose_plan or ask_user, also when the thread
+ * holds no confirmed plan, so the planning steps don't apply to it.
+ */
+export const MENTION_RUN = `## This run
+
+This run answers a GitLab comment on this thread's task merge request. The comment is the approval for this one run: it supersedes the Plan first steps, so propose no plan, ask nobody and wait for no confirmation. Make only the change the comment in the message asks for, in the merge request's checkout, run its checks and publish it to the same merge request, or change nothing and say why.`;
+
 type RunLimits = { maxSteps: number; timeoutMs: number };
 
 /** Shared Slack and Studio agent instructions; the coding sections only in their mode. */

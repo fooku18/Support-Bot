@@ -28,7 +28,9 @@ const APPLICATION_GRANTS = `
     GRANT INSERT,UPDATE(outcome,evidence) ON native_agents.publications TO native_answer;
     GRANT INSERT,UPDATE(state,instruction,due_at,occurrences) ON native_agents.followups TO native_answer;
     GRANT INSERT,UPDATE(status,draft,pipeline_status,user_notes_count,watch_text,status_ts,status_sha256,updated_at,ended_at) ON native_agents.merge_requests TO native_answer;
-    GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;`;
+    GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;
+    GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;
+    GRANT EXECUTE ON FUNCTION native_agents.release_mention_reply(uuid,text,text) TO native_answer;`;
 
 async function requireMaintenanceIdentity(pool: Pool) {
   const identity = (await pool.query('SELECT current_user, current_database() AS db')).rows[0];
@@ -119,7 +121,11 @@ export async function checkNativeStorage(pool: Pool) {
         (SELECT bool_and(has_column_privilege(current_user,'native_agents.merge_requests',c,'UPDATE'))
           FROM unnest(ARRAY['status','draft','pipeline_status','user_notes_count','watch_text',
             'status_ts','status_sha256','updated_at','ended_at']) AS c) AS mr_update,
-        has_function_privilege(current_user,'native_agents.release_notice_claim(uuid,text)','EXECUTE') AS notice_release`)
+        has_function_privilege(current_user,'native_agents.release_notice_claim(uuid,text)','EXECUTE') AS notice_release,
+        has_table_privilege(current_user,'native_agents.gitlab_mentions','INSERT') AS mention_insert,
+        has_column_privilege(current_user,'native_agents.gitlab_mentions','outcome','UPDATE') AS mention_outcome,
+        has_column_privilege(current_user,'native_agents.gitlab_mentions','run_id','UPDATE') AS mention_run,
+        has_function_privilege(current_user,'native_agents.release_mention_reply(uuid,text,text)','EXECUTE') AS mention_release`)
   ).rows[0];
   if (!grants.insert || !grants.outcome || !grants.evidence)
     throw new Error('native publication receipts unavailable');
@@ -133,6 +139,13 @@ export async function checkNativeStorage(pool: Pool) {
     throw new Error('native follow-ups unavailable');
   if (!grants.mr_insert || !grants.mr_update || !grants.notice_release)
     throw new Error('native merge request records unavailable');
+  if (
+    !grants.mention_insert ||
+    !grants.mention_outcome ||
+    !grants.mention_run ||
+    !grants.mention_release
+  )
+    throw new Error('native GitLab mention records unavailable');
   const storage = nativeStore(pool);
   const workflows = await storage.getStore('workflows');
   if (!workflows) throw new Error('native framework storage unavailable');

@@ -204,6 +204,26 @@ const cases: Case[] = [
     refused: 'CODING_MR_STATUS must be one of off, on',
   },
   {
+    name: 'mentions with status messages',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on', CODING_MR_MENTIONS: 'on' },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'mentions without status messages',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_MENTIONS: 'on' },
+    refused: 'CODING_MR_MENTIONS=on requires CODING_MR_STATUS=on',
+  },
+  {
+    name: 'mentions with coding off',
+    env: { CODING_MR_MENTIONS: 'on' },
+    refused: 'CODING_MR_MENTIONS=on requires CODING_MR_STATUS=on',
+  },
+  {
+    name: 'an unknown mentions value',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on', CODING_MR_MENTIONS: '1' },
+    refused: 'CODING_MR_MENTIONS must be one of off, on',
+  },
+  {
     name: 'draft merge requests without publish',
     env: { ...sandbox, CODING_MR_DRAFT: 'on' },
     refused: 'CODING_MR_DRAFT=on requires CODING_PUBLISH=on',
@@ -551,6 +571,14 @@ describe('the coding switches', () => {
     expect(
       codingConfiguration({ ...publish, CODING_MR_STATUS: 'on' }, { cli: true }),
     ).toMatchObject({ mrStatus: true });
+  });
+
+  it('reports the mentions: off by default, on when set', () => {
+    const status = { ...service, ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on' };
+    expect(codingConfiguration(status, { cli: true })).toMatchObject({ mrMentions: false });
+    expect(
+      codingConfiguration({ ...status, CODING_MR_MENTIONS: 'on' }, { cli: true }),
+    ).toMatchObject({ mrMentions: true });
   });
 
   it('reports the review: off by default, on under advise', () => {

@@ -46,11 +46,13 @@ import {
   buildGitlabRequest,
   decodeRepositoryFileOutput,
   readMergeRequestForReady,
+  readMergeRequestForReply,
   readMergeRequestForStateChange,
   readMergeRequestForUpdate,
   sendGitlabRequest,
   type GitlabFetch,
   type GitlabHttpResult,
+  type MergeRequestForReply,
   type MergeRequestForUpdate,
   type MergeRequestReadyChange,
   type MergeRequestStateCheck,
@@ -853,7 +855,11 @@ export async function handleGitlab(
     // unredacted, right before the write, so a person's text around it is
     // sent back as read; the title stays a person's once they changed it.
     let current:
-      MergeRequestForUpdate | MergeRequestStateCheck | MergeRequestReadyChange | undefined;
+      | MergeRequestForUpdate
+      | MergeRequestStateCheck
+      | MergeRequestReadyChange
+      | MergeRequestForReply
+      | undefined;
     const deadline = AbortSignal.timeout(timeoutMs);
     const shared = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const readOptions = { timeoutMs, signal: shared, fetchImpl: gitlab.fetchImpl };
@@ -876,6 +882,22 @@ export async function handleGitlab(
       );
       if ('refused' in read)
         return refuse(`merge request ${validated.state_event} not sent: ${read.refused}`);
+      current = read;
+    }
+    // A run's reply goes only to an open task merge request; a fixed refusal
+    // (its text is the runtime's own) to any merge request the token reaches.
+    if (validated.kind === 'reply_to_merge_request_discussion' && 'body' in validated) {
+      const read = await readMergeRequestForReply(
+        validated,
+        state.host,
+        gitlab.credential,
+        readOptions,
+      );
+      if ('refused' in read)
+        return {
+          ...refuse(`merge request reply not sent: ${read.refused}`),
+          ...(read.final ? { final: true as const } : {}),
+        };
       current = read;
     }
     if (

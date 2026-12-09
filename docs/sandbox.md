@@ -640,7 +640,10 @@ case, under the plan gate and the run's budget:
 
 - `baseline`, before the first edit: for a defect it shows the reported
   behaviour, so a failing assertion is expected. It records whether every
-  checkout of the case was still at its base revision.
+  checkout of the case was still at its base revision: no change against
+  its recorded base commit, committed or not (a checkout cloned at a
+  merge request's head has the merge base as its base, so a pushed change
+  counts).
 - `candidate`, after the change: it must pass, and publication checks it is
   current.
 - `blocked`, with the reason: a service or fixture the case needs is
@@ -1412,12 +1415,223 @@ message per task merge request in the request's thread, edited in place.
   too) fails the edit, so no second message stays beside it. The agent waits up to
   30 seconds for it (10 for a run's status line).
 
-### Independent review
+### GitLab mentions
+
+With `CODING_MR_MENTIONS=on` (off by default; needs `CODING_MR_STATUS=on`,
+and the tool runtime's `CODING_PUBLISH=on`) a person can ask for one narrow
+change on a task merge request by mentioning the bot in a comment on it.
+
+- **Who reads.** After the status pass, and skipped like it while the agent
+  is fenced or closing, a mention pass at most once a minute reads the
+  pending To-Dos (`mentioned`, `directly_addressed`, 20 of each) of the
+  user behind each GitLab instance that holds an open task merge request
+  record or a queued mention: the token's own user
+  ([the operations](gitlab.md#gitlab-mentions)). A To-Do carries its merge
+  request's description, so a page past the answer's size bound is read
+  once more with 5. A To-Do read that still fails costs only that action's
+  new To-Dos of that pass: the other action's and the queued mentions are
+  answered all the same. To-Dos are the only source; there is no webhook.
+  Several channels may share one GitLab instance (one group token): the
+  pass reads through the first of them (open task merge requests and the
+  most recently read first) that holds the instance now, so a channel that
+  gave GitLab up never keeps the others' mentions unanswered.
+- **Each To-Do once.** `native_agents.gitlab_mentions` holds one row per
+  host and To-Do with its outcome, written before any reply and before the
+  To-Do is marked done. A recorded To-Do is only marked done again (after a
+  restart, or when marking failed), never answered twice. The runtime role
+  may insert rows and change an outcome and its run, nothing else.
+- **The checks, in order.** A To-Do without a comment (a description
+  mention) or whose comment the discussions don't hold is recorded `failed`
+  and closed without a reply. The pass looks the comment up with a trusted
+  read of the discussions that the model's bounds don't trim (each note
+  whole, up to GitLab's own bound of 1 000 000 characters), 20 to a page; a
+  page past the tool runtime's answer bound is read again in pages of 5,
+  and one of those in pages of 1. When an answer was still cut off, a
+  single discussion passes the bound, or the comment is not in the first
+  1 000 discussions, it records nothing and the To-Do stays pending. A comment by
+  the token's own user is `ignored_own`. A comment that doesn't mention the
+  token's user itself is passed over: its To-Do is marked done, nothing is
+  recorded and nothing is replied; a queued mention whose author edited the
+  name out since is recorded `done`, so later passes don't read it again. GitLab gives every member of a mentioned
+  group a `mentioned` To-Do, the token's user too, so `@team please rename
+this helper` to colleagues is no request to the bot. The comment must hold
+  `@<token user>` as a whole GitLab user reference (case-insensitive, not
+  part of an address, not the start of a longer username such as
+  `@<token user>.helper`, and only in Markdown prose: not in a fenced code
+  block of backticks or tildes, of any fence length, also one opened after
+  a list-item or block-quote marker (it ends with its closing fence or its
+  container), and not in a code span of any backtick run's length); the
+  To-Do's action alone
+  never counts. A merge request without an open
+  record of the polling GitLab instance (not a task merge request, one the
+  agent opened before `CODING_MR_STATUS=on`, or another bot user's task
+  merge request on the same host) gets the fixed scope refusal
+  (`refused_scope`); a run never uses another instance's credential or
+  thread. A record of another instance with the same token user is left to
+  that instance's pass. A merge request GitLab no longer answers as
+  `opened` (closed or merged since the last status refresh) gets the fixed
+  scope refusal too, before any run and before the author's role or the
+  thread's workspace is checked. An author below the Developer role in the project,
+  inherited roles included, gets the fixed access refusal
+  (`refused_access`); so does a membership GitLab doesn't answer as the
+  author's own account in the `active` state (`blocked`, `ldap_blocked`
+  and the like) or, where GitLab answers a `membership_state` (GitLab EE),
+  one that is not `active` (`awaiting` approval, for example). The author's role holds for the merge request's
+  project only, while a run's sandbox holds every repository of the
+  thread: a thread whose workspace holds a checkout or git dependency of
+  another project (or records that can't be read) gets the fixed
+  unavailable refusal (`failed`) before any run, and the run checks again
+  before its first step. Refusals are fixed texts of the tool runtime,
+  never model output.
+- **The run.** Otherwise the mention is recorded `queued`, then the agent
+  admits a coding run in the merge request's Slack thread as the request's
+  original requester, with that requester's current authority: an authority
+  the requester no longer has (Slack verified that they left the channel)
+  gets the fixed authority refusal (`refused_authority`), and so does a
+  request Slack shows deleted (a tombstone, or absent from the whole thread
+  read to its last page). Only a mention run's authority check takes a
+  tombstone as deleted and answers a verified revocation as such; every
+  other run's check is unchanged; a Slack failure that may pass, or a thread read
+  cut off before its end, is tried again on a later pass; any other refused
+  admission, for example while a publication of the thread is unconfirmed
+  (`publication_uncertain`), gets the fixed unavailable refusal (`failed`).
+  The comment is the run's approval of one narrow change, so it needs no
+  plan confirmation and offers no `propose_plan` and no question to Slack;
+  its instructions say so, so a thread without a confirmed plan doesn't
+  leave the model waiting for one.
+  The run has its own model conversation and reads no Slack message or
+  file: its prompt holds the merge request's title, description, the
+  comment (its own fenced field, kept whole within its bound; a longer one
+  keeps its head, a marker of the cut, and the passage that mentions the
+  bot, such as a request after a pasted CI log) and the rest
+  of its discussion (the notes nearest the comment, cut first) as untrusted
+  text, and the confirmed plan when the workspace has one. Its instructions
+  leave out the Slack channel's saved memory, and its request names no
+  Slack channel. The Slack requester only decides the run's authority. The run has the sandbox and
+  `publish` only: no reads of other services, no MCP, no Code Mode, no web
+  search, no follow-ups, no handoff, no close or reopen, and no
+  `clone_repository` or `provide_git_dependency` (the tools refuse it too):
+  it works in the merge request's checkout and the checkouts the thread
+  already has. `publish` takes only the mentioned merge request. A busy
+  thread (an active run, a pending publication, a watch's fix run) keeps
+  the mention `queued`; later passes admit it from the table, also once
+  GitLab no longer lists its To-Do (a push of the token's user resolves its
+  pending To-Dos on that merge request); one whose merge request merged or
+  closed in the meantime gets the fixed scope refusal. A pass answers its
+  To-Dos and queued mentions oldest first (by To-Do ID), so a newer
+  instruction runs after an older one. While a mention run is active, a
+  Slack message in the thread never steers it: it is no correction of that
+  run, and the thread is busy.
+- **Resume or rehydrate.** An existing checkout is trusted only against its
+  last confirmed publication of this merge request: a journal entry in the
+  `completed` state whose commit is the remote head it pushed. A failed or
+  open publication left the tree it attempted in the journal, never a
+  published one, so a checkout without a confirmed publication is refused,
+  and so is a failed or open journal entry whose checkout is gone: the
+  entry stays for its recovery in Slack, never replaced by a clone of the
+  remote head.
+  So is a checkout whose tree differs from the confirmed one (a later Slack
+  run left changes): it is neither published nor cloned again, and stays as
+  it is. Both get the fixed unavailable refusal (`failed`), and the work
+  goes on in Slack. A checkout at the merge request's head goes on.
+  Otherwise (a person pushed since, and the checkout holds nothing else, or
+  the checkout is gone) it clones the task branch at the merge request's
+  head into a fresh checkout, refusing a head that moved
+  in between, with the target branch's merge base as its base and no
+  recorded verifications, and records that head and its tree as the
+  publication's, so the push builds on it. The merge request must still be
+  open, from the task branch, in its own project, and target the branch it
+  was opened for (its record's): a retargeted one is refused before the
+  checkout or the journal changes.
+- **Ready stays ready.** A mention run's publication keeps a ready merge
+  request ready: it adds no draft transition, and its pipeline watch doesn't
+  mark it ready again or request reviewers; a CI fix run that continues
+  that watch keeps it so too. A draft is marked ready by the watch as before.
+  The `publish` result tells the model the draft state GitLab confirmed, so
+  a ready merge request with open items is named ready, not draft.
+- **The answer.** The run's answer is one reply in the comment's
+  discussion, sent once through the publication's GitLab instance: its text
+  with a word joiner after every `@` and every HTML entity of it (GitLab
+  decodes entities before it reads a name; whatever Markdown surrounds it,
+  and again at the GitLab write), so it notifies no one, no
+  line starting with `/`, and at most 8 000 characters, with "Pushed
+  <commit link>." for a confirmed publication kept whole and the answer cut
+  first, also when the run stopped at its length limit. A
+  reply whose answer is lost is never sent again. Every reply of a mention
+  run (its answer, its notices below, the fixed refusal) goes through one
+  send: it reads and checks first (the tracked merge request, the
+  unpublished-changes marker, the run's publication receipts for a
+  refusal), and takes the run's one reply claim (`gitlab-reply:<note>`)
+  only immediately before it dispatches the reply to the tool runtime. A
+  reply that failed before that dispatch (a database read, the mention
+  configuration) or that never left the runtime (the agent's check of the
+  runtime's readiness failed or timed out, or the runtime refused it
+  before its POST: its check of the open task merge request failed, a
+  GitLab 503 for example) reached nothing on GitLab: it gives the run's
+  reply claim back (`native_agents.release_mention_reply`, migration
+  `0010`, which also counts the attempt as `gitlab-reply-unsent:<n>`). An
+  answer is retained again, so the thread's later mentions wait instead of
+  getting the refusal. The next mention pass (or a restart) sends each
+  such reply once more through the same checks: it picks the mention runs
+  by their unsent attempt, no reply claim and no acknowledged notice,
+  and the finished runs of a mention not yet settled whose retained answer
+  or recorded notice has no reply claim (the claim's own write failed, so
+  no attempt was counted), whichever run owns the Slack thread by then (the presentation's
+  authority check turns a run whose thread a later Slack run took into the
+  fixed refusal). A stopped or interrupted run's notice (below) is sent
+  again the same way, with its publication lines, and so is the fixed
+  refusal, with its commit link. The tenth such attempt of an answer or
+  notice, or a refusal that no retry changes (the merge request closed or
+  merged), ends in the fixed unavailable refusal; the refusal's own last
+  attempt keeps its claim, so nothing is sent after it. A reply that may
+  have reached GitLab keeps its claim and is never sent twice. Slack only
+  sees the status message: "A GitLab comment by @user asked for a change; working on
+  it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
+  @user." when nothing was pushed. Whatever the run presents, a failure
+  too, goes to that reply; the Slack thread gets no answer of its own (its
+  delivery reads none of the Slack footer's stop or resume markers). A run
+  that stopped without an answer (a failed model call after `publish`, for
+  example) replies with a fixed notice and the same publication lines; so
+  does a run the requester stopped from Slack (`stop` or `cancel`), once,
+  besides the Slack stop's own message. A run whose presentation itself
+  fails (the requester lost the thread meanwhile, or Slack can't be read)
+  still replies once, with the fixed authority or unavailable refusal; so
+  does a run whose answer delivery withheld (the requester's authorization
+  was revoked after the answer was retained): the authority refusal for an
+  authorization reason, the unavailable one otherwise. A run that already
+  pushed to the merge request (a confirmed publication receipt for it)
+  adds its commit link to the refusal, sent as a run's reply to the open
+  task merge request; its answer stays withheld. Its
+  To-Do is done, so nothing else would answer the comment. The refusal
+  takes the run's one reply and, in the same statement, withholds an answer
+  a transient Slack error left retained, so the thread's later mentions
+  don't wait on it; once GitLab confirms the refusal, the status message
+  shows "Replied to a GitLab comment by @user." as after an answer. A
+  restart presents an interrupted mention run that has not taken its reply
+  however long ago it started (other runs only within six hours): its
+  result, its interruption notice or the fixed refusal. "Working on it"
+  is written, and the admission recorded, before the run's presentation
+  starts, so the answer's status edit is always the last.
+- **Inputs.** A mention run's input check covers its own inputs only, and it
+  has none: a file an earlier Slack run of the thread used and that was
+  deleted since doesn't fail it. Its requester, source message and channel
+  are checked at each effect as for any run. A request whose thread Slack
+  no longer has (`thread_not_found`, for example after retention removed
+  it) counts as deleted for a mention run: the authority refusal.
+- **Residual risk.** The thread's live sandbox keeps git-ignored files
+  across runs, and the checks above don't cover them, so a mention run can
+  read unpublished content a Slack run left in a git-ignored file; such
+  files are build output in practice, and the risk is accepted.
 
 `CODING_REVIEW=advise` (needs `CODING_PUBLISH=on`; default `off`) runs a
 reviewer before each push. Once `publish` has checked the verification
 and the plan, a separate model run with a fresh context gets the confirmed
-plan with the original request, the diff against the checkout's base
+plan with the original request (a mention run's reviewer gets the plan
+without it: its report goes to GitLab; it gets the GitLab request the run
+answers instead, fenced as untrusted data, as the current scope that
+supersedes the plan where they differ, also for the scope check; this rule
+is part of that run's review input, so every other review gets the same
+reviewer instructions with `CODING_MR_MENTIONS` on or off), the diff against the checkout's base
 commit (at most 60,000 characters), the "How I verified" checks and the
 repository rule files. It reads the checkouts with the read-only workspace
 tools (`read_file`, `list_files`, `grep`, `file_stat`) for at most 15 steps

@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { renderChannelMemory } from '../../../apps/agent/src/contracts/channel-commands.js';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { backupScenario } from './native-answer-backup-scenario.js';
+import { GITLAB_CONTRACT_VERSION } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
 const repo = process.env.NATIVE_TEST_REPO!;
 const root = process.env.NATIVE_TEST_ROOT!;
 const socketDir = process.env.NATIVE_TEST_PG_SOCKET!;
@@ -109,6 +110,7 @@ if (phase === 'provision') {
         'actions',
         'deliveries',
         'followups',
+        'gitlab_mentions',
         'merge_requests',
         'publications',
         'requests',
@@ -276,7 +278,7 @@ const server = http.createServer(async (req, res) => {
           gitlab: {
             ready: true,
             host: 'gitlab.synthetic.invalid',
-            contractVersion: 12,
+            contractVersion: GITLAB_CONTRACT_VERSION,
           },
         },
       ],

@@ -11,6 +11,8 @@ import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js';
 import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
 import { interruptedPublications } from '../domain/publication/publication-phases.js';
+import { mentionRunReply } from '../domain/publication/mentions.js';
+import { MENTION_NOTICES, unsentMentionNotice } from '../infrastructure/storage/gitlab-mentions.js';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
@@ -20,6 +22,22 @@ import {
   SLACK_MARKDOWN_CHARS,
   splitLongAnswer,
 } from '../domain/delivery/long-answer.js';
+
+/**
+ * A sender's definite "nothing was sent": the request never left (a GitLab
+ * reply that failed before its dispatch, or that the runtime refused before
+ * its POST). The answer goes back to `retained` for a later guarded send;
+ * `final`: no later send will do, so the presentation ends in its fallback.
+ */
+export class AnswerNotSent extends Error {
+  constructor(
+    message: string,
+    readonly final: boolean,
+  ) {
+    super(message);
+    this.name = 'AnswerNotSent';
+  }
+}
 
 type Inspection = {
   delivery: Record<string, unknown> | null;
@@ -55,11 +73,30 @@ export function confirmedStopPublications(
   });
 }
 
+/** A mention run's reply when it stopped without an answer. */
+const MENTION_INTERRUPTED =
+  'This run stopped before it could answer, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.';
+/** A mention run's reply when it was stopped (from Slack) before it answered. */
+const MENTION_CANCELLED =
+  'This run was stopped before it answered, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.';
+/**
+ * A mention run's cancellation reply has its own claim: a Slack stop claims
+ * `notice:cancel` for its Slack message, which must not take the GitLab reply.
+ */
+const MENTION_CANCEL_NOTICE = 'notice:mention-cancel';
+
 function interruptionNotice(
   storageDir: string | undefined,
   run: IdentityRow,
   receipts: Inspection['publications'],
 ) {
+  // A mention run's notice is its GitLab reply: it names each publication of
+  // the run, with a confirmed one's commit link.
+  if (run.accepted.mention)
+    return mentionRunReply(
+      MENTION_INTERRUPTED,
+      (receipts ?? []).filter((receipt) => receipt.run_id === run.run_id),
+    );
   const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
   const projects = interruptedPublications(root, run.run_id, receipts ?? []);
   let notice =
@@ -161,11 +198,27 @@ export function createNativeAgentDelivery(
      * answer is withdrawn like one after a settings change.
      */
     answerable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
+    /**
+     * The sender of `r`'s answer and notices: a mention run's go to GitLab
+     * whatever presents them (`CODING_MR_MENTIONS=on`), any other run's to `send`.
+     */
+    senderFor?(r: IdentityRow, send: NativeAgentSender): NativeAgentSender;
   },
 ) {
   const { row, admit, runModel } = receipts;
   const { authorize, recipient, policyCurrent } = authority;
-  const { track, result, inspect, answerable = async () => true } = callbacks;
+  const {
+    track,
+    result,
+    inspect,
+    answerable = async () => true,
+    senderFor = (_r: IdentityRow, send: NativeAgentSender) => send,
+  } = callbacks;
+  /** Whether `r`'s notice `action` is a mention run's GitLab reply to send again. */
+  const mentionNoticeUnsent = (r: IdentityRow, action: string) =>
+    !!r.accepted.mention &&
+    (MENTION_NOTICES as readonly string[]).includes(action) &&
+    unsentMentionNotice(options.pool, r.run_id, action);
   /** Current recipient authority for an answer in `outcome` (`retained` before
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
@@ -235,6 +288,7 @@ export function createNativeAgentDelivery(
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
+          send = senderFor(r, send);
           let cancelledBefore = (
             await options.pool.query(
               "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
@@ -290,27 +344,43 @@ export function createNativeAgentDelivery(
           const current = asked ? await policyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);
-          const text = cancelled
-            ? CANCEL_NOTICE
-            : question
-              ? answerPreview(
-                  [
-                    question.question,
-                    ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
-                  ].join('\n'),
-                )
-              : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
-          const action = cancelled
-            ? 'notice:cancel'
-            : question
-              ? `notice:question:${question.toolCallId}`
-              : 'notice:failure';
+          // A stopped mention run replies once on GitLab, naming each
+          // publication of the run with a confirmed one's commit link.
+          const mention = cancelled && !!r.accepted.mention;
+          const text = mention
+            ? mentionRunReply(
+                MENTION_CANCELLED,
+                (inspected.publications ?? (await receipts.publicationReceipts(r))).filter(
+                  (receipt) => receipt.run_id === r.run_id,
+                ),
+              )
+            : cancelled
+              ? CANCEL_NOTICE
+              : question
+                ? answerPreview(
+                    [
+                      question.question,
+                      ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
+                    ].join('\n'),
+                  )
+                : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
+          const action = mention
+            ? MENTION_CANCEL_NOTICE
+            : cancelled
+              ? 'notice:cancel'
+              : question
+                ? `notice:question:${question.toolCallId}`
+                : 'notice:failure';
           const post = async () => {
             const admitted = await options.pool.query(
               'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
               [runId, action, actor, digest(text)],
             );
-            if (!admitted.rowCount) return { duplicate: true, notice: action };
+            // A mention run's notice is its GitLab reply: one that never
+            // reached GitLab gave its reply claim back, so it is sent again
+            // (the claim keeps it to one send at a time).
+            if (!admitted.rowCount && !(await mentionNoticeUnsent(r, action)))
+              return { duplicate: true, notice: action };
             if (action === 'notice:failure')
               options.log.warn(
                 asked
@@ -334,6 +404,18 @@ export function createNativeAgentDelivery(
               else options.log.warn(`native notice unconfirmed run_id=${runId} notice=${action}`);
               return { notice: action, outcome: sent.ts ? 'delivered' : 'uncertain' };
             } catch (error) {
+              // Definitely not sent: a later presentation sends it again.
+              if (error instanceof AnswerNotSent) {
+                options.log.warn(
+                  `native notice not sent run_id=${runId} notice=${action} final=${error.final} reason=${reason(error)}`,
+                );
+                return {
+                  notice: action,
+                  outcome: 'unsent',
+                  final: error.final,
+                  reason: error.message,
+                };
+              }
               options.log.warn(
                 `native notice unconfirmed run_id=${runId} notice=${action} reason=${reason(error)}`,
               );
@@ -380,6 +462,7 @@ export function createNativeAgentDelivery(
       return track(
         (async () => {
           const r = await row(runId, actor, owner);
+          send = senderFor(r, send);
           const before = await currentRecipient(r, 'retained');
           if ('withheld' in before) return { outcome: 'withheld', reason: before.withheld };
           // Every executed run records its model before its first segment, so
@@ -431,13 +514,18 @@ export function createNativeAgentDelivery(
             options.log.info(`native delivery policy_changed_delivered run_id=${runId}`);
           try {
             // Read after the claim won: a notice in place of the model's answer
-            // (recorded before it was retained) gets the stopped footer.
-            const markers = (
-              await options.pool.query(
-                "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,'outstanding:length','outstanding:no_answer')",
-                [runId, STOPPED_NO_ANSWER],
-              )
-            ).rows;
+            // (recorded before it was retained) gets the stopped footer. A
+            // mention run's sender takes the text only, so it reads none: a
+            // failed read would leave its answer uncertain before its reply
+            // claim, which no later pass sends.
+            const markers: { action: string }[] = r.accepted.mention
+              ? []
+              : (
+                  await options.pool.query(
+                    "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,'outstanding:length','outstanding:no_answer')",
+                    [runId, STOPPED_NO_ANSWER],
+                  )
+                ).rows;
             const stopped = markers.some((row) => row.action === STOPPED_NO_ANSWER);
             // Above Slack's limit the message carries a preview, and the full
             // answer goes to the thread as a file in the same one-shot delivery.
@@ -496,6 +584,29 @@ export function createNativeAgentDelivery(
               bytes: d.bytes,
             };
           } catch (error) {
+            // Definitely not sent: the answer is retained again.
+            if (error instanceof AnswerNotSent) {
+              const released = await options.pool
+                .query(
+                  "UPDATE native_agents.deliveries SET outcome='retained' WHERE run_id=$1 AND outcome='uncertain' RETURNING run_id",
+                  [runId],
+                )
+                .then(
+                  (result) => !!result.rowCount,
+                  () => false,
+                );
+              if (released) {
+                options.log.warn(
+                  `native delivery not sent run_id=${runId} operation_id=${d.operation_id} final=${error.final} reason=${reason(error)}`,
+                );
+                return {
+                  outcome: 'unsent',
+                  operationId: d.operation_id,
+                  final: error.final,
+                  reason: error.message,
+                };
+              }
+            }
             // Unknown sends stay uncertain and are never retried; say why.
             options.log.warn(
               `native delivery uncertain run_id=${runId} operation_id=${d.operation_id} reason=${reason(error)}`,

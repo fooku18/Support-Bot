@@ -16,9 +16,10 @@ import type { GitLabProjectIdentity } from '../../../src/domain/publication/gitl
 import { configureOutbound } from '../../../src/infrastructure/outbound.js';
 import {
   buildStagingCommit,
+  changedPaths,
   cloneApprovedProject,
+  cloneTaskBranch,
   lsRemoteHead,
-  mirrorChanges,
   pushTaskBranch,
   readIntent,
   writeIntent,
@@ -98,16 +99,22 @@ describe('trusted Git transport (real Git remotes)', () => {
     return { manifest, read: (rel: string) => fs.createReadStream(path.join(dir, rel)) };
   };
 
-  it('keeps bounded, unquoted status paths and observes cancellation', async () => {
+  it('lists unquoted changed paths against a commit, committed ones too, and observes cancellation', async () => {
     const seed = path.join(path.dirname(remote.remoteDir), 'seed');
     const filename = 'a\nと';
     fs.writeFileSync(path.join(seed, filename), '');
     const nested = path.join(seed, ...Array<string>(10).fill('界'.repeat(75)));
     fs.mkdirSync(nested, { recursive: true });
-    // Git's quoted porcelain would exceed the 8 MiB buffered transport limit.
+    // Git's quoted output would exceed the 8 MiB buffered transport limit.
     for (let i = 0; i < 1000; i++) fs.writeFileSync(path.join(nested, String(i)), '');
-    expect(await mirrorChanges(seed, 1)).toEqual([filename]);
-    await expect(mirrorChanges(seed, 1, AbortSignal.abort())).rejects.toThrow();
+    const { changed } = await changedPaths(seed, remote.seedCommit);
+    expect(changed).toHaveLength(1001);
+    expect(changed).toContain(filename);
+    // A clean status is no base: what was committed since is changed too.
+    git(seed, ['add', '-A']);
+    git(seed, ['commit', '-qm', 'later']);
+    expect((await changedPaths(seed, remote.seedCommit)).changed).toHaveLength(1001);
+    await expect(changedPaths(seed, remote.seedCommit, AbortSignal.abort())).rejects.toThrow();
   });
 
   it('selects CI jobs for all paths and keeps removed, changed and unreadable definitions visible', async () => {
@@ -447,6 +454,74 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       expectedRemoteHead: first.commit,
     });
     expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(second.commit);
+  });
+
+  it("clones a task merge request's branch at its head, with the merge base, and publishes on a person's push", async () => {
+    const branch = 'support-agent/1234567890abcdef';
+    const seed = path.join(path.dirname(remote.remoteDir), 'seed');
+    // The agent's earlier publication, then a person's push on top of it.
+    git(seed, ['checkout', '-qb', branch]);
+    fs.writeFileSync(path.join(seed, 'greet.js'), 'agent');
+    git(seed, ['commit', '-qam', 'agent']);
+    fs.writeFileSync(path.join(seed, 'person.txt'), 'person');
+    git(seed, ['add', '-A']);
+    git(seed, ['commit', '-qm', 'person']);
+    git(seed, ['push', '-q', 'origin', branch]);
+    // The target moved since the task branch forked.
+    git(seed, ['checkout', '-q', 'main']);
+    fs.writeFileSync(path.join(seed, 'README.md'), '# moved\n');
+    git(seed, ['commit', '-qam', 'moved']);
+    git(seed, ['push', '-q', 'origin', 'main']);
+    const head = (await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token'))!;
+    const checkoutDir = path.join(work, 'rehydrated');
+    await expect(
+      cloneTaskBranch({
+        ...options,
+        checkoutDir,
+        taskBranch: branch,
+        expectedHead: 'f'.repeat(40),
+      }),
+    ).rejects.toThrow('the task branch moved while it was cloned');
+    fs.rmSync(checkoutDir, { recursive: true, force: true });
+    const { baseCommit } = await cloneTaskBranch({
+      ...options,
+      checkoutDir,
+      taskBranch: branch,
+      expectedHead: head,
+    });
+    expect(baseCommit).toBe(remote.seedCommit);
+    expect(fs.readFileSync(path.join(checkoutDir, 'person.txt'), 'utf8')).toBe('person');
+    await expect(
+      cloneTaskBranch({ ...options, checkoutDir, taskBranch: 'main', expectedHead: head }),
+    ).rejects.toThrow('unapproved task branch');
+    // A mention run's change, published on the remote head it adopted.
+    fs.writeFileSync(path.join(checkoutDir, 'greet.js'), 'mention');
+    const snapshotDir = path.join(work, 'snapshot');
+    fs.mkdirSync(snapshotDir, { recursive: true });
+    for (const file of ['README.md', 'greet.js', 'person.txt'])
+      fs.copyFileSync(path.join(checkoutDir, file), path.join(snapshotDir, file));
+    const staged = await buildStagingCommit({
+      ...options,
+      author,
+      taskBranch: branch,
+      stagingDir: path.join(work, 'mention-staging'),
+      snapshot: manifestOf(snapshotDir),
+      message: 'mention',
+      parentCommit: head,
+    });
+    await pushTaskBranch({
+      ...options,
+      taskBranch: branch,
+      stagingDir: path.join(work, 'mention-staging'),
+      expectedRemoteHead: head,
+    });
+    expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(staged.commit);
+    expect(
+      spawnSync('git', ['rev-parse', `${staged.commit}^`], {
+        cwd: path.join(work, 'mention-staging'),
+        encoding: 'utf8',
+      }).stdout.trim(),
+    ).toBe(head);
   });
 
   it('persists publication intent before remote writes (crash recovery)', () => {

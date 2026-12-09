@@ -639,6 +639,7 @@ export class CiWatchPoller {
       thread: pending.thread,
       fixRun: pending.fixRun,
       pushedAtMs: pending.pushedAtMs,
+      ...(pending.keepReady ? { keepReady: pending.keepReady } : {}),
       now: this.now(),
     });
     writeWatch(this.options.storageDir, workspaceId, watch);
@@ -1525,7 +1526,8 @@ export class CiWatchPoller {
       );
     if (pipeline.status === 'success') {
       const passed = `CI passed: pipeline ${where} of ${mr} succeeded on ${short(watch.sha)}${watch.attempts > 0 ? ` after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'}` : ''}.`;
-      if (this.options.ready)
+      // A mention run's change on a ready merge request leaves it as it is.
+      if (this.options.ready && !(watch.keepReady && !wasDraft))
         await this.markReady(workspaceId, stored, watch, wasDraft, passed, hooks, seen);
       throw new WatchEnd('passed', `${passed} ${WATCH_ENDS}.`);
     }

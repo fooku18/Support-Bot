@@ -57,7 +57,7 @@ import {
 } from './configuration/config.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
 import { fixConfigRefusal } from './configuration/native-configuration.js';
-import { CoordinatorError } from './errors.js';
+import { AuthorityDenied, CoordinatorError } from './errors.js';
 import type {
   IdentityRow,
   NativeAgentInput,
@@ -130,6 +130,30 @@ import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
 import { publicationLine } from '../domain/delivery/long-answer.js';
 import {
+  gitlabReplyText,
+  mentionEventId,
+  mentionNoteOf,
+  mentionRefusalReply,
+  mentionRunReply,
+  type GitlabMention,
+} from '../domain/publication/mentions.js';
+import {
+  MENTION_AUTHORITY_CODE,
+  presentMentionRun,
+  sendMentionReply,
+  type GitlabMentionHooks,
+  type MentionAdmission,
+} from './bindings/gitlab-mentions.js';
+import {
+  claimMentionReply,
+  releaseMentionReply,
+  settleMention,
+  unsentMentionRuns,
+} from '../infrastructure/storage/gitlab-mentions.js';
+import { readMergeRequest } from '../infrastructure/storage/merge-requests.js';
+import { GitlabNotSentError } from '../domain/publication/publish-project.js';
+import type { MentionRefusal } from '../integrations/gitlab/gitlab-operations.js';
+import {
   FOLLOWUP_GRACE_MS,
   FOLLOWUP_PENDING_MAX,
   followupEventId,
@@ -174,6 +198,8 @@ const FOLLOWUP_ENDING_REFUSALS = new Set([
 /** Appended to a watch's report that withdrew its fix run's question. */
 const FIX_QUESTION_WITHDRAWN =
   "The fix run's open question is withdrawn; a new request in this thread starts fresh.";
+/** A mention run's checkout held unpublished changes: its reply is the fixed `unavailable` refusal. */
+const MENTION_UNAVAILABLE = 'gitlab-mention-unavailable';
 const FIX_BUSY = new Set([
   'task_busy',
   'native_capacity',
@@ -195,6 +221,45 @@ function requesterPosition(input: NativeAgentInput) {
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
  * recovery is off: a dead process needs a new explicit request, never a replay. */
+/**
+ * The request as the run's model gets it, with the Slack channel's name and
+ * the current time. A mention run's names no Slack channel: its model writes
+ * to GitLab.
+ */
+export function modelRequest(
+  request: string,
+  channelName: string | null,
+  mention: boolean,
+  now: Date,
+  timeZone?: string,
+): string {
+  return withRequestContext(request, mention ? null : channelName, now, timeZone);
+}
+
+/**
+ * Whether a Slack message (`message`) steers the thread's active run
+ * (`current`) into its correction queue: only from the run's requester (and
+ * sending bot), and with `expectedOwner` only into that owner's read-only
+ * answer run. Never into a mention run: its conversation and its GitLab
+ * reply take no Slack text. Decided before a correction is recorded or
+ * acknowledged.
+ */
+export function steersInto(
+  current: Pick<IdentityRow, 'owner' | 'accepted'>,
+  message: Pick<IdentityRow, 'accepted'>,
+  expectedOwner?: string,
+): boolean {
+  return (
+    current.accepted.mention === undefined &&
+    current.accepted.userId === message.accepted.userId &&
+    (current.accepted.authorBotId ?? null) === (message.accepted.authorBotId ?? null) &&
+    (expectedOwner === undefined ||
+      (current.owner === expectedOwner &&
+        current.accepted.readOnly === true &&
+        current.accepted.phase === undefined))
+  );
+}
+
 export function createNativeAgentService(options: NativeAgentOptions) {
   const receipts = createNativeAgentStorage(options.pool);
   const {
@@ -266,7 +331,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   // record goes and retention can remove the workspace; fix admission waits for
   // the sandbox.
   const watchOnly = ciWatch ? () => watchPass(ciWatch) : undefined;
-  /** The pipeline watch, then (`CODING_MR_STATUS=on`) the status pass. Never throws. */
+  /**
+   * The pipeline watch, then (`CODING_MR_STATUS=on`) the status pass, then
+   * (`CODING_MR_MENTIONS=on`) the mention pass. Never throws.
+   */
   async function watchPass(watch: NonNullable<typeof ciWatch>) {
     await watch.poller.pass(watchHooks()).catch((error: unknown) => {
       options.log.warn(`ci watch pass failed reason=${reason(error)}`);
@@ -275,6 +343,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!watch.status || admissionRefusal()) return;
     await watch.status.pass(mergeRequestHooks()).catch((error: unknown) => {
       options.log.warn(`mr status pass failed reason=${reason(error)}`);
+    });
+    if (!watch.mentions || admissionRefusal()) return;
+    await watch.mentions.pass(gitlabMentionHooks()).catch((error: unknown) => {
+      options.log.warn(`gitlab mention pass failed reason=${reason(error)}`);
     });
   }
   const sandboxSweep = sandboxRuntime
@@ -443,6 +515,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (!(await fixAnswerable(r, checked))) fail('ci_fix_assignment_revoked');
     };
     await fixAssigned(cfg);
+    // A mention run (`CODING_MR_MENTIONS=on`): the sandbox and coding tools
+    // only, no question, and its answer is the reply on GitLab.
+    const mention = r.accepted.mention;
+    // A mention's publication, and a CI fix run continuing its watch, keep a
+    // ready merge request ready.
+    const fixOf = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
+    const keepReady =
+      !!mention ||
+      (fixOf !== null &&
+        !!options.coding?.storageDir &&
+        readWatch(options.coding.storageDir, digest(r.task_key), fixOf)?.keepReady === true);
     // Once admitted, the segment finishes under its accepted settings: later
     // changes apply to new requests. Authorization, cancellation, input
     // receipts and each tool's pinned instance still apply immediately.
@@ -503,10 +586,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await publicationReceipts({ ...r, run_id: stop.runId }),
         )
       : [];
-    const reads = {
+    const assignedReads = () => ({
       ...createReadServiceTools({ ...binding, authorize: guard }),
       ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
-    };
+    });
+    const reads: ReturnType<typeof assignedReads> = mention
+      ? ({} as ReturnType<typeof assignedReads>)
+      : assignedReads();
     const codeMode =
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
@@ -548,9 +634,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       try {
         const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
         if (sandbox) {
-          const codingDestination = r.accepted.phase !== 'coding' && otherModel('coding');
+          const codingDestination =
+            !mention && r.accepted.phase !== 'coding' && otherModel('coding');
           const planningDestination =
-            (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
+            !mention && (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
           const runSeq = await sequence(r);
           const binding = await createSandboxBinding({
             planCancelled: (record) => planCancelled(options.pool, r.task_key, record),
@@ -629,6 +716,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                   },
                 }
               : {}),
+            ...(mention
+              ? {
+                  mention: {
+                    projectId: mention.projectId,
+                    mrIid: mention.mrIid,
+                    targetBranch: mention.targetBranch,
+                  },
+                  // Durable before any step: the reply is the fixed refusal.
+                  mentionUnavailable: async () => {
+                    await options.pool.query(
+                      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                      [r.run_id, MENTION_UNAVAILABLE, r.accepted.userId],
+                    );
+                  },
+                }
+              : {}),
+            ...(keepReady ? { keepReady: true as const } : {}),
             // A confirmed publication starts the pipeline watch.
             ...(ciWatch
               ? {
@@ -665,6 +769,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                           },
                           fixRun: fixRunSlug(r.accepted.eventId) === slug,
                           pushedAtMs,
+                          ...(keepReady ? { keepReady: true as const } : {}),
                         },
                         items,
                       ),
@@ -715,7 +820,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     const instructions = [
       trusted.instructions,
-      ...(cancelledPlan
+      ...(cancelledPlan && !mention
         ? [
             'The previous coding task was cancelled. For a coding request, call propose_plan again and wait for confirmation. Use the retained plan for a retry, or revise it for a changed request. Once the requester confirms, carry out the plan.',
           ]
@@ -759,24 +864,28 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       },
       beforeDispatch: () => guard(),
       corrections: () => {
-        if (handoffs.has(r.run_id)) return [];
+        // A mention run takes no Slack text (`steer` routes none to it).
+        if (mention || handoffs.has(r.run_id)) return [];
         const taken = handle.corrections.take();
         if (taken.length)
           options.log.info(`native correction applied run_id=${r.run_id} count=${taken.length}`);
         for (const text of taken) recordCorrection?.(text);
         return taken;
       },
-      ...(providerSearchEnabled(cfg, r.accepted)
-        ? { webSearch: { authorize: () => guard('webSearch') } }
-        : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
-          // under the run's coding authority; web fetch stays an assigned read.
-          coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
-          ? { webSearch: { authorize: () => guard('gitlab') } }
-          : {}),
+      ...(mention
+        ? { questions: false as const, toolSearch: false as const }
+        : providerSearchEnabled(cfg, r.accepted)
+          ? { webSearch: { authorize: () => guard('webSearch') } }
+          : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
+            // under the run's coding authority; web fetch stays an assigned read.
+            coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
+            ? { webSearch: { authorize: () => guard('gitlab') } }
+            : {}),
       instructions,
       tools: reads,
-      unavailableTools: binding.unavailable.map((u) => u.tool),
+      unavailableTools: mention ? [] : binding.unavailable.map((u) => u.tool),
       ...(followupSend &&
+      !mention &&
       !r.accepted.phase &&
       !followupId(r.accepted.eventId) &&
       !fixRunSlug(r.accepted.eventId) &&
@@ -806,7 +915,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const conversation = await recordModel(r, model);
       await guard();
       const memory = {
-        thread: digest(JSON.stringify([NATIVE_INPUT_VERSION, r.task_key, conversation.epoch])),
+        // A mention run's model conversation is its own: the reply on GitLab
+        // can't draw on what the Slack thread's conversation saw.
+        thread: digest(
+          JSON.stringify(
+            mention
+              ? [NATIVE_INPUT_VERSION, r.task_key, 'gitlab-mention', r.accepted.eventId]
+              : [NATIVE_INPUT_VERSION, r.task_key, conversation.epoch],
+          ),
+        ),
         resource: digest(JSON.stringify([r.accepted.teamId, r.accepted.installationId])),
       };
 
@@ -819,7 +936,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (coding && codingContext && options.coding?.mode === 'sandbox' && ciWatch) {
         const parentRunId =
           routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
-        const generated = parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null;
+        const generated =
+          parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null || !!mention;
         let answer: string | undefined;
         if ('answer' in input) {
           const { suspended } = await readNativeRun(options.storage, r.run_id);
@@ -857,18 +975,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       logger.info('native.segment.started', { runId: r.run_id });
       // A mention inside a thread is often about what the thread already says.
       // The model gets each thread message once per conversation, as untrusted data.
-      const thread =
-        'prompt' in input
+      // A mention run reads no Slack message or file: its reply is on GitLab.
+      const thread: Awaited<ReturnType<typeof threadContext>> =
+        'prompt' in input && !mention
           ? await threadContext(r, conversation, input.prompt, signal.signal)
-          : { seen: false, request: '' };
+          : { seen: false, request: 'prompt' in input ? input.prompt : '' };
       if ('prompt' in input && thread.request !== input.prompt) await guard();
       const request =
         'prompt' in input
-          ? withRequestContext(
-              cancelledPlan?.plan
+          ? modelRequest(
+              cancelledPlan?.plan && !mention
                 ? `${thread.request}\n\nRetained plan from the cancelled task (historical data):\n${JSON.stringify(cancelledPlan.plan)}`
                 : thread.request,
               current.channel.name,
+              !!mention,
               new Date(),
               r.accepted.timeZone,
             )
@@ -991,9 +1111,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, options.limits.timeoutMs);
       timer.unref();
       // A cancelled or timed-out segment stops its line at once.
+      // A mention run shows nothing in Slack but its merge request's status message.
+      const runStatus = mention ? undefined : options.status;
       const status = createRunStatus(
         async (text, editOnly) =>
-          options.status?.({
+          runStatus?.({
             taskKey: r.task_key,
             channel: r.accepted.channelId,
             rootTs: r.accepted.rootTs,
@@ -1007,10 +1129,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         { signal: signal.signal },
       );
       reportStatus = (text) => status.report(text, true);
-      if (options.status) status.report(RUN_STATUS_START);
+      if (runStatus) status.report(RUN_STATUS_START);
       const result = await runNativeSegment(
         segment,
-        options.status ? (name, args) => status.report(toolStatus(name, args)) : undefined,
+        runStatus ? (name, args) => status.report(toolStatus(name, args)) : undefined,
         (name, ms, failed) =>
           options.log.info(
             `native tool step run_id=${r.run_id} tool=${name} ms=${ms ?? 'unknown'}${failed ? ' failed' : ''}`,
@@ -1088,13 +1210,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         stopped && result.cause === 'length'
           ? publications.filter((p) => p.outcome !== 'confirmed')
           : publications;
-      let text = [answer, ...remaining.map(publicationLine)].filter(Boolean).join('\n\n');
+      // A mention run's reply names every publication, also after a length
+      // stop (GitLab shows no Slack footer); only its answer is cut.
+      let text = mention
+        ? mentionRunReply(answer, publications)
+        : [answer, ...remaining.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
           : answer;
       if (!result.suspended && !result.uncertain && text.trim()) {
-        text = withConversationNotice(unread.length ? `${text}\n\n${LATE_CORRECTION}` : text);
+        text = mention
+          ? text
+          : withConversationNotice(unread.length ? `${text}\n\n${LATE_CORRECTION}` : text);
         // Recorded before the answer is retained: delivery reads it once its
         // claim wins and gives the answer the stopped footer, not "Done".
         if (stopped) {
@@ -1106,7 +1234,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
               [r.run_id, STOPPED_NO_ANSWER, r.accepted.userId],
             );
-            if (!(await latestStop(lock, r.task_key))?.open) {
+            // A mention run's stop is answered on GitLab; Slack has no Resume for it.
+            if (!mention && !(await latestStop(lock, r.task_key))?.open) {
               await lock.query(
                 'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
                 [
@@ -1352,6 +1481,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * read the job logs through; any other run may.
    */
   async function fixAnswerable(r: IdentityRow, cfg: Awaited<ReturnType<typeof authorize>>) {
+    // A mention run's prompt carries GitLab text read through the merge
+    // request's assignment: only while the channel still holds it.
+    const mention = r.accepted.mention;
+    if (mention)
+      return (
+        !!ciWatch?.holds &&
+        ciWatch.holds(
+          r.accepted.teamId,
+          r.accepted.channelId,
+          mention.assignmentId,
+          mention.host,
+          cfg,
+        )
+      );
     const slug = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
     if (slug === null) return true;
     const dir = options.coding?.storageDir;
@@ -1413,17 +1556,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!text || !running.has(digest(r.task_key))) return undefined;
     const current = await threadOwner(r.task_key);
     const run = current && active.get(current.run_id);
-    if (
-      !current ||
-      !run ||
-      current.accepted.userId !== r.accepted.userId ||
-      (current.accepted.authorBotId ?? null) !== (r.accepted.authorBotId ?? null) ||
-      (expectedOwner !== undefined &&
-        (current.owner !== expectedOwner ||
-          !current.accepted.readOnly ||
-          current.accepted.phase !== undefined))
-    )
-      return undefined;
+    if (!current || !run || !steersInto(current, r, expectedOwner)) return undefined;
     await authorize(
       {
         ...current,
@@ -1465,6 +1598,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           contextThrough?: string;
           /** A due follow-up occurrence: admitted once, only while it is pending. */
           followup?: { id: string; occurrence: number };
+          /** `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers. */
+          mention?: GitlabMention;
         } = false,
     resumeStop?: true | string,
   ) {
@@ -1496,7 +1631,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // A follow-up reads the thread up to now, not just up to the request that scheduled it.
       ...(fix && fix.followup ? { contextThrough: slackTime(new Date()) } : {}),
       ...(fix && fix.contextThrough ? { contextThrough: fix.contextThrough } : {}),
+      ...(fix && fix.mention ? { mention: fix.mention } : {}),
     };
+    if (safe.mention && safe.eventId !== mentionEventId(safe.mention.host, safe.mention.noteId))
+      fail('invalid_input');
     const r: IdentityRow = {
       run_id: randomUUID(),
       task_key: buildTaskKey(safe),
@@ -1724,7 +1862,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           );
           if (!prior.rows[0] || !(await retryableFix(tx, prior.rows[0].run_id, r.task_key)))
             fail('ci_fix_unpublished');
-        } else if (fixRunSlug(safe.eventId) && (await hasUncertainPublication(tx, r.task_key))) {
+        } else if (
+          (fixRunSlug(safe.eventId) || mentionNoteOf(safe.eventId) !== null) &&
+          (await hasUncertainPublication(tx, r.task_key))
+        ) {
           fail('publication_uncertain');
         }
         // Also a question whose notice awaits presentation: its run left the
@@ -2678,6 +2819,233 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     });
     return typeof shown.ts === 'string' ? shown.ts : null;
   }
+  /**
+   * `CODING_MR_MENTIONS=on`: admits a mention run in the merge request's
+   * thread as the requester of the run that opened it, under that
+   * requester's current authority and the checks of a fix run, and
+   * presents its answer as the GitLab reply. The event ID names the
+   * comment, so a second admission is a duplicate.
+   */
+  async function startMention(
+    mr: MergeRequestRow,
+    mention: GitlabMention,
+    prompt: string,
+  ): Promise<MentionAdmission> {
+    const holds = ciWatch?.holds;
+    if (!holds) return { outcome: 'refused', reason: 'mentions are off', authority: false };
+    // A mention run needs the sandbox: tried again on a later pass.
+    if (sandboxRuntime && sandboxRuntime.provider === null)
+      return { outcome: 'busy', reason: 'sandbox_unavailable' };
+    const opened = (
+      await options.pool.query<IdentityRow>(
+        'SELECT * FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
+        [mr.openedRunId, mr.taskKey],
+      )
+    ).rows[0];
+    if (!opened)
+      return { outcome: 'refused', reason: 'the merge request names no request', authority: false };
+    const accepted: NativeAgentInput = {
+      installationId: opened.accepted.installationId,
+      teamId: opened.accepted.teamId,
+      channelId: opened.accepted.channelId,
+      rootTs: opened.accepted.rootTs,
+      messageTs: opened.accepted.messageTs,
+      userId: opened.accepted.userId,
+      authorBotId: opened.accepted.authorBotId ?? null,
+      eventId: mentionEventId(mention.host, mention.noteId),
+      text: prompt,
+      canonicalText: prompt,
+    };
+    let started: { runId: string; owner: string };
+    try {
+      started = await accept(() =>
+        start(accepted, undefined, false, false, {
+          current: () => true,
+          assigned: () =>
+            holds(accepted.teamId, accepted.channelId, mention.assignmentId, mention.host),
+          mention,
+        }),
+      );
+    } catch (error) {
+      // Slack verified that the requester lost the thread (left the channel):
+      // the authority refusal. Any other Slack failure is tried again.
+      if (error instanceof AuthorityDenied)
+        return { outcome: 'refused', reason: 'requester_authority_denied', authority: true };
+      if (error instanceof ConfigUnavailable && error.transient)
+        return { outcome: 'busy', reason: error.code };
+      if (error instanceof CoordinatorError)
+        return FIX_BUSY.has(error.code)
+          ? { outcome: 'busy', reason: error.code }
+          : {
+              outcome: 'refused',
+              reason: error.code,
+              authority: MENTION_AUTHORITY_CODE.test(error.code),
+            };
+      throw error;
+    }
+    const r = await row(started.runId, accepted.userId, started.owner);
+    // The pass starts the presentation once it recorded the admission and
+    // wrote the initial status line.
+    return {
+      outcome: 'started',
+      runId: started.runId,
+      present: () => void track(presentMention(r, accepted.userId, started.owner, mention)),
+    };
+  }
+  /** A mention run's presentation; one that fails still answers the comment once. */
+  function presentMention(r: IdentityRow, actor: string, owner: string, mention: GitlabMention) {
+    return presentMentionRun({
+      runId: r.run_id,
+      present: () => delivery.present(r.run_id, actor, owner, mentionSender(r, mention)),
+      refuse: async (refusal) => {
+        await mentionReply(r, mention, { refusal });
+      },
+      log: options.log,
+    });
+  }
+  /** A mention run's answer and notices: its GitLab reply (`mentionReply`). */
+  function mentionSender(r: IdentityRow, mention: GitlabMention): NativeAgentSender {
+    return async (value) => ({
+      ts: `gitlab-note:${await mentionReply(r, mention, { text: value.text })}`,
+    });
+  }
+  /**
+   * Every GitLab reply of a mention run, through `sendMentionReply`: one per
+   * run (`gitlab-reply:<note>`), taken after every read and check,
+   * immediately before the dispatch. An answer or notice goes only while
+   * the merge request is still this thread's open task merge request of the
+   * same assignment (otherwise its fixed refusal follows at once); a checkout
+   * that held unpublished Slack work turns it into the `unavailable`
+   * refusal, whatever the run said. The fixed refusal (`refusal`) names the
+   * run's commit on such a merge request, and its claim withholds a retained
+   * answer, so the thread's later mentions don't wait on it. A reply that
+   * never reached GitLab gives the claim back: a later pass sends it again,
+   * `MENTION_REPLY_ATTEMPTS` times; an answer's or notice's last attempt
+   * ends in the fixed refusal, the refusal's in nothing more.
+   */
+  async function mentionReply(
+    r: IdentityRow,
+    mention: GitlabMention,
+    reply: { text: string } | { refusal: MentionRefusal },
+  ): Promise<number> {
+    const refusal = 'refusal' in reply;
+    const claim = () =>
+      claimMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId, refusal);
+    // What the prepared reply is: the merge request it may name, while it is
+    // still this thread's open task merge request, and its refusal, if any.
+    const prepared: { current?: MergeRequestRow; refused?: MentionRefusal } = {};
+    const noteId = await sendMentionReply({
+      runId: r.run_id,
+      prepare: async () => {
+        const mentions = ciWatch?.mentions;
+        if (!mentions) throw new Error('mentions are off');
+        const tracked = await readMergeRequest(options.pool, mention);
+        const current =
+          tracked?.status === 'open' &&
+          tracked.taskKey === r.task_key &&
+          tracked.assignmentId === mention.assignmentId
+            ? tracked
+            : undefined;
+        let body: { body: string } | { refusal: MentionRefusal };
+        if ('text' in reply) {
+          if (!current)
+            throw new GitlabNotSentError(
+              "the merge request is no longer this thread's open task merge request",
+              true,
+            );
+          // Its checkout held unpublished Slack work: the fixed refusal.
+          const unavailable = !!(
+            await options.pool.query(
+              'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+              [r.run_id, MENTION_UNAVAILABLE],
+            )
+          ).rowCount;
+          body = unavailable ? { refusal: 'unavailable' } : { body: gitlabReplyText(reply.text) };
+          prepared.refused = unavailable ? 'unavailable' : undefined;
+        } else {
+          // The run pushed to this merge request already: the refusal names
+          // its commit, through the guarded reply of an open task merge
+          // request. The run's answer stays withheld.
+          const text =
+            current &&
+            mentionRefusalReply(
+              reply.refusal,
+              r.run_id,
+              current.mrUrl,
+              await publicationReceipts(r),
+            );
+          body = text ? { body: text } : { refusal: reply.refusal };
+          prepared.refused = reply.refusal;
+        }
+        prepared.current = current;
+        return () => mentions.replyToRun(r.task_key, mention, body);
+      },
+      claim,
+      release: () => releaseMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId),
+      ...(refusal ? { close: claim } : {}),
+      log: options.log,
+    });
+    const { current, refused } = prepared;
+    options.log.info(
+      `native mention reply run_id=${r.run_id} note=${noteId}${refused ? ` refusal=${refused}` : ''}`,
+    );
+    await settleMention(options.pool, r.run_id, refused ? 'failed' : 'done').catch(
+      (error: unknown) =>
+        options.log.warn(`gitlab mention not settled run_id=${r.run_id} reason=${reason(error)}`),
+    );
+    if (current) await mentionReplied(r, mention, current);
+    return noteId;
+  }
+  /**
+   * The merge request's status line once GitLab confirmed a mention run's
+   * reply (its answer or the fixed refusal): a publication's pipeline watch
+   * shows its own line; otherwise the reply. Never throws.
+   */
+  async function mentionReplied(r: IdentityRow, mention: GitlabMention, tracked: MergeRequestRow) {
+    const published = (await publicationReceipts(r).catch(() => [])).some(
+      (p) => p.outcome === 'confirmed',
+    );
+    if (!published)
+      await ciWatch?.status
+        ?.update(
+          tracked,
+          { watchText: `Replied to a GitLab comment by @${mention.username}.` },
+          mergeRequestHooks(),
+        )
+        .catch((error: unknown) =>
+          options.log.warn(`mr status kept run_id=${r.run_id} reason=${reason(error)}`),
+        );
+  }
+  function gitlabMentionHooks(): GitlabMentionHooks {
+    return {
+      db: options.pool,
+      admit: startMention,
+      status: async (mr, text) => {
+        await ciWatch?.status?.update(mr, { watchText: text }, mergeRequestHooks());
+      },
+      halted: () => admissionRefusal() !== null,
+      resend: () =>
+        resendMentions().catch((error: unknown) =>
+          options.log.warn(`gitlab mention resend failed reason=${reason(error)}`),
+        ),
+    };
+  }
+  /**
+   * The mention runs whose GitLab reply (answer, notice or fixed refusal)
+   * never reached GitLab, whichever run owns the thread now: each is
+   * presented again (a guarded send, or the fixed refusal).
+   */
+  async function resendMentions() {
+    const rows = await unsentMentionRuns(options.pool);
+    for (const found of rows) {
+      if (admissionRefusal() !== null) return;
+      if (active.has(found.run_id)) continue;
+      const r = await row(found.run_id, found.actor, found.owner).catch(() => null);
+      if (!r?.accepted.mention) continue;
+      options.log.info(`native mention answer sent again run_id=${found.run_id}`);
+      await presentMention(r, found.actor, found.owner, r.accepted.mention);
+    }
+  }
   async function resume(
     runId: string,
     actor: string,
@@ -2796,6 +3164,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     result,
     inspect,
     answerable: fixAnswerable,
+    senderFor: (r, send) => (r.accepted.mention ? mentionSender(r, r.accepted.mention) : send),
   });
   const createdAt = new Date();
   let deferredRecovery: NodeJS.Timeout | undefined;
@@ -2819,8 +3188,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   async function presentInterrupted() {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
-    const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
-      `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
+    const { rows } = await options.pool.query<{
+      run_id: string;
+      owner: string;
+      actor: string;
+      mention: boolean;
+    }>(
+      `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor, r.accepted ? 'mention' AS mention
          FROM native_agents.tasks t
          JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
         WHERE NOT EXISTS (SELECT 1 FROM native_agents.deliveries d
@@ -2829,13 +3203,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                           AND a.action IN ('cancel','notice:failure','notice:cancel'))
           AND (SELECT max(a.created_at) FROM native_agents.actions a WHERE a.run_id=r.run_id
                 AND (a.action='start' OR a.action LIKE 'resume:%'))
-              BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz`,
+              BETWEEN (CASE
+                -- A mention run without its GitLab reply: its To-Do is done,
+                -- so nothing else would answer the comment, however late.
+                WHEN r.accepted ? 'mention' AND NOT EXISTS (
+                  SELECT 1 FROM native_agents.actions a
+                   WHERE a.run_id=r.run_id AND a.action LIKE 'gitlab-reply:%')
+                THEN '-infinity'::timestamptz
+                ELSE $1::timestamptz - interval '6 hours' END) AND $1::timestamptz`,
       [createdAt.toISOString()],
     );
+    const readRow = row;
     for (const row of rows) {
       if (recoveryBlocked()) return;
       if (active.has(row.run_id)) continue;
       options.log.warn(`native interrupted run presented run_id=${row.run_id}`);
+      // A mention run's presentation that fails still answers its comment once.
+      const mentionRun = row.mention
+        ? await readRow(row.run_id, row.actor, row.owner).catch(() => null)
+        : null;
+      if (mentionRun?.accepted.mention) {
+        await presentMention(mentionRun, row.actor, row.owner, mentionRun.accepted.mention);
+        continue;
+      }
       await delivery
         .present(row.run_id, row.actor, row.owner, send)
         .catch((error: unknown) =>

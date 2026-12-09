@@ -8,7 +8,9 @@ import type { Pool, PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { readSecret } from '../../src/infrastructure/secret.js';
 import { maintenanceConnection } from '../../src/bootstrap/maintenance.js';
+import { AuthorityDenied } from '../../src/application/errors.js';
 import {
+  adapterAuthority,
   adapterTimeoutMs,
   holdExecutionLease,
   nativeAdapterCall,
@@ -141,6 +143,22 @@ it('waits 10 s for a run status line and 30 s for a merge request status message
   expect(adapterTimeoutMs('/native-mr-status')).toBe(30000);
   expect(adapterTimeoutMs('/native-delivery')).toBe(180000);
   expect(adapterTimeoutMs('/native-authority/check')).toBe(90000);
+});
+
+it("types the adapter's verified revocation (403) and keeps any other failure as it is", async () => {
+  const failing = (code: string) =>
+    adapterAuthority(async () => {
+      throw Object.assign(new Error('native adapter authority unavailable'), { code });
+    });
+  await expect(failing('HTTP_403')({})).rejects.toBeInstanceOf(AuthorityDenied);
+  for (const code of ['HTTP_503', 'HTTP_500'])
+    await expect(failing(code)({})).rejects.not.toBeInstanceOf(AuthorityDenied);
+  const routes: string[] = [];
+  await adapterAuthority(async (route) => {
+    routes.push(route);
+    return { ok: true };
+  })({ userId: 'U1' });
+  expect(routes).toEqual(['/native-authority/check']);
 });
 
 it('marks an adapter call that surely did not reach the adapter, and only that', async () => {

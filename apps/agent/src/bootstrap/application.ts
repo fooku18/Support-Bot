@@ -22,6 +22,7 @@ import { createNativeMessageClient } from '../integrations/slack/message-client.
 import { assertCodeModeRuntime } from '../mastra/tools/code-mode.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
 import { createStageLogger, type StageLogger } from '../infrastructure/logger.js';
+import { AuthorityDenied } from '../application/errors.js';
 import { reason } from '../application/agent-support.js';
 import { configureOutbound } from '../infrastructure/outbound.js';
 
@@ -89,6 +90,22 @@ export function nativeAdapterCall(adapterUrl: string, token: string) {
         ...(response.status === 401 || response.status === 404 ? { notSent: true } : {}),
       });
     return response.json();
+  };
+}
+
+/**
+ * The Slack adapter's authority check. Its 403 (Slack verified that the
+ * requester has no authority any more) is `AuthorityDenied`; any other
+ * failure stays as it is, tried again by callers that retry.
+ */
+export function adapterAuthority(adapter: (route: string, body?: unknown) => Promise<unknown>) {
+  return async (identity: unknown): Promise<void> => {
+    try {
+      await adapter('/native-authority/check', identity);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'HTTP_403') throw new AuthorityDenied();
+      throw error;
+    }
   };
 }
 
@@ -315,6 +332,7 @@ export async function startNativeAnswerProcess(
                       mrReviewers: coding.mrReviewers,
                       review: coding.review,
                       mrStatus: coding.mrStatus,
+                      mrMentions: coding.mrMentions,
                     }
                   : {}),
               }),
@@ -334,9 +352,7 @@ export async function startNativeAnswerProcess(
           messages,
           ...(webReader ? { web: { reader: webReader } } : webRuntime ? { web: webRuntime } : {}),
         }),
-        authority: async (identity) => {
-          await adapter('/native-authority/check', identity);
-        },
+        authority: adapterAuthority(adapter),
         requestText: async (identity) => {
           const result = (await adapter('/native-authority/request-text', identity)) as {
             text?: unknown;

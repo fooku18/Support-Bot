@@ -12,6 +12,7 @@ import {
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
 import {
+  GitlabAnswerTooLarge,
   isGitlabRefusal,
   normalizeGitlabOutput,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
@@ -29,6 +30,7 @@ import type { EffectiveGitlab } from '../../integrations/tools/tool-profile.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import type { SandboxRuntime } from './sandbox-runtime.js';
 import { TaskCompletionSweep, type AssignedGitlab } from './task-completion.js';
+import { GitlabMentions } from './gitlab-mentions.js';
 import { CiWatchPoller } from './ci-watch.js';
 import { MergeRequestStatus } from './mr-status.js';
 import { readWatch } from '../../domain/publication/ci-watch.js';
@@ -97,6 +99,16 @@ export interface CodingBinding {
     assigned(workspaceId: string, slug: string, cfg?: CoordinatorConfig): Promise<boolean>;
     /** `CODING_MR_STATUS=on`: the task merge requests and their status messages. */
     status?: MergeRequestStatus;
+    /** `CODING_MR_MENTIONS=on`: the mention pass and a mention run's reply. */
+    mentions?: GitlabMentions;
+    /** With `mentions`: whether the channel holds `instanceId` on `host` in `cfg` (a mention run's). */
+    holds?(
+      teamId: string,
+      channelId: string,
+      instanceId: string,
+      host: string,
+      cfg?: CoordinatorConfig,
+    ): Promise<boolean>;
   };
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
@@ -185,7 +197,7 @@ async function gitlabCall(
       throw new UncertainOutcomeError(
         `GitLab ${operation.kind} was sent, but its answer is incomplete; its outcome is unconfirmed`,
       );
-    throw new Error('GitLab evidence incomplete');
+    throw new GitlabAnswerTooLarge();
   }
   return normalizeGitlabOutput({
     operation: operation.kind,
@@ -197,28 +209,27 @@ async function gitlabCall(
     ...('page' in operation ? { page: operation.page } : {}),
     ...('per_page' in operation ? { per_page: operation.per_page } : {}),
     ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
-    // A trusted read: the pipeline watch and the status message read the head pipeline.
+    // A trusted read: the pipeline watch and the status message read the head
+    // pipeline; the mention pass reads whole discussions.
     headPipeline: true,
+    trusted: true,
     textMeta: response.textMeta,
   });
 }
 
-/** A trusted read through the GitLab assignment a publication recorded; `markReady` also allows marking a draft ready. */
+/**
+ * A trusted read through the GitLab assignment a publication recorded;
+ * `writes` are the writes this caller may also send (the pipeline watch
+ * marks a draft ready, the mention pass replies and marks To-Dos done).
+ */
 export function assignedGitlab(
   options: GitlabCredentialSource & { configuration(): Promise<CoordinatorConfig> },
-  markReady: boolean,
+  writes: readonly string[] = [],
 ): AssignedGitlab {
   return async (assignment, host, operation, beforeSend) => {
-    if (
-      isGitlabWriteOperation(operation.kind) &&
-      !(markReady && operation.kind === 'mark_merge_request_ready')
-    )
+    if (isGitlabWriteOperation(operation.kind) && !writes.includes(operation.kind))
       throw new Error(
-        operation.kind === 'mark_merge_request_ready'
-          ? 'only the pipeline watch marks a draft ready'
-          : markReady
-            ? 'the pipeline watch only marks a draft ready'
-            : 'the sweeps only read',
+        writes.length ? `this caller only sends ${writes.join(', ')}` : 'the sweeps only read',
       );
     const pinned = channelGitlab(
       await options.configuration(),
@@ -275,6 +286,8 @@ export function nativeCoding(options: {
   review?: boolean;
   /** `CODING_MR_STATUS=on`; only with `publish`. */
   mrStatus?: boolean;
+  /** `CODING_MR_MENTIONS=on`; only with `mrStatus`. */
+  mrMentions?: boolean;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
@@ -289,19 +302,34 @@ export function nativeCoding(options: {
     ? new TaskCompletionSweep({
         storageDir: options.storageDir,
         log: createStageLogger('task-completion'),
-        gitlab: assignedGitlab(options, false),
+        gitlab: assignedGitlab(options),
       })
     : null;
   const ciFix = publish ? (options.ciFixMaxAttempts ?? 0) : 0;
   const draft =
     publish && options.mrDraft === true ? { reviewers: options.mrReviewers ?? [] } : undefined;
+  /** Whether the channel holds the GitLab instance `instanceId` on `host` in `cfg`. */
+  const holds = async (
+    teamId: string,
+    channelId: string,
+    instanceId: string,
+    host: string,
+    cfg?: CoordinatorConfig,
+  ) => {
+    const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
+    return (
+      pinned !== null &&
+      pinned.instanceId === instanceId &&
+      pinned.host.trim().toLowerCase() === host
+    );
+  };
   // Publication always watches its pipelines; the budget only allows fix runs.
   const watch = tasks
     ? {
         poller: new CiWatchPoller({
           storageDir: options.storageDir,
           maxAttempts: ciFix,
-          gitlab: assignedGitlab(options, true),
+          gitlab: assignedGitlab(options, ['mark_merge_request_ready']),
           log: createStageLogger('ci-watch'),
           ready: draft ?? { reviewers: [] },
         }),
@@ -310,9 +338,23 @@ export function nativeCoding(options: {
           ? {
               status: new MergeRequestStatus({
                 storageDir: options.storageDir,
-                gitlab: assignedGitlab(options, false),
+                gitlab: assignedGitlab(options),
                 log: createStageLogger('mr-status'),
               }),
+            }
+          : {}),
+        ...(options.mrStatus === true && options.mrMentions === true
+          ? {
+              mentions: new GitlabMentions({
+                storageDir: options.storageDir,
+                gitlab: assignedGitlab(options, [
+                  'reply_to_merge_request_discussion',
+                  'mark_todo_done',
+                ]),
+                holds,
+                log: createStageLogger('gitlab-mentions'),
+              }),
+              holds,
             }
           : {}),
         recheck: (workspaceId: string) => tasks.recheck(workspaceId),

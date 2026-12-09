@@ -4,7 +4,7 @@
  * either way. An update of the agent's section reads the merge request whole
  * and unredacted first and sends a person's text back unchanged. A state
  * change reads it first too and goes only to the task's own merge request,
- * and so does marking a draft ready.
+ * and so does marking a draft ready, and a run's reply in a discussion.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -13,7 +13,10 @@ import {
   initialGitlabState,
   setInstanceRegistry,
 } from '../../../tool-runtime/src/main.js';
-import { validateGitlabOperation } from '../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  MENTION_REFUSALS,
+  validateGitlabOperation,
+} from '../../src/integrations/gitlab/gitlab-operations.js';
 import type { GitlabFetch } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   BOT_END,
@@ -1033,5 +1036,59 @@ describe("marking the task's draft merge request ready", () => {
     expect(answer.status).toBe('timed_out');
     expect(answer).not.toHaveProperty('refused');
     expect(seen.map((s) => s.method)).toEqual(['GET', 'GET', 'PUT']);
+  });
+});
+
+describe('a reply in a merge request discussion', () => {
+  const DISCUSSION = 'd'.repeat(40);
+  const reply = (fields: Record<string, unknown>) =>
+    call('reply_to_merge_request_discussion', {
+      project: 4242,
+      merge_request_iid: 3,
+      discussion_id: DISCUSSION,
+      ...fields,
+    });
+  const notesPath = `/api/v4/projects/4242/merge_requests/3/discussions/${DISCUSSION}/notes`;
+
+  it('is a write: refused while CODING_PUBLISH is off, before any request', async () => {
+    const seen = runtime(false);
+    for (const body of [reply({ body: 'Done.' }), reply({ refusal: 'scope' })])
+      expect((await handleGitlab(body)).refused).toMatch(/CODING_PUBLISH is not on/);
+    expect(seen).toEqual([]);
+  });
+
+  it("posts a run's reply only after reading an open task merge request", async () => {
+    const seen = runtime(true);
+    expect(await handleGitlab(reply({ body: 'Done in abc.' }))).toMatchObject({
+      status: 'completed',
+    });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([
+      'GET /api/v4/projects/4242/merge_requests/3',
+      `POST ${notesPath}`,
+    ]);
+    expect(JSON.parse(seen[1]!.body as string)).toEqual({ body: 'Done in abc.' });
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp, boolean]>([
+    ['a closed merge request', { state: 'closed' }, /is closed/, true],
+    ['a merged merge request', { state: 'merged' }, /is merged/, true],
+    ['a person’s branch', { source_branch: 'feature/x' }, /not a task merge request/, true],
+    ['a fork', { source_project_id: 99 }, /another project/, true],
+  ])("refuses a run's reply on %s", async (_label, fields, reason, final) => {
+    const seen = runtime(true, () => Response.json(taskMr(fields)));
+    const result = await handleGitlab(reply({ body: 'Done.' }));
+    expect(result.refused).toMatch(/^merge request reply not sent: /);
+    expect(result.refused).toMatch(reason);
+    if (final) expect(result).toMatchObject({ final: true });
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('sends a fixed refusal to any merge request, with only its own text', async () => {
+    const seen = runtime(true, () => Response.json(taskMr({ source_branch: 'feature/x' })));
+    expect(await handleGitlab(reply({ refusal: 'access' }))).toMatchObject({
+      status: 'completed',
+    });
+    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([`POST ${notesPath}`]);
+    expect(JSON.parse(seen[0]!.body as string)).toEqual({ body: MENTION_REFUSALS.access });
   });
 });

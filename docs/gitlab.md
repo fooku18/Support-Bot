@@ -56,9 +56,10 @@ own task merge requests ([below](#closing-and-reopening-a-task-merge-request)).
 
 ### Publication writes
 
-The typed contract between the agent and the tool runtime is version 12. Deploy both from the same revision; the agent refuses a tool runtime with another
-version. Besides the reads, it has six writes. Only the agent's publication
-step, its close and reopen tools and the pipeline watch call them. None is a
+The typed contract between the agent and the tool runtime is version 13. Deploy both from the same revision; the agent refuses a tool runtime with another
+version. Besides the reads, it has eight writes. Only the agent's publication
+step, its close and reopen tools, the pipeline watch and the
+[mention pass](#gitlab-mentions) call them. None is a
 model tool or in the read catalog above, so no answer, Code Mode script or
 exploration can reach them; the model reaches `set_merge_request_state` only
 through `close_merge_request` and `reopen_merge_request`, whose targets come
@@ -74,14 +75,16 @@ publication recorded and never as a model tool; its fix runs publish
 through the same update. For a failed pipeline, the controller also reads up to one failed trigger job from the [GitLab trigger jobs endpoint](https://docs.gitlab.com/api/jobs/#list-all-trigger-jobs-by-pipeline). A failed or unreadable trigger check prevents a target-blocked verdict. It sends `mark_merge_request_ready` once the pipeline
 passes and all publication items clear, or after a person accepts every proven target failure in the selected pipeline and the other items clear ([below](#marking-a-draft-ready)). It also needs GitLab 19.6 or later.
 
-| Write                      | Request                                                                                                                                                                                 | Accepts                                                                                                                                                                                                                                                                                                                                 |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_merge_request`     | `POST /projects/:id/merge_requests`                                                                                                                                                     | A source and a target branch that differ, a title (up to 255 characters), a description (up to 60 000) and `draft` (the runtime sends the title with GitLab's `Draft: ` prefix). A `support-agent/` branch is never a target. The source branch is kept on merge.                                                                       |
-| `update_merge_request`     | `PUT /projects/:id/merge_requests/:iid`                                                                                                                                                 | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                                                                                                                                                                       |
-| `set_merge_request_state`  | `PUT /projects/:id/merge_requests/:iid` with only `state_event`                                                                                                                         | `close` or `reopen` of one merge request of a numeric project, for a task (its workspace ID) and the target branch the task merge request must still have. Nothing else.                                                                                                                                                                |
-| `mark_merge_request_draft` | `PUT /projects/:id/merge_requests/:iid` with the draft title and any `lock_version`                                                                                                     | The CLI runtime checks the task, numeric project, expected head and target branch. The publisher reads back the draft state before continuing.                                                                                                                                                                                          |
-| `mark_merge_request_ready` | `PUT /projects/:id/merge_requests/:iid` with whichever of `title`, `reviewer_ids` and `description` change, and `lock_version` when GitLab answers one; no request when nothing changes | One merge request of a numeric project, for a task, the target branch it must still have, the expected head (`expected_sha`) and up to 5 reviewer usernames. An accepted target failure uses `accepted_failed_pipeline_id` for the description. A restoration after a refused push uses `restore: true`, the old head and no reviewers. |
-| `upload_project_file`      | `POST /projects/:id/uploads` (one `file` form part)                                                                                                                                     | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                                                                                                                                                                       |
+| Write                               | Request                                                                                                                                                                                 | Accepts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `create_merge_request`              | `POST /projects/:id/merge_requests`                                                                                                                                                     | A source and a target branch that differ, a title (up to 255 characters), a description (up to 60 000) and `draft` (the runtime sends the title with GitLab's `Draft: ` prefix). A `support-agent/` branch is never a target. The source branch is kept on merge.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `update_merge_request`              | `PUT /projects/:id/merge_requests/:iid`                                                                                                                                                 | The agent's section of the description, and a new title with the one it replaces. Nothing else: no state change, no labels, no people, no branch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `set_merge_request_state`           | `PUT /projects/:id/merge_requests/:iid` with only `state_event`                                                                                                                         | `close` or `reopen` of one merge request of a numeric project, for a task (its workspace ID) and the target branch the task merge request must still have. Nothing else.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `mark_merge_request_draft`          | `PUT /projects/:id/merge_requests/:iid` with the draft title and any `lock_version`                                                                                                     | The CLI runtime checks the task, numeric project, expected head and target branch. The publisher reads back the draft state before continuing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `mark_merge_request_ready`          | `PUT /projects/:id/merge_requests/:iid` with whichever of `title`, `reviewer_ids` and `description` change, and `lock_version` when GitLab answers one; no request when nothing changes | One merge request of a numeric project, for a task, the target branch it must still have, the expected head (`expected_sha`) and up to 5 reviewer usernames. An accepted target failure uses `accepted_failed_pipeline_id` for the description. A restoration after a refused push uses `restore: true`, the old head and no reviewers.                                                                                                                                                                                                                                                                                                                                              |
+| `reply_to_merge_request_discussion` | `POST /projects/:id/merge_requests/:iid/discussions/:discussion_id/notes` with only `body`                                                                                              | A numeric project, an IID and a discussion ID, with either a run's text (up to 8 000 characters, no control characters, no line that starts with `/`, so no quick action; a word joiner follows every `@` and every HTML entity of it, since GitLab decodes entities before it reads a name, so no one is notified) or one of the fixed refusals by name (`scope`, `access`, `authority`, `unavailable`), whose text is the runtime's own. The runtime first reads the merge request, as for an update, and sends a run's text only to an open task merge request from a `support-agent/` branch of the project itself. A fixed refusal goes to any merge request the token reaches. |
+| `mark_todo_done`                    | `POST /todos/:id/mark_as_done`                                                                                                                                                          | One To-Do of the token's own user, by its ID.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `upload_project_file`               | `POST /projects/:id/uploads` (one `file` form part)                                                                                                                                     | A PNG or an MP4 of at most 32 MiB, by its first bytes (the PNG signature, or an MP4 `ftyp` box at offset 4), under a plain name whose extension matches the type.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 The agent never sends a whole description in an update, only its section
 (from `<!-- support-agent:start -->` to `<!-- support-agent:end -->`, with
@@ -168,6 +171,44 @@ The token's user needs the Developer role on the project to edit the title
 and the reviewers. A current reviewer without a positive ID makes the read
 unusable, and the write is tried again on a later pass.
 
+#### GitLab mentions
+
+With [`CODING_MR_MENTIONS=on`](sandbox.md#gitlab-mentions) the agent reads
+the To-Dos of the token's own user (`list_todos`), the author's role in the
+project (`get_project_member`) and the comment's discussion
+(`get_merge_request_discussions`). These three are controller reads, never
+model tools. It answers in that discussion (`reply_to_merge_request_discussion`) and closes the To-Do
+(`mark_todo_done`). Mentions reach the agent as To-Dos of the token's user,
+so people mention that user (a group or project token's bot user, for
+example `@<bot>`). The comment must name that user itself, in Markdown
+prose (not in a code block or code span): a group's mention also gives the
+bot user a To-Do, and such a To-Do is marked done without a reply. The pass reads the user's username with `get_current_user`.
+
+The fixed refusals are:
+
+- `scope`: "I only change merge requests I opened for a task. Ask in Slack
+  to start a task for this change."
+- `access`: "Only project members with the Developer role or higher can ask
+  me for a change here."
+- `authority`: "I can't take this change on with the access of the request
+  that opened this merge request. Ask in its Slack thread."
+- `unavailable`: "I can't take this change on now. Ask in the Slack thread of
+  the request that opened this merge request." Any other refused admission,
+  for example while a publication in the thread is unconfirmed, or when the
+  merge request's checkout holds changes no confirmed publication
+  published, or when the thread's workspace holds another project's
+  repository.
+
+A mention run that pushed to the merge request and then can't present its
+answer sends the authority or unavailable text with its commit link, as a
+run's reply to the open task merge request; the answer stays withheld.
+
+**Rotate the group token, never re-create it.** A project or group access
+token has its own bot user. Rotating it (GitLab's rotate action or API)
+keeps that user; re-creating the token makes a new bot user with another
+username and none of the old one's To-Dos, so mentions of the old username
+are no longer read.
+
 #### Closing and reopening a task merge request
 
 A state change goes only to the task's own merge request. Right before the
@@ -213,12 +254,16 @@ publication step puts the Markdown into the merge request description. An
 answer in any other shape is an invalid response. Every other argument is
 refused, not dropped. The publication step also reads `get_current_user`,
 the token's own user, to author its commits; that read is not a model tool
-either.
+either. Neither are the two reads of the mention pass: `list_todos`
+(`GET /todos` with `action` `mentioned` or `directly_addressed`, type
+`MergeRequest`, state `pending`; ID, action, target URL, author and target
+IIDs only) and `get_project_member` (`GET /projects/:id/members/all/:user_id`;
+ID, username, access level and state only).
 
 The tool runtime reads its own `CODING_PUBLISH` (`off` or `on`, default
 `off`; any other value stops it at startup and fails
 `admin-cli config-check --role cli-runtime`). Unless it is `on`, the tool
-runtime refuses all six writes before it contacts GitLab, and reads work
+runtime refuses all eight writes before it contacts GitLab, and reads work
 as before. Set the same value on the agent and on the tool runtime. The
 agent offers the `publish`, `close_merge_request` and `reopen_merge_request`
 tools only in `CODING_MODE=sandbox` with `CODING_PUBLISH=on`.
@@ -341,6 +386,9 @@ channel, e.g. "@bot list the open merge requests in group/project".
 
 1. Create the replacement token (step 1) before the old one expires and check
    it (step 2).
+   With `CODING_MR_MENTIONS=on`, rotate the existing token instead of
+   creating another one ([why](#gitlab-mentions)). Rotation revokes the old
+   token at once, so replace the credential (step 2) right after it.
 2. Replace the credential on the instance's edit form in the admin UI. The
    credential version goes up; no restart is needed.
 3. Check readiness on the Tools page, then revoke the old token in GitLab.

@@ -1,15 +1,18 @@
 /**
  * The execution policy hash: a changed hash makes pending questions
  * unanswerable, so it must stay the same for the same definition and change
- * with the instructions, the limits and the coding deployment.
+ * with the instructions, the limits and the coding deployment. A mention
+ * run's model gets no Slack channel memory and no channel name, and its
+ * input check covers no earlier Slack run's file.
  */
 import { testSelection } from '../model-fixture.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
+import { modelRequest } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
-import { nativeInstructions } from '../../src/application/instructions.js';
+import { MENTION_RUN, nativeInstructions } from '../../src/application/instructions.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import type { createNativeAgentStorage } from '../../src/infrastructure/storage/agent-storage.js';
 
@@ -76,6 +79,18 @@ function config() {
   );
 }
 
+const MENTION = {
+  host: 'gitlab.example.com',
+  projectId: 42,
+  mrIid: 3,
+  noteId: 99,
+  discussionId: 'd'.repeat(40),
+  userId: 7,
+  username: 'dev',
+  assignmentId: 'ti_1150000000000001',
+  targetBranch: 'main',
+};
+
 const receipts = {
   stopped: async () => false,
   inputReceipts: async () => [],
@@ -84,6 +99,7 @@ const receipts = {
 async function policy(
   definition: { instructions?: string; limits?: typeof limits; coding?: { version: string } } = {},
   readOnly = false,
+  extra: Partial<IntakeRequest> = {},
 ) {
   const options = {
     instructions: definition.instructions ?? nativeInstructions(limits),
@@ -94,7 +110,7 @@ async function policy(
   } as unknown as NativeAgentOptions;
   return (
     await createNativeAgentAuthority(options, receipts).definition(
-      readOnly ? { ...identity, readOnly: true } : identity,
+      { ...identity, ...(readOnly ? { readOnly: true } : {}), ...extra } as IntakeRequest,
       config(),
     )
   ).hash;
@@ -128,6 +144,141 @@ it('changes the hash with the instructions, the limits and the coding deployment
   expect(new Set(hashes).size).toBe(hashes.length);
 });
 
+it('gives a mention run its own hash, which changed with its tools (no repository acquisition) and its instructions', async () => {
+  const mention = {
+    eventId: 'gitlab-note:0123456789abcdef:99',
+    mention: MENTION,
+  } as unknown as Partial<IntakeRequest>;
+  const coding = { instructions: 'Synthetic instructions.', coding: { version: 'synthetic-1' } };
+  const hash = await policy(coding, false, mention);
+  expect(hash).not.toBe(await policy(coding));
+  expect(hash).toBe('31c1b7756c169f0f5a0e9ed14d1bbbc526f4f85ac3ead884b5337e3b4f01c46e');
+});
+
+it("gives a mention run's model no Slack channel memory and no channel name", async () => {
+  const MEMORY = 'SLACK_ONLY_MEMORY_SENTINEL';
+  const options = {
+    instructions: 'Synthetic instructions.',
+    limits,
+    channelInstructions: async () => MEMORY,
+    inputs: {},
+    coding: { version: 'synthetic-1' },
+  } as unknown as NativeAgentOptions;
+  const authority = createNativeAgentAuthority(options, receipts);
+  const ordinary = await authority.definition(identity, config());
+  expect(ordinary.instructions).toContain(MEMORY);
+  const mention = await authority.definition(
+    { ...identity, mention: MENTION } as unknown as IntakeRequest,
+    config(),
+  );
+  expect(mention.instructions).not.toContain(MEMORY);
+  expect(mention.instructions).toContain('Synthetic instructions.');
+  const now = new Date('2026-12-02T09:45Z');
+  const NAME = 'slack-only-channel-sentinel';
+  expect(modelRequest('Rename it.', NAME, false, now)).toContain(`#${NAME}`);
+  expect(modelRequest('Rename it.', NAME, true, now)).toBe(
+    'Current time: 2026-12-02T09:45Z.\n\nRename it.',
+  );
+});
+
+it("tells a mention run's model that the comment approves the run, not a plan", async () => {
+  const options = {
+    instructions: 'Synthetic instructions.',
+    limits,
+    channelInstructions: async () => '',
+    inputs: {},
+    coding: { version: 'synthetic-1' },
+  } as unknown as NativeAgentOptions;
+  const authority = createNativeAgentAuthority(options, receipts);
+  const ordinary = await authority.definition(identity, config());
+  const mention = await authority.definition(
+    { ...identity, mention: MENTION } as unknown as IntakeRequest,
+    config(),
+  );
+  expect(ordinary.instructions).not.toContain(MENTION_RUN);
+  expect(mention.instructions).toContain(`Synthetic instructions.\n\n${MENTION_RUN}`);
+  expect(MENTION_RUN).toContain('The comment is the approval for this one run');
+  expect(MENTION_RUN).toContain('supersedes the Plan first steps');
+});
+
 it('hashes read-only authority even when both instruction sets are identical', async () => {
   expect(await policy({}, true)).not.toBe(await policy());
+});
+
+it("checks a mention run's own inputs, not a file an earlier Slack run of the thread used", async () => {
+  // The earlier Slack run's file was deleted since: its source check fails.
+  const deleted = new Error('input_source_deleted');
+  const check = vi.fn(async () => {
+    throw deleted;
+  });
+  const scopes: boolean[] = [];
+  const storage = {
+    stopped: async () => false,
+    inputReceipts: async (_r: unknown, ownRun = false) => {
+      scopes.push(ownRun);
+      // The task's receipts hold the Slack run's file; the mention run's own hold none.
+      return ownRun
+        ? []
+        : [
+            {
+              identity: {
+                installationId: 'UBOT',
+                teamId: 'TTEAM',
+                channelId: 'CCHAN',
+                rootTs: '1700000000.000100',
+                messageTs: '1700000000.000100',
+                userId: 'UTEST',
+                authorBotId: null,
+              },
+              file: { id: 'F0000000001', sourceTs: '1700000000.000100', revision: 1 },
+              sha256: 'a'.repeat(64),
+            },
+          ];
+    },
+  } as unknown as ReturnType<typeof createNativeAgentStorage>;
+  const authorityCheck = vi.fn(async () => {});
+  const options = {
+    instructions: 'Synthetic instructions.',
+    limits,
+    pool: { query: async () => ({ rows: [{ owner: 'OWNER' }] }) },
+    configuration: async () => config(),
+    authority: authorityCheck,
+    inputs: { check },
+    coding: { version: 'synthetic-1' },
+  } as unknown as NativeAgentOptions;
+  const authority = createNativeAgentAuthority(options, storage);
+  const slackRun = {
+    run_id: '00000000-0000-4000-8000-000000000001',
+    task_key: 'v1:TTEAM:TTEAM:CCHAN:1700000000.000100',
+    owner: 'OWNER',
+    accepted: {
+      ...identity,
+      installationId: 'UBOT',
+      rootTs: '1700000000.000100',
+      messageTs: '1700000000.000100',
+      authorBotId: null,
+    },
+    execution_policy_hash: '',
+  };
+  // A Slack run of the thread still checks every file of the task.
+  await expect(authority.checkInputs(slackRun as never, AbortSignal.timeout(5000))).rejects.toBe(
+    deleted,
+  );
+  expect(check).toHaveBeenCalledTimes(1);
+  // A mention run sees no Slack file: the deleted one does not fail it.
+  const mentionRun = {
+    ...slackRun,
+    run_id: '00000000-0000-4000-8000-000000000002',
+    accepted: { ...slackRun.accepted, mention: MENTION },
+  };
+  await expect(
+    authority.checkInputs(mentionRun as never, AbortSignal.timeout(5000)),
+  ).resolves.toBeUndefined();
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(scopes).toEqual([false, true]);
+  // Its requester, source message and channel are still checked: the effect
+  // boundaries call `authorize`, which asks Slack every time.
+  authorityCheck.mockClear();
+  await authority.authorize(mentionRun as never, 'task.read');
+  expect(authorityCheck).toHaveBeenCalledTimes(1);
 });

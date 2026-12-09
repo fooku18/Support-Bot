@@ -254,6 +254,20 @@ export interface FakeControl {
     title?: string;
     target_branch?: string;
   };
+  /**
+   * A person's comment that mentions the token's user: a new discussion on
+   * the merge request with this note, and a pending `mentioned` To-Do of
+   * the token's user for it.
+   */
+  mention?: {
+    projectId: number;
+    iid: number;
+    todoId: number;
+    noteId: number;
+    discussionId: string;
+    body: string;
+    author: { id: number; username: string };
+  };
   /** Adds or changes a merge request's pipeline (CI); `sha` defaults to its current head. */
   pipeline?: {
     projectId: number;
@@ -287,12 +301,27 @@ export interface FakePipeline {
   created_at: string;
 }
 
+/** A discussion note of the fake: a person's comment or a reply of the token's user. */
+export interface FakeNote {
+  projectId: number;
+  iid: number;
+  discussionId: string;
+  id: number;
+  body: string;
+  author: { id: number; username: string };
+}
+
 /** What `GET /-/t3-state` answers. */
 export interface FakeState {
   mrs: Array<FakeMr & { sha: string | null }>;
   uploads: FakeUpload[];
   pipelines: FakePipeline[];
+  notes: FakeNote[];
+  todos: Array<{ id: number; noteId: number; state: 'pending' | 'done' }>;
 }
+
+/** Project members of the fake besides the token's user: the commenting developer. */
+export const GITLAB_DEVELOPER = { id: 79, username: 't3-developer', name: 'T3 Developer' } as const;
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -326,6 +355,14 @@ export function serveGitlab(options: {
   const mrs: FakeMr[] = [];
   const uploads: FakeUpload[] = [];
   const pipelines: FakePipeline[] = [];
+  const notes: FakeNote[] = [];
+  const todos: Array<{
+    id: number;
+    noteId: number;
+    projectId: number;
+    iid: number;
+    state: 'pending' | 'done';
+  }> = [];
   const control: { hang?: string; refuse?: string; release: '19.6' | '19.7' } = {
     release: '19.7',
   };
@@ -419,6 +456,36 @@ export function serveGitlab(options: {
           .map((user) => ({ ...user, state: 'active' })),
       );
     }
+    if (method === 'GET' && route === 'todos') {
+      entry.operation = 'list_todos';
+      const wanted = url.searchParams.get('action');
+      return json(
+        res,
+        200,
+        todos
+          .filter((todo) => todo.state === 'pending' && wanted === 'mentioned')
+          .map((todo) => {
+            const project = PROJECTS.find((p) => p.id === todo.projectId)!;
+            return {
+              id: todo.id,
+              action_name: 'mentioned',
+              target_type: 'MergeRequest',
+              target_url: `https://gitlab.example.com/${project.path}/-/merge_requests/${todo.iid}#note_${todo.noteId}`,
+              state: 'pending',
+              project: { id: project.id },
+              target: { id: project.id * 1000 + todo.iid, iid: todo.iid, project_id: project.id },
+            };
+          }),
+      );
+    }
+    const doneTodo = /^todos\/(\d+)\/mark_as_done$/.exec(route);
+    if (method === 'POST' && doneTodo) {
+      entry.operation = 'mark_todo_done';
+      const todo = todos.find((t) => t.id === Number(doneTodo[1]));
+      if (!todo) return json(res, 404, { message: '404 Not found' });
+      todo.state = 'done';
+      return json(res, 201, { id: todo.id, state: 'done' });
+    }
     const match = /^projects\/([^/]+)(\/.*)?$/.exec(route);
     const project = match ? projectOf(match[1]!) : undefined;
     if (!match || !project) return json(res, 404, { message: '404 Project Not Found' });
@@ -490,6 +557,59 @@ export function serveGitlab(options: {
           return hold(req);
         }
         return json(res, 201, mrJson(project, mr));
+      }
+    }
+    const member = /^\/members\/all\/(\d+)$/.exec(rest);
+    if (method === 'GET' && member) {
+      entry.operation = 'get_project_member';
+      const user = [GITLAB_USER, GITLAB_DEVELOPER].find((u) => u.id === Number(member[1]));
+      return user
+        ? json(res, 200, {
+            id: user.id,
+            username: user.username,
+            access_level: 30,
+            state: 'active',
+          })
+        : json(res, 404, { message: '404 Not found' });
+    }
+    const discussions = /^\/merge_requests\/(\d+)\/discussions(?:\/([0-9a-f]{40})\/notes)?$/.exec(
+      rest,
+    );
+    if (discussions) {
+      const iid = Number(discussions[1]);
+      entry.iid = iid;
+      const mine = notes.filter((n) => n.projectId === project.id && n.iid === iid);
+      if (method === 'GET' && !discussions[2]) {
+        entry.operation = 'get_merge_request_discussions';
+        const ids = [...new Set(mine.map((n) => n.discussionId))];
+        return json(
+          res,
+          200,
+          ids.map((id) => ({
+            id,
+            individual_note: false,
+            notes: mine
+              .filter((n) => n.discussionId === id)
+              .map((n) => ({ id: n.id, body: n.body, system: false, author: n.author })),
+          })),
+        );
+      }
+      if (method === 'POST' && discussions[2]) {
+        entry.operation = 'reply_to_merge_request_discussion';
+        const body = JSON.parse((await readBody(req)).toString('utf8')) as Record<string, unknown>;
+        entry.body = Object.keys(body).sort();
+        if (!mine.some((n) => n.discussionId === discussions[2]))
+          return json(res, 404, { message: '404 Not found' });
+        const note: FakeNote = {
+          projectId: project.id,
+          iid,
+          discussionId: discussions[2],
+          id: 9000 + notes.length,
+          body: String(body.body),
+          author: { id: GITLAB_USER.id, username: GITLAB_USER.username },
+        };
+        notes.push(note);
+        return json(res, 201, { id: note.id, noteable_iid: iid, created_at: now });
       }
     }
     const one = /^\/merge_requests\/(\d+)$/.exec(rest);
@@ -677,6 +797,14 @@ export function serveGitlab(options: {
       url.pathname.endsWith('/git-receive-pack');
     entry.service = receive ? 'receive-pack' : 'upload-pack';
     entry.project = project.id;
+    const headsBefore =
+      receive && req.method === 'POST'
+        ? new Map(
+            mrs
+              .filter((m) => m.projectId === project.id)
+              .map((m) => [m, head(project, m.source_branch)]),
+          )
+        : null;
     const child = spawn('git', ['http-backend'], {
       env: {
         ...gitEnv,
@@ -713,6 +841,13 @@ export function serveGitlab(options: {
         else res.setHeader(name, value);
       }
       res.writeHead(status).end(data.subarray(boundary + 4));
+      // As GitLab does: a push to a merge request's source branch resolves
+      // the pusher's (the token user's) pending To-Dos on that merge request.
+      for (const [mr, before] of headsBefore ?? [])
+        if (head(project, mr.source_branch) !== before)
+          for (const todo of todos)
+            if (todo.projectId === project.id && todo.iid === mr.iid && todo.state === 'pending')
+              todo.state = 'done';
       // Each push: the branch heads it left.
       if (receive && req.method === 'POST')
         options.record({
@@ -755,6 +890,8 @@ export function serveGitlab(options: {
           })),
           uploads,
           pipelines,
+          notes,
+          todos: todos.map(({ id, noteId, state }) => ({ id, noteId, state })),
         };
         json(res, 200, state);
         return;
@@ -765,6 +902,11 @@ export function serveGitlab(options: {
         if (change.hang) control.hang = change.hang;
         if (change.refuse) control.refuse = change.refuse;
         if (change.release) control.release = change.release;
+        if (change.mention) {
+          const { projectId, iid, todoId, noteId, discussionId, body, author } = change.mention;
+          notes.push({ projectId, iid, discussionId, id: noteId, body, author });
+          todos.push({ id: todoId, noteId, projectId, iid, state: 'pending' });
+        }
         if (change.mr) {
           const mr = mrs.find(
             (m) => m.projectId === change.mr!.projectId && m.iid === change.mr!.iid,
