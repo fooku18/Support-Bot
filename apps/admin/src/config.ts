@@ -10,6 +10,7 @@ export interface AdminConfig {
   /** Public base URL behind the reverse proxy, e.g. https://support-agent-test-admin.example. */
   publicUrl: string;
   uiLoginRequired: boolean;
+  oidc: OidcConfig | null;
   /** Bearer credential for /internal/* (the agent and the adapter). */
   internalToken: string;
   /** Second credential for tool secret reads, held only by the cli-runtime; null keeps the internal token alone. */
@@ -37,7 +38,21 @@ export interface AdminConfig {
   costRetentionDays: number;
 }
 
+export interface OidcConfig {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  emailDomains: string[];
+}
+
 export const DEFAULT_COST_RETENTION_DAYS = 400;
+const EMAIL_DOMAIN = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const OIDC_VARIABLES = [
+  'ADMIN_OIDC_ISSUER',
+  'ADMIN_OIDC_CLIENT_ID',
+  'ADMIN_OIDC_CLIENT_SECRET',
+  'ADMIN_OIDC_EMAIL_DOMAINS',
+] as const;
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -83,6 +98,43 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
       problems.push('- ADMIN_PUBLIC_URL: must be an https origin');
     }
   }
+  const oidc = (() => {
+    const set = OIDC_VARIABLES.filter((name) => (getValue(name) ?? '').trim().length > 0);
+    if (set.length === 0) return null;
+    if (set.length < OIDC_VARIABLES.length) {
+      problems.push(
+        `- ${OIDC_VARIABLES.filter((name) => !set.includes(name)).join(', ')}: required when any ADMIN_OIDC_* variable is set`,
+      );
+      return null;
+    }
+    if (uiLogin === 'false')
+      problems.push('- ADMIN_UI_LOGIN_REQUIRED: must not be false when ADMIN_OIDC_ISSUER is set');
+    const issuer = value('ADMIN_OIDC_ISSUER');
+    const parsed = URL.parse(issuer);
+    if (
+      parsed === null ||
+      parsed.protocol !== 'https:' ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.search !== '' ||
+      parsed.hash !== ''
+    )
+      problems.push(
+        '- ADMIN_OIDC_ISSUER: must be an https URL without credentials, query or fragment',
+      );
+    const emailDomains = value('ADMIN_OIDC_EMAIL_DOMAINS')
+      .split(',')
+      .map((domain) => domain.trim().toLowerCase())
+      .filter(Boolean);
+    if (emailDomains.length === 0 || !emailDomains.every((domain) => EMAIL_DOMAIN.test(domain)))
+      problems.push('- ADMIN_OIDC_EMAIL_DOMAINS: must be a comma-separated list of domain names');
+    return {
+      issuer,
+      clientId: value('ADMIN_OIDC_CLIENT_ID'),
+      clientSecret: value('ADMIN_OIDC_CLIENT_SECRET'),
+      emailDomains,
+    };
+  })();
   const internalToken = value('ADMIN_INTERNAL_TOKEN');
   if (internalToken.length > 0 && internalToken.length < 32) {
     problems.push('- ADMIN_INTERNAL_TOKEN: must have at least 32 characters');
@@ -207,6 +259,7 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
   return {
     publicUrl,
     uiLoginRequired: uiLogin !== 'false',
+    oidc,
     internalToken,
     secretToken,
     codingSecretToken,

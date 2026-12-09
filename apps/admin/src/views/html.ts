@@ -602,6 +602,7 @@ const ADMINISTRATION: Array<[Section, string, string]> = [
 export interface PageContext {
   adminName: string | null;
   visitor?: boolean;
+  signedIn?: boolean;
   mcpEnabled?: boolean;
   csrf: string | null;
   studioUrl?: string | null;
@@ -658,7 +659,7 @@ function current(on: boolean): Raw {
 }
 
 function signOut(context: PageContext, className: string, label: Raw): Raw {
-  if (context.visitor)
+  if (context.visitor && context.signedIn !== true)
     return html`<a href="/login" class="${className}" aria-label="Sign in" title="Sign in"
       >Sign in</a
     >`;

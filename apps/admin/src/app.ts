@@ -23,8 +23,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   hashPassword,
   login,
+  MEMBER_COOKIE,
   MIN_PASSWORD_LENGTH,
   newApiToken,
+  OIDC_FLOW_COOKIE,
   safeEqual,
   SESSION_COOKIE,
   SESSION_TTL_MS,
@@ -50,6 +52,7 @@ import {
   type CostsView,
 } from './costs.js';
 import type { AdminConfig } from './config.js';
+import { emailAllowed, OidcClient, OidcError } from './oidc.js';
 import { BOT_SCOPES, SlackApi, SlackApiError, SlackDirectory } from './slack.js';
 import {
   StoreError,
@@ -155,8 +158,9 @@ interface Request {
   body: Record<string, unknown>;
 }
 
-type Session = { id: string; admin: AdminUser | null; csrf: string };
-const actorName = (session: Session) => session.admin?.name ?? 'ui:anonymous';
+type Session = { id: string; admin: AdminUser | null; csrf: string; member?: string };
+const actorName = (session: Session) =>
+  session.admin?.name ?? (session.member === undefined ? 'ui:anonymous' : `sso:${session.member}`);
 
 export function createApp(deps: AppDeps): AdminApp {
   const { config, store, slack } = deps;
@@ -174,10 +178,21 @@ export function createApp(deps: AppDeps): AdminApp {
   const log = deps.log ?? ((line: string) => console.log(line));
   const directory = deps.directory ?? new SlackDirectory(slack);
   const sessions = new Sessions(store, config.sessionKey);
+  const oidc =
+    config.oidc === null
+      ? null
+      : new OidcClient(config.oidc, `${config.publicUrl}/login/oidc/callback`);
+  const sso = oidc !== null;
+  const resolveMember = (cookie: string | undefined): Session | null => {
+    if (config.oidc === null) return null;
+    const member = sessions.resolveMember(cookie);
+    return member !== null && emailAllowed(member.member, config.oidc.emailDomains) ? member : null;
+  };
   const resolveSession = async (header: string | undefined): Promise<Session | null> => {
     const jar = cookies(header);
     return (
       (await sessions.resolve(jar[SESSION_COOKIE])) ??
+      resolveMember(jar[MEMBER_COOKIE]) ??
       (config.uiLoginRequired === false ? sessions.resolveVisitor(jar[VISITOR_COOKIE]) : null)
     );
   };
@@ -217,8 +232,9 @@ export function createApp(deps: AppDeps): AdminApp {
     const notice = notices.get(session.id);
     notices.delete(session.id);
     return {
-      adminName: session.admin?.name ?? 'Guest',
+      adminName: session.admin?.name ?? session.member ?? 'Guest',
       visitor: session.admin === null,
+      signedIn: session.admin !== null || session.member !== undefined,
       csrf: session.csrf,
       studioUrl: config.studioUrl,
       notice,
@@ -1601,7 +1617,7 @@ export function createApp(deps: AppDeps): AdminApp {
           return;
         }
         await store.setAdminPassword(actor, session.admin.name, await hashPassword(password));
-        redirect(res, '/login', { 'set-cookie': clearCookie() });
+        redirect(res, '/login', { 'set-cookie': clearCookies() });
         return;
       }
       const adminId = /^\/admins\/(\d+)$/.exec(req.path);
@@ -1731,9 +1747,52 @@ export function createApp(deps: AppDeps): AdminApp {
       await oauthCallback(req, res, session);
       return;
     }
+    if (
+      oidc !== null &&
+      req.method === 'GET' &&
+      (req.path === '/login/oidc' || req.path === '/login/oidc/callback')
+    ) {
+      const clearFlow = browserCookie(OIDC_FLOW_COOKIE, '', 0);
+      try {
+        if (req.path === '/login/oidc') {
+          const { url, flow } = await oidc.start();
+          redirect(res, url, {
+            'set-cookie': browserCookie(OIDC_FLOW_COOKIE, sessions.createOidcFlow(flow), 600),
+          });
+          return;
+        }
+        const jar = cookies(req.headers.cookie);
+        const flow = sessions.resolveOidcFlow(jar[OIDC_FLOW_COOKIE]);
+        if (flow === null) throw new OidcError('flow_missing');
+        if (!safeEqual(req.query.get('state') ?? '', flow.state)) throw new OidcError('state');
+        const code = req.query.get('code');
+        if (code === null) {
+          const error = req.query.get('error') ?? '';
+          throw new OidcError(`provider_${/^[a-z_]{1,64}$/.test(error) ? error : 'no_code'}`);
+        }
+        const email = await oidc.finish(code, flow);
+        const local = await sessions.resolve(jar[SESSION_COOKIE]);
+        if (local !== null) await sessions.destroy(local.id);
+        await store.audit(`sso:${email}`, 'admin.login.oidc', email);
+        redirect(res, '/', {
+          'set-cookie': [
+            clearFlow,
+            browserCookie(SESSION_COOKIE, '', 0),
+            browserCookie(MEMBER_COOKIE, sessions.createMember(email)),
+          ],
+        });
+      } catch (err) {
+        if (!(err instanceof OidcError)) throw err;
+        log(`single sign-on refused reason=${err.reason}`);
+        res.setHeader('set-cookie', clearFlow);
+        const notice = { kind: 'err' as const, text: 'Single sign-on failed. Try again.' };
+        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, false, sso), 401);
+      }
+      return;
+    }
     if (req.path === '/login') {
       if (req.method === 'GET') {
-        htmlPage(res, loginPage(await pageContext(null), (await store.adminCount()) === 0));
+        htmlPage(res, loginPage(await pageContext(null), (await store.adminCount()) === 0, sso));
         return;
       }
       if (req.method === 'POST') {
@@ -1751,7 +1810,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 : 'Wrong name or password.';
           htmlPage(
             res,
-            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, false),
+            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, false, sso),
             401,
           );
           return;
@@ -1759,7 +1818,10 @@ export function createApp(deps: AppDeps): AdminApp {
         const cookie = await sessions.create(result.admin);
         if (cookie === null) throw new HttpError(401, 'Sign in again.');
         redirect(res, '/', {
-          'set-cookie': browserCookie(SESSION_COOKIE, cookie),
+          'set-cookie': [
+            browserCookie(SESSION_COOKIE, cookie),
+            browserCookie(MEMBER_COOKIE, '', 0),
+          ],
         });
         return;
       }
@@ -1777,12 +1839,14 @@ export function createApp(deps: AppDeps): AdminApp {
       throw new HttpError(401, 'sign in first');
     }
     if (req.path === '/logout' && req.method === 'POST') {
-      if (!session.admin) throw new HttpError(401, 'sign in first');
+      if (!session.admin && session.member === undefined) throw new HttpError(401, 'sign in first');
       if (!safeEqual(String(req.body.csrf ?? ''), session.csrf))
         throw new HttpError(403, 'invalid form token');
-      await sessions.destroy(session.id);
-      await store.audit(session.admin.name, 'admin.logout', session.admin.name);
-      redirect(res, '/login', { 'set-cookie': clearCookie() });
+      if (session.admin) {
+        await sessions.destroy(session.id);
+        await store.audit(session.admin.name, 'admin.logout', session.admin.name);
+      }
+      redirect(res, '/login', { 'set-cookie': clearCookies() });
       return;
     }
     await ui(req, res, session);
@@ -1867,8 +1931,8 @@ export function createApp(deps: AppDeps): AdminApp {
   });
 }
 
-function clearCookie(): string {
-  return browserCookie(SESSION_COOKIE, '', 0);
+function clearCookies(): string[] {
+  return [browserCookie(SESSION_COOKIE, '', 0), browserCookie(MEMBER_COOKIE, '', 0)];
 }
 
 function browserCookie(name: string, value: string, maxAge = SESSION_TTL_MS / 1000): string {

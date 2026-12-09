@@ -6,7 +6,11 @@ replies, channel commands and memory, accounts, API tokens and audit history.
 Gateway cost accounting remains available at `/costs`, `/api/costs`, `/costs.csv`
 and the internal `/internal/costs` ingestion endpoint.
 
-Login is required by default. To allow anyone who can reach the HTTPS admin
+Login is required by default. Members can also sign in through an OpenID Connect
+provider with the `ADMIN_OIDC_*` variables; they get the guest rights below under
+their own email. See [Sign in](../../docs/application-settings.md#sign-in).
+
+To allow anyone who can reach the HTTPS admin
 ingress to view and edit operational settings, set `ADMIN_UI_LOGIN_REQUIRED=false`
 on the admin service and redeploy. This includes changing Slack installations,
 trusted senders, channel tool assignments and channel settings. Guest edits are attributed to
