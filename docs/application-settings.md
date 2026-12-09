@@ -48,6 +48,8 @@ your identity provider:
 - With `EGRESS_PROXY_URL` set, list the provider's discovery, token and key
   hosts in `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS` on the egress proxy. For Google
   these are `accounts.google.com,oauth2.googleapis.com,www.googleapis.com`.
+  The proxy then admits these hosts for every service behind it, including the
+  agent and the CLI runtime, not only for the settings service.
 
 Then set all four variables on the settings service:
 
