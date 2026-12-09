@@ -31,7 +31,18 @@ merge or pull request.
   Record durable decisions and verification in the checked-in plan. If the
   board is unavailable, mention that when the work depends on coordination.
 - Record decisions, results, live verification, open items and deployment in
-  the same file. Link retained evidence and keep credentials out of Git.
+  the same file. Keep credentials and internal evidence out of Git (next rule).
+- This repository is public: code, tests, fixtures, plans, commit messages,
+  branch names, and pull request titles, bodies, comments and reviews are all
+  published. Write them for an outside reader and use generic placeholders
+  (`T0123456789`, `C0123456789`, `#alerts`, `example.com`, `group/project`,
+  "a colleague") for deployment specifics: company names and domains, internal
+  hosts and URLs, Slack workspace, channel, user and thread IDs, links and
+  channel names, internal repository paths, people's names, alert, incident
+  and Slack message content, and links to items in private trackers such as
+  the alignment board or the deployment repository. Keep the specifics in the
+  private tracker or the operator's notes. Before each push and each pull
+  request text, search the diff and the text for them.
 - Record results and live verification status before merging. A missing
   prerequisite is blocked. Use `Done` after merge and any required deployment.
 - Drain production before stopping or recreating an execution service.
