@@ -182,11 +182,11 @@ export function createApp(deps: AppDeps): AdminApp {
     config.oidc === null
       ? null
       : new OidcClient(config.oidc, `${config.publicUrl}/login/oidc/callback`);
+  const sso = oidc !== null;
   const resolveMember = (cookie: string | undefined): Session | null => {
-    const member = config.oidc === null ? null : sessions.resolveMember(cookie);
-    return member !== null && emailAllowed(member.member, config.oidc!.emailDomains)
-      ? member
-      : null;
+    if (config.oidc === null) return null;
+    const member = sessions.resolveMember(cookie);
+    return member !== null && emailAllowed(member.member, config.oidc.emailDomains) ? member : null;
   };
   const resolveSession = async (header: string | undefined): Promise<Session | null> => {
     const jar = cookies(header);
@@ -234,7 +234,7 @@ export function createApp(deps: AppDeps): AdminApp {
     return {
       adminName: session.admin?.name ?? session.member ?? 'Guest',
       visitor: session.admin === null,
-      member: session.member !== undefined,
+      signedIn: session.admin !== null || session.member !== undefined,
       csrf: session.csrf,
       studioUrl: config.studioUrl,
       notice,
@@ -1761,7 +1761,8 @@ export function createApp(deps: AppDeps): AdminApp {
           });
           return;
         }
-        const flow = sessions.resolveOidcFlow(cookies(req.headers.cookie)[OIDC_FLOW_COOKIE]);
+        const jar = cookies(req.headers.cookie);
+        const flow = sessions.resolveOidcFlow(jar[OIDC_FLOW_COOKIE]);
         if (flow === null) throw new OidcError('flow_missing');
         if (!safeEqual(req.query.get('state') ?? '', flow.state)) throw new OidcError('state');
         const code = req.query.get('code');
@@ -1770,30 +1771,28 @@ export function createApp(deps: AppDeps): AdminApp {
           throw new OidcError(`provider_${/^[a-z_]{1,64}$/.test(error) ? error : 'no_code'}`);
         }
         const email = await oidc.finish(code, flow);
-        const local = await sessions.resolve(cookies(req.headers.cookie)[SESSION_COOKIE]);
+        const local = await sessions.resolve(jar[SESSION_COOKIE]);
         if (local !== null) await sessions.destroy(local.id);
         await store.audit(`sso:${email}`, 'admin.login.oidc', email);
-        res.setHeader('set-cookie', [
-          clearFlow,
-          browserCookie(SESSION_COOKIE, '', 0),
-          browserCookie(MEMBER_COOKIE, sessions.createMember(email)),
-        ]);
-        redirect(res, '/');
+        redirect(res, '/', {
+          'set-cookie': [
+            clearFlow,
+            browserCookie(SESSION_COOKIE, '', 0),
+            browserCookie(MEMBER_COOKIE, sessions.createMember(email)),
+          ],
+        });
       } catch (err) {
         if (!(err instanceof OidcError)) throw err;
         log(`single sign-on refused reason=${err.reason}`);
         res.setHeader('set-cookie', clearFlow);
         const notice = { kind: 'err' as const, text: 'Single sign-on failed. Try again.' };
-        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, false, true), 401);
+        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, false, sso), 401);
       }
       return;
     }
     if (req.path === '/login') {
       if (req.method === 'GET') {
-        htmlPage(
-          res,
-          loginPage(await pageContext(null), (await store.adminCount()) === 0, oidc !== null),
-        );
+        htmlPage(res, loginPage(await pageContext(null), (await store.adminCount()) === 0, sso));
         return;
       }
       if (req.method === 'POST') {
@@ -1811,11 +1810,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 : 'Wrong name or password.';
           htmlPage(
             res,
-            loginPage(
-              { adminName: null, csrf: null, notice: { kind: 'err', text } },
-              false,
-              oidc !== null,
-            ),
+            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, false, sso),
             401,
           );
           return;
@@ -1851,8 +1846,7 @@ export function createApp(deps: AppDeps): AdminApp {
         await sessions.destroy(session.id);
         await store.audit(session.admin.name, 'admin.logout', session.admin.name);
       }
-      res.setHeader('set-cookie', clearCookies());
-      redirect(res, '/login');
+      redirect(res, '/login', { 'set-cookie': clearCookies() });
       return;
     }
     await ui(req, res, session);

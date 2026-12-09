@@ -10,7 +10,6 @@ export interface FakeOidc {
   claims: Record<string, unknown>;
   metadata: Record<string, unknown>;
   authorize(url: string): string;
-  tokenRequests: number;
   close(): Promise<void>;
 }
 
@@ -25,7 +24,6 @@ export async function fakeOidc(): Promise<FakeOidc> {
     clientSecret: 'synthetic-secret',
     claims: {},
     metadata: {},
-    tokenRequests: 0,
     authorize(url: string) {
       const params = new URL(url).searchParams;
       const code = `code-${codes.size + 1}`;
@@ -54,7 +52,6 @@ export async function fakeOidc(): Promise<FakeOidc> {
     }
     if (req.url === '/jwks') return reply(200, { keys: [jwk] });
     if (req.url === '/token' && req.method === 'POST') {
-      fake.tokenRequests += 1;
       let raw = '';
       for await (const chunk of req) raw += String(chunk);
       const form = new URLSearchParams(raw);

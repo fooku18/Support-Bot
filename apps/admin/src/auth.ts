@@ -130,18 +130,13 @@ export class Sessions {
   }
 
   createVisitor() {
-    const id = `visitor:${Date.now() + SESSION_TTL_MS}:${randomBytes(24).toString('base64url')}`;
-    return {
-      cookie: `${id}.${this.sign(id)}`,
-      session: this.visitorSession(id),
-    };
+    const cookie = this.signed('visitor', SESSION_TTL_MS, [randomBytes(24).toString('base64url')]);
+    return { cookie, session: this.visitorSession(cookie.slice(0, cookie.lastIndexOf('.'))) };
   }
 
   resolveVisitor(cookie: string | undefined) {
-    const match = /^(visitor:(\d+):[\w-]{32})\.([\w-]{43})$/.exec(cookie ?? '');
-    if (!match || Number(match[2]) <= Date.now() || !safeEqual(match[3]!, this.sign(match[1]!)))
-      return null;
-    return this.visitorSession(match[1]!);
+    const verified = this.verified('visitor', cookie);
+    return verified?.fields.length === 1 ? this.visitorSession(verified.id) : null;
   }
 
   private signed(kind: string, ttlMs: number, fields: string[]): string {
@@ -181,7 +176,7 @@ export class Sessions {
     const verified = this.verified('member', cookie);
     if (verified?.fields.length !== 1) return null;
     const email = Buffer.from(verified.fields[0]!, 'base64url').toString();
-    return { id: verified.id, admin: null, csrf: this.sign(`csrf:${verified.id}`), member: email };
+    return { ...this.visitorSession(verified.id), member: email };
   }
 
   /** Creates a session and returns the cookie value. */

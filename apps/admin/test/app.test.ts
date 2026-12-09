@@ -923,16 +923,11 @@ describe('admin app', () => {
       idp.claims = { email: 'eve@example.org' };
       const foreign = await begin();
       expect(
-        (
-          await get(
-            `/login/oidc/callback?code=${foreign.code}&state=${foreign.state}`,
-            foreign.flow,
-          )
-        ).status,
+        (await callback(`code=${foreign.code}&state=${foreign.state}`, foreign.flow)).status,
       ).toBe(401);
       await idp.close();
       const unreachable = createApp({
-        config: { ...config, oidc: { ...config.oidc, issuer: idp.issuer } },
+        config,
         store,
         slack: new SlackApi({ apiUrl: slack.url }),
         log: () => undefined,
