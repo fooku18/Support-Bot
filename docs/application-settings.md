@@ -24,8 +24,8 @@ instructions or exposed in Studio telemetry.
 
 Administrators sign in with a local account (name and password). They manage
 everything, including accounts, API tokens, tool connections and MCP servers.
-Create the first account with `node dist/cli.js create-admin <name>` inside the
-settings container.
+Create the first account with `node apps/admin/dist/cli.js create-admin <name>`
+inside the settings container.
 
 With single sign-on configured, the sign-in page also offers **Sign in with
 single sign-on**. Anyone whose identity provider reports a verified email in one
@@ -40,13 +40,14 @@ your identity provider:
 
 - Redirect URI: `<ADMIN_PUBLIC_URL>/login/oidc/callback`.
 - Scopes: `openid email`.
-- The ID token must carry `email` and `email_verified`. Microsoft Entra ID
-  omits `email_verified` unless you configure it as an optional claim.
+- The ID token must carry `email` and `email_verified: true`. Providers that
+  never send `email_verified`, such as Microsoft Entra ID, are not supported.
 - With Google as the issuer (`https://accounts.google.com`), the token must
   also carry a hosted domain (`hd`) from the allowed list. This keeps out
   personal Google accounts registered with a work address.
-- With `EGRESS_PROXY_URL` set, allow the provider's discovery, token and key
-  hosts through the proxy.
+- With `EGRESS_PROXY_URL` set, list the provider's discovery, token and key
+  hosts in `SUPPORT_AGENT_EGRESS_EXTRA_HOSTS` on the egress proxy. For Google
+  these are `accounts.google.com,oauth2.googleapis.com,www.googleapis.com`.
 
 Then set all four variables on the settings service:
 
