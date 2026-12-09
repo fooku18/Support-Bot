@@ -34,7 +34,11 @@ import {
   type GitlabMentionHooks,
   type MentionAdmission,
 } from '../../../apps/agent/src/application/bindings/gitlab-mentions.js';
-import { settleMention } from '../../../apps/agent/src/infrastructure/storage/gitlab-mentions.js';
+import {
+  claimMentionReply,
+  releaseMentionReply,
+  settleMention,
+} from '../../../apps/agent/src/infrastructure/storage/gitlab-mentions.js';
 import {
   readStops,
   listPending,
@@ -3791,6 +3795,7 @@ try {
       admit: async () => admission,
       status: async () => {},
       halted: () => false,
+      resend: async () => {},
     };
     const records = async () =>
       (
@@ -3864,6 +3869,37 @@ try {
           { todo: 11, note: 107, iid: 7, outcome: 'done', run: true },
           { todo: 12, note: 109, iid: 9, outcome: 'refused_scope', run: false },
         ]);
+        // A reply the runtime refused before its POST: the runtime role gives
+        // the claim back through the function and counts the attempt; a claim
+        // it doesn't hold, or another action, is never released.
+        assert.equal(await claimMentionReply(pool, runId, 107, 'UREQ'), true);
+        assert.equal(await claimMentionReply(pool, runId, 107, 'UREQ'), false);
+        assert.equal(await releaseMentionReply(pool, runId, 107, 'UREQ'), 1);
+        await assert.rejects(releaseMentionReply(pool, runId, 107, 'UREQ'), /not held/);
+        assert.equal(await claimMentionReply(pool, runId, 107, 'UREQ'), true);
+        assert.equal(await releaseMentionReply(pool, runId, 107, 'UREQ'), 2);
+        assert.equal(
+          (
+            await pool.query('SELECT native_agents.release_mention_reply($1,$2,$3) AS attempt', [
+              runId,
+              'start',
+              'UREQ',
+            ])
+          ).rows[0].attempt,
+          null,
+        );
+        assert.deepEqual(
+          (
+            await pool.query(
+              "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'gitlab-reply%' ORDER BY action",
+              [runId],
+            )
+          ).rows.map((row: { action: string }) => row.action),
+          ['gitlab-reply-unsent:1', 'gitlab-reply-unsent:2'],
+        );
+        await assert.rejects(
+          pool.query('DELETE FROM native_agents.actions WHERE run_id=$1', [runId]),
+        );
         return { records: 2 };
       });
   } else if (phase === 'interrupt') {

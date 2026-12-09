@@ -140,10 +140,15 @@ import {
 import {
   MENTION_AUTHORITY_CODE,
   presentMentionRun,
+  sendMentionReply,
   type GitlabMentionHooks,
   type MentionAdmission,
 } from './bindings/gitlab-mentions.js';
-import { claimMentionReply, settleMention } from '../infrastructure/storage/gitlab-mentions.js';
+import {
+  claimMentionReply,
+  releaseMentionReply,
+  settleMention,
+} from '../infrastructure/storage/gitlab-mentions.js';
 import { readMergeRequest } from '../infrastructure/storage/merge-requests.js';
 import {
   FOLLOWUP_GRACE_MS,
@@ -2930,7 +2935,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * A mention run's answer and notices: one reply in the comment's GitLab
    * discussion per run (`gitlab-reply:<note>`, claimed before the send, so
    * an uncertain send is never repeated), only while the merge request is
-   * still this thread's open task merge request of the same assignment.
+   * still this thread's open task merge request of the same assignment. A
+   * reply the runtime refused before its POST gives the claim back: the
+   * answer is retained again for the next pass, `MENTION_REPLY_ATTEMPTS`
+   * times, and a final refusal or the last attempt ends in the fixed refusal.
    */
   function mentionSender(r: IdentityRow, mention: GitlabMention): NativeAgentSender {
     return async (value) => {
@@ -2953,11 +2961,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           [r.run_id, MENTION_UNAVAILABLE],
         )
       ).rowCount;
-      const noteId = await mentions.replyToRun(
-        r.task_key,
-        mention,
-        unavailable ? { refusal: 'unavailable' } : { body: gitlabReplyText(value.text) },
-      );
+      const noteId = await sendMentionReply({
+        runId: r.run_id,
+        send: () =>
+          mentions.replyToRun(
+            r.task_key,
+            mention,
+            unavailable ? { refusal: 'unavailable' } : { body: gitlabReplyText(value.text) },
+          ),
+        release: () =>
+          releaseMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId),
+        log: options.log,
+      });
       options.log.info(
         `native mention reply run_id=${r.run_id} note=${noteId}${unavailable ? ' refusal=unavailable' : ''}`,
       );
@@ -2997,7 +3012,38 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await ciWatch?.status?.update(mr, { watchText: text }, mergeRequestHooks());
       },
       halted: () => admissionRefusal() !== null,
+      resend: () =>
+        resendMentions().catch((error: unknown) =>
+          options.log.warn(`gitlab mention resend failed reason=${reason(error)}`),
+        ),
     };
+  }
+  /**
+   * The mention runs of their thread's current owner whose answer is
+   * retained again after the runtime refused its GitLab reply before the
+   * POST: each is presented again (a guarded send, or the fixed refusal).
+   */
+  async function resendMentions() {
+    const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
+      `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
+         FROM native_agents.tasks t
+         JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
+         JOIN native_agents.deliveries d ON d.run_id=r.run_id AND d.outcome='retained'
+        WHERE r.accepted ? 'mention'
+          AND EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                      AND a.action LIKE 'gitlab-reply-unsent:%')
+          AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                          AND (a.action LIKE 'gitlab-reply:%'
+                               OR a.action IN ('cancel','notice:failure','notice:cancel')))`,
+    );
+    for (const found of rows) {
+      if (admissionRefusal() !== null) return;
+      if (active.has(found.run_id)) continue;
+      const r = await row(found.run_id, found.actor, found.owner).catch(() => null);
+      if (!r?.accepted.mention) continue;
+      options.log.info(`native mention answer sent again run_id=${found.run_id}`);
+      await presentMention(r, found.actor, found.owner, r.accepted.mention);
+    }
   }
   async function resume(
     runId: string,

@@ -82,6 +82,9 @@ describe('native store grants', () => {
       'GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;',
     );
     expect(grants).toContain(
+      'GRANT EXECUTE ON FUNCTION native_agents.release_mention_reply(uuid,text,text) TO native_answer;',
+    );
+    expect(grants).toContain(
       'GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;',
     );
   });
@@ -110,6 +113,7 @@ describe('checkNativeStorage', () => {
     mention_insert: true,
     mention_outcome: true,
     mention_run: true,
+    mention_release: true,
   };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
@@ -159,8 +163,8 @@ describe('checkNativeStorage', () => {
     expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
   });
 
-  it('refuses a missing GitLab mention insert or update grant', async () => {
-    for (const missing of ['mention_insert', 'mention_outcome', 'mention_run'])
+  it('refuses a missing GitLab mention insert, update or reply release grant', async () => {
+    for (const missing of ['mention_insert', 'mention_outcome', 'mention_run', 'mention_release'])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native GitLab mention records unavailable',
       );

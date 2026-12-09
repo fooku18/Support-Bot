@@ -44,10 +44,14 @@ import {
 import type { StageLogger } from '../../infrastructure/logger.js';
 import { readPlanConfirmation } from '../../domain/sandbox/plan.js';
 import { CheckoutError } from '../../domain/publication/checkouts.js';
-import { holdsOtherProjects } from '../../domain/publication/publish-project.js';
+import {
+  GitlabNotSentError,
+  holdsOtherProjects,
+} from '../../domain/publication/publish-project.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import {
   closeQueuedMention,
+  MENTION_REPLY_ATTEMPTS,
   queuedMentions,
   recordMention,
   recordedMentions,
@@ -67,6 +71,7 @@ import {
   type GitlabNormalizedResult,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { AuthorityDenied, CoordinatorError } from '../errors.js';
+import { AnswerNotSent } from '../agent-delivery.js';
 import type { AssignedGitlab } from './task-completion.js';
 
 /** The pass reads the To-Dos at most this often. */
@@ -113,6 +118,11 @@ export interface GitlabMentionHooks {
   status(row: MergeRequestRow, text: string): Promise<void>;
   /** Whether the process stops taking work (closing, or fenced for a drain). */
   halted(): boolean;
+  /**
+   * Presents again the retained answers of mention runs whose GitLab reply
+   * the runtime refused before its POST. Never throws.
+   */
+  resend(): Promise<void>;
 }
 
 interface Todo {
@@ -181,7 +191,9 @@ export function mentionRefusalFor(error: unknown): 'authority' | 'unavailable' {
  * notice could not be presented, for example because the requester lost
  * the thread) or whose answer delivery withheld (the requester's authority
  * ended after the answer was retained) still answers the comment once, with
- * the fixed refusal: its To-Do is done, so nothing else would. `claim` takes the run's one GitLab
+ * the fixed refusal: its To-Do is done, so nothing else would. An answer the
+ * runtime refused before its POST is retained again for a later pass, and
+ * its last attempt ends in the fixed refusal. `claim` takes the run's one GitLab
  * reply (false: it replied, or tried, already). Never throws.
  */
 export async function presentMentionRun(steps: {
@@ -193,13 +205,26 @@ export async function presentMentionRun(steps: {
 }): Promise<void> {
   let refusal: 'authority' | 'unavailable';
   try {
-    const presented = (await steps.present()) as { outcome?: unknown; reason?: unknown } | null;
-    // The answer was withheld (its requester's authority ended after it was
-    // retained): nothing was sent, so the comment gets the fixed refusal.
-    if (presented?.outcome !== 'withheld') return;
-    const reason = typeof presented.reason === 'string' ? presented.reason : 'unknown';
-    steps.log.warn(`native mention run answer withheld run_id=${steps.runId} reason=${reason}`);
-    refusal = MENTION_AUTHORITY_CODE.test(reason) ? 'authority' : 'unavailable';
+    const presented = (await steps.present()) as {
+      outcome?: unknown;
+      reason?: unknown;
+      final?: unknown;
+    } | null;
+    const reason = typeof presented?.reason === 'string' ? presented.reason : 'unknown';
+    // The runtime refused the reply before its POST: the answer is retained
+    // again, and a later pass sends it, until the last attempt ends in the
+    // fixed refusal.
+    if (presented?.outcome === 'unsent') {
+      if (presented.final !== true) return;
+      steps.log.warn(`native mention run answer not sent run_id=${steps.runId} reason=${reason}`);
+      refusal = 'unavailable';
+    } else {
+      // The answer was withheld (its requester's authority ended after it was
+      // retained): nothing was sent, so the comment gets the fixed refusal.
+      if (presented?.outcome !== 'withheld') return;
+      steps.log.warn(`native mention run answer withheld run_id=${steps.runId} reason=${reason}`);
+      refusal = MENTION_AUTHORITY_CODE.test(reason) ? 'authority' : 'unavailable';
+    }
   } catch (error) {
     steps.log.warn(
       `native mention run presentation refused run_id=${steps.runId} reason=${message(error)}`,
@@ -211,6 +236,40 @@ export async function presentMentionRun(steps: {
   } catch (failure) {
     steps.log.warn(
       `native mention refusal unconfirmed run_id=${steps.runId} reason=${message(failure)}`,
+    );
+  }
+}
+
+/**
+ * A mention run's reply through `send` (its note ID). One the runtime
+ * refused before its POST reached nothing on GitLab: `release` gives the
+ * reply claim back and records the attempt (its number), and the send
+ * throws `AnswerNotSent`, final when the refusal is or at the last of
+ * `MENTION_REPLY_ATTEMPTS`. A claim that can't be given back stays taken:
+ * the refusal is thrown as it came, an uncertain send.
+ */
+export async function sendMentionReply(steps: {
+  runId: string;
+  send(): Promise<number>;
+  release(): Promise<number>;
+  log: StageLogger;
+}): Promise<number> {
+  try {
+    return await steps.send();
+  } catch (error) {
+    if (!(error instanceof GitlabNotSentError)) throw error;
+    let attempt: number;
+    try {
+      attempt = await steps.release();
+    } catch (failure) {
+      steps.log.warn(
+        `gitlab mention reply claim kept run_id=${steps.runId} reason=${message(failure)}`,
+      );
+      throw error;
+    }
+    throw new AnswerNotSent(
+      `${error.message} (attempt ${attempt} of ${MENTION_REPLY_ATTEMPTS})`,
+      error.final || attempt >= MENTION_REPLY_ATTEMPTS,
     );
   }
 }
@@ -238,6 +297,9 @@ export class GitlabMentions {
   async pass(hooks: GitlabMentionHooks): Promise<void> {
     if (this.now() - this.lastPassMs < MENTION_PASS_MS) return;
     this.lastPassMs = this.now();
+    // Before the queued mentions: a thread whose answer is sent now admits them.
+    if (hooks.halted()) return;
+    await hooks.resend();
     let assignments: Assignment[];
     try {
       assignments = await this.assignments(hooks.db);

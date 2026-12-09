@@ -15,6 +15,7 @@ import {
   GitlabMentions,
   MENTION_PASS_MS,
   presentMentionRun,
+  sendMentionReply,
   type GitlabMentionHooks,
   type MentionAdmission,
 } from '../../src/application/bindings/gitlab-mentions.js';
@@ -26,6 +27,9 @@ import { GitlabAnswerTooLarge } from '../../src/integrations/gitlab/gitlab-rest-
 import { CHECKOUTS_STATE_VERSION } from '../../src/domain/publication/checkouts.js';
 import { createGitDependencyRecords } from '../../src/domain/sandbox/git-dependencies.js';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { MENTION_REPLY_ATTEMPTS } from '../../src/infrastructure/storage/gitlab-mentions.js';
+import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
+import { AnswerNotSent } from '../../src/application/agent-delivery.js';
 
 const HOST = 'gitlab.example.com';
 const TASK_KEY = 'v1:TTEAM:TTEAM:CCHAN:1700000000.000100';
@@ -344,6 +348,8 @@ function harness(w: World) {
     }
   };
   let clock = 1_000_000;
+  /** Each resend, as the number of events before it. */
+  const resends: number[] = [];
   let admissionError: Error | null = null;
   let statusFails = false;
   const log = { info: () => {}, warn: () => {}, error: () => {} };
@@ -376,6 +382,9 @@ function harness(w: World) {
       events.push('status');
     },
     halted: () => false,
+    resend: async () => {
+      resends.push(events.length);
+    },
   };
   return {
     events,
@@ -386,6 +395,7 @@ function harness(w: World) {
     admitted,
     statuses,
     held,
+    resends,
     pass: () => mentions.pass(hooks),
     later: () => {
       clock += MENTION_PASS_MS;
@@ -580,6 +590,20 @@ describe('the GitLab mention pass', () => {
     h.later();
     await h.pass();
     expect(h.admitted).toHaveLength(2);
+  });
+
+  it("sends unsent mention answers again at each pass's start, before the queued mentions", async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'answer_presentation_pending' } });
+    const h = harness(w);
+    await h.pass();
+    expect(h.resends).toEqual([0]);
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
+    // At most once a minute, with the pass.
+    await h.pass();
+    expect(h.resends).toEqual([0]);
+    h.later();
+    await h.pass();
+    expect(h.resends).toEqual([0, 2]);
   });
 
   it('answers a queued mention before a newer To-Do when a push resolved its To-Do', async () => {
@@ -1077,6 +1101,17 @@ describe("a mention run's presentation", () => {
     expect(claimed.events).toEqual(['present', 'claim']);
   });
 
+  it('keeps an answer the runtime did not send for a later pass, and ends its last attempt in the fixed refusal', async () => {
+    // The tracked merge request's check failed before the POST: the answer
+    // is retained again, and the reply claim stays free for its next send.
+    const retried = run(async () => ({ outcome: 'unsent', final: false, reason: 'HTTP 503' }));
+    await retried.done;
+    expect(retried.events).toEqual(['present']);
+    const last = run(async () => ({ outcome: 'unsent', final: true, reason: 'HTTP 503' }));
+    await last.done;
+    expect(last.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+  });
+
   it('sends no second reply after the run replied (or tried), and never throws', async () => {
     const replied = run(async () => {
       throw new Error('this run replied on GitLab already');
@@ -1092,5 +1127,57 @@ describe("a mention run's presentation", () => {
     );
     await expect(unsent.done).resolves.toBeUndefined();
     expect(unsent.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+  });
+});
+
+describe("a mention run's reply", () => {
+  const log = { info: () => {}, warn: () => {}, error: () => {} } as never;
+  function reply(error: Error | null, attempt: number | Error = 1) {
+    const events: string[] = [];
+    const sent = sendMentionReply({
+      runId: RUN,
+      send: async () => {
+        events.push('send');
+        if (error) throw error;
+        return 1234;
+      },
+      release: async () => {
+        events.push('release');
+        if (attempt instanceof Error) throw attempt;
+        return attempt;
+      },
+      log,
+    });
+    return { events, sent };
+  }
+
+  it('gives the claim back when the runtime refused the reply before its POST, for a bounded number of attempts', async () => {
+    expect(await reply(null).sent).toBe(1234);
+    // A GitLab 503 during the tracked merge request's check: nothing was sent.
+    const refused = new GitlabNotSentError('merge request reply not sent: GitLab is unavailable');
+    const first = reply(refused);
+    const thrown = await first.sent.catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(AnswerNotSent);
+    expect(thrown).toMatchObject({ final: false });
+    expect(first.events).toEqual(['send', 'release']);
+    // The last attempt, and a final refusal, end in the fallback.
+    await expect(reply(refused, MENTION_REPLY_ATTEMPTS).sent).rejects.toMatchObject({
+      name: 'AnswerNotSent',
+      final: true,
+    });
+    await expect(
+      reply(new GitlabNotSentError('merge request reply not sent: it is merged', true)).sent,
+    ).rejects.toMatchObject({ name: 'AnswerNotSent', final: true });
+  });
+
+  it('keeps the claim when the reply may have reached GitLab, or the claim cannot be given back', async () => {
+    const uncertain = reply(new Error('GitLab answered no ID for the reply'));
+    const thrown = await uncertain.sent.catch((error: unknown) => error);
+    expect(thrown).not.toBeInstanceOf(AnswerNotSent);
+    expect(uncertain.events).toEqual(['send']);
+    const refused = new GitlabNotSentError('merge request reply not sent: GitLab is unavailable');
+    const kept = reply(refused, new Error('connection reset'));
+    await expect(kept.sent).rejects.toBe(refused);
+    expect(kept.events).toEqual(['send', 'release']);
   });
 });

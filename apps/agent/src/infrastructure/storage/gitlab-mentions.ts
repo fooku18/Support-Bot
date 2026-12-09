@@ -141,6 +141,35 @@ export async function claimMentionReply(
 }
 
 /**
+ * How often a mention run's answer is sent when the runtime refuses each
+ * reply before its POST (a GitLab outage during its check). The last such
+ * attempt ends in the fixed refusal.
+ */
+export const MENTION_REPLY_ATTEMPTS = 10;
+
+/**
+ * The runtime refused a mention run's reply before its POST, so nothing
+ * reached GitLab: gives the reply claim back and records the attempt
+ * (`gitlab-reply-unsent:<n>`) in one statement, through
+ * `native_agents.release_mention_reply` (the runtime deletes no action row
+ * itself), so a later send may take the claim. The attempt's number.
+ */
+export async function releaseMentionReply(
+  db: Db,
+  runId: string,
+  noteId: number,
+  actor: string,
+): Promise<number> {
+  const released = await db.query<{ attempt: number | null }>(
+    'SELECT native_agents.release_mention_reply($1,$2,$3) AS attempt',
+    [runId, `gitlab-reply:${noteId}`, actor],
+  );
+  const attempt = released.rows[0]?.attempt;
+  if (typeof attempt !== 'number' || attempt < 1) throw new Error('the reply claim was not held');
+  return attempt;
+}
+
+/**
  * An admitted mention's run sent its reply: `done`, or `failed` when the
  * reply was the fixed refusal.
  */

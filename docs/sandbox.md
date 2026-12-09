@@ -1557,7 +1557,16 @@ this helper` to colleagues is no request to the bot. The comment must hold
   line starting with `/`, and at most 8 000 characters, with "Pushed
   <commit link>." for a confirmed publication kept whole and the answer cut
   first, also when the run stopped at its length limit. A
-  reply whose answer is lost is never sent again. Slack only sees the
+  reply whose answer is lost is never sent again. A reply the tool runtime
+  refused before its POST (its check of the open task merge request
+  failed, a GitLab 503 for example) reached nothing on GitLab: it gives the
+  run's reply claim back (`native_agents.release_mention_reply`, migration
+  `0010`, which also counts the attempt) and its answer is retained again,
+  so the thread's later mentions wait instead of getting the refusal, and
+  the next mention pass (or a restart) sends it once more through the same
+  checks. The tenth such
+  attempt, or a refusal that no retry changes (the merge request closed or
+  merged), ends in the fixed unavailable refusal. Slack only sees the
   status message: "A GitLab comment by @user asked for a change; working on
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
   @user." when nothing was pushed. Whatever the run presents, a failure
@@ -1599,7 +1608,9 @@ this helper` to colleagues is no request to the bot. The comment must hold
 reviewer before each push. Once `publish` has checked the verification
 and the plan, a separate model run with a fresh context gets the confirmed
 plan with the original request (a mention run's reviewer gets the plan
-without it: its report goes to GitLab), the diff against the checkout's base
+without it: its report goes to GitLab; it gets the GitLab request the run
+answers instead, fenced as untrusted data, as the current scope that
+supersedes the plan where they differ), the diff against the checkout's base
 commit (at most 60,000 characters), the "How I verified" checks and the
 repository rule files. It reads the checkouts with the read-only workspace
 tools (`read_file`, `list_files`, `grep`, `file_stat`) for at most 15 steps

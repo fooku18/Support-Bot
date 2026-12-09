@@ -196,6 +196,34 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           created_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (host, todo_id))`),
   },
+  {
+    // CODING_MR_MENTIONS: a mention run's reply that the tool runtime
+    // refused before its POST reached nothing on GitLab. The runtime gives
+    // its reply claim (`gitlab-reply:`) back through this function, which
+    // records the numbered attempt (`gitlab-reply-unsent:<n>`) in the same
+    // statement; it deletes no other action row. The attempt's number, or
+    // null when the claim was not held.
+    name: '0010-release-mention-reply',
+    up: (client) =>
+      client.query(`
+        CREATE FUNCTION native_agents.release_mention_reply(claim_run uuid, claim text, attempt_actor text)
+          RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+            WITH released AS (
+              DELETE FROM native_agents.actions
+               WHERE run_id = claim_run AND action = claim
+                 AND starts_with(claim, 'gitlab-reply:')
+              RETURNING run_id),
+            attempt AS (
+              INSERT INTO native_agents.actions(run_id, action, actor)
+              SELECT run_id, 'gitlab-reply-unsent:' || (
+                       SELECT count(*) + 1 FROM native_agents.actions
+                        WHERE run_id = claim_run AND starts_with(action, 'gitlab-reply-unsent:')),
+                     attempt_actor
+                FROM released
+              RETURNING action)
+            SELECT substr(action, 21)::integer FROM attempt $$;
+        REVOKE ALL ON FUNCTION native_agents.release_mention_reply(uuid, text, text) FROM PUBLIC`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

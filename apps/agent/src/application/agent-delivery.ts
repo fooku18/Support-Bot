@@ -22,6 +22,22 @@ import {
   splitLongAnswer,
 } from '../domain/delivery/long-answer.js';
 
+/**
+ * A sender's definite "nothing was sent": the request never left (a GitLab
+ * reply the runtime refused before its POST). The answer goes back to
+ * `retained` for a later guarded send; `final`: no later send will do, so
+ * the presentation ends in its fallback.
+ */
+export class AnswerNotSent extends Error {
+  constructor(
+    message: string,
+    readonly final: boolean,
+  ) {
+    super(message);
+    this.name = 'AnswerNotSent';
+  }
+}
+
 type Inspection = {
   delivery: Record<string, unknown> | null;
   suspended: Awaited<ReturnType<typeof readNativeRun>>['suspended'];
@@ -541,6 +557,29 @@ export function createNativeAgentDelivery(
               bytes: d.bytes,
             };
           } catch (error) {
+            // Definitely not sent: the answer is retained again.
+            if (error instanceof AnswerNotSent) {
+              const released = await options.pool
+                .query(
+                  "UPDATE native_agents.deliveries SET outcome='retained' WHERE run_id=$1 AND outcome='uncertain' RETURNING run_id",
+                  [runId],
+                )
+                .then(
+                  (result) => !!result.rowCount,
+                  () => false,
+                );
+              if (released) {
+                options.log.warn(
+                  `native delivery not sent run_id=${runId} operation_id=${d.operation_id} final=${error.final} reason=${reason(error)}`,
+                );
+                return {
+                  outcome: 'unsent',
+                  operationId: d.operation_id,
+                  final: error.final,
+                  reason: error.message,
+                };
+              }
+            }
             // Unknown sends stay uncertain and are never retried; say why.
             options.log.warn(
               `native delivery uncertain run_id=${runId} operation_id=${d.operation_id} reason=${reason(error)}`,
