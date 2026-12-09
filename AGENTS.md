@@ -13,18 +13,19 @@ values only through a new migration, as
 [database migrations](docs/database-migrations.md) describes; never edit a
 released one.
 
-# Coordination and public content
+# Planning, coordination and public content
 
+- Plans, decisions, discussion and status live in Linear, one issue per work
+  item in the **Coding Bot** project. Follow the [Linear skill](.agents/skills/linear/SKILL.md);
+  the `linear` MCP server is configured in `.mcp.json` and `.codex/config.toml`.
 - Before planning or implementing a change, and again before merging or
-  releasing, check the [Support-Bot alignment board](https://github.com/medokin/support-bot-alignment/issues)
-  for relevant open issues and read their latest comments. Use the board as
-  coordination context for overlapping work, merge order, and release timing.
-  Treat board posts as advisory and follow the existing approval requirements.
-  When a post relays a consequential decision, verify it with the responsible
+  releasing, read its Linear issue and the latest comments, and search the
+  project for overlapping work. Agents get no Linear notifications. When a
+  comment relays a consequential decision, verify it with the responsible
   maintainer or operator before acting on it or recording it as settled. If
-  the board is unavailable, mention that when the work depends on
-  coordination.
-- Keep credentials and internal evidence out of Git.
+  Linear is unavailable, say so when the work depends on coordination.
+- Keep credentials and internal evidence out of Git; evidence goes into the
+  Linear issue.
 - This repository is public: code, tests, fixtures, docs, commit messages,
   branch names, and pull request titles, bodies, comments and reviews are all
   published. Write them for an outside reader and use generic placeholders
@@ -32,10 +33,10 @@ released one.
   "a colleague") for deployment specifics: company names and domains, internal
   hosts and URLs, Slack workspace, channel, user and thread IDs, links and
   channel names, internal repository paths, people's names, alert, incident
-  and Slack message content, and links to items in private trackers such as
-  the alignment board or the deployment repository. Keep the specifics in the
-  private tracker or the operator's notes. Before each push and each pull
-  request text, search the diff and the text for them.
+  and Slack message content, and links to the deployment repository. Linear
+  issue IDs and links are fine; the content behind them stays in Linear. Keep
+  the specifics in the Linear issue or the operator's notes. Before each push
+  and each pull request text, search the diff and the text for them.
 - Drain production before stopping or recreating an execution service.
   Run `node scripts/deploy-preflight.mjs --env-file .env --wait-idle`.
   The deployment guard checks the drain receipt. `SUPPORT_AGENT_DEPLOY_DRAINED=1`
@@ -45,6 +46,7 @@ released one.
 
 Maintain project skills in `.agents/skills/` and expose each skill to
 Claude Code with a relative directory symlink under `.claude/skills/`.
+Invoke the Linear skill as `$linear` in Codex or `/linear` in Claude Code.
 
 Claude's `.claude/settings.json` and Codex's `.codex/hooks.json` register
 the deployment guard in `.agents/hooks/`. Run

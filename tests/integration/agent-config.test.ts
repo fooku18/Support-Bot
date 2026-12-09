@@ -64,12 +64,13 @@ it('keeps AGENTS.md as the single project instruction entrypoint', () => {
   }
 });
 
-it('enables Codex hooks without a project MCP configuration', () => {
+it('enables Codex hooks and the same Linear MCP server in both clients', () => {
+  const linear = 'https://mcp.linear.app/mcp';
   expect(readFileSync(path.join(root, '.codex/config.toml'), 'utf8').trim()).toBe(
-    '[features]\nhooks = true',
+    `[features]\nhooks = true\n\n[mcp_servers.linear]\nurl = "${linear}"`,
   );
-  expect(readdirSync(root)).not.toContain('.mcp.json');
-  expect(readJson('.claude/settings.json')).not.toHaveProperty('enabledMcpjsonServers');
+  expect(readJson('.mcp.json')).toEqual({ mcpServers: { linear: { type: 'http', url: linear } } });
+  expect(readJson('.claude/settings.json').enabledMcpjsonServers).toEqual(['linear']);
 });
 
 it('registers the same synchronous deployment guard in both clients', () => {
