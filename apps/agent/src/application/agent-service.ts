@@ -978,11 +978,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
       admitted = true;
       if (coding && codingContext && options.coding?.mode === 'sandbox' && ciWatch) {
+        // A Create MR click is the requester's own request, not its answer run's
+        // child: that run may have been read-only and recorded none.
         const parentRunId =
-          routedFrom(r.accepted.eventId) ??
-          handoffPlanningRun(r.accepted.eventId) ??
-          r.accepted.changeOf ??
-          null;
+          routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
         const generated =
           parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null || !!mention;
         let answer: string | undefined;

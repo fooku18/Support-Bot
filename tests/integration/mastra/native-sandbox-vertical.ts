@@ -993,7 +993,7 @@ async function client() {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            trustedBotSenders: [],
+            trustedBotSenders: [{ botId: 'BALERTS', channelIds: [CHANNEL] }],
           },
         ],
         channels: [{ teamId: TEAM, channelId: CHANNEL, enabled: true }],
@@ -3890,6 +3890,16 @@ async function client() {
         [`plan-handoff:${change.run_id}`],
       );
       assert.equal(coder.rows[0].accepted.changeOf, offering.runId);
+      // The click is the change's request: the read-only run recorded none.
+      const paths = workspacePaths(storageDir, digest(buildTaskKey(change.accepted)));
+      const confirmation = JSON.parse(fs.readFileSync(path.join(paths.root, 'plan.json'), 'utf8'));
+      const requirements = JSON.parse(
+        fs.readFileSync(path.join(paths.root, 'plans', `${confirmation.planSha256}.json`), 'utf8'),
+      );
+      assert.equal(requirements.requestRunId, change.run_id);
+      assert(
+        requirements.inputs.some((i: any) => i.runId === change.run_id && i.text.includes(OFFERED)),
+      );
       return { offeringRun: offering.runId, changeRun: change.run_id };
     },
   );
@@ -3914,7 +3924,19 @@ async function client() {
     assert.equal(cut.sent.resumeStopRunId, cut.run.runId);
     assert(!('createChangeRunId' in cut.sent));
     await assert.rejects(t.click(first.run.runId), { code: 'change_stop_outstanding' });
-    await service.cancel(cut.run.runId, 'UOWNER', cut.run.owner);
+    // A question about the open stop is answered without an offer.
+    const status = recorded.length;
+    await t.present(await service.start(t.message('SANDBOX_T3_ASK what happened?')));
+    assert(recorded.length > status);
+    assert(recorded.slice(status).every((b) => !toolsOf(b).includes('offer_change')));
+    await service.stopThread({
+      ...t.message('stop'),
+      messageTs: ((Date.now() + 10) / 1000).toFixed(6),
+    });
+    // The watch pass reports the stop under the thread's lock.
+    await until("the stop's report", () =>
+      posted.find((p) => p.rootTs === t.rootTs && p.text.startsWith('Stopped by')),
+    );
     // The change itself stops at the limit; Resume carries on with the same change.
     truncated = 'CHANGE';
     const stopped = await t.click(first.run.runId);
@@ -3954,6 +3976,15 @@ async function client() {
     const t = changeThread(740001);
     const asked = await service.start(t.message('SANDBOX_T3_ASK remind me'));
     await t.present(asked);
+    // A bot can't press the button: its message gets no offer.
+    const bot = changeThread(760001);
+    const alert = recorded.length;
+    const reported = await service.start(
+      bot.message('SANDBOX_T3_ASK an alert', { userId: 'BALERTS', authorBotId: 'BALERTS' }),
+    );
+    await service.result(reported.runId, 'BALERTS', reported.owner);
+    assert(recorded.length > alert);
+    assert(recorded.slice(alert).every((b) => !toolsOf(b).includes('offer_change')));
     const from = recorded.length;
     await pool.query(
       `INSERT INTO native_agents.followups(id,run_id,task_key,due_at,instruction)

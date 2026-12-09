@@ -183,7 +183,9 @@ export function nativeAgentSender(slack: SlackDeps) {
       choices: value.choices,
       feedbackRunId: value.feedbackRunId,
       resumeStopRunId: value.resumeStopRunId,
-      createChangeRunId: value.createChangeRunId,
+      // The change is the whole answer: no button when only its preview arrived.
+      createChangeRunId:
+        value.answerFileReceipt?.attached === false ? undefined : value.createChangeRunId,
       delivery: {
         operationId: value.operationId,
         answer: true,

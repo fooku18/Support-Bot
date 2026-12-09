@@ -640,15 +640,16 @@ unmentioned reply) has it too, still without any coding tool. These runs have
 no `offer_change`: GitLab mention, CI fix, scheduled follow-up, planning and
 coding runs, a run that a click started, a run for a bot's message, and a run
 in a thread with an open stop, a confirmed plan or any publication. An answer
-that stopped or routed gets no button, and delivery checks the thread and
-channel again.
+that stopped or routed gets no button, nor does a long answer whose file could
+not be attached. Delivery checks the thread and channel again.
 
 Only the requester of that answer can press the button. The press is an
 explicit request, like a mention: it starts a run that is not read-only, also
 when the answer came from a read-only run. The agent authorizes the requester
 again and admits the run with event ID `create-change:<answer run>`, so a
 double click or a redelivery starts nothing more. The prompt carries the
-answer as fenced, untrusted data. Another planning model plans the change, as
+answer as fenced, untrusted data, and the run records it as the requester's
+request, which later CI fix runs read. Another planning model plans the change, as
 after an early route, without the "selected model changed" notice. The press
 confirms no plan and acquires no sandbox: the run proposes a plan and waits
 for "Confirm plan". A press is refused with a private notice, and stays
