@@ -131,6 +131,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** One app message per task MR, edited in place; a new message only when a person must act and once at merge or close.
 - **Boundaries.** No stub scenario: the message needs a published task MR, and a stub scenario takes no tool. T5 `coding-babysit.json` checks it through a real pipeline watch. Comments are counted, never read.
 
+### Ask for a change on a task merge request from GitLab
+
+- **Ask.** A reviewer mentions the bot in a comment on a task MR and gets one narrow change pushed and a reply in the discussion, without going to Slack.
+- **Variants.** A Developer's comment on a task MR (ready or draft), a person's push since the last publication or a lost checkout (rehydrated), a busy thread (left pending), a restart with pending and recorded To-Dos, a comment on another MR (scope refusal), an author below Developer (access refusal), a requester who lost the authority (authority refusal), an unconfirmed publication in the thread (unavailable refusal), the bot's own comment, and the switch off.
+- **Entry point.** Comment `@<bot> <change>` on a task MR with `CODING_MR_MENTIONS=on`.
+- **Source of truth.** [GitLab mentions](sandbox.md#gitlab-mentions) · [the operations](gitlab.md#gitlab-mentions).
+- **Prerequisites.** `CODING_MODE=sandbox`, `CODING_PUBLISH=on` on the agent and the tool runtime, `CODING_MR_STATUS=on` and `CODING_MR_MENTIONS=on`; a project or group access token whose bot user people mention.
+- **Checks.** T1 exercises the operations and the tool runtime's reply check, the To-Do pass (each outcome, its order, a recorded To-Do only closed, a busy thread left pending), the reply text and prompt, the clone of a task branch at a head and the publication on a person's push, a ready MR kept ready by the watch, the configuration and the migration. T3 `application` phases `gitlab-mentions` and `gitlab-mentions-cold` record a refusal once and leave a busy To-Do pending across a restart, then admit it and settle its run, and check the table's grants. T3 `sandbox` sends a mention while the thread's publication is unconfirmed (the unavailable refusal, no run), then one on a ready MR after a person's push: the run rehydrates the checkout at the person's commit, runs the plan's candidate again, pushes on that commit, keeps the MR ready and replies once with the commit link. [Pass tests](../apps/agent/test/application/gitlab-mentions.test.ts) · [Mention helpers](../apps/agent/test/domain/publication/mentions.test.ts) · [Publisher tests](../apps/agent/test/domain/publication/publisher.test.ts) · [Write tests](../apps/agent/test/integrations/gitlab-writes.test.ts)
+- **Observable success.** One reply in the comment's discussion with the pushed commit's link, the To-Do done, and the Slack status message edited; no Slack message of its own.
+- **Boundaries.** No stub or gateway scenario exists yet; live acceptance is BLOCKED until a gateway scenario on the test instance covers it. Only comments (not the description) and only To-Dos of the token's user are read, at most once a minute; no webhook.
+
 ### Accept a verification item on a published change
 
 - **Ask.** Accept the missing case or a failure proven on the target branch for this merge request.

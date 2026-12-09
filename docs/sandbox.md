@@ -1412,7 +1412,69 @@ message per task merge request in the request's thread, edited in place.
   too) fails the edit, so no second message stays beside it. The agent waits up to
   30 seconds for it (10 for a run's status line).
 
-### Independent review
+### GitLab mentions
+
+With `CODING_MR_MENTIONS=on` (off by default; needs `CODING_MR_STATUS=on`,
+and the tool runtime's `CODING_PUBLISH=on`) a person can ask for one narrow
+change on a task merge request by mentioning the bot in a comment on it.
+
+- **Who reads.** After the status pass, and skipped like it while the agent
+  is fenced or closing, a mention pass at most once a minute reads the
+  pending To-Dos (`mentioned`, `directly_addressed`, 50 of each) of the
+  user behind each GitLab instance that holds an open task merge request
+  record: the token's own user ([the operations](gitlab.md#gitlab-mentions)).
+  To-Dos are the only source; there is no webhook.
+- **Each To-Do once.** `native_agents.gitlab_mentions` holds one row per
+  host and To-Do with its outcome, written before any reply and before the
+  To-Do is marked done. A recorded To-Do is only marked done again (after a
+  restart, or when marking failed), never answered twice. The runtime role
+  may insert rows and change an outcome and its run, nothing else.
+- **The checks, in order.** A To-Do without a comment (a description
+  mention) or whose comment the discussions don't hold is recorded
+  `failed` and closed without a reply. A comment by the token's own user is
+  `ignored_own`. A merge request without an open record (not a task merge
+  request, or one the agent opened before `CODING_MR_STATUS=on`) gets the
+  fixed scope refusal (`refused_scope`). An author below the Developer role
+  in the project, inherited roles included, gets the fixed access refusal
+  (`refused_access`). Refusals are fixed texts of the tool runtime, never
+  model output.
+- **The run.** Otherwise the agent admits a coding run in the merge
+  request's Slack thread as the request's original requester, with that
+  requester's current authority: an authority the requester no longer has
+  gets the fixed authority refusal (`refused_authority`); any other refused
+  admission, for example while a publication of the thread is unconfirmed
+  (`publication_uncertain`), gets the fixed unavailable refusal (`failed`).
+  The comment is the
+  run's approval of one narrow change, so it needs no plan confirmation and
+  offers no `propose_plan` and no question to Slack. Its prompt holds the
+  merge request's title, description and the comment's discussion as
+  untrusted text, and the confirmed plan when the workspace has one. The run
+  has the sandbox and `publish` only: no reads of other services, no MCP,
+  no Code Mode, no web search, no follow-ups, no handoff and no close or
+  reopen. `publish` takes only the mentioned merge request. A busy thread
+  (an active run, a pending publication, a watch's fix run) records nothing
+  and leaves the To-Do pending for a later pass.
+- **Resume or rehydrate.** The run resumes the workspace's checkout when the
+  publication journal's remote head for this merge request is the merge
+  request's head. Otherwise (a person pushed, or the checkout is gone) it
+  clones the task branch at the merge request's head into a fresh checkout,
+  refusing a head that moved in between, with the target branch's merge base
+  as its base and no recorded verifications, and records that head as the
+  publication's expected remote head, so the push builds on it. The merge
+  request must still be open, from the task branch, in its own project.
+- **Ready stays ready.** A mention run's publication keeps a ready merge
+  request ready: it adds no draft transition, and its pipeline watch doesn't
+  mark it ready again or request reviewers. A draft is marked ready by the
+  watch as before.
+- **The answer.** The run's answer is one reply in the comment's
+  discussion, sent once through the publication's GitLab instance: its text
+  with `@` mentions quoted, no line starting with `/`, cut at 8 000
+  characters, and "Pushed <commit link>." for a confirmed publication. A
+  reply whose answer is lost is never sent again. Slack only sees the
+  status message: "A GitLab comment by @user asked for a change; working on
+  it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
+  @user." when nothing was pushed. Whatever the run presents, a failure
+  too, goes to that reply; the Slack thread gets no answer of its own.
 
 `CODING_REVIEW=advise` (needs `CODING_PUBLISH=on`; default `off`) runs a
 reviewer before each push. Once `publish` has checked the verification
