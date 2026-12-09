@@ -41,6 +41,7 @@ describe('policyFromEnv', () => {
       'mcp.datadoghq.eu',
       'api.cloudflare.com',
       'api.optimizely.com',
+      'api.opsgenie.com',
       'registry.npmjs.org',
       'proxy.golang.org',
       'slack.com',
@@ -68,6 +69,8 @@ describe('policyFromEnv', () => {
     expect(p.toolsHosts.has('gitlab.com')).toBe(false);
     expect(p.frontendHosts.has('api.optimizely.com')).toBe(false);
     expect(p.toolsHosts.has('api.optimizely.com')).toBe(true);
+    expect(p.frontendHosts.has('api.opsgenie.com')).toBe(false);
+    expect(p.toolsHosts.has('api.opsgenie.com')).toBe(true);
     expect(p.frontendHosts.has('hooks.slack.com')).toBe(true); // always a Slack host
     expect(p.subnets.web).toBeNull();
     expect(p.problems).toContain(

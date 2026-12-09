@@ -42,6 +42,7 @@ export const TOOL_KINDS = [
   'slack',
   'webSearch',
   'webFetch',
+  'opsgenie',
 ];
 /** Polls a suspended question step waits for the question before it fails. */
 const QUESTION_POLLS = 4;
@@ -806,19 +807,30 @@ const GITLAB_FIXTURE = {
   traceHeadMarker: ['E2E_GITLAB_TRACE_HEAD_MARKER', /^[A-Za-z0-9][A-Za-z0-9 _.:-]{2,79}$/],
   traceTailMarker: ['E2E_GITLAB_TRACE_TAIL_MARKER', /^[A-Za-z0-9][A-Za-z0-9 _.:-]{2,79}$/],
 };
-/** Replaces `{{gitlab.<key>}}` in every string. A `projectId` field that is
- * exactly `{{gitlab.projectId}}` becomes a number. A used but missing value is BLOCKED. */
+const FIXTURES = {
+  gitlab: GITLAB_FIXTURE,
+  opsgenie: {
+    target: ['E2E_OPSGENIE_TARGET', /^[A-Za-z0-9@][A-Za-z0-9 @._:-]{1,99}$/],
+    schedule: ['E2E_OPSGENIE_SCHEDULE', /^[A-Za-z0-9][A-Za-z0-9 ._:-]{1,99}$/],
+  },
+};
+/** Replaces `{{gitlab.<key>}}` and `{{opsgenie.<key>}}` in every string. A
+ * `projectId` field that is exactly `{{gitlab.projectId}}` becomes a number. A
+ * used but missing value is BLOCKED. */
 export function resolveScenarioFixtures(value, env) {
-  const lookup = (key) => {
-    const [name, pattern] = GITLAB_FIXTURE[key] ?? fail('invalid_native_scenario');
+  const lookup = (kind, key) => {
+    const [name, pattern] = FIXTURES[kind][key] ?? fail('invalid_native_scenario');
     const raw = env[name]?.trim() ?? '';
     if (!pattern.test(raw)) fail(`missing_${name}`);
     return raw;
   };
   const visit = (v, field) => {
     if (typeof v === 'string') {
-      if (field === 'projectId' && v === '{{gitlab.projectId}}') return Number(lookup('projectId'));
-      return v.replace(/\{\{gitlab\.([A-Za-z]+)\}\}/g, (_, key) => lookup(key));
+      if (field === 'projectId' && v === '{{gitlab.projectId}}')
+        return Number(lookup('gitlab', 'projectId'));
+      return v.replace(/\{\{(gitlab|opsgenie)\.([A-Za-z]+)\}\}/g, (_, kind, key) =>
+        lookup(kind, key),
+      );
     }
     if (Array.isArray(v)) return v.map((x) => visit(x));
     if (v && typeof v === 'object')

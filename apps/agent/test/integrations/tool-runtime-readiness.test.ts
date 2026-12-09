@@ -8,6 +8,7 @@ import {
   verifyDatadogInstance,
   verifyGitlabInstance,
   verifyOptimizelyInstance,
+  verifyOpsgenieInstance,
   type RuntimeInstanceReadiness,
 } from '../../src/integrations/tools/tool-runtime-readiness.js';
 import { datadogCatalogHash } from '../../src/integrations/datadog/datadog-mcp-adapter.js';
@@ -505,5 +506,53 @@ describe('tool runtime Optimizely readiness', () => {
     expect(() => verifyOptimizelyInstance(status([]), tool(), TEAM)).toThrow(
       /Optimizely credential binding/,
     );
+  });
+});
+
+describe('tool runtime Opsgenie readiness', () => {
+  const OPSGENIE_ID = 'ti_000000000000000a';
+  const tool = (credentialVersion = 1): EffectiveTool => ({
+    name: 'opsgenie',
+    instanceId: OPSGENIE_ID,
+    label: 'Opsgenie (test)',
+    credentialVersion,
+    adapter: 'opsgenie-rest-v1',
+    contractVersion: 'opsgenie-read-v1',
+  });
+  const status = (contractVersion = 'opsgenie-read-v1'): RuntimeInstanceReadiness => ({
+    instanceId: OPSGENIE_ID,
+    teamId: TEAM,
+    kind: 'opsgenie',
+    label: 'Opsgenie (test)',
+    credentialVersion: 1,
+    state: 'ready',
+    detail: 'ready',
+    opsgenie: {
+      tool: 'opsgenie',
+      enabled: true,
+      ready: true,
+      status: 'ready',
+      detail: 'ready',
+      adapter: 'opsgenie-rest-v1',
+      contractVersion,
+      credentialFingerprint: '0123456789abcdef',
+      checkedAt: '2026-12-08T10:00:00.000Z',
+    },
+  });
+
+  it('qualifies the instance with its credential binding', () => {
+    expect(verifyOpsgenieInstance(status(), tool(), TEAM)).toEqual({
+      adapter: 'opsgenie-rest-v1',
+      contractVersion: 'opsgenie-read-v1',
+      credentialFingerprint: '0123456789abcdef',
+    });
+  });
+
+  it('refuses another contract, credential version or workspace', () => {
+    expect(() => verifyOpsgenieInstance(status('opsgenie-read-v0'), tool(), TEAM)).toThrow(
+      /not supported/,
+    );
+    expect(() => verifyOpsgenieInstance(status(), tool(2), TEAM)).toThrow(/credential version/);
+    expect(() => verifyOpsgenieInstance(status(), tool(), 'T0OTHER')).toThrow(/another kind/);
   });
 });

@@ -57,6 +57,8 @@ import {
   GITLAB_UNAPPROVED_HOST,
   GITLAB_UPLOAD_SECRET,
   OPTIMIZELY_FLAG,
+  OPSGENIE_HANDLE,
+  OPSGENIE_READ_PATHS,
   OTHER_TEAM_ID,
   SLACK_BOT_USER,
   SLACK_FIXTURE_USER,
@@ -111,6 +113,7 @@ async function client(): Promise<void> {
     gitlabUnapproved: 'ti_7001000000000006',
     gitlabBlocked: 'ti_7001000000000007',
     optimizely: 'ti_7001000000000008',
+    opsgenie: 'ti_7001000000000009',
   } as const;
   type Row = {
     id: string;
@@ -157,6 +160,7 @@ async function client(): Promise<void> {
     }),
     row(ids.slack, 'slack', 'Tools Slack', 'slack.com'),
     row(ids.optimizely, 'optimizely', 'Tools Optimizely', 'api.optimizely.com'),
+    row(ids.opsgenie, 'opsgenie', 'Tools Opsgenie', 'api.opsgenie.com'),
     row(ids.gitlabUnapproved, 'gitlab', 'Unapproved GitLab', GITLAB_UNAPPROVED_HOST),
     row(ids.gitlabBlocked, 'gitlab', 'Blocked GitLab', GITLAB_BLOCKED_HOST),
   ];
@@ -167,6 +171,7 @@ async function client(): Promise<void> {
     [ids.cloudflare]: credentials.cloudflare,
     [ids.slack]: credentials.slack,
     [ids.optimizely]: credentials.optimizely,
+    [ids.opsgenie]: credentials.opsgenie,
     [ids.gitlabUnapproved]: credentials.gitlabUnapproved,
     [ids.gitlabBlocked]: credentials.gitlabBlocked,
   };
@@ -318,7 +323,15 @@ async function client(): Promise<void> {
       });
     }
   };
-  const all = [ids.gitlab, ids.atlassian, ids.datadog, ids.cloudflare, ids.slack, ids.optimizely];
+  const all = [
+    ids.gitlab,
+    ids.atlassian,
+    ids.datadog,
+    ids.cloudflare,
+    ids.slack,
+    ids.optimizely,
+    ids.opsgenie,
+  ];
 
   await check('n8n-recorded-contract', () => replayOrgChart());
   await check('runtime-syncs-instances-and-probes-through-the-egress-proxy', async () => {
@@ -394,6 +407,8 @@ async function client(): Promise<void> {
       'optimizely_flag',
       'optimizely_results',
       'optimizely_changes',
+      'opsgenie_routing',
+      'opsgenie_alert_status',
     ])
       assert(names.includes(name), `${name} missing from ${names.join(',')}`);
     assert.deepEqual(
@@ -742,6 +757,20 @@ async function client(): Promise<void> {
     return { ok: result.ok, requests: reads.length };
   });
 
+  await check('opsgenie-read-through-egress-with-get-only', async () => {
+    const result = await call(full.tools, 'opsgenie_routing', { target: OPSGENIE_HANDLE });
+    assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
+    assert.match(result.modelText, /TOOLS_FACT_opsgenie/);
+    assert.match(result.modelText, /oncall@example.com/);
+    const reads = upstream().filter((r) => r.host === 'api.opsgenie.com');
+    assert(reads.length >= 7, `only ${reads.length} Opsgenie requests`);
+    for (const r of reads) {
+      assert.equal(r.method, 'GET', `${r.method} ${r.path}`);
+      assert(OPSGENIE_READ_PATHS.includes(r.path), `${r.path} is not a read template`);
+    }
+    return { ok: result.ok, requests: reads.length };
+  });
+
   await check('slack-read-through-egress', async () => {
     const result = await call(full.tools, 'slack_get_user', { user: SLACK_FIXTURE_USER });
     assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
@@ -762,6 +791,7 @@ async function client(): Promise<void> {
       ['api.cloudflare.com', /^\/client\/v4\//, ['cloudflare']],
       ['slack.com', /^\/api\//, ['slack']],
       ['api.optimizely.com', /^\/(?:flags\/v1\/|v2\/projects)/, ['optimizely']],
+      ['api.opsgenie.com', /^\/v2\//, ['opsgenie']],
     ];
     const counts: Record<string, number> = {};
     for (const [host, pathPattern, owners] of expected) {

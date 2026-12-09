@@ -29,6 +29,7 @@ export const TOOL_KINDS = [
   'webSearch',
   'webFetch',
   'optimizely',
+  'opsgenie',
   'codeMode',
 ] as const;
 export type ToolKind = (typeof TOOL_KINDS)[number];
@@ -44,6 +45,7 @@ export const TOOL_HELP_EXAMPLES: Record<ToolKind, string> = {
   webFetch: 'Can you summarize this web page?',
   codeMode: 'Can you compare these tool results?',
   optimizely: 'What experiments are running?',
+  opsgenie: 'Who is on call for this service?',
 };
 
 /** @public */
@@ -56,6 +58,7 @@ export const TOOL_KIND_TITLES: Record<ToolKind, string> = {
   webSearch: 'Web search',
   webFetch: 'Web fetch',
   optimizely: 'Optimizely',
+  opsgenie: 'Opsgenie',
   codeMode: 'Code Mode',
 };
 
@@ -69,6 +72,7 @@ export const CREDENTIAL_KINDS: readonly ToolKind[] = [
   'datadog',
   'cloudflare',
   'optimizely',
+  'opsgenie',
 ];
 
 /** Kinds served by the credential-owning cli-runtime (the others need no runtime or use the web runtime). */
@@ -79,6 +83,7 @@ export const CLI_RUNTIME_KINDS = [
   'cloudflare',
   'slack',
   'optimizely',
+  'opsgenie',
 ] as const satisfies readonly ToolKind[];
 /**
  * Hosted search runs inside the selected model provider.
@@ -108,6 +113,7 @@ export const TOOL_KIND_CODES: Record<ToolKind, string> = {
   webSearch: 'ws',
   webFetch: 'wf',
   optimizely: 'op',
+  opsgenie: 'og',
   codeMode: 'cm',
 };
 
@@ -143,6 +149,7 @@ export const CLOUDFLARE_ZONE_NAME =
 export const MAX_CLOUDFLARE_ZONES = 200;
 export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
 export const OPTIMIZELY_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+export const OPSGENIE_API_HOST = 'api.opsgenie.com';
 /** The Slack Web API host: the only legal host of a Slack instance. */
 export const SLACK_API_HOST = 'slack.com';
 const CLOUD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -186,6 +193,7 @@ export interface ToolSettingsByKind {
   webSearch: EmptySettings;
   webFetch: EmptySettings;
   optimizely: EmptySettings;
+  opsgenie: EmptySettings;
   codeMode: EmptySettings;
 }
 export type ToolSettings = ToolSettingsByKind[ToolKind];
@@ -194,8 +202,8 @@ export interface ToolInstanceInput {
   kind: ToolKind;
   label: string;
   /**
-   * GitLab host, Atlassian site, Datadog site, the Cloudflare, Slack or
-   * Optimizely API host; null for the other kinds.
+   * GitLab host, Atlassian site, Datadog site, the Cloudflare, Slack,
+   * Optimizely or Opsgenie API host; null for the other kinds.
    */
   host: string | null;
   settings: ToolSettings;
@@ -384,6 +392,11 @@ export function validateToolInstance(input: {
       if (hostRaw.length > 0 && hostRaw !== OPTIMIZELY_API_HOST)
         throw new ToolKindError(`host must be ${OPTIMIZELY_API_HOST} (or be omitted)`);
       return { kind, label, host: OPTIMIZELY_API_HOST, settings: {} };
+    case 'opsgenie':
+      noUnknown(settings, [], 'settings');
+      if (hostRaw.length > 0 && hostRaw !== OPSGENIE_API_HOST)
+        throw new ToolKindError(`host must be ${OPSGENIE_API_HOST} (or be omitted)`);
+      return { kind, label, host: OPSGENIE_API_HOST, settings: {} };
     case 'webSearch':
     case 'webFetch':
     case 'codeMode':

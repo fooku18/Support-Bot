@@ -3,7 +3,8 @@
  * kind GitLab (typed REST requests), Atlassian (scoped read-only REST),
  * Datadog (read-only remote MCP), Cloudflare (read-only REST and GraphQL
  * Analytics API), Slack (read-only user lookups and public-channel message
- * search with the workspace's bot token) and Optimizely (read-only REST GETs).
+ * search with the workspace's bot token), Optimizely and Opsgenie (read-only
+ * REST GETs).
  *
  * Instances come from the admin service (`GET /internal/tool-instances`,
  * polled, D7); each instance's credential is fetched when its credential
@@ -14,7 +15,8 @@
  * (GITLAB_HOSTS, ATLASSIAN_SITES, DATADOG_SITES, CLOUDFLARE_HOSTS, D8) is
  * reported `blocked` and never probed; a Slack instance's only legal host
  * is the fixed `slack.com`, an Optimizely instance's the fixed
- * `api.optimizely.com`. Readiness outcomes go back to the admin service.
+ * `api.optimizely.com`, an Opsgenie instance's the fixed `api.opsgenie.com`.
+ * Readiness outcomes go back to the admin service.
  *
  * Egress: the runtime sits on internal networks only. Its provider calls
  * (fetch) tunnel through the instance's egress proxy (EGRESS_PROXY_URL),
@@ -70,6 +72,7 @@ import type {
   CloudflareRuntimeProviderStatus,
   DatadogRuntimeProviderStatus,
   OptimizelyRuntimeProviderStatus,
+  OpsgenieRuntimeProviderStatus,
   SlackRuntimeProviderStatus,
 } from '../../agent/src/integrations/tools/tool-runtime-readiness.js';
 import {
@@ -82,6 +85,16 @@ import {
   OPTIMIZELY_CONTRACT_VERSION,
   validateTransportOptimizelyArgs,
 } from '../../agent/src/integrations/optimizely/optimizely-operations.js';
+import {
+  OpsgenieApiProvider,
+  type OpsgenieCallResult,
+} from '../../agent/src/integrations/opsgenie/opsgenie-provider.js';
+import type { OpsgenieFetch } from '../../agent/src/integrations/opsgenie/opsgenie-api.js';
+import {
+  OPSGENIE_ADAPTER,
+  OPSGENIE_CONTRACT_VERSION,
+  validateTransportOpsgenieArgs,
+} from '../../agent/src/integrations/opsgenie/opsgenie-operations.js';
 import { SlackApiProvider } from '../../agent/src/integrations/slack/slack-api-provider.js';
 import {
   ACTION_TOKEN_SHAPE,
@@ -115,6 +128,7 @@ import {
 import {
   CLI_RUNTIME_KINDS,
   OPTIMIZELY_API_HOST,
+  OPSGENIE_API_HOST,
   SLACK_API_HOST,
   parseAtlassianCredential,
   type ToolKind,
@@ -230,6 +244,7 @@ export interface RuntimeInstanceStatus {
   cloudflare?: CloudflareRuntimeProviderStatus;
   slack?: SlackRuntimeProviderStatus;
   optimizely?: OptimizelyRuntimeProviderStatus;
+  opsgenie?: OpsgenieRuntimeProviderStatus;
 }
 
 /** One served instance: its settings plus the kind's provider (credential in memory only). */
@@ -248,11 +263,13 @@ export interface CliInstanceEntry {
   cloudflare?: CloudflareApiProvider;
   slack?: SlackApiProvider;
   optimizely?: OptimizelyApiProvider;
+  opsgenie?: OpsgenieApiProvider;
 }
 
 const FIXED_HOSTS: Partial<Record<CliRuntimeKind, string>> = {
   slack: SLACK_API_HOST,
   optimizely: OPTIMIZELY_API_HOST,
+  opsgenie: OPSGENIE_API_HOST,
 };
 
 const ADMITTED_ENV: Record<AdmittedKind, string> = {
@@ -276,6 +293,7 @@ export interface CliInstanceRegistryDeps {
   cloudflareFetch?: CloudflareFetch;
   slackFetch?: SlackFetch;
   optimizelyFetch?: OptimizelyFetch;
+  opsgenieFetch?: OpsgenieFetch;
   /** GitLab readiness probe (injected in tests). */
   probeGitlab?(host: string, credential: string): Promise<ProbeResult>;
   /** `CODING_PUBLISH=on`: the GitLab writes may pass. Off unless set. */
@@ -426,6 +444,18 @@ export class CliInstanceRegistry {
         ),
       };
     }
+    if (kind === 'opsgenie') {
+      return {
+        instance: bound,
+        unusable: null,
+        opsgenie: new OpsgenieApiProvider(
+          { key: secret.credential },
+          this.deps.opsgenieFetch,
+          undefined,
+          this.deps.readinessRetry,
+        ),
+      };
+    }
     if (kind === 'cloudflare') {
       const settings = instance.settings as { accountId: string | null; zones: string[] | null };
       return {
@@ -478,6 +508,7 @@ export class CliInstanceRegistry {
       await entry.cloudflare?.refresh();
       await entry.slack?.refresh();
       await entry.optimizely?.refresh();
+      await entry.opsgenie?.refresh();
       const held = [
         ...(entry.atlassian === undefined
           ? []
@@ -488,6 +519,7 @@ export class CliInstanceRegistry {
         entry.cloudflare?.grace.held ?? null,
         entry.slack?.grace.held ?? null,
         entry.optimizely?.grace.held ?? null,
+        entry.opsgenie?.grace.held ?? null,
       ].filter((note): note is string => note !== null);
       if (held.length > 0)
         this.deps.log?.(
@@ -525,7 +557,8 @@ export class CliInstanceRegistry {
         entry.datadog?.isStale() ||
         entry.cloudflare?.isStale() ||
         entry.slack?.isStale() ||
-        entry.optimizely?.isStale()
+        entry.optimizely?.isStale() ||
+        entry.opsgenie?.isStale()
       )
         void this.probe(entry.instance.id);
     }
@@ -546,6 +579,7 @@ export class CliInstanceRegistry {
       ...(entry.cloudflare?.secrets() ?? []),
       ...(entry.slack?.secrets() ?? []),
       ...(entry.optimizely?.secrets() ?? []),
+      ...(entry.opsgenie?.secrets() ?? []),
     ]);
   }
 
@@ -592,7 +626,8 @@ function statusOf(entry: CliInstanceEntry): RuntimeInstanceStatus {
         entry.datadog?.state ??
         entry.cloudflare?.state ??
         entry.slack?.state ??
-        entry.optimizely?.state);
+        entry.optimizely?.state ??
+        entry.opsgenie?.state);
   const state: RuntimeInstanceStatus['state'] =
     provider === undefined
       ? 'error'
@@ -615,6 +650,7 @@ function statusOf(entry: CliInstanceEntry): RuntimeInstanceStatus {
     ...(entry.optimizely !== undefined
       ? { optimizely: structuredClone(entry.optimizely.state) }
       : {}),
+    ...(entry.opsgenie !== undefined ? { opsgenie: structuredClone(entry.opsgenie.state) } : {}),
   };
 }
 
@@ -1084,6 +1120,77 @@ export async function handleOptimizely(
   }
 }
 
+const OPSGENIE_BINDING_KEYS = ['adapter', 'contractVersion', 'credentialFingerprint'];
+
+export async function handleOpsgenie(
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<OpsgenieCallResult> {
+  const refuse = (refused: string): OpsgenieCallResult => ({
+    status: 'not_run',
+    output: refused,
+    refused,
+  });
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
+  const parsed = body as Record<string, unknown>;
+  if (
+    Object.keys(parsed).some(
+      (key) =>
+        ![
+          'instanceId',
+          'teamId',
+          'operation',
+          'operationArgs',
+          'binding',
+          'timeoutMs',
+          'maxOutputBytes',
+        ].includes(key),
+    )
+  )
+    return refuse('unknown transport field');
+  const resolved = resolveInstance(parsed, 'opsgenie');
+  if ('refused' in resolved) return refuse(resolved.refused);
+  const provider = resolved.entry.opsgenie!;
+  const state = provider.state;
+  if (!state.ready) return refuse(`opsgenie not ready: ${state.status}`);
+  let validated;
+  try {
+    validated = validateTransportOpsgenieArgs(String(parsed.operation), parsed.operationArgs);
+  } catch {
+    return refuse('invalid Opsgenie operation or arguments');
+  }
+  const binding = parsed.binding as Record<string, unknown> | null;
+  if (
+    !binding ||
+    typeof binding !== 'object' ||
+    Array.isArray(binding) ||
+    Object.keys(binding).some((k) => !OPSGENIE_BINDING_KEYS.includes(k)) ||
+    binding.adapter !== OPSGENIE_ADAPTER ||
+    binding.contractVersion !== OPSGENIE_CONTRACT_VERSION ||
+    binding.credentialFingerprint !== state.credentialFingerprint
+  )
+    return refuse('Opsgenie credential binding mismatch');
+  const timeoutMs = parsed.timeoutMs ?? 30000;
+  const maxOutputBytes = parsed.maxOutputBytes ?? 48000;
+  if (
+    typeof timeoutMs !== 'number' ||
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 300000 ||
+    typeof maxOutputBytes !== 'number' ||
+    !Number.isInteger(maxOutputBytes) ||
+    maxOutputBytes < 256 ||
+    maxOutputBytes > 200000
+  )
+    return refuse('invalid execution bounds');
+  try {
+    const result = await provider.read(validated, { timeoutMs, maxOutputBytes, signal });
+    return { ...result, output: redactRuntimeOutput(result.output) };
+  } catch {
+    return refuse('Opsgenie request unavailable');
+  }
+}
+
 /** The pinned read catalog (names, descriptions, schemas) of one Datadog instance. */
 export function datadogCatalogReport(query: { instanceId: string; teamId: string }): {
   tools: unknown[];
@@ -1472,6 +1579,7 @@ export async function startCliRuntimeServer() {
         '/gitlab': handleGitlab,
         '/atlassian': handleAtlassian,
         '/optimizely': handleOptimizely,
+        '/opsgenie': handleOpsgenie,
       };
       const handler = req.method === 'POST' ? handlers[url.pathname] : undefined;
       if (handler !== undefined) {

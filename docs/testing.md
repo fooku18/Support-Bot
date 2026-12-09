@@ -149,7 +149,9 @@ credentials, on the
 workspace's **Tools** page of the test settings service (see
 [gitlab.md](gitlab.md), [atlassian.md](atlassian.md),
 [datadog.md](datadog.md), [cloudflare.md](cloudflare.md),
-[slack-tool.md](slack-tool.md)), and waits for `ready`. With
+[slack-tool.md](slack-tool.md), [opsgenie.md](opsgenie.md)), and waits for `ready`.
+Opsgenie has no test account: its instance holds the operator's own API key,
+which the tool uses read-only by code. With
 `E2E_ADMIN_TOKEN` the driver assigns them; the operator does not. Keep one
 ready instance per kind (GitLab: one per host), or assign the one to use to
 the test channel.
@@ -158,6 +160,11 @@ the test channel.
 `.env.e2e`. Use the designated test group or project token with Reporter
 access and `read_api`. Verify the project ID, default branch and finished
 trace job. [GitLab setup](live-test-setup.md#11-the-gitlab-test-project)
+For `opsgenie.json`, `E2E_OPSGENIE_TARGET` is a team name or an
+`@opsgenie-…` handle that the operator's account can read, and
+`E2E_OPSGENIE_SCHEDULE` is one schedule name that the routing answer for it
+contains. Both stay in `.env.e2e`; a missing one is BLOCKED
+(`missing_E2E_OPSGENIE_TARGET`, `missing_E2E_OPSGENIE_SCHEDULE`).
 
 #### Service-tools prerequisites
 
@@ -223,7 +230,7 @@ suite; every stub scenario needs no tool.
 | `<kind>[,<kind>]` | Scenarios whose needed kinds are all in the list, and those without tools |
 
 The kinds are `gitlab`, `atlassian`, `datadog`, `cloudflare`, `slack`,
-`webSearch` and `webFetch`. The summary records the scope and lists each
+`webSearch`, `webFetch` and `opsgenie`. The summary records the scope and lists each
 other scenario as `not_selected` with reason `tools_outside_scope` and its
 `needs`; it never counts as passed or blocked. A scope without any scenario
 is BLOCKED (`no_scenario_in_tool_scope`).
@@ -265,23 +272,24 @@ tool is gone at the next run and back once assigned again is T3
 
 Gateway suite (T5), `tests/live/scenarios/`:
 
-| Scenario                   | Tools                                         | Also needs                                                                                                 | What it shows, besides the stub suite                                                                                                    |
-| -------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `answer-continuity.json`   | None                                          |                                                                                                            | The model applies a correction and keeps another thread out                                                                              |
-| `gitlab-discovery.json`    | `gitlab`                                      | `E2E_GITLAB_*` including the trace job, the [fixture tag](../tests/live/fixtures/gitlab-project/README.md) | Typed GitLab reads, the head and tail of a long job trace, and the project's tags                                                        |
-| `coding-explore.json`      | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                                                 | Explore: a clone and a read in the thread's workspace                                                                                    |
-| `coding-sandbox.json`      | `gitlab`                                      | As `coding-explore.json`, plus [the coding sandbox](live-test-setup.md#the-coding-sandbox)                 | A plan, a confirming thread reply, then a change and a command in the sandbox                                                            |
-| `coding-rules.json`        | `gitlab`                                      | As `coding-sandbox.json`, plus the [rule fixture files](../tests/live/fixtures/gitlab-project/README.md)   | Nested rule files reach the model before a write under them, and the written file follows them                                           |
-| `coding-plan-callers.json` | `gitlab`                                      | As `coding-sandbox.json`, plus the [caller fixture files](../tests/live/fixtures/gitlab-project/README.md) | The plan of a renamed function lists its caller in another file, checked by the harness                                                  |
-| `coding-publish.json`      | `gitlab`                                      | As `coding-sandbox.json`, plus [publication](live-test-setup.md#coding-publish)                            | A verified change with a screenshot published to a task MR, then a follow-up commit to the same MR                                       |
-| `coding-babysit.json`      | `gitlab`                                      | As `coding-publish.json`, plus [a runner for `lint`](live-test-setup.md#coding-babysit)                    | The task MR opens as a draft, its pipeline fails, a fix run publishes to the same MR, the watch marks it ready and reports the pass once |
-| `coding-review.json`       | `gitlab`                                      | As `coding-publish.json`                                                                                   | With `CODING_REVIEW=advise`, the answer model reviews the alternate coding model's change and the task MR shows its findings             |
-| `steer.json`               | None                                          |                                                                                                            | The model follows a correction sent while it works through dependent tool steps                                                          |
-| `service-tools.json`       | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                                | The model picks each read-only service tool                                                                                              |
-| `web-search.json`          | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`                   | Hosted search within the selected provider                                                                                               |
-| `web-fetch.json`           | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6                             | Direct page fetch                                                                                                                        |
-| `scheduled-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                           | The model schedules a follow-up that runs minutes later in the same thread                                                               |
-| `recurring-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                           | The model schedules a recurring follow-up with a cron, a time zone and an end; its one run comes minutes later in the same thread        |
+| Scenario                   | Tools                                         | Also needs                                                                                                                     | What it shows, besides the stub suite                                                                                                    |
+| -------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `answer-continuity.json`   | None                                          |                                                                                                                                | The model applies a correction and keeps another thread out                                                                              |
+| `gitlab-discovery.json`    | `gitlab`                                      | `E2E_GITLAB_*` including the trace job, the [fixture tag](../tests/live/fixtures/gitlab-project/README.md)                     | Typed GitLab reads, the head and tail of a long job trace, and the project's tags                                                        |
+| `coding-explore.json`      | `gitlab`                                      | `E2E_GITLAB_*`, a token that can clone (`read_repository`)                                                                     | Explore: a clone and a read in the thread's workspace                                                                                    |
+| `coding-sandbox.json`      | `gitlab`                                      | As `coding-explore.json`, plus [the coding sandbox](live-test-setup.md#the-coding-sandbox)                                     | A plan, a confirming thread reply, then a change and a command in the sandbox                                                            |
+| `coding-rules.json`        | `gitlab`                                      | As `coding-sandbox.json`, plus the [rule fixture files](../tests/live/fixtures/gitlab-project/README.md)                       | Nested rule files reach the model before a write under them, and the written file follows them                                           |
+| `coding-plan-callers.json` | `gitlab`                                      | As `coding-sandbox.json`, plus the [caller fixture files](../tests/live/fixtures/gitlab-project/README.md)                     | The plan of a renamed function lists its caller in another file, checked by the harness                                                  |
+| `coding-publish.json`      | `gitlab`                                      | As `coding-sandbox.json`, plus [publication](live-test-setup.md#coding-publish)                                                | A verified change with a screenshot published to a task MR, then a follow-up commit to the same MR                                       |
+| `coding-babysit.json`      | `gitlab`                                      | As `coding-publish.json`, plus [a runner for `lint`](live-test-setup.md#coding-babysit)                                        | The task MR opens as a draft, its pipeline fails, a fix run publishes to the same MR, the watch marks it ready and reports the pass once |
+| `coding-review.json`       | `gitlab`                                      | As `coding-publish.json`                                                                                                       | With `CODING_REVIEW=advise`, the answer model reviews the alternate coding model's change and the task MR shows its findings             |
+| `steer.json`               | None                                          |                                                                                                                                | The model follows a correction sent while it works through dependent tool steps                                                          |
+| `service-tools.json`       | `atlassian`, `datadog`, `cloudflare`, `slack` | [Service-tools prerequisites](#service-tools-prerequisites)                                                                    | The model picks each read-only service tool                                                                                              |
+| `opsgenie.json`            | `opsgenie`                                    | `E2E_OPSGENIE_TARGET`, `E2E_OPSGENIE_SCHEDULE`; an instance with the operator's key ([prerequisites](#scenario-prerequisites)) | The model picks the Opsgenie routing read and names the on-call schedule                                                                 |
+| `web-search.json`          | `webSearch`                                   | Selected model route supports hosted search and its catalog entry sets `webSearch: true`                                       | Hosted search within the selected provider                                                                                               |
+| `web-fetch.json`           | `webFetch`                                    | The Gemini page reader, or an isolated web runtime, configured in setup step 6                                                 | Direct page fetch                                                                                                                        |
+| `scheduled-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                                               | The model schedules a follow-up that runs minutes later in the same thread                                                               |
+| `recurring-followup.json`  | None                                          | `FOLLOWUPS=on` in `.env.testing`                                                                                               | The model schedules a recurring follow-up with a cron, a time zone and an end; its one run comes minutes later in the same thread        |
 
 The [troubleshooting table](live-test-setup.md#troubleshooting) maps every
 BLOCKED code to its fix.
@@ -423,8 +431,8 @@ services:
   and on the outbound network, with the tools policy for the tools subnet.
 - **Upstream**: one fake HTTPS server on the outbound network, with the
   network aliases `gitlab.example.com`, `gitlab-unapproved.example.com`,
-  `api.atlassian.com`, `mcp.datadoghq.eu`, `api.cloudflare.com`, `slack.com`
-  and `api.optimizely.com`. Its fixtures
+  `api.atlassian.com`, `mcp.datadoghq.eu`, `api.cloudflare.com`, `slack.com`,
+  `api.optimizely.com` and `api.opsgenie.com`. Its fixtures
   ([`native-tools-upstream.ts`](../tests/integration/mastra/native-tools-upstream.ts))
   hold only the fields the runtime reads. It records each request's method,
   path and query, and which credential the headers carried (names only).
@@ -444,7 +452,8 @@ The checks:
    outside `GITLAB_HOSTS` is blocked without a credential read.
 2. The tool list follows the channel's assignment; an unassigned kind has no
    tool and its handler refuses.
-3. One read per kind: Atlassian REST, Datadog MCP, Cloudflare, Optimizely
+3. One read per kind: Atlassian REST, Datadog MCP, Cloudflare, Optimizely,
+   Opsgenie (every request a `GET` on a read template, none on `/v2/users`)
    and the Slack tool. GitLab reads a text and a binary file with
    `get_repository_file`: a nested path with a space at a branch with a
    slash. It checks the encoded path and query the fake GitLab received, and

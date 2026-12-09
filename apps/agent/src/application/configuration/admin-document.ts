@@ -29,6 +29,7 @@ const TOOL_SETTINGS_FIELDS: Record<ChannelToolAssignment['tools'][number]['kind'
   webSearch: [],
   webFetch: [],
   optimizely: [],
+  opsgenie: [],
   codeMode: [],
 };
 

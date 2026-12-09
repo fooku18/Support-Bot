@@ -68,6 +68,7 @@ outside model context.
 | Web search                          | Assign the provider search tool. Requests use the selected model connection.           |
 | Web fetch                           | Assign the read tool and enable the isolated web runtime or the page reader.           |
 | [Optimizely](optimizely.md)         | List the projects (name and project ID) and enter an Optimizely API token. Reads only. |
+| [Opsgenie](opsgenie.md)             | Enter an Opsgenie API key. Reads routing, on-call and alert responses only.            |
 | Code Mode                           | Assign it next to read tools.                                                          |
 
 Service endpoints and allowed names are bounded by the deployment

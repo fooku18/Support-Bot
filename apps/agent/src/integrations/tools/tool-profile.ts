@@ -26,6 +26,7 @@ import {
   OPTIMIZELY_ADAPTER,
   OPTIMIZELY_CONTRACT_VERSION,
 } from '../optimizely/optimizely-operations.js';
+import { OPSGENIE_ADAPTER, OPSGENIE_CONTRACT_VERSION } from '../opsgenie/opsgenie-operations.js';
 
 /** Adapter id of the web fetch tool. */
 export const WEB_RUNTIME_ADAPTER = 'web-runtime-v1';
@@ -34,7 +35,14 @@ export const WEB_RUNTIME_ADAPTER = 'web-runtime-v1';
 export const WEB_SEARCH_ADAPTER = 'anthropic-web-search-v1';
 
 export type EffectiveToolName =
-  'atlassian' | 'datadog' | 'cloudflare' | 'slack' | 'webSearch' | 'webFetch' | 'optimizely';
+  | 'atlassian'
+  | 'datadog'
+  | 'cloudflare'
+  | 'slack'
+  | 'webSearch'
+  | 'webFetch'
+  | 'optimizely'
+  | 'opsgenie';
 
 export interface EffectiveTool {
   name: EffectiveToolName;
@@ -116,6 +124,13 @@ function effectiveTool(tool: ChannelToolDto): EffectiveTool | null {
         name: 'optimizely',
         adapter: OPTIMIZELY_ADAPTER,
         contractVersion: OPTIMIZELY_CONTRACT_VERSION,
+      };
+    case 'opsgenie':
+      return {
+        ...base,
+        name: 'opsgenie',
+        adapter: OPSGENIE_ADAPTER,
+        contractVersion: OPSGENIE_CONTRACT_VERSION,
       };
     default:
       return null;

@@ -48,6 +48,7 @@ import {
   OPTIMIZELY_ADAPTER,
   OPTIMIZELY_CONTRACT_VERSION,
 } from '../optimizely/optimizely-operations.js';
+import { OPSGENIE_ADAPTER, OPSGENIE_CONTRACT_VERSION } from '../opsgenie/opsgenie-operations.js';
 
 export interface AtlassianRuntimeProviderStatus {
   tool: 'atlassian';
@@ -166,6 +167,18 @@ export interface OptimizelyRuntimeProviderStatus {
   checkedAt: string | null;
 }
 
+export interface OpsgenieRuntimeProviderStatus {
+  tool: 'opsgenie';
+  enabled: boolean;
+  ready: boolean;
+  status: string;
+  detail: string;
+  adapter: string;
+  contractVersion: string;
+  credentialFingerprint: string | null;
+  checkedAt: string | null;
+}
+
 /** One instance on the tool runtime's /readyz (sanitized; see cli-runtime-service.ts). */
 export interface RuntimeInstanceReadiness {
   instanceId: string;
@@ -187,6 +200,7 @@ export interface RuntimeInstanceReadiness {
   cloudflare?: CloudflareRuntimeProviderStatus;
   slack?: SlackRuntimeProviderStatus;
   optimizely?: OptimizelyRuntimeProviderStatus;
+  opsgenie?: OpsgenieRuntimeProviderStatus;
 }
 
 export interface CliRuntimeReadiness {
@@ -269,6 +283,12 @@ export interface OptimizelyBinding {
 export interface OptimizelyQualification {
   binding: OptimizelyBinding;
   projects: OptimizelyRuntimeProject[];
+}
+
+export interface OpsgenieBinding {
+  adapter: string;
+  contractVersion: string;
+  credentialFingerprint: string;
 }
 
 const READINESS_TIMEOUT_MS = 10_000;
@@ -678,5 +698,31 @@ export function verifyOptimizelyInstance(
       credentialFingerprint: state.credentialFingerprint!,
     },
     projects: state.projects.map((p) => ({ ...p, environments: [...p.environments] })),
+  };
+}
+
+export function verifyOpsgenieInstance(
+  status: RuntimeInstanceReadiness | undefined,
+  tool: EffectiveTool,
+  teamId: string,
+): OpsgenieBinding {
+  const ready = requireReady(status, 'opsgenie', teamId);
+  const state = ready.opsgenie;
+  if (state === undefined || !state.ready) throw new Error('Opsgenie readiness is missing');
+  if (
+    state.adapter !== OPSGENIE_ADAPTER ||
+    !/^[a-f0-9]{16}$/.test(state.credentialFingerprint ?? '')
+  )
+    throw new Error('the tool runtime did not report an Opsgenie credential binding');
+  if (state.contractVersion !== OPSGENIE_CONTRACT_VERSION)
+    throw new Error(
+      `Opsgenie contract ${state.contractVersion} is not supported by this runner (expected ${OPSGENIE_CONTRACT_VERSION})`,
+    );
+  if (ready.credentialVersion !== tool.credentialVersion)
+    throw new Error('the tool runtime holds another credential version; retry shortly');
+  return {
+    adapter: OPSGENIE_ADAPTER,
+    contractVersion: OPSGENIE_CONTRACT_VERSION,
+    credentialFingerprint: state.credentialFingerprint!,
   };
 }

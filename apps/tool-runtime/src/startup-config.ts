@@ -12,8 +12,8 @@ import { egressProxyUrlFromEnv } from '../../agent/src/infrastructure/outbound.j
 /** Kinds this runtime serves. */
 export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
 
-/** Kinds whose hosts the operator admits through an egress allowlist (Slack's and Optimizely's hosts are fixed). */
-export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely'>;
+/** Kinds whose hosts the operator admits through an egress allowlist (Slack's, Optimizely's and Opsgenie's hosts are fixed). */
+export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely' | 'opsgenie'>;
 export type AdmittedHosts = Record<AdmittedKind, ReadonlySet<string>>;
 
 /**

@@ -8,6 +8,7 @@ import type {
   CloudflareQualification,
   DatadogQualification,
   OptimizelyBinding,
+  OpsgenieBinding,
   SlackBinding,
 } from './tool-runtime-readiness.js';
 import type { OptimizelyCallResult } from '../optimizely/optimizely-provider.js';
@@ -15,6 +16,8 @@ import type {
   OptimizelyOperation,
   ValidatedOptimizelyArgs,
 } from '../optimizely/optimizely-operations.js';
+import type { OpsgenieCallResult } from '../opsgenie/opsgenie-provider.js';
+import type { OpsgenieOperation, ValidatedOpsgenieArgs } from '../opsgenie/opsgenie-operations.js';
 import type { DatadogCallResult, DatadogCatalogTool } from '../datadog/datadog-mcp-adapter.js';
 import type {
   CloudflareCallResult,
@@ -186,10 +189,19 @@ export interface OptimizelyTransportRequest extends InstanceRef {
 
 export type OptimizelyTransportResponse = OptimizelyCallResult;
 
+export interface OpsgenieTransportRequest extends InstanceRef {
+  operation: OpsgenieOperation;
+  operationArgs: ValidatedOpsgenieArgs;
+  binding: OpsgenieBinding;
+  timeoutMs: number;
+  maxOutputBytes: number;
+}
+
 /** Methods bound by the application to current authorized service instances. */
 export interface ServiceToolHandlers {
   webFetch(input: { url?: unknown; question?: unknown }): Promise<BrokerToolResult>;
   optimizely(operation: OptimizelyOperation, args: unknown): Promise<BrokerToolResult>;
+  opsgenie(operation: OpsgenieOperation, args: unknown): Promise<BrokerToolResult>;
   /** `output` is the rendered model text, header included (`renderGitlabResultText`). */
   gitlab(operation: unknown, args: unknown): Promise<BrokerToolResult>;
   atlassian(operation: unknown, args: unknown): Promise<BrokerToolResult>;
@@ -487,6 +499,51 @@ export async function optimizelyViaRuntime(
     throw new BrokerError('isolated tool runtime returned an invalid Optimizely result');
   return {
     status: parsed.status as OptimizelyTransportResponse['status'],
+    output: parsed.output,
+    errorCategory: typeof parsed.errorCategory === 'string' ? parsed.errorCategory : undefined,
+    truncated: parsed.truncated === true,
+    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
+  };
+}
+
+export async function opsgenieViaRuntime(
+  request: OpsgenieTransportRequest,
+  runtimeUrl: string,
+  runtimeToken: string,
+  attemptSignal?: AbortSignal,
+): Promise<OpsgenieCallResult> {
+  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
+  exchange.check();
+  let response: globalThis.Response;
+  try {
+    exchange.start();
+    response = await fetch(new URL('/opsgenie', runtimeUrl), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal: exchange.signal,
+    });
+  } catch {
+    exchange.check();
+    throw new BrokerError('isolated tool runtime request failed; Opsgenie read unavailable');
+  }
+  exchange.check();
+  if (response.status === 401 || response.status === 403)
+    throw new BrokerError('isolated tool runtime rejected authentication');
+  if (!response.ok) {
+    const detail = (await runtimeBody(response, exchange, 'text')) as string;
+    throw new BrokerError(
+      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
+    );
+  }
+  const parsed = (await runtimeBody(response, exchange, 'json')) as Partial<OpsgenieCallResult>;
+  if (
+    typeof parsed.output !== 'string' ||
+    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
+  )
+    throw new BrokerError('isolated tool runtime returned an invalid Opsgenie result');
+  return {
+    status: parsed.status as OpsgenieCallResult['status'],
     output: parsed.output,
     errorCategory: typeof parsed.errorCategory === 'string' ? parsed.errorCategory : undefined,
     truncated: parsed.truncated === true,

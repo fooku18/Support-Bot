@@ -1,0 +1,17 @@
+{
+  "name": "native-opsgenie-routing",
+  "covers": ["model chooses an opsgenie routing read"],
+  "budget": {
+    "turns": 1,
+    "modelRequests": 10
+  },
+  "mode": "tools",
+  "requires": ["opsgenie"],
+  "steps": [
+    {
+      "prompt": "Discovery only: which Opsgenie schedules does {{opsgenie.target}} route to? Use the Opsgenie routing tool. Report only the schedule names and the tool you used, named as opsgenie_<tool>. Do not name people or email addresses.",
+      "contains": ["{{opsgenie.schedule}}", "opsgenie_routing"],
+      "discovery": true
+    }
+  ]
+}

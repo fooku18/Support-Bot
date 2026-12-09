@@ -57,7 +57,7 @@ same rules, except where a rule says "stub suite only".
 - **Tool credentials** live in the test settings service's tool instances.
   Only the operator enters them; an agent never types, reads or copies a
   credential. The hosts they may reach are `.env.testing`'s `GITLAB_HOSTS`,
-  `ATLASSIAN_SITES`, `DATADOG_SITES` and `CLOUDFLARE_HOSTS`. Only gateway
+  `ATLASSIAN_SITES`, `DATADOG_SITES` and `CLOUDFLARE_HOSTS`, plus the fixed Opsgenie API host. Only gateway
   scenarios use them: a stub scenario takes no tool
   (`stub_scenario_needs_no_tools`), and tool reads without a model are T3
   `tools`, against synthetic services.
@@ -91,6 +91,13 @@ same rules, except where a rule says "stub suite only".
   Use a dedicated test token scoped to approved test resources.
   Never write to Cloudflare, and assert only structure (query, tool call, row
   presence), never traffic values or zone content. The current scenario checks token status only. Readiness requires a visible approved zone (see [cloudflare.md](cloudflare.md)).
+- **Opsgenie:** read-only through the test Opsgenie instance, with a key the
+  operator approved for tests (preferably an API integration key with read
+  and configuration access only). The kind sends only `GET` requests to a
+  fixed set of read endpoints, whatever the key allows. Never write to
+  Opsgenie, and assert only the tool call and the schedule name in
+  `E2E_OPSGENIE_SCHEDULE`, never people, alerts or other account content
+  (see [opsgenie.md](opsgenie.md)).
 - **Slack tool:** the test app's bot token through the test settings
   service's Slack instance only. Look up only the fixture users named in the
   scenario files. The current scenario only looks up a user. Never list the

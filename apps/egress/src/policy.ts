@@ -9,8 +9,8 @@
  *   tools:    the frontend set plus model endpoints (and the Gemini page reader's API host
  *             when NATIVE_WEB_FETCH_MODEL is set), GitLab hosts, api.atlassian.com (when a
  *             site is admitted), mcp.<site> per Datadog site, api.cloudflare.com
- *             (when admitted), api.optimizely.com (the read-only Optimizely tool) and the
- *             executor's package registries (443)
+ *             (when admitted), api.optimizely.com and api.opsgenie.com (the read-only
+ *             Optimizely and Opsgenie tools) and the executor's package registries (443)
  *   web:      any hostname whose resolved addresses are all public (80, 443);
  *             the private-range check happens on the resolved addresses
  *   unknown:  denied
@@ -29,6 +29,7 @@ export const SLACK_HOSTS = [
 ] as const;
 
 const OPTIMIZELY_API_HOST = 'api.optimizely.com';
+const OPSGENIE_API_HOST = 'api.opsgenie.com';
 /** The agent's web reader default (apps/agent/src/integrations/web/gemini-reader.ts). */
 const WEB_READER_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -181,6 +182,7 @@ export function policyFromEnv(get: PolicyEnv): Policy {
     else problems.push(`CLOUDFLARE_HOSTS: "${host}" is not api.cloudflare.com; not admitted`);
   }
   tools.add(OPTIMIZELY_API_HOST);
+  tools.add(OPSGENIE_API_HOST);
   const registries = list(get('EXECUTOR_EGRESS_HOSTS'));
   for (const host of registries.length > 0 ? registries : [...DEFAULT_REGISTRY_HOSTS]) {
     if (isHostName(host)) tools.add(host);

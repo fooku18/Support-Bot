@@ -50,6 +50,14 @@ import {
   OPTIMIZELY_TOOLS,
   type OptimizelyOperation,
 } from '../optimizely/optimizely-operations.js';
+import {
+  MAX_OPSGENIE_ALERT_CHARS,
+  MAX_OPSGENIE_TARGET_CHARS,
+  OPSGENIE_DESCRIPTIONS,
+  OPSGENIE_ON_CALL_DAYS,
+  OPSGENIE_TOOLS,
+  type OpsgenieOperation,
+} from '../opsgenie/opsgenie-operations.js';
 
 export const DATADOG_DESCRIBE_TOOL = 'datadog_describe_tools';
 export const DATADOG_CALL_TOOL = 'datadog_call';
@@ -755,6 +763,45 @@ export function createServiceToolDefinitions(
           until: z.string().max(40).optional().describe('RFC 3339 end of the window'),
         },
         call('changes'),
+      ),
+    );
+  }
+  if (enabled.has('opsgenie')) {
+    const call = (operation: OpsgenieOperation) => async (args: Record<string, unknown>) => {
+      const result = await broker.opsgenie(operation, args);
+      return { result, content: [{ type: 'text' as const, text: result.output }] };
+    };
+    definitions.push(
+      tool(
+        OPSGENIE_TOOLS.routing,
+        OPSGENIE_DESCRIPTIONS.routing,
+        {
+          target: z
+            .string()
+            .max(MAX_OPSGENIE_TARGET_CHARS)
+            .describe(
+              'A Datadog @opsgenie-… handle, an Opsgenie integration, team or schedule name, or a word from a team description',
+            ),
+          at: z
+            .string()
+            .max(40)
+            .optional()
+            .describe(
+              `ISO 8601 time with zone for the on-call answer, from now to ${OPSGENIE_ON_CALL_DAYS} days ahead`,
+            ),
+        },
+        call('routing'),
+      ),
+      tool(
+        OPSGENIE_TOOLS.alertStatus,
+        OPSGENIE_DESCRIPTIONS.alertStatus,
+        {
+          alert: z
+            .string()
+            .max(MAX_OPSGENIE_ALERT_CHARS)
+            .describe('Opsgenie alert link, tiny ID, alert ID or the Datadog alert alias'),
+        },
+        call('alertStatus'),
       ),
     );
   }

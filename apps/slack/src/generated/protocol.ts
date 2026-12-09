@@ -330,6 +330,7 @@ export interface ChannelToolDto {
     | 'webSearch'
     | 'webFetch'
     | 'optimizely'
+    | 'opsgenie'
     | 'codeMode';
   instanceId: string;
   label: string;

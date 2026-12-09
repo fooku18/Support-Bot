@@ -25,6 +25,7 @@ const credentials: ToolCredentials = {
   cloudflare: 'cloudflare-synthetic-0007',
   slack: 'xoxb-synthetic-0008',
   optimizely: '2:optimizely-synthetic-0009',
+  opsgenie: 'opsgenie-synthetic-0010',
 };
 
 async function upstream() {

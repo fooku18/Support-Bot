@@ -416,6 +416,7 @@ const KIND_ICONS: Record<ToolKind, IconName> = {
   webSearch: 'search',
   webFetch: 'download',
   optimizely: 'activity',
+  opsgenie: 'alert',
   codeMode: 'zap',
 };
 
@@ -430,6 +431,8 @@ const KIND_SUMMARIES: Record<ToolKind, string> = {
   webSearch: "Searches the web through the model provider's hosted search, on models that have it.",
   webFetch: 'Reads one public web page for the agent.',
   optimizely: 'Reads Feature Experimentation flags, rules, results and change history.',
+  opsgenie:
+    'Reads who is on call, how alerts are routed and escalated, and who responded to an alert.',
   codeMode:
     "Runs a short script in an isolate inside the agent, without network or credentials, that batches the channel's other read tools and returns one combined result. It has nothing to do with coding.",
 };
@@ -534,6 +537,12 @@ ${(settings?.zones ?? []).join('\n')}</textarea>
         Reads only: the agent can search flags and read rules, results and change history of every
         active Feature Experimentation project the token can read (at most 10, by name). The token
         is an Optimizely personal access token; the tool never writes.
+      </p>`;
+    case 'opsgenie':
+      return html`<p class="muted small">
+        Reads only: the agent can read routing rules, escalations, alert policy names and who is on
+        call, and the response to one alert. The token is an Opsgenie API key of an account on
+        api.opsgenie.com; the tool never writes or pages.
       </p>`;
     case 'webSearch':
       return html`<p class="muted small">

@@ -131,6 +131,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The agent records the decision on that publication. Every open item must clear. A failed selected pipeline requires a current proof and an explicit decision for each blocking job.
 - **Boundaries.** T3 uses synthetic events. The designated Slack instance remains the release gate.
 
+### Ask who is on call or who responded to an alert
+
+- **Ask.** "Who is on call for this service now or tonight?", "Who gets notified when it breaks?", "Is someone aware of this alert?"
+- **Variants.** A service (Datadog monitor first, then its `@opsgenie-…` handle), an Opsgenie team or schedule name, a description word, an on-call time up to 14 days ahead; an alert link, tiny ID, alert ID or Datadog alias.
+- **Entry point.** Mention the assistant in a channel with an assigned, ready Opsgenie instance. The model calls `opsgenie_routing` or `opsgenie_alert_status`.
+- **Source of truth.** [Opsgenie](opsgenie.md) · [Plan](../plans/opsgenie.md).
+- **Prerequisites.** An Opsgenie instance with an API key, assigned to the channel; for service questions also a Datadog instance.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/integrations/opsgenie-api.test.ts test/integrations/opsgenie-provider.test.ts test/integrations/opsgenie-runtime.test.ts test/application/opsgenie-read.test.ts` checks the read-only sender, target resolution, the routing chain, the alert answer and the runtime handler's refusals. T3 `tools` reads the routing chain through the CLI runtime and the egress proxy, with every request a `GET` on a read template. [Provider tests](../apps/agent/test/integrations/opsgenie-provider.test.ts) · [Tools suite](../tests/integration/mastra/native-tools-vertical.ts)
+- **Observable success.** The answer names the routing rules, escalation steps, enabled alert policy names and on-call logins, or the alert's status and who acknowledged it, and names people without mentioning them.
+- **Boundaries.** Unit and T3 tests use synthetic fixtures. Whether the model follows the Datadog handle and the deployment's conventions needs a live T5 check on the test instance.
+
 ## Application Settings
 
 ### Change a channel's instructions

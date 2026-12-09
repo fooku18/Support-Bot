@@ -13,6 +13,7 @@ import {
 import type { ServiceToolHandlers } from '../../integrations/tools/runtime-client.js';
 import type { EffectiveToolName } from '../../integrations/tools/tool-profile.js';
 import { OPTIMIZELY_TOOLS } from '../../integrations/optimizely/optimizely-operations.js';
+import { OPSGENIE_TOOLS } from '../../integrations/opsgenie/opsgenie-operations.js';
 
 // Keep the broker's structured result for scripts. When the model text embeds
 // that JSON, store only the surrounding header and warnings alongside it.
@@ -54,7 +55,7 @@ export function createReadServiceTools(options: {
     Partial<
       Pick<
         ServiceToolHandlers,
-        'webFetch' | 'slackReadMessage' | 'slackChannelThreads' | 'optimizely'
+        'webFetch' | 'slackReadMessage' | 'slackChannelThreads' | 'optimizely' | 'opsgenie'
       >
     >;
   enabled: ReadonlySet<EffectiveToolName>;
@@ -72,6 +73,7 @@ export function createReadServiceTools(options: {
     'slack_lookup_user_by_email',
     'web_fetch',
     ...Object.values(OPTIMIZELY_TOOLS),
+    ...Object.values(OPSGENIE_TOOLS),
     ...(options.catalog.slackMessages ? ['slack_read_message', 'slack_channel_threads'] : []),
     ...(options.catalog.slackSearch ? ['slack_search_messages'] : []),
   ]);
@@ -82,6 +84,7 @@ export function createReadServiceTools(options: {
       ...options.services,
       webFetch: options.services.webFetch ?? unavailable,
       optimizely: options.services.optimizely ?? unavailable,
+      opsgenie: options.services.opsgenie ?? unavailable,
       slackReadMessage: options.services.slackReadMessage ?? unavailable,
       slackChannelThreads: options.services.slackChannelThreads ?? unavailable,
     },

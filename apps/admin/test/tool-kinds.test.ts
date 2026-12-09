@@ -174,3 +174,20 @@ describe('Optimizely tool kind', () => {
     ).toThrow('host must be api.optimizely.com');
   });
 });
+
+describe('Opsgenie tool kind', () => {
+  it('fixes the host and refuses settings and other hosts', () => {
+    expect(validateToolInstance({ kind: 'opsgenie', label: 'Opsgenie' })).toEqual({
+      kind: 'opsgenie',
+      label: 'Opsgenie',
+      host: 'api.opsgenie.com',
+      settings: {},
+    });
+    expect(() =>
+      validateToolInstance({ kind: 'opsgenie', label: 'Opsgenie', host: 'api.eu.opsgenie.com' }),
+    ).toThrow('host must be api.opsgenie.com');
+    expect(() =>
+      validateToolInstance({ kind: 'opsgenie', label: 'Opsgenie', settings: { region: 'eu' } }),
+    ).toThrow('unknown field settings.region');
+  });
+});

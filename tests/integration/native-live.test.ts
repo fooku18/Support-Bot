@@ -934,6 +934,37 @@ describe('native live driver', () => {
       'invalid_native_scenario',
     );
   });
+  it('fills Opsgenie fixture placeholders from .env.e2e and blocks a missing value', () => {
+    const opsgenie = {
+      E2E_OPSGENIE_TARGET: '@opsgenie-team_alpha',
+      E2E_OPSGENIE_SCHEDULE: 'team_alpha_schedule',
+    };
+    const raw = JSON.parse(fs.readFileSync('tests/live/scenarios/opsgenie.json', 'utf8'));
+    expect(JSON.stringify(raw)).not.toMatch(/team_alpha/);
+    const resolved = validateScenario(resolveScenarioFixtures(raw, opsgenie));
+    expect(JSON.stringify(resolved)).not.toContain('{{');
+    expect(resolved.steps[0].prompt).toContain('does @opsgenie-team_alpha route to?');
+    expect(resolved.steps[0].contains).toEqual(['team_alpha_schedule', 'opsgenie_routing']);
+    expect(neededTools(resolved)).toEqual(['opsgenie']);
+    expect(() => resolveScenarioFixtures(raw, { ...opsgenie, E2E_OPSGENIE_SCHEDULE: '' })).toThrow(
+      exactly('missing_E2E_OPSGENIE_SCHEDULE'),
+    );
+    expect(() =>
+      resolveScenarioFixtures(raw, { E2E_OPSGENIE_SCHEDULE: opsgenie.E2E_OPSGENIE_SCHEDULE }),
+    ).toThrow(exactly('missing_E2E_OPSGENIE_TARGET'));
+    expect(() =>
+      resolveScenarioFixtures(raw, { ...opsgenie, E2E_OPSGENIE_TARGET: 'a\nb' }),
+    ).toThrow(exactly('missing_E2E_OPSGENIE_TARGET'));
+    expect(() =>
+      resolveScenarioFixtures(raw, { ...opsgenie, E2E_OPSGENIE_TARGET: '<operator: team>' }),
+    ).toThrow(exactly('missing_E2E_OPSGENIE_TARGET'));
+    expect(() => resolveScenarioFixtures({ prompt: '{{opsgenie.key}}' }, opsgenie)).toThrow(
+      'invalid_native_scenario',
+    );
+    expect(resolveScenarioFixtures({ projectId: '{{opsgenie.target}}' }, opsgenie)).toEqual({
+      projectId: '@opsgenie-team_alpha',
+    });
+  });
   it('never retries uncertain Slack writes and never includes raw errors or credentials', async () => {
     let calls = 0;
     const slack = slackClient('synthetic-secret', async () => {
@@ -2652,6 +2683,7 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     expect(needs('gitlab-discovery.json')).toEqual(['gitlab']);
     expect(needs('web-search.json')).toEqual(['webSearch']);
     expect(needs('web-fetch.json')).toEqual(['webFetch']);
+    expect(needs('opsgenie.json')).toEqual(['opsgenie']);
     expect(needs('service-tools.json')).toEqual(['atlassian', 'datadog', 'cloudflare', 'slack']);
     const two = [
       ...gitlabInstances,
@@ -2676,6 +2708,14 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
       toolTarget(['webSearch'], two, { webSearch: { instanceId: 'ti_search2' } }, null),
     ).toEqual({ webSearch: 'ti_search2' });
     expect(toolTarget([], two, { gitlab: { instanceId: 'ti_gitlab' } }, null)).toEqual({});
+    expect(
+      toolTarget(
+        ['opsgenie'],
+        [...two, { id: 'ti_opsgenie', kind: 'opsgenie', ready: true }],
+        {},
+        null,
+      ),
+    ).toEqual({ opsgenie: 'ti_opsgenie' });
   });
 
   it('unassigns every tool for an answer scenario and restores the exact original', async () => {

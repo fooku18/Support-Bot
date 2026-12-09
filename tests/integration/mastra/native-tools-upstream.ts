@@ -26,6 +26,17 @@ export const SLACK_FIXTURE_USER = 'U0FIXTURE1';
 export const CLOUDFLARE_ZONE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 export const OPTIMIZELY_PROJECT_ID = '1001';
 export const OPTIMIZELY_FLAG = 'tools_flag';
+export const OPSGENIE_HANDLE = '@opsgenie-tools_datadog';
+const OPSGENIE_TEAM_ID = '22222222-2222-4222-8222-222222222222';
+export const OPSGENIE_READ_PATHS = [
+  '/v2/account',
+  '/v2/integrations',
+  '/v2/teams',
+  '/v2/escalations',
+  '/v2/schedules/on-calls',
+  `/v2/teams/${OPSGENIE_TEAM_ID}/routing-rules`,
+  '/v2/policies/alert',
+];
 /** The GitLab fixture project and the branch and file its reads name. */
 export const GITLAB_PROJECT = 'fixture/project';
 export const GITLAB_RELEASE_BRANCH = 'release/2026.11';
@@ -66,6 +77,7 @@ export interface ToolCredentials {
   cloudflare: string;
   slack: string;
   optimizely: string;
+  opsgenie: string;
 }
 
 /** The host (and, for Atlassian, the path prefix) each credential belongs to. */
@@ -79,6 +91,7 @@ export const CREDENTIAL_OWNERS: Record<keyof ToolCredentials, { host: string; pa
   cloudflare: { host: 'api.cloudflare.com' },
   slack: { host: 'slack.com' },
   optimizely: { host: 'api.optimizely.com' },
+  opsgenie: { host: 'api.opsgenie.com' },
 };
 
 /** Every encoding a credential may travel or leak in (raw, base64, Basic `email:token`). */
@@ -486,6 +499,60 @@ async function answer(
     if (path === `${flag}/variations`)
       return send(res, 200, { items: [{ key: 'on', name: 'On', enabled: true, variables: {} }] });
     return send(res, 404, { message: 'not found' });
+  }
+  if (host === 'api.opsgenie.com') {
+    if (method !== 'GET') return send(res, 405, { message: 'read-only fixture' });
+    const data = {
+      '/v2/account': { name: 'Tools', userCount: 1, plan: { name: 'Tools' } },
+      '/v2/integrations': [
+        {
+          id: 'i1',
+          name: 'tools_datadog',
+          enabled: true,
+          type: 'Datadog',
+          teamId: OPSGENIE_TEAM_ID,
+        },
+      ],
+      '/v2/teams': [
+        { id: OPSGENIE_TEAM_ID, name: 'tools_team', description: 'TOOLS_FACT_opsgenie team' },
+      ],
+      '/v2/escalations': [
+        {
+          id: 'e1',
+          name: 'tools_escalation',
+          ownerTeam: { id: OPSGENIE_TEAM_ID, name: 'tools_team' },
+          rules: [
+            {
+              condition: 'if-not-acked',
+              notifyType: 'default',
+              delay: { timeAmount: 0, timeUnit: 'minutes' },
+              recipient: { type: 'schedule', id: 's1', name: 'tools_schedule' },
+            },
+          ],
+        },
+      ],
+      '/v2/schedules/on-calls': [
+        {
+          _parent: { id: 's1', name: 'tools_schedule', enabled: true },
+          onCallParticipants: [{ id: 'u1', name: 'oncall@example.com', type: 'user' }],
+        },
+      ],
+      [`/v2/teams/${OPSGENIE_TEAM_ID}/routing-rules`]: [
+        {
+          id: 'r1',
+          name: 'Default Rule',
+          isDefault: true,
+          order: 0,
+          criteria: { type: 'match-all', conditions: [] },
+          notify: { type: 'escalation', id: 'e1', name: 'tools_escalation' },
+        },
+      ],
+      '/v2/policies/alert': [
+        { id: 'p1', name: 'tools_policy', type: 'alert', order: 0, enabled: true },
+      ],
+    }[path];
+    if (data === undefined) return send(res, 404, { message: 'not found' });
+    return send(res, 200, { data, took: 0, requestId: 'tools' });
   }
   if (host === 'slack.com' && method === 'GET') {
     if (path === '/api/auth.test')

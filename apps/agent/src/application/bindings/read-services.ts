@@ -14,6 +14,7 @@ import {
   verifyCloudflareInstance,
   verifySlackInstance,
   verifyOptimizelyInstance,
+  verifyOpsgenieInstance,
 } from '../../integrations/tools/tool-runtime-readiness.js';
 import {
   gitlabViaRuntime,
@@ -23,6 +24,7 @@ import {
   cloudflareViaRuntime,
   slackViaRuntime,
   optimizelyViaRuntime,
+  opsgenieViaRuntime,
   webViaRuntime,
   type BrokerToolResult,
 } from '../../integrations/tools/runtime-client.js';
@@ -59,6 +61,7 @@ import {
   resolveOptimizelyProject,
   validateOptimizelyOperation,
 } from '../../integrations/optimizely/optimizely-operations.js';
+import { validateOpsgenieOperation } from '../../integrations/opsgenie/opsgenie-operations.js';
 
 function webQuestion(value: unknown): string {
   const question = typeof value === 'string' ? value.trim() : '';
@@ -96,14 +99,15 @@ export function nativeReadServices(options: {
       dd = find('datadog'),
       cf = find('cloudflare'),
       sl = find('slack'),
-      op = find('optimizely');
+      op = find('optimizely'),
+      og = find('opsgenie');
     const gl = profile.gitlab;
     const leftOut: Array<{ tool: string; reason: string }> = [];
     const reason = (error: unknown) =>
       (error instanceof Error ? error.message : String(error)).slice(0, 200);
     const assigned = [
       ...(gl ? ['gitlab'] : []),
-      ...[at, dd, cf, sl, op].flatMap((t) => t?.name ?? []),
+      ...[at, dd, cf, sl, op, og].flatMap((t) => t?.name ?? []),
     ];
     let readiness: CliRuntimeReadiness | undefined;
     if (cli && assigned.length > 0) {
@@ -159,6 +163,10 @@ export function nativeReadServices(options: {
     const optimizely = await qualify(
       'optimizely',
       op && (() => verifyOptimizelyInstance(status(op.instanceId), op, identity.teamId)),
+    );
+    const opsgenie = await qualify(
+      'opsgenie',
+      og && (() => verifyOpsgenieInstance(status(og.instanceId), og, identity.teamId)),
     );
     // Per binding, so a continuation cannot cross runs or GitLab instances.
     // Holds the identities already returned, never rows.
@@ -219,6 +227,7 @@ export function nativeReadServices(options: {
         ...(slack ? ['slack' as const] : []),
         ...(webFetch ? ['webFetch' as const] : []),
         ...(optimizely ? ['optimizely' as const] : []),
+        ...(opsgenie ? ['opsgenie' as const] : []),
       ]),
       catalog: {
         gitlab: !!gitlab,
@@ -244,6 +253,23 @@ export function nativeReadServices(options: {
                 operation: validated.kind,
                 operationArgs: validated,
                 binding: optimizely.binding,
+              },
+              cli.url,
+              cli.token,
+              signal,
+            ),
+          );
+        },
+        async opsgenie(operation, args) {
+          if (!cli || !opsgenie) return unavailable();
+          const validated = validateOpsgenieOperation(operation, args);
+          return reply(
+            await opsgenieViaRuntime(
+              {
+                ...ref(og?.instanceId),
+                operation: validated.kind,
+                operationArgs: validated,
+                binding: opsgenie,
               },
               cli.url,
               cli.token,
