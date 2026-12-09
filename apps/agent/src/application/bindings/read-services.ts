@@ -236,6 +236,9 @@ export function nativeReadServices(options: {
         slackSearch,
         slackMessages: !!slack && !!options.messages,
         optimizelyProjects: optimizely?.projects,
+        toolNotes: Object.fromEntries(
+          current.tools.flatMap((t) => (t.note ? [[t.kind, t.note]] : [])),
+        ),
       },
       services: {
         async optimizely(operation, args) {

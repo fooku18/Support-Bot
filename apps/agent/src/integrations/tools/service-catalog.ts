@@ -70,6 +70,7 @@ export interface BrokerToolCatalogOptions {
   /** Linked message reads through the Slack adapter. */
   slackMessages?: boolean;
   optimizelyProjects?: readonly OptimizelyRuntimeProject[];
+  toolNotes?: Readonly<Partial<Record<string, string>>>;
 }
 
 export interface BrokerToolReply {

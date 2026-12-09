@@ -196,3 +196,19 @@ it('leaves planningModelKey out of a channel without a planning model, as before
   expect(source.toolAssignments[0]).not.toHaveProperty('planningModelKey');
   expect(parseCoordinatorAdminDocument(source).document).toEqual(source);
 });
+
+it('accepts a normalized tool note and refuses any other', () => {
+  const withNote = (note: unknown) => {
+    const source = document();
+    Reflect.set(source.toolAssignments[0]!.tools[0]!, 'note', note);
+    return rehash(source);
+  };
+  expect(
+    parseCoordinatorAdminDocument(withNote('Start from the project path.')).document
+      .toolAssignments[0]!.tools[0]!.note,
+  ).toBe('Start from the project path.');
+  for (const note of ['', ' padded', 'two  spaces', 'line\nbreak', 'x'.repeat(501), 7, null])
+    expect(() => parseCoordinatorAdminDocument(withNote(note))).toThrow(
+      'Invalid coordinator admin document',
+    );
+});

@@ -98,6 +98,7 @@ export function parseCoordinatorAdminDocument(value: unknown) {
           'ready',
           'detail',
           ...TOOL_SETTINGS_FIELDS[tool.kind],
+          ...(tool.note === undefined ? [] : ['note']),
         ]);
       }
     }

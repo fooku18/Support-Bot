@@ -71,7 +71,7 @@ async function cliRuntime() {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, bodies };
 }
 
-function config(assigned: boolean) {
+function config(assigned: boolean, note?: string) {
   return deriveCoordinatorConfig(
     compileDocument(1, {
       installations: [
@@ -95,6 +95,7 @@ function config(assigned: boolean) {
           hasCredential: true,
           credentialVersion: 1,
           status: 'enabled',
+          note,
         },
       ],
       toolStatuses: [
@@ -120,8 +121,8 @@ function config(assigned: boolean) {
   );
 }
 
-async function bind(assigned: boolean, url: string) {
-  const cfg = config(assigned);
+async function bind(assigned: boolean, url: string, note?: string) {
+  const cfg = config(assigned, note);
   return nativeReadServices({
     configuration: async () => cfg,
     cli: { url, token: 'synthetic-cli' },
@@ -179,4 +180,26 @@ it('offers no Opsgenie tool when the instance is not assigned to the channel', a
   expect(binding.enabled.has('opsgenie')).toBe(false);
   const tools = createReadServiceTools({ ...binding, authorize: async () => {} });
   expect(Object.keys(tools).filter((name) => name.startsWith('opsgenie'))).toEqual([]);
+});
+
+it("appends the instance's usage note to its tools' descriptions only", async () => {
+  const runtime = await cliRuntime();
+  const note = 'Team names work as the routing target directly.';
+  const binding = await bind(true, runtime.url, note);
+  const { web_fetch: other, ...tools } = createReadServiceTools({
+    ...binding,
+    enabled: new Set([...binding.enabled, 'webFetch']),
+    authorize: async () => {},
+  });
+  expect(other!.description).not.toContain('Workspace admin note');
+  expect(Object.keys(tools).sort()).toEqual(['opsgenie_alert_status', 'opsgenie_routing']);
+  for (const tool of Object.values(tools))
+    expect(tool.description).toMatch(
+      /\S\n\nWorkspace admin note: Team names work as the routing target directly\.$/,
+    );
+  const plain = createReadServiceTools({
+    ...(await bind(true, runtime.url)),
+    authorize: async () => {},
+  });
+  expect(plain.opsgenie_routing!.description).not.toContain('Workspace admin note');
 });

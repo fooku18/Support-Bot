@@ -25,6 +25,8 @@ import {
   ATLASSIAN_READ_OPERATIONS,
   CREDENTIAL_KINDS,
   kindNeedsProbe,
+  kindTakesNote,
+  MAX_TOOL_NOTE_CHARS,
   TOOL_KIND_TITLES,
   TOOL_KINDS,
   type AtlassianSettings,
@@ -648,6 +650,15 @@ export function toolsPage(
                   <label class="field"
                     >Label <input name="label" value="${instance.label}" required
                   /></label>
+                  ${
+                    kindTakesNote(instance.kind)
+                      ? html`<label class="field"
+                          >Usage note (optional; added to this tool's descriptions for the model)
+                          <textarea name="note" maxlength="${MAX_TOOL_NOTE_CHARS}" rows="4">
+${instance.note ?? ''}</textarea>
+                        </label>`
+                      : ''
+                  }
                   ${settingsFields(instance.kind, instance)}
                   ${credentialFields(instance.kind, instance)}
                   <div class="actions">

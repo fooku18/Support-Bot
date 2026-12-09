@@ -69,6 +69,7 @@ export interface ChannelToolDto {
   accountId?: string | null;
   /** Cloudflare only: the zone names exposed (null: every zone the token sees). */
   zones?: string[] | null;
+  note?: string;
 }
 
 /**

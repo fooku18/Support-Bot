@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { validateToolCredential, validateToolInstance } from '../src/generated/tool-kinds.js';
+import {
+  normalizeToolNote,
+  validateToolCredential,
+  validateToolInstance,
+} from '../src/generated/tool-kinds.js';
 
 describe('Cloudflare tool kind', () => {
   it('defaults the host to the API host and normalizes account and zones', () => {
@@ -189,5 +193,22 @@ describe('Opsgenie tool kind', () => {
     expect(() =>
       validateToolInstance({ kind: 'opsgenie', label: 'Opsgenie', settings: { region: 'eu' } }),
     ).toThrow('unknown field settings.region');
+  });
+});
+
+describe('tool note', () => {
+  it('normalizes a note to one line and refuses kinds without tool descriptions', () => {
+    expect(normalizeToolNote('opsgenie', '  Teams\n\tare  named  ')).toBe('Teams are named');
+    expect(normalizeToolNote('opsgenie', 'Teams are named')).toBe('Teams are named');
+    for (const blank of [undefined, null, '', ' \n '])
+      expect(normalizeToolNote('datadog', blank)).toBeNull();
+    expect(normalizeToolNote('gitlab', 'x'.repeat(500))).toHaveLength(500);
+    expect(() => normalizeToolNote('gitlab', 'x'.repeat(501))).toThrow('at most 500');
+    expect(() => normalizeToolNote('gitlab', 'bell\u0007')).toThrow('printable');
+    expect(() => normalizeToolNote('gitlab', 'next\u0085line')).toThrow('printable');
+    expect(() => normalizeToolNote('gitlab', 42)).toThrow('note must be a string');
+    expect(() => normalizeToolNote('webSearch', 'hint')).toThrow('takes no note');
+    expect(() => normalizeToolNote('codeMode', 'hint')).toThrow('takes no note');
+    expect(normalizeToolNote('codeMode', '')).toBeNull();
   });
 });

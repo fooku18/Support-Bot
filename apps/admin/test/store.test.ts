@@ -269,3 +269,41 @@ describe('admin store GitLab hosts', () => {
     }
   });
 });
+
+describe('admin store tool notes', () => {
+  it('sets, keeps and clears a note and compiles it only when set', async () => {
+    const store = await AdminStore.open({ path: ':memory:' }, KEY);
+    await configure(store);
+    const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
+      kind: 'opsgenie',
+      label: 'Opsgenie',
+      credential: 'opsgenie-test-key-0001',
+    });
+    expect(instance.note).toBeNull();
+    await store.assignTool('test', 'T0TEAM1', 'C0CHAN1', 'opsgenie', instance.id);
+    await store.recordToolStatus('cli-runtime', [
+      { instanceId: instance.id, state: 'ready', detail: '', credentialVersion: 1 },
+    ]);
+    const compiled = async () =>
+      (await store.currentDocument())!.toolAssignments[0]!.tools.find(
+        (tool) => tool.instanceId === instance.id,
+      )!;
+    expect(Object.hasOwn(await compiled(), 'note')).toBe(false);
+    const { instance: noted } = await store.updateToolInstance('test', instance.id, {
+      note: ' Team names\nwork directly. ',
+    });
+    expect(noted.note).toBe('Team names work directly.');
+    expect(await compiled()).toMatchObject({ note: 'Team names work directly.', ready: true });
+    expect((await store.listAudit(1))[0]).toMatchObject({ action: 'tool.update' });
+    expect(JSON.stringify(await store.listAudit(1))).not.toContain('Team names');
+    await store.updateToolInstance('test', instance.id, { label: 'Paging' });
+    expect((await compiled()).note).toBe('Team names work directly.');
+    await store.updateToolInstance('test', instance.id, { note: '' });
+    expect(Object.hasOwn(await compiled(), 'note')).toBe(false);
+    expect((await compiled()).ready).toBe(true);
+    await expect(
+      store.updateToolInstance('test', instance.id, { note: 'x'.repeat(501) }),
+    ).rejects.toThrow('at most 500');
+    await store.close();
+  });
+});

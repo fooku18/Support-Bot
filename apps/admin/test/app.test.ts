@@ -1927,7 +1927,30 @@ describe('admin app', () => {
       expect(await store.toolInstance(gitlab.id)).toMatchObject({
         label: 'GitLab (renamed)',
         credentialVersion: 1,
+        note: null,
       });
+      await form(
+        `/workspaces/T0TEAM1/tools/${gitlab.id}`,
+        {
+          csrf,
+          label: 'GitLab (renamed)',
+          host: 'gitlab.example.com',
+          note: 'Start from <the> project path.',
+        },
+        cookie,
+      );
+      expect(await store.toolInstance(gitlab.id)).toMatchObject({
+        note: 'Start from <the> project path.',
+      });
+      tools = await page('/workspaces/T0TEAM1/tools');
+      expect(tools).toContain('name="note"');
+      expect(tools).toContain('Start from &lt;the&gt; project path.');
+      await form(
+        `/workspaces/T0TEAM1/tools/${gitlab.id}`,
+        { csrf, label: 'GitLab (renamed)', host: 'gitlab.example.com', note: '' },
+        cookie,
+      );
+      expect(await store.toolInstance(gitlab.id)).toMatchObject({ note: null });
       const rotated = await form(
         `/workspaces/T0TEAM1/tools/${atlassian.id}`,
         {

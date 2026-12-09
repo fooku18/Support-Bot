@@ -64,6 +64,7 @@ import {
   ATLASSIAN_READ_OPERATIONS,
   CLI_RUNTIME_KINDS,
   isToolKind,
+  kindTakesNote,
   TOOL_INSTANCE_ID,
   TOOL_KINDS,
   ToolKindError,
@@ -1412,6 +1413,7 @@ export function createApp(deps: AppDeps): AdminApp {
               settings: settingsFromForm(instance.kind, req.body),
               credential: credentialFromForm(instance.kind, req.body),
               keepStoredTokens: true,
+              ...(kindTakesNote(instance.kind) ? { note: req.body.note ?? '' } : {}),
             });
             return `${instance.label} saved (config v${document.version}).`;
           });

@@ -91,12 +91,16 @@ export function createReadServiceTools(options: {
     options.enabled,
     options.catalog,
   ).filter((d) => allowed.has(d.name));
+  const describe = ({ name, description }: { name: string; description: string }) => {
+    const note = options.catalog.toolNotes?.[nativeOperationCapability(name) ?? ''];
+    return note ? `${description}\n\nWorkspace admin note: ${note}` : description;
+  };
   return Object.fromEntries(
     definitions.map((d) => [
       d.name,
       createTool({
         id: d.name,
-        description: d.description,
+        description: describe(d),
         inputSchema: isGitlabOperationName(d.name)
           ? z.object(d.inputSchema).strict()
           : z.object(d.inputSchema),

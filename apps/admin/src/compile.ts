@@ -74,6 +74,7 @@ export interface ToolInstanceRow {
   hasCredential: boolean;
   credentialVersion: number;
   status: 'enabled' | 'disabled';
+  note?: string | null;
 }
 
 /** The latest readiness a runtime reported for an instance. */
@@ -286,6 +287,7 @@ function assignedTool(instance: ToolInstanceRow, status: ToolStatusRow | undefin
     default:
       break;
   }
+  if (instance.note) tool.note = instance.note;
   return tool;
 }
 

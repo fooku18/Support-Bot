@@ -130,6 +130,23 @@ export const ATLASSIAN_READ_OPERATIONS = [
 
 export const TOOL_INSTANCE_ID = /^ti_[a-f0-9]{16}$/;
 export const MAX_LABEL_CHARS = 64;
+export const MAX_TOOL_NOTE_CHARS = 500;
+
+export function kindTakesNote(kind: ToolKind): boolean {
+  return kind !== 'webSearch' && kind !== 'codeMode';
+}
+
+export function normalizeToolNote(kind: ToolKind, value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new ToolKindError('note must be a string');
+  const note = value.replace(/\s+/g, ' ').trim();
+  if (note.length === 0) return null;
+  if (!kindTakesNote(kind)) throw new ToolKindError(`a ${kind} instance takes no note`);
+  // eslint-disable-next-line no-control-regex -- intentional control-character rejection
+  if (note.length > MAX_TOOL_NOTE_CHARS || /[\u0000-\u001f\u007f-\u009f]/.test(note))
+    throw new ToolKindError(`note must be at most ${MAX_TOOL_NOTE_CHARS} printable characters`);
+  return note;
+}
 
 /** GitLab: a host name, optionally with a port (self-managed instances). */
 const GITLAB_HOST =
@@ -486,6 +503,7 @@ export interface AssignedTool {
   accountId?: string | null;
   /** Cloudflare only: the zone names exposed (null: every zone the token sees). */
   zones?: string[] | null;
+  note?: string;
 }
 
 export interface ChannelToolAssignment {

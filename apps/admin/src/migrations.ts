@@ -69,6 +69,10 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   PRIMARY KEY (team_id, channel_id)
 )`),
   },
+  {
+    name: '0015-tool-instance-notes',
+    up: (db) => db.exec('ALTER TABLE tool_instances ADD COLUMN note TEXT'),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

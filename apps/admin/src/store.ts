@@ -39,6 +39,7 @@ import {
 import { ChannelPromptError, normalizeChannelPrompt, promptAuditDetail } from './prompts.js';
 import {
   isToolKind,
+  normalizeToolNote,
   parseAtlassianCredential,
   TOOL_INSTANCE_ID,
   validateToolCredential,
@@ -715,6 +716,7 @@ export class AdminStore {
       credential?: unknown;
       keepStoredTokens?: boolean;
       status?: unknown;
+      note?: unknown;
     },
   ): Promise<{ instance: ToolInstance; document: CompiledDocument }> {
     return this.transaction(async () => {
@@ -739,6 +741,10 @@ export class AdminStore {
         throw new StoreError('status must be enabled or disabled');
       }
       const status = (change.status as ToolInstance['status'] | undefined) ?? existing.status;
+      const note =
+        change.note === undefined
+          ? (existing.note ?? null)
+          : normalizeToolNote(existing.kind, change.note);
       let credentialInput = change.credential;
       if (
         change.keepStoredTokens === true &&
@@ -773,15 +779,17 @@ export class AdminStore {
           status,
           settingsChanged,
           credentialChanged: credential !== null,
+          noteChanged: note !== existing.note,
         },
         async () => {
           await this.run(
-            `UPDATE tool_instances SET label = ?, host = ?, settings_json = ?, status = ?, updated_at = ?
-             WHERE id = ?`,
+            `UPDATE tool_instances SET label = ?, host = ?, settings_json = ?, status = ?, note = ?,
+             updated_at = ? WHERE id = ?`,
             validated.label,
             validated.host,
             JSON.stringify(validated.settings),
             status,
+            note,
             Date.now(),
             id,
           );
@@ -1998,6 +2006,7 @@ function toolInstanceFromRow(row: Row): ToolInstance {
         : Number(row.ws_installed_at)
       : Number(row.credential_ver),
     status: String(row.status) as ToolInstance['status'],
+    note: row.note === null || row.note === undefined ? null : String(row.note),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
   };

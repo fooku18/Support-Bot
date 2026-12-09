@@ -6,12 +6,17 @@ import { migrateSettings } from '../../src/migrations.js';
 // the additive migrations from this one on so the old format supplies both the servers and reports.
 export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
   const name = '0012-mcp-reviewed-inventory';
-  const later = ['0013-coding-model-assignments', '0014-planning-model-assignments'];
+  const later = [
+    '0013-coding-model-assignments',
+    '0014-planning-model-assignments',
+    '0015-tool-instance-notes',
+  ];
   await db.transaction(async () => {
     await db.exec('DROP TABLE mcp_reviewed_inventory');
     await db.exec('DROP TABLE coding_model_assignments');
     await db.exec('DROP TABLE planning_model_assignments');
-    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?,?)', name, ...later);
+    await db.exec('ALTER TABLE tool_instances DROP COLUMN note');
+    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?,?,?)', name, ...later);
     await db.query("INSERT INTO installations(team_id,updated_at) VALUES ('TUPGRADE',1)");
     for (const id of ['populated', 'empty', 'failed', 'pending']) {
       await db.query(

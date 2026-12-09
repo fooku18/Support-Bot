@@ -16,6 +16,7 @@ import {
   CLOUDFLARE_ID,
   MAX_CLOUDFLARE_ZONES,
   MAX_LABEL_CHARS,
+  normalizeToolNote,
   TOOL_INSTANCE_ID,
   TOOL_KINDS,
   type ChannelToolAssignment,
@@ -137,6 +138,16 @@ function parseTool(value: unknown, where: string): ChannelToolDto {
         return entry;
       });
     }
+  }
+  if (input.note !== undefined) {
+    let note: string | null = null;
+    try {
+      note = normalizeToolNote(tool.kind, input.note);
+    } catch {
+      fail(`${where}.note is invalid`);
+    }
+    if (note === null || note !== input.note) fail(`${where}.note is invalid`);
+    tool.note = note;
   }
   if (kind === 'gitlab' && tool.host === undefined) fail(`${where}.host is required for gitlab`);
   return tool;
