@@ -207,14 +207,17 @@ export const QUICK_ACTION_LINE = /^[ \t]*\//m;
 const AT_SIGN = /@|&(?:#0*64|#[xX]0*40|commat);/g;
 /**
  * A reply's text with no `@` that can name anyone: a word joiner (U+2060)
- * follows every `@` (or an entity of it) that a name could follow, wherever
- * it stands (in code, after Markdown emphasis, in a link). GitLab reads a
- * reference only when the name follows the sign directly, so no user, group
- * or `@all` is notified. Idempotent: a neutralized text stays as it is.
+ * follows every `@` and every HTML entity of it, wherever it stands (in
+ * code, after Markdown emphasis, in a link), unless one already does. GitLab
+ * decodes entities before it matches references, so what follows the sign
+ * is never checked: an entity can stand for the name's first character too.
+ * GitLab reads a reference only when the name follows the sign directly, so
+ * no user, group or `@all` is notified. Idempotent: a neutralized text stays
+ * as it is.
  */
 export function neutralizeMentions(text: string): string {
   return text.replace(AT_SIGN, (sign, offset: number) =>
-    /[A-Za-z0-9_.-]/.test(text.charAt(offset + sign.length)) ? `${sign}\u2060` : sign,
+    text.charAt(offset + sign.length) === '\u2060' ? sign : `${sign}\u2060`,
   );
 }
 

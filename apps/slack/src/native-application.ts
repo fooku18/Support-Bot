@@ -152,10 +152,14 @@ type ThreadState = {
   questionTool?: 'propose_plan';
 };
 
-/** Slack verified that a requester has no authority in the thread any more. */
+/**
+ * Slack verified that a requester has no authority in the thread any more:
+ * they left its channel, or the request is deleted (a tombstone, or absent
+ * from the whole thread).
+ */
 class AuthorityDenied extends Error {
   constructor() {
-    super('requester membership revoked');
+    super('requester authority revoked');
   }
 }
 
@@ -317,6 +321,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     let cursor: string | undefined;
     let root = false;
     let source: ReplyPage['messages'][number] | undefined;
+    /** Slack showed the root or the source message deleted (a tombstone). */
+    let deleted = false;
+    /** The thread was read to its last page. */
+    let complete = false;
     for (let page = 0; page < 10; page++) {
       const history = await fetchRepliesPage(installation.slack, {
         channel: identity.channelId,
@@ -326,27 +334,38 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       });
       if (history.isLimited) throw new Error('source authority incomplete');
       for (const message of history.messages) {
+        const tombstone = message.subtype === 'tombstone';
         // A deleted root with replies stays in the thread as a tombstone.
-        if (message.ts === identity.rootTs && message.subtype !== 'tombstone') root = true;
+        if (message.ts === identity.rootTs) {
+          if (tombstone) deleted = true;
+          else root = true;
+        }
         if (message.ts === identity.messageTs) {
+          if (tombstone) deleted = true;
           if (
             requesterOf(message) !== identity.userId ||
             (message.bot_id ?? null) !== (identity.authorBotId ?? null)
-          )
+          ) {
+            // Slack writes a tombstone as its own; it is no other author.
+            if (tombstone) continue;
             throw new Error('source author changed');
+          }
           source = message;
         }
       }
       cursor = history.nextCursor;
+      if (!cursor) complete = true;
       if (!cursor || (root && (identity.messageTs === undefined || source))) break;
     }
-    if (
-      !root ||
-      (identity.messageTs !== undefined && !source) ||
-      !sameInstallation(resolve(identity), installation)
-    )
+    if (!sameInstallation(resolve(identity), installation))
       throw new Error('source/root authority unavailable');
-    return { installation, source };
+    if (!root || (identity.messageTs !== undefined && !source))
+      // Verified gone: a tombstone, or absent from the whole thread. A cut
+      // read (past the pages read) may still find it later.
+      throw deleted || complete
+        ? new AuthorityDenied()
+        : new Error('source/root authority unavailable');
+    return { installation, source, deleted };
   }
   function recoverStatus(
     runId: string,
@@ -503,7 +522,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       const body = JSON.parse(Buffer.concat(chunks).toString());
       let result: unknown;
       if (req.url === '/native-authority/check') {
-        await authority(body, true);
+        // A deleted request (a tombstone) has no authority any more.
+        if ((await authority(body, true)).deleted) throw new AuthorityDenied();
         result = { ok: true };
       } else if (req.url === '/native-authority/request-text') {
         const { source } = await authority(body);
@@ -689,7 +709,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         const reason = error instanceof SyntaxError ? error.name : safeErrorSummary(error);
         log.warn(`native adapter refused route=${route} reason=${reason}`);
       }
-      // A verified revocation is a definite answer (403); any other failure may pass (503).
+      // A verified revocation or deletion is a definite answer (403); any other failure may pass (503).
       if (res.headersSent) res.destroy();
       else if (error instanceof AuthorityDenied && req.url === '/native-authority/check')
         res.writeHead(403).end('{"error":"authority_denied"}');

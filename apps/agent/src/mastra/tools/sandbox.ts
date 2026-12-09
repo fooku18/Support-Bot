@@ -104,8 +104,8 @@ import {
   MAX_PUBLISH_MEDIA,
   MAX_PUBLISH_TITLE,
   publishCheckout,
+  MentionUnavailable,
   resumeTaskMergeRequest,
-  UnpublishedCheckoutChanges,
   publishCiEvidence,
   type MediaFile,
   verificationSection,
@@ -715,8 +715,12 @@ function reviewRequest(reviewers: readonly string[]): string {
   return reviewers.length === 0 ? '' : ` and requests review from ${mentions(reviewers)}`;
 }
 
-/** The tool result of a confirmed publication. */
-function publishedText(
+/**
+ * The tool result of a confirmed publication, in the draft state GitLab
+ * confirmed (`record.draft`): a kept-ready merge request with open items
+ * stays ready.
+ */
+export function publishedText(
   record: PublishRecord,
   items: PublicationItem[],
   draft?: { reviewers: string[] },
@@ -726,7 +730,8 @@ function publishedText(
   const commit = `commit ${(record.commit ?? '').slice(0, 12)} on ${record.branch}`;
   if (items.length) {
     const refs = openItemText({ ...record, items });
-    return `${record.created ? 'Opened' : 'Updated'} draft merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} Open items: ${refs}. Include these in your answer. The MR stays a draft until its open items clear and its pipeline passes.`;
+    const ready = record.draft === false;
+    return `${record.created ? 'Opened' : 'Updated'} ${ready ? 'ready' : 'draft'} merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} Open items: ${refs}. Include these in your answer. ${ready ? 'The MR stays ready for review.' : 'The MR stays a draft until its open items clear and its pipeline passes.'}`;
   }
   if (record.draft === true)
     return `${record.created === true ? 'Opened' : 'Updated'} draft merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} It stays a draft until the agent sees its pipeline pass; then it marks it ready${reviewRequest(draft?.reviewers ?? [])}. Later publish calls in this thread update the same merge request.`;
@@ -808,15 +813,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       );
     } catch (error) {
       context.signal.throwIfAborted();
-      if (error instanceof UnpublishedCheckoutChanges) {
-        // Its reply is the fixed refusal: the Slack thread's work stays unpublished.
+      if (error instanceof MentionUnavailable) {
+        // Its reply is the fixed refusal, whatever the model says: the
+        // thread's other repositories or unpublished work stay out of it.
         await context.mentionUnavailable?.();
         mentionProblem =
-          "Refused: the merge request's checkout has changes from the Slack thread that were never published, so this comment can't be taken on here. Change nothing and make no more tool calls; answer in one short sentence that the change has to go on in the Slack thread.";
+          "Refused: the merge request's checkout can't be changed for this comment here. Change nothing and make no more tool calls; answer in one short sentence that the change has to go on in the Slack thread.";
       } else
         mentionProblem = `Refused: the merge request's checkout can't be prepared (${error instanceof Error ? context.redact(error.message).slice(0, 300) : 'error'}). Change nothing; say so in your answer.`;
       context.log.warn(
-        `mention checkout refused workspace=${context.workspaceId.slice(0, 16)}${error instanceof UnpublishedCheckoutChanges ? ' unpublished_changes' : ''}`,
+        `mention checkout refused workspace=${context.workspaceId.slice(0, 16)}${error instanceof MentionUnavailable ? ` ${error.reason}` : ''}`,
       );
     }
   }
@@ -919,6 +925,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   const precheck = async (options: { authorize: boolean }) => {
     context.signal.throwIfAborted();
+    // A refused mention run reads no checkout (find_references too).
+    if (mentionProblem !== null) throw new SandboxRefusal(mentionProblem);
     if (options.authorize) await context.authorize();
     const denied = await accessProblem();
     if (denied !== null) throw new SandboxRefusal(denied);
@@ -2078,6 +2086,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       }),
       execute: async (args) => {
         context.signal.throwIfAborted();
+        // A refused mention run reads and records no acceptance evidence:
+        // the thread's next publication relies on it.
+        if (mentionProblem !== null) throw new SandboxRefusal(mentionProblem);
         await context.authorize();
         if (!confirmed()) throw new SandboxRefusal(NOT_CONFIRMED);
         let state;
@@ -2575,6 +2586,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     confirmed,
     tools,
     rules: async (maxChars) => {
+      // A refused mention run sees no repository's rules.
+      if (mentionProblem !== null) return null;
       const refused = () => {
         context.signal.throwIfAborted();
         return false;

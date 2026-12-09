@@ -133,8 +133,7 @@ import {
   gitlabReplyText,
   mentionEventId,
   mentionNoteOf,
-  mentionPublicationLine,
-  mentionReplyText,
+  mentionRunReply,
   type GitlabMention,
 } from '../domain/publication/mentions.js';
 import type { GitlabMentionHooks, MentionAdmission } from './bindings/gitlab-mentions.js';
@@ -208,6 +207,30 @@ function requesterPosition(input: NativeAgentInput) {
 /** Thin single-process application boundary. Mastra owns execution and suspension.
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
  * recovery is off: a dead process needs a new explicit request, never a replay. */
+/**
+ * Whether a Slack message (`message`) steers the thread's active run
+ * (`current`) into its correction queue: only from the run's requester (and
+ * sending bot), and with `expectedOwner` only into that owner's read-only
+ * answer run. Never into a mention run: its conversation and its GitLab
+ * reply take no Slack text. Decided before a correction is recorded or
+ * acknowledged.
+ */
+export function steersInto(
+  current: Pick<IdentityRow, 'owner' | 'accepted'>,
+  message: Pick<IdentityRow, 'accepted'>,
+  expectedOwner?: string,
+): boolean {
+  return (
+    current.accepted.mention === undefined &&
+    current.accepted.userId === message.accepted.userId &&
+    (current.accepted.authorBotId ?? null) === (message.accepted.authorBotId ?? null) &&
+    (expectedOwner === undefined ||
+      (current.owner === expectedOwner &&
+        current.accepted.readOnly === true &&
+        current.accepted.phase === undefined))
+  );
+}
+
 export function createNativeAgentService(options: NativeAgentOptions) {
   const receipts = createNativeAgentStorage(options.pool);
   const {
@@ -812,7 +835,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       },
       beforeDispatch: () => guard(),
       corrections: () => {
-        if (handoffs.has(r.run_id)) return [];
+        // A mention run takes no Slack text (`steer` routes none to it).
+        if (mention || handoffs.has(r.run_id)) return [];
         const taken = handle.corrections.take();
         if (taken.length)
           options.log.info(`native correction applied run_id=${r.run_id} count=${taken.length}`);
@@ -1156,12 +1180,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         stopped && result.cause === 'length'
           ? publications.filter((p) => p.outcome !== 'confirmed')
           : publications;
-      // A mention run's publication lines keep their room; only its answer is cut.
+      // A mention run's reply names every publication, also after a length
+      // stop (GitLab shows no Slack footer); only its answer is cut.
       let text = mention
-        ? mentionReplyText(
-            answer,
-            remaining.flatMap((p) => mentionPublicationLine(p) ?? []),
-          )
+        ? mentionRunReply(answer, publications)
         : [answer, ...remaining.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
         conversation.changed
@@ -1504,17 +1526,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!text || !running.has(digest(r.task_key))) return undefined;
     const current = await threadOwner(r.task_key);
     const run = current && active.get(current.run_id);
-    if (
-      !current ||
-      !run ||
-      current.accepted.userId !== r.accepted.userId ||
-      (current.accepted.authorBotId ?? null) !== (r.accepted.authorBotId ?? null) ||
-      (expectedOwner !== undefined &&
-        (current.owner !== expectedOwner ||
-          !current.accepted.readOnly ||
-          current.accepted.phase !== undefined))
-    )
-      return undefined;
+    if (!current || !run || !steersInto(current, r, expectedOwner)) return undefined;
     await authorize(
       {
         ...current,

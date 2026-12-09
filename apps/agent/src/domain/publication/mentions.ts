@@ -96,6 +96,21 @@ export function mentionReplyText(answer: string, lines: readonly string[]): stri
     .join('\n\n');
 }
 
+/**
+ * A mention run's reply from its answer and every publication receipt of
+ * the run: a confirmed one's commit link stays, also when the run stopped
+ * at its length limit.
+ */
+export function mentionRunReply(
+  answer: string,
+  publications: ReadonlyArray<{ outcome: string; evidence?: unknown }>,
+): string {
+  return mentionReplyText(
+    answer,
+    publications.flatMap((p) => mentionPublicationLine(p) ?? []),
+  );
+}
+
 /** Text a person wrote, fenced so no line of it can close the fence. */
 function fenced(text: string): string {
   const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));

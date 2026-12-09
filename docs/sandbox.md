@@ -1420,10 +1420,13 @@ change on a task merge request by mentioning the bot in a comment on it.
 
 - **Who reads.** After the status pass, and skipped like it while the agent
   is fenced or closing, a mention pass at most once a minute reads the
-  pending To-Dos (`mentioned`, `directly_addressed`, 50 of each) of the
+  pending To-Dos (`mentioned`, `directly_addressed`, 20 of each) of the
   user behind each GitLab instance that holds an open task merge request
   record: the token's own user ([the operations](gitlab.md#gitlab-mentions)).
-  To-Dos are the only source; there is no webhook.
+  A To-Do carries its merge request's description, so a page past the
+  answer's size bound is read once more with 5. A To-Do read that still
+  fails costs only the new To-Dos of that pass: the queued mentions are
+  answered all the same. To-Dos are the only source; there is no webhook.
 - **Each To-Do once.** `native_agents.gitlab_mentions` holds one row per
   host and To-Do with its outcome, written before any reply and before the
   To-Do is marked done. A recorded To-Do is only marked done again (after a
@@ -1443,14 +1446,23 @@ change on a task merge request by mentioning the bot in a comment on it.
   thread. A record of another instance with the same token user is left to
   that instance's pass. An author below the Developer role in the project,
   inherited roles included, gets the fixed access refusal
-  (`refused_access`). Refusals are fixed texts of the tool runtime, never
-  model output.
+  (`refused_access`); so does a membership GitLab doesn't answer as the
+  author's own in the `active` state (`blocked`, `ldap_blocked`,
+  `awaiting` and the like). The author's role holds for the merge request's
+  project only, while a run's sandbox holds every repository of the
+  thread: a thread whose workspace holds a checkout or git dependency of
+  another project (or records that can't be read) gets the fixed
+  unavailable refusal (`failed`) before any run, and the run checks again
+  before its first step. Refusals are fixed texts of the tool runtime,
+  never model output.
 - **The run.** Otherwise the mention is recorded `queued`, then the agent
   admits a coding run in the merge request's Slack thread as the request's
   original requester, with that requester's current authority: an authority
   the requester no longer has (Slack verified that they left the channel)
-  gets the fixed authority refusal (`refused_authority`); a Slack failure
-  that may pass is tried again on a later pass; any other refused
+  gets the fixed authority refusal (`refused_authority`), and so does a
+  request Slack shows deleted (a tombstone, or absent from the whole thread
+  read to its last page); a Slack failure that may pass, or a thread read
+  cut off before its end, is tried again on a later pass; any other refused
   admission, for example while a publication of the thread is unconfirmed
   (`publication_uncertain`), gets the fixed unavailable refusal (`failed`).
   The comment is the run's approval of one narrow change, so it needs no
@@ -1469,15 +1481,21 @@ change on a task merge request by mentioning the bot in a comment on it.
   thread (an active run, a pending publication, a watch's fix run) keeps
   the mention `queued`; later passes admit it from the table, also once
   GitLab no longer lists its To-Do (a push of the token's user resolves its
-  pending To-Dos on that merge request).
-- **Resume or rehydrate.** The run resumes the workspace's checkout when the
-  publication journal's remote head for this merge request is the merge
-  request's head and the checkout's tree is the one the journal published.
-  A checkout with changes no publication published (a later Slack run left
-  them) is neither published nor cloned again: the reply is the fixed
-  unavailable refusal (`failed`), and the work goes on in Slack. Otherwise
-  (a person pushed, or the checkout is gone) it clones the task branch at
-  the merge request's head into a fresh checkout, refusing a head that moved
+  pending To-Dos on that merge request). While a mention run is active, a
+  Slack message in the thread never steers it: it is no correction of that
+  run, and the thread is busy.
+- **Resume or rehydrate.** An existing checkout is trusted only against its
+  last confirmed publication of this merge request: a journal entry in the
+  `completed` state whose commit is the remote head it pushed. A failed or
+  open publication left the tree it attempted in the journal, never a
+  published one, so a checkout without a confirmed publication is refused.
+  So is a checkout whose tree differs from the confirmed one (a later Slack
+  run left changes): it is neither published nor cloned again, and stays as
+  it is. Both get the fixed unavailable refusal (`failed`), and the work
+  goes on in Slack. A checkout at the merge request's head goes on.
+  Otherwise (a person pushed since, and the checkout holds nothing else, or
+  the checkout is gone) it clones the task branch at the merge request's
+  head into a fresh checkout, refusing a head that moved
   in between, with the target branch's merge base as its base and no
   recorded verifications, and records that head and its tree as the
   publication's, so the push builds on it. The merge request must still be
@@ -1488,13 +1506,16 @@ change on a task merge request by mentioning the bot in a comment on it.
   request ready: it adds no draft transition, and its pipeline watch doesn't
   mark it ready again or request reviewers; a CI fix run that continues
   that watch keeps it so too. A draft is marked ready by the watch as before.
+  The `publish` result tells the model the draft state GitLab confirmed, so
+  a ready merge request with open items is named ready, not draft.
 - **The answer.** The run's answer is one reply in the comment's
   discussion, sent once through the publication's GitLab instance: its text
-  with a word joiner after every `@` a name could follow (whatever Markdown
-  surrounds it, and again at the GitLab write), so it notifies no one, no
+  with a word joiner after every `@` and every HTML entity of it (GitLab
+  decodes entities before it reads a name; whatever Markdown surrounds it,
+  and again at the GitLab write), so it notifies no one, no
   line starting with `/`, and at most 8 000 characters, with "Pushed
   <commit link>." for a confirmed publication kept whole and the answer cut
-  first. A
+  first, also when the run stopped at its length limit. A
   reply whose answer is lost is never sent again. Slack only sees the
   status message: "A GitLab comment by @user asked for a change; working on
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by

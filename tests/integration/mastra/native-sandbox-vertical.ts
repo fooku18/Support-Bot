@@ -288,7 +288,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MPLAN|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -826,6 +826,34 @@ async function client() {
     BPLAN,
     BFOLLOW: [babysitPublish],
     BSTART: [babysitPublish],
+    // A thread on the second project only: its task merge request takes mentions.
+    MPLAN: [
+      () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
+      () => ({
+        name: 'propose_plan',
+        input: {
+          plan: {
+            goal: 'Add babysit.txt and publish it.',
+            acceptance: BABYSIT_CASE,
+            changes: [
+              {
+                file: `${SLUG2}/babysit.txt`,
+                what: 'Add the babysit fact.',
+                symbols: [],
+                noSymbolsBecause: 'A new text file without code.',
+              },
+            ],
+            checks: [],
+            outOfScope: [],
+            assumptions: [],
+          },
+        },
+      }),
+      () => babysat('BABYSIT_FACT\n'),
+      babysitCheck,
+      babysitCandidate,
+      babysitPublish,
+    ],
     // A GitLab mention run: one narrow change on a person's push, no plan.
     // The confirmed plan's acceptance case still holds: its candidate runs again.
     MENTION: [
@@ -2738,13 +2766,15 @@ async function client() {
   await check(
     'a-gitlab-mention-rehydrates-the-checkout-and-publishes-on-the-persons-push',
     async () => {
-      // CODING_MR_MENTIONS=on. The babysit thread's merge request, reopened
-      // and ready, gets a person's push and then a Developer's comment that
-      // mentions the token's user. The checkout's publication journal names
-      // the agent's last push, so the run rehydrates the task branch at the
-      // person's commit and publishes on it, keeps the merge request ready
-      // and answers in the comment's discussion.
-      const mr = (await fakeState()).mrs.find(
+      // CODING_MR_MENTIONS=on. A comment on the babysit thread's merge
+      // request is refused: that thread's workspace holds another project
+      // too. A thread on the second project only opens a task merge request,
+      // made ready, which gets a person's push and then a Developer's
+      // comment that mentions the token's user. The checkout's last
+      // confirmed publication is its tree, so the run rehydrates the task
+      // branch at the person's commit and publishes on it, keeps the merge
+      // request ready and answers in the comment's discussion.
+      const babysit = (await fakeState()).mrs.find(
         (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
       )!;
       await control({
@@ -2755,6 +2785,78 @@ async function client() {
           title: 'Publish the babysit fact',
         },
       });
+      const babysitOpened = await pool.query(
+        'SELECT run_id, task_key FROM native_agents.requests WHERE event_id=$1',
+        [input2('', '200001').eventId],
+      );
+      const track = (
+        iid: number,
+        source: { source_branch: string; target_branch: string },
+        opened: { run_id: string; task_key: string },
+      ) =>
+        recordMergeRequest(pool, {
+          host: 'gitlab.example.com',
+          projectId: SECOND_PROJECT.id,
+          mrIid: iid,
+          taskKey: opened.task_key,
+          assignmentId: INSTANCE,
+          canonicalPath: SECOND_PROJECT.path,
+          mrUrl: `https://gitlab.example.com/${SECOND_PROJECT.path}/-/merge_requests/${iid}`,
+          sourceBranch: source.source_branch,
+          targetBranch: source.target_branch,
+          openedRunId: opened.run_id,
+        });
+      await track(babysitIid, babysit, babysitOpened.rows[0]);
+      // The thread on the second project only: plan, confirmation, publication.
+      const input4 = (text: string, micros: string) => ({
+        ...input(text, micros),
+        rootTs: `${baseTs}.750001`,
+      });
+      const planned = await service.start(input4('SANDBOX_T3_MPLAN one project', '750001'));
+      const plan: any = await service.result(planned.runId, 'UOWNER', planned.owner);
+      assert(plan.suspended?.toolCallId, JSON.stringify(plan));
+      await service.resume(
+        planned.runId,
+        'UOWNER',
+        plan.owner,
+        plan.suspended.toolCallId,
+        'Confirm plan',
+        'reply',
+      );
+      const planDone: any = await service.result(planned.runId, 'UOWNER', plan.owner);
+      for (const [index, step] of callsOf('MPLAN').entries())
+        assert.equal(step.result?.error, false, `MPLAN step ${index}: ${step.result?.text}`);
+      await service.present(planned.runId, 'UOWNER', plan.owner, async () => ({
+        ts: `${baseTs}.750002`,
+      }));
+      assert.match(planDone.text, /^SANDBOX_T3_MPLAN_DONE/, JSON.stringify(planDone));
+      const opened = await pool.query(
+        'SELECT run_id, task_key FROM native_agents.requests WHERE run_id=$1',
+        [planned.runId],
+      );
+      const mentionBranch = `support-agent/${digest(opened.rows[0].task_key).slice(0, 16)}`;
+      const mr = (await fakeState()).mrs.find(
+        (m) => m.projectId === SECOND_PROJECT.id && m.source_branch === mentionBranch,
+      )!;
+      assert(mr, 'the one-project thread opened its task merge request');
+      const mentionIid = mr.iid;
+      // A person marks it ready.
+      await control({
+        mr: {
+          projectId: SECOND_PROJECT.id,
+          iid: mentionIid,
+          state: 'opened',
+          title: 'Publish the babysit fact',
+        },
+      });
+      await track(mentionIid, mr, opened.rows[0]);
+      const mentionWatch = path.join(
+        storageDir,
+        'workspaces',
+        digest(opened.rows[0].task_key),
+        'watch',
+        `${SLUG2}.json`,
+      );
       // The person's push: one commit on the task branch, written in the bare repository.
       const index = path.join(root!, 'person-index');
       const person = (args: string[], input?: string) =>
@@ -2794,22 +2896,6 @@ async function client() {
       ]);
       person(['update-ref', `refs/heads/${mr.source_branch}`, pushed, before]);
       fs.rmSync(index, { force: true });
-      const opened = await pool.query(
-        'SELECT run_id, task_key FROM native_agents.requests WHERE event_id=$1',
-        [input2('', '200001').eventId],
-      );
-      await recordMergeRequest(pool, {
-        host: 'gitlab.example.com',
-        projectId: SECOND_PROJECT.id,
-        mrIid: babysitIid,
-        taskKey: opened.rows[0].task_key,
-        assignmentId: INSTANCE,
-        canonicalPath: SECOND_PROJECT.path,
-        mrUrl: `https://gitlab.example.com/${SECOND_PROJECT.path}/-/merge_requests/${babysitIid}`,
-        sourceBranch: mr.source_branch,
-        targetBranch: mr.target_branch,
-        openedRunId: opened.rows[0].run_id,
-      });
       const watchGitlab = async (_assignment: unknown, _host: string, operation: any) =>
         trustedGitlab(operation);
       /** The service with the mention pass; each one reads the To-Dos at once. */
@@ -2830,11 +2916,11 @@ async function client() {
             } as never,
           },
         );
-      const mention = (todoId: number, noteId: number, discussionId: string) =>
+      const mention = (todoId: number, noteId: number, discussionId: string, iid = mentionIid) =>
         control({
           mention: {
             projectId: SECOND_PROJECT.id,
-            iid: babysitIid,
+            iid,
             todoId,
             noteId,
             discussionId,
@@ -2851,9 +2937,9 @@ async function client() {
           const outcome = found.rows[0]?.outcome;
           return outcome !== 'queued' && outcome !== 'admitted' && outcome;
         });
-      // The thread's publication left unconfirmed above refuses the mention:
-      // the unavailable refusal, the To-Do closed, no run.
-      await mention(900, 800, 'e'.repeat(40));
+      // The babysit thread's workspace holds the first project too: the
+      // unavailable refusal before any run, the To-Do closed.
+      await mention(900, 800, 'e'.repeat(40), babysitIid);
       await service.close();
       service = mentionService();
       assert.equal(
@@ -2875,12 +2961,15 @@ async function client() {
       assert.deepEqual(refused.todos, [{ id: 900, noteId: 800, state: 'done' }]);
       assert.equal(
         refused.mrs.find((m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid)!.sha,
-        pushed,
+        babysit.sha,
       );
-      // A later Slack publication settles an unconfirmed one; the check settles it here.
-      await pool.query(
-        "UPDATE native_agents.publications SET outcome='failed' WHERE task_key=$1 AND outcome='uncertain'",
-        [opened.rows[0].task_key],
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT count(*)::int AS n FROM native_agents.requests WHERE event_id LIKE 'gitlab-note:%:800'",
+          )
+        ).rows[0].n,
+        0,
       );
       const discussionId = 'd'.repeat(40);
       await mention(901, 801, discussionId);
@@ -2897,7 +2986,7 @@ async function client() {
       );
       const state = await fakeState();
       const after = state.mrs.find(
-        (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
+        (m) => m.projectId === SECOND_PROJECT.id && m.iid === mentionIid,
       )!;
       for (const [index, step] of callsOf('MENTION').entries())
         assert.equal(step.result?.error, false, `MENTION step ${index}: ${step.result?.text}`);
@@ -2915,7 +3004,7 @@ async function client() {
         )
         .map((m: any) => JSON.stringify(m.content));
       assert.equal(asked.length, 1, asked.join('\n'));
-      assert(!/SANDBOX_T3_B[A-Z]+\b/.test(asked[0]!), asked[0]);
+      assert(!/SANDBOX_T3_(?:B[A-Z]+|MPLAN)\b/.test(asked[0]!), asked[0]);
       assert.deepEqual(threadReads, []);
       const offered = (mentionRequest.tools ?? []).map((t: any) => t.function?.name ?? t.name);
       for (const name of ['clone_repository', 'provide_git_dependency', 'propose_plan'])
@@ -2994,8 +3083,9 @@ async function client() {
       await service.close();
       service = publishingService();
       // Closed again: the mention publication's watch ends at its next check.
-      await control({ mr: { projectId: SECOND_PROJECT.id, iid: babysitIid, state: 'closed' } });
-      await until('the mention watch to end', () => !fs.existsSync(SLUG2_WATCH()));
+      for (const iid of [babysitIid, mentionIid])
+        await control({ mr: { projectId: SECOND_PROJECT.id, iid, state: 'closed' } });
+      await until('the mention watch to end', () => !fs.existsSync(mentionWatch));
       return { commit: after.sha, reply: reply.id };
     },
   );

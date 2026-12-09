@@ -68,6 +68,7 @@ import {
   CheckoutError,
   ciJobFailure,
   preexistingAt,
+  readCheckouts,
   refuseUnverified,
   type CheckoutManager,
   type CheckoutRecord,
@@ -75,6 +76,7 @@ import {
   type VerificationRecord,
 } from './checkouts.js';
 import { checkoutCiJobs, ciEvidence } from './ci-jobs.js';
+import { readGitDependencies } from '../sandbox/git-dependencies.js';
 import { identityFromProject, taskBranchName, validateTargetBranch } from './gitlab-policy.js';
 import { resolveWithin } from './guard.js';
 import { readPublicationItems, type PublicationItem } from './requirements.js';
@@ -1195,17 +1197,46 @@ async function publishVerifiedTree(
 }
 
 /**
- * A mention's checkout holds changes its last publication didn't publish (a
- * later Slack run left them): the mention publishes nothing of them and
- * builds no second checkout; it is refused (`unavailable`).
+ * Why a mention run is refused with the fixed `unavailable` reply, before
+ * it changes anything:
+ *
+ * - `other_projects`: the thread's workspace holds a checkout or a git
+ *   dependency of another project. The comment's author is authorized on
+ *   the merge request's project only, and the sandbox holds every
+ *   repository of the thread.
+ * - `unconfirmed_publication`: the checkout's last publication of this merge
+ *   request isn't confirmed (it failed, or its outcome is open), so nothing
+ *   proves which tree was published.
+ * - `unpublished_changes`: the checkout holds changes its last confirmed
+ *   publication didn't publish (a later Slack run left them). They go on in
+ *   the Slack thread; the checkout stays as it is.
  */
-export class UnpublishedCheckoutChanges extends CheckoutError {
-  constructor(slug: string) {
-    super(
-      `the checkout ${slug} has changes that were never published; they go on in the Slack thread`,
-    );
-    this.name = 'UnpublishedCheckoutChanges';
+export type MentionRefusalReason =
+  'other_projects' | 'unconfirmed_publication' | 'unpublished_changes';
+
+export class MentionUnavailable extends CheckoutError {
+  constructor(
+    readonly reason: MentionRefusalReason,
+    detail: string,
+  ) {
+    super(detail);
+    this.name = 'MentionUnavailable';
   }
+}
+
+/**
+ * Whether the thread's workspace holds a repository of a project other than
+ * `projectId`: a checkout or a git dependency. Throws (`CheckoutError`) when
+ * its records can't be read.
+ */
+export function holdsOtherProjects(
+  paths: WorkspacePaths,
+  projectId: number,
+  checkouts: ReadonlyArray<{ projectId: number }> = readCheckouts(paths),
+): boolean {
+  return [...checkouts, ...readGitDependencies(paths)].some(
+    (record) => record.projectId !== projectId,
+  );
 }
 
 /** The tree hash a publication records (`testedTreeHash`) of a checkout as it is now. */
@@ -1215,15 +1246,18 @@ async function checkoutTreeHash(dir: string): Promise<string> {
 }
 
 /**
- * `CODING_MR_MENTIONS=on`: the checkout a mention run changes. The workspace's
- * checkout goes on when the publication recorded the merge request's current
- * head and the checkout's tree is the one it published; a tree with other
- * changes refuses (`UnpublishedCheckoutChanges`). Otherwise (the workspace
- * is gone, or someone pushed to the branch) the checkout is cloned again
- * from the task branch at that head, and the publication record adopts the
- * head and its tree, so `publish` builds on it. Refused unless the merge
- * request is open on this workspace's task branch and still targets
- * `targetBranch`, the branch its task merge request was opened for.
+ * `CODING_MR_MENTIONS=on`: the checkout a mention run changes. Refused
+ * (`MentionUnavailable`) before anything changes when the workspace holds
+ * another project. An existing checkout is trusted only against its last
+ * confirmed publication of this merge request (a `completed` record whose
+ * commit is the head it pushed): without one, or with a tree that differs
+ * from the one it published, it is refused and kept. A checkout at the merge
+ * request's head goes on. Otherwise (the workspace is gone, or someone
+ * pushed to the branch since) the checkout is cloned again from the task
+ * branch at the head, and the publication record adopts the head and its
+ * tree, so `publish` builds on it. Refused unless the merge request is open
+ * on this workspace's task branch and still targets `targetBranch`, the
+ * branch its task merge request was opened for.
  */
 export async function resumeTaskMergeRequest(
   options: Pick<
@@ -1241,6 +1275,13 @@ export async function resumeTaskMergeRequest(
   >,
   mr: { projectId: number; mrIid: number; targetBranch: string },
 ): Promise<{ slug: string; rehydrated: boolean }> {
+  // Before any read: the comment's author may reach only the merge request's project.
+  const checkouts = options.checkouts.list();
+  if (holdsOtherProjects(options.paths, mr.projectId, checkouts))
+    throw new MentionUnavailable(
+      'other_projects',
+      "this thread's workspace holds another project's repository",
+    );
   const found = requireOk(
     await read(options.gitlab, 'get_merge_request', {
       project: String(mr.projectId),
@@ -1265,23 +1306,42 @@ export async function resumeTaskMergeRequest(
     throw new CheckoutError(
       `the merge request !${mr.mrIid} targets ${found.target_branch.slice(0, 200)} now, not ${mr.targetBranch.slice(0, 200)} as when it was opened`,
     );
-  const intents = listIntents(options.storageDir, options.workspaceId);
-  const prior = intents.find(
-    ({ intent }) => intent?.projectId === mr.projectId && intent.mrIid === mr.mrIid,
-  );
-  const checkout = options.checkouts.list().find((entry) => entry.projectId === mr.projectId);
-  if (
-    prior?.intent &&
-    checkout?.slug === prior.slug &&
-    prior.intent.expectedRemoteHead === head &&
-    fs.existsSync(path.join(options.paths.checkouts, checkout.slug))
-  ) {
-    const dir = path.join(options.paths.checkouts, checkout.slug);
-    const tree = await options.mirrorLock(() => checkoutTreeHash(dir));
-    if (tree !== prior.intent.testedTreeHash) throw new UnpublishedCheckoutChanges(checkout.slug);
-    return { slug: checkout.slug, rehydrated: false };
-  }
-  const { record, tree } = await options.mirrorLock(async () => {
+  const checkout = checkouts.find((entry) => entry.projectId === mr.projectId);
+  const existing = checkout ? path.join(options.paths.checkouts, checkout.slug) : null;
+  // The checkout's own publication record; without a checkout, this merge request's.
+  const prior = checkout
+    ? {
+        slug: checkout.slug,
+        intent: readIntent(options.storageDir, options.workspaceId, checkout.slug),
+      }
+    : listIntents(options.storageDir, options.workspaceId).find(
+        ({ intent }) => intent?.projectId === mr.projectId && intent.mrIid === mr.mrIid,
+      );
+  const prepared = await options.mirrorLock(async () => {
+    if (checkout && existing && fs.existsSync(existing)) {
+      // The last confirmed publication: a failed or open one left its
+      // attempted tree in the record, never a published one.
+      const intent = prior?.intent ?? null;
+      if (
+        intent === null ||
+        intent.projectId !== mr.projectId ||
+        intent.mrIid !== mr.mrIid ||
+        intent.state !== 'completed' ||
+        intent.commit === null ||
+        intent.expectedRemoteHead !== intent.commit
+      )
+        throw new MentionUnavailable(
+          'unconfirmed_publication',
+          `the checkout ${checkout.slug} has no confirmed publication of !${mr.mrIid}`,
+        );
+      if ((await checkoutTreeHash(existing)) !== intent.testedTreeHash)
+        throw new MentionUnavailable(
+          'unpublished_changes',
+          `the checkout ${checkout.slug} has changes that were never published; they go on in the Slack thread`,
+        );
+      // At the head: it goes on. Else someone pushed since; it is cloned again.
+      if (intent.commit === head) return null;
+    }
     const record = await options.checkouts.rehydrate({
       projectId: mr.projectId,
       targetBranch: mr.targetBranch,
@@ -1293,6 +1353,8 @@ export async function resumeTaskMergeRequest(
       tree: await checkoutTreeHash(path.join(options.paths.checkouts, record.slug)),
     };
   });
+  if (prepared === null) return { slug: checkout!.slug, rehydrated: false };
+  const { record, tree } = prepared;
   const identity = identityFromProject(
     options.gitlabHost,
     { id: record.projectId, path_with_namespace: record.project },

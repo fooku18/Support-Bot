@@ -9,7 +9,10 @@
  *   fixed scope refusal (another bot user's task merge request is out of
  *   scope; one of another assignment with the same token user is left to
  *   that assignment's pass);
- * - an author below the Developer role gets the fixed access refusal;
+ * - an author below the Developer role, or without an active membership of
+ *   their own, gets the fixed access refusal;
+ * - a thread whose workspace holds another project's repository gets the
+ *   fixed unavailable refusal: the role holds for this project only;
  * - otherwise the mention is queued, then a run is admitted in the merge
  *   request's thread, as its original requester, with the comment as its
  *   run-scoped approval. A busy thread keeps it queued: later passes admit it
@@ -34,6 +37,8 @@ import {
 } from '../../domain/publication/mentions.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import { readPlanConfirmation } from '../../domain/sandbox/plan.js';
+import { CheckoutError } from '../../domain/publication/checkouts.js';
+import { holdsOtherProjects } from '../../domain/publication/publish-project.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import {
   queuedMentions,
@@ -50,13 +55,21 @@ import {
   validateGitlabOperation,
   type MentionRefusal,
 } from '../../integrations/gitlab/gitlab-operations.js';
-import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import {
+  GitlabAnswerTooLarge,
+  type GitlabNormalizedResult,
+} from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import type { AssignedGitlab } from './task-completion.js';
 
 /** The pass reads the To-Dos at most this often. */
 export const MENTION_PASS_MS = 60 * 1000;
-/** To-Dos read per action and assignment in one pass. */
-const TODO_PAGE = 50;
+/**
+ * To-Dos read per action and assignment in one pass. A To-Do carries its
+ * merge request's description, so a page stays small; an answer past the
+ * runtime's size bound is read once more with `TODO_PAGE_SMALL`.
+ */
+const TODO_PAGE = 20;
+const TODO_PAGE_SMALL = 5;
 /**
  * Discussions read per page, and the most pages searched for a comment: a
  * small page stays within the runtime's answer bound (whole notes, unlike
@@ -212,35 +225,15 @@ export class GitlabMentions {
 
   private async passAssignment(assignment: Assignment, hooks: GitlabMentionHooks) {
     const todos = new Map<number, Todo>();
-    for (const action of MENTION_TODO_ACTIONS) {
-      const data = ok(
-        await this.call(assignment, 'list_todos', { action, per_page: TODO_PAGE }),
-        'the To-Dos could not be read',
+    // A failed discovery costs only the new To-Dos: the queued mentions below
+    // are still answered.
+    try {
+      for (const action of MENTION_TODO_ACTIONS)
+        for (const todo of await this.todos(assignment, action)) todos.set(todo.id, todo);
+    } catch (error) {
+      this.options.log.warn(
+        `gitlab mention todos unread instance=${assignment.instanceId} reason=${message(error)}`,
       );
-      for (const entry of Array.isArray(data) ? data : []) {
-        const todo = entry as {
-          id?: unknown;
-          target_type?: unknown;
-          target_url?: unknown;
-          project?: { id?: unknown };
-          target?: { iid?: unknown; project_id?: unknown };
-        };
-        const projectId = todo.target?.project_id ?? todo.project?.id;
-        if (
-          !positive(todo.id) ||
-          todo.target_type !== 'MergeRequest' ||
-          !positive(projectId) ||
-          !positive(todo.target?.iid)
-        )
-          continue;
-        todos.set(todo.id, {
-          id: todo.id,
-          projectId,
-          mrIid: todo.target.iid,
-          noteId: noteIdFromTodoUrl(todo.target_url),
-          url: typeof todo.target_url === 'string' ? todo.target_url : '',
-        });
-      }
     }
     const recorded = await recordedMentions(hooks.db, assignment.host, [...todos.keys()]);
     // Queued mentions whose To-Do GitLab no longer lists are answered too.
@@ -269,6 +262,47 @@ export class GitlabMentions {
         );
       }
     }
+  }
+
+  /** One page of pending To-Dos of `action` on merge requests. */
+  private async todos(assignment: Assignment, action: string): Promise<Todo[]> {
+    const read = (perPage: number) =>
+      this.call(assignment, 'list_todos', { action, per_page: perPage });
+    let result: GitlabNormalizedResult;
+    try {
+      result = await read(TODO_PAGE);
+    } catch (error) {
+      // A page past the size bound: once more with fewer To-Dos.
+      if (!(error instanceof GitlabAnswerTooLarge)) throw error;
+      result = await read(TODO_PAGE_SMALL);
+    }
+    const data = ok(result, 'the To-Dos could not be read');
+    return (Array.isArray(data) ? data : []).flatMap((entry): Todo[] => {
+      const todo = entry as {
+        id?: unknown;
+        target_type?: unknown;
+        target_url?: unknown;
+        project?: { id?: unknown };
+        target?: { iid?: unknown; project_id?: unknown };
+      };
+      const projectId = todo.target?.project_id ?? todo.project?.id;
+      if (
+        !positive(todo.id) ||
+        todo.target_type !== 'MergeRequest' ||
+        !positive(projectId) ||
+        !positive(todo.target?.iid)
+      )
+        return [];
+      return [
+        {
+          id: todo.id,
+          projectId,
+          mrIid: todo.target.iid,
+          noteId: noteIdFromTodoUrl(todo.target_url),
+          url: typeof todo.target_url === 'string' ? todo.target_url : '',
+        },
+      ];
+    });
   }
 
   private async answer(assignment: Assignment, todo: Todo, hooks: GitlabMentionHooks) {
@@ -329,6 +363,11 @@ export class GitlabMentions {
     }
     if ((await this.access(assignment, todo.projectId, note.author.id)) < MENTION_MIN_ACCESS)
       return refuse('refused_access', 'access');
+    // The author's role holds for this project only, and the run's sandbox
+    // holds every repository of the thread: one with another project's is
+    // refused before any run (the run checks again before its first step).
+    if (this.holdsOtherProjects(row.taskKey, todo.projectId))
+      return refuse('failed', 'unavailable');
     const mention: GitlabMention = {
       host: assignment.host,
       projectId: todo.projectId,
@@ -470,6 +509,19 @@ export class GitlabMentions {
     throw new Error(`the comment is not in the first ${DISCUSSION_PAGES} discussion pages`);
   }
 
+  /** Whether the thread's workspace holds another project's repository; unreadable records do too. */
+  private holdsOtherProjects(taskKey: string, projectId: number): boolean {
+    try {
+      return holdsOtherProjects(
+        workspacePaths(this.options.storageDir, digest(taskKey)),
+        projectId,
+      );
+    } catch (error) {
+      if (error instanceof CheckoutError) return true;
+      throw error;
+    }
+  }
+
   private async own(assignment: Assignment): Promise<number> {
     const key = `${assignment.host}:${assignment.instanceId}`;
     const known = this.ownUser.get(key);
@@ -483,7 +535,11 @@ export class GitlabMentions {
     return data.id;
   }
 
-  /** The author's access level in the project (inherited too); 0 when not a member. */
+  /**
+   * The author's access level in the project (inherited too); 0 unless the
+   * answer is the author's own membership in the `active` state (GitLab also
+   * answers `blocked`, `ldap_blocked`, `awaiting` and others).
+   */
   private async access(assignment: Assignment, projectId: number, userId: number) {
     const result = await this.call(assignment, 'get_project_member', {
       project: projectId,
@@ -491,10 +547,11 @@ export class GitlabMentions {
     });
     if (!result.ok && result.errorCategory === 'not_found') return 0;
     const data = ok(result, 'the membership could not be read') as {
+      id?: unknown;
       access_level?: unknown;
       state?: unknown;
     };
-    return typeof data.access_level === 'number' && data.state !== 'blocked'
+    return data.id === userId && data.state === 'active' && typeof data.access_level === 'number'
       ? data.access_level
       : 0;
   }

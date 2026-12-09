@@ -1742,7 +1742,7 @@ describe('native source authority', () => {
       rootTs,
       userId: 'U1',
     };
-    const check = async () =>
+    const check = async (extra: Record<string, unknown> = {}) =>
       (
         await realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/check`, {
           method: 'POST',
@@ -1750,7 +1750,7 @@ describe('native source authority', () => {
             authorization: 'Bearer synthetic-service',
             'content-type': 'application/json',
           },
-          body: JSON.stringify(identity),
+          body: JSON.stringify({ ...identity, ...extra }),
         })
       ).status;
     return { members, check, installation };
@@ -1806,6 +1806,64 @@ describe('native source authority', () => {
       response_metadata: {},
     }));
     expect(await failing.check()).toBe(503);
+  });
+
+  it('answers a request verified deleted with 403, and an incomplete or failed thread read with 503', async () => {
+    const { installation, check } = await stepChecks(['U1']);
+    const rootTs = '1792940000.200001';
+    const sourceTs = '1792940000.200002';
+    let pages: Array<{ messages: Array<Record<string, unknown>>; next?: string }> = [];
+    let failing = false;
+    installation.slack.webClient.conversations.replies = (async (args: { cursor?: string }) => {
+      // The Web API client throws on a failed call.
+      if (failing) throw new Error('An API error occurred: ratelimited');
+      const index = args.cursor ? Number(args.cursor) : 0;
+      const page = pages[index]!;
+      return {
+        ok: true,
+        messages: page.messages,
+        response_metadata: page.next ? { next_cursor: page.next } : {},
+      };
+    }) as never;
+    const withSource = (body: Record<string, unknown>) => check({ messageTs: sourceTs, ...body });
+    // The root is a tombstone: deleted, with replies left.
+    pages = [{ messages: [{ ts: rootTs, user: 'USLACKBOT', subtype: 'tombstone' }] }];
+    expect(await check()).toBe(403);
+    // The source request is a tombstone.
+    pages = [
+      {
+        messages: [
+          { ts: rootTs, user: 'U1' },
+          { ts: sourceTs, user: 'USLACKBOT', subtype: 'tombstone' },
+        ],
+      },
+    ];
+    expect(await withSource({})).toBe(403);
+    // Absent from the whole thread, read to its last page.
+    pages = [{ messages: [{ ts: rootTs, user: 'U1' }], next: '1' }, { messages: [] }];
+    expect(await withSource({})).toBe(403);
+    pages = [{ messages: [] }];
+    expect(await check()).toBe(403);
+    // Past the pages read: it may still be there.
+    pages = Array.from({ length: 10 }, (_, i) => ({
+      messages: i === 0 ? [{ ts: rootTs, user: 'U1' }] : [],
+      next: String(i + 1),
+    }));
+    expect(await withSource({})).toBe(503);
+    // Slack failed to answer.
+    failing = true;
+    expect(await check()).toBe(503);
+    // Present again: admitted.
+    failing = false;
+    pages = [
+      {
+        messages: [
+          { ts: rootTs, user: 'U1' },
+          { ts: sourceTs, user: 'U1' },
+        ],
+      },
+    ];
+    expect(await withSource({})).toBe(200);
   });
 });
 

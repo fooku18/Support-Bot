@@ -12,6 +12,7 @@ import {
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
 import {
+  GitlabAnswerTooLarge,
   isGitlabRefusal,
   normalizeGitlabOutput,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
@@ -196,7 +197,7 @@ async function gitlabCall(
       throw new UncertainOutcomeError(
         `GitLab ${operation.kind} was sent, but its answer is incomplete; its outcome is unconfirmed`,
       );
-    throw new Error('GitLab evidence incomplete');
+    throw new GitlabAnswerTooLarge();
   }
   return normalizeGitlabOutput({
     operation: operation.kind,

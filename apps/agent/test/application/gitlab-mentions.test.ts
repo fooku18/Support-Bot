@@ -6,7 +6,11 @@
  * and before the To-Do is marked done; a mention is queued before its
  * admission, and a busy thread keeps it queued.
  */
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   GitlabMentions,
   MENTION_PASS_MS,
@@ -16,6 +20,10 @@ import {
 import type { AssignedGitlab } from '../../src/application/bindings/task-completion.js';
 import type { GitlabMention } from '../../src/domain/publication/mentions.js';
 import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-operations.js';
+import { GitlabAnswerTooLarge } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { CHECKOUTS_STATE_VERSION } from '../../src/domain/publication/checkouts.js';
+import { createGitDependencyRecords } from '../../src/domain/sandbox/git-dependencies.js';
+import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 
 const HOST = 'gitlab.example.com';
 const TASK_KEY = 'v1:TTEAM:TTEAM:CCHAN:1700000000.000100';
@@ -42,6 +50,12 @@ interface World {
   owners?: Map<string, number>;
   /** How a discussions page answers: whole, cut by a bound, or one note per page. */
   discussions?: 'whole' | 'cut' | 'notes_cut' | 'endless';
+  /** The membership GitLab answers, beyond its access level (default: the author's, active). */
+  member?: { id?: number; state?: string };
+  /** A To-Do page larger than this passes the runtime's size bound; `fail`: no page is read. */
+  todoPages?: number | 'fail';
+  /** The coding store (default: none, so the thread has no workspace). */
+  storageDir?: string;
 }
 
 function world(overrides: Partial<World> = {}): World {
@@ -59,6 +73,8 @@ function harness(w: World) {
   const events: string[] = [];
   /** The discussion pages read. */
   const pages: number[] = [];
+  /** The To-Do pages read, by size. */
+  const todoReads: number[] = [];
   const recorded = new Map<
     number,
     {
@@ -172,6 +188,10 @@ function harness(w: World) {
     const kind = operation.kind;
     switch (operation.kind) {
       case 'list_todos':
+        todoReads.push(operation.per_page);
+        if (w.todoPages === 'fail') throw new Error('the tool runtime is unavailable');
+        if (w.todoPages !== undefined && operation.per_page > w.todoPages)
+          throw new GitlabAnswerTooLarge();
         return ok(
           kind,
           operation.action === 'mentioned'
@@ -218,7 +238,12 @@ function harness(w: World) {
         const level = w.access.get(operation.user_id);
         return level === undefined
           ? ({ ok: false, operation: kind, errorCategory: 'not_found', error: '404' } as never)
-          : ok(kind, { id: operation.user_id, access_level: level, state: 'active' });
+          : ok(kind, {
+              id: operation.user_id,
+              access_level: level,
+              state: 'active',
+              ...w.member,
+            });
       }
       case 'get_merge_request':
         return ok(kind, { iid: 3, title: 'Fix it', description: 'The description.' });
@@ -237,7 +262,7 @@ function harness(w: World) {
   let admissionError: Error | null = null;
   const log = { info: () => {}, warn: () => {}, error: () => {} };
   const mentions = new GitlabMentions({
-    storageDir: '/nonexistent-coding-store',
+    storageDir: w.storageDir ?? '/nonexistent-coding-store',
     gitlab,
     log: log as never,
     now: () => clock,
@@ -258,6 +283,7 @@ function harness(w: World) {
   return {
     events,
     pages,
+    todoReads,
     recorded,
     admitted,
     statuses,
@@ -269,6 +295,38 @@ function harness(w: World) {
       admissionError = error;
     },
   };
+}
+
+const stores: string[] = [];
+afterEach(() => {
+  for (const dir of stores.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** A coding store whose thread workspace holds checkouts of these projects. */
+function storeWith(projectIds: number[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mention-store-'));
+  stores.push(dir);
+  const paths = workspacePaths(dir, createHash('sha256').update(TASK_KEY).digest('hex'));
+  fs.mkdirSync(paths.root, { recursive: true });
+  const checkouts = projectIds.map((projectId, i) => ({
+    host: HOST,
+    project: `group/p${projectId}`,
+    projectId,
+    slug: `p${projectId}`,
+    defaultBranch: 'main',
+    baseBranch: 'main',
+    taskBranch: 'support-agent/0123456789abcdef',
+    baseCommit: 'a'.repeat(40),
+    webUrl: null,
+    clonedAtMs: i,
+    verifications: [],
+  }));
+  fs.writeFileSync(
+    path.join(paths.root, 'checkouts.json'),
+    JSON.stringify({ version: CHECKOUTS_STATE_VERSION, checkouts }),
+  );
+  createGitDependencyRecords(paths);
+  return dir;
 }
 
 describe('the GitLab mention pass', () => {
@@ -452,5 +510,79 @@ describe('the GitLab mention pass', () => {
     const absent = harness(world({ authors: new Map() }));
     await absent.pass();
     expect(absent.events).toEqual(['record:failed', 'done:11']);
+  });
+
+  it("refuses a mention, before any run, when the thread's workspace holds another project", async () => {
+    const h = harness(world({ storageDir: storeWith([42, 77]) }));
+    await h.pass();
+    expect(h.events).toEqual(['record:failed', 'reply:unavailable', 'done:11']);
+    expect(h.admitted).toEqual([]);
+    // Only the merge request's own project: admitted.
+    const own = harness(world({ storageDir: storeWith([42]) }));
+    await own.pass();
+    expect(own.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    // Records that can't be read count as another project: refused, not retried forever.
+    const damaged = storeWith([42]);
+    fs.writeFileSync(
+      path.join(
+        workspacePaths(damaged, createHash('sha256').update(TASK_KEY).digest('hex')).root,
+        'git-deps.json',
+      ),
+      'not JSON',
+    );
+    const unreadable = harness(world({ storageDir: damaged }));
+    await unreadable.pass();
+    expect(unreadable.events).toEqual(['record:failed', 'reply:unavailable', 'done:11']);
+  });
+
+  it("accepts only the author's own active membership", async () => {
+    for (const member of [
+      { state: 'blocked' },
+      { state: 'ldap_blocked' },
+      { state: 'awaiting' },
+      { state: undefined },
+      { id: 8 },
+    ]) {
+      const h = harness(world({ member }));
+      await h.pass();
+      expect(h.events, JSON.stringify(member)).toEqual([
+        'record:refused_access',
+        'reply:access',
+        'done:11',
+      ]);
+    }
+  });
+
+  it('reads small To-Do pages, and a page past the size bound once more with fewer', async () => {
+    const h = harness(world());
+    await h.pass();
+    expect(h.todoReads).toEqual([20, 20]);
+    const large = harness(world({ todoPages: 10 }));
+    await large.pass();
+    expect(large.todoReads).toEqual([20, 5, 20, 5]);
+    expect(large.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+  });
+
+  it('answers the queued mentions when no To-Do page can be read', async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
+    const h = harness(w);
+    await h.pass();
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
+    for (const todoPages of [2, 'fail'] as const) {
+      // Past the bound even at the smaller page, or no answer at all.
+      w.todoPages = todoPages;
+      h.later();
+      await h.pass();
+    }
+    expect(h.events.slice(2)).toEqual([
+      'record:queued',
+      'admit:busy',
+      'record:queued',
+      'admit:busy',
+    ]);
+    w.admission = { outcome: 'started', runId: RUN };
+    h.later();
+    await h.pass();
+    expect(h.events.slice(-3)).toEqual(['admit:started', 'record:admitted', 'done:11']);
   });
 });

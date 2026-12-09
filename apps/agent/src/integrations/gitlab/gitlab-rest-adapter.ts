@@ -1191,6 +1191,17 @@ export type GitlabErrorCategory =
   | 'upstream'
   | 'invalid_response';
 
+/**
+ * A trusted read whose answer passed the runtime's output bound: it is
+ * incomplete, and a smaller page may fit.
+ */
+export class GitlabAnswerTooLarge extends Error {
+  constructor() {
+    super('GitLab evidence incomplete: the answer exceeded the size limit');
+    this.name = 'GitlabAnswerTooLarge';
+  }
+}
+
 export interface GitlabNormalizedResult {
   ok: boolean;
   operation: GitlabTransportOperationName;

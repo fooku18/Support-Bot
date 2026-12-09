@@ -37,6 +37,7 @@ import {
   composeProjectName,
   createSandboxBinding,
   MENTION_WITHOUT,
+  publishedText,
   SANDBOX_TOOLS,
   type PlanResume,
   type SandboxToolsContext,
@@ -238,6 +239,46 @@ describe('the sandbox tool list', () => {
       ),
     );
     expect(MENTION_WITHOUT).toEqual(['clone_repository', 'provide_git_dependency']);
+  });
+});
+
+describe("a publication's tool result", () => {
+  const record = (draft: boolean) => ({
+    state: 'completed',
+    publicationId: 'pub-1',
+    project: 'group/app',
+    commit: 'b'.repeat(40),
+    tree: null,
+    branch: 'support-agent/0123456789abcdef',
+    targetBranch: 'main',
+    projectId: 42,
+    mrIid: 3,
+    mrUrl: 'https://gitlab.example.com/group/app/-/merge_requests/3',
+    media: [],
+    created: false,
+    draft,
+    lastError: null,
+  });
+  const items = [
+    {
+      id: 'item-1',
+      kind: 'not run' as const,
+      job: 'lint',
+      reason: 'job skipped',
+      state: { kind: 'open' as const },
+    },
+  ];
+
+  it('names the draft state GitLab confirmed, also with open items', () => {
+    // A mention keeps a ready merge request ready despite its open items.
+    const ready = publishedText(record(false), items);
+    expect(ready).toMatch(/^Updated ready merge request !3 /);
+    expect(ready).toContain('Open items: !3 pub-1 item-1 (lint: job skipped).');
+    expect(ready).toContain('The MR stays ready for review.');
+    expect(ready).not.toMatch(/draft/);
+    const draft = publishedText(record(true), items);
+    expect(draft).toMatch(/^Updated draft merge request !3 /);
+    expect(draft).toContain('The MR stays a draft until its open items clear');
   });
 });
 
@@ -2434,6 +2475,42 @@ describe('the acceptance case', () => {
       video: '.acceptance/flow.webm',
     });
     expect(readAcceptance(t.paths)!.candidate).toMatchObject({ status: 'passed', video: null });
+  });
+
+  it('a refused mention run reads and records no acceptance evidence, and reads no checkout', async () => {
+    const t = await ready();
+    const before = readAcceptance(t.paths);
+    // The thread cloned project 4242; a comment on project 42's merge request.
+    const unavailable = vi.fn(async () => {});
+    await t.nextRun({
+      mention: { projectId: 42, mrIid: 3, targetBranch: 'main' },
+      mentionUnavailable: unavailable,
+    });
+    expect(unavailable).toHaveBeenCalledTimes(1);
+    const refused = /can't be changed for this comment here/;
+    for (const args of [
+      { phase: 'blocked', reason: 'the fixture database is down' },
+      { phase: 'candidate', command: 'true' },
+    ])
+      await expect(t.call('acceptance', args)).rejects.toThrow(refused);
+    expect(readAcceptance(t.paths)).toEqual(before);
+    await expect(t.call('find_references', { search: 'readme' })).rejects.toThrow(refused);
+    await expect(
+      t.call('mastra_workspace_read_file', { path: `${SLUG}/README.md` }),
+    ).rejects.toThrow(refused);
+    expect(await t.binding().rules(10_000)).toBeNull();
+
+    // Any other preparation refusal (here: the merge request can't be read) holds the same way.
+    const other = vi.fn(async () => {});
+    await t.nextRun({
+      mention: { projectId: 4242, mrIid: 3, targetBranch: 'main' },
+      mentionUnavailable: other,
+    });
+    expect(other).not.toHaveBeenCalled();
+    await expect(
+      t.call('acceptance', { phase: 'blocked', reason: 'the fixture database is down' }),
+    ).rejects.toThrow(/can't be prepared/);
+    expect(readAcceptance(t.paths)).toEqual(before);
   });
 
   it('records a blocked case, and refuses a baseline where the comparison does not apply', async () => {

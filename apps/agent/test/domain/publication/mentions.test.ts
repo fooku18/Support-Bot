@@ -7,6 +7,7 @@ import {
   mentionPrompt,
   mentionPublicationLine,
   mentionReplyText,
+  mentionRunReply,
   noteIdFromTodoUrl,
   type GitlabMention,
 } from '../../../src/domain/publication/mentions.js';
@@ -93,6 +94,51 @@ describe('GitLab mentions', () => {
       body: 'Thanks `x` @dev and **y**@all',
     });
     expect('body' in validated && validated.body).toBe(`Thanks \`x\` @${WJ}dev and **y**@${WJ}all`);
+  });
+
+  it('names no one when an entity stands for the first character of the name', () => {
+    // GitLab decodes entities before it matches references.
+    const decode = (text: string) =>
+      text
+        .replace(/&#[xX]([0-9a-fA-F]+);/g, (_, hex: string) =>
+          String.fromCodePoint(parseInt(hex, 16)),
+        )
+        .replace(/&#([0-9]+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+        .replace(/&commat;/g, '@');
+    const forms = [
+      '@dev',
+      '@&#100;ev',
+      '@&#x64;ev',
+      '&#64;&#100;ev',
+      '&commat;&#x61;ll',
+      '@&#95;bot',
+      '@ dev',
+      '@\n@all',
+    ];
+    for (const form of forms) {
+      const text = gitlabReplyText(`see ${form} now`);
+      expect(decode(text), form).not.toMatch(/@[A-Za-z0-9_.&-]/);
+      expect(text.replaceAll(WJ, ''), form).toBe(`see ${form} now`);
+      expect(neutralizeMentions(text), form).toBe(text);
+    }
+    // Every sign gets one word joiner, and one already there stays the only one.
+    expect(neutralizeMentions('@&#100;ev')).toBe(`@${WJ}&#100;ev`);
+    expect(neutralizeMentions(`@${WJ}dev &#64;${WJ}x`)).toBe(`@${WJ}dev &#64;${WJ}x`);
+  });
+
+  it('keeps the commit link of a confirmed publication in the reply, also after a length stop', () => {
+    const mrUrl = 'https://gitlab.example.com/group/app/-/merge_requests/3';
+    const sha = 'b'.repeat(40);
+    const reply = mentionRunReply('Renamed it, then ran out of room', [
+      { outcome: 'confirmed', evidence: { commit: sha, mrUrl } },
+      { outcome: 'failed' },
+    ]);
+    expect(reply).toBe(
+      `Renamed it, then ran out of room\n\nPushed https://gitlab.example.com/group/app/-/commit/${sha}.`,
+    );
+    expect(mentionRunReply('', [{ outcome: 'confirmed', evidence: { commit: sha, mrUrl } }])).toBe(
+      `Pushed https://gitlab.example.com/group/app/-/commit/${sha}.`,
+    );
   });
 
   it("keeps the publication line's room and cuts only the answer", () => {
