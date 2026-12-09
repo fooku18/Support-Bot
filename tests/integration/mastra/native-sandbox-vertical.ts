@@ -880,6 +880,8 @@ async function client() {
     PCODE,
   };
 
+  let failClosingStep = false;
+  const failedClosingSteps: string[] = [];
   const model = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -902,6 +904,12 @@ async function client() {
       return;
     }
     const script = scripts[key ?? ''] ?? [];
+    if (failClosingStep && marker === 'PROUTE' && calls.length >= script.length) {
+      // A status the transport does not retry.
+      failedClosingSteps.push(body.model);
+      res.writeHead(500).end();
+      return;
+    }
     let content: any[];
     let reason = 'tool_use';
     if (calls.length < script.length) {
@@ -3676,6 +3684,57 @@ async function client() {
       return { routingRun: started.runId, planningRun: planner.run_id };
     },
   );
+
+  await check('a-failed-closing-model-request-keeps-the-route-and-the-plan-handoff', async () => {
+    const from = posted.length;
+    const rootTs = `${baseTs}.710001`;
+    const nextRun = (eventId: string) =>
+      until(`the run of ${eventId}`, async () => {
+        const { rows } = await pool.query(
+          'SELECT run_id, owner FROM native_agents.requests WHERE event_id=$1',
+          [eventId],
+        );
+        assert(rows.length <= 1, 'one run per handoff');
+        return rows[0];
+      });
+    failClosingStep = true;
+    try {
+      const routing = await service.start({
+        ...input('SANDBOX_T3_PROUTE write the planned fact again', '710001'),
+        rootTs,
+      });
+      const routed: any = await service.result(routing.runId, 'UOWNER', routing.owner);
+      assert.equal(routed.text, architectRoute, JSON.stringify(routed));
+      const planner: any = await nextRun(routeEventId(routing.runId));
+      const asked: any = await service.result(planner.run_id, 'UOWNER', planner.owner);
+      assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+      await service.resume(
+        planner.run_id,
+        'UOWNER',
+        asked.owner,
+        asked.suspended.toolCallId,
+        'Confirm plan',
+        'button',
+      );
+      const confirmed: any = await service.result(planner.run_id, 'UOWNER', asked.owner);
+      assert.equal(confirmed.text, coderHandoff, JSON.stringify(confirmed));
+      await nextRun(`plan-handoff:${planner.run_id}`);
+      await until("the coding run's answer", () =>
+        posted.slice(from).find((p) => p.text.includes('SANDBOX_T3_PCODE_DONE')),
+      );
+      assert.deepEqual(failedClosingSteps, ['synthetic', 'synthetic-architect']);
+      const texts = posted
+        .slice(from)
+        .filter((p) => p.rootTs === rootTs)
+        .map((p) => p.text);
+      assert(!texts.some((text) => text.includes('No confirmed answer')), JSON.stringify(texts));
+      assert.equal(texts.filter((text) => text === architectRoute).length, 1);
+      assert.equal(texts.filter((text) => text === coderHandoff).length, 1);
+      return { routingRun: routing.runId, planningRun: planner.run_id };
+    } finally {
+      failClosingStep = false;
+    }
+  });
 
   await check('six-publication-crash-boundaries-survive-a-cold-read', async () => {
     const store = path.join(root!, 'crash-fixture');

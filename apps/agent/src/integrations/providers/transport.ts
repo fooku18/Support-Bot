@@ -17,8 +17,8 @@ const defaultLog = createStageLogger('model-transport');
  * Connection failures that end a dispatch before any response arrives, such
  * as a pooled connection the gateway already closed. They get up to three
  * re-authorized dispatches with growing delays, because the gateway resets
- * fresh connections in short bursts too. HTTP failures and an expired request
- * deadline never do.
+ * fresh connections in short bursts too. An expired request deadline never
+ * does.
  */
 const RECONNECTABLE = new Set([
   'ECONNRESET',
@@ -30,6 +30,41 @@ const RECONNECTABLE = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 const RECONNECT_DELAYS_MS = [250, 1000, 3000];
+
+/**
+ * Refusals that pass on their own: a rate or capacity limit, or a gateway
+ * without a working upstream. No answer has started, so no tool call can run
+ * twice. They share the re-authorized dispatches of the connection failures,
+ * with delays that can outlast a short limit. Other statuses are final: the
+ * provider may have done the work (500, 504), or would refuse it again.
+ */
+const RETRYABLE_STATUS = new Set([429, 502, 503]);
+const STATUS_DELAYS_MS = [2000, 5000, 15_000];
+/** A longer `Retry-After` fails the request at once instead of holding the run. */
+const MAX_RETRY_AFTER_MS = 30_000;
+/** No dispatch after a refusal starts later than this after the first one. */
+const STATUS_RETRY_WINDOW_MS = 120_000;
+
+/** The wait a `Retry-After` header asks for (seconds or an HTTP date); 0 without a valid one. */
+function retryAfterMs(header: string | null) {
+  const value = header?.trim();
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? 0 : Math.max(0, at - Date.now());
+}
+
+/** The wait before the dispatch after refused `attempt`; undefined when the refusal is final. */
+function statusRetryDelay(response: Response, attempt: number, sinceFirstMs: number) {
+  const delay = STATUS_DELAYS_MS[attempt - 1];
+  if (response.redirected || delay === undefined || !RETRYABLE_STATUS.has(response.status))
+    return undefined;
+  const asked = retryAfterMs(response.headers.get('retry-after'));
+  const wait = Math.max(delay, asked);
+  return asked > MAX_RETRY_AFTER_MS || sinceFirstMs + wait > STATUS_RETRY_WINDOW_MS
+    ? undefined
+    : wait;
+}
 
 /**
  * Error class name and system or undici code of a failed fetch, searched
@@ -224,16 +259,25 @@ export function guardedModelFetch(options: {
       throw answerFailure('authorization_denied');
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    let firstStarted: number | undefined;
+    let refused = false;
     for (let attempt = 1; ; attempt++) {
-      // A reconnect is a new dispatch: current authority and the search grant
+      // A reconnect or retry is a new dispatch: current authority and the search grant
       // are checked again, and the ledger records each attempt on its own.
       if (signal.aborted) throw answerFailure('timeout');
       await beforeDispatch?.();
       if (searches.length) await authorizeSearch?.();
       if (signal.aborted) throw answerFailure('timeout');
       const started = performance.now();
+      firstStarted ??= started;
+      // The checks above can outlast the window, and a reconnect can follow a refusal.
+      if (refused && started - firstStarted > STATUS_RETRY_WINDOW_MS) {
+        log.warn(`model retry window passed run_id=${runId} attempt=${attempt}`);
+        throw answerFailure('transient');
+      }
       let status = 0;
       let recorded = false;
+      let delay: number | undefined;
       const elapsed = () => Math.round(performance.now() - started);
       const finish = (
         outcome: RequestObservation['outcome'],
@@ -269,15 +313,19 @@ export function guardedModelFetch(options: {
         if (response.redirected || !response.ok) {
           finish('failed');
           await response.body?.cancel().catch(() => {});
+          delay = statusRetryDelay(response, attempt, performance.now() - firstStarted);
           log.warn(
-            `model dispatch failed run_id=${runId} attempt=${attempt} status=${status} redirected=${response.redirected} elapsed_ms=${elapsed()}`,
+            `model dispatch failed run_id=${runId} attempt=${attempt} status=${status} redirected=${response.redirected} elapsed_ms=${elapsed()} retry_in_ms=${delay ?? 'none'}`,
           );
-          throw response.redirected
-            ? answerFailure('invalid_response')
-            : providerHttpFailure(status);
+          if (delay === undefined)
+            throw response.redirected
+              ? answerFailure('invalid_response')
+              : providerHttpFailure(status);
+          refused = true;
+        } else {
+          if (!binding.accounting) return response;
+          return observeResponse(response, signal, finish);
         }
-        if (!binding.accounting) return response;
-        return observeResponse(response, signal, finish);
       } catch (error) {
         finish(signal.aborted ? 'interrupted' : 'failed');
         if (error instanceof ExecutorError) throw error;
@@ -288,9 +336,10 @@ export function guardedModelFetch(options: {
           `model dispatch failed run_id=${runId} attempt=${attempt} status=0 error=${failure.name} code=${failure.code} elapsed_ms=${elapsed()} reconnect=${reconnect}`,
         );
         if (!reconnect) throw answerFailure('transient');
+        delay = RECONNECT_DELAYS_MS[attempt - 1];
       }
       try {
-        await sleep(RECONNECT_DELAYS_MS[attempt - 1], undefined, { signal });
+        await sleep(delay, undefined, { signal });
       } catch {
         throw answerFailure('timeout');
       }
