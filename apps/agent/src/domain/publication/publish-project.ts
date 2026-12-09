@@ -75,12 +75,13 @@ import {
   type VerificationRecord,
 } from './checkouts.js';
 import { checkoutCiJobs, ciEvidence } from './ci-jobs.js';
-import { identityFromProject, validateTargetBranch } from './gitlab-policy.js';
+import { identityFromProject, taskBranchName, validateTargetBranch } from './gitlab-policy.js';
 import { resolveWithin } from './guard.js';
 import { readPublicationItems, type PublicationItem } from './requirements.js';
 import type { PublishRecord } from './publication-record.js';
 import {
   buildStagingCommit,
+  listIntents,
   lsRemoteHead,
   pushTaskBranch,
   readIntent,
@@ -162,6 +163,11 @@ export interface PublishProjectOptions {
   /** Persists the run's `uncertain` receipt; called before the first remote effect. */
   beforeRemote?(publicationId: string): Promise<void>;
   draft?: boolean;
+  /**
+   * A mention run (`CODING_MR_MENTIONS=on`): a ready merge request stays
+   * ready, also with open publication items; a draft stays a draft.
+   */
+  keepReady?: boolean;
   /** Deterministic tests only (loopback GITLAB_HOST): local push transport. */
   transportUrl?: (canonicalPath: string) => string;
 }
@@ -938,7 +944,7 @@ async function publishVerifiedTree(
       options.phases.settle('confirmed');
     };
     const beforePush =
-      existing && items.length
+      existing && items.length && !options.keepReady
         ? await findTaskMr(options, verified, targetBranch, marker, existing.iid)
         : null;
     const transition = beforePush && !beforePush.draft ? beforePush : null;
@@ -1068,7 +1074,7 @@ async function publishVerifiedTree(
     if (target !== null) {
       const updateTarget = target;
       const iid = target.iid;
-      if (items.length && !target.draft) {
+      if (items.length && !target.draft && !options.keepReady) {
         await setDraft(target, commit, true);
         target = { ...target, draft: true };
       }
@@ -1104,7 +1110,7 @@ async function publishVerifiedTree(
         validateTaskMr(asMr(updated.data), options, verified, targetBranch, marker, iid),
       );
     }
-    if (items.length && !mr.draft)
+    if (items.length && !mr.draft && !options.keepReady)
       throw new PublisherError(
         `publication of ${commit} on !${mr.iid} did not confirm the requested draft state`,
         false,
@@ -1186,4 +1192,99 @@ async function publishVerifiedTree(
     }
     throw err;
   }
+}
+
+/**
+ * `CODING_MR_MENTIONS=on`: the checkout a mention run changes. The workspace's
+ * checkout goes on when the publication recorded the merge request's current
+ * head. Otherwise (the workspace is gone, or someone pushed to the branch)
+ * the checkout is cloned again from the task branch at that head, and the
+ * publication record adopts the head, so `publish` builds on it. Refused
+ * unless the merge request is open on this workspace's task branch.
+ */
+export async function resumeTaskMergeRequest(
+  options: Pick<
+    PublishProjectOptions,
+    | 'storageDir'
+    | 'workspaceId'
+    | 'gitlabHost'
+    | 'gitlab'
+    | 'assignment'
+    | 'checkouts'
+    | 'run'
+    | 'mirrorLock'
+    | 'transportUrl'
+    | 'paths'
+  >,
+  mr: { projectId: number; mrIid: number },
+): Promise<{ slug: string; rehydrated: boolean }> {
+  const found = requireOk(
+    await read(options.gitlab, 'get_merge_request', {
+      project: String(mr.projectId),
+      merge_request_iid: mr.mrIid,
+    }),
+    `the read of !${mr.mrIid}`,
+  ).data as Record<string, unknown>;
+  const taskBranch = taskBranchName(options.workspaceId);
+  const head = found.sha;
+  if (found.state !== 'opened')
+    throw new CheckoutError(`the merge request !${mr.mrIid} is ${String(found.state)}`);
+  if (
+    found.source_branch !== taskBranch ||
+    found.source_project_id !== mr.projectId ||
+    typeof found.target_branch !== 'string' ||
+    typeof head !== 'string' ||
+    !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)
+  )
+    throw new CheckoutError(`the merge request !${mr.mrIid} is not on this thread's task branch`);
+  const intents = listIntents(options.storageDir, options.workspaceId);
+  const prior = intents.find(
+    ({ intent }) => intent?.projectId === mr.projectId && intent.mrIid === mr.mrIid,
+  );
+  const checkout = options.checkouts.list().find((entry) => entry.projectId === mr.projectId);
+  if (
+    prior?.intent &&
+    checkout?.slug === prior.slug &&
+    prior.intent.expectedRemoteHead === head &&
+    fs.existsSync(path.join(options.paths.checkouts, checkout.slug))
+  )
+    return { slug: checkout.slug, rehydrated: false };
+  const record = await options.mirrorLock(() =>
+    options.checkouts.rehydrate({
+      projectId: mr.projectId,
+      targetBranch: found.target_branch as string,
+      head,
+      ...(prior ? { slug: prior.slug } : {}),
+    }),
+  );
+  const identity = identityFromProject(
+    options.gitlabHost,
+    { id: record.projectId, path_with_namespace: record.project },
+    record.baseBranch,
+    options.transportUrl,
+  );
+  writeIntent(options.storageDir, options.workspaceId, record.slug, {
+    version: 1,
+    assignment: options.assignment,
+    projectId: identity.projectId,
+    canonicalPath: identity.canonicalPath,
+    host: identity.host,
+    taskBranch,
+    targetBranch: record.baseBranch,
+    transportUrl: identity.transportUrl,
+    expectedRemoteHead: head,
+    testedTreeHash: '',
+    commit: head,
+    tree: null,
+    operationId: `task-${options.workspaceId}-${record.slug}-run-${options.run.runSeq}`,
+    runId: options.run.runId,
+    runSeq: options.run.runSeq,
+    state: 'completed',
+    mrIid: mr.mrIid,
+    mrUrl: typeof found.web_url === 'string' ? found.web_url : (prior?.intent?.mrUrl ?? null),
+    mrTitle: prior?.intent?.mrTitle ?? null,
+    lastError: null,
+    updatedAtMs: Date.now(),
+  });
+  return { slug: record.slug, rehydrated: true };
 }

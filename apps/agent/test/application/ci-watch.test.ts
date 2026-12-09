@@ -399,6 +399,7 @@ function publish(
     publicationId = '',
     items = undefined as PublicationItem[] | undefined,
     target = undefined as CiWatch['target'],
+    keepReady = false,
   } = {},
 ): string | null {
   p.begin(
@@ -413,6 +414,7 @@ function publish(
       thread: THREAD,
       fixRun,
       pushedAtMs,
+      ...(keepReady ? { keepReady: true as const } : {}),
     },
     items,
   );
@@ -3421,6 +3423,24 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
         text: `For task merge request !${IID} (${MR_URL}), the settings service was unavailable for the fix run twice; a person must act. The CI watch ends. !${IID} stays a draft.`,
       },
     ]);
+  });
+
+  it("leaves a ready merge request as it is after a mention run's publication, and marks a draft ready", async () => {
+    mr = { ...mr, draft: false, title: 'Fix' };
+    let p = draftPoller();
+    publish(p, A, false, { keepReady: true });
+    expect(watchNow()?.keepReady).toBe(true);
+    pipeline(100, A, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([]);
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+    mr = { ...mr, draft: true, title: 'Draft: Fix' };
+    p = draftPoller();
+    publish(p, B, false, { keepReady: true });
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toHaveLength(1);
   });
 
   it('says so when GitLab left a reviewer out, and when the MR was already ready', async () => {

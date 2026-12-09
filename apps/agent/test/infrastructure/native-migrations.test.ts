@@ -36,6 +36,7 @@ describe('native migrations', () => {
       '0006-recurring-followups',
       '0007-merge-requests',
       '0008-release-notice-claim',
+      '0009-gitlab-mentions',
     ]);
     expect([...names].sort()).toEqual(names);
   });
@@ -48,6 +49,7 @@ describe('native migrations', () => {
       '0006-recurring-followups',
       '0007-merge-requests',
       '0008-release-notice-claim',
+      '0009-gitlab-mentions',
     ]);
   });
 
@@ -61,6 +63,7 @@ describe('native migrations', () => {
         '0006-recurring-followups',
         '0007-merge-requests',
         '0008-release-notice-claim',
+        '0009-gitlab-mentions',
       ],
     });
   });

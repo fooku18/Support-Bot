@@ -73,6 +73,12 @@ export interface CiWatch {
   thread: WatchThread;
   /** The end, decided and saved before its report: a restart reports this one, not another. */
   ended: WatchEnded | null;
+  /**
+   * `CODING_MR_MENTIONS=on`: a mention run published on a ready merge
+   * request, so a passed pipeline neither marks it ready nor requests its
+   * review again.
+   */
+  keepReady?: true;
 }
 
 export interface WatchEnded {
@@ -97,6 +103,8 @@ export interface PendingWatch {
   fixRun: boolean;
   /** When the publication began, before its push. */
   pushedAtMs: number;
+  /** A mention run published on a ready merge request (`CiWatch.keepReady`). */
+  keepReady?: true;
 }
 
 /** The longest a watch waits after the agent's last publication. */
@@ -287,6 +295,7 @@ export function parseWatch(slug: string, raw: string): CiWatch | null {
     fix,
     thread,
     ended,
+    ...(value.keepReady === true ? { keepReady: true as const } : {}),
   };
 }
 
@@ -424,6 +433,7 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
     thread,
     fixRun: value.fixRun,
     pushedAtMs: value.pushedAtMs,
+    ...(value.keepReady === true ? { keepReady: true as const } : {}),
   };
 }
 
@@ -694,6 +704,7 @@ export function watchPublication(
     fixRun: boolean;
     /** When the publication began, before its push. */
     pushedAtMs: number;
+    keepReady?: true;
     now: number;
   },
 ): CiWatch {
@@ -729,5 +740,6 @@ export function watchPublication(
     // A fix run is admitted for the requester who asked for the change.
     thread: continued ? previous.thread : publication.thread,
     ended: null,
+    ...(publication.keepReady ? { keepReady: true as const } : {}),
   };
 }

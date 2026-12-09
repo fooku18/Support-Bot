@@ -602,6 +602,55 @@ export async function cloneApprovedProject(
 }
 
 /**
+ * A task merge request's branch as a checkout (`CODING_MR_MENTIONS=on`):
+ * the task branch with its history and the target branch, through the same
+ * trusted transport and pinned identity as `cloneApprovedProject`. The
+ * checkout is on the task branch at `expectedHead`; its base is the merge
+ * base with the target branch. A head other than `expectedHead` refuses.
+ */
+export async function cloneTaskBranch(
+  options: PublisherOptions & { checkoutDir: string; taskBranch: string; expectedHead: string },
+): Promise<{ baseCommit: string }> {
+  const { identity, token, checkoutDir, taskBranch } = options;
+  assertDestination(identity, taskBranch);
+  if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
+    throw new PublisherError('clone target must be empty', true);
+  fs.mkdirSync(checkoutDir, { recursive: true });
+  const timeoutMs = options.commandTimeoutMs ?? 300_000;
+  const env = trustedGitEnv(token);
+  await git(
+    [
+      'clone',
+      '--single-branch',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--branch',
+      taskBranch,
+      identity.transportUrl,
+      '.',
+    ],
+    checkoutDir,
+    env,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  const local = trustedGitEnv(null);
+  if ((await git(['rev-parse', 'HEAD'], checkoutDir, local)) !== options.expectedHead)
+    throw new PublisherError('the task branch moved while it was cloned; try again', true);
+  const target = `refs/remotes/origin/${identity.targetBranch}`;
+  await git(
+    ['fetch', '--no-tags', identity.transportUrl, `+refs/heads/${identity.targetBranch}:${target}`],
+    checkoutDir,
+    env,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  return { baseCommit: await git(['merge-base', 'HEAD', target], checkoutDir, local) };
+}
+
+/**
  * A git dependency for the sandbox: the project's target branch with its whole
  * history, through the same trusted transport and pinned identity as
  * `cloneApprovedProject`, packed as a `git bundle` (a shallow clone's bundle
