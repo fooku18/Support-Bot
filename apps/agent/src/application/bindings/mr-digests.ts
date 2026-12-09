@@ -1,6 +1,6 @@
 /**
  * `CODING_MR_DIGESTS=on`: comment digests of a task merge request, opted in
- * from its thread (`@<bot> watch !<iid>`, `@<bot> stop watching`).
+ * from its thread (`@<bot> watch !<iid>`, `@<bot> stop watching [!<iid>]`).
  *
  * The status pass reads a merge request with digests on as before, at most
  * once per `MR_STATUS_READ_MS`, and a pipeline watch reads its own on each

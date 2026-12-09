@@ -1,7 +1,7 @@
 /**
  * The opt-in phrases of comment digests (`contracts/mr-digest-command.ts`):
- * `@<bot> watch !<iid>` and `@<bot> stop watching` on the first line, nothing
- * else.
+ * `@<bot> watch !<iid>` and `@<bot> stop watching`, also with `!<iid>`, on the
+ * first line, nothing else.
  */
 import { describe, expect, it } from 'vitest';
 import { parseMrDigestCommand } from '../../src/contracts/mr-digest-command.js';
@@ -19,6 +19,9 @@ describe('parseMrDigestCommand', () => {
     ['<@UBOT00001> watch !7\nSent using <@U0CLAUDE1>', { kind: 'watch', mrIid: 7 }],
     ['<@UBOT00001> stop watching', { kind: 'stop' }],
     ['<@UBOT00001> STOP  Watching', { kind: 'stop' }],
+    ['<@UBOT00001> stop watching !12', { kind: 'stop', mrIid: 12 }],
+    ['<@UBOT00001|bot>  Stop  Watching  !7  ', { kind: 'stop', mrIid: 7 }],
+    ['<@UBOT00001> stop watching !7 *Sent using* <@U0CLAUDE1|Claude>', { kind: 'stop', mrIid: 7 }],
     ['<@UBOT00001> stop watching\n*Sent using* <@W0CLAUDE1|Claude>', { kind: 'stop' }],
   ])('reads %j', (text, command) => {
     expect(parse(text)).toEqual(command);
@@ -36,6 +39,12 @@ describe('parseMrDigestCommand', () => {
     '<@UBOT00001> watch !12\nand fix the typo',
     '<@UBOT00001> stop',
     '<@UBOT00001> stop watching it',
+    '<@UBOT00001> stop watching 12',
+    '<@UBOT00001> stop watching!12',
+    '<@UBOT00001> stop watching !0',
+    '<@UBOT00001> stop watching !12 please',
+    '<@UBOT00001> stop watching !12 !13',
+    '<@UBOT00001> stop watching !12\nand fix the typo',
     '&lt;@UBOT00001&gt; watch !12',
     '',
   ])('leaves %j an ordinary request', (text) => {
@@ -49,7 +58,12 @@ describe('parseMrDigestCommand', () => {
       expect(parse(`${gap}<@UBOT00001>${gap}watch${gap}!7${gap}`)).toEqual(watch);
       expect(parse(`<@UBOT00001> watch !7${gap}${sent}`)).toEqual(watch);
       expect(parse(`<@UBOT00001> stop${gap}watching${gap}${sent}`)).toEqual({ kind: 'stop' });
+      expect(parse(`<@UBOT00001> stop${gap}watching${gap}!7${gap}${sent}`)).toEqual({
+        kind: 'stop',
+        mrIid: 7,
+      });
       expect(parse(`<@UBOT00001> watch !7${gap}please`)).toBeNull();
+      expect(parse(`<@UBOT00001> stop${gap}watching${gap}!7${gap}please`)).toBeNull();
     }
   });
 

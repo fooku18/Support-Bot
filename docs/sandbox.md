@@ -1660,16 +1660,21 @@ instructions, so switching it leaves the execution policy hash alone.
 
 With `CODING_MR_DIGESTS=on` (off by default; needs `CODING_MR_STATUS=on`) the
 requester of a task merge request can have its new GitLab comments posted in
-the thread, in batches. No model reads them.
+the thread, in batches. A digest is built without a model, but it is an
+ordinary thread message: the reply decider can get it among the thread's last
+three messages, and the first request of a model conversation can get it with
+the [thread's earlier messages](slack-tool.md#thread-context) (later requests
+of that conversation get none of the bot's own posts).
 
 - **The opt-in.** The requester replies in the thread `@<bot> watch !<number>`,
   exactly as the plan confirmation is recognised: the first line is the bot's
   mention and the phrase (any case), optionally followed by a Slack app's
   attribution. A reply with more text is an ordinary request. The number is
   an open task merge request of this thread (its record's task key);
-  `@<bot> stop watching` ends the requester's digests in the thread. The
-  requester is the one of the run that opened the merge request. The agent answers with a
-  fixed text in the thread (also a refusal: no such merge request in this
+  `@<bot> stop watching !<number>` ends the digests of that one, with the same
+  checks, and `@<bot> stop watching` all of the requester's digests in the
+  thread. The requester is the one of the run that opened the merge request.
+  The agent answers with a fixed text in the thread (also a refusal: no such merge request in this
   thread, not the requester, nothing to stop, or a number that two of the
   requester's open merge requests in different projects share, with their
   links) and starts no run. While a plan waits for its confirmation, the
@@ -1687,7 +1692,9 @@ the thread, in batches. No model reads them.
   tried again. A single discussion past the runtime's answer bound
   (200 000 bytes) is left out: its new comments are not in a digest, the other
   discussions are read as usual, and the agent logs
-  `mr digest discussions too large`. While a pipeline watch runs, the status
+  `mr digest discussions too large`. A merge request with 1 000 or more
+  discussions gets no further digest, except of comments that already wait.
+  While a pipeline watch runs, the status
   pass leaves the merge request to it, and the watch's own read of the merge
   request (each pass) gives the count and `updated_at` instead. Both wait
   while a run of the thread is active.
@@ -1708,7 +1715,8 @@ the thread, in batches. No model reads them.
   only with the next change on the merge request.
 - **When it sends.** A digest goes once no new comment came for 3 minutes,
   at the latest 15 minutes after its first one, at most 10 per merge request
-  and UTC day. One pass takes up to 50 merge requests with digests on, and the
+  and UTC day. Ending a watch and starting it again starts that count again.
+  One pass takes up to 50 merge requests with digests on, and the
   next pass goes on after them. The digest pass after the status and mention passes sends it
   as one thread message: grouped by discussion, with the file and line of a
   diff comment and a link to the comment, at most 20 comments (the rest are
@@ -1724,7 +1732,9 @@ the thread, in batches. No model reads them.
   assigned but not ready (an outage, for example), the digest waits and keeps
   its comments. Except for `stop watching`, one fixed note in the
   thread says that the digests stopped and why. Comments still waiting then
-  are dropped.
+  are dropped. When the edit of the status message failed at the merge or
+  close, a digest that was due can still arrive right after the merge or close
+  notice.
 
 ## `admin-cli sandbox-check`
 

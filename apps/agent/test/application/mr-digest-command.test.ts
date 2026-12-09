@@ -1,6 +1,6 @@
 /**
  * `CODING_MR_DIGESTS=on` in the agent service: a thread reply `@<bot> watch
- * !<iid>` or `@<bot> stop watching` by the requester of the thread's task
+ * !<iid>` or `@<bot> stop watching [!<iid>]` by the requester of the thread's task
  * merge request is answered with a fixed reply and starts no run; with the
  * switch off it is an ordinary request. The digest pass follows the other
  * passes, and its messages are thread notices.
@@ -150,6 +150,27 @@ it.each([
     'UOTHER',
     DIGEST_REPLIES.notRequester,
   ],
+  [
+    'a stop for another merge request',
+    [rowOf(8, { digest: { v: 1 } })],
+    'stop watching !7',
+    request.userId,
+    DIGEST_REPLIES.noMergeRequest(7),
+  ],
+  [
+    'a stop for a merge request that ended',
+    [rowOf(7, { status: 'merged', digest: { v: 1 } })],
+    'stop watching !7',
+    request.userId,
+    DIGEST_REPLIES.noMergeRequest(7),
+  ],
+  [
+    'another requester’s stop for one merge request',
+    [rowOf(7, { digest: { v: 1 } })],
+    'stop watching !7',
+    'UOTHER',
+    DIGEST_REPLIES.notRequester,
+  ],
 ])('refuses with a fixed reply: %s', async (_case, rows, phrase, opener, text) => {
   const { s, digests } = setup(rows, true, opener);
   expect(await s.service.digestCommand({ ...reply, text: `<@UBOT> ${phrase}` })).toEqual({
@@ -168,7 +189,11 @@ it('refuses a number two projects of the thread share, with both links, and chan
   const result = await s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' });
   expect(result).toEqual({ reply: DIGEST_REPLIES.ambiguous(7, [rowOf(7).mr_url, url]) });
   expect(result!.reply).toContain(`${rowOf(7).mr_url}, ${url}`);
+  expect(await s.service.digestCommand({ ...reply, text: '<@UBOT> stop watching !7' })).toEqual(
+    result,
+  );
   expect(digests.watch).not.toHaveBeenCalled();
+  expect(digests.stop).not.toHaveBeenCalled();
   await s.service.close();
   // Another requester's merge request is not the one meant.
   const theirs = { ...other, opened_run_id: '00000000-0000-4000-8000-000000000002' };
@@ -188,6 +213,7 @@ it('names a digest command in the thread state, only with the switch on', async 
   };
   expect(await state('<@UBOT> watch !7')).toMatchObject({ digestCommand: true });
   expect(await state('<@UBOT> stop watching')).toMatchObject({ digestCommand: true });
+  expect(await state('<@UBOT> stop watching !7')).toMatchObject({ digestCommand: true });
   expect(await state('<@UBOT> watch !7 and use yarn')).not.toHaveProperty('digestCommand');
   expect(await state('<@UBOT> watch !7', false)).not.toHaveProperty('digestCommand');
 });
@@ -229,13 +255,32 @@ it('leaves the digests of another requester in the same thread on', async () => 
   await s.service.close();
 });
 
-it('turns the requester’s digests of the thread off', async () => {
-  const { s, digests } = setup([rowOf(7, { digest: { v: 1 } }), rowOf(8)]);
+it('turns the digests of one named merge request off and leaves the others on', async () => {
+  const on = { digest: { v: 1 } };
+  const { s, digests } = setup([rowOf(7, on), rowOf(8, on), rowOf(9)]);
+  const stop = (mrIid: number) =>
+    s.service.digestCommand({ ...reply, text: `<@UBOT> stop watching !${mrIid}` });
+  expect(await stop(7)).toEqual({ reply: DIGEST_REPLIES.stoppedOne(7) });
+  expect(digests.stop).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+    expect.objectContaining({ mrIid: 7 }),
+  ]);
+  // Off already: the same answer, and the watched ones stay on.
+  digests.stop.mockClear();
+  expect(await stop(9)).toEqual({ reply: DIGEST_REPLIES.stoppedOne(9) });
+  expect(digests.stop).not.toHaveBeenCalled();
+  expect(admitted(s)).toBe(false);
+  await s.service.close();
+});
+
+it('turns all of the requester’s digests of the thread off', async () => {
+  const on = { digest: { v: 1 } };
+  const { s, digests } = setup([rowOf(7, on), rowOf(8, on), rowOf(9)]);
   expect(await s.service.digestCommand({ ...reply, text: '<@UBOT> stop watching' })).toEqual({
     reply: DIGEST_REPLIES.stopped,
   });
   expect(digests.stop).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
     expect.objectContaining({ mrIid: 7 }),
+    expect.objectContaining({ mrIid: 8 }),
   ]);
   await s.service.close();
 });

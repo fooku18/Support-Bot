@@ -2820,8 +2820,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   /**
    * `CODING_MR_DIGESTS=on`: a thread reply `@<bot> watch !<iid>` or
-   * `@<bot> stop watching` (`parseMrDigestCommand`) by the requester of the
-   * thread's task merge request turns its comment digests on or off; the
+   * `@<bot> stop watching [!<iid>]` (`parseMrDigestCommand`) by the requester
+   * of the thread's task merge request turns its comment digests on or off
+   * (off without a number: all of the requester's in the thread); the
    * fixed answer goes back to the thread. Null for anything else (and with
    * the switch off): the reply is an ordinary request. No run, no model.
    */
@@ -2874,17 +2875,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       true,
     );
     const rows = await threadMergeRequests(options.pool, taskKey);
+    const { mrIid } = command;
     const chosen =
-      command.kind === 'watch'
-        ? rows.filter((row) => row.status === 'open' && row.mrIid === command.mrIid)
+      mrIid !== undefined
+        ? rows.filter((row) => row.status === 'open' && row.mrIid === mrIid)
         : rows.filter((row) => row.digest != null);
     const answer = (reply: string, outcome: string) => {
       options.log.info(`native mr digest command kind=${command.kind} outcome=${outcome}`);
       return { reply };
     };
     if (!chosen.length)
-      return command.kind === 'watch'
-        ? answer(DIGEST_REPLIES.noMergeRequest(command.mrIid), 'no_merge_request')
+      return mrIid !== undefined
+        ? answer(DIGEST_REPLIES.noMergeRequest(mrIid), 'no_merge_request')
         : answer(DIGEST_REPLIES.noneOn, 'none_on');
     // Only merge requests whose opening run this person asked for: a thread
     // may hold another requester's too.
@@ -2903,7 +2905,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         own.push(row);
     }
     if (!own.length) return answer(DIGEST_REPLIES.notRequester, 'not_requester');
-    if (command.kind === 'stop') {
+    if (mrIid === undefined) {
       await digests.stop(options.pool, own);
       return answer(DIGEST_REPLIES.stopped, 'stopped');
     }
@@ -2911,13 +2913,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (own.length > 1)
       return answer(
         DIGEST_REPLIES.ambiguous(
-          command.mrIid,
+          mrIid,
           own.map((row) => row.mrUrl),
         ),
         'ambiguous',
       );
+    if (command.kind === 'stop') {
+      if (own[0]!.digest != null) await digests.stop(options.pool, own);
+      return answer(DIGEST_REPLIES.stoppedOne(mrIid), 'stopped');
+    }
     await digests.watch(options.pool, own);
-    return answer(DIGEST_REPLIES.watching(command.mrIid), 'watching');
+    return answer(DIGEST_REPLIES.watching(mrIid), 'watching');
   }
   /**
    * Posts or edits a task merge request's status message in its thread, as

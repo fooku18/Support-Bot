@@ -1,8 +1,9 @@
 /**
  * The opt-in to comment digests of a task merge request
  * (`CODING_MR_DIGESTS=on`): a thread reply `@<bot> watch !<iid>` turns them
- * on for that merge request, `@<bot> stop watching` off for every task merge
- * request of the thread. Recognised like the plan confirmation, on Slack's
+ * on for that merge request, `@<bot> stop watching !<iid>` off for it, and
+ * `@<bot> stop watching` off for every task merge request of the thread.
+ * Recognised like the plan confirmation, on Slack's
  * `event.text` as delivered: the first non-empty line is the bot's raw
  * mention (`<@U…>`, also with a `|label`), whitespace and the phrase
  * (case-insensitive), followed by nothing or by one app attribution. Any
@@ -11,7 +12,7 @@
  */
 import { APP_ATTRIBUTION } from './plan-confirmation.js';
 
-export type MrDigestCommand = { kind: 'watch'; mrIid: number } | { kind: 'stop' };
+export type MrDigestCommand = { kind: 'watch'; mrIid: number } | { kind: 'stop'; mrIid?: number };
 
 const BOT_USER = /^[UW][A-Z0-9]+$/;
 const ATTRIBUTION_LINE = new RegExp(`^\\s*${APP_ATTRIBUTION.source}`);
@@ -30,5 +31,7 @@ export function parseMrDigestCommand(text: string, botUserId: string): MrDigestC
   const phrase = lines[at]!.slice(mention[0].length).replace(SUFFIX, '').trim();
   const watch = /^watch\s+!([1-9][0-9]{0,8})$/i.exec(phrase);
   if (watch) return { kind: 'watch', mrIid: Number(watch[1]) };
-  return /^stop\s+watching$/i.test(phrase) ? { kind: 'stop' } : null;
+  const stop = /^stop\s+watching(?:\s+!([1-9][0-9]{0,8}))?$/i.exec(phrase);
+  if (!stop) return null;
+  return stop[1] ? { kind: 'stop', mrIid: Number(stop[1]) } : { kind: 'stop' };
 }

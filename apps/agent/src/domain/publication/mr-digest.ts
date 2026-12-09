@@ -404,6 +404,7 @@ export const DIGEST_REPLIES = {
   watching: (mrIid: number) =>
     `Comment digests are on for task merge request !${mrIid}: new GitLab comments come to this thread in batches. Mention me with \`stop watching\` to end them.`,
   stopped: 'Your comment digests in this thread are off.',
+  stoppedOne: (mrIid: number) => `Comment digests are off for task merge request !${mrIid}.`,
   noMergeRequest: (mrIid: number) => `This thread has no open task merge request !${mrIid}.`,
   ambiguous: (mrIid: number, mrUrls: string[]) =>
     `This thread has more than one open task merge request !${mrIid}: ${mrUrls.map(literal).join(', ')}. I can't tell which one you mean, so comment digests were not changed.`,
