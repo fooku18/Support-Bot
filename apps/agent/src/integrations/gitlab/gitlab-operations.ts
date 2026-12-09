@@ -61,7 +61,6 @@ export const GITLAB_READ_OPERATIONS = [
   'get_merge_request_diffs',
   'get_merge_request_commits',
   'get_merge_request_notes',
-  'get_merge_request_discussions',
   'list_pipelines',
   'get_pipeline',
   'get_pipeline_jobs',
@@ -77,13 +76,15 @@ export const GITLAB_READ_OPERATIONS = [
 
 /**
  * Controller-only reads used by the runtime probe, reviewer lookup, pipeline
- * watch and mention pass (the token user's To-Dos and a member's role).
+ * watch and mention pass (the token user's To-Dos, a merge request's
+ * discussions and a member's role).
  */
 export const GITLAB_CONTROLLER_OPERATIONS = [
   'get_current_user',
   'find_user',
   'get_failed_pipeline_triggers',
   'list_todos',
+  'get_merge_request_discussions',
   'get_project_member',
 ] as const;
 
@@ -1789,10 +1790,6 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
   {
     name: 'get_merge_request_notes',
     description: `List a merge request's notes (IDs, author, body, system-note flag). ${PROJECT_NOTE}`,
-  },
-  {
-    name: 'get_merge_request_discussions',
-    description: `List a merge request's discussions (threads): each discussion's ID and notes (ID, author, body, system-note flag, resolvable and resolved, and the file and line of a diff comment). ${PROJECT_NOTE}`,
   },
   {
     name: 'list_pipelines',

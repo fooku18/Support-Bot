@@ -1422,10 +1422,11 @@ change on a task merge request by mentioning the bot in a comment on it.
   is fenced or closing, a mention pass at most once a minute reads the
   pending To-Dos (`mentioned`, `directly_addressed`, 20 of each) of the
   user behind each GitLab instance that holds an open task merge request
-  record: the token's own user ([the operations](gitlab.md#gitlab-mentions)).
-  A To-Do carries its merge request's description, so a page past the
-  answer's size bound is read once more with 5. A To-Do read that still
-  fails costs only the new To-Dos of that pass: the queued mentions are
+  record or a queued mention: the token's own user
+  ([the operations](gitlab.md#gitlab-mentions)). A To-Do carries its merge
+  request's description, so a page past the answer's size bound is read
+  once more with 5. A To-Do read that still fails costs only that action's
+  new To-Dos of that pass: the other action's and the queued mentions are
   answered all the same. To-Dos are the only source; there is no webhook.
 - **Each To-Do once.** `native_agents.gitlab_mentions` holds one row per
   host and To-Do with its outcome, written before any reply and before the
@@ -1447,8 +1448,9 @@ change on a task merge request by mentioning the bot in a comment on it.
   that instance's pass. An author below the Developer role in the project,
   inherited roles included, gets the fixed access refusal
   (`refused_access`); so does a membership GitLab doesn't answer as the
-  author's own in the `active` state (`blocked`, `ldap_blocked`,
-  `awaiting` and the like). The author's role holds for the merge request's
+  author's own account in the `active` state (`blocked`, `ldap_blocked`
+  and the like) or, where GitLab answers a `membership_state` (GitLab EE),
+  one that is not `active` (`awaiting` approval, for example). The author's role holds for the merge request's
   project only, while a run's sandbox holds every repository of the
   thread: a thread whose workspace holds a checkout or git dependency of
   another project (or records that can't be read) gets the fixed
@@ -1461,7 +1463,9 @@ change on a task merge request by mentioning the bot in a comment on it.
   the requester no longer has (Slack verified that they left the channel)
   gets the fixed authority refusal (`refused_authority`), and so does a
   request Slack shows deleted (a tombstone, or absent from the whole thread
-  read to its last page); a Slack failure that may pass, or a thread read
+  read to its last page). Only a mention run's authority check takes a
+  tombstone as deleted and answers a verified revocation as such; every
+  other run's check is unchanged; a Slack failure that may pass, or a thread read
   cut off before its end, is tried again on a later pass; any other refused
   admission, for example while a publication of the thread is unconfirmed
   (`publication_uncertain`), gets the fixed unavailable refusal (`failed`).
@@ -1471,8 +1475,9 @@ change on a task merge request by mentioning the bot in a comment on it.
   file: its prompt holds the merge request's title, description, the
   comment (its own fenced field, kept whole within its bound) and the rest
   of its discussion (the notes nearest the comment, cut first) as untrusted
-  text, and the confirmed plan when the workspace has one. The Slack
-  requester only decides the run's authority. The run has the sandbox and
+  text, and the confirmed plan when the workspace has one. Its instructions
+  leave out the Slack channel's saved memory, and its request names no
+  Slack channel. The Slack requester only decides the run's authority. The run has the sandbox and
   `publish` only: no reads of other services, no MCP, no Code Mode, no web
   search, no follow-ups, no handoff, no close or reopen, and no
   `clone_repository` or `provide_git_dependency` (the tools refuse it too):
@@ -1481,14 +1486,18 @@ change on a task merge request by mentioning the bot in a comment on it.
   thread (an active run, a pending publication, a watch's fix run) keeps
   the mention `queued`; later passes admit it from the table, also once
   GitLab no longer lists its To-Do (a push of the token's user resolves its
-  pending To-Dos on that merge request). While a mention run is active, a
+  pending To-Dos on that merge request); one whose merge request merged or
+  closed in the meantime gets the fixed scope refusal. While a mention run is active, a
   Slack message in the thread never steers it: it is no correction of that
   run, and the thread is busy.
 - **Resume or rehydrate.** An existing checkout is trusted only against its
   last confirmed publication of this merge request: a journal entry in the
   `completed` state whose commit is the remote head it pushed. A failed or
   open publication left the tree it attempted in the journal, never a
-  published one, so a checkout without a confirmed publication is refused.
+  published one, so a checkout without a confirmed publication is refused,
+  and so is a failed or open journal entry whose checkout is gone: the
+  entry stays for its recovery in Slack, never replaced by a clone of the
+  remote head.
   So is a checkout whose tree differs from the confirmed one (a later Slack
   run left changes): it is neither published nor cloned again, and stays as
   it is. Both get the fixed unavailable refusal (`failed`), and the work
@@ -1521,11 +1530,16 @@ change on a task merge request by mentioning the bot in a comment on it.
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
   @user." when nothing was pushed. Whatever the run presents, a failure
   too, goes to that reply; the Slack thread gets no answer of its own.
+- **Residual risk.** The thread's live sandbox keeps git-ignored files
+  across runs, and the checks above don't cover them, so a mention run can
+  read unpublished content a Slack run left in a git-ignored file; such
+  files are build output in practice, and the risk is accepted.
 
 `CODING_REVIEW=advise` (needs `CODING_PUBLISH=on`; default `off`) runs a
 reviewer before each push. Once `publish` has checked the verification
 and the plan, a separate model run with a fresh context gets the confirmed
-plan with the original request, the diff against the checkout's base
+plan with the original request (a mention run's reviewer gets the plan
+without it: its report goes to GitLab), the diff against the checkout's base
 commit (at most 60,000 characters), the "How I verified" checks and the
 repository rule files. It reads the checkouts with the read-only workspace
 tools (`read_file`, `list_files`, `grep`, `file_stat`) for at most 15 steps

@@ -1794,10 +1794,27 @@ describe('native source authority', () => {
     expect(members).toHaveBeenCalledTimes(2);
   });
 
-  it('answers a verified revocation with 403, and a Slack failure with 503', async () => {
-    // The requester left the channel: a definite answer.
+  /** A mention run's check (`CODING_MR_MENTIONS=on`) carries its GitLab comment. */
+  const MENTION = {
+    mention: {
+      host: 'gitlab.example.com',
+      projectId: 42,
+      mrIid: 3,
+      noteId: 99,
+      discussionId: 'd'.repeat(40),
+      userId: 7,
+      username: 'dev',
+      assignmentId: 'ti_0000000000000001',
+      targetBranch: 'main',
+    },
+  };
+
+  it("answers a mention run's verified revocation with 403, and any other run's or a Slack failure with 503", async () => {
+    // The requester left the channel: a definite answer for a mention run.
     const left = await stepChecks([]);
-    expect(await left.check()).toBe(403);
+    expect(await left.check(MENTION)).toBe(403);
+    // Any other run's check keeps the plain failure.
+    expect(await left.check()).toBe(503);
     // The roster can't be read: maybe later.
     const failing = await stepChecks(['U1']);
     failing.members.mockImplementation(async () => ({
@@ -1805,10 +1822,11 @@ describe('native source authority', () => {
       members: undefined as unknown as string[],
       response_metadata: {},
     }));
+    expect(await failing.check(MENTION)).toBe(503);
     expect(await failing.check()).toBe(503);
   });
 
-  it('answers a request verified deleted with 403, and an incomplete or failed thread read with 503', async () => {
+  it("answers a mention run's request verified deleted with 403, and an incomplete or failed thread read with 503", async () => {
     const { installation, check } = await stepChecks(['U1']);
     const rootTs = '1792940000.200001';
     const sourceTs = '1792940000.200002';
@@ -1825,25 +1843,30 @@ describe('native source authority', () => {
         response_metadata: page.next ? { next_cursor: page.next } : {},
       };
     }) as never;
-    const withSource = (body: Record<string, unknown>) => check({ messageTs: sourceTs, ...body });
+    const mention = (body: Record<string, unknown> = {}) => check({ ...MENTION, ...body });
+    const withSource = (body: Record<string, unknown>) => mention({ messageTs: sourceTs, ...body });
     // The root is a tombstone: deleted, with replies left.
     pages = [{ messages: [{ ts: rootTs, user: 'USLACKBOT', subtype: 'tombstone' }] }];
-    expect(await check()).toBe(403);
-    // The source request is a tombstone.
-    pages = [
-      {
-        messages: [
-          { ts: rootTs, user: 'U1' },
-          { ts: sourceTs, user: 'USLACKBOT', subtype: 'tombstone' },
-        ],
-      },
-    ];
-    expect(await withSource({})).toBe(403);
+    expect(await mention()).toBe(403);
+    expect(await check()).toBe(503);
+    // The source request is a tombstone, by Slack or keeping the requester.
+    for (const user of ['USLACKBOT', 'U1']) {
+      pages = [
+        {
+          messages: [
+            { ts: rootTs, user: 'U1' },
+            { ts: sourceTs, user, subtype: 'tombstone' },
+          ],
+        },
+      ];
+      expect(await withSource({}), user).toBe(403);
+    }
     // Absent from the whole thread, read to its last page.
     pages = [{ messages: [{ ts: rootTs, user: 'U1' }], next: '1' }, { messages: [] }];
     expect(await withSource({})).toBe(403);
     pages = [{ messages: [] }];
-    expect(await check()).toBe(403);
+    expect(await mention()).toBe(403);
+    expect(await check()).toBe(503);
     // Past the pages read: it may still be there.
     pages = Array.from({ length: 10 }, (_, i) => ({
       messages: i === 0 ? [{ ts: rootTs, user: 'U1' }] : [],
@@ -1852,7 +1875,7 @@ describe('native source authority', () => {
     expect(await withSource({})).toBe(503);
     // Slack failed to answer.
     failing = true;
-    expect(await check()).toBe(503);
+    expect(await mention()).toBe(503);
     // Present again: admitted.
     failing = false;
     pages = [
@@ -1864,6 +1887,25 @@ describe('native source authority', () => {
       },
     ];
     expect(await withSource({})).toBe(200);
+  });
+
+  it("passes an ordinary run's live root and tombstoned source request that keeps the requester, and refuses it for a mention run", async () => {
+    const { installation, check } = await stepChecks(['U1']);
+    const rootTs = '1792940000.200001';
+    const sourceTs = '1792940000.200002';
+    let source: Record<string, unknown> = { ts: sourceTs, user: 'U1', subtype: 'tombstone' };
+    installation.slack.webClient.conversations.replies = (async () => ({
+      ok: true,
+      messages: [{ ts: rootTs, user: 'U1' }, source],
+      response_metadata: {},
+    })) as never;
+    expect(await check({ messageTs: sourceTs })).toBe(200);
+    expect(await check({ messageTs: sourceTs, ...MENTION })).toBe(403);
+    // A tombstone Slack wrote as its own: another author for an ordinary
+    // run's check (503), a deleted request for a mention run's (403).
+    source = { ts: sourceTs, user: 'USLACKBOT', subtype: 'tombstone' };
+    expect(await check({ messageTs: sourceTs })).toBe(503);
+    expect(await check({ messageTs: sourceTs, ...MENTION })).toBe(403);
   });
 });
 

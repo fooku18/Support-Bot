@@ -3005,6 +3005,9 @@ async function client() {
         .map((m: any) => JSON.stringify(m.content));
       assert.equal(asked.length, 1, asked.join('\n'));
       assert(!/SANDBOX_T3_(?:B[A-Z]+|MPLAN)\b/.test(asked[0]!), asked[0]);
+      // No Slack channel memory, which every other run's instructions carry.
+      assert(JSON.stringify([...recorded]).includes('TRUSTED_CHANNEL_T3.'));
+      assert(!JSON.stringify(mentionRequest).includes('TRUSTED_CHANNEL_T3.'));
       assert.deepEqual(threadReads, []);
       const offered = (mentionRequest.tools ?? []).map((t: any) => t.function?.name ?? t.name);
       for (const name of ['clone_repository', 'provide_git_dependency', 'propose_plan'])

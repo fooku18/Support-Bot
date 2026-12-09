@@ -290,7 +290,6 @@ export function createServiceToolDefinitions(
       'get_merge_request_diffs',
       'get_merge_request_commits',
       'get_merge_request_notes',
-      'get_merge_request_discussions',
       'get_merge_request_pipelines',
     ]) {
       registerGitlab(name, {

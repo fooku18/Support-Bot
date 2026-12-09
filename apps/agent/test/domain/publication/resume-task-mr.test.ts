@@ -187,6 +187,31 @@ describe("a mention run's checkout", () => {
     await expect(resume()).rejects.toEqual(refused('unconfirmed_publication'));
   });
 
+  it("keeps a failed or open publication's record when the checkout's directory is gone", async () => {
+    // With the checkout's record, or only the publication record left.
+    for (const checkouts of [undefined, []]) {
+      for (const state of ['failed', 'publication_pending', 'mr_outcome_uncertain'] as const) {
+        const { dir, resume, rehydrate, intent } = await setup(
+          { sha: 'b'.repeat(40) },
+          { intent: { state }, ...(checkouts ? { checkouts } : {}) },
+        );
+        fs.rmSync(dir, { recursive: true, force: true });
+        const before = intent();
+        await expect(resume(), state).rejects.toEqual(refused('unconfirmed_publication'));
+        expect(rehydrate).not.toHaveBeenCalled();
+        expect(intent()).toEqual(before);
+      }
+    }
+    // A confirmed publication's: cloned again at the head, and adopted.
+    for (const checkouts of [undefined, []]) {
+      const { dir, resume, rehydrate, intent } = await setup({}, checkouts ? { checkouts } : {});
+      fs.rmSync(dir, { recursive: true, force: true });
+      await expect(resume()).resolves.toEqual({ slug: SLUG, rehydrated: true });
+      expect(rehydrate).toHaveBeenCalledTimes(1);
+      expect(intent()).toMatchObject({ state: 'completed', commit: HEAD, runSeq: 2 });
+    }
+  });
+
   it('keeps a checkout with unpublished changes when someone pushed to the branch', async () => {
     const pushed = 'b'.repeat(40);
     const { dir, resume, rehydrate, intent } = await setup({ sha: pushed });

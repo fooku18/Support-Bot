@@ -79,6 +79,7 @@ describe('typed GitLab operations (contract v13)', () => {
       'find_user',
       'get_failed_pipeline_triggers',
       'list_todos',
+      'get_merge_request_discussions',
       'get_project_member',
     ]);
     expect(isGitlabOperationName('get_current_user')).toBe(false);

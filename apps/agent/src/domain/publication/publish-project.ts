@@ -1251,7 +1251,9 @@ async function checkoutTreeHash(dir: string): Promise<string> {
  * another project. An existing checkout is trusted only against its last
  * confirmed publication of this merge request (a `completed` record whose
  * commit is the head it pushed): without one, or with a tree that differs
- * from the one it published, it is refused and kept. A checkout at the merge
+ * from the one it published, it is refused and kept. A surviving record that
+ * is no confirmed publication (failed or open) is refused and kept as well,
+ * also when the checkout's directory is gone. A checkout at the merge
  * request's head goes on. Otherwise (the workspace is gone, or someone
  * pushed to the branch since) the checkout is cloned again from the task
  * branch at the head, and the publication record adopts the head and its
@@ -1318,26 +1320,31 @@ export async function resumeTaskMergeRequest(
         ({ intent }) => intent?.projectId === mr.projectId && intent.mrIid === mr.mrIid,
       );
   const prepared = await options.mirrorLock(async () => {
-    if (checkout && existing && fs.existsSync(existing)) {
-      // The last confirmed publication: a failed or open one left its
-      // attempted tree in the record, never a published one.
-      const intent = prior?.intent ?? null;
-      if (
-        intent === null ||
-        intent.projectId !== mr.projectId ||
-        intent.mrIid !== mr.mrIid ||
-        intent.state !== 'completed' ||
-        intent.commit === null ||
-        intent.expectedRemoteHead !== intent.commit
-      )
-        throw new MentionUnavailable(
-          'unconfirmed_publication',
-          `the checkout ${checkout.slug} has no confirmed publication of !${mr.mrIid}`,
-        );
-      if ((await checkoutTreeHash(existing)) !== intent.testedTreeHash)
+    // The last confirmed publication: a failed or open one left its
+    // attempted tree in the record, never a published one.
+    const intent = prior?.intent ?? null;
+    const confirmed =
+      intent !== null &&
+      intent.projectId === mr.projectId &&
+      intent.mrIid === mr.mrIid &&
+      intent.state === 'completed' &&
+      intent.commit !== null &&
+      intent.expectedRemoteHead === intent.commit;
+    const present = !!(checkout && existing && fs.existsSync(existing));
+    // Checked before the checkout's directory: a surviving record that is not
+    // a confirmed publication is kept for its recovery in the Slack thread,
+    // never replaced by a clone of the remote head, also when the directory
+    // is gone.
+    if ((intent !== null || present) && !confirmed)
+      throw new MentionUnavailable(
+        'unconfirmed_publication',
+        `the checkout ${prior?.slug ?? checkout?.slug ?? 'of the project'} has no confirmed publication of !${mr.mrIid}`,
+      );
+    if (present && intent !== null) {
+      if ((await checkoutTreeHash(existing!)) !== intent.testedTreeHash)
         throw new MentionUnavailable(
           'unpublished_changes',
-          `the checkout ${checkout.slug} has changes that were never published; they go on in the Slack thread`,
+          `the checkout ${checkout!.slug} has changes that were never published; they go on in the Slack thread`,
         );
       // At the head: it goes on. Else someone pushed since; it is cloned again.
       if (intent.commit === head) return null;

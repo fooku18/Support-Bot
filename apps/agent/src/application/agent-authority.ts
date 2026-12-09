@@ -80,7 +80,8 @@ export function createNativeAgentAuthority(
       {
         workspace: current.channel.workspacePrompt,
         channel: current.channel.systemPrompt,
-        memory: await options.channelInstructions(identity),
+        // A mention run writes to GitLab: no Slack channel's saved memory.
+        memory: identity.mention ? '' : await options.channelInstructions(identity),
       },
     );
     return {

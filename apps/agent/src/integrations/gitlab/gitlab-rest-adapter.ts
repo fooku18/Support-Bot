@@ -2068,7 +2068,7 @@ function boundEntry(
     case 'mark_todo_done':
       return pick(bounded, ['id', 'state']);
     case 'get_project_member':
-      return pick(bounded, ['id', 'username', 'access_level', 'state']);
+      return pick(bounded, ['id', 'username', 'access_level', 'state', 'membership_state']);
     case 'reply_to_merge_request_discussion':
       return pick(bounded, ['id', 'noteable_iid', 'created_at']);
     case 'list_pipelines':

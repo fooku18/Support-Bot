@@ -1346,12 +1346,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   const reviewInput = async (record: CheckoutRecord) => {
     const confirmation = currentConfirmation();
+    // A mention run's review goes into the merge request's description: its
+    // reviewer gets the plan without the Slack request that started it.
     const plan = confirmation?.plan
       ? renderPlanForImplementer(
           confirmation.plan,
           confirmation.searches ?? [],
           confirmation.unchecked ?? [],
-          confirmation.request ?? readPlanRun(paths, confirmation.runId).request,
+          context.mention
+            ? null
+            : (confirmation.request ?? readPlanRun(paths, confirmation.runId).request),
         )
       : 'No confirmed plan is stored for this change.';
     const { digest, diff, checks } = await withMirrorLock(context.workspaceId, async () => {

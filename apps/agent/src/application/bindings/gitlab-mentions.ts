@@ -1,8 +1,9 @@
 /**
  * `CODING_MR_MENTIONS=on`: the mention pass. After the status pass, at most
  * once a minute, it reads the pending To-Dos (`mentioned`, `directly_addressed`)
- * of the user behind each GitLab assignment of an open task merge request:
- * the channel token's own user. Each To-Do is answered at most once:
+ * of the user behind each GitLab assignment of an open task merge request or
+ * a queued mention: the channel token's own user. Each To-Do is answered at
+ * most once:
  *
  * - a comment by the token's own user is ignored;
  * - a merge request without an open task record of this assignment gets the
@@ -189,12 +190,24 @@ export class GitlabMentions {
     }
   }
 
-  /** One channel per GitLab instance and host with an open task merge request. */
+  /**
+   * One channel per GitLab instance and host with an open task merge request
+   * or a queued mention. A queued mention's merge request may have merged or
+   * closed since: its task record names the channel, and the pass answers
+   * the mention with the fixed scope refusal.
+   */
   private async assignments(db: GitlabMentionHooks['db']): Promise<Assignment[]> {
     const found = await db.query<{ host: string; assignment_id: string; task_key: string }>(
-      `SELECT DISTINCT ON (host, assignment_id) host, assignment_id, task_key
-         FROM native_agents.merge_requests WHERE status='open'
-        ORDER BY host, assignment_id, updated_at DESC`,
+      `SELECT DISTINCT ON (host, assignment_id) host, assignment_id, task_key FROM (
+         SELECT host, assignment_id, task_key, updated_at, true AS open
+           FROM native_agents.merge_requests WHERE status='open'
+         UNION ALL
+         SELECT q.host, q.assignment_id, m.task_key, m.updated_at, false AS open
+           FROM native_agents.gitlab_mentions q
+           JOIN native_agents.merge_requests m
+             ON m.host=q.host AND m.project_id=q.project_id AND m.mr_iid=q.mr_iid
+          WHERE q.outcome='queued') candidates
+        ORDER BY host, assignment_id, open DESC, updated_at DESC`,
     );
     return found.rows.flatMap((row) => {
       const thread = parseTaskKey(row.task_key);
@@ -225,16 +238,16 @@ export class GitlabMentions {
 
   private async passAssignment(assignment: Assignment, hooks: GitlabMentionHooks) {
     const todos = new Map<number, Todo>();
-    // A failed discovery costs only the new To-Dos: the queued mentions below
-    // are still answered.
-    try {
-      for (const action of MENTION_TODO_ACTIONS)
+    // A failed discovery costs only that action's new To-Dos: the other
+    // action and the queued mentions below are still answered.
+    for (const action of MENTION_TODO_ACTIONS)
+      try {
         for (const todo of await this.todos(assignment, action)) todos.set(todo.id, todo);
-    } catch (error) {
-      this.options.log.warn(
-        `gitlab mention todos unread instance=${assignment.instanceId} reason=${message(error)}`,
-      );
-    }
+      } catch (error) {
+        this.options.log.warn(
+          `gitlab mention todos unread instance=${assignment.instanceId} action=${action} reason=${message(error)}`,
+        );
+      }
     const recorded = await recordedMentions(hooks.db, assignment.host, [...todos.keys()]);
     // Queued mentions whose To-Do GitLab no longer lists are answered too.
     for (const queued of await queuedMentions(hooks.db, assignment.host, assignment.instanceId))
@@ -537,8 +550,9 @@ export class GitlabMentions {
 
   /**
    * The author's access level in the project (inherited too); 0 unless the
-   * answer is the author's own membership in the `active` state (GitLab also
-   * answers `blocked`, `ldap_blocked`, `awaiting` and others).
+   * answer is the author's own membership of an `active` account (GitLab also
+   * answers `blocked`, `ldap_blocked` and others) and, where GitLab answers a
+   * `membership_state` (EE: `awaiting` until approved), an `active` membership.
    */
   private async access(assignment: Assignment, projectId: number, userId: number) {
     const result = await this.call(assignment, 'get_project_member', {
@@ -550,8 +564,12 @@ export class GitlabMentions {
       id?: unknown;
       access_level?: unknown;
       state?: unknown;
+      membership_state?: unknown;
     };
-    return data.id === userId && data.state === 'active' && typeof data.access_level === 'number'
+    return data.id === userId &&
+      data.state === 'active' &&
+      (data.membership_state === undefined || data.membership_state === 'active') &&
+      typeof data.access_level === 'number'
       ? data.access_level
       : 0;
   }

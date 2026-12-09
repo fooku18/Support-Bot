@@ -1874,6 +1874,68 @@ describe('the independent review (CODING_REVIEW=advise)', () => {
     expect(input).toContain('Export fixed from util, please.');
   });
 
+  it("gives a mention run's reviewer the plan without the Slack request", async () => {
+    const model = await scriptedAnthropic([
+      { tool: 'report_review', input: { summary: 'Fine.', findings: [] } },
+    ]);
+    models.push(model);
+    const t = await publishFixture({ files: { '.gitlab-ci.yml': "lint: {script: 'true'}" } });
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-0',
+      planSha256: planSha256('{}'),
+      via: 'button',
+      request: 'SLACK_ONLY_REQUEST_SENTINEL export fixed from util.',
+      plan: {
+        goal: 'Export fixed from util.',
+        acceptance: CASE,
+        changes: [
+          {
+            file: `${SLUG}/src/util.js`,
+            what: 'Export fixed.',
+            symbols: [],
+            noSymbolsBecause: 'A new constant without callers.',
+          },
+        ],
+        checks: [],
+        assumptions: [],
+      },
+    });
+    // The thread's own publication opened the task merge request.
+    await t.nextRun({ runId: 'run-0' });
+    await t.call('clone_repository', { project: PROJECT });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'export const fixed = true;\n',
+    });
+    await t.call('verify', { command: 'true' });
+    await t.call('ci_job', { job: 'lint' });
+    await t.call('publish', publish);
+    const mr = t.gl.mrs[0]!;
+    mr.sha = t.head()!;
+    // A GitLab comment's run on it, reviewed before its push.
+    await t.nextRun({
+      deadlineAt: Date.now() + 600_000,
+      review: { model: () => model.binding, outputTokens: 256 },
+      mention: { projectId: 4242, mrIid: mr.iid, targetBranch: mr.target_branch },
+    });
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/src/util.js`,
+      content: 'export const fixed = 1;\n',
+    });
+    await t.call('verify', { command: 'true' });
+    await t.call('ci_job', { job: 'lint' });
+    await t.call('publish', publish);
+    expect(model.requests).toHaveLength(1);
+    const input = JSON.stringify(model.requests[0]!.messages);
+    expect(input).toContain('# Confirmed plan');
+    expect(input).toContain('Export fixed from util.');
+    expect(input).not.toContain('# The request');
+    expect(input).not.toContain('SLACK_ONLY_REQUEST_SENTINEL');
+    expect(t.gl.mrs[0]!.description).toContain('## Independent review');
+  });
+
   it('never reviews a tree that publish would refuse as unverified', async () => {
     const { t, model } = await reviewed([{ text: 'never requested' }]);
     await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });

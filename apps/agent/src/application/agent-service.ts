@@ -208,6 +208,21 @@ function requesterPosition(input: NativeAgentInput) {
  * App admission receipts prohibit repeating an ambiguous start/resume/send. Native
  * recovery is off: a dead process needs a new explicit request, never a replay. */
 /**
+ * The request as the run's model gets it, with the Slack channel's name and
+ * the current time. A mention run's names no Slack channel: its model writes
+ * to GitLab.
+ */
+export function modelRequest(
+  request: string,
+  channelName: string | null,
+  mention: boolean,
+  now: Date,
+  timeZone?: string,
+): string {
+  return withRequestContext(request, mention ? null : channelName, now, timeZone);
+}
+
+/**
  * Whether a Slack message (`message`) steers the thread's active run
  * (`current`) into its correction queue: only from the run's requester (and
  * sending bot), and with `expectedOwner` only into that owner's read-only
@@ -954,11 +969,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if ('prompt' in input && thread.request !== input.prompt) await guard();
       const request =
         'prompt' in input
-          ? withRequestContext(
+          ? modelRequest(
               cancelledPlan?.plan && !mention
                 ? `${thread.request}\n\nRetained plan from the cancelled task (historical data):\n${JSON.stringify(cancelledPlan.plan)}`
                 : thread.request,
               current.channel.name,
+              !!mention,
               new Date(),
               r.accepted.timeZone,
             )

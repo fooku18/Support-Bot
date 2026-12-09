@@ -1,13 +1,15 @@
 /**
  * The execution policy hash: a changed hash makes pending questions
  * unanswerable, so it must stay the same for the same definition and change
- * with the instructions, the limits and the coding deployment.
+ * with the instructions, the limits and the coding deployment. A mention
+ * run's model gets no Slack channel memory and no channel name.
  */
 import { testSelection } from '../model-fixture.js';
 import { expect, it } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
+import { modelRequest } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
 import { nativeInstructions } from '../../src/application/instructions.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
@@ -76,6 +78,18 @@ function config() {
   );
 }
 
+const MENTION = {
+  host: 'gitlab.example.com',
+  projectId: 42,
+  mrIid: 3,
+  noteId: 99,
+  discussionId: 'd'.repeat(40),
+  userId: 7,
+  username: 'dev',
+  assignmentId: 'ti_1150000000000001',
+  targetBranch: 'main',
+};
+
 const receipts = {
   stopped: async () => false,
   inputReceipts: async () => [],
@@ -132,22 +146,38 @@ it('changes the hash with the instructions, the limits and the coding deployment
 it('gives a mention run its own hash, which changed with its tools (no repository acquisition)', async () => {
   const mention = {
     eventId: 'gitlab-note:0123456789abcdef:99',
-    mention: {
-      host: 'gitlab.example.com',
-      projectId: 42,
-      mrIid: 3,
-      noteId: 99,
-      discussionId: 'd'.repeat(40),
-      userId: 7,
-      username: 'dev',
-      assignmentId: 'ti_1150000000000001',
-      targetBranch: 'main',
-    },
+    mention: MENTION,
   } as unknown as Partial<IntakeRequest>;
   const coding = { instructions: 'Synthetic instructions.', coding: { version: 'synthetic-1' } };
   const hash = await policy(coding, false, mention);
   expect(hash).not.toBe(await policy(coding));
   expect(hash).toBe('9e572e84058ffb917c888a9a5e53132e22880a13aed3dfe3eb84822e1f62fbf1');
+});
+
+it("gives a mention run's model no Slack channel memory and no channel name", async () => {
+  const MEMORY = 'SLACK_ONLY_MEMORY_SENTINEL';
+  const options = {
+    instructions: 'Synthetic instructions.',
+    limits,
+    channelInstructions: async () => MEMORY,
+    inputs: {},
+    coding: { version: 'synthetic-1' },
+  } as unknown as NativeAgentOptions;
+  const authority = createNativeAgentAuthority(options, receipts);
+  const ordinary = await authority.definition(identity, config());
+  expect(ordinary.instructions).toContain(MEMORY);
+  const mention = await authority.definition(
+    { ...identity, mention: MENTION } as unknown as IntakeRequest,
+    config(),
+  );
+  expect(mention.instructions).not.toContain(MEMORY);
+  expect(mention.instructions).toContain('Synthetic instructions.');
+  const now = new Date('2026-12-02T09:45Z');
+  const NAME = 'slack-only-channel-sentinel';
+  expect(modelRequest('Rename it.', NAME, false, now)).toContain(`#${NAME}`);
+  expect(modelRequest('Rename it.', NAME, true, now)).toBe(
+    'Current time: 2026-12-02T09:45Z.\n\nRename it.',
+  );
 });
 
 it('hashes read-only authority even when both instruction sets are identical', async () => {

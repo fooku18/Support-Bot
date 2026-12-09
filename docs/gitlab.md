@@ -18,9 +18,9 @@ text of the file, cut at 12 000 characters. A binary file, or a file larger
 than 60 000 bytes, comes back without content and with a `content_note`. The
 tool runtime decodes the file before it redacts credentials from the result.
 
-| Kind | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read | `get_project`, `list_projects`, `get_issue`, `list_issues`, `get_issue_notes`, `search`, `list_branches`, `list_tags`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `get_merge_request_commits`, `get_merge_request_notes`, `get_merge_request_discussions`, `get_merge_request_pipelines`, `list_pipelines`, `get_pipeline`, `get_pipeline_jobs`, `get_job`, `get_job_trace`, `list_repository_tree`, `get_repository_file`, `get_commit`, `list_commits`, `list_deployments` |
+| Kind | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read | `get_project`, `list_projects`, `get_issue`, `list_issues`, `get_issue_notes`, `search`, `list_branches`, `list_tags`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `get_merge_request_commits`, `get_merge_request_notes`, `get_merge_request_pipelines`, `list_pipelines`, `get_pipeline`, `get_pipeline_jobs`, `get_job`, `get_job_trace`, `list_repository_tree`, `get_repository_file`, `get_commit`, `list_commits`, `list_deployments` |
 
 "What changed" in a project and a time window takes three reads:
 `list_commits` (`since`, `until`, optionally a `ref` and a `path`),
@@ -175,8 +175,9 @@ unusable, and the write is tried again on a later pass.
 
 With [`CODING_MR_MENTIONS=on`](sandbox.md#gitlab-mentions) the agent reads
 the To-Dos of the token's own user (`list_todos`), the author's role in the
-project (`get_project_member`) and the comment's discussion, and answers in
-that discussion (`reply_to_merge_request_discussion`) and closes the To-Do
+project (`get_project_member`) and the comment's discussion
+(`get_merge_request_discussions`). These three are controller reads, never
+model tools. It answers in that discussion (`reply_to_merge_request_discussion`) and closes the To-Do
 (`mark_todo_done`). Mentions reach the agent as To-Dos of the token's user,
 so people mention that user (a group or project token's bot user, for
 example `@<bot>`).

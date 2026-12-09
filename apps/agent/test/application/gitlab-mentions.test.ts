@@ -51,9 +51,13 @@ interface World {
   /** How a discussions page answers: whole, cut by a bound, or one note per page. */
   discussions?: 'whole' | 'cut' | 'notes_cut' | 'endless';
   /** The membership GitLab answers, beyond its access level (default: the author's, active). */
-  member?: { id?: number; state?: string };
+  member?: { id?: number; state?: string; membership_state?: string };
   /** A To-Do page larger than this passes the runtime's size bound; `fail`: no page is read. */
   todoPages?: number | 'fail';
+  /** The `directly_addressed` To-Dos (default: none; `todos` are `mentioned`). */
+  addressed?: Array<{ id: number; iid: number; note?: number }>;
+  /** This action's pages always pass the runtime's size bound. */
+  oversized?: 'mentioned' | 'directly_addressed';
   /** The coding store (default: none, so the thread has no workspace). */
   storageDir?: string;
 }
@@ -92,9 +96,16 @@ function harness(w: World) {
     query: (async (sql: string, params: unknown[] = []) => {
       if (sql.includes('SELECT DISTINCT ON'))
         return {
-          rows: [...w.rows].some(([, status]) => status === 'open')
-            ? [{ host: HOST, assignment_id: INSTANCE, task_key: TASK_KEY }]
-            : [],
+          // An open task merge request, or a queued mention of a recorded one.
+          rows:
+            [...w.rows].some(([, status]) => status === 'open') ||
+            (sql.includes('native_agents.gitlab_mentions') &&
+              sql.includes("q.outcome='queued'") &&
+              [...recorded.values()].some(
+                (r) => r.outcome === 'queued' && r.mrIid !== undefined && w.rows.has(r.mrIid),
+              ))
+              ? [{ host: HOST, assignment_id: INSTANCE, task_key: TASK_KEY }]
+              : [],
         };
       if (sql.includes("outcome='queued' ORDER BY"))
         return {
@@ -192,18 +203,17 @@ function harness(w: World) {
         if (w.todoPages === 'fail') throw new Error('the tool runtime is unavailable');
         if (w.todoPages !== undefined && operation.per_page > w.todoPages)
           throw new GitlabAnswerTooLarge();
+        if (w.oversized === operation.action) throw new GitlabAnswerTooLarge();
         return ok(
           kind,
-          operation.action === 'mentioned'
-            ? w.todos.map((todo) => ({
-                id: todo.id,
-                action_name: 'mentioned',
-                target_type: 'MergeRequest',
-                target_url: `${mrUrl(todo.iid)}${todo.note ? `#note_${todo.note}` : ''}`,
-                project: { id: 42 },
-                target: { id: 1000 + todo.iid, iid: todo.iid, project_id: 42 },
-              }))
-            : [],
+          (operation.action === 'mentioned' ? w.todos : (w.addressed ?? [])).map((todo) => ({
+            id: todo.id,
+            action_name: operation.action,
+            target_type: 'MergeRequest',
+            target_url: `${mrUrl(todo.iid)}${todo.note ? `#note_${todo.note}` : ''}`,
+            project: { id: 42 },
+            target: { id: 1000 + todo.iid, iid: todo.iid, project_id: 42 },
+          })),
         );
       case 'get_merge_request_discussions': {
         pages.push(operation.page);
@@ -425,6 +435,24 @@ describe('the GitLab mention pass', () => {
     ]);
   });
 
+  it('refuses a queued mention whose merge request merged before the next pass, once', async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
+    const h = harness(w);
+    await h.pass();
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
+    // Merged before the next poll: no open task merge request is left, and
+    // GitLab lists the To-Do no more.
+    w.rows = new Map([[3, 'merged']]);
+    w.todos = [];
+    h.later();
+    await h.pass();
+    expect(h.events.slice(2)).toEqual(['record:refused_scope', 'reply:scope', 'done:11']);
+    // Answered: no later pass reads anything for it.
+    h.later();
+    await h.pass();
+    expect(h.events).toHaveLength(5);
+  });
+
   it('refuses a queued mention whose comment is gone, once', async () => {
     const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
     const h = harness(w);
@@ -542,6 +570,9 @@ describe('the GitLab mention pass', () => {
       { state: 'awaiting' },
       { state: undefined },
       { id: 8 },
+      // GitLab EE: an active account whose membership awaits approval.
+      { state: 'active', membership_state: 'awaiting' },
+      { membership_state: 'created' },
     ]) {
       const h = harness(world({ member }));
       await h.pass();
@@ -551,6 +582,10 @@ describe('the GitLab mention pass', () => {
         'done:11',
       ]);
     }
+    // An active membership, where GitLab answers one: admitted.
+    const active = harness(world({ member: { state: 'active', membership_state: 'active' } }));
+    await active.pass();
+    expect(active.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
   });
 
   it('reads small To-Do pages, and a page past the size bound once more with fewer', async () => {
@@ -561,6 +596,31 @@ describe('the GitLab mention pass', () => {
     await large.pass();
     expect(large.todoReads).toEqual([20, 5, 20, 5]);
     expect(large.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+  });
+
+  it("answers one action's To-Dos when the other's page cannot be read", async () => {
+    // The unreadable action lists To-Do 11 too; the readable one lists To-Do 12.
+    for (const [oversized, reads] of [
+      ['mentioned', [20, 5, 20]],
+      ['directly_addressed', [20, 20, 5]],
+    ] as const) {
+      const todo = { id: 12, iid: 3, note: 99 };
+      const h = harness(
+        world({
+          oversized,
+          todos: oversized === 'mentioned' ? [{ id: 11, iid: 3, note: 99 }] : [todo],
+          addressed: oversized === 'mentioned' ? [todo] : [{ id: 11, iid: 3, note: 99 }],
+        }),
+      );
+      await h.pass();
+      expect(h.todoReads, oversized).toEqual(reads);
+      expect(h.events, oversized).toEqual([
+        'record:queued',
+        'admit:started',
+        'record:admitted',
+        'done:12',
+      ]);
+    }
   });
 
   it('answers the queued mentions when no To-Do page can be read', async () => {

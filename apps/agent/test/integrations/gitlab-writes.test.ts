@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  GITLAB_CONTROLLER_OPERATIONS,
   GITLAB_OPERATION_METADATA,
   GITLAB_READ_OPERATIONS,
   GITLAB_UPLOAD_MAX_BASE64,
@@ -1120,10 +1121,20 @@ describe('the operations of GitLab mentions (contract v13)', () => {
       ...fields,
     });
 
-  it('serves the To-Do and member reads to controller code only; discussions are a model read', () => {
-    for (const name of ['list_todos', 'get_project_member', 'mark_todo_done'])
+  it('serves the To-Do, discussion and member reads to controller code only', () => {
+    for (const name of [
+      'list_todos',
+      'get_merge_request_discussions',
+      'get_project_member',
+      'mark_todo_done',
+    ])
       expect(isGitlabOperationName(name), name).toBe(false);
-    expect(GITLAB_READ_OPERATIONS).toContain('get_merge_request_discussions');
+    expect(GITLAB_READ_OPERATIONS).not.toContain('get_merge_request_discussions');
+    expect(GITLAB_CONTROLLER_OPERATIONS).toContain('get_merge_request_discussions');
+    // No model tool: the catalog registers no GitLab discussions tool.
+    const names = modelCatalog().map((tool) => tool.name);
+    expect(names).toContain('get_merge_request_notes');
+    expect(names.filter((name) => name.includes('discussions'))).toEqual([]);
     expect(GITLAB_WRITE_OPERATIONS).toEqual(
       expect.arrayContaining(['mark_todo_done', 'reply_to_merge_request_discussion']),
     );
@@ -1258,6 +1269,22 @@ describe('the operations of GitLab mentions (contract v13)', () => {
     expect(
       one('get_project_member', { id: 9, username: 'dev', access_level: 30, email: 'x' }).data,
     ).toEqual({ id: 9, username: 'dev', access_level: 30 });
+    // GitLab EE's membership state survives beside the account's state.
+    expect(
+      one('get_project_member', {
+        id: 9,
+        username: 'dev',
+        access_level: 30,
+        state: 'active',
+        membership_state: 'awaiting',
+      }).data,
+    ).toEqual({
+      id: 9,
+      username: 'dev',
+      access_level: 30,
+      state: 'active',
+      membership_state: 'awaiting',
+    });
     const discussion = one('get_merge_request_discussions', [
       {
         id: DISCUSSION,
@@ -1276,8 +1303,9 @@ describe('the operations of GitLab mentions (contract v13)', () => {
       },
     ]).data as Array<{ id: string; notes: Array<Record<string, unknown>> }>;
     expect(discussion[0]!.id).toBe(DISCUSSION);
-    // The model's read is bounded; the mention pass's trusted read keeps
-    // every note and row, so a comment it misses is really not there.
+    // An untrusted read is bounded (no model reads discussions); the mention
+    // pass's trusted read keeps every note and row, so a comment it misses is
+    // really not there.
     const crowded = Array.from({ length: 100 }, (_, d) => ({
       id: d.toString(16).padStart(40, '0'),
       notes: Array.from({ length: d === 99 ? 150 : 1 }, (_, n) => ({
