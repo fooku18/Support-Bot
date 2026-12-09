@@ -36,7 +36,7 @@
  * thread and the task-completion check.
  */
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -288,7 +288,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MPLAN|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MPLAN|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE|ASK|OFFER|OFFER2|OFFER3|CHANGE|FOLLOWUP)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -810,6 +810,10 @@ async function client() {
     }),
     () => ({ name: 'publish', input: { title: 'Add planned.txt', project: SECOND_PROJECT.path } }),
   ];
+  // ---- Create MR: an answer offers a change, and the requester's click plans it ----
+  /** The offering run's answer. Only it names the started run's marker. */
+  const OFFERED = `In ${SECOND_PROJECT.path}, write the planned fact to planned.txt. SANDBOX_T3_CHANGE`;
+  const OFFER = [() => ({ name: 'offer_change', input: {} })];
   type Step = { name: string; input: unknown };
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
@@ -878,8 +882,17 @@ async function client() {
     PROUTE,
     PROUTE_PLANNER,
     PCODE,
+    ASK: [],
+    // One each: a marker's calls count across its thread's runs.
+    OFFER,
+    OFFER2: OFFER,
+    OFFER3: OFFER,
+    CHANGE: PROUTE_PLANNER,
+    FOLLOWUP: [],
   };
 
+  /** The marker whose closing step ends at the output limit. */
+  let truncated: string | undefined;
   let failClosingStep = false;
   const failedClosingSteps: string[] = [];
   const model = http.createServer(async (req, res) => {
@@ -912,7 +925,7 @@ async function client() {
     }
     let content: any[];
     let reason = 'tool_use';
-    if (calls.length < script.length) {
+    if (calls.length < script.length && !(marker === 'CHANGE' && marker === truncated)) {
       const next = await script[calls.length]!(calls);
       emitted.push({ marker: key!, name: next.name });
       content = [
@@ -924,8 +937,8 @@ async function client() {
       content =
         key === 'HPLAN' || key === 'RROUTE'
           ? []
-          : [{ type: 'text', text: `SANDBOX_T3_${key}_DONE` }];
-      reason = marker === 'HOLD' ? 'max_tokens' : 'end_turn';
+          : [{ type: 'text', text: key?.startsWith('OFFER') ? OFFERED : `SANDBOX_T3_${key}_DONE` }];
+      reason = marker === 'HOLD' || marker === truncated ? 'max_tokens' : 'end_turn';
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (type: string, data: object) =>
@@ -980,7 +993,7 @@ async function client() {
             teamName: 'Synthetic',
             botUserId: 'UBOT',
             botId: 'BBOT',
-            trustedBotSenders: [],
+            trustedBotSenders: [{ botId: 'BALERTS', channelIds: [CHANNEL] }],
           },
         ],
         channels: [{ teamId: TEAM, channelId: CHANNEL, enabled: true }],
@@ -3734,6 +3747,279 @@ async function client() {
     } finally {
       failClosingStep = false;
     }
+  });
+
+  /** The tools a run's first model request had. */
+  const toolsOf = (body: any): string[] => body.tools.map((t: any) => t.name);
+  const CODING_TOOLS = [
+    'route_to_coding',
+    'propose_plan',
+    'clone_repository',
+    'exec',
+    'mastra_workspace_write_file',
+    'publish',
+  ];
+  const changeThread = (micros: number) => {
+    const rootTs = `${baseTs}.${micros}`;
+    let next = micros;
+    const message = (text: string, changes: object = {}) => {
+      const request = { ...input(text, String(next++)), rootTs };
+      return { ...request, ...changes };
+    };
+    /** A press of the button: Slack's time of it, whoever pressed. */
+    const click = (answerRunId: string, changes: object = {}) =>
+      service.createChange(
+        {
+          ...message('Create MR'),
+          messageTs: ((Date.now() + 10) / 1000).toFixed(6),
+          ...changes,
+        },
+        answerRunId,
+      );
+    const present = async (run: { runId: string; owner: string }) => {
+      const sent: any[] = [];
+      await service.present(run.runId, 'UOWNER', run.owner, async (value) => {
+        sent.push(value);
+        return { ts: ((Date.now() + 5) / 1000).toFixed(6) };
+      });
+      assert.equal(sent.length, 1, JSON.stringify(sent));
+      return sent[0];
+    };
+    const started = async () =>
+      (
+        await pool.query(
+          "SELECT run_id, owner, accepted FROM native_agents.requests WHERE accepted->>'rootTs'=$1 AND event_id LIKE 'create-change:%'",
+          [rootTs],
+        )
+      ).rows;
+    return { rootTs, message, click, present, started };
+  };
+
+  await check(
+    'create-mr-a-read-only-reply-offers-and-the-click-plans-with-coding-tools',
+    async () => {
+      const t = changeThread(720001);
+      const from = posted.length;
+      const asked = await service.start(t.message('SANDBOX_T3_ASK why is the fact missing?'));
+      const plain = await t.present(asked);
+      assert(!('createChangeRunId' in plain), 'no offer, no button');
+      // An unmentioned reply: read-only, with the offer and no coding tool.
+      let before = recorded.length;
+      const offering = await service.followup(
+        t.message('SANDBOX_T3_OFFER can you change that?'),
+        asked.owner,
+      );
+      const answer = await t.present(offering);
+      assert.equal(answer.text, OFFERED);
+      assert.equal(answer.createChangeRunId, offering.runId);
+      assert.match(resultOf('OFFER', 0).text, /gets a Create MR button/);
+      const offerRow = await pool.query(
+        'SELECT accepted FROM native_agents.requests WHERE run_id=$1',
+        [offering.runId],
+      );
+      assert.equal(offerRow.rows[0].accepted.readOnly, true);
+      for (const body of recorded.slice(before)) {
+        assert(toolsOf(body).includes('offer_change'));
+        assert.deepEqual(
+          toolsOf(body).filter((name) => CODING_TOOLS.includes(name)),
+          [],
+        );
+      }
+      // Who may press it, at the press.
+      await assert.rejects(t.click(offering.runId, { userId: 'UOTHER' }), {
+        code: 'change_requester_required',
+      });
+      ownerDenied = true;
+      try {
+        await assert.rejects(t.click(offering.runId));
+      } finally {
+        ownerDenied = false;
+      }
+      assert.deepEqual(await t.started(), []);
+      // Presses at once start one run; a later one names it.
+      before = recorded.length;
+      const sandboxCalls = providerCalls.length;
+      const presses = await Promise.allSettled([1, 2, 3].map(() => t.click(offering.runId)));
+      const runs = await t.started();
+      assert.equal(runs.length, 1, 'one run per answer');
+      const [change] = runs;
+      for (const press of presses)
+        if (press.status === 'fulfilled') assert.equal(press.value.runId, change.run_id);
+        else assert.equal(press.reason.code, 'task_busy');
+      assert(presses.some((press) => press.status === 'fulfilled'));
+      assert.deepEqual(await t.click(offering.runId), {
+        runId: change.run_id,
+        owner: change.owner,
+        duplicate: true,
+      });
+      assert.equal(change.accepted.phase, 'planning');
+      assert.equal(change.accepted.changeOf, offering.runId);
+      assert.equal(change.accepted.readOnly, undefined);
+      const waiting: any = await service.result(change.run_id, 'UOWNER', change.owner);
+      assert(waiting.suspended?.toolCallId, JSON.stringify(waiting));
+      const planning = recorded.slice(before);
+      assert(planning.length > 0 && planning.every((b) => b.model === 'synthetic-architect'));
+      assert(planning.every((b) => toolsOf(b).includes('propose_plan')));
+      assert(planning.every((b) => !toolsOf(b).includes('offer_change')));
+      const prompt = JSON.stringify(planning[0].messages);
+      assert(prompt.includes(OFFERED), 'the run knows the answer it carries out');
+      assert(prompt.includes('The press confirms no plan.'));
+      assert.deepEqual(
+        providerCalls.slice(sandboxCalls).filter((c) => c === 'acquire' || c === 'lease'),
+        [],
+        'the press starts no sandbox',
+      );
+      // Only the confirmation does.
+      await service.resume(
+        change.run_id,
+        'UOWNER',
+        waiting.owner,
+        waiting.suspended.toolCallId,
+        'Confirm plan',
+        'button',
+      );
+      const confirmed: any = await service.result(change.run_id, 'UOWNER', waiting.owner);
+      assert.equal(confirmed.text, coderHandoff, JSON.stringify(confirmed));
+      await until("the change's coding run", () =>
+        posted
+          .slice(from)
+          .find((p) => p.rootTs === t.rootTs && p.text.includes('SANDBOX_T3_PCODE_DONE')),
+      );
+      const coder = await pool.query(
+        'SELECT accepted FROM native_agents.requests WHERE event_id=$1',
+        [`plan-handoff:${change.run_id}`],
+      );
+      assert.equal(coder.rows[0].accepted.changeOf, offering.runId);
+      // The click is the change's request: the read-only run recorded none.
+      const paths = workspacePaths(storageDir, digest(buildTaskKey(change.accepted)));
+      const confirmation = JSON.parse(fs.readFileSync(path.join(paths.root, 'plan.json'), 'utf8'));
+      const requirements = JSON.parse(
+        fs.readFileSync(path.join(paths.root, 'plans', `${confirmation.planSha256}.json`), 'utf8'),
+      );
+      assert.equal(requirements.requestRunId, change.run_id);
+      assert(
+        requirements.inputs.some((i: any) => i.runId === change.run_id && i.text.includes(OFFERED)),
+      );
+      return { offeringRun: offering.runId, changeRun: change.run_id };
+    },
+  );
+
+  await check('create-mr-stale-presses-are-refused-and-a-stopped-change-resumes', async () => {
+    // One model for everything: the answer model plans too.
+    codingModelKey = null;
+    planningModelKey = null;
+    const t = changeThread(730001);
+    const offer = async (marker: string) => {
+      const run = await service.start(t.message(`SANDBOX_T3_${marker} what is wrong?`));
+      return { run, sent: await t.present(run) };
+    };
+    const first = await offer('OFFER');
+    const second = await offer('OFFER2');
+    for (const { run, sent } of [first, second]) assert.equal(sent.createChangeRunId, run.runId);
+    // An answer cut at the output limit gets Resume, not Create MR.
+    truncated = 'OFFER3';
+    const cut = await offer('OFFER3');
+    assert.match(resultOf('OFFER3', 0).text, /gets a Create MR button/);
+    truncated = undefined;
+    assert.equal(cut.sent.resumeStopRunId, cut.run.runId);
+    assert(!('createChangeRunId' in cut.sent));
+    await assert.rejects(t.click(first.run.runId), { code: 'change_stop_outstanding' });
+    // A question about the open stop is answered without an offer.
+    const status = recorded.length;
+    await t.present(await service.start(t.message('SANDBOX_T3_ASK what happened?')));
+    assert(recorded.length > status);
+    assert(recorded.slice(status).every((b) => !toolsOf(b).includes('offer_change')));
+    await service.stopThread({
+      ...t.message('stop'),
+      messageTs: ((Date.now() + 10) / 1000).toFixed(6),
+    });
+    // The watch pass reports the stop under the thread's lock.
+    await until("the stop's report", () =>
+      posted.find((p) => p.rootTs === t.rootTs && p.text.startsWith('Stopped by')),
+    );
+    // The change itself stops at the limit; Resume carries on with the same change.
+    truncated = 'CHANGE';
+    const stopped = await t.click(first.run.runId);
+    const notice = await t.present(stopped);
+    truncated = undefined;
+    assert.equal(notice.resumeStopRunId, stopped.runId);
+    const before = recorded.length;
+    const resumed = await service.resumeStop(
+      { ...t.message('continue'), messageTs: ((Date.now() + 10) / 1000).toFixed(6) },
+      stopped.runId,
+    );
+    const waiting: any = await service.result(resumed.runId, 'UOWNER', resumed.owner);
+    assert(waiting.suspended?.toolCallId, JSON.stringify(waiting));
+    const accepted = (
+      await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+        resumed.runId,
+      ])
+    ).rows[0].accepted;
+    assert.equal(accepted.changeOf, first.run.runId);
+    assert.equal(accepted.readOnly, undefined);
+    for (const body of recorded.slice(before)) {
+      assert.equal(body.model, 'synthetic');
+      assert(toolsOf(body).includes('propose_plan') && !toolsOf(body).includes('offer_change'));
+    }
+    // Another answer's button waits for the open plan, and works once it is cancelled.
+    await assert.rejects(t.click(second.run.runId), { code: 'thread_requires_explicit_control' });
+    await service.cancel(resumed.runId, 'UOWNER', waiting.owner);
+    const other = await t.click(second.run.runId);
+    await t.present(other);
+    assert.equal((await t.started()).length, 2);
+    return { stoppedRun: stopped.runId, resumedRun: resumed.runId };
+  });
+
+  await check('create-mr-only-an-answer-run-for-a-person-can-offer', async () => {
+    await service.close();
+    service = publishingService({}, { followups: true });
+    const t = changeThread(740001);
+    const asked = await service.start(t.message('SANDBOX_T3_ASK remind me'));
+    await t.present(asked);
+    // A bot can't press the button: its message gets no offer.
+    const bot = changeThread(760001);
+    const alert = recorded.length;
+    const reported = await service.start(
+      bot.message('SANDBOX_T3_ASK an alert', { userId: 'BALERTS', authorBotId: 'BALERTS' }),
+    );
+    await service.result(reported.runId, 'BALERTS', reported.owner);
+    assert(recorded.length > alert);
+    assert(recorded.slice(alert).every((b) => !toolsOf(b).includes('offer_change')));
+    const from = recorded.length;
+    await pool.query(
+      `INSERT INTO native_agents.followups(id,run_id,task_key,due_at,instruction)
+       SELECT $2, run_id, task_key, now(), 'SANDBOX_T3_FOLLOWUP check again'
+         FROM native_agents.requests WHERE run_id=$1`,
+      [asked.runId, randomUUID()],
+    );
+    await until('the scheduled follow-up', () =>
+      posted.find((p) => p.rootTs === t.rootTs && p.text.includes('SANDBOX_T3_FOLLOWUP_DONE')),
+    );
+    assert(recorded.length > from);
+    // Every model request of the suite, by the run it belonged to.
+    const offering = new Set(
+      recorded.filter((b) => toolsOf(b).includes('offer_change')).map((b) => markerOf(b.messages)),
+    );
+    for (const marker of ['ASK', 'OFFER', 'PROUTE']) assert(offering.has(marker), marker);
+    // CI fix, GitLab mention, coding, change and scheduled runs, and runs without publication.
+    for (const marker of [
+      'FIX1',
+      'MENTION',
+      'HCODE',
+      'PCODE',
+      'CHANGE',
+      'FOLLOWUP',
+      'PLAN',
+      'HOLD',
+    ])
+      assert(!offering.has(marker), marker);
+    assert(
+      recorded
+        .filter((b) => toolsOf(b).includes('offer_change'))
+        .every((b) => b.model === 'synthetic'),
+      'no planning or coding run offers',
+    );
+    return { offering: [...offering] };
   });
 
   await check('six-publication-crash-boundaries-survive-a-cold-read', async () => {

@@ -5,7 +5,12 @@ import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
 import { testInstallation } from './helpers/installations.js';
 import { CONFIGURE_ACTION, CONFIGURE_CALLBACK } from '../src/channel-commands.js';
-import { FEEDBACK_ACTION, QUESTION_ACTION, RESUME_STOP_ACTION } from '../src/slackclient.js';
+import {
+  CREATE_CHANGE_ACTION,
+  FEEDBACK_ACTION,
+  QUESTION_ACTION,
+  RESUME_STOP_ACTION,
+} from '../src/slackclient.js';
 import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
 // The agent's rule, to read what the adapter forwards as the agent will.
@@ -1172,6 +1177,94 @@ describe('native startup command routing at the Socket Mode call site', () => {
       }),
     );
     expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
+  });
+
+  describe('a Create MR click', () => {
+    const answer = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+    const click = (user = 'U1', value = answer, actionTs = '1792940000.000005') => ({
+      type: 'block_actions',
+      team: { id: 'T1' },
+      user: { id: user },
+      channel: { id: 'C1' },
+      container: {
+        type: 'message',
+        message_ts: '1792940000.000002',
+        thread_ts: '1792940000.000001',
+      },
+      actions: [{ type: 'button', action_id: CREATE_CHANGE_ACTION, value, action_ts: actionTs }],
+    });
+    const of = (calls: Array<{ path: string; body: unknown }>, path: string) =>
+      calls.filter((c) => c.path === path);
+
+    it('submits the answer run and the signed actor, acknowledges and presents the run', async () => {
+      const { interact, calls, postEphemeral } = await setup();
+      const ack = vi.fn();
+      await interact(click(), ack);
+      expect(ack).toHaveBeenCalledOnce();
+      expect(of(calls, '/agents/create-change')).toMatchObject([
+        {
+          body: {
+            answerRunId: answer,
+            userId: 'U1',
+            rootTs: '1792940000.000001',
+            messageTs: '1792940000.000005',
+          },
+        },
+      ]);
+      expect(of(calls, '/agents/present')).toHaveLength(1);
+      expect(postEphemeral).not.toHaveBeenCalled();
+      // No run, no request.
+      await interact(click('U1', 'not-a-run'));
+      expect(of(calls, '/agents/create-change')).toHaveLength(1);
+    });
+
+    it('sends a double click once and tells a later one that the button was used', async () => {
+      const { interact, calls, responses, postEphemeral } = await setup();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      responses.set('/agents/create-change', async () => {
+        await held;
+        return Response.json({ runId: 'synthetic-run', owner: 'o' });
+      });
+      const first = interact(click());
+      await vi.waitFor(() => expect(of(calls, '/agents/create-change')).toHaveLength(1));
+      await interact(click('U1', answer, '1792940000.000006'));
+      release();
+      await first;
+      expect(of(calls, '/agents/create-change')).toHaveLength(1);
+      expect(postEphemeral).not.toHaveBeenCalled();
+      responses.set('/agents/create-change', () =>
+        Response.json({ runId: 'synthetic-run', owner: 'o', duplicate: true }),
+      );
+      await interact(click('U1', answer, '1792940000.000009'));
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          user: 'U1',
+          thread_ts: '1792940000.000001',
+          text: expect.stringMatching(/^Create MR was already pressed for this answer\./),
+        }),
+      );
+    });
+
+    it.each([
+      ['change_requester_required', /^Only the person who asked/],
+      ['change_offer_unavailable', /no longer offers a merge request/],
+      ['change_unavailable', /can’t create merge requests in this channel/],
+      ['change_already_started', /already has a confirmed plan or a merge request/],
+      ['change_stop_outstanding', /Resume or stop it first/],
+      ['thread_requires_explicit_control', /still waits for an answer/],
+      ['task_busy', /still working in this thread/],
+      ['something_else', /could not be started/],
+    ])('explains %s privately and presents nothing', async (code, notice) => {
+      const { interact, calls, responses, postEphemeral, postMessage } = await setup();
+      responses.set('/agents/create-change', () => Response.json({ error: code }, { status: 409 }));
+      await interact(click('U2'));
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ user: 'U2', text: expect.stringMatching(notice) }),
+      );
+      expect(of(calls, '/agents/present')).toEqual([]);
+      expect(postMessage).not.toHaveBeenCalled();
+    });
   });
 
   it('stores a feedback click through admin and confirms it privately', async () => {

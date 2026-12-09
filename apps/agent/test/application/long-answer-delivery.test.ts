@@ -11,6 +11,8 @@ import {
   createNativeAgentDelivery,
 } from '../../src/application/agent-delivery.js';
 import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
+import { CHANGE_OFFER } from '../../src/domain/sandbox/change.js';
+import { STOPPED_NO_ANSWER } from '../../src/domain/delivery/replies.js';
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 
 const runId = '00000000-0000-4000-8000-000000000201';
@@ -22,7 +24,7 @@ const long = Array.from(
 ).join('\n');
 
 /** A retained delivery and the SQL the delivery boundary issues, nothing else. */
-function fixture(text: string) {
+function fixture(text: string, markers: string[] = [], changeOfferable?: () => Promise<boolean>) {
   const delivery = {
     run_id: runId,
     operation_id: '00000000-0000-4000-8000-000000000203',
@@ -53,9 +55,9 @@ function fixture(text: string) {
       actions.push(params);
       return { rows: [], rowCount: 1 };
     }
-    // The stopped:no-answer marker: an answer from the model here.
+    // The run's markers; none is a plain answer from the model.
     if (sql.startsWith('SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN'))
-      return { rows: [], rowCount: 0 };
+      return { rows: markers.map((action) => ({ action })), rowCount: markers.length };
     throw new Error(`unexpected query: ${sql}`);
   });
   const row = {
@@ -80,6 +82,7 @@ function fixture(text: string) {
       track: (work) => work,
       result: async () => undefined,
       inspect: async () => ({ delivery: null, suspended: undefined, actions: [], active: false }),
+      changeOfferable,
     },
   );
   return { service, delivery, actions };
@@ -245,5 +248,42 @@ describe('long answer delivery', () => {
       outcome: 'delivered',
     });
     expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the Create MR button of a delivered answer', () => {
+  const sent = async (f: ReturnType<typeof fixture>) => {
+    const send = vi.fn<NativeAgentSender>(async (value) => ({
+      ts: '1794866400.000300',
+      ...(value.answerFile ? { answerFile: { attached: false as const } } : {}),
+    }));
+    expect((await f.service.deliver(runId, 'UOWNER', owner, send)).outcome).toBe('delivered');
+    return send.mock.calls[0]![0];
+  };
+
+  it('goes with an answer that offered a change, also when Slack gets only its preview', async () => {
+    for (const text of ['In group/app, guard the empty cart.', long]) {
+      const value = await sent(fixture(text, [CHANGE_OFFER], async () => true));
+      expect(value).toMatchObject({ createChangeRunId: runId, feedbackRunId: runId, runId });
+      expect(!!value.answerFile).toBe(text === long);
+    }
+  });
+
+  it.each([
+    ['without an offer', [], async () => true],
+    ['for a stopped run', [CHANGE_OFFER, STOPPED_NO_ANSWER], async () => true],
+    ['for a routed run', [CHANGE_OFFER, 'coding-route'], async () => true],
+    ['when the thread can no longer start one', [CHANGE_OFFER], async () => false],
+    [
+      'when that check fails',
+      [CHANGE_OFFER],
+      async () => {
+        throw new Error('database unavailable');
+      },
+    ],
+  ])('is left out %s, and the answer is still delivered', async (_case, markers, offerable) => {
+    const value = await sent(fixture('The answer.', markers as string[], offerable));
+    expect(value.text).toContain('The answer.');
+    expect(value).not.toHaveProperty('createChangeRunId');
   });
 });

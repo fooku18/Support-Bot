@@ -10,6 +10,7 @@ import {
   replyBlocks,
   MAX_FOOTER_CHARS,
   QUESTION_ACTION,
+  CREATE_CHANGE_ACTION,
   FEEDBACK_ACTION,
   RESUME_STOP_ACTION,
   SLACK_TEXT_CHARS,
@@ -216,6 +217,36 @@ describe('answer footer', () => {
           },
         ],
       },
+    ]);
+    expect(flattenOwnAnswer({ text: args.text, blocks: args.blocks })).toBe('The answer.');
+  });
+
+  it('puts Create MR before the votes of an answer that offers a change', async () => {
+    const post = vi.fn(async () => ({ ok: true, message: { ts: '1.000005' } }));
+    const webClient = { chat: { postMessage: post } } as unknown as WebClient;
+    await postMessage(
+      { webClient, botUserId: 'UBOT' },
+      {
+        channel: 'CTEST',
+        thread_ts: '1.000005',
+        text: 'The answer.',
+        feedbackRunId: 'run-1',
+        createChangeRunId: 'run-1',
+        delivery: { operationId: 'out-1-change', revision: 1, answer: true },
+      },
+    );
+    const args = (
+      post.mock.calls[0] as unknown as [{ text: string; blocks: Array<{ elements?: unknown[] }> }]
+    )[0];
+    expect(args.blocks.at(-1)?.elements).toMatchObject([
+      {
+        type: 'button',
+        action_id: CREATE_CHANGE_ACTION,
+        text: { type: 'plain_text', text: 'Create MR' },
+        value: 'run-1',
+      },
+      { action_id: `${FEEDBACK_ACTION}:up` },
+      { action_id: `${FEEDBACK_ACTION}:down` },
     ]);
     expect(flattenOwnAnswer({ text: args.text, blocks: args.blocks })).toBe('The answer.');
   });

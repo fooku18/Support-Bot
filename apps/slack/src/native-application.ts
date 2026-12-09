@@ -39,6 +39,7 @@ import {
   markQuestionAnswered,
   QUESTION_ACTION,
   FEEDBACK_ACTION,
+  CREATE_CHANGE_ACTION,
   RESUME_STOP_ACTION,
   FEEDBACK_VOTES,
   type FeedbackVote,
@@ -55,6 +56,25 @@ import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
 import { SLACK_READ_TS } from './generated/slack-messages.js';
 
 const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
+
+/** Why a Create MR click started nothing. */
+const CREATE_CHANGE_REFUSALS: Record<string, string> = {
+  change_requester_required:
+    'Only the person who asked can create a merge request from this answer.',
+  change_offer_unavailable: 'This answer no longer offers a merge request.',
+  change_unavailable: 'I can’t create merge requests in this channel at the moment.',
+  change_already_started:
+    'This thread already has a confirmed plan or a merge request. Mention me here with the change you want.',
+  change_stop_outstanding:
+    'An earlier request in this thread stopped without an answer. Resume or stop it first, then press Create MR again.',
+  thread_requires_explicit_control:
+    'A question or plan in this thread still waits for an answer. Answer or cancel it first, then press Create MR again.',
+  task_busy: 'I’m still working in this thread. Press Create MR again when that is done.',
+};
+const CREATE_CHANGE_FAILED =
+  'The merge request could not be started. Try the button again later, or mention me here and ask for it.';
+const CREATE_CHANGE_USED =
+  'Create MR was already pressed for this answer. See the thread for its plan or result, or mention me here to ask again.';
 
 function refusalNotice(error: unknown) {
   if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
@@ -679,6 +699,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           (body.footer !== undefined && typeof body.footer !== 'string') ||
           (body.resumeStopRunId !== undefined &&
             (!RUN_ID.test(String(body.resumeStopRunId)) || body.runId !== body.resumeStopRunId)) ||
+          (body.createChangeRunId !== undefined &&
+            (!RUN_ID.test(String(body.createChangeRunId)) ||
+              body.runId !== body.createChangeRunId)) ||
           (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId))) ||
           (body.runId !== undefined && !RUN_ID.test(String(body.runId)))
         )
@@ -790,6 +813,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             (async () => {
               if (await commands.interaction(envelope, installation)) return;
               if (await resumeStopClick(envelope, installation)) return;
+              if (await createChangeClick(envelope, installation)) return;
               if (await feedbackClick(envelope, installation)) return;
               if (!(await questionClick(envelope, installation))) await envelope.ack();
             })(),
@@ -1083,7 +1107,17 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return true;
   }
 
-  async function resumeStopClick(envelope: EnvelopeArgs, installation: Installation) {
+  /**
+   * A press of the button `actionId` in a thread, as its signed user's request
+   * at the time of the press. Undefined for another action; null (acknowledged,
+   * ignored) for one that names no run or thread of this installation.
+   */
+  async function runButtonClick(
+    envelope: EnvelopeArgs,
+    installation: Installation,
+    actionId: string,
+    text: string,
+  ) {
     const b = envelope.body as {
       team?: { id?: string };
       user?: { id?: string };
@@ -1092,8 +1126,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       message?: { thread_ts?: string };
       actions?: Array<{ action_id?: string; value?: string; action_ts?: string }>;
     };
-    const action = b.actions?.find((a) => a.action_id === RESUME_STOP_ACTION);
-    if (!action) return false;
+    const action = b.actions?.find((a) => a.action_id === actionId);
+    if (!action) return undefined;
     await envelope.ack();
     const rootTs = b.container?.thread_ts ?? b.message?.thread_ts;
     const channel = b.channel?.id;
@@ -1110,27 +1144,74 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       !action.action_ts ||
       !SLACK_READ_TS.test(action.action_ts)
     )
-      return true;
+      return null;
     const event: MentionEvent = {
       type: 'app_mention',
       channel,
       user,
       ts,
       thread_ts: rootTs,
-      text: 'continue',
+      text,
     };
     const decision = decideMention(event, installation.identity);
-    if (decision.kind !== 'accept') return true;
+    if (decision.kind !== 'accept') return null;
+    return {
+      runId: action.value,
+      event,
+      user,
+      request: { ...decision.request, messageTs: action.action_ts },
+      refuse: (notice?: string) => refuse(installation, channel, user, rootTs, notice),
+    };
+  }
+
+  async function resumeStopClick(envelope: EnvelopeArgs, installation: Installation) {
+    const click = await runButtonClick(envelope, installation, RESUME_STOP_ACTION, 'continue');
+    if (!click) return click === null;
+    const { runId, event, user, request } = click;
     try {
       const handle = (await transport('/agents/resume-stop', {
-        ...decision.request,
-        stoppedRunId: action.value,
-        messageTs: action.action_ts,
-        eventId: `resume-stop:${action.value}:${action.action_ts}`,
+        ...request,
+        stoppedRunId: runId,
+        eventId: `resume-stop:${runId}:${request.messageTs}`,
       })) as { runId: string; owner: string };
       void present(handle, user, { event, installation }, { react: false });
     } catch (error) {
-      await refuse(installation, channel, user, rootTs, refusalNotice(error));
+      await click.refuse(refusalNotice(error));
+    }
+    return true;
+  }
+
+  /**
+   * The requester's Create MR click starts the run that plans the answer's
+   * change. The agent decides who may press it and whether the thread can
+   * still take it, and admits one run per answer.
+   */
+  async function createChangeClick(envelope: EnvelopeArgs, installation: Installation) {
+    const click = await runButtonClick(envelope, installation, CREATE_CHANGE_ACTION, 'Create MR');
+    if (!click) return click === null;
+    const { runId: answerRunId, event, user, request } = click;
+    // A double click while the first one is being admitted.
+    const key = `${CREATE_CHANGE_ACTION}:${answerRunId}:${user}`;
+    if (answering.has(key)) return true;
+    answering.add(key);
+    try {
+      const handle = (await transport('/agents/create-change', { ...request, answerRunId })) as {
+        runId: string;
+        owner: string;
+        duplicate?: boolean;
+      };
+      log.info(
+        `create change ${handle.duplicate ? 'duplicate' : 'started'} answer_run_id=${answerRunId} run_id=${handle.runId}`,
+      );
+      // Also for a duplicate: an adapter restart can have lost its presentation.
+      void present(handle, user, { event, installation }, { react: false });
+      if (handle.duplicate) await click.refuse(CREATE_CHANGE_USED);
+    } catch (error) {
+      const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';
+      log.info(`create change refused answer_run_id=${answerRunId} reason=${code}`);
+      await click.refuse(CREATE_CHANGE_REFUSALS[code] ?? CREATE_CHANGE_FAILED);
+    } finally {
+      answering.delete(key);
     }
     return true;
   }

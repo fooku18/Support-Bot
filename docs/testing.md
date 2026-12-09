@@ -593,6 +593,9 @@ project:
     task-completion check runs for the workspace; later passes report
     nothing and start no run.
 
+Later threads cover GitLab mentions, the coding and planning models, the
+early route and [Create MR](feature-map.md#start-a-merge-request-from-an-answer).
+
 Post-checks read the containers' own logs: the daemon uploaded the checkout
 exactly once, the proxy admitted the build host and refused `example.org`,
 the fake GitLab served only authenticated reads while publication was off,

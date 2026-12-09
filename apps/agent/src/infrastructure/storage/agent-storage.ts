@@ -9,6 +9,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
+import { isChangeEvent } from '../../domain/sandbox/change.js';
 import { routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js';
 import {
   isUncertainPublication,
@@ -62,6 +63,15 @@ export async function planCancelled(
 export async function hasUncertainPublication(client: Pick<PoolClient, 'query'>, taskKey: string) {
   const result = await client.query(
     "SELECT 1 FROM native_agents.publications WHERE task_key=$1 AND outcome='uncertain'",
+    [taskKey],
+  );
+  return Boolean(result.rowCount);
+}
+
+/** Whether the thread ever published, whatever the outcome. */
+export async function hasPublication(client: Pick<PoolClient, 'query'>, taskKey: string) {
+  const result = await client.query(
+    'SELECT 1 FROM native_agents.publications WHERE task_key=$1 LIMIT 1',
     [taskKey],
   );
   return Boolean(result.rowCount);
@@ -187,9 +197,11 @@ export function createNativeAgentStorage(pool: Pool) {
     );
     const last = previous.rows[0]?.action;
     const sameConversation = last?.startsWith(prefix) ?? false;
+    // The route's answer, or the pressed Create MR button, already said what starts.
+    const expected = routedFrom(r.accepted.eventId) !== null || isChangeEvent(r.accepted.eventId);
     const nextAction = sameConversation
       ? last!
-      : prefix + r.run_id + (last && routedFrom(r.accepted.eventId) === null ? ':changed' : '');
+      : prefix + r.run_id + (last && !expected ? ':changed' : '');
     await pool.query('INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)', [
       r.run_id,
       nextAction,

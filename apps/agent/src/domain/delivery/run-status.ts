@@ -43,7 +43,7 @@ const WORKSPACE_STATUS: Record<string, string> = {
 };
 
 export function toolStatus(toolName: string, args: unknown): string | undefined {
-  if (toolName === 'ask_user' || toolName === 'propose_plan') return undefined;
+  if (['ask_user', 'propose_plan', 'offer_change'].includes(toolName)) return undefined;
   const sandbox = SANDBOX_STATUS[toolName];
   if (sandbox !== undefined) return sandbox;
   const workspace = WORKSPACE_STATUS[toolName];

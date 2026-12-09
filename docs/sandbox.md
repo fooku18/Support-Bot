@@ -628,6 +628,37 @@ the tool is absent and nothing changes. A run admitted by the route leaves
 out the "selected model changed" notice: the routing answer already said who
 takes over.
 
+**Create MR.** With `CODING_PUBLISH=on` and a ready GitLab assignment in the
+channel, an answer run has `offer_change`. The model calls it when its answer
+names a concrete code fix, and the answer gets a **Create MR** button next to
+Helpful and Not helpful. The tool's description rules out routes to another
+team, questions about intended behaviour, uncertain diagnoses and fixes
+outside code; whether an answer qualifies is the model's judgement. The tool
+takes no input: the delivered answer is the change, so the requester starts
+what they read. It is not one of the coding tools. A read-only run (an
+unmentioned reply) has it too, still without any coding tool. These runs have
+no `offer_change`: GitLab mention, CI fix, scheduled follow-up, planning and
+coding runs, a run that a click started, a run for a bot's message, and a run
+in a thread with an open stop, a confirmed plan or any publication. An answer
+that stopped or routed gets no button, nor does a long answer whose file could
+not be attached. Delivery checks the thread and channel again.
+
+Only the requester of that answer can press the button. The press is an
+explicit request, like a mention: it starts a run that is not read-only, also
+when the answer came from a read-only run. The agent authorizes the requester
+again and admits the run with event ID `create-change:<answer run>`, so a
+double click or a redelivery starts nothing more. The prompt carries the
+answer as fenced, untrusted data, and the run records it as the requester's
+request, which later CI fix runs read. Another planning model plans the change, as
+after an early route, without the "selected model changed" notice. The press
+confirms no plan and acquires no sandbox: the run proposes a plan and waits
+for "Confirm plan". A press is refused with a private notice, and stays
+possible later, while a run is active, a question or plan waits, a stop is
+open, or the channel can't publish. A thread with a confirmed plan (also one
+whose work was cancelled) or a publication takes the change as a mention
+instead. Resume of a stopped Create MR run keeps the same change. An answer
+starts one run: after a cancelled plan, ask for the change with a mention.
+
 **Acceptance case.** The plan's `acceptance` is its acceptance case: one
 observable check (`case`), its `fixture`, the participating `services` and
 `projects` (checkouts), the `expected` result, how it is

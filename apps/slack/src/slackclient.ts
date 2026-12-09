@@ -197,20 +197,35 @@ function choiceBlock(choices: QuestionChoices) {
 }
 
 export const RESUME_STOP_ACTION = 'resume_stopped_request';
+export const CREATE_CHANGE_ACTION = 'create_change';
 export const FEEDBACK_ACTION = 'answer_feedback';
 export const FEEDBACK_VOTES = { up: 'Helpful', down: 'Not helpful' } as const;
 export type FeedbackVote = keyof typeof FEEDBACK_VOTES;
 
-function feedbackBlock(runId: string) {
+/** An answer's buttons in one row: its vote and, when it offers a change, Create MR. */
+function answerBlock(runId: string, createChangeRunId?: string) {
   return {
     type: 'actions',
     block_id: FEEDBACK_ACTION,
-    elements: (Object.keys(FEEDBACK_VOTES) as FeedbackVote[]).map((vote) => ({
-      type: 'button',
-      action_id: `${FEEDBACK_ACTION}:${vote}`,
-      text: { type: 'plain_text', text: FEEDBACK_VOTES[vote] },
-      value: runId,
-    })),
+    elements: [
+      ...(createChangeRunId
+        ? [
+            {
+              type: 'button',
+              action_id: CREATE_CHANGE_ACTION,
+              text: { type: 'plain_text', text: 'Create MR' },
+              style: 'primary',
+              value: createChangeRunId,
+            },
+          ]
+        : []),
+      ...(Object.keys(FEEDBACK_VOTES) as FeedbackVote[]).map((vote) => ({
+        type: 'button',
+        action_id: `${FEEDBACK_ACTION}:${vote}`,
+        text: { type: 'plain_text', text: FEEDBACK_VOTES[vote] },
+        value: runId,
+      })),
+    ],
   };
 }
 
@@ -252,6 +267,8 @@ export async function postMessage(
     choices?: QuestionChoices;
     feedbackRunId?: string;
     resumeStopRunId?: string;
+    /** Adds Create MR to the vote's buttons. */
+    createChangeRunId?: string;
     delivery: DeliveryMetadata;
   },
 ): Promise<PostResult> {
@@ -285,7 +302,7 @@ export async function postMessage(
               },
             ]
           : []),
-        ...(args.feedbackRunId ? [feedbackBlock(args.feedbackRunId)] : []),
+        ...(args.feedbackRunId ? [answerBlock(args.feedbackRunId, args.createChangeRunId)] : []),
       ] as never,
       metadata: deliveryMetadata(args.delivery),
     });

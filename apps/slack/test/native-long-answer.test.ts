@@ -184,6 +184,38 @@ describe('long answer delivery in the Slack adapter', () => {
     });
   });
 
+  it('keeps the Create MR button on the preview, and only for the run that answered', async () => {
+    const { deliver, postMessage } = await setup();
+    const runId = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+    const buttons = { runId, feedbackRunId: runId, createChangeRunId: runId };
+    for (const other of ['not-a-run', '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e91'])
+      expect((await deliver({ ...buttons, createChangeRunId: other })).status).toBe(503);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect((await deliver(buttons)).status).toBe(200);
+    const [args] = postMessage.mock.calls[0] as unknown as [
+      { blocks: Array<{ elements?: Array<{ action_id?: string; value?: string }> }> },
+    ];
+    expect(args.blocks.at(-1)?.elements?.[0]).toMatchObject({
+      action_id: 'create_change',
+      value: runId,
+    });
+  });
+
+  it('leaves Create MR out when the requester got only the preview', async () => {
+    const { deliver, postMessage } = await setup({
+      complete: async () => {
+        throw new Error('socket hang up');
+      },
+    });
+    const runId = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+    expect((await deliver({ runId, feedbackRunId: runId, createChangeRunId: runId })).status).toBe(
+      200,
+    );
+    const blocks = JSON.stringify(postMessage.mock.calls[0]);
+    expect(blocks).toContain('answer_feedback:up');
+    expect(blocks).not.toContain('create_change');
+  });
+
   it('posts the preview with a failure notice when the upload fails, without a retry', async () => {
     let completions = 0;
     const { deliver, postMessage, order } = await setup({

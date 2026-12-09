@@ -130,6 +130,11 @@ export function startNativeAgentServer(options: {
             throw new CoordinatorError(400, 'invalid_body');
           result = await options.agents.resumeStop(b as NativeAgentInput, b.stoppedRunId);
           break;
+        case '/agents/create-change':
+          if (typeof b.answerRunId !== 'string' || !/^[0-9a-f-]{36}$/.test(b.answerRunId))
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.createChange(b as NativeAgentInput, b.answerRunId);
+          break;
         case '/agents/start':
           result =
             (await options.agents.digestCommand(b as NativeAgentInput, b.newThread === true)) ??

@@ -212,3 +212,36 @@ it('answers a digest command with its fixed reply and starts any other request',
   expect(await start()).toEqual({ runId: 'run', owner: 'owner' });
   expect(started).toEqual([[{ text: '<@UBOT> watch !7' }, false]]);
 });
+
+it('takes a Create MR click only with the answer run it names', async () => {
+  const clicked: unknown[][] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      createChange: async (...args: unknown[]) => {
+        clicked.push(args);
+        return { runId: 'r', owner: 'o' };
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const answerRunId = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+  const click = (body: object) =>
+    fetch(`http://127.0.0.1:${app.port}/agents/create-change`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  for (const bad of [undefined, 7, 'run', `${answerRunId}0`])
+    expect((await click({ userId: 'U1', answerRunId: bad })).status).toBe(400);
+  expect(clicked).toEqual([]);
+  const response = await click({ userId: 'U1', answerRunId });
+  expect(await response.json()).toEqual({ runId: 'r', owner: 'o' });
+  expect(clicked).toEqual([[{ userId: 'U1', answerRunId }, answerRunId]]);
+});
