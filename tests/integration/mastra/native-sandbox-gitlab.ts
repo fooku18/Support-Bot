@@ -797,6 +797,14 @@ export function serveGitlab(options: {
       url.pathname.endsWith('/git-receive-pack');
     entry.service = receive ? 'receive-pack' : 'upload-pack';
     entry.project = project.id;
+    const headsBefore =
+      receive && req.method === 'POST'
+        ? new Map(
+            mrs
+              .filter((m) => m.projectId === project.id)
+              .map((m) => [m, head(project, m.source_branch)]),
+          )
+        : null;
     const child = spawn('git', ['http-backend'], {
       env: {
         ...gitEnv,
@@ -833,6 +841,13 @@ export function serveGitlab(options: {
         else res.setHeader(name, value);
       }
       res.writeHead(status).end(data.subarray(boundary + 4));
+      // As GitLab does: a push to a merge request's source branch resolves
+      // the pusher's (the token user's) pending To-Dos on that merge request.
+      for (const [mr, before] of headsBefore ?? [])
+        if (head(project, mr.source_branch) !== before)
+          for (const todo of todos)
+            if (todo.projectId === project.id && todo.iid === mr.iid && todo.state === 'pending')
+              todo.state = 'done';
       // Each push: the branch heads it left.
       if (receive && req.method === 'POST')
         options.record({

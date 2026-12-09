@@ -8,6 +8,18 @@ export class CoordinatorError extends Error {
   }
 }
 
+/**
+ * The Slack adapter verified that a requester has no authority in the thread
+ * any more (they left its channel). A transient Slack failure stays a plain
+ * error, tried again.
+ */
+export class AuthorityDenied extends Error {
+  constructor() {
+    super('requester authority denied');
+    this.name = 'AuthorityDenied';
+  }
+}
+
 export function mastraErrorId(error: { id?: unknown; domain?: unknown }): string | undefined {
   return typeof error.domain === 'string' &&
     typeof error.id === 'string' &&

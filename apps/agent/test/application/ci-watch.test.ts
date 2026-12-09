@@ -3443,6 +3443,22 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(readyCalls).toHaveLength(1);
   });
 
+  it("keeps a mention's ready merge request ready through the CI fix runs that continue its watch", async () => {
+    mr = { ...mr, draft: false, title: 'Fix' };
+    const p = draftPoller();
+    publish(p, A, false, { keepReady: true });
+    // The fix run's publication continues the watch: still ready.
+    publish(p, B, true);
+    expect(watchNow()?.keepReady).toBe(true);
+    mr.sha = B;
+    pipeline(101, B, 'success');
+    await p.pass(hooks);
+    expect(readyCalls).toEqual([]);
+    // A person's new request starts a new watch, which the mention no longer holds.
+    publish(p, C, false);
+    expect(watchNow()?.keepReady).toBeUndefined();
+  });
+
   it('says so when GitLab left a reviewer out, and when the MR was already ready', async () => {
     readyAnswer = async () => marked({ reviewers: [] });
     let p = draftPoller(['codereviewer', 'jane']);

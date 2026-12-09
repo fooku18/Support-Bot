@@ -1793,6 +1793,20 @@ describe('native source authority', () => {
     expect(await check()).not.toBe(200);
     expect(members).toHaveBeenCalledTimes(2);
   });
+
+  it('answers a verified revocation with 403, and a Slack failure with 503', async () => {
+    // The requester left the channel: a definite answer.
+    const left = await stepChecks([]);
+    expect(await left.check()).toBe(403);
+    // The roster can't be read: maybe later.
+    const failing = await stepChecks(['U1']);
+    failing.members.mockImplementation(async () => ({
+      ok: false,
+      members: undefined as unknown as string[],
+      response_metadata: {},
+    }));
+    expect(await failing.check()).toBe(503);
+  });
 });
 
 /**

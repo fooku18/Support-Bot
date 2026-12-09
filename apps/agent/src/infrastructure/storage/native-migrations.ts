@@ -178,7 +178,8 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
   },
   {
     // CODING_MR_MENTIONS: what the mention pass did with each To-Do of the
-    // channel token's user, so a To-Do is answered at most once.
+    // channel token's user, so a To-Do is answered at most once; a `queued`
+    // one waits for its thread, also once GitLab no longer lists it.
     name: '0009-gitlab-mentions',
     up: (client) =>
       client.query(`
@@ -188,8 +189,9 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           note_id bigint,
           project_id bigint NOT NULL,
           mr_iid integer NOT NULL,
-          outcome text NOT NULL CHECK (outcome IN ('admitted','refused_scope','refused_access',
-            'refused_authority','ignored_own','failed','done')),
+          assignment_id text NOT NULL,
+          outcome text NOT NULL CHECK (outcome IN ('queued','admitted','refused_scope',
+            'refused_access','refused_authority','ignored_own','failed','done')),
           run_id uuid REFERENCES native_agents.requests,
           created_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (host, todo_id))`),

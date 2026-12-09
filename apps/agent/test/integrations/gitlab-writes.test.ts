@@ -1180,6 +1180,20 @@ describe('the operations of GitLab mentions (contract v13)', () => {
     });
   });
 
+  it('names no one at the write boundary, also in an argument built past validation', () => {
+    const validated = reply({ body: 'x' });
+    const forged = {
+      ...validated,
+      body: 'Done `@dev` for **x**@all &#64;lead',
+    } as typeof validated;
+    expect(buildGitlabRequest(forged, { reply: true })).toMatchObject({
+      body: {
+        kind: 'json',
+        value: { body: 'Done `@\u2060dev` for **x**@\u2060all &#64;\u2060lead' },
+      },
+    });
+  });
+
   it.each<[string, string, Record<string, unknown>, RegExp]>([
     ['another To-Do action', 'list_todos', { action: 'assigned' }, /action must be one of/],
     ['a To-Do type', 'list_todos', { action: 'mentioned', type: 'Issue' }, /unknown argument/],
@@ -1262,6 +1276,37 @@ describe('the operations of GitLab mentions (contract v13)', () => {
       },
     ]).data as Array<{ id: string; notes: Array<Record<string, unknown>> }>;
     expect(discussion[0]!.id).toBe(DISCUSSION);
+    // The model's read is bounded; the mention pass's trusted read keeps
+    // every note and row, so a comment it misses is really not there.
+    const crowded = Array.from({ length: 100 }, (_, d) => ({
+      id: d.toString(16).padStart(40, '0'),
+      notes: Array.from({ length: d === 99 ? 150 : 1 }, (_, n) => ({
+        id: d * 1000 + n + 1,
+        body: 'y'.repeat(2000),
+        system: false,
+        author: { id: 9, username: 'dev' },
+      })),
+    }));
+    const read = (trusted: boolean) =>
+      normalizeGitlabOutput({
+        operation: 'get_merge_request_discussions',
+        project: '4242',
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(crowded),
+        page: 1,
+        per_page: 100,
+        ...(trusted ? { trusted: true } : {}),
+      });
+    const model = read(false);
+    expect(model.truncated).toBe(true);
+    expect((model.data as unknown[]).length).toBeLessThan(100);
+    const trusted = read(true);
+    expect(trusted.truncated).toBe(false);
+    const rows = trusted.data as Array<{ notes: unknown[]; notes_truncated?: true }>;
+    expect(rows).toHaveLength(100);
+    expect(rows[99]!.notes).toHaveLength(150);
+    expect(rows.some((row) => row.notes_truncated)).toBe(false);
     expect(discussion[0]!.notes[0]).toMatchObject({
       id: 99,
       body: '@bot rename it',

@@ -105,6 +105,7 @@ import {
   MAX_PUBLISH_TITLE,
   publishCheckout,
   resumeTaskMergeRequest,
+  UnpublishedCheckoutChanges,
   publishCiEvidence,
   type MediaFile,
   verificationSection,
@@ -215,6 +216,9 @@ export const SANDBOX_TOOLS = [
   'record_video',
   'provide_git_dependency',
 ] as const;
+
+/** The tools a mention run doesn't get: they acquire another repository. */
+export const MENTION_WITHOUT = ['clone_repository', 'provide_git_dependency'] as const;
 
 /** The workspace tools that read; before the plan is confirmed they read the mirror. */
 const READ_TOOLS = new Set<string>([
@@ -483,9 +487,21 @@ export interface SandboxToolsContext extends CodingContext {
    * comment asks to change. The comment approves the change for this run
    * (nothing goes to the plan record); `publish` takes only its checkout,
    * which is resumed or cloned again from its branch before the first step.
-   * A ready merge request stays ready.
+   * A ready merge request stays ready. `targetBranch` is the branch it was
+   * opened for: a retargeted one is refused.
    */
-  mention?: { projectId: number; mrIid: number };
+  mention?: { projectId: number; mrIid: number; targetBranch: string };
+  /**
+   * A mention run's checkout holds changes its last publication didn't
+   * publish: the run answers with the fixed `unavailable` refusal (durable,
+   * before any step), whatever its model says.
+   */
+  mentionUnavailable?(): Promise<void>;
+  /**
+   * A mention run, or a CI fix run continuing a mention's watch: `publish`
+   * keeps a ready merge request ready.
+   */
+  keepReady?: true;
   review?: { model(): ModelBinding; outputTokens: number };
 }
 
@@ -757,6 +773,17 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   };
   // A mention run's approval is the comment: it holds for this run only.
   const confirmed = () => context.mention !== undefined || currentConfirmation() !== null;
+  /**
+   * A mention run acquires no repository: a comment's author may reach only
+   * what the thread's requester already cloned, never another project the
+   * channel's GitLab access can read.
+   */
+  const refuseAcquisition = () => {
+    if (context.mention)
+      throw new SandboxRefusal(
+        `Refused: a run for a GitLab comment works only in the merge request's checkout (and the checkouts this thread already has); it clones or provides no other repository.`,
+      );
+  };
   // A mention run's checkout, before any step: why it can't be changed, or null.
   let mentionProblem: string | null = null;
   if (context.mention) {
@@ -781,8 +808,16 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       );
     } catch (error) {
       context.signal.throwIfAborted();
-      mentionProblem = `Refused: the merge request's checkout can't be prepared (${error instanceof Error ? context.redact(error.message).slice(0, 300) : 'error'}). Change nothing; say so in your answer.`;
-      context.log.warn(`mention checkout refused workspace=${context.workspaceId.slice(0, 16)}`);
+      if (error instanceof UnpublishedCheckoutChanges) {
+        // Its reply is the fixed refusal: the Slack thread's work stays unpublished.
+        await context.mentionUnavailable?.();
+        mentionProblem =
+          "Refused: the merge request's checkout has changes from the Slack thread that were never published, so this comment can't be taken on here. Change nothing and make no more tool calls; answer in one short sentence that the change has to go on in the Slack thread.";
+      } else
+        mentionProblem = `Refused: the merge request's checkout can't be prepared (${error instanceof Error ? context.redact(error.message).slice(0, 300) : 'error'}). Change nothing; say so in your answer.`;
+      context.log.warn(
+        `mention checkout refused workspace=${context.workspaceId.slice(0, 16)}${error instanceof UnpublishedCheckoutChanges ? ' unpublished_changes' : ''}`,
+      );
     }
   }
   const rules = new RepositoryRules({
@@ -1585,7 +1620,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                 beforeRemote,
                 transportUrl: context.transportUrl,
                 draft: context.draftMergeRequests !== undefined,
-                ...(context.mention ? { keepReady: true } : {}),
+                ...(context.mention || context.keepReady ? { keepReady: true } : {}),
               },
               { project: record.projectId, title: args.title, description },
             );
@@ -1865,6 +1900,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         ref: z.string().optional(),
       }),
       execute: async (args) => {
+        refuseAcquisition();
         if (!confirmed()) {
           await precheck({ authorize: true });
           const { outcome, record } = await mirror.cloneRecord(args.project, args.ref);
@@ -2424,6 +2460,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       inputSchema: z.object({ project: z.union([z.string(), z.number()]) }),
       execute: (args) =>
         sandboxed(async (s) => {
+          refuseAcquisition();
           const reference = parseProjectRef(args.project, 'provide_git_dependency');
           const lookup = await hintProjectPaths(
             await context.gitlab({ kind: 'get_project', project: reference }),
@@ -2520,8 +2557,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       : {}),
   };
 
-  // A mention run asks nobody: its answer is the reply on GitLab.
-  if (context.mention) delete tools.propose_plan;
+  // A mention run asks nobody: its answer is the reply on GitLab. It works
+  // only in checkouts the thread already has (`refuseAcquisition`).
+  if (context.mention) for (const name of ['propose_plan', ...MENTION_WITHOUT]) delete tools[name];
 
   // A run of a thread with a confirmed plan holds the sandbox's lifecycle lock
   // for its whole duration, so no sweeper suspends it between the run's steps;

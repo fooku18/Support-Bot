@@ -152,6 +152,13 @@ type ThreadState = {
   questionTool?: 'propose_plan';
 };
 
+/** Slack verified that a requester has no authority in the thread any more. */
+class AuthorityDenied extends Error {
+  constructor() {
+    super('requester membership revoked');
+  }
+}
+
 class NativeTransportRefusal extends Error {
   constructor(readonly code: string) {
     super('native request refused');
@@ -306,7 +313,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const member = reuseMembership
       ? await stepMember(installation, identity)
       : await isChannelMember(installation, identity.channelId, identity.userId);
-    if (!member) throw new Error('requester membership revoked');
+    if (!member) throw new AuthorityDenied();
     let cursor: string | undefined;
     let root = false;
     let source: ReplyPage['messages'][number] | undefined;
@@ -682,8 +689,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         const reason = error instanceof SyntaxError ? error.name : safeErrorSummary(error);
         log.warn(`native adapter refused route=${route} reason=${reason}`);
       }
-      if (!res.headersSent) res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
-      else res.destroy();
+      // A verified revocation is a definite answer (403); any other failure may pass (503).
+      if (res.headersSent) res.destroy();
+      else if (error instanceof AuthorityDenied && req.url === '/native-authority/check')
+        res.writeHead(403).end('{"error":"authority_denied"}');
+      else res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
     }
   }
   const close = () =>

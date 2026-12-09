@@ -5,15 +5,22 @@
  * the channel token's own user. Each To-Do is answered at most once:
  *
  * - a comment by the token's own user is ignored;
- * - a merge request without an open task record gets the fixed scope refusal;
+ * - a merge request without an open task record of this assignment gets the
+ *   fixed scope refusal (another bot user's task merge request is out of
+ *   scope; one of another assignment with the same token user is left to
+ *   that assignment's pass);
  * - an author below the Developer role gets the fixed access refusal;
- * - otherwise a run is admitted in the merge request's thread, as its
- *   original requester, with the comment as its run-scoped approval. A busy
- *   thread leaves the To-Do pending for a later pass; a refused admission
- *   gets the fixed authority refusal.
+ * - otherwise the mention is queued, then a run is admitted in the merge
+ *   request's thread, as its original requester, with the comment as its
+ *   run-scoped approval. A busy thread keeps it queued: later passes admit it
+ *   from the table, also once GitLab no longer lists its To-Do (a push of
+ *   the token's user resolves its pending To-Dos on that merge request). A
+ *   refused admission gets the fixed authority or unavailable refusal.
  *
  * The outcome is recorded before a refusal is sent and before the To-Do is
- * marked done, so a restart neither answers twice nor loses a To-Do.
+ * marked done, so a restart neither answers twice nor loses a To-Do. A
+ * comment the discussions don't show conclusively (cut off, or past the
+ * pages searched) records nothing: the To-Do stays pending.
  */
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
@@ -23,11 +30,13 @@ import {
   mentionPrompt,
   noteIdFromTodoUrl,
   type GitlabMention,
+  type MentionPromptNote,
 } from '../../domain/publication/mentions.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import { readPlanConfirmation } from '../../domain/sandbox/plan.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import {
+  queuedMentions,
   recordMention,
   recordedMentions,
   type MentionOutcome,
@@ -48,9 +57,13 @@ import type { AssignedGitlab } from './task-completion.js';
 export const MENTION_PASS_MS = 60 * 1000;
 /** To-Dos read per action and assignment in one pass. */
 const TODO_PAGE = 50;
-/** Discussions read per page, and the most pages searched for a comment. */
-const DISCUSSION_PAGE = 100;
-const DISCUSSION_PAGES = 10;
+/**
+ * Discussions read per page, and the most pages searched for a comment: a
+ * small page stays within the runtime's answer bound (whole notes, unlike
+ * the model's read), so a long discussion is rarely cut off.
+ */
+const DISCUSSION_PAGE = 20;
+const DISCUSSION_PAGES = 50;
 
 /** What the admission of a mention run decided. */
 export type MentionAdmission =
@@ -101,6 +114,19 @@ const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, 200);
 const positive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+/** A discussion note as the mention prompt shows it. */
+const promptNote = (entry: Note): MentionPromptNote => ({
+  id: entry.id,
+  author: entry.author.username,
+  body: entry.body,
+  ...(entry.position?.new_path || entry.position?.old_path
+    ? { path: (entry.position.new_path ?? entry.position.old_path)! }
+    : {}),
+  ...(positive(entry.position?.new_line ?? entry.position?.old_line)
+    ? { line: (entry.position?.new_line ?? entry.position?.old_line)! }
+    : {}),
+});
 
 function ok(result: GitlabNormalizedResult, what: string): unknown {
   if (!result.ok)
@@ -216,12 +242,22 @@ export class GitlabMentions {
         });
       }
     }
-    if (!todos.size) return;
     const recorded = await recordedMentions(hooks.db, assignment.host, [...todos.keys()]);
+    // Queued mentions whose To-Do GitLab no longer lists are answered too.
+    for (const queued of await queuedMentions(hooks.db, assignment.host, assignment.instanceId))
+      if (!todos.has(queued.todoId))
+        todos.set(queued.todoId, {
+          id: queued.todoId,
+          projectId: queued.projectId,
+          mrIid: queued.mrIid,
+          noteId: queued.noteId,
+          url: '',
+        });
     for (const todo of todos.values()) {
       if (hooks.halted()) return;
       // Recorded: only marking it done is left (a restart, or a failed mark).
-      if (recorded.has(todo.id)) {
+      const outcome = recorded.get(todo.id);
+      if (outcome !== undefined && outcome !== 'queued') {
         await this.done(assignment, todo);
         continue;
       }
@@ -243,6 +279,7 @@ export class GitlabMentions {
         noteId,
         projectId: todo.projectId,
         mrIid: todo.mrIid,
+        assignmentId: assignment.instanceId,
         outcome,
         runId,
       });
@@ -251,6 +288,7 @@ export class GitlabMentions {
       if (await record('failed')) await this.done(assignment, todo);
       return;
     }
+    // Null only when the merge request's discussions conclusively lack it.
     const found = await this.discussion(assignment, todo.projectId, todo.mrIid, todo.noteId);
     if (found === null) {
       if (await record('failed')) await this.done(assignment, todo);
@@ -276,6 +314,19 @@ export class GitlabMentions {
       mrIid: todo.mrIid,
     });
     if (row === null || row.status !== 'open') return refuse('refused_scope', 'scope');
+    // Only this assignment's task merge request: its credential and thread.
+    if (row.assignmentId !== assignment.instanceId) {
+      const thread = parseTaskKey(row.taskKey);
+      const owner = thread && {
+        host: assignment.host,
+        teamId: thread.teamId,
+        channelId: thread.channelId,
+        instanceId: row.assignmentId,
+      };
+      // The same token user: the To-Do is that assignment's too, its pass answers it.
+      if (owner && (await this.own(owner)) === (await this.own(assignment))) return;
+      return refuse('refused_scope', 'scope');
+    }
     if ((await this.access(assignment, todo.projectId, note.author.id)) < MENTION_MIN_ACCESS)
       return refuse('refused_access', 'access');
     const mention: GitlabMention = {
@@ -287,6 +338,7 @@ export class GitlabMentions {
       userId: note.author.id,
       username: note.author.username,
       assignmentId: row.assignmentId,
+      targetBranch: row.targetBranch,
     };
     const mr = ok(
       await this.call(assignment, 'get_merge_request', {
@@ -303,25 +355,17 @@ export class GitlabMentions {
       mrUrl: row.mrUrl,
       title: typeof mr.title === 'string' ? mr.title : '',
       description: typeof mr.description === 'string' ? mr.description : '',
-      notes: notes
-        .filter((entry) => !entry.system)
-        .map((entry) => ({
-          id: entry.id,
-          author: entry.author.username,
-          body: entry.body,
-          ...(entry.position?.new_path || entry.position?.old_path
-            ? { path: (entry.position.new_path ?? entry.position.old_path)! }
-            : {}),
-          ...(positive(entry.position?.new_line ?? entry.position?.old_line)
-            ? { line: (entry.position?.new_line ?? entry.position?.old_line)! }
-            : {}),
-        })),
+      comment: promptNote(note),
+      notes: notes.filter((entry) => !entry.system && entry.id !== note.id).map(promptNote),
       plan: plan ? JSON.stringify(plan) : null,
     });
+    // Queued before its admission: a busy thread keeps it for a later pass,
+    // even once GitLab no longer lists its To-Do.
+    if (!(await record('queued'))) return;
     const admitted = await hooks.admit(row, mention, prompt);
     if (admitted.outcome === 'busy') {
       this.options.log.info(
-        `gitlab mention waits todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} reason=${admitted.reason}`,
+        `gitlab mention queued todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} reason=${admitted.reason}`,
       );
       return;
     }
@@ -346,11 +390,16 @@ export class GitlabMentions {
   }
 
   /**
-   * A mention run's answer, as the one reply in the comment's discussion,
-   * through the assignment of the merge request's publication. The reply's
-   * note ID; throws when GitLab did not confirm it (it is never sent again).
+   * A mention run's answer (or its fixed refusal), as the one reply in the
+   * comment's discussion, through the assignment of the merge request's
+   * publication. The reply's note ID; throws when GitLab did not confirm it
+   * (it is never sent again).
    */
-  async replyToRun(taskKey: string, mention: GitlabMention, body: string): Promise<number> {
+  async replyToRun(
+    taskKey: string,
+    mention: GitlabMention,
+    reply: { body: string } | { refusal: MentionRefusal },
+  ): Promise<number> {
     const thread = parseTaskKey(taskKey);
     if (!thread) throw new Error('the run names no thread');
     const data = ok(
@@ -366,7 +415,7 @@ export class GitlabMentions {
           project: mention.projectId,
           merge_request_iid: mention.mrIid,
           discussion_id: mention.discussionId,
-          body,
+          ...reply,
         },
       ),
       'the reply was not sent',
@@ -375,7 +424,12 @@ export class GitlabMentions {
     return data.id;
   }
 
-  /** The comment's discussion and the comment, or null when it isn't on the merge request. */
+  /**
+   * The comment's discussion and the comment (a trusted read: the model's
+   * bounds trim nothing), or null when the merge request's discussions
+   * conclusively lack it. Throws when they don't show it conclusively (an
+   * answer cut off, or more pages than searched): the To-Do stays pending.
+   */
   private async discussion(
     assignment: Assignment,
     projectId: number,
@@ -383,18 +437,18 @@ export class GitlabMentions {
     noteId: number,
   ): Promise<{ discussionId: string; notes: Note[]; note: Note } | null> {
     for (let page = 1; page <= DISCUSSION_PAGES; page++) {
-      const data = ok(
-        await this.call(assignment, 'get_merge_request_discussions', {
-          project: String(projectId),
-          merge_request_iid: mrIid,
-          page,
-          per_page: DISCUSSION_PAGE,
-        }),
-        'the discussions could not be read',
-      );
+      const result = await this.call(assignment, 'get_merge_request_discussions', {
+        project: String(projectId),
+        merge_request_iid: mrIid,
+        page,
+        per_page: DISCUSSION_PAGE,
+      });
+      const data = ok(result, 'the discussions could not be read');
       const discussions = Array.isArray(data) ? (data as unknown[]) : [];
+      let cut = result.truncated;
       for (const entry of discussions) {
-        const discussion = entry as { id?: unknown; notes?: unknown };
+        const discussion = entry as { id?: unknown; notes?: unknown; notes_truncated?: unknown };
+        if (discussion.notes_truncated === true) cut = true;
         const notes = (Array.isArray(discussion.notes) ? discussion.notes : []).filter(
           (n): n is Note => {
             const note = n as Partial<Note> | null;
@@ -410,9 +464,10 @@ export class GitlabMentions {
         if (note && typeof discussion.id === 'string')
           return { discussionId: discussion.id, notes, note };
       }
+      if (cut) throw new Error('the discussions were cut off; the comment stays pending');
       if (discussions.length < DISCUSSION_PAGE) return null;
     }
-    return null;
+    throw new Error(`the comment is not in the first ${DISCUSSION_PAGES} discussion pages`);
   }
 
   private async own(assignment: Assignment): Promise<number> {

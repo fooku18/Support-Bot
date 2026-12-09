@@ -208,8 +208,10 @@ async function gitlabCall(
     ...('page' in operation ? { page: operation.page } : {}),
     ...('per_page' in operation ? { per_page: operation.per_page } : {}),
     ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
-    // A trusted read: the pipeline watch and the status message read the head pipeline.
+    // A trusted read: the pipeline watch and the status message read the head
+    // pipeline; the mention pass reads whole discussions.
     headPipeline: true,
+    trusted: true,
     textMeta: response.textMeta,
   });
 }

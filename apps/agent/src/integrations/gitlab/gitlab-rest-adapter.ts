@@ -26,6 +26,7 @@ import {
   mergeRequestTitle,
   MERGE_REQUEST_STATE_CHANGES,
   MENTION_REFUSALS,
+  neutralizeMentions,
   withoutDraftPrefix,
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
@@ -315,7 +316,11 @@ export function buildGitlabRequest(
         {
           kind: 'json',
           value: {
-            body: 'body' in validated ? validated.body : MENTION_REFUSALS[validated.refusal],
+            // The write boundary: no `@` of a run's reply names anyone.
+            body:
+              'body' in validated
+                ? neutralizeMentions(validated.body)
+                : MENTION_REFUSALS[validated.refusal],
           },
         },
         `merge_request !${validated.merge_request_iid} reply${at}`,
@@ -1316,6 +1321,12 @@ function normalizeAnswer(args: {
    * status message reads it). The model-facing answer stays without it.
    */
   headPipeline?: boolean;
+  /**
+   * Trusted (controller) reads only: a merge request's discussions keep every
+   * row and every note, unbounded by the model's limits (the mention pass
+   * looks a comment up in them).
+   */
+  trusted?: boolean;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
 }): GitlabNormalizedResult {
@@ -1391,11 +1402,13 @@ function normalizeAnswer(args: {
     };
   }
   try {
+    const unbounded = args.trusted === true && args.operation === 'get_merge_request_discussions';
     const normalized = normalizeOperationPayload(
       args.operation,
       parsed,
       args.scope,
       args.headPipeline === true,
+      unbounded,
     );
     let data = normalized.data;
     let truncated = normalized.truncated;
@@ -1448,7 +1461,7 @@ function normalizeAnswer(args: {
         truncated = true;
       }
       data = listed;
-    } else if (Array.isArray(data)) {
+    } else if (Array.isArray(data) && !unbounded) {
       const sizes = data.map((row) => JSON.stringify(row).length + 1);
       let size = sizes.reduce((sum, rowSize) => sum + rowSize, 1);
       let kept = data.length;
@@ -1473,7 +1486,7 @@ function normalizeAnswer(args: {
         data = data.slice(0, kept);
         truncated = true;
       }
-    } else if (JSON.stringify(data).length > MAX_MODEL_BYTES) truncated = true;
+    } else if (!unbounded && JSON.stringify(data).length > MAX_MODEL_BYTES) truncated = true;
     if (truncated && !warnings.some((w) => w.includes('truncated') || w.includes('omitted'))) {
       warnings.push('output truncated to the model bound with explicit markers');
     }
@@ -1740,6 +1753,7 @@ function normalizeOperationPayload(
   parsed: unknown,
   scope?: string,
   headPipeline = false,
+  unbounded = false,
 ): { data: unknown; truncated: boolean; warnings: string[] } {
   const warnings: string[] = [];
   // A write answers with the one object it created or changed.
@@ -1750,7 +1764,7 @@ function normalizeOperationPayload(
     throw new Error('unexpected GitLab response shape');
   if (Array.isArray(parsed)) {
     const { items, truncated } = truncateCollection(parsed);
-    const data = items.map((entry) => boundEntry(operation, entry, scope, headPipeline));
+    const data = items.map((entry) => boundEntry(operation, entry, scope, headPipeline, unbounded));
     if (truncated)
       warnings.push(
         `collection truncated to ${MAX_COLLECTION_ITEMS} items with an explicit marker`,
@@ -1884,6 +1898,7 @@ function boundEntry(
   entry: unknown,
   scope?: string,
   headPipeline = false,
+  unbounded = false,
 ): unknown {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
   const bounded: Record<string, unknown> = { ...(entry as Record<string, unknown>) };
@@ -2020,8 +2035,10 @@ function boundEntry(
       return {
         id: bounded.id,
         individual_note: bounded.individual_note,
-        notes: notes.slice(0, MAX_COLLECTION_ITEMS).map((note) => discussionNote(note)),
-        ...(notes.length > MAX_COLLECTION_ITEMS ? { notes_truncated: true } : {}),
+        notes: (unbounded ? notes : notes.slice(0, MAX_COLLECTION_ITEMS)).map((note) =>
+          discussionNote(note),
+        ),
+        ...(!unbounded && notes.length > MAX_COLLECTION_ITEMS ? { notes_truncated: true } : {}),
       };
     }
     case 'list_todos':

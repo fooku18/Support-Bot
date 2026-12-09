@@ -684,7 +684,7 @@ export function replaceWatch(
  * publication (`fixRun`) continues the watch: the attempts and the fix
  * stay, so the poller sees the fix published. Any other run's publication
  * starts a new watch (attempts 0), also over an existing one: a person
- * asked for this change.
+ * asked for this change. A continued watch keeps `keepReady`.
  */
 export function watchPublication(
   previous: CiWatch | null,
@@ -740,6 +740,9 @@ export function watchPublication(
     // A fix run is admitted for the requester who asked for the change.
     thread: continued ? previous.thread : publication.thread,
     ended: null,
-    ...(publication.keepReady ? { keepReady: true as const } : {}),
+    // A fix run's publication continues a mention's watch: still ready.
+    ...(publication.keepReady || (continued && previous.keepReady)
+      ? { keepReady: true as const }
+      : {}),
   };
 }

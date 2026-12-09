@@ -203,6 +203,20 @@ export type MentionRefusal = keyof typeof MENTION_REFUSALS;
 const DISCUSSION_ID = /^[0-9a-f]{40}$/;
 /** A line GitLab would run as a quick action (`/merge`, `/approve`): a slash at its start. */
 export const QUICK_ACTION_LINE = /^[ \t]*\//m;
+/** The forms of `@` GitLab's rendered text shows as one: the sign and its HTML entities. */
+const AT_SIGN = /@|&(?:#0*64|#[xX]0*40|commat);/g;
+/**
+ * A reply's text with no `@` that can name anyone: a word joiner (U+2060)
+ * follows every `@` (or an entity of it) that a name could follow, wherever
+ * it stands (in code, after Markdown emphasis, in a link). GitLab reads a
+ * reference only when the name follows the sign directly, so no user, group
+ * or `@all` is notified. Idempotent: a neutralized text stays as it is.
+ */
+export function neutralizeMentions(text: string): string {
+  return text.replace(AT_SIGN, (sign, offset: number) =>
+    /[A-Za-z0-9_.-]/.test(text.charAt(offset + sign.length)) ? `${sign}\u2060` : sign,
+  );
+}
 
 const DRAFT_TITLE_PREFIX = 'Draft: ';
 const DRAFT_MARK = /^[ \t\n\v\f\r]*(?:\[draft\]|\(draft\)|draft:)\s*/i;
@@ -1643,7 +1657,7 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
           );
         return { kind: operation, ...where, refusal: input.refusal as MentionRefusal };
       }
-      const body = input.body;
+      const body = typeof input.body === 'string' ? neutralizeMentions(input.body) : input.body;
       if (typeof body !== 'string' || body.trim() === '' || body.length > MAX_REPLY_BODY)
         throw new GitlabOperationError(
           `${operation}: body must be a non-empty text of at most ${MAX_REPLY_BODY} characters`,

@@ -102,7 +102,7 @@ export function createNativeAgentAuthority(
           agent: NATIVE_AGENT_VERSION,
           ...(fixRunSlug(identity.eventId) ? { fixRequirements: 2 } : {}),
           // A mention run has the coding tools only and answers on GitLab.
-          ...(identity.mention ? { mention: 1 } : {}),
+          ...(identity.mention ? { mention: 2 } : {}),
           // Only a coding deployment's runs carry it, so coding off keeps the hash.
           ...(options.coding ? { coding: options.coding.version } : {}),
         }),

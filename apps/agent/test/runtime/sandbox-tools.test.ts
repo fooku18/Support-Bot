@@ -36,6 +36,7 @@ import {
 import {
   composeProjectName,
   createSandboxBinding,
+  MENTION_WITHOUT,
   SANDBOX_TOOLS,
   type PlanResume,
   type SandboxToolsContext,
@@ -224,6 +225,19 @@ describe('the sandbox tool list', () => {
     t.confirm();
     await t.nextRun();
     expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
+  });
+
+  it('gives a mention run no tool that acquires another repository, and no plan question', async () => {
+    const t = await toolsFixture();
+    t.confirm();
+    await t.nextRun({ mention: { projectId: 42, mrIid: 3, targetBranch: 'main' } });
+    const tools = Object.keys(t.binding().tools);
+    expect(tools).toEqual(
+      SANDBOX_TOOLS.filter(
+        (name) => name !== 'propose_plan' && !(MENTION_WITHOUT as readonly string[]).includes(name),
+      ),
+    );
+    expect(MENTION_WITHOUT).toEqual(['clone_repository', 'provide_git_dependency']);
   });
 });
 

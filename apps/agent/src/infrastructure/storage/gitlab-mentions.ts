@@ -2,11 +2,16 @@
  * `native_agents.gitlab_mentions` (`CODING_MR_MENTIONS=on`): what the mention
  * pass did with each To-Do of the channel token's user, keyed by host and
  * To-Do ID. An outcome is recorded before its reply is sent and before the
- * To-Do is marked done, so a To-Do is answered at most once.
+ * To-Do is marked done, so a To-Do is answered at most once. A mention is
+ * `queued` before its run is admitted: a busy thread keeps it, and later
+ * passes admit it from this table, also when GitLab no longer lists its
+ * To-Do (a push of the token's user resolves its pending To-Dos on that
+ * merge request).
  */
 import type { Pool } from 'pg';
 
 export const MENTION_OUTCOMES = [
+  'queued',
   'admitted',
   'refused_scope',
   'refused_access',
@@ -24,8 +29,18 @@ export interface MentionRecord {
   noteId: number | null;
   projectId: number;
   mrIid: number;
+  /** The GitLab instance whose token user the To-Do belongs to. */
+  assignmentId: string;
   outcome: MentionOutcome;
   runId: string | null;
+}
+
+/** A queued mention, admitted on a later pass. */
+export interface QueuedMention {
+  todoId: number;
+  noteId: number | null;
+  projectId: number;
+  mrIid: number;
 }
 
 type Db = Pick<Pool, 'query'>;
@@ -45,21 +60,51 @@ export async function recordedMentions(
   return new Map(found.rows.map((r) => [Number(r.todo_id), r.outcome]));
 }
 
+/** The queued mentions of one instance's token user, oldest first. */
+export async function queuedMentions(
+  db: Db,
+  host: string,
+  assignmentId: string,
+): Promise<QueuedMention[]> {
+  const found = await db.query<{
+    todo_id: string | number;
+    note_id: string | number | null;
+    project_id: string | number;
+    mr_iid: number;
+  }>(
+    `SELECT todo_id, note_id, project_id, mr_iid FROM native_agents.gitlab_mentions
+     WHERE host=$1 AND assignment_id=$2 AND outcome='queued' ORDER BY created_at, todo_id`,
+    [host, assignmentId],
+  );
+  return found.rows.map((r) => ({
+    todoId: Number(r.todo_id),
+    noteId: r.note_id === null ? null : Number(r.note_id),
+    projectId: Number(r.project_id),
+    mrIid: Number(r.mr_iid),
+  }));
+}
+
 /**
- * Records what the pass did with a To-Do. False when it was already
- * recorded (another pass got there first): the caller then sends nothing.
+ * Records what the pass did with a To-Do: a new one, or the outcome of a
+ * queued one. False when another outcome was recorded already (another pass
+ * got there first): the caller then sends nothing. Queuing an already queued
+ * To-Do is true.
  */
 export async function recordMention(db: Db, mention: MentionRecord): Promise<boolean> {
   const inserted = await db.query(
     `INSERT INTO native_agents.gitlab_mentions(host, todo_id, note_id, project_id, mr_iid,
-       outcome, run_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (host, todo_id) DO NOTHING`,
+       assignment_id, outcome, run_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+     ON CONFLICT (host, todo_id) DO UPDATE
+       SET outcome=EXCLUDED.outcome, run_id=EXCLUDED.run_id
+       WHERE native_agents.gitlab_mentions.outcome='queued'`,
     [
       mention.host,
       mention.todoId,
       mention.noteId,
       mention.projectId,
       mention.mrIid,
+      mention.assignmentId,
       mention.outcome,
       mention.runId,
     ],
@@ -67,11 +112,18 @@ export async function recordMention(db: Db, mention: MentionRecord): Promise<boo
   return inserted.rowCount === 1;
 }
 
-/** An admitted mention's run sent its reply. */
-export async function settleMention(db: Db, runId: string): Promise<void> {
+/**
+ * An admitted mention's run sent its reply: `done`, or `failed` when the
+ * reply was the fixed refusal.
+ */
+export async function settleMention(
+  db: Db,
+  runId: string,
+  outcome: 'done' | 'failed' = 'done',
+): Promise<void> {
   await db.query(
-    `UPDATE native_agents.gitlab_mentions SET outcome='done'
+    `UPDATE native_agents.gitlab_mentions SET outcome=$2
      WHERE run_id=$1 AND outcome='admitted'`,
-    [runId],
+    [runId, outcome],
   );
 }

@@ -57,6 +57,7 @@ import { createNativeAgentService } from '../../../apps/agent/src/application/ag
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
 import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-watch.js';
 import { GitlabMentions } from '../../../apps/agent/src/application/bindings/gitlab-mentions.js';
+import { AuthorityDenied } from '../../../apps/agent/src/application/errors.js';
 import { MergeRequestStatus } from '../../../apps/agent/src/application/bindings/mr-status.js';
 import { recordMergeRequest } from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
 import type { CodingBinding } from '../../../apps/agent/src/application/bindings/coding.js';
@@ -1967,7 +1968,14 @@ async function client() {
   const uncertainPresentationRoot = `${baseTs}.590003`;
   let cancelledDuringPresentation: string | undefined;
   /** The publishing service; the restart below creates a second one like it. */
-  const publishingService = (mentionWatch: Partial<NonNullable<CodingBinding['watch']>> = {}) =>
+  /** Slack's verified answer that the thread's requester left the channel. */
+  let ownerDenied = false;
+  /** The Slack thread reads of the service, by run. */
+  const threadReads: string[] = [];
+  const publishingService = (
+    mentionWatch: Partial<NonNullable<CodingBinding['watch']>> = {},
+    extra: Partial<Parameters<typeof createNativeAgentService>[0]> = {},
+  ) =>
     agentService(
       {
         ...coding,
@@ -1990,8 +1998,10 @@ async function client() {
         },
       },
       {
+        ...extra,
         sandboxSweepMs: 1000,
         authority: async (identity) => {
+          if (ownerDenied && identity.userId === 'UOWNER') throw new AuthorityDenied();
           if (identity.userId === 'UPARTICIPANT') {
             participantChecks.push(identity.messageTs);
             if (!participantAllowed) throw new Error('participant revoked');
@@ -2804,11 +2814,22 @@ async function client() {
         trustedGitlab(operation);
       /** The service with the mention pass; each one reads the To-Dos at once. */
       const mentionService = () =>
-        publishingService({
-          status: new MergeRequestStatus({ storageDir, gitlab: watchGitlab, log }),
-          mentions: new GitlabMentions({ storageDir, gitlab: watchGitlab, log }),
-          holds: async () => true,
-        });
+        publishingService(
+          {
+            status: new MergeRequestStatus({ storageDir, gitlab: watchGitlab, log }),
+            mentions: new GitlabMentions({ storageDir, gitlab: watchGitlab, log }),
+            holds: async () => true,
+          },
+          {
+            // A Slack thread the mention run must never read.
+            messages: {
+              thread: async (identity: { messageTs: string }) => {
+                threadReads.push(identity.messageTs);
+                throw new Error('SLACK_ONLY_THREAD_TEXT');
+              },
+            } as never,
+          },
+        );
       const mention = (todoId: number, noteId: number, discussionId: string) =>
         control({
           mention: {
@@ -2827,7 +2848,8 @@ async function client() {
             'SELECT outcome FROM native_agents.gitlab_mentions WHERE todo_id=$1',
             [todoId],
           );
-          return found.rows[0]?.outcome !== 'admitted' && found.rows[0]?.outcome;
+          const outcome = found.rows[0]?.outcome;
+          return outcome !== 'queued' && outcome !== 'admitted' && outcome;
         });
       // The thread's publication left unconfirmed above refuses the mention:
       // the unavailable refusal, the To-Do closed, no run.
@@ -2879,6 +2901,25 @@ async function client() {
       )!;
       for (const [index, step] of callsOf('MENTION').entries())
         assert.equal(step.result?.error, false, `MENTION step ${index}: ${step.result?.text}`);
+      // Its own model conversation: no turn of the Slack thread, no Slack read,
+      // and none of the repository-acquiring tools.
+      const mentionRequest = [...recorded]
+        .reverse()
+        .find((b) => markerOf(b.messages) === 'MENTION');
+      // The user turns that carry text (the others carry tool results).
+      const asked = mentionRequest.messages
+        .filter(
+          (m: any) =>
+            m.role === 'user' &&
+            (typeof m.content === 'string' || m.content.some((p: any) => p.type === 'text')),
+        )
+        .map((m: any) => JSON.stringify(m.content));
+      assert.equal(asked.length, 1, asked.join('\n'));
+      assert(!/SANDBOX_T3_B[A-Z]+\b/.test(asked[0]!), asked[0]);
+      assert.deepEqual(threadReads, []);
+      const offered = (mentionRequest.tools ?? []).map((t: any) => t.function?.name ?? t.name);
+      for (const name of ['clone_repository', 'provide_git_dependency', 'propose_plan'])
+        assert(!offered.includes(name), `${name} offered: ${offered.join(', ')}`);
       assert.notEqual(after.sha, pushed, `a new commit: ${reply.body}`);
       assert.equal(person(['rev-parse', `${after.sha}^`]), pushed, "on the person's push");
       assert.equal(person(['show', `${after.sha}:person.txt`]), 'PERSON_FACT');
@@ -2920,6 +2961,36 @@ async function client() {
       assert.equal(run.rows[0].accepted.userId, 'UOWNER', "the request's requester");
       // The run's own Slack answer went to GitLab: nothing in the thread names it.
       assert(!posted.some((p) => p.text.includes('SANDBOX_T3_MENTION_DONE')));
+      // The requester left the private channel (Slack verified it): the
+      // authority refusal, once, and no run.
+      ownerDenied = true;
+      try {
+        const denied = 'c'.repeat(40);
+        await mention(902, 802, denied);
+        await service.close();
+        service = mentionService();
+        assert.equal(await outcomeOf(902), 'refused_authority');
+        await until('the authority refusal', async () =>
+          (await fakeState()).notes.some((n) => n.discussionId === denied && n.id !== 802),
+        );
+        assert.deepEqual(
+          (await fakeState()).notes.filter((n) => n.discussionId === denied).map((n) => n.body),
+          [
+            `@${GITLAB_USER.username} SANDBOX_T3_MENTION add the mention fact to babysit.txt`,
+            MENTION_REFUSALS.authority,
+          ],
+        );
+        assert.equal(
+          (
+            await pool.query(
+              "SELECT count(*)::int AS n FROM native_agents.requests WHERE event_id LIKE 'gitlab-note:%:802'",
+            )
+          ).rows[0].n,
+          0,
+        );
+      } finally {
+        ownerDenied = false;
+      }
       await service.close();
       service = publishingService();
       // Closed again: the mention publication's watch ends at its next check.

@@ -84,6 +84,7 @@ const receipts = {
 async function policy(
   definition: { instructions?: string; limits?: typeof limits; coding?: { version: string } } = {},
   readOnly = false,
+  extra: Partial<IntakeRequest> = {},
 ) {
   const options = {
     instructions: definition.instructions ?? nativeInstructions(limits),
@@ -94,7 +95,7 @@ async function policy(
   } as unknown as NativeAgentOptions;
   return (
     await createNativeAgentAuthority(options, receipts).definition(
-      readOnly ? { ...identity, readOnly: true } : identity,
+      { ...identity, ...(readOnly ? { readOnly: true } : {}), ...extra } as IntakeRequest,
       config(),
     )
   ).hash;
@@ -126,6 +127,27 @@ it('changes the hash with the instructions, the limits and the coding deployment
     ].map((definition) => policy(definition)),
   );
   expect(new Set(hashes).size).toBe(hashes.length);
+});
+
+it('gives a mention run its own hash, which changed with its tools (no repository acquisition)', async () => {
+  const mention = {
+    eventId: 'gitlab-note:0123456789abcdef:99',
+    mention: {
+      host: 'gitlab.example.com',
+      projectId: 42,
+      mrIid: 3,
+      noteId: 99,
+      discussionId: 'd'.repeat(40),
+      userId: 7,
+      username: 'dev',
+      assignmentId: 'ti_1150000000000001',
+      targetBranch: 'main',
+    },
+  } as unknown as Partial<IntakeRequest>;
+  const coding = { instructions: 'Synthetic instructions.', coding: { version: 'synthetic-1' } };
+  const hash = await policy(coding, false, mention);
+  expect(hash).not.toBe(await policy(coding));
+  expect(hash).toBe('9e572e84058ffb917c888a9a5e53132e22880a13aed3dfe3eb84822e1f62fbf1');
 });
 
 it('hashes read-only authority even when both instruction sets are identical', async () => {

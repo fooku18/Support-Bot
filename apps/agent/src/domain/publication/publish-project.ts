@@ -1195,12 +1195,35 @@ async function publishVerifiedTree(
 }
 
 /**
+ * A mention's checkout holds changes its last publication didn't publish (a
+ * later Slack run left them): the mention publishes nothing of them and
+ * builds no second checkout; it is refused (`unavailable`).
+ */
+export class UnpublishedCheckoutChanges extends CheckoutError {
+  constructor(slug: string) {
+    super(
+      `the checkout ${slug} has changes that were never published; they go on in the Slack thread`,
+    );
+    this.name = 'UnpublishedCheckoutChanges';
+  }
+}
+
+/** The tree hash a publication records (`testedTreeHash`) of a checkout as it is now. */
+async function checkoutTreeHash(dir: string): Promise<string> {
+  const { manifest } = await buildCandidateManifestAsync(dir, SANDBOX_TREE_POLICY);
+  return snapshotTreeHash(manifest.files);
+}
+
+/**
  * `CODING_MR_MENTIONS=on`: the checkout a mention run changes. The workspace's
  * checkout goes on when the publication recorded the merge request's current
- * head. Otherwise (the workspace is gone, or someone pushed to the branch)
- * the checkout is cloned again from the task branch at that head, and the
- * publication record adopts the head, so `publish` builds on it. Refused
- * unless the merge request is open on this workspace's task branch.
+ * head and the checkout's tree is the one it published; a tree with other
+ * changes refuses (`UnpublishedCheckoutChanges`). Otherwise (the workspace
+ * is gone, or someone pushed to the branch) the checkout is cloned again
+ * from the task branch at that head, and the publication record adopts the
+ * head and its tree, so `publish` builds on it. Refused unless the merge
+ * request is open on this workspace's task branch and still targets
+ * `targetBranch`, the branch its task merge request was opened for.
  */
 export async function resumeTaskMergeRequest(
   options: Pick<
@@ -1216,7 +1239,7 @@ export async function resumeTaskMergeRequest(
     | 'transportUrl'
     | 'paths'
   >,
-  mr: { projectId: number; mrIid: number },
+  mr: { projectId: number; mrIid: number; targetBranch: string },
 ): Promise<{ slug: string; rehydrated: boolean }> {
   const found = requireOk(
     await read(options.gitlab, 'get_merge_request', {
@@ -1237,6 +1260,11 @@ export async function resumeTaskMergeRequest(
     !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)
   )
     throw new CheckoutError(`the merge request !${mr.mrIid} is not on this thread's task branch`);
+  // Retargeted since it was opened: the checkout and the record stay as they are.
+  if (found.target_branch !== mr.targetBranch)
+    throw new CheckoutError(
+      `the merge request !${mr.mrIid} targets ${found.target_branch.slice(0, 200)} now, not ${mr.targetBranch.slice(0, 200)} as when it was opened`,
+    );
   const intents = listIntents(options.storageDir, options.workspaceId);
   const prior = intents.find(
     ({ intent }) => intent?.projectId === mr.projectId && intent.mrIid === mr.mrIid,
@@ -1247,16 +1275,24 @@ export async function resumeTaskMergeRequest(
     checkout?.slug === prior.slug &&
     prior.intent.expectedRemoteHead === head &&
     fs.existsSync(path.join(options.paths.checkouts, checkout.slug))
-  )
+  ) {
+    const dir = path.join(options.paths.checkouts, checkout.slug);
+    const tree = await options.mirrorLock(() => checkoutTreeHash(dir));
+    if (tree !== prior.intent.testedTreeHash) throw new UnpublishedCheckoutChanges(checkout.slug);
     return { slug: checkout.slug, rehydrated: false };
-  const record = await options.mirrorLock(() =>
-    options.checkouts.rehydrate({
+  }
+  const { record, tree } = await options.mirrorLock(async () => {
+    const record = await options.checkouts.rehydrate({
       projectId: mr.projectId,
-      targetBranch: found.target_branch as string,
+      targetBranch: mr.targetBranch,
       head,
       ...(prior ? { slug: prior.slug } : {}),
-    }),
-  );
+    });
+    return {
+      record,
+      tree: await checkoutTreeHash(path.join(options.paths.checkouts, record.slug)),
+    };
+  });
   const identity = identityFromProject(
     options.gitlabHost,
     { id: record.projectId, path_with_namespace: record.project },
@@ -1273,7 +1309,8 @@ export async function resumeTaskMergeRequest(
     targetBranch: record.baseBranch,
     transportUrl: identity.transportUrl,
     expectedRemoteHead: head,
-    testedTreeHash: '',
+    // The head's tree: a later mention finds the checkout unchanged.
+    testedTreeHash: tree,
     commit: head,
     tree: null,
     operationId: `task-${options.workspaceId}-${record.slug}-run-${options.run.runSeq}`,

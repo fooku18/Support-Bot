@@ -3,7 +3,8 @@
  * channel token's user. The tables are an in-memory stand-in for the
  * statements the pass sends (their SQL runs against PostgreSQL in T3
  * `application`): one outcome per To-Do, recorded before a refusal is sent
- * and before the To-Do is marked done; a busy thread leaves it pending.
+ * and before the To-Do is marked done; a mention is queued before its
+ * admission, and a busy thread keeps it queued.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -19,6 +20,8 @@ import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-o
 const HOST = 'gitlab.example.com';
 const TASK_KEY = 'v1:TTEAM:TTEAM:CCHAN:1700000000.000100';
 const INSTANCE = 'ti_0000000000000001';
+/** Another GitLab instance on the same host: another bot user's token. */
+const OTHER = 'ti_0000000000000002';
 const RUN = '00000000-0000-4000-8000-000000000001';
 const OWN = 500;
 const DISCUSSION = 'd'.repeat(40);
@@ -33,6 +36,12 @@ interface World {
   /** Access level per user ID; absent: not a member (404). */
   access: Map<number, number>;
   admission: MentionAdmission;
+  /** The assignment of the merge request's task record (default: the polling one). */
+  rowAssignment?: string;
+  /** The token user per instance (default: `OWN` for each). */
+  owners?: Map<string, number>;
+  /** How a discussions page answers: whole, cut by a bound, or one note per page. */
+  discussions?: 'whole' | 'cut' | 'notes_cut' | 'endless';
 }
 
 function world(overrides: Partial<World> = {}): World {
@@ -48,9 +57,18 @@ function world(overrides: Partial<World> = {}): World {
 
 function harness(w: World) {
   const events: string[] = [];
+  /** The discussion pages read. */
+  const pages: number[] = [];
   const recorded = new Map<
     number,
-    { outcome: string; noteId: number | null; runId: string | null }
+    {
+      outcome: string;
+      noteId: number | null;
+      runId: string | null;
+      projectId?: number;
+      mrIid?: number;
+      assignmentId?: string;
+    }
   >();
   const admitted: Array<{ mention: GitlabMention; prompt: string }> = [];
   const statuses: string[] = [];
@@ -62,6 +80,17 @@ function harness(w: World) {
             ? [{ host: HOST, assignment_id: INSTANCE, task_key: TASK_KEY }]
             : [],
         };
+      if (sql.includes("outcome='queued' ORDER BY"))
+        return {
+          rows: [...recorded]
+            .filter(([, r]) => r.outcome === 'queued' && r.assignmentId === params[1])
+            .map(([todoId, r]) => ({
+              todo_id: String(todoId),
+              note_id: r.noteId === null ? null : String(r.noteId),
+              project_id: String(r.projectId),
+              mr_iid: r.mrIid,
+            })),
+        };
       if (sql.includes('SELECT todo_id, outcome'))
         return {
           rows: (params[1] as number[])
@@ -69,17 +98,20 @@ function harness(w: World) {
             .map((id) => ({ todo_id: String(id), outcome: recorded.get(id)!.outcome })),
         };
       if (sql.includes('INSERT INTO native_agents.gitlab_mentions')) {
-        const [, todoId, noteId, , , outcome, runId] = params as [
+        const [, todoId, noteId, projectId, mrIid, assignmentId, outcome, runId] = params as [
           string,
           number,
           number | null,
           number,
           number,
           string,
+          string,
           string | null,
         ];
-        if (recorded.has(todoId)) return { rows: [], rowCount: 0 };
-        recorded.set(todoId, { outcome, noteId, runId });
+        // A new To-Do, or the outcome of a queued one.
+        const prior = recorded.get(todoId);
+        if (prior && prior.outcome !== 'queued') return { rows: [], rowCount: 0 };
+        recorded.set(todoId, { outcome, noteId, runId, projectId, mrIid, assignmentId });
         events.push(`record:${outcome}`);
         return { rows: [], rowCount: 1 };
       }
@@ -94,7 +126,7 @@ function harness(w: World) {
                   project_id: '42',
                   mr_iid: iid,
                   task_key: TASK_KEY,
-                  assignment_id: INSTANCE,
+                  assignment_id: w.rowAssignment ?? INSTANCE,
                   canonical_path: 'group/app',
                   mr_url: mrUrl(iid),
                   source_branch: 'support-agent/0123456789abcdef',
@@ -127,7 +159,15 @@ function harness(w: World) {
       warnings: [],
     }) as never;
   const gitlab: AssignedGitlab = async (assignment, host, operation: ValidatedGitlabArgs) => {
-    expect(assignment).toEqual({ teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE });
+    expect([INSTANCE, OTHER]).toContain(assignment.instanceId);
+    expect(assignment).toEqual({
+      teamId: 'TTEAM',
+      channelId: 'CCHAN',
+      instanceId: assignment.instanceId,
+    });
+    // The pass reads and writes through the polling assignment; it only
+    // asks another one for its token user.
+    if (operation.kind !== 'get_current_user') expect(assignment.instanceId).toBe(INSTANCE);
     expect(host).toBe(HOST);
     const kind = operation.kind;
     switch (operation.kind) {
@@ -145,17 +185,35 @@ function harness(w: World) {
               }))
             : [],
         );
-      case 'get_merge_request_discussions':
-        return ok(
-          kind,
-          [...w.authors].map(([id, author]) => ({
-            id: DISCUSSION,
-            individual_note: false,
-            notes: [{ id, body: `@bot rename it (${id})`, system: false, author }],
-          })),
-        );
+      case 'get_merge_request_discussions': {
+        pages.push(operation.page);
+        const all = [...w.authors].map(([id, author]) => ({
+          id: DISCUSSION,
+          individual_note: false,
+          notes: [{ id, body: `@bot rename it (${id})`, system: false, author }],
+        }));
+        const mode = w.discussions ?? 'whole';
+        if (mode === 'endless')
+          // Full pages of other discussions: the comment is never found.
+          return ok(
+            kind,
+            Array.from({ length: operation.per_page }, (_, i) => ({
+              id: DISCUSSION,
+              notes: [
+                { id: 10_000 + i, body: 'x', system: false, author: { id: 8, username: 'x' } },
+              ],
+            })),
+          );
+        if (mode === 'cut') return { ...(ok(kind, []) as object), truncated: true } as never;
+        if (mode === 'notes_cut')
+          return ok(kind, [{ id: DISCUSSION, notes: [], notes_truncated: true }]);
+        return ok(kind, all);
+      }
       case 'get_current_user':
-        return ok(kind, { id: OWN, username: 'group_bot' });
+        return ok(kind, {
+          id: w.owners?.get(assignment.instanceId) ?? OWN,
+          username: 'group_bot',
+        });
       case 'get_project_member': {
         const level = w.access.get(operation.user_id);
         return level === undefined
@@ -176,6 +234,7 @@ function harness(w: World) {
     }
   };
   let clock = 1_000_000;
+  let admissionError: Error | null = null;
   const log = { info: () => {}, warn: () => {}, error: () => {} };
   const mentions = new GitlabMentions({
     storageDir: '/nonexistent-coding-store',
@@ -186,6 +245,7 @@ function harness(w: World) {
   const hooks: GitlabMentionHooks = {
     db,
     admit: async (_row, mention, prompt) => {
+      if (admissionError) throw admissionError;
       admitted.push({ mention, prompt });
       events.push(`admit:${w.admission.outcome}`);
       return w.admission;
@@ -197,12 +257,16 @@ function harness(w: World) {
   };
   return {
     events,
+    pages,
     recorded,
     admitted,
     statuses,
     pass: () => mentions.pass(hooks),
     later: () => {
       clock += MENTION_PASS_MS;
+    },
+    failAdmission: (error: Error | null) => {
+      admissionError = error;
     },
   };
 }
@@ -211,8 +275,8 @@ describe('the GitLab mention pass', () => {
   it('admits a run for a developer, records it, then marks the To-Do done', async () => {
     const h = harness(world());
     await h.pass();
-    expect(h.events).toEqual(['admit:started', 'record:admitted', 'done:11']);
-    expect(h.recorded.get(11)).toEqual({ outcome: 'admitted', noteId: 99, runId: RUN });
+    expect(h.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(h.recorded.get(11)).toMatchObject({ outcome: 'admitted', noteId: 99, runId: RUN });
     expect(h.admitted[0]!.mention).toEqual({
       host: HOST,
       projectId: 42,
@@ -222,8 +286,11 @@ describe('the GitLab mention pass', () => {
       userId: 7,
       username: 'dev',
       assignmentId: INSTANCE,
+      targetBranch: 'main',
     });
-    expect(h.admitted[0]!.prompt).toContain('Note 99 by @dev (the comment you answer)');
+    expect(h.admitted[0]!.prompt).toContain(
+      'The comment you answer:\n```text\nNote 99 by @dev:\n@bot rename it (99)\n```',
+    );
     expect(h.statuses).toEqual(['A GitLab comment by @dev asked for a change; working on it.']);
   });
 
@@ -250,11 +317,65 @@ describe('the GitLab mention pass', () => {
     }
   });
 
-  it('leaves the To-Do pending while the thread is busy', async () => {
-    const h = harness(world({ admission: { outcome: 'busy', reason: 'task_busy' } }));
+  it('keeps a mention queued while the thread is busy, and admits it from the table later', async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
+    const h = harness(w);
     await h.pass();
-    expect(h.events).toEqual(['admit:busy']);
-    expect(h.recorded.size).toBe(0);
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
+    expect(h.recorded.get(11)).toMatchObject({
+      outcome: 'queued',
+      noteId: 99,
+      assignmentId: INSTANCE,
+    });
+    // The running mention's push resolved the To-Do: GitLab lists it no more.
+    w.todos = [];
+    w.admission = { outcome: 'started', runId: RUN };
+    h.later();
+    await h.pass();
+    expect(h.events).toEqual([
+      'record:queued',
+      'admit:busy',
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'done:11',
+    ]);
+    expect(h.recorded.get(11)).toMatchObject({ outcome: 'admitted', runId: RUN });
+    expect(h.admitted.map((a) => a.mention.noteId)).toEqual([99, 99]);
+    // Admitted: no later pass admits it again.
+    h.later();
+    await h.pass();
+    expect(h.admitted).toHaveLength(2);
+  });
+
+  it('keeps a mention queued, with no reply, when its admission failed for a reason that may pass', async () => {
+    const w = world();
+    const h = harness(w);
+    h.failAdmission(new Error('Slack membership unavailable'));
+    await h.pass();
+    expect(h.events).toEqual(['record:queued']);
+    expect(h.recorded.get(11)).toMatchObject({ outcome: 'queued' });
+    h.failAdmission(null);
+    h.later();
+    await h.pass();
+    expect(h.events).toEqual([
+      'record:queued',
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'done:11',
+    ]);
+  });
+
+  it('refuses a queued mention whose comment is gone, once', async () => {
+    const w = world({ admission: { outcome: 'busy', reason: 'task_busy' } });
+    const h = harness(w);
+    await h.pass();
+    w.todos = [];
+    w.authors = new Map();
+    h.later();
+    await h.pass();
+    expect(h.events).toEqual(['record:queued', 'admit:busy', 'record:failed', 'done:11']);
   });
 
   it("refuses with the authority reply when the requester's authority refuses, and with the unavailable reply otherwise", async () => {
@@ -267,6 +388,7 @@ describe('the GitLab mention pass', () => {
       );
       await h.pass();
       expect(h.events).toEqual([
+        'record:queued',
         'admit:refused',
         `record:${outcome}`,
         `reply:${refusal}`,
@@ -293,12 +415,42 @@ describe('the GitLab mention pass', () => {
     const h = harness(world({ admission: { outcome: 'busy', reason: 'task_busy' } }));
     await h.pass();
     await h.pass();
-    expect(h.events).toEqual(['admit:busy']);
+    expect(h.events).toEqual(['record:queued', 'admit:busy']);
     h.later();
     await h.pass();
-    expect(h.events).toEqual(['admit:busy', 'admit:busy']);
+    expect(h.events).toEqual(['record:queued', 'admit:busy', 'record:queued', 'admit:busy']);
     const idle = harness(world({ rows: new Map() }));
     await idle.pass();
     expect(idle.events).toEqual([]);
+  });
+
+  it("refuses another bot user's task merge request on the same host, never with its credential", async () => {
+    const h = harness(world({ rowAssignment: OTHER, owners: new Map([[OTHER, OWN + 1]]) }));
+    await h.pass();
+    expect(h.events).toEqual(['record:refused_scope', 'reply:scope', 'done:11']);
+    expect(h.admitted).toEqual([]);
+  });
+
+  it('leaves a To-Do to the assignment of the same token user whose merge request it is', async () => {
+    const h = harness(world({ rowAssignment: OTHER }));
+    await h.pass();
+    expect(h.events).toEqual([]);
+    expect(h.recorded.size).toBe(0);
+  });
+
+  it('keeps the To-Do pending when the discussions are cut or past the pages searched', async () => {
+    for (const discussions of ['cut', 'notes_cut', 'endless'] as const) {
+      const h = harness(world({ discussions }));
+      await h.pass();
+      expect(h.events, discussions).toEqual([]);
+      expect(h.recorded.size).toBe(0);
+      expect(h.pages).toEqual(
+        discussions === 'endless' ? Array.from({ length: 50 }, (_, i) => i + 1) : [1],
+      );
+    }
+    // Conclusively absent: recorded as failed, the To-Do closed.
+    const absent = harness(world({ authors: new Map() }));
+    await absent.pass();
+    expect(absent.events).toEqual(['record:failed', 'done:11']);
   });
 });

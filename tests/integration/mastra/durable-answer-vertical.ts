@@ -3706,15 +3706,19 @@ try {
   } else if (phase === 'gitlab-mentions' || phase === 'gitlab-mentions-cold') {
     // CODING_MR_MENTIONS=on: the mention pass's records, written by the
     // runtime role, keep a To-Do from being answered twice across a restart
-    // (the next phase is a new process); a busy thread's To-Do stays pending
-    // and is admitted after the restart.
+    // (the next phase is a new process); a busy thread's mention stays
+    // queued and is admitted after the restart, also once a push of the
+    // token's user resolved its To-Do (GitLab lists it no more).
     const host = 'gitlab.example.com';
     const sent: string[] = [];
     let markFails = phase === 'gitlab-mentions';
-    const todos = [
-      { id: 11, iid: 7 },
-      { id: 12, iid: 9 },
-    ];
+    const todos =
+      phase === 'gitlab-mentions'
+        ? [
+            { id: 11, iid: 7 },
+            { id: 12, iid: 9 },
+          ]
+        : [{ id: 12, iid: 9 }];
     const ok = (operation: string, data: unknown) =>
       ({
         ok: true,
@@ -3809,9 +3813,10 @@ try {
         });
         await fs.writeFile(`${root}/gitlab-mention-run.json`, JSON.stringify(result.runId));
         await mentions.pass(hooks);
-        // !7 is busy (pending, no record); !9 has no task record: one refusal.
+        // !7 is busy (queued, its To-Do pending); !9 has no task record: one refusal.
         assert.deepEqual(sent, ['reply:scope:9', 'done:12']);
         assert.deepEqual(await records(), [
+          { todo: 11, note: 107, iid: 7, outcome: 'queued', run: false },
           { todo: 12, note: 109, iid: 9, outcome: 'refused_scope', run: false },
         ]);
         // The runtime role changes an outcome and its run only, and deletes nothing.
@@ -3819,16 +3824,17 @@ try {
           pool.query('UPDATE native_agents.gitlab_mentions SET todo_id=0 WHERE false'),
         );
         await assert.rejects(pool.query('DELETE FROM native_agents.gitlab_mentions WHERE false'));
-        return { records: 1 };
+        return { records: 2 };
       });
     else
-      await check('a-restart-admits-the-pending-mention-and-answers-none-twice', async () => {
+      await check('a-restart-admits-the-queued-mention-and-answers-none-twice', async () => {
         const runId = JSON.parse(await fs.readFile(`${root}/gitlab-mention-run.json`, 'utf8'));
         admission = { outcome: 'started', runId };
         markFails = false;
         await mentions.pass(hooks);
-        // The recorded To-Do is only marked done; the pending one is admitted.
-        assert.deepEqual(sent, ['done:11', 'done:12']);
+        // The recorded To-Do is only marked done; the queued one is admitted
+        // from the table, though GitLab no longer lists its To-Do.
+        assert.deepEqual(sent, ['done:12', 'done:11']);
         await settleMention(pool, runId);
         await settleMention(pool, runId);
         assert.deepEqual(await records(), [

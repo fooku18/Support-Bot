@@ -1430,46 +1430,71 @@ change on a task merge request by mentioning the bot in a comment on it.
   restart, or when marking failed), never answered twice. The runtime role
   may insert rows and change an outcome and its run, nothing else.
 - **The checks, in order.** A To-Do without a comment (a description
-  mention) or whose comment the discussions don't hold is recorded
-  `failed` and closed without a reply. A comment by the token's own user is
-  `ignored_own`. A merge request without an open record (not a task merge
-  request, or one the agent opened before `CODING_MR_STATUS=on`) gets the
-  fixed scope refusal (`refused_scope`). An author below the Developer role
-  in the project, inherited roles included, gets the fixed access refusal
+  mention) or whose comment the discussions don't hold is recorded `failed`
+  and closed without a reply. The pass looks the comment up with a trusted
+  read of the discussions that the model's bounds don't trim; when an answer
+  was still cut off, or the comment is not in the first 50 pages of 20
+  discussions, it records nothing and the To-Do stays pending. A comment by
+  the token's own user is `ignored_own`. A merge request without an open
+  record of the polling GitLab instance (not a task merge request, one the
+  agent opened before `CODING_MR_STATUS=on`, or another bot user's task
+  merge request on the same host) gets the fixed scope refusal
+  (`refused_scope`); a run never uses another instance's credential or
+  thread. A record of another instance with the same token user is left to
+  that instance's pass. An author below the Developer role in the project,
+  inherited roles included, gets the fixed access refusal
   (`refused_access`). Refusals are fixed texts of the tool runtime, never
   model output.
-- **The run.** Otherwise the agent admits a coding run in the merge
-  request's Slack thread as the request's original requester, with that
-  requester's current authority: an authority the requester no longer has
-  gets the fixed authority refusal (`refused_authority`); any other refused
+- **The run.** Otherwise the mention is recorded `queued`, then the agent
+  admits a coding run in the merge request's Slack thread as the request's
+  original requester, with that requester's current authority: an authority
+  the requester no longer has (Slack verified that they left the channel)
+  gets the fixed authority refusal (`refused_authority`); a Slack failure
+  that may pass is tried again on a later pass; any other refused
   admission, for example while a publication of the thread is unconfirmed
   (`publication_uncertain`), gets the fixed unavailable refusal (`failed`).
-  The comment is the
-  run's approval of one narrow change, so it needs no plan confirmation and
-  offers no `propose_plan` and no question to Slack. Its prompt holds the
-  merge request's title, description and the comment's discussion as
-  untrusted text, and the confirmed plan when the workspace has one. The run
-  has the sandbox and `publish` only: no reads of other services, no MCP,
-  no Code Mode, no web search, no follow-ups, no handoff and no close or
-  reopen. `publish` takes only the mentioned merge request. A busy thread
-  (an active run, a pending publication, a watch's fix run) records nothing
-  and leaves the To-Do pending for a later pass.
+  The comment is the run's approval of one narrow change, so it needs no
+  plan confirmation and offers no `propose_plan` and no question to Slack.
+  The run has its own model conversation and reads no Slack message or
+  file: its prompt holds the merge request's title, description, the
+  comment (its own fenced field, kept whole within its bound) and the rest
+  of its discussion (the notes nearest the comment, cut first) as untrusted
+  text, and the confirmed plan when the workspace has one. The Slack
+  requester only decides the run's authority. The run has the sandbox and
+  `publish` only: no reads of other services, no MCP, no Code Mode, no web
+  search, no follow-ups, no handoff, no close or reopen, and no
+  `clone_repository` or `provide_git_dependency` (the tools refuse it too):
+  it works in the merge request's checkout and the checkouts the thread
+  already has. `publish` takes only the mentioned merge request. A busy
+  thread (an active run, a pending publication, a watch's fix run) keeps
+  the mention `queued`; later passes admit it from the table, also once
+  GitLab no longer lists its To-Do (a push of the token's user resolves its
+  pending To-Dos on that merge request).
 - **Resume or rehydrate.** The run resumes the workspace's checkout when the
   publication journal's remote head for this merge request is the merge
-  request's head. Otherwise (a person pushed, or the checkout is gone) it
-  clones the task branch at the merge request's head into a fresh checkout,
-  refusing a head that moved in between, with the target branch's merge base
-  as its base and no recorded verifications, and records that head as the
-  publication's expected remote head, so the push builds on it. The merge
-  request must still be open, from the task branch, in its own project.
+  request's head and the checkout's tree is the one the journal published.
+  A checkout with changes no publication published (a later Slack run left
+  them) is neither published nor cloned again: the reply is the fixed
+  unavailable refusal (`failed`), and the work goes on in Slack. Otherwise
+  (a person pushed, or the checkout is gone) it clones the task branch at
+  the merge request's head into a fresh checkout, refusing a head that moved
+  in between, with the target branch's merge base as its base and no
+  recorded verifications, and records that head and its tree as the
+  publication's, so the push builds on it. The merge request must still be
+  open, from the task branch, in its own project, and target the branch it
+  was opened for (its record's): a retargeted one is refused before the
+  checkout or the journal changes.
 - **Ready stays ready.** A mention run's publication keeps a ready merge
   request ready: it adds no draft transition, and its pipeline watch doesn't
-  mark it ready again or request reviewers. A draft is marked ready by the
-  watch as before.
+  mark it ready again or request reviewers; a CI fix run that continues
+  that watch keeps it so too. A draft is marked ready by the watch as before.
 - **The answer.** The run's answer is one reply in the comment's
   discussion, sent once through the publication's GitLab instance: its text
-  with `@` mentions quoted, no line starting with `/`, cut at 8 000
-  characters, and "Pushed <commit link>." for a confirmed publication. A
+  with a word joiner after every `@` a name could follow (whatever Markdown
+  surrounds it, and again at the GitLab write), so it notifies no one, no
+  line starting with `/`, and at most 8 000 characters, with "Pushed
+  <commit link>." for a confirmed publication kept whole and the answer cut
+  first. A
   reply whose answer is lost is never sent again. Slack only sees the
   status message: "A GitLab comment by @user asked for a change; working on
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
