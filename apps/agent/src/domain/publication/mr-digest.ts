@@ -329,7 +329,7 @@ export function digestSent(state: MrDigestState, sent: PendingNote[], now: numbe
 }
 
 /** Slack's control characters as text: `&`, `<` and `>` escaped. */
-function literal(value: string): string {
+export function literal(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 

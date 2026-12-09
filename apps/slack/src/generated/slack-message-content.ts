@@ -120,7 +120,7 @@ function comparisonKey(value: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-function unescapeEntities(value: string): string {
+export function unescapeEntities(value: string): string {
   return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 

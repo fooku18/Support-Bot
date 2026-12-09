@@ -1102,6 +1102,25 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     ]);
   });
 
+  it('escapes Slack markup in the job name of an unfixable failure', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [
+      {
+        ...lintFailure(1000),
+        name: 'deploy <!channel> & <https://example.com|x>',
+        stage: 'deploy',
+      },
+    ]);
+    await p.pass(hooks);
+    expect(reports.map((r) => r.text)).toEqual([
+      expect.stringContaining(
+        'failed in job deploy &lt;!channel&gt; &amp; &lt;https://example.com|x&gt; (a deploy or release job)',
+      ),
+    ]);
+  });
+
   it('names the MR at the expiry', async () => {
     const p = poller();
     publish(p, A);
@@ -4251,6 +4270,17 @@ describe('comparison with the recorded target commit', () => {
     expect(admissions[0]?.prompt).toContain('lint: already failing on the target branch');
     expect(admissions[0]?.prompt).toContain('- unit (stage test)');
     expect(admissions[0]?.prompt).not.toContain('- lint (stage test)');
+  });
+
+  it('names a proven job with Slack control characters raw in the fix prompt', async () => {
+    const p = poller();
+    setup(p);
+    jobs.get(100)![0]!.name = 'test & lint';
+    jobs.get(80)![0]!.name = 'test & lint';
+    jobs.get(100)!.push({ ...lintFailure(1001), name: 'unit' });
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain('test & lint: already failing on the target branch');
+    expect(admissions[0]?.prompt).not.toContain('&amp;');
   });
 });
 
