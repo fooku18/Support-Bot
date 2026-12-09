@@ -11,6 +11,7 @@ import type { McpServerConfig } from '../src/generated/mcp-servers.js';
 import { ATLASSIAN_READ_OPERATIONS } from '../src/generated/tool-kinds.js';
 import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
+import { fakeOidc } from './helpers/fake-oidc.js';
 
 const INTERNAL = 'internal-token-internal-token-internal-token';
 const BOT_TOKEN = 'xoxb-fake-team-token';
@@ -111,6 +112,7 @@ describe('admin app', () => {
     config = {
       publicUrl: 'https://admin.example.test',
       uiLoginRequired: true,
+      oidc: null,
       internalToken: INTERNAL,
       secretToken: null,
       codingSecretToken: null,
@@ -819,6 +821,136 @@ describe('admin app', () => {
     expect((await call('/', { headers })).headers.get('location')).toBe('/login');
     expect((await post(cookie)).status).toBe(401);
     expect(await app.resolveSession(cookie)).toBeNull();
+  });
+
+  it('signs members in through single sign-on with guest rights under their email', async () => {
+    await pair();
+    const idp = await fakeOidc();
+    config.oidc = {
+      issuer: idp.issuer,
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+      emailDomains: ['example.com'],
+    };
+    const sso = createApp({
+      config,
+      store,
+      slack: new SlackApi({ apiUrl: slack.url }),
+      log: () => undefined,
+    });
+    const started = await listen(sso);
+    const get = (path: string, cookie = '') =>
+      fetch(`${started.url}${path}`, {
+        redirect: 'manual',
+        headers: { 'x-forwarded-proto': 'https', cookie },
+      });
+    const cookieOf = (response: Response, name: string) =>
+      response.headers
+        .getSetCookie()
+        .map((line) => line.split(';')[0]!)
+        .find((pair) => pair.startsWith(`${name}=`))!;
+    const begin = async () => {
+      const start = await get('/login/oidc');
+      expect(start.status).toBe(303);
+      const location = start.headers.get('location')!;
+      return {
+        flow: cookieOf(start, '__Host-support_agent_oidc'),
+        code: idp.authorize(location),
+        state: new URL(location).searchParams.get('state')!,
+      };
+    };
+    try {
+      expect(await (await get('/login')).text()).toContain('href="/login/oidc"');
+      const { flow, code, state } = await begin();
+      const callback = (query: string, cookie = flow) =>
+        get(`/login/oidc/callback?${query}`, cookie);
+      expect((await callback(`code=${code}&state=wrong`)).status).toBe(401);
+      expect((await callback(`code=${code}&state=${state}`, '')).status).toBe(401);
+      expect((await callback(`error=access_denied&state=${state}`)).status).toBe(401);
+      await store.createAdmin('fixture', 'local-admin', await hashPassword('local-password-1'));
+      const local = await fetch(`${started.url}/login`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'x-forwarded-proto': 'https' },
+        body: new URLSearchParams({ name: 'local-admin', password: 'local-password-1' }),
+      });
+      expect(cookieOf(local, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
+      const adminCookie = cookieOf(local, 'support_agent_admin_session');
+      const done = await callback(`code=${code}&state=${state}`, `${flow}; ${adminCookie}`);
+      expect(cookieOf(done, 'support_agent_admin_session')).toBe('support_agent_admin_session=');
+      expect(await sso.resolveSession(adminCookie)).toBeNull();
+      expect(done.status).toBe(303);
+      expect(done.headers.get('location')).toBe('/');
+      expect(cookieOf(done, '__Host-support_agent_oidc')).toBe('__Host-support_agent_oidc=');
+      const cookie = cookieOf(done, '__Host-support_agent_member');
+      expect((await callback(`code=${code}&state=${state}`)).status).toBe(401);
+      const page = await get('/workspaces', cookie);
+      expect(page.status).toBe(200);
+      const html = await page.text();
+      expect(html).toContain('jane.doe@example.com');
+      expect(html).toContain('action="/logout"');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+      expect(await sso.resolveSession(cookie)).toMatchObject({ adminId: null });
+      const post = (path: string, body: Record<string, string>) =>
+        fetch(`${started.url}${path}`, {
+          method: 'POST',
+          redirect: 'manual',
+          headers: { 'x-forwarded-proto': 'https', cookie },
+          body: new URLSearchParams({ csrf, ...body }),
+        });
+      expect(
+        (await post('/workspaces/T0TEAM1/channels/C0CHAN1', { enabled: 'false' })).status,
+      ).toBe(303);
+      expect(await store.listAudit(10)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            actor: 'sso:jane.doe@example.com',
+            action: 'admin.login.oidc',
+          }),
+          expect.objectContaining({ actor: 'sso:jane.doe@example.com' }),
+        ]),
+      );
+      expect((await get('/admins', cookie)).headers.get('location')).toBe('/login');
+      for (const path of ['/tokens', '/workspaces/T0TEAM1/tools'])
+        expect((await post(path, {})).status).toBe(401);
+      config.oidc.emailDomains = ['example.org'];
+      expect((await get('/workspaces', cookie)).headers.get('location')).toBe('/login');
+      config.oidc.emailDomains = ['example.com'];
+      const out = await post('/logout', {});
+      expect(out.headers.get('location')).toBe('/login');
+      expect(cookieOf(out, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
+      expect(cookieOf(out, 'support_agent_admin_session')).toBe('support_agent_admin_session=');
+      idp.claims = { email: 'eve@example.org' };
+      const foreign = await begin();
+      expect(
+        (
+          await get(
+            `/login/oidc/callback?code=${foreign.code}&state=${foreign.state}`,
+            foreign.flow,
+          )
+        ).status,
+      ).toBe(401);
+      await idp.close();
+      const unreachable = createApp({
+        config: { ...config, oidc: { ...config.oidc, issuer: idp.issuer } },
+        store,
+        slack: new SlackApi({ apiUrl: slack.url }),
+        log: () => undefined,
+      });
+      const down = await listen(unreachable);
+      try {
+        const page = await fetch(`${down.url}/login/oidc`, {
+          headers: { 'x-forwarded-proto': 'https' },
+        });
+        expect(page.status).toBe(401);
+        expect(await page.text()).toContain('Single sign-on failed');
+      } finally {
+        await new Promise<void>((resolve) => down.server.close(() => resolve()));
+      }
+    } finally {
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close().catch(() => undefined);
+    }
   });
 
   it('keeps both list pages available when a listed MCP server disappears', async () => {
@@ -2379,6 +2511,7 @@ describe('admin app', () => {
           config: {
             publicUrl: 'https://admin.example.test',
             uiLoginRequired: true,
+            oidc: null,
             internalToken: INTERNAL,
             secretToken: null,
             codingSecretToken: null,

@@ -206,6 +206,7 @@ try {
     models: { keys: ['sonnet', 'opus'], defaultKey: 'sonnet' },
     studioUrl: null,
     uiLoginRequired: true,
+    oidc: null,
     costRetentionDays: 400,
   };
   const app = createApp({

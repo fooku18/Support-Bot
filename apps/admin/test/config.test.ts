@@ -21,6 +21,38 @@ describe('settings database configuration', () => {
     expect(load('false')).toBe(false);
     expect(() => load('off')).toThrow(/ADMIN_UI_LOGIN_REQUIRED/);
   });
+  it('takes single sign-on all or nothing and never with guest access', () => {
+    const oidc = {
+      ADMIN_OIDC_ISSUER: 'https://idp.example.test',
+      ADMIN_OIDC_CLIENT_ID: 'synthetic-client',
+      ADMIN_OIDC_CLIENT_SECRET: 'synthetic-secret',
+      ADMIN_OIDC_EMAIL_DOMAINS: ' Example.com, example.org ',
+    };
+    const load = (overrides: Record<string, string>) => {
+      const env: Record<string, string> = { ...settings, ...overrides };
+      return loadConfig((name) => env[name]).oidc;
+    };
+    expect(load({})).toBeNull();
+    expect(load(oidc)).toEqual({
+      issuer: 'https://idp.example.test',
+      clientId: 'synthetic-client',
+      clientSecret: 'synthetic-secret',
+      emailDomains: ['example.com', 'example.org'],
+    });
+    expect(() => load({ ADMIN_OIDC_ISSUER: oidc.ADMIN_OIDC_ISSUER })).toThrow(
+      /ADMIN_OIDC_CLIENT_ID, ADMIN_OIDC_CLIENT_SECRET, ADMIN_OIDC_EMAIL_DOMAINS: required/,
+    );
+    expect(() => load({ ...oidc, ADMIN_UI_LOGIN_REQUIRED: 'false' })).toThrow(
+      /ADMIN_UI_LOGIN_REQUIRED/,
+    );
+    expect(() => load({ ...oidc, ADMIN_OIDC_ISSUER: 'http://idp.example.test' })).toThrow(
+      /ADMIN_OIDC_ISSUER/,
+    );
+    for (const domains of ['*', 'example', '@example.com', ' , '])
+      expect(() => load({ ...oidc, ADMIN_OIDC_EMAIL_DOMAINS: domains })).toThrow(
+        /ADMIN_OIDC_EMAIL_DOMAINS/,
+      );
+  });
   it('selects PostgreSQL explicitly or keeps the existing SQLite path', () => {
     const connectionString = 'postgresql://settings@db.example.test/settings';
     const load = (overrides: Record<string, string>) => {

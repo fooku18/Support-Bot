@@ -20,6 +20,47 @@ or own another copy of the configuration. Credentials stay in the settings
 store and credential-owning integrations. They are not entered into agent
 instructions or exposed in Studio telemetry.
 
+## Sign in
+
+Administrators sign in with a local account (name and password). They manage
+everything, including accounts, API tokens, tool connections and MCP servers.
+Create the first account with `node dist/cli.js create-admin <name>` inside the
+settings container.
+
+With single sign-on configured, the sign-in page also offers **Sign in with
+single sign-on**. Anyone whose identity provider reports a verified email in one
+of the allowed domains becomes a member for 12 hours. Members change Slack
+installations, trusted senders, channel tools and channel settings, and the
+workspace model and prompt. Their changes appear in the audit log as
+`sso:<email>`. Accounts, API tokens, tool connections and MCP servers stay with
+administrators.
+
+To configure single sign-on, register a confidential OpenID Connect client with
+your identity provider:
+
+- Redirect URI: `<ADMIN_PUBLIC_URL>/login/oidc/callback`.
+- Scopes: `openid email`.
+- The ID token must carry `email` and `email_verified`. Microsoft Entra ID
+  omits `email_verified` unless you configure it as an optional claim.
+- With Google as the issuer (`https://accounts.google.com`), the token must
+  also carry a hosted domain (`hd`) from the allowed list. This keeps out
+  personal Google accounts registered with a work address.
+- With `EGRESS_PROXY_URL` set, allow the provider's discovery, token and key
+  hosts through the proxy.
+
+Then set all four variables on the settings service:
+
+| Variable                   | Value                                                      |
+| -------------------------- | ---------------------------------------------------------- |
+| `ADMIN_OIDC_ISSUER`        | The issuer URL, for example `https://accounts.example.com` |
+| `ADMIN_OIDC_CLIENT_ID`     | The client ID                                              |
+| `ADMIN_OIDC_CLIENT_SECRET` | The client secret                                          |
+| `ADMIN_OIDC_EMAIL_DOMAINS` | Comma-separated email domains, for example `example.com`   |
+
+Domains match exactly, so subdomains need their own entry. Removing a domain
+signs its members out on their next request. Single sign-on requires sign-in, so
+it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
+
 ## Add a channel
 
 1. In Slack, a channel member invites the bot with `/invite @<bot name>`. The

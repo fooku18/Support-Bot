@@ -31,6 +31,7 @@ with RBAC and enable encryption of Kubernetes Secrets at rest.
 | `ADMIN_SESSION_KEY`         | Settings                                       | Separate 32-byte key as 64 hex characters for admin sessions and OAuth state                               |
 | `ADMIN_DATABASE_URL`        | Settings                                       | PostgreSQL connection URL for the runtime role                                                             |
 | `SLACK_CLIENT_SECRET`       | Settings                                       | Slack installation OAuth secret                                                                            |
+| `ADMIN_OIDC_CLIENT_SECRET`  | Settings                                       | Optional. OpenID Connect client secret for [single sign-on](application-settings.md#sign-in)               |
 | `ADMIN_INTERNAL_TOKEN`      | Settings, agent, Slack adapter and CLI runtime | Authenticates calls to the private settings API                                                            |
 | `ADMIN_SECRET_TOKEN`        | Settings and CLI runtime only                  | Optional. When set, tool credential reads also need it, so the agent and adapter cannot read them          |
 | `ADMIN_CODING_SECRET_TOKEN` | Settings and agent                             | Optional. With `ADMIN_SECRET_TOKEN` set, lets the agent read GitLab credentials (no other kind) for coding |

@@ -57,11 +57,25 @@ import {
 
 const DAY_MS = 86_400_000;
 
-export function loginPage(context: PageContext, bootstrap: boolean): string {
+export function loginPage(context: PageContext, bootstrap: boolean, sso = false): string {
   return page(
     'Sign in',
     context,
-    html`<form class="card" method="post" action="/login">
+    html`${
+        sso
+          ? html`<div class="card">
+              <div class="card-b stack">
+                <div>
+                  <a class="button" href="/login/oidc"
+                    >${icon('login')}Sign in with single sign-on</a
+                  >
+                </div>
+                <p class="muted small">Administrators sign in with their account below.</p>
+              </div>
+            </div>`
+          : html``
+      }
+      <form class="card" method="post" action="/login">
         <div class="card-b stack">
           <label class="field"
             >Name <input name="name" autocomplete="username" required autofocus

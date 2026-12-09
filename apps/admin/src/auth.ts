@@ -5,6 +5,7 @@
  */
 
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import type { OidcFlow } from './oidc.js';
 import type { AdminStore, AdminUser } from './store.js';
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -13,6 +14,8 @@ export const LOGIN_LOCK_WINDOW_MS = 15 * 60_000;
 export const LOGIN_LOCK_FAILURES = 5;
 export const SESSION_COOKIE = 'support_agent_admin_session';
 export const VISITOR_COOKIE = '__Host-support_agent_visitor';
+export const MEMBER_COOKIE = '__Host-support_agent_member';
+export const OIDC_FLOW_COOKIE = '__Host-support_agent_oidc';
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const SCRYPT = { N: 16_384, r: 8, p: 1, keylen: 64 };
 const ADMIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -139,6 +142,46 @@ export class Sessions {
     if (!match || Number(match[2]) <= Date.now() || !safeEqual(match[3]!, this.sign(match[1]!)))
       return null;
     return this.visitorSession(match[1]!);
+  }
+
+  private signed(kind: string, ttlMs: number, fields: string[]): string {
+    const value = [kind, String(Date.now() + ttlMs), ...fields].join(':');
+    return `${value}.${this.sign(value)}`;
+  }
+
+  private verified(
+    kind: string,
+    cookie: string | undefined,
+  ): { id: string; fields: string[] } | null {
+    const dot = (cookie ?? '').lastIndexOf('.');
+    if (dot < 0) return null;
+    const id = cookie!.slice(0, dot);
+    const [prefix, expiry, ...fields] = id.split(':');
+    if (prefix !== kind || !safeEqual(cookie!.slice(dot + 1), this.sign(id))) return null;
+    if (!/^\d+$/.test(expiry ?? '') || Number(expiry) <= Date.now()) return null;
+    return { id, fields };
+  }
+
+  createOidcFlow(flow: OidcFlow): string {
+    return this.signed('oidc', OAUTH_STATE_TTL_MS, [flow.state, flow.nonce, flow.verifier]);
+  }
+
+  resolveOidcFlow(cookie: string | undefined): OidcFlow | null {
+    const fields = this.verified('oidc', cookie)?.fields;
+    if (fields?.length !== 3) return null;
+    const [state, nonce, verifier] = fields as [string, string, string];
+    return { state, nonce, verifier };
+  }
+
+  createMember(email: string): string {
+    return this.signed('member', SESSION_TTL_MS, [Buffer.from(email).toString('base64url')]);
+  }
+
+  resolveMember(cookie: string | undefined) {
+    const verified = this.verified('member', cookie);
+    if (verified?.fields.length !== 1) return null;
+    const email = Buffer.from(verified.fields[0]!, 'base64url').toString();
+    return { id: verified.id, admin: null, csrf: this.sign(`csrf:${verified.id}`), member: email };
   }
 
   /** Creates a session and returns the cookie value. */
