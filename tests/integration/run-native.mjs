@@ -307,7 +307,7 @@ async function inProcessSuite() {
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
   const all =
-    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim,0009-gitlab-mentions,0010-release-mention-reply';
+    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim,0009-gitlab-mentions,0010-release-mention-reply,0011-merge-request-digests';
   assert.equal(sql(migrations), all, 'fresh store migrated');
   // The publications table as the catalog shows it, its identity, and the
   // runtime's receipt grants (has_*_privilege is true for any listed one).
@@ -364,7 +364,7 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply\n/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests\n/,
     'adopt a store from before migrations',
   );
   assert.equal(sql(migrations), all, 'adopted store migrated');
@@ -392,7 +392,7 @@ async function inProcessSuite() {
   assert.equal(seal, sealed, 'seal unchanged');
   // A store migrated to 0002 (after #51, after migrations) has no publications table.
   const before0003 = (table) =>
-    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim','0009-gitlab-mentions','0010-release-mention-reply');
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim','0009-gitlab-mentions','0010-release-mention-reply','0011-merge-request-digests');
       DROP TABLE native_agents.followups;
       DROP TABLE native_agents.gitlab_mentions;
       DROP TABLE native_agents.merge_requests;
@@ -406,7 +406,7 @@ async function inProcessSuite() {
   assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
   assert.match(
     String(added.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests\n/,
     'apply only 0003-publications',
   );
   assert.equal(sql(migrations), all, 'store migrated to 0003');
@@ -422,7 +422,7 @@ async function inProcessSuite() {
   assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
   assert.match(
     String(recreated.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests\n/,
   );
   assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
   assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
@@ -485,6 +485,8 @@ async function inProcessSuite() {
     'mr-status-cold',
     'gitlab-mentions',
     'gitlab-mentions-cold',
+    'mr-digests',
+    'mr-digests-cold',
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is

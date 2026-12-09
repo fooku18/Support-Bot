@@ -155,6 +155,8 @@ type ThreadState = {
   question?: string;
   /** Set only when the pending question is `propose_plan`'s plan question. */
   questionTool?: 'propose_plan';
+  /** The message is a comment digest command (`CODING_MR_DIGESTS=on`). */
+  digestCommand?: boolean;
 };
 
 /**
@@ -1056,7 +1058,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
    * pending answers that question, as a thread reply without the mention
    * would (answerPlan), so the model revises the plan on anything but a
    * confirmation. False (a request as before) when no plan question of the
-   * requester waits, including while an `ask_user` question waits.
+   * requester waits, including while an `ask_user` question waits, and for a
+   * comment digest command, which leaves the plan pending.
    */
   async function answerPendingPlan(
     request: AcceptedRequest,
@@ -1069,7 +1072,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     } catch {
       return false;
     }
-    if (!current.requester || !current.question || current.questionTool !== 'propose_plan')
+    if (
+      !current.requester ||
+      !current.question ||
+      current.questionTool !== 'propose_plan' ||
+      current.digestCommand
+    )
       return false;
     await answerPlan({ ...current, question: current.question }, request, event, installation);
     return true;
@@ -1410,7 +1418,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           owner: string;
           duplicate?: boolean;
           steered?: boolean;
+          /** A comment digest command's fixed answer (`CODING_MR_DIGESTS=on`): no run. */
+          reply?: unknown;
         };
+        if (typeof accepted.reply === 'string') {
+          await installation.slack.webClient.chat
+            .postMessage({
+              channel: event.channel,
+              thread_ts: decision.request.rootTs,
+              text: accepted.reply,
+            })
+            .catch(() => log.warn('digest command reply unconfirmed'));
+          return;
+        }
         if (accepted.steered) {
           log.info(
             `native correction ${accepted.duplicate ? 'duplicate' : 'accepted'} event_id=${eventId} run_id=${accepted.runId}`,

@@ -1891,12 +1891,22 @@ const MAX_NOTE_BODY = 1_000_000;
 
 /**
  * One note of a discussion: bounded text (`unbounded`: up to GitLab's own
- * note bound), its author and a diff comment's place.
+ * note bound), its author, its visibility (GitLab sends `internal` and its
+ * older name `confidential` with every note) and a diff comment's place.
  */
 function discussionNote(note: unknown, unbounded = false): unknown {
   if (note === null || typeof note !== 'object' || Array.isArray(note)) return note;
   const entry = note as Record<string, unknown>;
-  const out = pick(entry, ['id', 'system', 'resolvable', 'resolved', 'created_at']);
+  const out = pick(entry, [
+    'id',
+    'system',
+    'internal',
+    'confidential',
+    'resolvable',
+    'resolved',
+    'created_at',
+    'updated_at',
+  ]);
   if (typeof entry.body === 'string') {
     const { text, truncated } = truncateText(
       entry.body,

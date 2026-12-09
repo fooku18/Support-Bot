@@ -253,3 +253,19 @@ export async function closeQueuedMention(db: Db, host: string, todoId: number): 
     [host, todoId],
   );
 }
+
+/**
+ * `CODING_MR_DIGESTS=on`: the comments of a merge request the mention pass
+ * recorded (whatever it did with them); a digest leaves them out.
+ */
+export async function mentionNoteIds(
+  db: Db,
+  mr: { host: string; projectId: number; mrIid: number },
+): Promise<Set<number>> {
+  const found = await db.query<{ note_id: string | number }>(
+    `SELECT note_id FROM native_agents.gitlab_mentions
+     WHERE host=$1 AND project_id=$2 AND mr_iid=$3 AND note_id IS NOT NULL`,
+    [mr.host, mr.projectId, mr.mrIid],
+  );
+  return new Set(found.rows.map((entry) => Number(entry.note_id)));
+}

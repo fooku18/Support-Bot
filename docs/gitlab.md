@@ -184,6 +184,12 @@ example `@<bot>`). The comment must name that user itself, in Markdown
 prose (not in a code block or code span): a group's mention also gives the
 bot user a To-Do, and such a To-Do is marked done without a reply. The pass reads the user's username with `get_current_user`.
 
+With [`CODING_MR_DIGESTS=on`](sandbox.md#comment-digests) the agent reads a
+watched task merge request's discussions with the same
+`get_merge_request_discussions`, and the token's user with
+`get_current_user`, to leave out its own comments. Digests write nothing to
+GitLab.
+
 The fixed refusals are:
 
 - `scope`: "I only change merge requests I opened for a task. Ask in Slack

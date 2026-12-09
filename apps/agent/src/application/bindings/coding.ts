@@ -33,6 +33,7 @@ import { TaskCompletionSweep, type AssignedGitlab } from './task-completion.js';
 import { GitlabMentions } from './gitlab-mentions.js';
 import { CiWatchPoller } from './ci-watch.js';
 import { MergeRequestStatus } from './mr-status.js';
+import { MergeRequestDigests, type GitlabAssignmentState } from './mr-digests.js';
 import { readWatch } from '../../domain/publication/ci-watch.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
@@ -101,6 +102,18 @@ export interface CodingBinding {
     status?: MergeRequestStatus;
     /** `CODING_MR_MENTIONS=on`: the mention pass and a mention run's reply. */
     mentions?: GitlabMentions;
+    /** `CODING_MR_DIGESTS=on`: the comment digests of task merge requests. */
+    digests?: MergeRequestDigests;
+    /**
+     * With `digests`: whether the channel's settings still assign `instanceId`
+     * on `host`, and whether it is ready now.
+     */
+    assignment?(
+      teamId: string,
+      channelId: string,
+      instanceId: string,
+      host: string,
+    ): Promise<GitlabAssignmentState>;
     /** With `mentions`: whether the channel holds `instanceId` on `host` in `cfg` (a mention run's). */
     holds?(
       teamId: string,
@@ -288,6 +301,8 @@ export function nativeCoding(options: {
   mrStatus?: boolean;
   /** `CODING_MR_MENTIONS=on`; only with `mrStatus`. */
   mrMentions?: boolean;
+  /** `CODING_MR_DIGESTS=on`; only with `mrStatus`. */
+  mrDigests?: boolean;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
@@ -323,6 +338,30 @@ export function nativeCoding(options: {
       pinned.host.trim().toLowerCase() === host
     );
   };
+  /** The same assignment as configured: an instance that is not ready keeps it. */
+  const assignment = async (
+    teamId: string,
+    channelId: string,
+    instanceId: string,
+    host: string,
+  ): Promise<GitlabAssignmentState> => {
+    const { tools } = coordinatorRunConfiguration(await options.configuration(), teamId, channelId);
+    const assigned = tools.find(
+      (tool) =>
+        tool.kind === 'gitlab' &&
+        tool.instanceId === instanceId &&
+        tool.host?.trim().toLowerCase() === host,
+    );
+    return assigned ? (assigned.ready ? 'ready' : 'unready') : 'lost';
+  };
+  const digests =
+    tasks && options.mrStatus === true && options.mrDigests === true
+      ? new MergeRequestDigests({
+          gitlab: assignedGitlab(options),
+          mentions: options.mrMentions === true,
+          log: createStageLogger('mr-digests'),
+        })
+      : undefined;
   // Publication always watches its pipelines; the budget only allows fix runs.
   const watch = tasks
     ? {
@@ -340,9 +379,11 @@ export function nativeCoding(options: {
                 storageDir: options.storageDir,
                 gitlab: assignedGitlab(options),
                 log: createStageLogger('mr-status'),
+                ...(digests ? { digests } : {}),
               }),
             }
           : {}),
+        ...(digests ? { digests, assignment } : {}),
         ...(options.mrStatus === true && options.mrMentions === true
           ? {
               mentions: new GitlabMentions({

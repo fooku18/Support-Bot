@@ -177,3 +177,38 @@ it('runs readiness but not operations on /healthz and /readyz', async () => {
   expect(operations).toBe(1);
   expect(readiness).toBe(2);
 });
+
+it('answers a digest command with its fixed reply and starts any other request', async () => {
+  const started: unknown[] = [];
+  let reply: { reply: string } | null = { reply: 'fixed answer' };
+  const app = startNativeAgentServer({
+    agents: {
+      digestCommand: async () => reply,
+      start: async (accepted: unknown, newThread: boolean) => {
+        started.push([accepted, newThread]);
+        return { runId: 'run', owner: 'owner' };
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const start = async () =>
+    (
+      await fetch(`http://127.0.0.1:${app.port}/agents/start`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+        body: '{"text":"<@UBOT> watch !7"}',
+      })
+    ).json();
+  expect(await start()).toEqual({ reply: 'fixed answer' });
+  expect(started).toEqual([]);
+  reply = null;
+  expect(await start()).toEqual({ runId: 'run', owner: 'owner' });
+  expect(started).toEqual([[{ text: '<@UBOT> watch !7' }, false]]);
+});

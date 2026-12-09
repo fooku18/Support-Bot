@@ -333,6 +333,7 @@ export async function startNativeAnswerProcess(
                       review: coding.review,
                       mrStatus: coding.mrStatus,
                       mrMentions: coding.mrMentions,
+                      mrDigests: coding.mrDigests,
                     }
                   : {}),
               }),

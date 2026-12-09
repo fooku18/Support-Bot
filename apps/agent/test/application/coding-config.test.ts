@@ -224,6 +224,26 @@ const cases: Case[] = [
     refused: 'CODING_MR_MENTIONS must be one of off, on',
   },
   {
+    name: 'comment digests with status messages',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on', CODING_MR_DIGESTS: 'on' },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'comment digests without status messages',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_DIGESTS: 'on' },
+    refused: 'CODING_MR_DIGESTS=on requires CODING_MR_STATUS=on',
+  },
+  {
+    name: 'comment digests with coding off',
+    env: { CODING_MR_DIGESTS: 'on' },
+    refused: 'CODING_MR_DIGESTS=on requires CODING_MR_STATUS=on',
+  },
+  {
+    name: 'an unknown comment digests value',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on', CODING_MR_DIGESTS: 'yes' },
+    refused: 'CODING_MR_DIGESTS must be one of off, on',
+  },
+  {
     name: 'draft merge requests without publish',
     env: { ...sandbox, CODING_MR_DRAFT: 'on' },
     refused: 'CODING_MR_DRAFT=on requires CODING_PUBLISH=on',
@@ -579,6 +599,14 @@ describe('the coding switches', () => {
     expect(
       codingConfiguration({ ...status, CODING_MR_MENTIONS: 'on' }, { cli: true }),
     ).toMatchObject({ mrMentions: true });
+  });
+
+  it('reports the comment digests: off by default, on when set', () => {
+    const status = { ...service, ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on' };
+    expect(codingConfiguration(status, { cli: true })).toMatchObject({ mrDigests: false });
+    expect(
+      codingConfiguration({ ...status, CODING_MR_DIGESTS: 'on' }, { cli: true }),
+    ).toMatchObject({ mrDigests: true });
   });
 
   it('reports the review: off by default, on under advise', () => {

@@ -1656,6 +1656,86 @@ followup ms model`. The section text passes the run's redaction; HTML is escaped
 `@` in it mentions no one and no line starts with a quick action. Advise changes neither the coding run's tools nor its
 instructions, so switching it leaves the execution policy hash alone.
 
+### Comment digests
+
+With `CODING_MR_DIGESTS=on` (off by default; needs `CODING_MR_STATUS=on`) the
+requester of a task merge request can have its new GitLab comments posted in
+the thread, in batches. A digest is built without a model, but it is an
+ordinary thread message: the reply decider can get it among the thread's last
+three messages, and the first request of a model conversation can get it with
+the [thread's earlier messages](slack-tool.md#thread-context) (later requests
+of that conversation get none of the bot's own posts).
+
+- **The opt-in.** The requester replies in the thread `@<bot> watch !<number>`,
+  exactly as the plan confirmation is recognised: the first line is the bot's
+  mention and the phrase (any case), optionally followed by a Slack app's
+  attribution. A reply with more text is an ordinary request. The number is
+  an open task merge request of this thread (its record's task key);
+  `@<bot> stop watching !<number>` ends the digests of that one, with the same
+  checks, and `@<bot> stop watching` all of the requester's digests in the
+  thread. The requester is the one of the run that opened the merge request.
+  The agent answers with a fixed text in the thread (also a refusal: no such merge request in this
+  thread, not the requester, nothing to stop, or a number that two of the
+  requester's open merge requests in different projects share, with their
+  links) and starts no run. While a plan waits for its confirmation, the
+  exact phrase is still a digest command and the plan keeps waiting; any
+  other reply goes to the plan. With the switch off the phrase is an ordinary
+  request, or feedback to a waiting plan.
+- **What it reads.** The state is `merge_requests.digest` (migration `0011`;
+  null is off). The status pass reads a merge request with digests on as
+  before, at most once every 10 minutes, and reads its discussions (the
+  controller read `get_merge_request_discussions` of
+  [GitLab mentions](#gitlab-mentions)) only when its comment count
+  (`user_notes_count`) or `updated_at` changed. The state holds the highest
+  note ID, and per note its `updated_at` and body hash. Comments from before
+  the opt-in are never new. A read that was cut off changes nothing and is
+  tried again. A single discussion past the runtime's answer bound
+  (200 000 bytes) is left out: its new comments are not in a digest, the other
+  discussions are read as usual, and the agent logs
+  `mr digest discussions too large`. A merge request with 1 000 or more
+  discussions gets no further digest, except of comments that already wait.
+  While a pipeline watch runs, the status
+  pass leaves the merge request to it, and the watch's own read of the merge
+  request (each pass) gives the count and `updated_at` instead. Both wait
+  while a run of the thread is active.
+- **What counts.** New comments, edits whose text changed, and a resolved
+  discussion that is open again (with its last comment that counts). Not:
+  system notes, internal notes (GitLab's `internal` or `confidential`, which
+  it sends with every note), the token user's own comments, with
+  `CODING_MR_MENTIONS=on` the comments that mention the bot or that the
+  mention pass recorded, and comments of a discussion that was already
+  resolved when the agent first saw them. Each
+  read also updates the comments waiting for a digest: they take their current
+  text, file and line, and one that was deleted, became internal or now
+  mentions the bot (with `CODING_MR_MENTIONS=on`) is dropped. While a discussion is left out,
+  waiting comments whose discussion is not in the read stay as they are. A
+  change after the last read before a digest is not in that digest. Reopening a
+  resolved discussion without writing a comment may change neither the merge
+  request's `updated_at` nor its `user_notes_count`; the agent then notices it
+  only with the next change on the merge request.
+- **When it sends.** A digest goes once no new comment came for 3 minutes,
+  at the latest 15 minutes after its first one, at most 10 per merge request
+  and UTC day. Ending a watch and starting it again starts that count again.
+  One pass takes up to 50 merge requests with digests on, and the
+  next pass goes on after them. The digest pass after the status and mention passes sends it
+  as one thread message: grouped by discussion, with the file and line of a
+  diff comment and a link to the comment, at most 20 comments (the rest are
+  counted, as are those past 10 000 characters of text), each on one line of
+  at most 280 characters, with `&`, `<`, `>` and Markdown markup escaped, so
+  a comment notifies no one and no link hides its address. Each digest is a thread notice with its own key: a send that
+  surely did not reach the adapter is tried again, any other is never sent
+  twice.
+- **When it ends.** `stop watching`, a merge, a close, 7 days without a
+  digest (counted from the opt-in, or a repeated `watch`, or the last
+  digest), or when the channel's settings no longer assign the GitLab instance
+  that opened the merge request, on the same host. While that instance is
+  assigned but not ready (an outage, for example), the digest waits and keeps
+  its comments. Except for `stop watching`, one fixed note in the
+  thread says that the digests stopped and why. Comments still waiting then
+  are dropped. When the edit of the status message failed at the merge or
+  close, a digest that was due can still arrive right after the merge or close
+  notice.
+
 ## `admin-cli sandbox-check`
 
 The deployment's self-test of the sandbox path: run from the runtime image as

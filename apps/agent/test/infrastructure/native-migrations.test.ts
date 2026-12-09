@@ -38,6 +38,7 @@ describe('native migrations', () => {
       '0008-release-notice-claim',
       '0009-gitlab-mentions',
       '0010-release-mention-reply',
+      '0011-merge-request-digests',
     ]);
     expect([...names].sort()).toEqual(names);
   });
@@ -52,6 +53,7 @@ describe('native migrations', () => {
       '0008-release-notice-claim',
       '0009-gitlab-mentions',
       '0010-release-mention-reply',
+      '0011-merge-request-digests',
     ]);
   });
 
@@ -67,6 +69,7 @@ describe('native migrations', () => {
         '0008-release-notice-claim',
         '0009-gitlab-mentions',
         '0010-release-mention-reply',
+        '0011-merge-request-digests',
       ],
     });
   });

@@ -131,7 +131,9 @@ export function startNativeAgentServer(options: {
           result = await options.agents.resumeStop(b as NativeAgentInput, b.stoppedRunId);
           break;
         case '/agents/start':
-          result = await options.agents.start(b as NativeAgentInput, b.newThread === true);
+          result =
+            (await options.agents.digestCommand(b as NativeAgentInput, b.newThread === true)) ??
+            (await options.agents.start(b as NativeAgentInput, b.newThread === true));
           break;
         case '/agents/resume':
           result = await options.agents.resume(
