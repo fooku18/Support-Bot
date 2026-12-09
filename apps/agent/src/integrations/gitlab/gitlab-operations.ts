@@ -1,5 +1,5 @@
 /**
- * Typed GitLab operations over the REST API (contract v12).
+ * Typed GitLab operations over the REST API (contract v13).
  *
  * The GitLab token is the permission boundary: every operation names the
  * project it addresses (`project`: a `group/subgroup/name` path or a numeric
@@ -32,15 +32,20 @@
  * CI passes or all target failures are accepted, or restores ready after a refused push),
  * `mark_merge_request_draft` (sets the draft title on the expected old head) and
  * `upload_project_file` (a PNG or MP4 for the merge request description).
+ * With `CODING_MR_MENTIONS=on` two more serve the mention pass:
+ * `mark_todo_done` (one of the token user's own To-Dos) and
+ * `reply_to_merge_request_discussion` (a note in one discussion: a run's
+ * reply on an open task merge request, or one of the fixed refusals on any
+ * merge request the token reaches).
  * The CLI runtime refuses them unless its own `CODING_PUBLISH` is `on`.
  * Merging, closing or reopening any other merge request, branch or tag
- * deletion, notes, issues, pipelines, CI variables and project settings are
- * not part of this contract.
+ * deletion, other notes, issues, pipelines, CI variables and project
+ * settings are not part of this contract.
  */
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 
-export const GITLAB_CONTRACT_VERSION = 12;
+export const GITLAB_CONTRACT_VERSION = 13;
 
 export const GITLAB_READ_OPERATIONS = [
   'get_project',
@@ -56,6 +61,7 @@ export const GITLAB_READ_OPERATIONS = [
   'get_merge_request_diffs',
   'get_merge_request_commits',
   'get_merge_request_notes',
+  'get_merge_request_discussions',
   'list_pipelines',
   'get_pipeline',
   'get_pipeline_jobs',
@@ -70,12 +76,15 @@ export const GITLAB_READ_OPERATIONS = [
 ] as const;
 
 /**
- * Controller-only reads used by the runtime probe, reviewer lookup and pipeline watch.
+ * Controller-only reads used by the runtime probe, reviewer lookup, pipeline
+ * watch and mention pass (the token user's To-Dos and a member's role).
  */
 export const GITLAB_CONTROLLER_OPERATIONS = [
   'get_current_user',
   'find_user',
   'get_failed_pipeline_triggers',
+  'list_todos',
+  'get_project_member',
 ] as const;
 
 /**
@@ -89,6 +98,8 @@ export const GITLAB_WRITE_OPERATIONS = [
   'mark_merge_request_ready',
   'mark_merge_request_draft',
   'upload_project_file',
+  'mark_todo_done',
+  'reply_to_merge_request_discussion',
 ] as const;
 
 export const GITLAB_LOCKED_WRITES: readonly string[] = [
@@ -167,6 +178,29 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const MP4_BRANDS = /^(?:isom|iso[2-9]|mp4[12]|avc1|M4V |dash)$/;
 
 export const MAX_MR_REVIEWERS = 5;
+
+/** The longest note `reply_to_merge_request_discussion` sends. */
+export const MAX_REPLY_BODY = 8000;
+/** The To-Do actions the mention pass reads: a mention anywhere, or one that starts the note. */
+export const MENTION_TODO_ACTIONS = ['mentioned', 'directly_addressed'] as const;
+export type MentionTodoAction = (typeof MENTION_TODO_ACTIONS)[number];
+/**
+ * The mention pass's fixed refusals: the only text a reply may carry on a
+ * merge request that is not an open task merge request. Neither names a
+ * person nor holds a line a quick action would read.
+ */
+export const MENTION_REFUSALS = {
+  scope:
+    'I only change merge requests I opened for a task. Ask in Slack to start a task for this change.',
+  access: 'Only project members with the Developer role or higher can ask me for a change here.',
+  authority:
+    "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread.",
+} as const;
+export type MentionRefusal = keyof typeof MENTION_REFUSALS;
+/** GitLab's discussion IDs: 40 hex characters. */
+const DISCUSSION_ID = /^[0-9a-f]{40}$/;
+/** A line GitLab would run as a quick action (`/merge`, `/approve`): a slash at its start. */
+export const QUICK_ACTION_LINE = /^[ \t]*\//m;
 
 const DRAFT_TITLE_PREFIX = 'Draft: ';
 const DRAFT_MARK = /^[ \t\n\v\f\r]*(?:\[draft\]|\(draft\)|draft:)\s*/i;
@@ -891,7 +925,35 @@ export type ValidatedGitlabArgs =
       file_name: string;
       /** The file, canonical base64 (the agent ↔ tool runtime transport is JSON). */
       content_base64: string;
-    };
+    }
+  | {
+      kind: 'get_merge_request_discussions';
+      project: string;
+      merge_request_iid: number;
+      page: number;
+      per_page: number;
+    }
+  | { kind: 'list_todos'; action: MentionTodoAction; page: number; per_page: number }
+  | { kind: 'get_project_member'; project: string; user_id: number }
+  | { kind: 'mark_todo_done'; todo_id: number }
+  | ({
+      kind: 'reply_to_merge_request_discussion';
+      project: string;
+      merge_request_iid: number;
+      discussion_id: string;
+    } & (
+      | {
+          /**
+           * A run's reply: the tool runtime sends it only to an open task
+           * merge request (source and target in the project, a task branch).
+           */
+          body: string;
+        }
+      | {
+          /** One of the fixed refusals (`MENTION_REFUSALS`), on any merge request. */
+          refusal: MentionRefusal;
+        }
+    ));
 
 export const PIPELINE_STATUSES = [
   'created',
@@ -1147,6 +1209,7 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
     case 'get_merge_request_diffs':
     case 'get_merge_request_commits':
     case 'get_merge_request_notes':
+    case 'get_merge_request_discussions':
     case 'get_merge_request_pipelines': {
       assertNoUnknownKeys(input, ['project', 'merge_request_iid', 'page', 'per_page'], operation);
       return {
@@ -1523,6 +1586,73 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         content_base64: input.content_base64 as string,
       };
     }
+    case 'list_todos': {
+      assertNoUnknownKeys(input, ['action', 'page', 'per_page'], operation);
+      if (!(MENTION_TODO_ACTIONS as readonly unknown[]).includes(input.action))
+        throw new GitlabOperationError(
+          `list_todos: action must be one of ${MENTION_TODO_ACTIONS.join(', ')}`,
+        );
+      return {
+        kind: 'list_todos',
+        action: input.action as MentionTodoAction,
+        ...parsePagination(input, operation),
+      };
+    }
+    case 'get_project_member': {
+      assertNoUnknownKeys(input, ['project', 'user_id'], operation);
+      const target = project();
+      if (!/^[1-9][0-9]{0,15}$/.test(target))
+        throw new GitlabOperationError(
+          'get_project_member: project must be the numeric project ID',
+        );
+      return {
+        kind: 'get_project_member',
+        project: target,
+        user_id: requireIid(input, 'user_id', operation),
+      };
+    }
+    case 'mark_todo_done': {
+      assertNoUnknownKeys(input, ['todo_id'], operation);
+      return { kind: 'mark_todo_done', todo_id: requireIid(input, 'todo_id', operation) };
+    }
+    case 'reply_to_merge_request_discussion': {
+      const text = input.body !== undefined;
+      assertNoUnknownKeys(
+        input,
+        ['project', 'merge_request_iid', 'discussion_id', text ? 'body' : 'refusal'],
+        operation,
+      );
+      const target = project();
+      if (!/^[1-9][0-9]{0,15}$/.test(target))
+        throw new GitlabOperationError(`${operation}: project must be the numeric project ID`);
+      const iid = requireIid(input, 'merge_request_iid', operation);
+      if (typeof input.discussion_id !== 'string' || !DISCUSSION_ID.test(input.discussion_id))
+        throw new GitlabOperationError(
+          `${operation}: discussion_id must be a GitLab discussion ID`,
+        );
+      const where = { project: target, merge_request_iid: iid, discussion_id: input.discussion_id };
+      if (!text) {
+        if (
+          typeof input.refusal !== 'string' ||
+          !Object.prototype.hasOwnProperty.call(MENTION_REFUSALS, input.refusal)
+        )
+          throw new GitlabOperationError(
+            `${operation}: refusal must be one of ${Object.keys(MENTION_REFUSALS).join(', ')}`,
+          );
+        return { kind: operation, ...where, refusal: input.refusal as MentionRefusal };
+      }
+      const body = input.body;
+      if (typeof body !== 'string' || body.trim() === '' || body.length > MAX_REPLY_BODY)
+        throw new GitlabOperationError(
+          `${operation}: body must be a non-empty text of at most ${MAX_REPLY_BODY} characters`,
+        );
+      if (CONTROL_CHARACTERS.test(body))
+        throw new GitlabOperationError(`${operation}: body contains control characters`);
+      // A note's quick actions (`/merge`, `/approve`) act as the token's user.
+      if (QUICK_ACTION_LINE.test(body))
+        throw new GitlabOperationError(`${operation}: body has a line that starts with a slash`);
+      return { kind: operation, ...where, body };
+    }
     default:
       throw new GitlabOperationError(
         `unknown GitLab operation "${String(operation).slice(0, 64)}"`,
@@ -1640,6 +1770,10 @@ export const GITLAB_OPERATION_METADATA: GitlabOperationMeta[] = [
   {
     name: 'get_merge_request_notes',
     description: `List a merge request's notes (IDs, author, body, system-note flag). ${PROJECT_NOTE}`,
+  },
+  {
+    name: 'get_merge_request_discussions',
+    description: `List a merge request's discussions (threads): each discussion's ID and notes (ID, author, body, system-note flag, resolvable and resolved, and the file and line of a diff comment). ${PROJECT_NOTE}`,
   },
   {
     name: 'list_pipelines',

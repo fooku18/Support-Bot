@@ -25,6 +25,7 @@ import {
   isGitlabWriteOperation,
   mergeRequestTitle,
   MERGE_REQUEST_STATE_CHANGES,
+  MENTION_REFUSALS,
   withoutDraftPrefix,
   type GitlabTransportOperationName,
   type ValidatedGitlabArgs,
@@ -142,7 +143,8 @@ function query(params: Record<string, string | number | boolean | undefined>): s
  */
 export function buildGitlabRequest(
   validated: ValidatedGitlabArgs,
-  current?: MergeRequestForUpdate | MergeRequestStateCheck | MergeRequestReadyChange,
+  current?:
+    MergeRequestForUpdate | MergeRequestStateCheck | MergeRequestReadyChange | MergeRequestForReply,
 ): GitlabRequest {
   const get = (endpoint: string, resourceIdentity: string): GitlabRequest => ({
     operation: validated.kind,
@@ -160,6 +162,18 @@ export function buildGitlabRequest(
     resourceIdentity: string,
   ): GitlabRequest => ({ ...get(endpoint, resourceIdentity), method, body });
   if (validated.kind === 'get_current_user') return get('user', 'current user');
+  if (validated.kind === 'list_todos')
+    return get(
+      `todos${query({ action: validated.action, type: 'MergeRequest', state: 'pending', page: validated.page, per_page: validated.per_page })}`,
+      `todos ${validated.action}`,
+    );
+  if (validated.kind === 'mark_todo_done')
+    return write(
+      'POST',
+      `todos/${validated.todo_id}/mark_as_done`,
+      { kind: 'json', value: {} },
+      `todo ${validated.todo_id} done`,
+    );
   if (validated.kind === 'find_user')
     return get(
       `users${query({ username: validated.username })}`,
@@ -283,6 +297,28 @@ export function buildGitlabRequest(
       return get(
         `${base}/merge_requests/${validated.merge_request_iid}/notes${query({ page: validated.page, per_page: validated.per_page, sort: 'asc', order_by: 'created_at' })}`,
         `merge_request !${validated.merge_request_iid} notes${at}`,
+      );
+    case 'get_merge_request_discussions':
+      return get(
+        `${base}/merge_requests/${validated.merge_request_iid}/discussions${query({ page: validated.page, per_page: validated.per_page })}`,
+        `merge_request !${validated.merge_request_iid} discussions${at}`,
+      );
+    case 'get_project_member':
+      return get(`${base}/members/all/${validated.user_id}`, `member ${validated.user_id}${at}`);
+    case 'reply_to_merge_request_discussion':
+      // A run's reply goes only after the runtime read the open task merge request.
+      if ('body' in validated && (current === undefined || !('reply' in current)))
+        throw new Error('reply_to_merge_request_discussion: the merge request was not checked');
+      return write(
+        'POST',
+        `${base}/merge_requests/${validated.merge_request_iid}/discussions/${validated.discussion_id}/notes`,
+        {
+          kind: 'json',
+          value: {
+            body: 'body' in validated ? validated.body : MENTION_REFUSALS[validated.refusal],
+          },
+        },
+        `merge_request !${validated.merge_request_iid} reply${at}`,
       );
     case 'get_merge_request_pipelines':
       return get(
@@ -679,6 +715,44 @@ export async function readMergeRequestForStateChange(
       return { refused: 'a person closed the merge request, so only a person reopens it' };
   }
   return { stateEvent: validated.state_event, lockVersion: read.lockVersion };
+}
+
+/** The runtime's check before a run's reply: the merge request is an open task merge request. */
+export interface MergeRequestForReply {
+  reply: true;
+}
+
+/** A task branch: `support-agent/` and the first 16 characters of a workspace ID. */
+const TASK_BRANCH = /^support-agent\/[0-9a-f]{16}$/;
+
+/**
+ * Reads the merge request a run's reply names, whole and unredacted, no
+ * redirect followed: it must be open, in the numeric project (not a fork's)
+ * and from a task branch. The agent checks that it is the thread's own.
+ */
+export async function readMergeRequestForReply(
+  validated: Extract<ValidatedGitlabArgs, { kind: 'reply_to_merge_request_discussion' }>,
+  host: string,
+  token: string,
+  options: ReadOptions,
+): Promise<MergeRequestForReply | Refusal> {
+  const read = await readWholeMergeRequest(
+    validated.project,
+    validated.merge_request_iid,
+    host,
+    token,
+    options,
+  );
+  if ('refused' in read) return read;
+  const { mr } = read;
+  if (mr.state !== 'opened')
+    return refusal(
+      `the merge request is ${stateOf(mr)}`,
+      mr.state === 'closed' || mr.state === 'merged',
+    );
+  if (typeof mr.source_branch !== 'string' || !TASK_BRANCH.test(mr.source_branch))
+    return refusal('the merge request is not a task merge request', named(mr.source_branch));
+  return { reply: true };
 }
 
 async function reviewerId(
@@ -1783,6 +1857,28 @@ const PERSON_FIELDS = ['id', 'username', 'name'] as const;
 const MAX_PEOPLE = 20;
 const NOTE_FIELDS = ['id', 'body', 'author', 'system', 'created_at', 'updated_at', 'noteable_iid'];
 
+/** One note of a discussion: bounded text, its author and a diff comment's place. */
+function discussionNote(note: unknown): unknown {
+  if (note === null || typeof note !== 'object' || Array.isArray(note)) return note;
+  const entry = note as Record<string, unknown>;
+  const out = pick(entry, ['id', 'system', 'resolvable', 'resolved', 'created_at']);
+  if (typeof entry.body === 'string') {
+    const { text, truncated } = truncateText(entry.body);
+    out.body = text;
+    if (truncated) out.body_truncated = true;
+  }
+  if (typeof entry.author === 'object' && entry.author !== null)
+    out.author = pick(entry.author as Record<string, unknown>, PERSON_FIELDS);
+  if (typeof entry.position === 'object' && entry.position !== null)
+    out.position = pick(entry.position as Record<string, unknown>, [
+      'new_path',
+      'new_line',
+      'old_path',
+      'old_line',
+    ]);
+  return out;
+}
+
 function boundEntry(
   operation: GitlabTransportOperationName,
   entry: unknown,
@@ -1919,6 +2015,34 @@ function boundEntry(
     case 'get_merge_request_notes':
     case 'get_issue_notes':
       return pick(bounded, NOTE_FIELDS);
+    case 'get_merge_request_discussions': {
+      const notes = Array.isArray(bounded.notes) ? (bounded.notes as unknown[]) : [];
+      return {
+        id: bounded.id,
+        individual_note: bounded.individual_note,
+        notes: notes.slice(0, MAX_COLLECTION_ITEMS).map((note) => discussionNote(note)),
+        ...(notes.length > MAX_COLLECTION_ITEMS ? { notes_truncated: true } : {}),
+      };
+    }
+    case 'list_todos':
+      return {
+        ...pick(bounded, ['id', 'action_name', 'target_type', 'target_url', 'state']),
+        ...(typeof bounded.author === 'object' && bounded.author !== null
+          ? { author: pick(bounded.author as Record<string, unknown>, ['id', 'username']) }
+          : {}),
+        ...(typeof bounded.project === 'object' && bounded.project !== null
+          ? { project: pick(bounded.project as Record<string, unknown>, ['id']) }
+          : {}),
+        ...(typeof bounded.target === 'object' && bounded.target !== null
+          ? { target: pick(bounded.target as Record<string, unknown>, ['id', 'iid', 'project_id']) }
+          : {}),
+      };
+    case 'mark_todo_done':
+      return pick(bounded, ['id', 'state']);
+    case 'get_project_member':
+      return pick(bounded, ['id', 'username', 'access_level', 'state']);
+    case 'reply_to_merge_request_discussion':
+      return pick(bounded, ['id', 'noteable_iid', 'created_at']);
     case 'list_pipelines':
     case 'get_merge_request_pipelines':
       return pick(bounded, ['id', 'sha', 'ref', 'status', 'web_url', 'created_at', 'updated_at']);

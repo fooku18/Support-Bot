@@ -16,6 +16,8 @@ import {
   isDraftTitle,
   isGitlabOperationName,
   isGitlabTransportOperationName,
+  MAX_REPLY_BODY,
+  MENTION_REFUSALS,
   mergeRequestTitle,
   validateGitlabOperation,
   validateTransportGitlabArgs,
@@ -1105,5 +1107,169 @@ describe('the agent → tool runtime transport of a write', () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe('the operations of GitLab mentions (contract v13)', () => {
+  const DISCUSSION = 'a1'.repeat(20);
+  const reply = (fields: Record<string, unknown>) =>
+    validateGitlabOperation('reply_to_merge_request_discussion', {
+      project: 4242,
+      merge_request_iid: 3,
+      discussion_id: DISCUSSION,
+      ...fields,
+    });
+
+  it('serves the To-Do and member reads to controller code only; discussions are a model read', () => {
+    for (const name of ['list_todos', 'get_project_member', 'mark_todo_done'])
+      expect(isGitlabOperationName(name), name).toBe(false);
+    expect(GITLAB_READ_OPERATIONS).toContain('get_merge_request_discussions');
+    expect(GITLAB_WRITE_OPERATIONS).toEqual(
+      expect.arrayContaining(['mark_todo_done', 'reply_to_merge_request_discussion']),
+    );
+    expect(isGitlabOperationName('reply_to_merge_request_discussion')).toBe(false);
+  });
+
+  it('builds the requests', () => {
+    expect(
+      buildGitlabRequest(validateGitlabOperation('list_todos', { action: 'mentioned' })),
+    ).toMatchObject({
+      method: 'GET',
+      endpoint: 'todos?action=mentioned&type=MergeRequest&state=pending&page=1&per_page=20',
+    });
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('list_todos', {
+          action: 'directly_addressed',
+          page: 2,
+          per_page: 50,
+        }),
+      ).endpoint,
+    ).toBe('todos?action=directly_addressed&type=MergeRequest&state=pending&page=2&per_page=50');
+    expect(
+      buildGitlabRequest(validateGitlabOperation('mark_todo_done', { todo_id: 17 })),
+    ).toMatchObject({ method: 'POST', endpoint: 'todos/17/mark_as_done' });
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('get_project_member', { project: 4242, user_id: 9 }),
+      ),
+    ).toMatchObject({ method: 'GET', endpoint: 'projects/4242/members/all/9' });
+    expect(
+      buildGitlabRequest(
+        validateGitlabOperation('get_merge_request_discussions', {
+          project: 'group/app',
+          merge_request_iid: 3,
+          per_page: 100,
+        }),
+      ),
+    ).toMatchObject({
+      method: 'GET',
+      endpoint: 'projects/group%2Fapp/merge_requests/3/discussions?page=1&per_page=100',
+    });
+    expect(buildGitlabRequest(reply({ refusal: 'scope' }))).toMatchObject({
+      method: 'POST',
+      endpoint: `projects/4242/merge_requests/3/discussions/${DISCUSSION}/notes`,
+      body: { kind: 'json', value: { body: MENTION_REFUSALS.scope } },
+    });
+  });
+
+  it("sends a run's reply only with the runtime's check of the merge request", () => {
+    expect(() => buildGitlabRequest(reply({ body: 'Done.' }))).toThrow(/was not checked/);
+    expect(buildGitlabRequest(reply({ body: 'Done.' }), { reply: true })).toMatchObject({
+      body: { kind: 'json', value: { body: 'Done.' } },
+    });
+  });
+
+  it.each<[string, string, Record<string, unknown>, RegExp]>([
+    ['another To-Do action', 'list_todos', { action: 'assigned' }, /action must be one of/],
+    ['a To-Do type', 'list_todos', { action: 'mentioned', type: 'Issue' }, /unknown argument/],
+    ['a project path', 'get_project_member', { project: 'group/app', user_id: 9 }, /numeric/],
+    ['no user', 'get_project_member', { project: 4242 }, /user_id/],
+    ['no To-Do', 'mark_todo_done', {}, /todo_id/],
+  ])('refuses %s', (_label, operation, args, pattern) => {
+    expect(() => validateGitlabOperation(operation, args)).toThrow(pattern);
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a project path', { project: 'group/app', body: 'x' }, /numeric/],
+    ['a short discussion ID', { discussion_id: 'abc', body: 'x' }, /discussion ID/],
+    ['an empty body', { body: '  ' }, /non-empty/],
+    ['a long body', { body: 'x'.repeat(MAX_REPLY_BODY + 1) }, /at most/],
+    ['a quick action', { body: 'Done.\n  /merge' }, /starts with a slash/],
+    ['a control character', { body: 'a\u0007b' }, /control characters/],
+    ['an unknown refusal', { refusal: 'other' }, /refusal must be one of/],
+    ['a refusal with a body', { refusal: 'scope', body: 'x' }, /unknown argument "refusal"/],
+  ])('refuses a reply with %s', (_label, fields, pattern) => {
+    expect(() => reply(fields)).toThrow(pattern);
+  });
+
+  it('normalizes the answers to the fields the mention pass reads', () => {
+    const one = (
+      operation: 'list_todos' | 'get_project_member' | 'get_merge_request_discussions',
+      output: unknown,
+    ) =>
+      normalizeGitlabOutput({
+        operation,
+        project: '4242',
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(output),
+      });
+    expect(
+      one('list_todos', [
+        {
+          id: 17,
+          action_name: 'mentioned',
+          target_type: 'MergeRequest',
+          target_url: 'https://gitlab.example.com/group/app/-/merge_requests/3#note_99',
+          state: 'pending',
+          body: 'hidden',
+          author: { id: 9, username: 'dev', name: 'Dev', avatar_url: 'https://x' },
+          project: { id: 4242, name: 'app' },
+          target: { id: 1, iid: 3, project_id: 4242, title: 'T', description: 'D' },
+        },
+      ]).data,
+    ).toEqual([
+      {
+        id: 17,
+        action_name: 'mentioned',
+        target_type: 'MergeRequest',
+        target_url: 'https://gitlab.example.com/group/app/-/merge_requests/3#note_99',
+        state: 'pending',
+        author: { id: 9, username: 'dev' },
+        project: { id: 4242 },
+        target: { id: 1, iid: 3, project_id: 4242 },
+      },
+    ]);
+    expect(
+      one('get_project_member', { id: 9, username: 'dev', access_level: 30, email: 'x' }).data,
+    ).toEqual({ id: 9, username: 'dev', access_level: 30 });
+    const discussion = one('get_merge_request_discussions', [
+      {
+        id: DISCUSSION,
+        individual_note: false,
+        notes: [
+          {
+            id: 99,
+            body: '@bot rename it',
+            system: false,
+            resolvable: true,
+            resolved: false,
+            author: { id: 9, username: 'dev' },
+            position: { new_path: 'src/a.ts', new_line: 4, old_path: 'src/a.ts', old_line: null },
+          },
+        ],
+      },
+    ]).data as Array<{ id: string; notes: Array<Record<string, unknown>> }>;
+    expect(discussion[0]!.id).toBe(DISCUSSION);
+    expect(discussion[0]!.notes[0]).toMatchObject({
+      id: 99,
+      body: '@bot rename it',
+      system: false,
+      resolvable: true,
+      resolved: false,
+      author: { id: 9, username: 'dev' },
+      position: { new_path: 'src/a.ts', new_line: 4 },
+    });
   });
 });
