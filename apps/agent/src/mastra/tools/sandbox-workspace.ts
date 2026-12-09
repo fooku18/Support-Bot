@@ -1,6 +1,6 @@
 /**
- * The sandbox's working copy as a Mastra `WorkspaceFilesystem` (plan
- * "Phase B: develop", file tools): every call goes to the daemon's file API
+ * The sandbox's working copy as a Mastra `WorkspaceFilesystem` (the file
+ * tools): every call goes to the daemon's file API
  * (protocol 2) through the run's `SandboxSession`, serialized with uploads
  * and syncs of the workspace. Paths are relative to `/workspace`
  * (`<checkout>/<path>`); the root lists the checkouts. Reads keep explore's

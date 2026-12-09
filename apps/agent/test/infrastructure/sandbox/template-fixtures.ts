@@ -1,4 +1,4 @@
-/** Synthetic sandbox manifests shaped like the deployment's (handover section 8). */
+/** Synthetic sandbox manifests shaped like the deployment's. */
 export const POD_YAML = `# Synthetic sandbox pod template.
 apiVersion: v1
 kind: Pod

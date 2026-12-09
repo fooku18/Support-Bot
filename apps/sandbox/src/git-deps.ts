@@ -70,12 +70,12 @@ function spellings(dep: Dependency): string[] {
 }
 
 /**
- * Git dependencies the repositories' tooling clones (decision 68): each
- * arrives as a `git bundle`, is unpacked with `git clone --bare` (so no
- * configuration, hooks or credentials cross over) and is reached through
- * per-repository `insteadOf` rewrites in `/workspace/.git-deps/gitconfig`,
- * which every command gets as `GIT_CONFIG_GLOBAL`. Git matches prefixes, so
- * only the `.git`-terminated spellings are rewritten: a sibling such as
+ * Git dependencies the repositories' tooling clones: each arrives as a
+ * `git bundle`, is unpacked with `git clone --bare` (so no configuration,
+ * hooks or credentials cross over) and is reached through per-repository
+ * `insteadOf` rewrites in `/workspace/.git-deps/gitconfig`, which every
+ * command gets as `GIT_CONFIG_GLOBAL`. Git matches prefixes, so only the
+ * `.git`-terminated spellings are rewritten: a sibling such as
  * `<path>-client.git` is untouched, and only one literally named
  * `<path>.git…` is captured, which then fails loudly against the missing
  * local repository instead of reaching another one.

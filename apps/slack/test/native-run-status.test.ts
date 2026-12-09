@@ -284,7 +284,7 @@ describe('run status in the Slack adapter', () => {
     expect(chat.update).not.toHaveBeenCalled();
   });
 
-  it('refuses an edit once the installation is gone (F116-R2-01)', async () => {
+  it('refuses an edit once the installation is gone', async () => {
     const { chat, status } = await setup();
     expect((await status('Thinking…')).status).toBe(200);
     fixtures.installation = undefined;
@@ -292,7 +292,7 @@ describe('run status in the Slack adapter', () => {
     expect(chat.update).not.toHaveBeenCalled();
   });
 
-  it('checks the request again before it posts after a refused first post (F116-01)', async () => {
+  it('checks the request again before it posts after a refused first post', async () => {
     // Slack refused the first post, so no line is shown; the request is then
     // deleted. The next line must not post a fresh message for it.
     const { chat, status, thread } = await setup(slackChat(true));
@@ -319,7 +319,7 @@ describe('run statuses', () => {
     expect(chat.postMessage).toHaveBeenCalledTimes(2);
   });
 
-  it('makes the cleanup wait for a first line whose request check is still running (F116-02)', async () => {
+  it('makes the cleanup wait for a first line whose request check is still running', async () => {
     // The request check (Slack's replies) is slow; the run's presentation
     // and cleanup happen meanwhile. The line posted afterwards must not stay.
     const chat = slackChat();
@@ -339,7 +339,7 @@ describe('run statuses', () => {
     expect(chat.delete).toHaveBeenCalledWith({ channel: 'C1', ts: statusTs });
   });
 
-  it('posts nothing when the request check refuses, also with the cleanup waiting (F116-02)', async () => {
+  it('posts nothing when the request check refuses, also with the cleanup waiting', async () => {
     const chat = slackChat();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -356,7 +356,7 @@ describe('run statuses', () => {
     expect(chat.delete).not.toHaveBeenCalled();
   });
 
-  it('leaves no entry behind for a refused line after the cleanup (F116-R2-02)', async () => {
+  it('leaves no entry behind for a refused line after the cleanup', async () => {
     const chat = slackChat();
     const slack = { webClient: { chat } } as never;
     const statuses = createRunStatuses();

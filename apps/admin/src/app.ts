@@ -3,7 +3,7 @@ import { internalMcp, mcpApi } from './mcp-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { ChannelCommands, type CommandSource } from './channel-commands.js';
 /**
- * HTTP surface of the admin service (plain `node:http`, D4):
+ * HTTP surface of the admin service (plain `node:http`):
  *
  * - `/healthz`: unauthenticated readiness with the current config version.
  * - `/internal/*`: bearer `ADMIN_INTERNAL_TOKEN`, for the agent, the adapter,
@@ -12,7 +12,7 @@ import { ChannelCommands, type CommandSource } from './channel-commands.js';
  *   only through the audited `/internal/tool-instances/<id>/secret`.
  *   The runner posts the cost ledger to `/internal/costs`.
  * - Everything else is reached through the reverse proxy and requires
- *   `X-Forwarded-Proto: https` (D6): the login form, the Slack OAuth
+ *   `X-Forwarded-Proto: https`: the login form, the Slack OAuth
  *   callback, the session-cookie UI (CSRF token on every form), and the
  *   bearer-token JSON API under `/api/*` for automation.
  */
@@ -403,7 +403,7 @@ export function createApp(deps: AppDeps): AdminApp {
     };
   };
 
-  /** Where a channel's (or with null a workspace's) model comes from (D1). */
+  /** Where a channel's (or with null a workspace's) model comes from. */
   const modelView = async (
     teamId: string,
     settings: ChannelSettings | null,

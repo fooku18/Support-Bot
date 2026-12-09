@@ -3,9 +3,9 @@
  * (`workspaces/<id>/sandbox-session.json`): a question's resume builds a new
  * session for the same run, and an agent restart starts from nothing.
  *
- * - Decision 89 per durable run ID: a store check the next step owes, and
- *   whether the run's one Docker reset has happened. A run that resets,
- *   asks the user and resumes never resets a second time, and a pending
+ * - The broken Docker store state per durable run ID: a store check the next
+ *   step owes, and whether the run's one Docker reset has happened. A run that
+ *   resets, asks the user and resumes never resets a second time, and a pending
  *   check survives the question.
  * - The pod UID whose Docker notice (state reset, volumes lost, a leftover
  *   aside root, the agent's own reset) a tool result has carried: a run that
@@ -34,7 +34,7 @@ const STATE_VERSION = 1;
 /** Run entries kept, the last changed: one run at a time per thread, so a few suffice. */
 const MAX_RUNS = 32;
 
-/** Decision 89's state of one run. */
+/** The broken Docker store state of one run. */
 export interface RunStoreState {
   /** A failing command showed the content-store signature: the next step checks first. */
   checkPending: boolean;
@@ -120,7 +120,7 @@ function write(paths: WorkspacePaths, state: SessionState): void {
   fs.renameSync(temp, file);
 }
 
-/** Decision 89's state of `runId`; an unreadable file means its reset is used up. */
+/** The broken Docker store state of `runId`; an unreadable file means its reset is used up. */
 export function readRunStoreState(paths: WorkspacePaths, runId: string): RunStoreState {
   const state = read(paths);
   if (state === null) return { checkPending: false, resetDone: true };
@@ -128,7 +128,7 @@ export function readRunStoreState(paths: WorkspacePaths, runId: string): RunStor
   return { checkPending: run?.checkPending === true, resetDone: run?.resetDone === true };
 }
 
-/** Changes decision 89's state of `runId`, keeping the runs changed last. */
+/** Changes the broken Docker store state of `runId`, keeping the runs changed last. */
 export function updateRunStoreState(
   paths: WorkspacePaths,
   runId: string,

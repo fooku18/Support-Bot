@@ -1,9 +1,8 @@
 /**
- * The network probes `sandbox-check` runs **inside** the sandbox (handover
- * section 8a): a small Node script sent with the command, never a dependency
- * on curl. `probeCommand` runs it with `node -e`; the spec and the script
- * travel in the request's environment, so nothing is interpolated into the
- * shell command.
+ * The network probes `sandbox-check` runs **inside** the sandbox: a small Node
+ * script sent with the command, never a dependency on curl. `probeCommand` runs
+ * it with `node -e`; the spec and the script travel in the request's
+ * environment, so nothing is interpolated into the shell command.
  *
  * - **Through the proxy** (the sandbox's own `HTTPS_PROXY`): a raw CONNECT.
  *   `success`: the tunnel opens, TLS verifies for the host and the origin
@@ -19,8 +18,8 @@
  *   not resolve never passes as unreachable. `tcp://` targets get only the
  *   connect; for http(s) the answer is read briefly for the report.
  *
- * The first probe of a run is retried once when it fails (spike: the first
- * outbound request of a fresh container can time out once).
+ * The first probe of a run is retried once when it fails: the first
+ * outbound request of a fresh container can time out once.
  *
  * `probeMain` is serialized with `Function.prototype.toString`, so it must be
  * self-contained: no imports or outer bindings, builtins only through

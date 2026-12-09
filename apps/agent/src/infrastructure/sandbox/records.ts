@@ -1,6 +1,6 @@
 /**
- * The lease record `workspaces/<id>/sandbox.json` (handover section 8b) and
- * the per-workspace lifecycle lock.
+ * The lease record `workspaces/<id>/sandbox.json` and the per-workspace
+ * lifecycle lock.
  *
  * The record is the agent's memory of a sandbox across restarts: object names
  * and UIDs, the daemon token, the state, and an `intent` that is persisted

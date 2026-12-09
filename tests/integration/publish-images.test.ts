@@ -797,7 +797,7 @@ describe('the publish workflow', () => {
 
   it('runs on dispatch and on changes to either image', () => {
     expect(workflow.on).toHaveProperty('workflow_dispatch');
-    // No release tags (handover section 2): only main pushes and dispatches.
+    // No release tags: only main pushes and dispatches.
     expect(workflow.on.push).toEqual(expect.objectContaining({ branches: ['main'] }));
     expect(workflow.on.push).not.toHaveProperty('tags');
     expect(workflow.on.push.paths).toEqual(

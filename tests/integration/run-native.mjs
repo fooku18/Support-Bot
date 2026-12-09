@@ -1341,7 +1341,7 @@ async function toolsSuite() {
 
 // --- sandbox: the agent in sandbox mode against a sandbox container -----------
 
-/** The pod template's 17 capabilities (handover section 9); nothing else. */
+/** The pod template's 17 capabilities; nothing else. */
 const SANDBOX_CAPABILITIES = [
   'AUDIT_WRITE',
   'CHOWN',
@@ -1620,7 +1620,7 @@ async function sandboxSuite() {
   const evidence = JSON.parse(
     fs.readFileSync(path.join(root, 'sandbox-client-evidence.json'), 'utf8'),
   );
-  // B2's requests (CODING_PUBLISH=off), then the publication's.
+  // The requests with CODING_PUBLISH=off, then the publication's.
   const b2 = served.slice(0, evidence.b2Requests);
   const publication = served.slice(evidence.b2Requests);
   const addressOn = (container, network) =>

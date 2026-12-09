@@ -1,7 +1,7 @@
 /**
- * The lifecycle's pure decisions (handover section 8b): the reconcile table
- * row by row, the Ready-timeout classification into the four loss cases, and
- * the once-per-UID Docker reset count.
+ * The lifecycle's pure decisions: the reconcile table row by row, the
+ * Ready-timeout classification into the four loss cases, and the once-per-UID
+ * Docker reset count.
  */
 import { describe, expect, it } from 'vitest';
 import {

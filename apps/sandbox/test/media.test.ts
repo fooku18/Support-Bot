@@ -182,7 +182,7 @@ describe('POST /v1/video', () => {
     );
   });
 
-  it('reports the length ffprobe measures in the MP4, not the requested seconds (B2-R2-09)', async () => {
+  it('reports the length ffprobe measures in the MP4, not the requested seconds', async () => {
     const h = harness();
     const daemon = await h.start();
     // The encoder ended a frame early.
@@ -206,7 +206,7 @@ describe('POST /v1/video', () => {
     );
   });
 
-  it('fails when ffprobe cannot measure the MP4, and leaves no file (B2-R2-09)', async () => {
+  it('fails when ffprobe cannot measure the MP4, and leaves no file', async () => {
     const h = harness();
     const daemon = await h.start();
     fs.writeFileSync(path.join(h.record, 'ffprobe-fails'), '');

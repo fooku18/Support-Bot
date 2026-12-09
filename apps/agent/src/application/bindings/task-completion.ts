@@ -1,8 +1,7 @@
 /**
- * The task-completion sweep (handover section 8b, decision 73): a
- * workspace's sandbox is closed once **all** of its task merge requests are
- * merged or closed and no run is active and no pipeline watch (phase C) is
- * left.
+ * The task-completion sweep: a workspace's sandbox is closed once **all** of
+ * its task merge requests are merged or closed and no run is active and no
+ * pipeline watch is left.
  *
  * - Which workspaces: those whose sandbox is hot or suspended (the
  *   provider's records) and that hold a publication intent
@@ -184,9 +183,9 @@ export class TaskCompletionSweep {
   }
 
   /**
-   * Section 8b: at the end of a pipeline watch the task-completion check
-   * runs for its workspace. The verdict goes, so the next pass (the same
-   * one, right after the watch's) reads the workspace first.
+   * At the end of a pipeline watch the task-completion check runs for its
+   * workspace. The verdict goes, so the next pass (the same one, right after
+   * the watch's) reads the workspace first.
    */
   recheck(workspaceId: string): void {
     this.verdicts.delete(workspaceId);

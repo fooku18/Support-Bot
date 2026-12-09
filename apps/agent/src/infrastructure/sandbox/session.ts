@@ -1,8 +1,7 @@
 /**
- * The sandbox of one run in one thread workspace (plan "Phase B: develop";
- * handover section 8b "Resume" and "Loss"): the provider's handle, the
+ * The sandbox of one run in one thread workspace: the provider's handle, the
  * daemon client, the mirror of every checkout and the remote executor of
- * the checkouts' commands. B2's tools use one session per run, and only
+ * the checkouts' commands. The sandbox tools use one session per run, and only
  * after the plan was confirmed.
  *
  * - `ensure` acquires (resume or create; the provider waits until the
@@ -23,12 +22,12 @@
  * - The run holds the workspace's lifecycle lock through the provider's
  *   lease (`hold`, at the latest at its first acquire) until `release` at
  *   its end; the sandbox stays hot then, for the idle sweep.
- * - Decision 89: a failing command whose own output shows the content-store
- *   signature makes the next step check Docker's store first, and a check
- *   that names a reason a reset repairs resets it, at most once per run.
- *   Both are kept against the durable run ID (`session-state.ts`), so a
- *   question's resume or an agent restart neither forgets a pending check
- *   nor allows a second reset.
+ * - Broken Docker store: a failing command whose own output shows the
+ *   content-store signature makes the next step check Docker's store first, and
+ *   a check that names a reason a reset repairs resets it, at most once per
+ *   run. Both are kept against the durable run ID (`session-state.ts`), so a
+ *   question's resume or an agent restart neither forgets a pending check nor
+ *   allows a second reset.
  * - A dedicated sandbox (`kubernetes-pods`) holds this workspace's recorded
  *   checkouts only. One it reports without a record (the records were lost
  *   or damaged) can't be re-authorized, so the session is refused before
@@ -112,7 +111,7 @@ export interface SandboxSessionOptions {
   workspaceId: string;
   /**
    * The durable run ID: a question's resume builds a new session for the
-   * same run, which keeps decision 89's state (`session-state.ts`).
+   * same run, which keeps its broken Docker store state (`session-state.ts`).
    */
   runId: string;
   /** The thread workspace `workspaces/<id>`: the mirror and its records. */
@@ -239,14 +238,14 @@ function startNotices(
 }
 
 /**
- * Decision 89: the content-store signature in a failing command's own output
+ * The content-store signature in a failing command's own output
  * (`content digest … not found`, `parent snapshot … not found`, `failed to
  * get reader from content store`).
  */
 const CONTENT_STORE_SIGNATURE =
   /content digest .{1,300}? not found|parent snapshot .{1,300}? not found|failed to get reader from content store/i;
 
-/** Whether a failing command's own output shows decision 89's content-store signature. */
+/** Whether a failing command's own output shows the content-store signature. */
 export function hasContentStoreSignature(output: string): boolean {
   return CONTENT_STORE_SIGNATURE.test(output);
 }
@@ -398,13 +397,12 @@ export class SandboxSession {
   }
 
   /**
-   * Decision 89: a failed command's own output (non-zero exit of `exec`,
-   * `verify`, `compose_up`, or a background process's logs) is scanned for
-   * the content-store signature; a match makes the next sandbox step check
-   * the store first (the agent does it, never the model). Output of a
-   * command that succeeded never counts, and neither does the daemon's
-   * `dockerStoreSuspect`. After this run's one reset a match is only
-   * reported.
+   * A failed command's own output (non-zero exit of `exec`, `verify`,
+   * `compose_up`, or a background process's logs) is scanned for the
+   * content-store signature; a match makes the next sandbox step check the
+   * store first (the agent does it, never the model). Output of a command that
+   * succeeded never counts, and neither does the daemon's `dockerStoreSuspect`.
+   * After this run's one reset a match is only reported.
    */
   reportFailedCommand(output: string): void {
     if (hasContentStoreSignature(output)) this.reportContentStoreSignature();
@@ -421,7 +419,7 @@ export class SandboxSession {
     this.updateStoreState({ checkPending: true });
   }
 
-  /** Decision 89's state of this run, kept against its durable run ID. */
+  /** The broken Docker store state of this run, kept against its durable run ID. */
   private storeState() {
     return readRunStoreState(this.options.paths, this.options.runId);
   }

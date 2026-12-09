@@ -6,11 +6,11 @@
  * sandbox that may still exist (`sandbox.json` hot or suspended, or with an
  * unfinished transition), an unresolved publication intent
  * (`publication/*.json`), a recent pipeline watch (`watch/*.json`) or an
- * outstanding stop (`stop.json`) within the watch retention limit.
- * A watched workspace's sandbox isn't closed either: the next fix run needs it.
- * In sandbox mode retention closes a workspace's sandbox through the provider
- * first (handover section 7, A4 row): the workspace is deleted only after the
- * pod and the claim are gone; without a provider it is kept.
+ * outstanding stop (`stop.json`) within the watch retention limit. A watched
+ * workspace's sandbox isn't closed either: the next fix run needs it. In
+ * sandbox mode retention closes a workspace's sandbox through the provider
+ * first: the workspace is deleted only after the pod and the claim are gone;
+ * without a provider it is kept.
  *
  * Removal renames the directory aside in the same synchronous step as the
  * final checks, so a run that starts concurrently either is seen as active or
@@ -66,9 +66,9 @@ function keepReason(dir: string, now: number, watchPolled = false): string | nul
   // Only a record known to be absent lets a workspace go: any other read
   // error keeps it (an I/O error must never pass for an empty directory).
   // A pipeline watch or a publication's pending watch first: its sandbox is
-  // not closed either (phase C). One older than 24 hours has expired; with
+  // not closed either. One older than 24 hours has expired; with
   // the poller on, a record keeps it until the poller removed it after its
-  // end's report (C-R4-03), at most 7 days after its last write.
+  // end's report, at most 7 days after its last write.
   const watch = liveWatch(dir, now, watchPolled ? WATCH_RETENTION_BACKSTOP_MS : undefined);
   if (watch !== 'none') return watch === 'live' ? 'watch' : 'unreadable';
   const sandbox = path.join(dir, 'sandbox.json');
@@ -114,11 +114,11 @@ export async function sweepWorkspaces(options: {
    */
   closeSandbox?(workspaceId: string): Promise<boolean>;
   /**
-   * With the pipeline watch's poller on: a watch or pending record keeps
-   * its workspace until the poller removed it after reporting the watch's
-   * end or giving up, also after a long stop (C-R4-03), but at most
-   * `WATCH_RETENTION_BACKSTOP_MS` (7 days) after its last write. Without
-   * it, 24 hours (a rollback leaves no poller to end the watch).
+   * With the pipeline watch's poller on: a watch or pending record keeps its
+   * workspace until the poller removed it after reporting the watch's end or
+   * giving up, also after a long stop, but at most
+   * `WATCH_RETENTION_BACKSTOP_MS` (7 days) after its last write. Without it, 24
+   * hours (a rollback leaves no poller to end the watch).
    */
   watchPolled?: boolean;
   log: StageLogger;

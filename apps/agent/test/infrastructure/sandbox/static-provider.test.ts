@@ -177,7 +177,7 @@ describe('static provider lifecycle', () => {
     await expect(f.client.media(shot.name)).rejects.toMatchObject({ status: 404 });
   });
 
-  // B2-R5-02: the overrides live outside the checkouts, so removing those doesn't remove them.
+  // The overrides live outside the checkouts, so removing those doesn't remove them.
   it("suspend keeps the stored Compose overrides; reset and close remove them, so a scenario can't read an earlier one's", async () => {
     const f = await fixture();
     const dir = path.join(f.h.workspace, '.sandbox', 'compose-overrides');

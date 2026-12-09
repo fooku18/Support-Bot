@@ -212,7 +212,7 @@ describe('data-root reset at start', () => {
     // Only the first (initializing) start listened.
     expect(count(h, 'listening')).toBe(1);
 
-    // A rename that "succeeds" but moved nothing (the spike's silent mv) is caught too.
+    // A rename that "succeeds" but moved nothing (a silent mv) is caught too.
     fs.rmSync(h.terminationLog);
     const silent = withRename(async () => undefined);
     await expect(h.start({ docker: { resetFs: silent } })).rejects.toThrow(/still in place/);

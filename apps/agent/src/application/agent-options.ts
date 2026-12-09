@@ -100,8 +100,8 @@ export interface NativeAgentOptions {
     timeoutMs: number;
   };
   /**
-   * The adapter's delivery, for messages the agent starts itself (phase C:
-   * a fix run's answer and a pipeline watch's report). Requests from Slack
+   * The adapter's delivery, for messages the agent starts itself (a
+   * pipeline fix run's answer and a pipeline watch's report). Requests from Slack
    * are presented through the transport's sender instead. A failure that
    * surely did not reach the adapter carries `notSent: true`.
    */

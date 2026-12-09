@@ -207,7 +207,7 @@ describe('with a sandbox provider (sandbox mode)', () => {
       },
     });
 
-  it('keeps a workspace whose publication completed but whose watch is only pending (C-R3-04)', async () => {
+  it('keeps a workspace whose publication completed but whose watch is only pending', async () => {
     // A run that stopped after its confirmed push: the poller's recovery
     // turns the pending record into the watch, so its sandbox must stay.
     const dir = workspace(1, 30, (root) => {
@@ -223,7 +223,7 @@ describe('with a sandbox provider (sandbox mode)', () => {
   });
 
   it.each(['group__app.json', 'group__app.pending'])(
-    'a %s record older than a watch lives no longer keeps the workspace (C-R3-05)',
+    'a %s record older than a watch lives no longer keeps the workspace',
     async (name) => {
       // Say, a watch left behind when CODING_PUBLISH went back to off:
       // no poller removes it, so retention stops honouring it after 24 h.

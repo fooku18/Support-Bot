@@ -1,5 +1,5 @@
 /**
- * Local admin authentication (D2): scrypt password hashes, signed session
+ * Local admin authentication: scrypt password hashes, signed session
  * cookies with a CSRF token per session, a login lock after repeated
  * failures, hashed API tokens, and signed single-use OAuth state.
  */

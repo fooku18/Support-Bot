@@ -1,13 +1,12 @@
 /**
- * `sandbox-check --develop` (handover section 8a, develop level) at T1: the
- * Kubernetes provider over the fake API, the real daemon behind every pod,
- * the real egress proxy, the agent's mirror and the real Compose override
- * generator. Containers and Compose stacks of the check's imported image run
- * as host processes (`check-docker.mjs`); `npm ci` is the real npm through
- * the proxy against a local registry; the git dependency is a real bundle
- * cloned with the real git through the daemon's URL rewrite. What gVisor,
- * real Docker and Compose, Chromium and the cluster add is the staging
- * check's (handover section 6, PR B2).
+ * `sandbox-check --develop` (the develop level) at T1: the Kubernetes provider
+ * over the fake API, the real daemon behind every pod, the real egress proxy,
+ * the agent's mirror and the real Compose override generator. Containers and
+ * Compose stacks of the check's imported image run as host processes
+ * (`check-docker.mjs`); `npm ci` is the real npm through the proxy against a
+ * local registry; the git dependency is a real bundle cloned with the real git
+ * through the daemon's URL rewrite. What gVisor, real Docker and Compose,
+ * Chromium and the cluster add is the staging check's.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';

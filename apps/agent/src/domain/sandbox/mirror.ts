@@ -1,5 +1,5 @@
 /**
- * The mirror of one sandbox checkout (plan "Architecture", "Agent storage"):
+ * The mirror of one sandbox checkout:
  * the agent's own copy of the files git doesn't ignore in the sandbox's
  * working copy, `workspaces/<id>/checkouts/<slug>` (a clone with its `.git`,
  * which the mirror never touches). It is authoritative: a resume uploads it,

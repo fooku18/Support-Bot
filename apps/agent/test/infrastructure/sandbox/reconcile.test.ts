@@ -1,5 +1,5 @@
 /**
- * The reconcile table of handover section 8b against the simulated API, one
+ * The reconcile table (`decisions.ts`) against the simulated API, one
  * test per row (a restart is a fresh provider over the same store and
  * cluster), plus the identity rules, terminating objects and restart
  * re-adoption.
@@ -283,7 +283,7 @@ describe('an unreadable record store never leads to a reap', () => {
     ],
     ['with an empty workspaces directory', () => fs.rmSync(marker())],
   ])(
-    'an existing store root %s, with own objects in the cluster, deletes nothing (B1-R2-01)',
+    'an existing store root %s, with own objects in the cluster, deletes nothing',
     async (_case, unmount) => {
       // A store whose volume isn't mounted: the mountpoint is there, the records are not.
       const provider = h.provider();

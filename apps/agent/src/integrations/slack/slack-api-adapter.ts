@@ -49,9 +49,9 @@ export const SLACK_TIMEOUT_MS = 15_000;
 /** Scopes: `users:read` for users.info, `users:read.email` for e-mails and lookupByEmail. */
 export const SLACK_USERS_SCOPE = 'users:read';
 export const SLACK_EMAIL_SCOPE = 'users:read.email';
-/** The one search scope requested: public channels only (plan decision 3). */
+/** The one search scope requested: public channels only. */
 export const SLACK_SEARCH_SCOPE = 'search:read.public';
-/** Search bounds (plan decision 5): Slack's page size, pages per call, query and text caps. */
+/** Search bounds: Slack's page size, pages per call, query and text caps. */
 export const SLACK_SEARCH_PAGE = 20;
 export const SLACK_SEARCH_MAX_PAGES = 3;
 export const SLACK_SEARCH_MAX_QUERY_CHARS = 512;
@@ -567,7 +567,7 @@ export interface SlackSearchMessage {
   fromThisAssistant?: true;
 }
 
-/** The model-facing search answer (decision 6). */
+/** The model-facing search answer. */
 export interface SlackSearchResult {
   messages: SlackSearchMessage[];
   page: number;

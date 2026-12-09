@@ -1,13 +1,13 @@
 /**
- * Phase C's pipeline watch and fix loop (handover C1) against a stubbed
- * GitLab that answers like GitLab 19.6 (only reads that exist there): pass,
- * fail → fix, max attempts, a person's push, unfixable jobs, the end of a
- * watch (one report, the file removed, the task-completion check; a
- * blocker's names the MR and says a person must act), the repair budget 0
- * (the watch reports, no fix run), a new head superseding an earlier
- * result, and the watch's resume after a restart (merged or closed MRs and
- * watches older than 24 hours are dropped). The watch never suspends the
- * sandbox: its records keep it hot (`watch-lifecycle.test.ts`).
+ * The pipeline watch and fix loop against a stubbed GitLab that answers like
+ * GitLab 19.6 (only reads that exist there): pass, fail → fix, max attempts, a
+ * person's push, unfixable jobs, the end of a watch (one report, the file
+ * removed, the task-completion check; a blocker's names the MR and says a
+ * person must act), the repair budget 0 (the watch reports, no fix run), a new
+ * head superseding an earlier result, and the watch's resume after a restart
+ * (merged or closed MRs and watches older than 24 hours are dropped). The watch
+ * never suspends the sandbox: its records keep it hot
+ * (`watch-lifecycle.test.ts`).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -124,7 +124,7 @@ let jobsTruncated: boolean;
 /** Reports with the watch's start taken out of the key (`rawKeys` keeps it). */
 let reports: Array<{ key: string; text: string; withdrawing?: true }>;
 let rawKeys: string[];
-/** Report calls that fail before anything was admitted (C-R6-03). */
+/** Report calls that fail before anything was admitted. */
 let reportFailures: number;
 let ended: number;
 let busy: boolean;
@@ -364,7 +364,7 @@ const hooks: CiWatchHooks = {
       reportFailures -= 1;
       throw new Error('Connection terminated unexpectedly');
     }
-    // The key names the watch by its start (C-R3-02).
+    // The key names the watch by its start.
     const start = 'startedAtMs' in watch ? `${watch.slug}:${watch.startedAtMs}:` : 'publication:';
     expect(key.startsWith(start)).toBe(true);
     rawKeys.push(key);
@@ -972,7 +972,7 @@ describe('the pipeline watch', () => {
     ]);
   });
 
-  it("ends the watch at once when the owner's answer delivery is unknown: one report, no fix run (C-R8-02, option B)", async () => {
+  it("ends the watch at once when the owner's answer delivery is unknown: one report, no fix run", async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'failed');
@@ -994,7 +994,7 @@ describe('the pipeline watch', () => {
     expect(reports).toHaveLength(1);
   });
 
-  it("keeps waiting while the owner's answer awaits its presentation (C-R8-02)", async () => {
+  it("keeps waiting while the owner's answer awaits its presentation", async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'failed');
@@ -1206,7 +1206,7 @@ describe('the pipeline watch after a restart', () => {
     },
   );
 
-  it('keeps an expired watch through retention until its report: the requester gets it once (C-R4-03)', async () => {
+  it('keeps an expired watch through retention until its report: the requester gets it once', async () => {
     // A one-day workspace TTL: the thread's last run was two days ago.
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
@@ -1235,7 +1235,7 @@ describe('the pipeline watch after a restart', () => {
     expect(reports).toHaveLength(1);
   });
 
-  it('keeps a watched workspace through a stop longer than the report bound, until the poller reported (G-R1-01)', async () => {
+  it('keeps a watched workspace through a stop longer than the report bound, until the poller reported', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 2 * DAY);
@@ -1261,7 +1261,7 @@ describe('the pipeline watch after a restart', () => {
     expect(reports).toHaveLength(1);
   });
 
-  it('keeps a workspace past 24 hours only for a record the poller reads (G-R2-02)', async () => {
+  it('keeps a workspace past 24 hours only for a record the poller reads', async () => {
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 10 * DAY);
     const dir = path.join(paths.root, 'watch');
@@ -1289,7 +1289,7 @@ describe('the pipeline watch after a restart', () => {
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
 
-  it("keeps a workspace 24 hours for another file in watch/, such as an interrupted write's (G-R4-03)", async () => {
+  it("keeps a workspace 24 hours for another file in watch/, such as an interrupted write's", async () => {
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 10 * DAY);
     const dir = path.join(paths.root, 'watch');
@@ -1322,7 +1322,7 @@ describe('the pipeline watch after a restart', () => {
     ).toEqual([WS]);
   });
 
-  it('ages a symbolic link in watch/ by the link itself, not its target (G-R5-01)', async () => {
+  it('ages a symbolic link in watch/ by the link itself, not its target', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 10 * DAY);
@@ -1352,7 +1352,7 @@ describe('the pipeline watch after a restart', () => {
     expect(await retain(now + WATCH_MAX_AGE_MS)).toEqual([WS]);
   });
 
-  it('keeps a watched workspace 24 hours without the poller, at most 7 days with it (C-R4-03)', async () => {
+  it('keeps a watched workspace 24 hours without the poller, at most 7 days with it', async () => {
     publish(poller(), A);
     const paths = workspacePaths(storageDir, WS);
     markWorkspaceUsed(paths, now - 10 * DAY);
@@ -1370,10 +1370,10 @@ describe('the pipeline watch after a restart', () => {
     // Before the expiry, the record holds the workspace either way.
     expect(await retain(now + WATCH_MAX_AGE_MS - 60_000)).toEqual([]);
     // With the poller on, until the poller removed it, but never past the
-    // 7-day backstop (Jakob's decision): kept at 6 days, removed at 8.
+    // 7-day backstop: kept at 6 days, removed at 8.
     expect(WATCH_RETENTION_BACKSTOP_MS).toBe(7 * DAY);
     expect(await retain(now + 6 * DAY, true)).toEqual([]);
-    // Taken only once more than 7 days old (G-R3-02).
+    // Taken only once more than 7 days old.
     expect(await retain(now + WATCH_RETENTION_BACKSTOP_MS, true)).toEqual([]);
     expect(await retain(now + WATCH_RETENTION_BACKSTOP_MS + 1, true)).toEqual([WS]);
     fs.mkdirSync(paths.root, { recursive: true });
@@ -1391,7 +1391,7 @@ describe('the pipeline watch after a restart', () => {
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:merged`]);
   });
 
-  it('removes a pending record whose run ID is no UUID before reading or logging it, and the older watch still reports (G-R4-01, G-R4-02)', async () => {
+  it('removes a pending record whose run ID is no UUID before reading or logging it, and the older watch still reports', async () => {
     for (const bad of ['a'.repeat(36), 'run-1\nci watch recovered forged']) {
       publish(poller(), A);
       const file = path.join(storageDir, 'workspaces', WS, 'watch', `${SLUG}.pending`);
@@ -1428,7 +1428,7 @@ describe('the pipeline watch after a restart', () => {
     }
   });
 
-  it('removes a pending record whose project holds a control character, and the older watch still reports (G-R5-02)', async () => {
+  it('removes a pending record whose project holds a control character, and the older watch still reports', async () => {
     publish(poller(), A);
     const file = path.join(storageDir, 'workspaces', WS, 'watch', `${SLUG}.pending`);
     fs.writeFileSync(
@@ -2275,7 +2275,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(ended).toBe(1);
   });
 
-  it('reports each of two successive watches of the same commit once (C-R3-02)', async () => {
+  it('reports each of two successive watches of the same commit once', async () => {
     // A watch of A passes; a later publication of the same commit (say, a
     // follow-up that only re-published the head) starts a new watch, whose
     // end is its own report, not a duplicate of the first.
@@ -2296,7 +2296,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(ended).toBe(2);
   });
 
-  it("never overwrites another run's pending record: a publication before its recovery is refused (C-R4-01)", async () => {
+  it("never overwrites another run's pending record: a publication before its recovery is refused", async () => {
     const p = poller();
     // Run 1's publication was confirmed; the agent restarted before the watch was written.
     publish(p, A, false, { watched: false });
@@ -2330,7 +2330,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     );
   });
 
-  it("refuses the same run's next publication while its confirmed one awaits recovery (C-R5-01)", async () => {
+  it("refuses the same run's next publication while its confirmed one awaits recovery", async () => {
     const p = poller();
     // Run 1's publication of A was confirmed, but its promotion to the watch
     // failed (a journal read error): the pending record stays.
@@ -2359,7 +2359,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listPending(storageDir, WS)).toEqual([]);
   });
 
-  it("a watch whose record can't be written is kept; the other workspaces' watches still end (C-R5-02)", async () => {
+  it("a watch whose record can't be written is kept; the other workspaces' watches still end", async () => {
     const p = poller();
     publish(p, A);
     // A second workspace with the same watch, after the first in the pass's order.
@@ -2405,7 +2405,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     );
   });
 
-  it('keeps watch, pending and journal records through a read error; only bytes that fail validation are damage (C-R4-02)', async () => {
+  it('keeps watch, pending and journal records through a read error; only bytes that fail validation are damage', async () => {
     const p = poller();
     publish(p, A, false, { watched: false });
     receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
@@ -2455,7 +2455,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
   });
 
-  it("a pending record that can't be promoted keeps its checkout; another checkout's watch still ends (C-R6-01)", async () => {
+  it("a pending record that can't be promoted keeps its checkout; another checkout's watch still ends", async () => {
     const p = poller();
     // Checkout 2 has a watch whose pipeline passed.
     const second = `${SLUG}-2`;
@@ -2500,7 +2500,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     ]);
   });
 
-  it('removes a damaged record only as it reads it: a publication that replaced it meanwhile stays (C-R6-02)', async () => {
+  it('removes a damaged record only as it reads it: a publication that replaced it meanwhile stays', async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'running');
@@ -2519,7 +2519,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listWatches(storageDir, WS).map((entry) => entry.watch?.slug)).toEqual([SLUG, second]);
   });
 
-  it('keeps a saved end whose report failed before it was admitted, and reports it on the next pass (C-R6-03)', async () => {
+  it('keeps a saved end whose report failed before it was admitted, and reports it on the next pass', async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'success');
@@ -2546,7 +2546,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(lines.some((line) => line.includes('ci watch report failed'))).toBe(true);
   });
 
-  it("a sibling's unreadable pending record doesn't keep another checkout from its watch (C-R7-01)", async () => {
+  it("a sibling's unreadable pending record doesn't keep another checkout from its watch", async () => {
     const p = poller();
     // Checkout 1: a confirmed publication whose watch a restart left pending.
     publish(p, A, false, { watched: false });
@@ -2591,7 +2591,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     ).toBe(true);
   });
 
-  it('a publication waits for the report of the end its watch saved; the end is reported once (C-R7-02)', async () => {
+  it('a publication waits for the report of the end its watch saved; the end is reported once', async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'success');
@@ -2633,7 +2633,7 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(listPending(storageDir, WS)).toEqual([]);
   });
 
-  it("logs a workspace whose watch directory can't be listed instead of leaving it out quietly (C-R8-03)", async () => {
+  it("logs a workspace whose watch directory can't be listed instead of leaving it out quietly", async () => {
     // A file where the directory belongs: readdir fails with ENOTDIR.
     fs.mkdirSync(path.join(storageDir, 'workspaces', WS), { recursive: true });
     fs.writeFileSync(path.join(storageDir, 'workspaces', WS, 'watch'), 'x');

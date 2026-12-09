@@ -1009,7 +1009,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     thread(true, 'tool-plan');
     // A test sender's message: the bot's mention first, its app's attribution on a second line.
     await mention('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
-    // Anything else is feedback for the same tool (review B2-R2-06).
+    // Anything else is feedback for the same tool.
     await mention('<@UBOT> Confirm plan, but use yarn');
     await mention('<@UBOT> please use pnpm');
     // As typed: the leading mention and the later line kept; the agent's
@@ -1447,7 +1447,7 @@ describe('plan confirmation from the Slack reply to the resume', () => {
   );
 
   it('resumes `continue Confirm plan` on a pending plan as feedback, with the reply as typed', async () => {
-    // Review B2-R2-01: the control strips `continue`, and the plan must not
+    // The control strips `continue`, and the plan must not
     // be decided on what remains.
     const t = await planPending();
     await t.post('<@UBOT> continue Confirm plan');
@@ -1516,7 +1516,7 @@ describe('plan confirmation from the Slack reply to the resume', () => {
   });
 
   it('resumes a pending plan once on a bare `continue`, in any case and with or without a leading mention, with the reply as feedback', async () => {
-    // Review B2-R3-05: the empty text after `continue` was refused before the
+    // Regression: the empty text after `continue` was refused before the
     // suspended tool was read, so the model never got the reply.
     const texts = ['continue', 'CONTINUE', '<@UBOT> continue', '<@UBOT> Continue  '];
     for (const text of texts) {
@@ -1573,7 +1573,7 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(started()).toHaveLength(0);
     // Only the `continue` route inspects the suspended tool.
     expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
-    // Exactly Slack's text: not decoded, trimmed or cut (review B2-R3-01).
+    // Exactly Slack's text: not decoded, trimmed or cut.
     expect(resumes()[0]!.answer).toBe(text);
     expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
   });
@@ -1582,7 +1582,7 @@ describe('plan confirmation from the Slack reply to the resume', () => {
   const wide = '\u3000'.repeat(5500);
 
   it("decides a plan reply on Slack's text, not the 16 KiB display text: `Confirm plan`, wide spaces past the cap and a condition stay feedback on every route", async () => {
-    // Review B2-R3-01: the display cap cut the condition off the first line
+    // Regression: the display cap cut the condition off the first line
     // and put `[truncated]` on a line of its own.
     const texts = [
       `Confirm plan${wide}, but use yarn`,

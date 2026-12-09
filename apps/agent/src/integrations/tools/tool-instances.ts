@@ -1,6 +1,6 @@
 /**
  * Admin-managed tool instances as seen by the credential-owning runtimes
- * (cli-runtime, web-runtime) and the runner's trusted controller (D7, D9).
+ * (cli-runtime, web-runtime) and the runner's trusted controller.
  *
  * - `ToolInstanceSync` polls `GET <ADMIN_URL>/internal/tool-instances`
  *   (ETag revalidation, at most `pollMs` old) and keeps the instances of the
@@ -320,7 +320,7 @@ export function sanitizeStatusDetail(detail: string): string {
   );
 }
 
-/** Comma-separated host allowlist from the environment (D8). */
+/** Comma-separated host allowlist from the environment. */
 export function hostAllowlist(value: string | undefined): Set<string> {
   return new Set(
     (value ?? '')

@@ -7,12 +7,12 @@
  * REST GETs).
  *
  * Instances come from the admin service (`GET /internal/tool-instances`,
- * polled, D7); each instance's credential is fetched when its credential
+ * polled); each instance's credential is fetched when its credential
  * version changes and held in memory only. Every request from the runner
  * names an `instanceId` and the run's `teamId`; the runtime binds host, site
  * and credential itself and refuses unknown, foreign, unready or blocked
  * instances. An instance whose host is not in the static egress allowlist
- * (GITLAB_HOSTS, ATLASSIAN_SITES, DATADOG_SITES, CLOUDFLARE_HOSTS, D8) is
+ * (GITLAB_HOSTS, ATLASSIAN_SITES, DATADOG_SITES, CLOUDFLARE_HOSTS) is
  * reported `blocked` and never probed; a Slack instance's only legal host
  * is the fixed `slack.com`, an Optimizely instance's the fixed
  * `api.optimizely.com`, an Opsgenie instance's the fixed `api.opsgenie.com`.

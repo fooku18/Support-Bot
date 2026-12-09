@@ -841,7 +841,7 @@ export class AdminStore {
     });
   }
 
-  /** Assigns an instance to a channel, replacing another instance of the same kind (D3). */
+  /** Assigns an instance to a channel, replacing another instance of the same kind. */
   async assignTool(
     actor: string,
     teamId: string,
@@ -1550,7 +1550,7 @@ export class AdminStore {
 
   /**
    * Sums per group over the UTC days `from`..`to` (inclusive), computed by
-   * query (D6). Request sums and step sums are grouped separately and joined
+   * query. Request sums and step sums are grouped separately and joined
    * on the group key.
    */
   async costSums(range: { from: string; to: string }, group: CostGroup): Promise<CostSums[]> {
@@ -1920,7 +1920,7 @@ const CHANNEL_MODEL_ROLES = [
 /**
  * A new choice must be a valid key of the deployment allowlist (when one is
  * configured). Stored keys are never re-checked: a key the operator removes
- * later stays visible and falls back per run (D3).
+ * later stays visible and falls back per run.
  */
 
 function checkModelKey(key: string | null, allowed: readonly string[] | null): void {

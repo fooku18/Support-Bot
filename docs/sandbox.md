@@ -206,9 +206,8 @@ under gVisor before it publishes anything. To run gVisor locally, install a
 
 ## Settings
 
-The agent and `sandbox-check` read these (handover contract "Sandbox
-settings"). They are validated without network access; a refusal names the
-setting, never its value.
+The agent and `sandbox-check` read these. They are validated without network
+access; a refusal names the setting, never its value.
 
 | Variable                        | Default       | Meaning                                                                                |
 | ------------------------------- | ------------- | -------------------------------------------------------------------------------------- |
@@ -718,7 +717,7 @@ provider reaps a claim without a lease record at its next start.
 lost sandbox (what was lost), a Docker reset. The status line shows
 "Starting the sandbox (up to 2 min)…" while a sandbox starts or resumes.
 
-**A broken Docker store** (decision 89). When `exec`, `verify`, `compose_up`
+**A broken Docker store.** When `exec`, `verify`, `compose_up`
 or a background process (as `process_logs` reads it) fails and its own
 output contains the content-store signature (`content digest … not found`,
 `parent snapshot … not found`, `failed to get reader from content store`),
@@ -803,7 +802,7 @@ and the result reports each service's port, conflicts and what wasn't
 analysed. Up is `up -d --build --remove-orphans`; down is
 `down --remove-orphans`, without `-v`, so named volumes survive.
 
-**Git dependencies** (decision 68). `provide_git_dependency` resolves the
+**Git dependencies.** `provide_git_dependency` resolves the
 project through the channel's GitLab access (the same read policy as
 `clone_repository`), clones its default branch with full history through the
 agent's trusted Git transport, packs it as a `git bundle` and uploads it
@@ -1456,7 +1455,7 @@ args: ['admin-cli', 'sandbox-check']
 
 The base level (steps 1–7, below) is the post-deploy canary. `--develop`
 adds the develop level: the steps the coding tools rely on, run before a
-merge of sandbox changes (handover section 6). Expect 15–25 minutes on a
+merge of sandbox changes. Expect 15–25 minutes on a
 cluster, one long command alone takes 5.5 minutes; give the Job a 30-minute
 deadline.
 
@@ -1575,7 +1574,7 @@ own `node`, `git` and `sh` (`docker import`), so nothing is pulled.
   so a clone that misses the bundle fails.
 - d11. **long-command**: `sleep 330` started and polled to its end: it must
   exit 0 after its whole sleep, and no poll may take 30 s or more (no request
-  is silent for 300 s: handover section 9).
+  is silent for 300 s, which Node's fetch would cut).
 
 A develop step that needs an earlier one is `not-run` when that one failed
 (for example d5–d7 without the stack of d4). The network calls of the develop

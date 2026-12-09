@@ -12,7 +12,7 @@ import { parseAllDocuments } from 'yaml';
 export const LABEL_SANDBOX = 'support-agent/sandbox';
 export const LABEL_OWNER = 'support-agent/sandbox-owner';
 export const LABEL_WORKSPACE = 'support-agent/workspace';
-/** Claim annotation the deployment's backstop reads (decision 96). */
+/** Claim annotation the deployment's backstop reads. */
 export const ANNOTATION_LAST_USED = 'support-agent/last-used';
 export const SANDBOX_CONTAINER = 'sandbox';
 export const WORKSPACE_VOLUME = 'workspace';

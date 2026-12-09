@@ -1,6 +1,6 @@
 /**
  * Compiles the admin tables into the configuration document the agent and the
- * adapter pull (D9). The v2 authorization policy uses enabled-channel grants
+ * adapter pull. The v2 authorization policy uses enabled-channel grants
  * (support-agent-app/src/authorization-policy.ts). The second section, `toolAssignments`,
  * lists per enabled channel the assigned tool instances with their non-secret
  * settings and readiness, its effective model key and its effective system
@@ -174,7 +174,7 @@ const BASE_ROLE = 'user';
 /**
  * There is one kind of user; roles exist only to carry a channel's tool set
  * to the agent's `tool.use`/`mcp.use` check. One role is generated per distinct
- * set of assigned tool kinds (D6): the base role `user` grants task actions
+ * set of assigned tool kinds: the base role `user` grants task actions
  * and skills only; a channel whose enabled assigned instances have kinds K
  * binds `user-<codes>`, which adds `tool.use` for exactly those kinds and
  * `mcp.use` for the MCP kinds among them. The agent's role pattern
@@ -212,7 +212,7 @@ export const DENY_ALL_BINDING = {
   roles: [BASE_ROLE],
 };
 
-/** Readiness detail of a stored web search row of the retired provider shape (plan D9). */
+/** Readiness detail of a stored web search row of the retired provider shape. */
 export const LEGACY_WEB_SEARCH_DETAIL = 'legacy search-provider instance: delete and recreate it';
 
 /**

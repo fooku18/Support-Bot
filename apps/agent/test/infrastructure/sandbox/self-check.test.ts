@@ -1,5 +1,5 @@
 /**
- * `sandbox-check`'s steps (handover section 8a, base level) end to end at T1:
+ * `sandbox-check`'s steps (the base level) end to end at T1:
  * the Kubernetes provider over the fake API, the real sandbox daemon behind
  * every pod, the real egress proxy in sandbox mode (and a stub proxy), TLS
  * origins and local ports, and the probes run inside the "sandbox" as plain

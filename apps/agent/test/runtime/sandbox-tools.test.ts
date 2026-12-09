@@ -1,10 +1,9 @@
 /**
- * Sandbox mode's tools (handover section 7, row B2-2, and the plan gate of
- * 2026-12-01) through `createSandboxBinding`, against the real daemon in
- * process (its fake dockerd, Docker CLI, browser and ffmpeg) and the fake
- * provider: the gate before any acquire or mutation, the run's hold on the
- * lifecycle lock, resumes, commands, processes, Compose, media and git
- * dependencies.
+ * Sandbox mode's tools (and the plan gate) through `createSandboxBinding`,
+ * against the real daemon in process (its fake dockerd, Docker CLI, browser
+ * and ffmpeg) and the fake provider: the gate before any acquire or
+ * mutation, the run's hold on the lifecycle lock, resumes, commands,
+ * processes, Compose, media and git dependencies.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -1468,7 +1467,7 @@ describe('Compose through the tool', () => {
   });
 });
 
-describe('a command’s file named like the old checkout override (B2-R4-01)', () => {
+describe('a command’s file named like the old checkout override', () => {
   const COMPOSE = ['services:', '  web:', '    image: nginx:1.27', ''].join('\n');
   /** Where 95de187 wrote the override; now a name like any other. */
   const FILE = 'docker-compose.support-agent.yml';
@@ -1943,7 +1942,7 @@ describe('the record files of a workspace sandbox mode has used', () => {
   });
 });
 
-describe('a broken Docker store (decision 89)', () => {
+describe('a broken Docker store', () => {
   const BROKEN = {
     id: `sha256:${'b7'.repeat(32)}`,
     tags: ['app:dev'],
@@ -1989,7 +1988,7 @@ describe('a broken Docker store (decision 89)', () => {
 
   it('a reset that fails ends this step; the next step acquires (resumes) the sandbox again', async () => {
     const t = await confirmedRun();
-    // The daemon's reset failed: it exits with docker-reset-failed (B1-2).
+    // The daemon's reset failed: it exits with docker-reset-failed.
     const reset = vi
       .spyOn(DaemonClient.prototype, 'dockerReset')
       .mockResolvedValue({ running: false, ok: false, error: 'rename failed: EBUSY' });

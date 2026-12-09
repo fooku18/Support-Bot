@@ -1,6 +1,6 @@
 /**
  * The record files of a thread workspace that sandbox mode has used: a
- * missing one never reads as "none" there (review finding B2-R3-02).
+ * missing one never reads as "none" there.
  *
  * - **Created empty, up front.** Every sandbox-mode run initializes the
  *   workspace when it starts (`createSandboxBinding`), and a session again

@@ -15,12 +15,12 @@
  *   (`handleGitlab`, in process, with its own `CODING_PUBLISH`) and the real
  *   REST adapter to the fake GitLab; the clone and the push are real HTTPS Git.
  *
- * One thread. With `CODING_PUBLISH=off` (B2): the plan run (clone, a refused
+ * One thread. With `CODING_PUBLISH=off`: the plan run (clone, a refused
  * command, a read of the mirror, `propose_plan`; then the confirming reply
  * and the work), a run that is cancelled (the lifecycle suspends the
  * sandbox: every process stops, the volume stays), and a follow-up that
  * resumes it; no write reaches the fake GitLab. Then the same thread with
- * `CODING_PUBLISH=on` (B3), the agent's Git and API traffic through the
+ * `CODING_PUBLISH=on`, the agent's Git and API traffic through the
  * egress proxy: a publication GitLab refuses after the push, a retry that
  * reuses the pushed commit and creates the task MR with the screenshot, a
  * follow-up that adds a commit to the same MR, a merged, closed and
@@ -393,7 +393,7 @@ async function client() {
       input: { port: 3100, timeoutSeconds: 60, process: processId(c[11]?.result) },
     }),
     () => ({ name: 'exec', input: { command: fetchCommand('http://127.0.0.1:3100/') } }),
-    // The backend's log line can lag behind its open port (seen once in B3):
+    // The backend's log line can lag behind its open port (seen once):
     // wait until the daemon holds it, then let the model read the logs.
     async (c: any[]) => {
       const id = processId(c[9]?.result);
@@ -1320,7 +1320,7 @@ async function client() {
     assert.match(resultOf('PLAN', 16).text, new RegExp(T3_IMAGE.replace('/', '\\/')));
     const up = resultOf('PLAN', 17).text;
     assert.match(up, /docker compose up \(project \S+\) succeeded/, up);
-    // Stored by the daemon outside the checkout (B2-R4-01), and shown to the model.
+    // Stored by the daemon outside the checkout, and shown to the model.
     assert.match(
       up,
       /Override \/workspace\/\.sandbox\/compose-overrides\/\S+\.yml \(generated;/,
@@ -1475,7 +1475,7 @@ async function client() {
     return { cancelled: started.runId, reconfirmed: next.runId };
   });
 
-  // ---- CODING_PUBLISH=off: nothing B2 did wrote to GitLab -----------------------
+  // ---- CODING_PUBLISH=off: the sandbox runs wrote nothing to GitLab --------------
   /** Requests the fake GitLab served before publication was switched on. */
   let b2Requests = 0;
   await check('with-coding-publish-off-no-write-reaches-the-fake-gitlab', async () => {
@@ -1969,7 +1969,7 @@ async function client() {
           maxAttempts: 2,
           recheck: (id) => rechecked.push(id),
           // The thread's channel keeps its GitLab assignment in these checks;
-          // its loss is covered by the service's tests (C-R9-01).
+          // its loss is covered by the service's tests.
           assigned: async () => true,
         },
       },
@@ -2059,7 +2059,7 @@ async function client() {
     const done: any = await service.result(started.runId, 'UOWNER', asked.owner);
     assert.match(done.text, /^SANDBOX_T3_BPLAN_DONE/, JSON.stringify(done));
     // The adapter presents the run's answer (with the MR link). Until then a
-    // fix run can't take the thread (C-R8-02).
+    // fix run can't take the thread.
     const presented: string[] = [];
     await service.present(started.runId, 'UOWNER', asked.owner, async (value) => {
       presented.push(value.text);
@@ -2140,8 +2140,8 @@ async function client() {
       pipeline: { projectId: SECOND_PROJECT.id, iid: babysitIid, id: 501, status: 'running' },
     });
     // Passes while it runs change nothing: no report, no fix run, and no
-    // suspend (section 8b: the watch keeps the sandbox; the static one has
-    // no idle sweep).
+    // suspend (the watch keeps the sandbox; the static one has no idle
+    // sweep).
     const reads = () =>
       served()
         .slice(babysitFrom)
@@ -3319,7 +3319,8 @@ async function client() {
       {
         providerCalls,
         gitlabCalls,
-        // The fake GitLab's records up to this index are B2's (CODING_PUBLISH=off).
+        // The fake GitLab's records up to this index are from before
+        // publication (CODING_PUBLISH=off).
         b2Requests,
         babysitStartedAt,
         addresses: Object.values(os.networkInterfaces())

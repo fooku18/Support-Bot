@@ -197,7 +197,7 @@ describe('native presentation', () => {
     );
   });
 
-  it("withdraws a fix run's question once its watch or the watch's GitLab assignment is gone (C-R10-02)", async () => {
+  it("withdraws a fix run's question once its watch or the watch's GitLab assignment is gone", async () => {
     const question = { question: 'Which?', toolCallId: 'call-1' };
     const f = fixture({ active: false, suspended: question }, undefined, async () => false);
     const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
@@ -213,7 +213,7 @@ describe('native presentation', () => {
     );
   });
 
-  it('never posts a question after its withdrawal (C-R11-02)', async () => {
+  it('never posts a question after its withdrawal', async () => {
     const question = { question: 'Which?', toolCallId: 'call-1' };
     // The watch's end withdrew the question while its notice awaited
     // presentation: with the notice claimed, and (a record without the claim)
@@ -249,7 +249,7 @@ describe('native presentation', () => {
 });
 
 /**
- * A fix run's question presentation next to its withdrawal (phase C): an
+ * A pipeline fix run's question presentation next to its withdrawal: an
  * actions table and the run's advisory lock as Postgres keeps them.
  */
 function fixRunFixture(gate: Promise<void>) {
@@ -344,7 +344,7 @@ function fixRunFixture(gate: Promise<void>) {
   return { service, pool, actions };
 }
 
-describe("a fix run's question and its withdrawal (C-R12-01)", () => {
+describe("a fix run's question and its withdrawal", () => {
   it('a question being posted goes out before its withdrawal, never after it', async () => {
     let open!: () => void;
     const f = fixRunFixture(new Promise<void>((resolve) => (open = resolve)));

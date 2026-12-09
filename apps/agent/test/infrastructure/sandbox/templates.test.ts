@@ -1,6 +1,6 @@
 /**
- * Sandbox templates (handover section 8, row Template): every refusal, and
- * what the agent fills in on Pod and claim.
+ * Sandbox templates: every refusal, and what the agent fills in on Pod and
+ * claim.
  */
 import { describe, expect, it } from 'vitest';
 import {

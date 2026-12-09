@@ -392,7 +392,7 @@ describe('inspection application boundaries', () => {
     };
     const on = await serviceFixture({ coding }).service.inspect(runId, 'UOWNER', owner);
     expect(on).toMatchObject({ coding: [] });
-    // The publication receipts for the live runner's read-back (B3), with coding on only.
+    // The publication receipts for the live runner's read-back, with coding on only.
     expect(on).toMatchObject({
       publications: [{ run_id: runId, project: 'example-group/app', outcome: 'confirmed' }],
     });

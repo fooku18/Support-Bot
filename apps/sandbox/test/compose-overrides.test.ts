@@ -1,11 +1,10 @@
 /**
- * `PUT /v1/compose-overrides/<id>` (B2-R4-01): the generated Compose
- * override stored outside every checkout, in the daemon's directory. The
- * daemon here runs as the test's user, so a "command" can write where the
- * image's root-owned directory would refuse it (the image contract test
- * checks that refusal as uid 1000): these tests show that what it plants
- * is never followed, never used and never keeps a stored override from
- * being exactly the bytes the agent sent.
+ * `PUT /v1/compose-overrides/<id>`: the generated Compose override stored
+ * outside every checkout, in the daemon's directory. The daemon here runs as
+ * the test's user, so a "command" can write where the image's root-owned
+ * directory would refuse it (the image contract test checks that refusal as uid
+ * 1000): these tests show that what it plants is never followed, never used and
+ * never keeps a stored override from being exactly the bytes the agent sent.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -157,7 +156,7 @@ describe('PUT /v1/compose-overrides/<id>', () => {
     expect(fs.readFileSync(stored, 'utf8')).toBe(YAML);
   });
 
-  // B2-R5-02: the `static` provider's close and reset.
+  // The `static` provider's close and reset.
   it('DELETE /v1/compose-overrides empties the directory and counts the stored overrides', async () => {
     const h = harness();
     const daemon = await h.start();
@@ -186,7 +185,7 @@ describe('PUT /v1/compose-overrides/<id>', () => {
     fs.chmodSync(h.workspace, 0o755);
   });
 
-  // B2-R6-02: names are read and removed as bytes; decoded, an invalid one names another entry.
+  // Names are read and removed as bytes; decoded, an invalid one names another entry.
   describe('entries whose names aren’t valid UTF-8', () => {
     const setup = async () => {
       const h = harness();
@@ -234,7 +233,7 @@ describe('PUT /v1/compose-overrides/<id>', () => {
     });
   });
 
-  // B2-R5-01: Compose opens the stored path later, so its parents must still be the daemon's.
+  // Compose opens the stored path later, so its parents must still be the daemon's.
   it('refuses with 500 workspace-unsafe while /workspace or .sandbox is no longer the daemon’s', async () => {
     const h = harness();
     const daemon = await h.start();

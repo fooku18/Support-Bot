@@ -1,6 +1,6 @@
 import { installationDownload } from './file-download.js';
 /**
- * Workspace installations from the admin service (plan D7/D9).
+ * Workspace installations from the admin service.
  *
  * One Socket Mode app serves every paired workspace; which workspaces the
  * adapter may act in is decided by the admin service. The registry polls the

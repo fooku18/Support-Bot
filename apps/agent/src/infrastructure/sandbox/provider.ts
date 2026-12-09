@@ -1,5 +1,5 @@
 /**
- * The sandbox provider contract (plan "Sandbox provider and lifecycle"):
+ * The sandbox provider contract:
  * acquire = resume or create, suspend = pod deleted and claim kept, close =
  * pod then claim deleted, reconcile = adopt, finish transitions and reap own
  * orphans. Implementations: `kubernetes-pods` (v1), `static` (one fixed
@@ -10,7 +10,7 @@ import type { SandboxLoss } from './records.js';
 
 export type { SandboxLoss };
 
-/** Handover section 8, row Sandbox settings. */
+/** The `SANDBOX_*` limits. */
 export interface SandboxLimits {
   /** `SANDBOX_MAX`: running pods per owner. */
   max: number;
@@ -49,9 +49,9 @@ export interface SandboxHandle {
 }
 
 /**
- * A run's hold on its workspace's lifecycle lock (section 8b
- * "Serialization"): taken at the run's first sandbox step and kept until the
- * run ends, so no sweeper suspends or closes the sandbox under the run.
+ * A run's hold on its workspace's lifecycle lock: taken at the run's first
+ * sandbox step and kept until the run ends, so no sweeper suspends or
+ * closes the sandbox under the run.
  */
 export interface SandboxLease {
   /** Resume or create under the held lock; waits until Ready, healthy and settled. */

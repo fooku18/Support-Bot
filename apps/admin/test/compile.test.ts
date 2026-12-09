@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-// The compiled policy must satisfy the agent's unchanged evaluator (D9).
+// The compiled policy must satisfy the agent's unchanged evaluator.
 import {
   evaluateAuthorization,
   parseAuthorizationPolicy,
@@ -181,7 +181,7 @@ describe('compileDocument tool assignments', () => {
   });
   // Credential-free: searches run through the AI Gateway.
   const search = instance('ti_000000000000000d', 'webSearch');
-  // Stored rows of the retired search-provider shape (plan D9).
+  // Stored rows of the retired search-provider shape.
   const legacySearch = instance('ti_0000000000000010', 'webSearch', {
     host: 'search.example.com',
     settings: { endpoint: 'https://search.example.com/v1/search' } as unknown as ToolSettings,
@@ -578,7 +578,7 @@ describe('compileDocument tool assignments', () => {
     const assignments = [
       { teamId: 'T0TEAM1', channelId: null, modelKey: 'sonnet' },
       { teamId: 'T0TEAM1', channelId: 'C0CHAN2', modelKey: 'opus' },
-      // A key the operator removed from CLAUDE_MODELS still compiles (D3).
+      // A key the operator removed from CLAUDE_MODELS still compiles.
       { teamId: 'T0TEAM1', channelId: 'C0CHAN3', modelKey: 'retired' },
       // Disabled channels and other workspaces are not in the section.
       { teamId: 'T0TEAM1', channelId: 'C0OFF', modelKey: 'opus' },

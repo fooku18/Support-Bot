@@ -5156,7 +5156,7 @@ describe('babysit scenarios', () => {
       // A publish stack allows no fix run, and a babysit scenario watches.
       (v: Loose) => (v.coding = 'publish'),
       (v: Loose) => delete v.steps[1].publication.watch,
-      // More fix runs than the babysit stack allows (C-R4-04).
+      // More fix runs than the babysit stack allows.
       (_v: Loose, w: Loose) => (w.fixRuns = 2),
       (_v: Loose, w: Loose) => (w.fixRuns = 4),
       (_v: Loose, w: Loose) => (w.fixRuns = -1),

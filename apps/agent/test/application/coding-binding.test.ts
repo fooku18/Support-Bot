@@ -401,7 +401,7 @@ describe('the task-completion sweep of the binding', () => {
     expect(off.watch).toBeUndefined();
   });
 
-  it("keeps a watched workspace past the watch's expiry only while the poller runs (C-R4-03)", async () => {
+  it("keeps a watched workspace past the watch's expiry only while the poller runs", async () => {
     for (const [publish, ciFix] of [
       [true, 1],
       [true, 0],
@@ -409,7 +409,7 @@ describe('the task-completion sweep of the binding', () => {
     ] as const) {
       const { coding } = fixture({ publish, ciFix });
       // Idle past the 7-day TTL; its watch was last written 3 days ago (a
-      // long stop: past the poller's 48-hour report bound, G-R1-01).
+      // long stop: past the poller's 48-hour report bound).
       markWorkspaceUsed(workspacePaths(storageDir, WORKSPACE), Date.now() - 8 * 24 * 3600_000);
       const record = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
       fs.mkdirSync(path.dirname(record), { recursive: true });
@@ -452,7 +452,7 @@ describe('the task-completion sweep of the binding', () => {
     expect(provider.states.get(WORKSPACE)).toBe('suspended');
   });
 
-  it("holds a fix run to the watch's GitLab assignment in the channel's current settings (C-R9-01)", async () => {
+  it("holds a fix run to the watch's GitLab assignment in the channel's current settings", async () => {
     const { coding } = fixture({ publish: true, ciFix: 1 });
     const watch = coding.watch!;
     // No watch for the checkout: no fix run.
@@ -480,10 +480,10 @@ describe('the task-completion sweep of the binding', () => {
     expect(await watch.assigned(WORKSPACE, 'group__app')).toBe(true);
     expect(await watch.assigned(WORKSPACE, 'other__app')).toBe(false);
     // Judged in the configuration an authority check read, not in a read of
-    // its own (C-R10-01).
+    // its own.
     expect(await watch.assigned(WORKSPACE, 'group__app', config(false))).toBe(false);
     expect(await watch.assigned(WORKSPACE, 'group__app', config(true))).toBe(true);
-    // A watch whose end is saved (its report pending) serves no fix run (C-R11-02).
+    // A watch whose end is saved (its report pending) serves no fix run.
     const file = path.join(storageDir, 'workspaces', WORKSPACE, 'watch', 'group__app.json');
     const saved = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(
@@ -834,7 +834,7 @@ describe('the task-completion sweep of the binding', () => {
     },
   );
 
-  it("gives a fix run the end of a job log longer than the runtime's retained part (C-R2-01)", async () => {
+  it("gives a fix run the end of a job log longer than the runtime's retained part", async () => {
     const { coding } = fixture({ publish: true, ciFix: 1 });
     const poller = coding.watch!.poller;
     poller.begin(WORKSPACE, {

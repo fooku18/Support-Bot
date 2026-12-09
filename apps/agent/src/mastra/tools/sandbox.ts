@@ -1,14 +1,13 @@
 /**
- * Sandbox mode's tools (plan "Phase B: develop"; handover section 7, row
- * B2-2): the plan gate, clones, the file tools, commands, processes and
- * ports, Compose, screenshots, videos and git dependencies, all on the
- * thread's sandbox through one `SandboxSession` per run.
+ * Sandbox mode's tools: the plan gate, clones, the file tools, commands,
+ * processes and ports, Compose, screenshots, videos and git dependencies, all
+ * on the thread's sandbox through one `SandboxSession` per run.
  *
  * - **Stable tool list:** every tool is registered in every sandbox-mode run
  *   with a ready GitLab assignment, so the tool list and the execution policy
  *   hash don't depend on the plan's state (a suspended `propose_plan` resumes
  *   with the same tools).
- * - **Plan gate (decision of 2026-12-01):** until the thread's plan is
+ * - **Plan gate:** until the thread's plan is
  *   confirmed (`plan.json`), every tool that would start the sandbox or
  *   change anything refuses before any acquire or mutation and tells the
  *   model to call `propose_plan` and wait. `clone_repository` then clones
@@ -29,14 +28,14 @@
  *   workspace sandbox mode has used refuses it too, never reads as "none".
  * - **Notices:** every tool result starts with the session's notices (a
  *   resume, a loss, a Docker reset); a failed call carries them in its error.
- * - **Broken Docker store (decision 89):** a failing command's own output is
+ * - **Broken Docker store:** a failing command's own output is
  *   scanned (`SandboxSession.reportFailedCommand`): the raw process output
  *   of a non-zero exit, never the formatted result (the command text, the
  *   mirror's diagnostics), and a refused mirror never makes a command count
  *   as failed. The session checks, and at most once per run resets, the
  *   store before the next step.
  *
- * - **Publication (`CODING_PUBLISH=on`, B3):** `publish` commits a
+ * - **Publication (`CODING_PUBLISH=on`):** `publish` commits a
  *   checkout's mirror to the task branch and opens or updates its task merge
  *   request (`publish-project.ts`). It is gated like every other tool, runs
  *   no sandbox step when the sandbox isn't hot in this run (the mirror is
@@ -474,7 +473,7 @@ export interface SandboxToolsContext extends CodingContext {
     reopened?(mr: { host: string; projectId: number; mrIid: number }): Promise<void>;
   };
   /**
-   * A CI fix run (phase C): the checkout of the watched task merge request,
+   * A CI fix run: the checkout of the watched task merge request,
    * the only one `publish` takes in this run.
    */
   fixOf?: string;
@@ -2476,11 +2475,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       : {}),
   };
 
-  // A run of a thread with a confirmed plan holds the sandbox's lifecycle
-  // lock for its whole duration (section 8b), so no sweeper suspends it
-  // between the run's steps; this is no acquire. A run whose plan is
-  // confirmed during it takes the hold at its first sandbox step. Last, so
-  // nothing after it can fail and leave the hold without its `close`.
+  // A run of a thread with a confirmed plan holds the sandbox's lifecycle lock
+  // for its whole duration, so no sweeper suspends it between the run's steps;
+  // this is no acquire. A run whose plan is confirmed during it takes the hold
+  // at its first sandbox step. Last, so nothing after it can fail and leave the
+  // hold without its `close`.
   const ready = context.sandbox.provider;
   if (confirmed() && ready !== null && context.sandbox.unavailable() === null)
     await sessionFor(ready).hold();
