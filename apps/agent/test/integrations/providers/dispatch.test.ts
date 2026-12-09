@@ -686,6 +686,45 @@ describe('failures before an answer', () => {
       await expect(http.send()).rejects.toThrow('Model provider request failed');
       // 95 s + 2 s is inside the window, 116 s + 5 s is not.
       expect(http.fetchImpl).toHaveBeenCalledTimes(2);
+
+      // The window starts at the first dispatch, after its authority check.
+      now = 0;
+      const authorized = setup();
+      authorized.beforeDispatch.mockImplementationOnce(() => {
+        now += 20_000;
+      });
+      authorized.fetchImpl.mockImplementationOnce(slow(99_000)).mockResolvedValueOnce(answered());
+      await (await authorized.send()).json();
+      expect(authorized.fetchImpl).toHaveBeenCalledTimes(2);
+
+      // A slow authority check after the wait can't carry a retry past it.
+      now = 0;
+      const late = setup();
+      late.beforeDispatch.mockResolvedValueOnce(undefined).mockImplementationOnce(() => {
+        now += 121_000;
+      });
+      late.fetchImpl.mockResolvedValueOnce(refused(429));
+      await expect(late.send()).rejects.toThrow('Model provider request failed');
+      expect(late.fetchImpl).toHaveBeenCalledOnce();
+      expect(late.warn.mock.calls.at(-1)![0]).toContain('model retry window passed');
+
+      // Neither can a reconnect after a refusal; one without a refusal has no window.
+      const dropped = (ms: number) => async () => {
+        now += ms;
+        throw socketClosed();
+      };
+      now = 0;
+      const mixed = setup();
+      mixed.fetchImpl.mockResolvedValueOnce(refused(503)).mockImplementationOnce(dropped(121_000));
+      await expect(mixed.send()).rejects.toThrow('Model provider request failed');
+      expect(mixed.fetchImpl).toHaveBeenCalledTimes(2);
+      now = 0;
+      const reconnected = setup();
+      reconnected.fetchImpl
+        .mockImplementationOnce(dropped(121_000))
+        .mockResolvedValueOnce(answered());
+      await (await reconnected.send()).json();
+      expect(reconnected.fetchImpl).toHaveBeenCalledTimes(2);
     } finally {
       clock.mockRestore();
     }

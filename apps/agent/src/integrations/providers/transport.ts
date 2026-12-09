@@ -259,7 +259,8 @@ export function guardedModelFetch(options: {
       throw answerFailure('authorization_denied');
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    const firstStarted = performance.now();
+    let firstStarted: number | undefined;
+    let refused = false;
     for (let attempt = 1; ; attempt++) {
       // A reconnect or retry is a new dispatch: current authority and the search grant
       // are checked again, and the ledger records each attempt on its own.
@@ -268,6 +269,12 @@ export function guardedModelFetch(options: {
       if (searches.length) await authorizeSearch?.();
       if (signal.aborted) throw answerFailure('timeout');
       const started = performance.now();
+      firstStarted ??= started;
+      // The checks above can outlast the window, and a reconnect can follow a refusal.
+      if (refused && started - firstStarted > STATUS_RETRY_WINDOW_MS) {
+        log.warn(`model retry window passed run_id=${runId} attempt=${attempt}`);
+        throw answerFailure('transient');
+      }
       let status = 0;
       let recorded = false;
       let delay: number | undefined;
@@ -314,6 +321,7 @@ export function guardedModelFetch(options: {
             throw response.redirected
               ? answerFailure('invalid_response')
               : providerHttpFailure(status);
+          refused = true;
         } else {
           if (!binding.accounting) return response;
           return observeResponse(response, signal, finish);
