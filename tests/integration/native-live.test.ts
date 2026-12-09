@@ -984,7 +984,7 @@ describe('native live driver', () => {
     const values = {
       E2E_CONFLUENCE_PAGE_ID: '123456',
       E2E_SLACK_USER_ID: 'U0123456789',
-      E2E_SLACK_USER_NAME: "Zoë O'Example",
+      E2E_SLACK_USER_NAME: "Zoë O'Example (QA)",
     };
     const raw = JSON.parse(fs.readFileSync('tests/live/scenarios/service-tools.json', 'utf8'));
     const resolved = validateScenario(resolveScenarioFixtures(raw, values));
@@ -992,7 +992,7 @@ describe('native live driver', () => {
     expect(resolved.steps[1].contains).toEqual(['123456', 'lunar lighthouse handoff']);
     expect(resolved.steps[1].prompt).not.toContain('123456');
     expect(resolved.steps[4].prompt).toContain('the Slack user U0123456789 ');
-    expect(resolved.steps[4].contains).toEqual(["Zoë O'Example"]);
+    expect(resolved.steps[4].contains).toEqual(["Zoë O'Example (QA)"]);
     for (const name of Object.keys(values))
       for (const value of ['', '<operator: value>'])
         expect(() => resolveScenarioFixtures(raw, { ...values, [name]: value })).toThrow(

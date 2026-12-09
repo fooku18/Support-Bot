@@ -821,7 +821,7 @@ const FIXTURES = {
   confluence: { pageId: ['E2E_CONFLUENCE_PAGE_ID', /^[1-9][0-9]{0,19}$/] },
   slack: {
     userId: ['E2E_SLACK_USER_ID', /^[UW][A-Z0-9]{2,20}$/],
-    userName: ['E2E_SLACK_USER_NAME', /^[\p{L}\p{N}][\p{L}\p{M}\p{N} .'’-]{1,79}$/u],
+    userName: ['E2E_SLACK_USER_NAME', /^[^<>\p{C}]{1,80}$/u],
   },
 };
 /** Replaces `{{<kind>.<key>}}` of every kind in `FIXTURES` in every string. A
