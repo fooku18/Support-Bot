@@ -1574,7 +1574,9 @@ this helper` to colleagues is no request to the bot. The comment must hold
   getting the refusal. The next mention pass (or a restart) sends each
   such reply once more through the same checks: it picks the mention runs
   by their unsent attempt, no reply claim and no acknowledged notice,
-  whichever run owns the Slack thread by then (the presentation's
+  and the finished runs of a mention not yet settled whose retained answer
+  or recorded notice has no reply claim (the claim's own write failed, so
+  no attempt was counted), whichever run owns the Slack thread by then (the presentation's
   authority check turns a run whose thread a later Slack run took into the
   fixed refusal). A stopped or interrupted run's notice (below) is sent
   again the same way, with its publication lines, and so is the fixed
@@ -1586,7 +1588,8 @@ this helper` to colleagues is no request to the bot. The comment must hold
   sees the status message: "A GitLab comment by @user asked for a change; working on
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
   @user." when nothing was pushed. Whatever the run presents, a failure
-  too, goes to that reply; the Slack thread gets no answer of its own. A run
+  too, goes to that reply; the Slack thread gets no answer of its own (its
+  delivery reads none of the Slack footer's stop or resume markers). A run
   that stopped without an answer (a failed model call after `publish`, for
   example) replies with a fixed notice and the same publication lines; so
   does a run the requester stopped from Slack (`stop` or `cancel`), once,

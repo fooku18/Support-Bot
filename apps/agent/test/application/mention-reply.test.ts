@@ -61,8 +61,11 @@ const REFUSAL_WITH_COMMIT =
   "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread." +
   `\n\nPushed https://${HOST}/group/app/-/commit/${COMMIT}.`;
 
-/** A read before the dispatch that fails. */
-type Read = 'merge_request' | 'marker' | 'publications';
+/**
+ * A read before the dispatch that fails; `footer`: the answer delivery's
+ * read of the Slack footer's stop and resume markers.
+ */
+type Read = 'merge_request' | 'marker' | 'publications' | 'footer';
 /** What the runtime does with a reply: sends it, refuses it before its POST, or loses it after. */
 type Runtime = 'sent' | 'not_run' | 'lost';
 /** The kind of reply the presentation sends. */
@@ -79,6 +82,10 @@ function setup(kind: Kind) {
     /** Reads that fail, each once. */
     failing: new Set<Read>(),
     runtime: [] as Runtime[],
+    /** The mention's recorded outcome (`admitted` until its reply settles it). */
+    mention: 'admitted' as string,
+    /** Inserts of the reply claim that fail before PostgreSQL takes it. */
+    claimFails: 0,
   };
   const replies: string[] = [];
   const unsent = () => [...actions].filter((a) => a.startsWith('gitlab-reply-unsent:'));
@@ -107,16 +114,24 @@ function setup(kind: Kind) {
       return claimed() ? none : one({ run_id: RUN, owner: OWNER, actor: 'U1', mention: true });
     // The mention pass's selection (`unsentMentionRuns`), as its statement
     // says: bound to the thread's current owner, and to a retained answer
-    // or an unacknowledged notice, only where it says so.
-    if (sql.includes("a.action LIKE 'gitlab-reply-unsent:%'") && !sql.includes('$2')) {
+    // or an unacknowledged notice, only where it says so; an admitted
+    // mention's terminal run (a retained answer or a recorded notice) also
+    // without an unsent attempt, where it selects those.
+    if (sql.includes("a.action LIKE 'gitlab-reply-unsent:%'")) {
       const ownerBound = /r\.owner\s*=\s*t\.owner/.test(sql);
-      const retainedOrNotice = sql.includes("d.outcome='retained'");
+      // Every unsent attempt's run bound to its own retained answer.
+      const retainedOrNotice = /d\.run_id\s*=\s*r\.run_id[^)]*d\.outcome='retained'/.test(sql);
       const notice = ['notice:mention-cancel', 'notice:failure'].some(
         (n) => actions.has(n) && !actions.has(`ack:${n}`),
       );
       const acked = [...actions].some((a) => a.startsWith('ack:notice:'));
+      const terminal =
+        sql.includes('FROM native_agents.gitlab_mentions m') &&
+        state.mention === 'admitted' &&
+        (state.delivery === 'retained' ||
+          ['notice:mention-cancel', 'notice:failure'].some((n) => actions.has(n)));
       const selected =
-        unsent().length > 0 &&
+        (unsent().length > 0 || terminal) &&
         !claimed() &&
         (!ownerBound || state.taskOwner === OWNER) &&
         (retainedOrNotice
@@ -126,9 +141,24 @@ function setup(kind: Kind) {
           : !acked);
       return selected ? one({ run_id: RUN, owner: OWNER, actor: 'U1' }) : none;
     }
-    // A notice's reply given back (`unsentMentionNotice`).
-    if (sql.includes("action LIKE 'gitlab-reply-unsent:%'") && sql.includes('$2'))
-      return unsent().length && !claimed() && !actions.has(params[1] as string) ? one() : none;
+    // A notice whose reply never reached GitLab (`unsentMentionNotice`):
+    // given back with an attempt, or, where the statement says so, any
+    // whose claim nothing took.
+    if (sql.includes("action LIKE 'gitlab-reply:%' OR action=$2"))
+      return (!sql.includes('gitlab-reply-unsent:%') || unsent().length) &&
+        !claimed() &&
+        !actions.has(params[1] as string)
+        ? one()
+        : none;
+    if (sql.includes('UPDATE native_agents.gitlab_mentions SET outcome=$2')) {
+      if (state.mention !== 'admitted') return none;
+      state.mention = params[1] as string;
+      return one();
+    }
+    if (sql.includes("action IN ($2,'outstanding:length','outstanding:no_answer')")) {
+      fail('footer');
+      return none;
+    }
     if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
       return actions.has('cancel') ? one() : none;
     if (sql.includes("action LIKE 'model:%'")) return one({ action: 'model:test' });
@@ -140,6 +170,10 @@ function setup(kind: Kind) {
     }
     if (sql.includes('INSERT INTO native_agents.actions')) {
       const action = params[1] as string;
+      if (action === `gitlab-reply:${NOTE}` && state.claimFails > 0) {
+        state.claimFails--;
+        throw new Error('connection terminated unexpectedly');
+      }
       if (actions.has(action)) return none;
       actions.add(action);
       if (
@@ -429,3 +463,44 @@ it.each(['answer', 'notice', 'refusal'] as const)(
     expect(lost.replies).toEqual([]);
   },
 );
+
+it.each(['answer', 'notice'] as const)(
+  'sends the %s again on the next pass when PostgreSQL failed to take its reply claim',
+  async (kind) => {
+    const h = start(kind);
+    h.state.claimFails = 1;
+    await h.recover();
+    // Nothing went to the runtime, and no attempt was counted: the answer is
+    // retained again, the notice unacknowledged.
+    expect(h.replyToRun).not.toHaveBeenCalled();
+    expect(h.claimed()).toBe(false);
+    expect(h.unsent()).toEqual([]);
+    if (kind === 'answer') expect(h.state.delivery).toBe('retained');
+    expect(h.state.mention).toBe('admitted');
+    // The next pass picks the admitted mention's terminal run and sends its
+    // reply once.
+    await h.pass();
+    expect(h.replies).toHaveLength(1);
+    if (kind === 'answer') {
+      expect(h.replies).toEqual([ANSWER]);
+      expect(h.state.delivery).toBe('delivered');
+    } else expect(h.replies[0]).toContain('This run was stopped before it answered');
+    expect(h.claimed()).toBe(true);
+    expect(h.state.mention).toBe('done');
+    await h.pass();
+    expect(h.replyToRun).toHaveBeenCalledOnce();
+  },
+);
+
+it("sends a mention run's answer without reading the Slack footer's markers", async () => {
+  const h = start('answer');
+  // A read of the stop and resume markers would fail once.
+  h.state.failing.add('footer');
+  await h.recover();
+  // Its sender takes the text only: the answer goes out, never left
+  // uncertain before its reply claim.
+  expect(h.replies).toEqual([ANSWER]);
+  expect(h.claimed()).toBe(true);
+  expect(h.state.delivery).toBe('delivered');
+  expect(h.state.failing.has('footer')).toBe(true);
+});

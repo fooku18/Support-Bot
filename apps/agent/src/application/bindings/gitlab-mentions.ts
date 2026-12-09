@@ -120,7 +120,8 @@ export interface GitlabMentionHooks {
   halted(): boolean;
   /**
    * Presents again the mention runs whose GitLab reply never reached GitLab
-   * (`unsentMentionRuns`). Never throws.
+   * (`unsentMentionRuns`), also one whose reply claim was never taken.
+   * Never throws.
    */
   resend(): Promise<void>;
 }
@@ -274,7 +275,9 @@ export async function sendMentionReply(steps: {
   try {
     claimed = await steps.claim();
   } catch (error) {
-    // Nothing went to the runtime; the claim's attempt can't be counted.
+    // Nothing went to the runtime; the claim's attempt can't be counted. The
+    // answer is retained again (or the notice stays unacknowledged), and a
+    // later pass sends it (`unsentMentionRuns`).
     throw new AnswerNotSent(`the reply was not claimed: ${message(error)}`, false);
   }
   if (!claimed) throw new Error('this run replied on GitLab already');

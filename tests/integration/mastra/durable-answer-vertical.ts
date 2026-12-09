@@ -36,6 +36,7 @@ import {
 } from '../../../apps/agent/src/application/bindings/gitlab-mentions.js';
 import {
   claimMentionReply,
+  recordMention,
   releaseMentionReply,
   settleMention,
   unsentMentionNotice,
@@ -3971,6 +3972,75 @@ try {
         assert.deepEqual(await stale(), [{ run_id: staleRun, owner: staleOwner, actor: 'UREQ' }]);
         assert.equal(await claimMentionReply(pool, staleRun, 108, 'UREQ', true), true);
         assert.deepEqual(await stale(), []);
+        // A terminal run of an admitted mention whose reply claim was never
+        // taken (its insert failed, so no attempt was counted): selected by
+        // its retained answer or its recorded notice, until a claim takes it,
+        // and no more once its mention is settled.
+        for (const [index, reply] of (['answer', 'notice'] as const).entries()) {
+          const lostRun = randomUUID();
+          const lostOwner = randomUUID();
+          await pool.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+            'mention-lost-' + lostRun,
+            lostOwner,
+          ]);
+          await pool.query(
+            `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+             VALUES($1,$2,$3,$4,$5,'synthetic')`,
+            [
+              lostRun,
+              'mention-lost-' + lostRun,
+              'gitlab-mention:' + lostRun,
+              lostOwner,
+              JSON.stringify({ userId: 'UREQ', mention: { noteId: 120 + index } }),
+            ],
+          );
+          const lost = async () =>
+            (await unsentMentionRuns(pool)).filter((found) => found.run_id === lostRun);
+          if (reply === 'answer')
+            await pool.query(
+              `INSERT INTO native_agents.deliveries VALUES($1,$2,'answer','synthetic',6,'retained',NULL)`,
+              [lostRun, randomUUID()],
+            );
+          else
+            await pool.query(
+              "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'notice:failure','UREQ')",
+              [lostRun],
+            );
+          // Not yet the run of an admitted mention: not selected.
+          assert.deepEqual(await lost(), [], reply);
+          assert.equal(
+            await recordMention(pool, {
+              host: 'lost.gitlab.example.com',
+              todoId: 9000 + index,
+              noteId: 120 + index,
+              projectId: 42,
+              mrIid: 7,
+              assignmentId: 'gitlab-test',
+              outcome: 'admitted',
+              runId: lostRun,
+            }),
+            true,
+          );
+          assert.deepEqual(
+            await lost(),
+            [{ run_id: lostRun, owner: lostOwner, actor: 'UREQ' }],
+            reply,
+          );
+          if (reply === 'answer') {
+            // Settled (its reply went out): no more without an unsent attempt.
+            await settleMention(pool, lostRun);
+            assert.deepEqual(await lost(), [], reply);
+            continue;
+          }
+          assert.equal(await unsentMentionNotice(pool, lostRun, 'notice:failure'), true);
+          assert.equal(await claimMentionReply(pool, lostRun, 120 + index, 'UREQ'), true);
+          assert.deepEqual(await lost(), [], reply);
+          assert.equal(await unsentMentionNotice(pool, lostRun, 'notice:failure'), false);
+          // Given back with an attempt: selected again.
+          assert.equal(await releaseMentionReply(pool, lostRun, 120 + index, 'UREQ'), 1);
+          assert.equal((await lost()).length, 1, reply);
+          assert.equal(await unsentMentionNotice(pool, lostRun, 'notice:failure'), true);
+        }
         // The Slack run above is no mention run: never sent again by the pass.
         assert.deepEqual(
           (await unsentMentionRuns(pool)).filter((found) => found.run_id === runId),

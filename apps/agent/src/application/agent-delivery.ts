@@ -514,13 +514,18 @@ export function createNativeAgentDelivery(
             options.log.info(`native delivery policy_changed_delivered run_id=${runId}`);
           try {
             // Read after the claim won: a notice in place of the model's answer
-            // (recorded before it was retained) gets the stopped footer.
-            const markers = (
-              await options.pool.query(
-                "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,'outstanding:length','outstanding:no_answer')",
-                [runId, STOPPED_NO_ANSWER],
-              )
-            ).rows;
+            // (recorded before it was retained) gets the stopped footer. A
+            // mention run's sender takes the text only, so it reads none: a
+            // failed read would leave its answer uncertain before its reply
+            // claim, which no later pass sends.
+            const markers: { action: string }[] = r.accepted.mention
+              ? []
+              : (
+                  await options.pool.query(
+                    "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action IN ($2,'outstanding:length','outstanding:no_answer')",
+                    [runId, STOPPED_NO_ANSWER],
+                  )
+                ).rows;
             const stopped = markers.some((row) => row.action === STOPPED_NO_ANSWER);
             // Above Slack's limit the message carries a preview, and the full
             // answer goes to the thread as a file in the same one-shot delivery.

@@ -44,7 +44,7 @@ function fixture(
       return inspection.cancelled ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [], rowCount: 0 };
-    if (/gitlab-reply-unsent:%[\s\S]*NOT EXISTS[\s\S]*gitlab-reply:%' OR action=\$2/.test(sql))
+    if (/NOT EXISTS[\s\S]*gitlab-reply:%' OR action=\$2/.test(sql))
       return inspection.unsent ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (sql.startsWith('INSERT INTO native_agents.actions')) {
       // One action per run, as the table's key keeps it.
