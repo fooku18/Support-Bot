@@ -82,9 +82,9 @@ const QUESTION = {
     type: 'choice',
     criteria: {
       reply:
-        'The person wants the assistant to do something, also about its earlier reply or work, gives feedback on that reply or work such as a correction, a problem found in it or something missing, answers its question, or asks it a new question, so the assistant should reply. A request to the assistant or a report of a problem with its work takes precedence over a remark.',
+        'The message tells the assistant to do work (for example create or close a merge request, implement, fix, go ahead), asks a question, answers its question, or reports a problem or correction about its reply or work.',
       silent:
-        'Thanks, acknowledgement, reaction, small talk, a remark, or a message meant for other people, such as a reply or question to another participant, so the assistant should stay silent. A third-person remark about the assistant, including praise, is silent if it asks for nothing and reports no problem.',
+        'The message asks for nothing: thanks, acknowledgement, reaction, small talk or a remark, also praise of the assistant. Or it is addressed to another person.',
     },
   },
 };

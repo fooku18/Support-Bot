@@ -272,29 +272,34 @@ describe('choice criteria sent to the decider', () => {
     [
       'The assistant was making slides earlier.',
       'silent',
+      'a remark',
       'third-person remark about the assistant',
     ],
-    ['The assistant’s answer was helpful.', 'silent', 'including praise'],
+    [
+      'The assistant’s answer was helpful.',
+      'silent',
+      'also praise of the assistant',
+      'including praise',
+    ],
     [
       'The assistant’s answer omitted Poland; please add it.',
       'reply',
+      'reports a problem or correction about its reply or work',
       'a report of a problem with its work',
     ],
   ] as const)(
-    'sends the third-person rule for "%s" to both prompts',
-    async (message, choice, rule) => {
+    'sends the rule for "%s" to both prompts',
+    async (message, choice, threadRule, newThreadRule) => {
       const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => answer(choice));
       await createReplyDecider(env)!(message, false, true);
       await createNewThreadDecider(env)!(message, false);
-      for (const [, init] of fetch.mock.calls) {
-        const { state, questions } = JSON.parse(String(init?.body));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      for (const [i, rule] of [threadRule, newThreadRule].entries()) {
+        const { state, questions } = JSON.parse(String(fetch.mock.calls[i]![1]?.body));
         expect(state).toContain(message);
         expect(questions.reply.criteria[choice]).toContain(rule);
-        expect(questions.reply.criteria.silent).toContain(
-          'if it asks for nothing and reports no problem',
-        );
+        expect(questions.reply.criteria.silent).toContain('asks for nothing');
       }
-      expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
 
@@ -304,10 +309,17 @@ describe('choice criteria sent to the decider', () => {
     await createReplyDecider(env)!(message, false, false);
     const { state, questions } = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
     expect(state).toContain(message);
-    expect(questions.reply.criteria.silent).toContain(
-      'small talk, a remark, or a message meant for other people',
+    expect(questions.reply.criteria.silent).toContain('small talk or a remark');
+    expect(questions.reply.criteria.silent).toContain('addressed to another person');
+  });
+
+  it('names short work instructions in a thread as requests', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('reply'));
+    await createReplyDecider(env)!('create MR', false, true);
+    const { questions } = JSON.parse(String(fetch.mock.calls[0]![1]?.body));
+    expect(questions.reply.criteria.reply).toContain(
+      'create or close a merge request, implement, fix, go ahead',
     );
-    expect(questions.reply.criteria.reply).toContain('takes precedence over a remark');
   });
 
   it('gives an alert status update precedence over the repeated problem in a new thread', async () => {
