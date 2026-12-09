@@ -44,6 +44,8 @@ function setup(
     /** The run took its GitLab reply already. */
     replied?: boolean;
     mrStatus?: 'open' | 'merged';
+    /** The run's publication receipts (default: none). */
+    publications?: Array<{ run_id: string; outcome: string; evidence: unknown }>;
   } = {},
 ) {
   const runs = w.runs ?? [{ runId: MENTION_RUN, mention: true, startedHoursAgo: 1 }];
@@ -111,6 +113,7 @@ function setup(
       events.push(`settle:${params[1] as string}`);
       return { rows: [], rowCount: 1 };
     }
+    if (sql.includes('FROM native_agents.publications')) return { rows: w.publications ?? [] };
     if (sql.includes('FROM native_agents.merge_requests'))
       return {
         rows: [
@@ -150,10 +153,12 @@ function setup(
       watch: {
         poller: { pass: vi.fn(), reads: () => false },
         mentions: {
-          replyToRun: vi.fn(async (_taskKey: string, _m: unknown, reply: { refusal?: string }) => {
-            events.push(`reply:${reply.refusal ?? 'answer'}`);
-            return 802;
-          }),
+          replyToRun: vi.fn(
+            async (_taskKey: string, _m: unknown, reply: { refusal?: string; body?: string }) => {
+              events.push(reply.refusal ? `reply:${reply.refusal}` : `reply:body:${reply.body}`);
+              return 802;
+            },
+          ),
         },
         status: {
           update: vi.fn(async (_mr: unknown, line: { watchText: string }) => {
@@ -211,6 +216,41 @@ it("shows the confirmed refusal on the merge request's status line, unless the m
     'status:Replied to a GitLab comment by @developer.',
   ]);
   const merged = setup({ mrStatus: 'merged' });
+  await merged.agent.recoverInterrupted();
+  await merged.agent.close();
+  expect(merged.events).toEqual(['claim', 'reply:unavailable', 'settle:failed']);
+});
+
+it("names the run's commit on the merge request in the fixed refusal, and the answer stays withheld", async () => {
+  const MR_URL = `https://${HOST}/group/app/-/merge_requests/7`;
+  const commit = 'a'.repeat(40);
+  const receipt = (run_id: string, mrUrl: string) => ({
+    run_id,
+    outcome: 'confirmed',
+    evidence: { project: 'group/app', branch: 'support-agent/0123456789abcdef', commit, mrUrl },
+  });
+  const { agent, events, state } = setup({ publications: [receipt(MENTION_RUN, MR_URL)] });
+  close = () => agent.close();
+  await agent.recoverInterrupted();
+  expect(events.slice(0, 3)).toEqual([
+    'claim',
+    "reply:body:I can't take this change on now. Ask in the Slack thread of the request that opened this merge request." +
+      `\n\nPushed https://${HOST}/group/app/-/commit/${commit}.`,
+    'settle:failed',
+  ]);
+  expect(state.delivery).toBe('withheld');
+  // A receipt of another run or another merge request: the plain refusal.
+  const other = setup({
+    publications: [
+      receipt(SLACK_RUN, MR_URL),
+      receipt(MENTION_RUN, `https://${HOST}/group/app/-/merge_requests/8`),
+    ],
+  });
+  await other.agent.recoverInterrupted();
+  await other.agent.close();
+  expect(other.events.slice(0, 2)).toEqual(['claim', 'reply:unavailable']);
+  // A merge request no longer open: the plain refusal, never the guarded reply.
+  const merged = setup({ mrStatus: 'merged', publications: [receipt(MENTION_RUN, MR_URL)] });
   await merged.agent.recoverInterrupted();
   await merged.agent.close();
   expect(merged.events).toEqual(['claim', 'reply:unavailable', 'settle:failed']);

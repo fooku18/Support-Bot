@@ -199,6 +199,10 @@ The fixed refusals are:
   published, or when the thread's workspace holds another project's
   repository.
 
+A mention run that pushed to the merge request and then can't present its
+answer sends the authority or unavailable text with its commit link, as a
+run's reply to the open task merge request; the answer stays withheld.
+
 **Rotate the group token, never re-create it.** A project or group access
 token has its own bot user. Rotating it (GitLab's rotate action or API)
 keeps that user; re-creating the token makes a new bot user with another

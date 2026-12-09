@@ -5,7 +5,12 @@
  * thread; the run's answer goes back as a reply in the comment's discussion.
  */
 import { createHash } from 'node:crypto';
-import { MAX_REPLY_BODY, neutralizeMentions } from '../../integrations/gitlab/gitlab-operations.js';
+import {
+  MAX_REPLY_BODY,
+  MENTION_REFUSALS,
+  neutralizeMentions,
+  type MentionRefusal,
+} from '../../integrations/gitlab/gitlab-operations.js';
 
 /** The comment a mention run answers: its run-scoped approval, kept with the request. */
 export interface GitlabMention {
@@ -81,23 +86,79 @@ function blankCodeSpans(text: string): string {
 }
 
 /**
+ * A container a fence opened in: a block quote, or a list item whose
+ * content starts `indent` columns past the container before it.
+ */
+type Container = { quote: true } | { quote: false; indent: number };
+
+const QUOTE_MARKER = /^ {0,3}> ?/;
+/** A list item's marker (`-`, `*`, `+`, `1.`, `1)`) and the 1–4 spaces before its content. */
+const ITEM_MARKER = /^( {0,3}(?:[-+*]|[0-9]{1,9}[.)]))( {1,4})(?! )/;
+
+/** The block-quote and list-item markers that start `line`, and the text after them. */
+function openContainers(line: string): { containers: Container[]; rest: string } {
+  const containers: Container[] = [];
+  let rest = line;
+  for (;;) {
+    const quote = QUOTE_MARKER.exec(rest);
+    if (quote) {
+      containers.push({ quote: true });
+      rest = rest.slice(quote[0].length);
+      continue;
+    }
+    const item = ITEM_MARKER.exec(rest);
+    if (!item) return { containers, rest };
+    containers.push({ quote: false, indent: item[0].length });
+    rest = rest.slice(item[0].length);
+  }
+}
+
+/**
+ * The text of `line` inside `containers`, or null when the line ends one of
+ * them (a fenced code block ends with its container): a block quote needs
+ * its `>`, a list item a blank line or its content's indentation.
+ */
+function continueContainers(line: string, containers: readonly Container[]): string | null {
+  let rest = line;
+  for (const container of containers) {
+    if (container.quote) {
+      const quote = QUOTE_MARKER.exec(rest);
+      if (!quote) return null;
+      rest = rest.slice(quote[0].length);
+    } else if (rest.trim() !== '') {
+      if (!rest.startsWith(' '.repeat(container.indent))) return null;
+      rest = rest.slice(container.indent);
+    }
+  }
+  return rest;
+}
+
+/**
  * `body` with only its Markdown prose left: each fenced code block (three or
- * more backticks or tildes, closed by a fence of the same character at least
- * as long, or open to the end) and each code span (of any backtick run's
- * length) is blanked. Every other character keeps its offset.
+ * more backticks or tildes, also after block-quote and list-item markers,
+ * closed by a fence of the same character at least as long within the same
+ * containers, or open to the end of its containers) and each code span (of
+ * any backtick run's length) is blanked. Every other character keeps its
+ * offset.
  */
 export function markdownProse(body: string): string {
-  let fence: { char: string; length: number } | null = null;
+  let fence: { char: string; length: number; containers: Container[] } | null = null;
   const lines = body.split('\n').map((line) => {
     if (fence) {
-      const close = /^ {0,3}(`+|~+)[ \t\r]*$/.exec(line)?.[1];
-      if (close && close[0] === fence.char && close.length >= fence.length) fence = null;
-      return BLANK(line);
+      const inside = continueContainers(line, fence.containers);
+      if (inside !== null) {
+        const close = /^ {0,3}(`+|~+)[ \t\r]*$/.exec(inside)?.[1];
+        if (close && close[0] === fence.char && close.length >= fence.length) fence = null;
+        return BLANK(line);
+      }
+      // The line ends the fence's container, and with it the fence.
+      fence = null;
     }
-    const open = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
+    const { containers, rest } = openContainers(line);
+    const open = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(rest);
     // A backtick fence's info string holds no backtick (that line is a code span).
     if (open && !(open[1]![0] === '`' && open[2]!.includes('`'))) {
-      fence = { char: open[1]![0]!, length: open[1]!.length };
+      fence = { char: open[1]![0]!, length: open[1]!.length, containers };
       return BLANK(line);
     }
     return line;
@@ -191,6 +252,28 @@ export function mentionRunReply(
     answer,
     publications.flatMap((p) => mentionPublicationLine(p) ?? []),
   );
+}
+
+/**
+ * A mention run's fixed refusal after it published to the merge request
+ * `mrUrl`: the refusal, then the commit link of each confirmed publication
+ * of the run `runId` to it. Null when the run confirmed none there (the
+ * plain refusal says it all).
+ */
+export function mentionRefusalReply(
+  refusal: MentionRefusal,
+  runId: string,
+  mrUrl: string,
+  publications: ReadonlyArray<{ run_id: string; outcome: string; evidence?: unknown }>,
+): string | null {
+  const pushed = publications.filter(
+    (p) =>
+      p.run_id === runId &&
+      p.outcome === 'confirmed' &&
+      (p.evidence as { mrUrl?: unknown } | null | undefined)?.mrUrl === mrUrl,
+  );
+  const lines = pushed.flatMap((p) => mentionPublicationLine(p) ?? []);
+  return lines.length ? mentionReplyText(MENTION_REFUSALS[refusal], lines) : null;
 }
 
 /** Text a person wrote, fenced so no line of it can close the fence. */

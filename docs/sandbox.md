@@ -1458,8 +1458,10 @@ this helper` to colleagues is no request to the bot. The comment must hold
   `@<token user>` as a whole GitLab user reference (case-insensitive, not
   part of an address, not the start of a longer username such as
   `@<token user>.helper`, and only in Markdown prose: not in a fenced code
-  block of backticks or tildes, of any fence length, and not in a code span
-  of any backtick run's length); the To-Do's action alone
+  block of backticks or tildes, of any fence length, also one opened after
+  a list-item or block-quote marker (it ends with its closing fence or its
+  container), and not in a code span of any backtick run's length); the
+  To-Do's action alone
   never counts. A merge request without an open
   record of the polling GitLab instance (not a task merge request, one the
   agent opened before `CODING_MR_STATUS=on`, or another bot user's task
@@ -1568,7 +1570,10 @@ this helper` to colleagues is no request to the bot. The comment must hold
   still replies once, with the fixed authority or unavailable refusal; so
   does a run whose answer delivery withheld (the requester's authorization
   was revoked after the answer was retained): the authority refusal for an
-  authorization reason, the unavailable one otherwise. Its
+  authorization reason, the unavailable one otherwise. A run that already
+  pushed to the merge request (a confirmed publication receipt for it)
+  adds its commit link to the refusal, sent as a run's reply to the open
+  task merge request; its answer stays withheld. Its
   To-Do is done, so nothing else would answer the comment. The refusal
   takes the run's one reply and, in the same statement, withholds an answer
   a transient Slack error left retained, so the thread's later mentions

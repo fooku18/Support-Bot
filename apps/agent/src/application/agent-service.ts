@@ -133,6 +133,7 @@ import {
   gitlabReplyText,
   mentionEventId,
   mentionNoteOf,
+  mentionRefusalReply,
   mentionRunReply,
   type GitlabMention,
 } from '../domain/publication/mentions.js';
@@ -2895,18 +2896,32 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       refuse: async (refusal) => {
         const mentions = ciWatch?.mentions;
         if (!mentions) throw new Error('mentions are off');
-        const noteId = await mentions.replyToRun(r.task_key, mention, { refusal });
+        const tracked = await readMergeRequest(options.pool, mention).catch(() => null);
+        const current =
+          tracked?.status === 'open' &&
+          tracked.taskKey === r.task_key &&
+          tracked.assignmentId === mention.assignmentId;
+        // The run pushed to this merge request already: the refusal names
+        // its commit, through the guarded reply of an open task merge
+        // request. The run's answer stays withheld.
+        const body =
+          current &&
+          mentionRefusalReply(
+            refusal,
+            r.run_id,
+            tracked.mrUrl,
+            await publicationReceipts(r).catch(() => []),
+          );
+        const noteId = await mentions.replyToRun(
+          r.task_key,
+          mention,
+          body ? { body } : { refusal },
+        );
         options.log.info(
           `native mention reply run_id=${r.run_id} note=${noteId} refusal=${refusal}`,
         );
         await settleMention(options.pool, r.run_id, 'failed');
-        const tracked = await readMergeRequest(options.pool, mention).catch(() => null);
-        if (
-          tracked?.status === 'open' &&
-          tracked.taskKey === r.task_key &&
-          tracked.assignmentId === mention.assignmentId
-        )
-          await mentionReplied(r, mention, tracked);
+        if (current) await mentionReplied(r, mention, tracked);
       },
       log: options.log,
     });

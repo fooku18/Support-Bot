@@ -6,6 +6,7 @@ import {
   mentionNoteOf,
   mentionPrompt,
   mentionPublicationLine,
+  mentionRefusalReply,
   mentionReplyText,
   mentionRunReply,
   mentionsUser,
@@ -14,6 +15,7 @@ import {
 } from '../../../src/domain/publication/mentions.js';
 import {
   MAX_REPLY_BODY,
+  MENTION_REFUSALS,
   neutralizeMentions,
   QUICK_ACTION_LINE,
   validateGitlabOperation,
@@ -154,6 +156,36 @@ describe('GitLab mentions', () => {
     expect(gitlabReplyText(reply)).toBe(reply);
   });
 
+  it("adds the run's commits on the merge request to its fixed refusal, as a valid reply", () => {
+    const mrUrl = 'https://gitlab.example.com/group/app/-/merge_requests/3';
+    const sha = 'b'.repeat(40);
+    const receipt = (run_id: string, url: string, outcome = 'confirmed') => ({
+      run_id,
+      outcome,
+      evidence: { commit: sha, mrUrl: url },
+    });
+    const body = mentionRefusalReply('authority', 'run-1', mrUrl, [
+      receipt('run-1', mrUrl),
+      receipt('run-2', mrUrl),
+      receipt('run-1', 'https://gitlab.example.com/group/app/-/merge_requests/4'),
+    ]);
+    expect(body).toBe(
+      `${MENTION_REFUSALS.authority}\n\nPushed https://gitlab.example.com/group/app/-/commit/${sha}.`,
+    );
+    const validated = validateGitlabOperation('reply_to_merge_request_discussion', {
+      project: 42,
+      merge_request_iid: 3,
+      discussion_id: 'a'.repeat(40),
+      body,
+    });
+    expect('body' in validated && validated.body).toBe(body);
+    // No confirmed commit of this run on this merge request: the plain refusal.
+    expect(mentionRefusalReply('authority', 'run-1', mrUrl, [receipt('run-2', mrUrl)])).toBeNull();
+    expect(
+      mentionRefusalReply('unavailable', 'run-1', mrUrl, [receipt('run-1', mrUrl, 'uncertain')]),
+    ).toBeNull();
+  });
+
   it('links a pushed commit, and says when the push is unconfirmed', () => {
     const mrUrl = 'https://gitlab.example.com/group/app/-/merge_requests/3';
     const sha = 'b'.repeat(40);
@@ -268,6 +300,11 @@ describe('GitLab mentions', () => {
       '@team\n````\n```\n@bot rename it\n````',
       '@team\n  ~~~\n@bot rename it',
       '@team\r\n~~~\r\n@bot rename it\r\n~~~\r\n',
+      // A fence after list-item and block-quote markers, within its containers.
+      '@team\n- ```js\n  @bot rename it\n  ```',
+      '@team\n1) ~~~\n   @bot rename it',
+      '@team\n> ```\n> @bot rename it\n> ```',
+      '@team\n> - ```\n>   @bot rename it\n>\n>   ```',
     ])
       expect(mentionsUser(body, 'bot'), body).toBe(false);
     for (const body of [
@@ -281,6 +318,14 @@ describe('GitLab mentions', () => {
       '~~~\n```\n~~~\n@bot rename it',
       // A backtick fence's info string holds no backtick: an inline span.
       '```a`b``` @bot rename it',
+      // A fence opened after a list-item or block-quote marker closes in its
+      // container, or ends with it; the paragraph after it is prose.
+      '- ```js\n  const helper = 1;\n  ```\n\n@bot please rename this helper.',
+      '* ```\n  code\n  ```\n\n@bot please rename this helper.',
+      '10. ```\n    code\n    ```\n\n@bot please rename this helper.',
+      '> ```js\n> const helper = 1;\n> ```\n\n@bot please rename this helper.',
+      '> ```js\n> const helper = 1;\n\n@bot please rename this helper.',
+      '- ```js\n  const helper = 1;\n@bot please rename this helper.',
     ])
       expect(mentionsUser(body, 'bot'), body).toBe(true);
     // Many unmatched backtick runs stay fast.
