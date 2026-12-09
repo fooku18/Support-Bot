@@ -3762,7 +3762,7 @@ try {
         case 'get_project_member':
           return ok(operation.kind, { id: 7, access_level: 30, state: 'active' });
         case 'get_merge_request':
-          return ok(operation.kind, { title: 'T', description: 'D' });
+          return ok(operation.kind, { title: 'T', description: 'D', state: 'opened' });
         case 'reply_to_merge_request_discussion':
           sent.push(`reply:${operation.refusal ?? 'body'}:${operation.merge_request_iid}`);
           return ok(operation.kind, { id: 1 });

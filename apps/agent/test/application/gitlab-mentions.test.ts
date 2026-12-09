@@ -60,6 +60,14 @@ interface World {
   oversized?: 'mentioned' | 'directly_addressed';
   /** The coding store (default: none, so the thread has no workspace). */
   storageDir?: string;
+  /**
+   * Paged discussions: this many other discussions come before the
+   * comment's. A page holding discussion `bound.index` passes the runtime's
+   * size bound only at `bound.fits` discussions per page or fewer.
+   */
+  paged?: { before: number; bound?: { index: number; fits: number } };
+  /** The merge request's live `state` (default: `opened`). */
+  liveState?: string;
 }
 
 function world(overrides: Partial<World> = {}): World {
@@ -77,6 +85,8 @@ function harness(w: World) {
   const events: string[] = [];
   /** The discussion pages read. */
   const pages: number[] = [];
+  /** The discussion pages read, as `page/per_page`. */
+  const discussionReads: string[] = [];
   /** The To-Do pages read, by size. */
   const todoReads: number[] = [];
   const recorded = new Map<
@@ -217,11 +227,34 @@ function harness(w: World) {
         );
       case 'get_merge_request_discussions': {
         pages.push(operation.page);
+        discussionReads.push(`${operation.page}/${operation.per_page}`);
         const all = [...w.authors].map(([id, author]) => ({
           id: DISCUSSION,
           individual_note: false,
           notes: [{ id, body: `@bot rename it (${id})`, system: false, author }],
         }));
+        if (w.paged) {
+          const list = [
+            ...Array.from({ length: w.paged.before }, (_, i) => ({
+              id: 'e'.repeat(40),
+              notes: [
+                { id: 20_000 + i, body: 'x', system: false, author: { id: 8, username: 'x' } },
+              ],
+            })),
+            ...all,
+          ];
+          const start = (operation.page - 1) * operation.per_page;
+          const { bound } = w.paged;
+          if (
+            bound &&
+            operation.per_page > bound.fits &&
+            bound.index >= start &&
+            bound.index < start + operation.per_page &&
+            bound.index < list.length
+          )
+            throw new GitlabAnswerTooLarge();
+          return ok(kind, list.slice(start, start + operation.per_page));
+        }
         const mode = w.discussions ?? 'whole';
         if (mode === 'endless')
           // Full pages of other discussions: the comment is never found.
@@ -256,7 +289,12 @@ function harness(w: World) {
             });
       }
       case 'get_merge_request':
-        return ok(kind, { iid: 3, title: 'Fix it', description: 'The description.' });
+        return ok(kind, {
+          iid: 3,
+          title: 'Fix it',
+          description: 'The description.',
+          state: w.liveState ?? 'opened',
+        });
       case 'reply_to_merge_request_discussion':
         events.push(`reply:${'refusal' in operation ? operation.refusal : 'body'}`);
         expect(operation.discussion_id).toBe(DISCUSSION);
@@ -293,6 +331,7 @@ function harness(w: World) {
   return {
     events,
     pages,
+    discussionReads,
     todoReads,
     recorded,
     admitted,
@@ -538,6 +577,56 @@ describe('the GitLab mention pass', () => {
     const absent = harness(world({ authors: new Map() }));
     await absent.pass();
     expect(absent.events).toEqual(['record:failed', 'done:11']);
+  });
+
+  it('reads a discussion page past the size bound again in smaller pages, and keeps the To-Do pending for one discussion past it', async () => {
+    // Discussion 3 fits only alone; the comment's is the 26th.
+    const h = harness(world({ paged: { before: 25, bound: { index: 3, fits: 1 } } }));
+    await h.pass();
+    expect(h.discussionReads).toEqual([
+      '1/20',
+      '1/5',
+      '1/1',
+      '2/1',
+      '3/1',
+      '4/1',
+      '5/1',
+      '2/5',
+      '3/5',
+      '4/5',
+      '2/20',
+    ]);
+    expect(h.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    // The comment in the smaller pages: no later page is read.
+    const near = harness(world({ paged: { before: 2, bound: { index: 0, fits: 5 } } }));
+    await near.pass();
+    expect(near.discussionReads).toEqual(['1/20', '1/5']);
+    expect(near.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    // A single discussion past the bound: nothing recorded, and the next pass reads it again.
+    const huge = harness(world({ paged: { before: 25, bound: { index: 3, fits: 0 } } }));
+    await huge.pass();
+    expect(huge.discussionReads).toEqual(['1/20', '1/5', '1/1', '2/1', '3/1', '4/1']);
+    expect(huge.events).toEqual([]);
+    expect(huge.recorded.size).toBe(0);
+    huge.later();
+    await huge.pass();
+    expect(huge.discussionReads.slice(6)).toEqual(['1/20', '1/5', '1/1', '2/1', '3/1', '4/1']);
+    // No more discussions after a small page: conclusively absent.
+    const absent = harness(
+      world({ authors: new Map(), paged: { before: 7, bound: { index: 6, fits: 1 } } }),
+    );
+    await absent.pass();
+    expect(absent.discussionReads).toEqual(['1/20', '1/5', '2/5', '6/1', '7/1', '8/1']);
+    expect(absent.events).toEqual(['record:failed', 'done:11']);
+  });
+
+  it('refuses a mention on a merge request GitLab answers as closed or merged, before any run', async () => {
+    for (const liveState of ['closed', 'merged']) {
+      const h = harness(world({ liveState }));
+      await h.pass();
+      expect(h.events, liveState).toEqual(['record:refused_scope', 'reply:scope', 'done:11']);
+      expect(h.admitted).toEqual([]);
+    }
   });
 
   it("refuses a mention, before any run, when the thread's workspace holds another project", async () => {

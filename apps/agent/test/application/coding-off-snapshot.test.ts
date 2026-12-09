@@ -11,7 +11,7 @@ import { deriveCoordinatorConfig } from '../../src/application/configuration/con
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
 import { modelRequest } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
-import { nativeInstructions } from '../../src/application/instructions.js';
+import { MENTION_RUN, nativeInstructions } from '../../src/application/instructions.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import type { createNativeAgentStorage } from '../../src/infrastructure/storage/agent-storage.js';
 
@@ -143,7 +143,7 @@ it('changes the hash with the instructions, the limits and the coding deployment
   expect(new Set(hashes).size).toBe(hashes.length);
 });
 
-it('gives a mention run its own hash, which changed with its tools (no repository acquisition)', async () => {
+it('gives a mention run its own hash, which changed with its tools (no repository acquisition) and its instructions', async () => {
   const mention = {
     eventId: 'gitlab-note:0123456789abcdef:99',
     mention: MENTION,
@@ -151,7 +151,7 @@ it('gives a mention run its own hash, which changed with its tools (no repositor
   const coding = { instructions: 'Synthetic instructions.', coding: { version: 'synthetic-1' } };
   const hash = await policy(coding, false, mention);
   expect(hash).not.toBe(await policy(coding));
-  expect(hash).toBe('9e572e84058ffb917c888a9a5e53132e22880a13aed3dfe3eb84822e1f62fbf1');
+  expect(hash).toBe('31c1b7756c169f0f5a0e9ed14d1bbbc526f4f85ac3ead884b5337e3b4f01c46e');
 });
 
 it("gives a mention run's model no Slack channel memory and no channel name", async () => {
@@ -178,6 +178,26 @@ it("gives a mention run's model no Slack channel memory and no channel name", as
   expect(modelRequest('Rename it.', NAME, true, now)).toBe(
     'Current time: 2026-12-02T09:45Z.\n\nRename it.',
   );
+});
+
+it("tells a mention run's model that the comment approves the run, not a plan", async () => {
+  const options = {
+    instructions: 'Synthetic instructions.',
+    limits,
+    channelInstructions: async () => '',
+    inputs: {},
+    coding: { version: 'synthetic-1' },
+  } as unknown as NativeAgentOptions;
+  const authority = createNativeAgentAuthority(options, receipts);
+  const ordinary = await authority.definition(identity, config());
+  const mention = await authority.definition(
+    { ...identity, mention: MENTION } as unknown as IntakeRequest,
+    config(),
+  );
+  expect(ordinary.instructions).not.toContain(MENTION_RUN);
+  expect(mention.instructions).toContain(`Synthetic instructions.\n\n${MENTION_RUN}`);
+  expect(MENTION_RUN).toContain('The comment is the approval for this one run');
+  expect(MENTION_RUN).toContain('supersedes the Plan first steps');
 });
 
 it('hashes read-only authority even when both instruction sets are identical', async () => {

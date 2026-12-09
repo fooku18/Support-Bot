@@ -24,6 +24,8 @@ function fixture(
     publications?: { project: string; run_id: string; outcome: string; evidence: unknown }[];
     suspended?: { question: string; toolCallId: string };
     actions?: { action: string }[];
+    /** A mention run's comment (`CODING_MR_MENTIONS=on`). */
+    mention?: Record<string, unknown>;
   },
   policyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
@@ -48,7 +50,12 @@ function fixture(
     run_id: runId,
     task_key: 'task-301',
     owner,
-    accepted: { channelId: 'CCHAN', rootTs: '1794866400.000301', userId: 'UOWNER' },
+    accepted: {
+      channelId: 'CCHAN',
+      rootTs: '1794866400.000301',
+      userId: 'UOWNER',
+      ...(inspection.mention ? { mention: inspection.mention } : {}),
+    },
   };
   const service = createNativeAgentDelivery(
     {
@@ -116,6 +123,51 @@ describe('native presentation', () => {
     } finally {
       fs.rmSync(store, { recursive: true, force: true });
     }
+  });
+
+  it("gives a mention run's failure notice its confirmed commit link and no Slack guidance", async () => {
+    const mrUrl = 'https://gitlab.example.com/group/app/-/merge_requests/3';
+    const commit = 'c'.repeat(40);
+    const f = fixture({
+      active: false,
+      mention: { host: 'gitlab.example.com', projectId: 42, mrIid: 3, noteId: 99 },
+      publications: [
+        {
+          run_id: runId,
+          project: 'group/app',
+          outcome: 'confirmed',
+          evidence: { publicationId: 'p1', mrIid: 3, mrUrl, commit },
+        },
+        // Another run's publication is not this reply's.
+        {
+          run_id: owner,
+          project: 'group/app',
+          outcome: 'confirmed',
+          evidence: { publicationId: 'p0', mrIid: 3, mrUrl, commit: 'd'.repeat(40) },
+        },
+      ],
+    });
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: 'gitlab-note:1234' }));
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      notice: 'notice:failure',
+      outcome: 'delivered',
+    });
+    const text = send.mock.calls[0]![0].text;
+    expect(text).toBe(
+      'This run stopped before it could answer, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.' +
+        `\n\nPushed https://gitlab.example.com/group/app/-/commit/${commit}.`,
+    );
+    expect(text).not.toContain('d'.repeat(40));
+    // An unconfirmed push is named as such.
+    const uncertain = fixture({
+      active: false,
+      mention: { host: 'gitlab.example.com', projectId: 42, mrIid: 3, noteId: 99 },
+      publications: [{ run_id: runId, project: 'group/app', outcome: 'uncertain', evidence: null }],
+    });
+    await uncertain.service.present(runId, 'UOWNER', owner, send);
+    expect(send.mock.calls[1]![0].text).toContain(
+      'Whether this change was pushed is unconfirmed: check the merge request before you ask again.',
+    );
   });
 
   it('never posts the failure notice for a run that still executes', async () => {

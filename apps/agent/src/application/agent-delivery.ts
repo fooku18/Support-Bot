@@ -11,6 +11,7 @@ import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js';
 import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
 import { interruptedPublications } from '../domain/publication/publication-phases.js';
+import { mentionRunReply } from '../domain/publication/mentions.js';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
@@ -55,11 +56,22 @@ export function confirmedStopPublications(
   });
 }
 
+/** A mention run's reply when it stopped without an answer. */
+const MENTION_INTERRUPTED =
+  'This run stopped before it could answer, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.';
+
 function interruptionNotice(
   storageDir: string | undefined,
   run: IdentityRow,
   receipts: Inspection['publications'],
 ) {
+  // A mention run's notice is its GitLab reply: it names each publication of
+  // the run, with a confirmed one's commit link.
+  if (run.accepted.mention)
+    return mentionRunReply(
+      MENTION_INTERRUPTED,
+      (receipts ?? []).filter((receipt) => receipt.run_id === run.run_id),
+    );
   const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
   const projects = interruptedPublications(root, run.run_id, receipts ?? []);
   let notice =

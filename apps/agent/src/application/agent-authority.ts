@@ -18,7 +18,7 @@ import {
 import type { IdentityRow, NativeAgentInput, NativeAgentOptions } from './agent-options.js';
 import { digest, fail } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
-import { nativeInstructions } from './instructions.js';
+import { MENTION_RUN, nativeInstructions } from './instructions.js';
 import { composeInstructions } from './instruction-tiers.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 
@@ -75,8 +75,10 @@ export function createNativeAgentAuthority(
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
     const model = resolveChannelModel(cfg, identity.teamId, identity.channelId, identity.phase);
     if (!model) fail('model_unavailable');
+    const base = identity.readOnly ? nativeInstructions(options.limits) : options.instructions;
     const instructions = composeInstructions(
-      identity.readOnly ? nativeInstructions(options.limits) : options.instructions,
+      // A mention run's approval is its comment, not a confirmed plan.
+      identity.mention ? `${base}\n\n${MENTION_RUN}` : base,
       {
         workspace: current.channel.workspacePrompt,
         channel: current.channel.systemPrompt,

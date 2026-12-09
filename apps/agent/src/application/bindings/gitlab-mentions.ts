@@ -6,10 +6,10 @@
  * most once:
  *
  * - a comment by the token's own user is ignored;
- * - a merge request without an open task record of this assignment gets the
- *   fixed scope refusal (another bot user's task merge request is out of
- *   scope; one of another assignment with the same token user is left to
- *   that assignment's pass);
+ * - a merge request without an open task record of this assignment, or one
+ *   GitLab no longer answers as `opened`, gets the fixed scope refusal
+ *   (another bot user's task merge request is out of scope; one of another
+ *   assignment with the same token user is left to that assignment's pass);
  * - an author below the Developer role, or without an active membership of
  *   their own, gets the fixed access refusal;
  * - a thread whose workspace holds another project's repository gets the
@@ -72,11 +72,14 @@ export const MENTION_PASS_MS = 60 * 1000;
 const TODO_PAGE = 20;
 const TODO_PAGE_SMALL = 5;
 /**
- * Discussions read per page, and the most pages searched for a comment: a
- * small page stays within the runtime's answer bound (whole notes, unlike
- * the model's read), so a long discussion is rarely cut off.
+ * Discussions read per page, then the smaller pages a page past the
+ * runtime's answer bound (whole notes, unlike the model's read) is read again
+ * with; each size divides the one before. One discussion past the bound
+ * keeps the comment pending.
  */
-const DISCUSSION_PAGE = 20;
+const DISCUSSION_PAGE_SIZES = [20, 5, 1] as const;
+const DISCUSSION_PAGE = DISCUSSION_PAGE_SIZES[0];
+/** The most pages of `DISCUSSION_PAGE` searched for a comment. */
 const DISCUSSION_PAGES = 50;
 
 /** What the admission of a mention run decided. */
@@ -398,7 +401,9 @@ export class GitlabMentions {
         merge_request_iid: todo.mrIid,
       }),
       'the merge request could not be read',
-    ) as { title?: unknown; description?: unknown };
+    ) as { title?: unknown; description?: unknown; state?: unknown };
+    // Closed or merged since the last status refresh: out of scope, as a stored one.
+    if (mr.state !== 'opened') return refuse('refused_scope', 'scope');
     const plan = readPlanConfirmation(
       workspacePaths(this.options.storageDir, digest(row.taskKey)),
     )?.plan;
@@ -488,17 +493,10 @@ export class GitlabMentions {
     mrIid: number,
     noteId: number,
   ): Promise<{ discussionId: string; notes: Note[]; note: Note } | null> {
-    for (let page = 1; page <= DISCUSSION_PAGES; page++) {
-      const result = await this.call(assignment, 'get_merge_request_discussions', {
-        project: String(projectId),
-        merge_request_iid: mrIid,
-        page,
-        per_page: DISCUSSION_PAGE,
-      });
-      const data = ok(result, 'the discussions could not be read');
-      const discussions = Array.isArray(data) ? (data as unknown[]) : [];
-      let cut = result.truncated;
-      for (const entry of discussions) {
+    for (let page = 0; page < DISCUSSION_PAGES; page++) {
+      const read = await this.discussionPage(assignment, projectId, mrIid, page * DISCUSSION_PAGE);
+      let cut = read.cut;
+      for (const entry of read.discussions) {
         const discussion = entry as { id?: unknown; notes?: unknown; notes_truncated?: unknown };
         if (discussion.notes_truncated === true) cut = true;
         const notes = (Array.isArray(discussion.notes) ? discussion.notes : []).filter(
@@ -517,9 +515,52 @@ export class GitlabMentions {
           return { discussionId: discussion.id, notes, note };
       }
       if (cut) throw new Error('the discussions were cut off; the comment stays pending');
-      if (discussions.length < DISCUSSION_PAGE) return null;
+      if (read.end) return null;
     }
     throw new Error(`the comment is not in the first ${DISCUSSION_PAGES} discussion pages`);
+  }
+
+  /**
+   * The `DISCUSSION_PAGE_SIZES[level]` discussions from `offset` (a multiple
+   * of that size). A page past the runtime's answer bound is read again as
+   * pages of the next size; a single discussion past it throws, so the
+   * To-Do stays pending. `end`: GitLab has no discussion after these.
+   */
+  private async discussionPage(
+    assignment: Assignment,
+    projectId: number,
+    mrIid: number,
+    offset: number,
+    level = 0,
+  ): Promise<{ discussions: unknown[]; cut: boolean; end: boolean }> {
+    const size = DISCUSSION_PAGE_SIZES[level]!;
+    let result: GitlabNormalizedResult;
+    try {
+      result = await this.call(assignment, 'get_merge_request_discussions', {
+        project: String(projectId),
+        merge_request_iid: mrIid,
+        page: offset / size + 1,
+        per_page: size,
+      });
+    } catch (error) {
+      if (!(error instanceof GitlabAnswerTooLarge)) throw error;
+      const smaller = DISCUSSION_PAGE_SIZES[level + 1];
+      if (smaller === undefined)
+        throw new Error('a discussion passes the answer bound; the comment stays pending', {
+          cause: error,
+        });
+      const page = { discussions: [] as unknown[], cut: false, end: false };
+      for (let part = offset; part < offset + size && !page.end; part += smaller) {
+        const read = await this.discussionPage(assignment, projectId, mrIid, part, level + 1);
+        page.discussions.push(...read.discussions);
+        page.cut ||= read.cut;
+        page.end = read.end;
+      }
+      return page;
+    }
+    const data = ok(result, 'the discussions could not be read');
+    const discussions = Array.isArray(data) ? (data as unknown[]) : [];
+    return { discussions, cut: result.truncated, end: discussions.length < size };
   }
 
   /** Whether the thread's workspace holds another project's repository; unreadable records do too. */

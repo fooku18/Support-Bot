@@ -1436,16 +1436,20 @@ change on a task merge request by mentioning the bot in a comment on it.
 - **The checks, in order.** A To-Do without a comment (a description
   mention) or whose comment the discussions don't hold is recorded `failed`
   and closed without a reply. The pass looks the comment up with a trusted
-  read of the discussions that the model's bounds don't trim; when an answer
-  was still cut off, or the comment is not in the first 50 pages of 20
-  discussions, it records nothing and the To-Do stays pending. A comment by
+  read of the discussions that the model's bounds don't trim, 20 to a page; a
+  page past the tool runtime's answer bound is read again in pages of 5,
+  and one of those in pages of 1. When an answer was still cut off, a
+  single discussion passes the bound, or the comment is not in the first
+  1 000 discussions, it records nothing and the To-Do stays pending. A comment by
   the token's own user is `ignored_own`. A merge request without an open
   record of the polling GitLab instance (not a task merge request, one the
   agent opened before `CODING_MR_STATUS=on`, or another bot user's task
   merge request on the same host) gets the fixed scope refusal
   (`refused_scope`); a run never uses another instance's credential or
   thread. A record of another instance with the same token user is left to
-  that instance's pass. An author below the Developer role in the project,
+  that instance's pass. A merge request GitLab no longer answers as
+  `opened` (closed or merged since the last status refresh) gets the fixed
+  scope refusal too, before any run. An author below the Developer role in the project,
   inherited roles included, gets the fixed access refusal
   (`refused_access`); so does a membership GitLab doesn't answer as the
   author's own account in the `active` state (`blocked`, `ldap_blocked`
@@ -1470,7 +1474,9 @@ change on a task merge request by mentioning the bot in a comment on it.
   admission, for example while a publication of the thread is unconfirmed
   (`publication_uncertain`), gets the fixed unavailable refusal (`failed`).
   The comment is the run's approval of one narrow change, so it needs no
-  plan confirmation and offers no `propose_plan` and no question to Slack.
+  plan confirmation and offers no `propose_plan` and no question to Slack;
+  its instructions say so, so a thread without a confirmed plan doesn't
+  leave the model waiting for one.
   The run has its own model conversation and reads no Slack message or
   file: its prompt holds the merge request's title, description, the
   comment (its own fenced field, kept whole within its bound) and the rest
@@ -1529,7 +1535,9 @@ change on a task merge request by mentioning the bot in a comment on it.
   status message: "A GitLab comment by @user asked for a change; working on
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
   @user." when nothing was pushed. Whatever the run presents, a failure
-  too, goes to that reply; the Slack thread gets no answer of its own.
+  too, goes to that reply; the Slack thread gets no answer of its own. A run
+  that stopped without an answer (a failed model call after `publish`, for
+  example) replies with a fixed notice and the same publication lines.
 - **Residual risk.** The thread's live sandbox keeps git-ignored files
   across runs, and the checks above don't cover them, so a mention run can
   read unpublished content a Slack run left in a git-ignored file; such
