@@ -42,6 +42,17 @@ describe('parseMrDigestCommand', () => {
     expect(parse(text)).toBeNull();
   });
 
+  it('reads commands with extra whitespace, however long', () => {
+    const sent = '*Sent using* <@U0CLAUDE1|Claude>';
+    for (const gap of [' \t  ', ' '.repeat(39_000)]) {
+      const watch = { kind: 'watch', mrIid: 7 };
+      expect(parse(`${gap}<@UBOT00001>${gap}watch${gap}!7${gap}`)).toEqual(watch);
+      expect(parse(`<@UBOT00001> watch !7${gap}${sent}`)).toEqual(watch);
+      expect(parse(`<@UBOT00001> stop${gap}watching${gap}${sent}`)).toEqual({ kind: 'stop' });
+      expect(parse(`<@UBOT00001> watch !7${gap}please`)).toBeNull();
+    }
+  });
+
   it('matches only the named bot', () => {
     expect(parseMrDigestCommand('<@UBOT00001> watch !1', 'UBOT0000')).toBeNull();
     expect(parseMrDigestCommand('<@U.*> watch !1', 'U.*')).toBeNull();

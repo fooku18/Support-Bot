@@ -15,7 +15,7 @@ export type MrDigestCommand = { kind: 'watch'; mrIid: number } | { kind: 'stop' 
 
 const BOT_USER = /^[UW][A-Z0-9]+$/;
 const ATTRIBUTION_LINE = new RegExp(`^\\s*${APP_ATTRIBUTION.source}`);
-const SUFFIX = new RegExp(`\\s+${APP_ATTRIBUTION.source}`);
+const SUFFIX = new RegExp(`\\s${APP_ATTRIBUTION.source}`);
 
 /** The digest command `text` holds for the bot `botUserId`, or null. */
 export function parseMrDigestCommand(text: string, botUserId: string): MrDigestCommand | null {
