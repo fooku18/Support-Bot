@@ -1832,9 +1832,14 @@ describe('native source authority', () => {
     const sourceTs = '1792940000.200002';
     let pages: Array<{ messages: Array<Record<string, unknown>>; next?: string }> = [];
     let failing = false;
+    let gone = false;
     installation.slack.webClient.conversations.replies = (async (args: { cursor?: string }) => {
       // The Web API client throws on a failed call.
       if (failing) throw new Error('An API error occurred: ratelimited');
+      if (gone)
+        throw Object.assign(new Error('An API error occurred: thread_not_found'), {
+          data: { ok: false, error: 'thread_not_found' },
+        });
       const index = args.cursor ? Number(args.cursor) : 0;
       const page = pages[index]!;
       return {
@@ -1876,8 +1881,14 @@ describe('native source authority', () => {
     // Slack failed to answer.
     failing = true;
     expect(await mention()).toBe(503);
-    // Present again: admitted.
     failing = false;
+    // Retention removed the thread: Slack answers it is gone.
+    gone = true;
+    expect(await mention()).toBe(403);
+    expect(await withSource({})).toBe(403);
+    expect(await check()).toBe(503);
+    gone = false;
+    // Present again: admitted.
     pages = [
       {
         messages: [

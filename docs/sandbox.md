@@ -1445,7 +1445,15 @@ change on a task merge request by mentioning the bot in a comment on it.
   and one of those in pages of 1. When an answer was still cut off, a
   single discussion passes the bound, or the comment is not in the first
   1 000 discussions, it records nothing and the To-Do stays pending. A comment by
-  the token's own user is `ignored_own`. A merge request without an open
+  the token's own user is `ignored_own`. A comment that doesn't mention the
+  token's user itself is passed over: its To-Do is marked done, nothing is
+  recorded and nothing is replied. GitLab gives every member of a mentioned
+  group a `mentioned` To-Do, the token's user too, so `@team please rename
+this helper` to colleagues is no request to the bot. The comment must hold
+  `@<token user>` as a whole GitLab user reference (case-insensitive, not
+  part of an address, not the start of a longer username such as
+  `@<token user>.helper`, and not inside code); the To-Do's action alone
+  never counts. A merge request without an open
   record of the polling GitLab instance (not a task merge request, one the
   agent opened before `CODING_MR_STATUS=on`, or another bot user's task
   merge request on the same host) gets the fixed scope refusal
@@ -1544,7 +1552,18 @@ change on a task merge request by mentioning the bot in a comment on it.
   that stopped without an answer (a failed model call after `publish`, for
   example) replies with a fixed notice and the same publication lines; so
   does a run the requester stopped from Slack (`stop` or `cancel`), once,
-  besides the Slack stop's own message.
+  besides the Slack stop's own message. A run whose presentation itself
+  fails (the requester lost the thread meanwhile, or Slack can't be read)
+  still replies once, with the fixed authority or unavailable refusal: its
+  To-Do is done, so nothing else would answer the comment. "Working on it"
+  is written, and the admission recorded, before the run's presentation
+  starts, so the answer's status edit is always the last.
+- **Inputs.** A mention run's input check covers its own inputs only, and it
+  has none: a file an earlier Slack run of the thread used and that was
+  deleted since doesn't fail it. Its requester, source message and channel
+  are checked at each effect as for any run. A request whose thread Slack
+  no longer has (`thread_not_found`, for example after retention removed
+  it) counts as deleted for a mention run: the authority refusal.
 - **Residual risk.** The thread's live sandbox keeps git-ignored files
   across runs, and the checks above don't cover them, so a mention run can
   read unpublished content a Slack run left in a git-ignored file; such

@@ -3762,7 +3762,7 @@ try {
             },
           ]);
         case 'get_current_user':
-          return ok(operation.kind, { id: 500 });
+          return ok(operation.kind, { id: 500, username: 'bot' });
         case 'get_project_member':
           return ok(operation.kind, { id: 7, access_level: 30, state: 'active' });
         case 'get_merge_request':
@@ -3851,7 +3851,7 @@ try {
     else
       await check('a-restart-admits-the-queued-mention-and-answers-none-twice', async () => {
         const runId = JSON.parse(await fs.readFile(`${root}/gitlab-mention-run.json`, 'utf8'));
-        admission = { outcome: 'started', runId };
+        admission = { outcome: 'started', runId, present: () => {} };
         markFails = false;
         await mentions.pass(hooks);
         // The recorded To-Do is only marked done; the queued one is admitted

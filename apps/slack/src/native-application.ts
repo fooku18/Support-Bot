@@ -25,7 +25,12 @@ import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
-import { readChannelThreads, readLinkedMessage, readThreadContext } from './message-reads.js';
+import {
+  readChannelThreads,
+  readLinkedMessage,
+  readThreadContext,
+  threadMissing,
+} from './message-reads.js';
 import {
   fetchRepliesPage,
   type ReplyPage,
@@ -333,12 +338,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     /** The thread was read to its last page. */
     let complete = false;
     for (let page = 0; page < 10; page++) {
-      const history = await fetchRepliesPage(installation.slack, {
-        channel: identity.channelId,
-        rootTs: identity.rootTs,
-        limit: 100,
-        cursor,
-      });
+      let history: ReplyPage;
+      try {
+        history = await fetchRepliesPage(installation.slack, {
+          channel: identity.channelId,
+          rootTs: identity.rootTs,
+          limit: 100,
+          cursor,
+        });
+      } catch (error) {
+        // Slack's definite answer that the thread is gone (retention removed
+        // it): a deleted request for a mention run's check.
+        if (strict && threadMissing(error)) throw new AuthorityDenied();
+        throw error;
+      }
       if (history.isLimited) throw new Error('source authority incomplete');
       for (const message of history.messages) {
         const tombstone = message.subtype === 'tombstone';

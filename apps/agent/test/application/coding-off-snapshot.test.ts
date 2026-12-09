@@ -2,10 +2,11 @@
  * The execution policy hash: a changed hash makes pending questions
  * unanswerable, so it must stay the same for the same definition and change
  * with the instructions, the limits and the coding deployment. A mention
- * run's model gets no Slack channel memory and no channel name.
+ * run's model gets no Slack channel memory and no channel name, and its
+ * input check covers no earlier Slack run's file.
  */
 import { testSelection } from '../model-fixture.js';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
@@ -202,4 +203,82 @@ it("tells a mention run's model that the comment approves the run, not a plan", 
 
 it('hashes read-only authority even when both instruction sets are identical', async () => {
   expect(await policy({}, true)).not.toBe(await policy());
+});
+
+it("checks a mention run's own inputs, not a file an earlier Slack run of the thread used", async () => {
+  // The earlier Slack run's file was deleted since: its source check fails.
+  const deleted = new Error('input_source_deleted');
+  const check = vi.fn(async () => {
+    throw deleted;
+  });
+  const scopes: boolean[] = [];
+  const storage = {
+    stopped: async () => false,
+    inputReceipts: async (_r: unknown, ownRun = false) => {
+      scopes.push(ownRun);
+      // The task's receipts hold the Slack run's file; the mention run's own hold none.
+      return ownRun
+        ? []
+        : [
+            {
+              identity: {
+                installationId: 'UBOT',
+                teamId: 'TTEAM',
+                channelId: 'CCHAN',
+                rootTs: '1700000000.000100',
+                messageTs: '1700000000.000100',
+                userId: 'UTEST',
+                authorBotId: null,
+              },
+              file: { id: 'F0000000001', sourceTs: '1700000000.000100', revision: 1 },
+              sha256: 'a'.repeat(64),
+            },
+          ];
+    },
+  } as unknown as ReturnType<typeof createNativeAgentStorage>;
+  const authorityCheck = vi.fn(async () => {});
+  const options = {
+    instructions: 'Synthetic instructions.',
+    limits,
+    pool: { query: async () => ({ rows: [{ owner: 'OWNER' }] }) },
+    configuration: async () => config(),
+    authority: authorityCheck,
+    inputs: { check },
+    coding: { version: 'synthetic-1' },
+  } as unknown as NativeAgentOptions;
+  const authority = createNativeAgentAuthority(options, storage);
+  const slackRun = {
+    run_id: '00000000-0000-4000-8000-000000000001',
+    task_key: 'v1:TTEAM:TTEAM:CCHAN:1700000000.000100',
+    owner: 'OWNER',
+    accepted: {
+      ...identity,
+      installationId: 'UBOT',
+      rootTs: '1700000000.000100',
+      messageTs: '1700000000.000100',
+      authorBotId: null,
+    },
+    execution_policy_hash: '',
+  };
+  // A Slack run of the thread still checks every file of the task.
+  await expect(authority.checkInputs(slackRun as never, AbortSignal.timeout(5000))).rejects.toBe(
+    deleted,
+  );
+  expect(check).toHaveBeenCalledTimes(1);
+  // A mention run sees no Slack file: the deleted one does not fail it.
+  const mentionRun = {
+    ...slackRun,
+    run_id: '00000000-0000-4000-8000-000000000002',
+    accepted: { ...slackRun.accepted, mention: MENTION },
+  };
+  await expect(
+    authority.checkInputs(mentionRun as never, AbortSignal.timeout(5000)),
+  ).resolves.toBeUndefined();
+  expect(check).toHaveBeenCalledTimes(1);
+  expect(scopes).toEqual([false, true]);
+  // Its requester, source message and channel are still checked: the effect
+  // boundaries call `authorize`, which asks Slack every time.
+  authorityCheck.mockClear();
+  await authority.authorize(mentionRun as never, 'task.read');
+  expect(authorityCheck).toHaveBeenCalledTimes(1);
 });

@@ -136,7 +136,12 @@ import {
   mentionRunReply,
   type GitlabMention,
 } from '../domain/publication/mentions.js';
-import type { GitlabMentionHooks, MentionAdmission } from './bindings/gitlab-mentions.js';
+import {
+  MENTION_AUTHORITY_CODE,
+  presentMentionRun,
+  type GitlabMentionHooks,
+  type MentionAdmission,
+} from './bindings/gitlab-mentions.js';
 import { settleMention } from '../infrastructure/storage/gitlab-mentions.js';
 import { readMergeRequest } from '../infrastructure/storage/merge-requests.js';
 import {
@@ -2865,19 +2870,43 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           : {
               outcome: 'refused',
               reason: error.code,
-              authority: /revoked|authority|authorization|origin|owner/.test(error.code),
+              authority: MENTION_AUTHORITY_CODE.test(error.code),
             };
       throw error;
     }
     const r = await row(started.runId, accepted.userId, started.owner);
-    void delivery
-      .present(started.runId, accepted.userId, started.owner, mentionSender(r, mention))
-      .catch((error: unknown) =>
-        options.log.warn(
-          `native mention run presentation refused run_id=${started.runId} reason=${reason(error)}`,
-        ),
-      );
-    return { outcome: 'started', runId: started.runId };
+    // The pass starts the presentation once it recorded the admission and
+    // wrote the initial status line.
+    return {
+      outcome: 'started',
+      runId: started.runId,
+      present: () => void track(presentMention(r, accepted.userId, started.owner, mention)),
+    };
+  }
+  /** A mention run's presentation; one that fails still answers the comment once. */
+  function presentMention(r: IdentityRow, actor: string, owner: string, mention: GitlabMention) {
+    return presentMentionRun({
+      runId: r.run_id,
+      present: () => delivery.present(r.run_id, actor, owner, mentionSender(r, mention)),
+      // The same claim as the run's answer: one reply per run.
+      claim: async () =>
+        !!(
+          await options.pool.query(
+            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id',
+            [r.run_id, `gitlab-reply:${mention.noteId}`, r.accepted.userId],
+          )
+        ).rowCount,
+      refuse: async (refusal) => {
+        const mentions = ciWatch?.mentions;
+        if (!mentions) throw new Error('mentions are off');
+        const noteId = await mentions.replyToRun(r.task_key, mention, { refusal });
+        options.log.info(
+          `native mention reply run_id=${r.run_id} note=${noteId} refusal=${refusal}`,
+        );
+        await settleMention(options.pool, r.run_id, 'failed');
+      },
+      log: options.log,
+    });
   }
   /**
    * A mention run's answer and notices: one reply in the comment's GitLab
@@ -3090,8 +3119,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   async function presentInterrupted() {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
-    const { rows } = await options.pool.query<{ run_id: string; owner: string; actor: string }>(
-      `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
+    const { rows } = await options.pool.query<{
+      run_id: string;
+      owner: string;
+      actor: string;
+      mention: boolean;
+    }>(
+      `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor, r.accepted ? 'mention' AS mention
          FROM native_agents.tasks t
          JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
         WHERE NOT EXISTS (SELECT 1 FROM native_agents.deliveries d
@@ -3103,10 +3137,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz`,
       [createdAt.toISOString()],
     );
+    const readRow = row;
     for (const row of rows) {
       if (recoveryBlocked()) return;
       if (active.has(row.run_id)) continue;
       options.log.warn(`native interrupted run presented run_id=${row.run_id}`);
+      // A mention run's presentation that fails still answers its comment once.
+      const mentionRun = row.mention
+        ? await readRow(row.run_id, row.actor, row.owner).catch(() => null)
+        : null;
+      if (mentionRun?.accepted.mention) {
+        await presentMention(mentionRun, row.actor, row.owner, mentionRun.accepted.mention);
+        continue;
+      }
       await delivery
         .present(row.run_id, row.actor, row.owner, send)
         .catch((error: unknown) =>

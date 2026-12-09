@@ -14,10 +14,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   GitlabMentions,
   MENTION_PASS_MS,
+  presentMentionRun,
   type GitlabMentionHooks,
   type MentionAdmission,
 } from '../../src/application/bindings/gitlab-mentions.js';
 import type { AssignedGitlab } from '../../src/application/bindings/task-completion.js';
+import { AuthorityDenied, CoordinatorError } from '../../src/application/errors.js';
 import type { GitlabMention } from '../../src/domain/publication/mentions.js';
 import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { GitlabAnswerTooLarge } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
@@ -37,6 +39,10 @@ const OWN = 500;
 const DISCUSSION = 'd'.repeat(40);
 const mrUrl = (iid: number) => `https://${HOST}/group/app/-/merge_requests/${iid}`;
 
+/** An admission as the world answers it; the harness adds a started run's `present`. */
+type Admission =
+  Exclude<MentionAdmission, { outcome: 'started' }> | { outcome: 'started'; runId: string };
+
 interface World {
   todos: Array<{ id: number; iid: number; note?: number }>;
   /** Merge requests with an open task record, by IID (with its status). */
@@ -45,7 +51,9 @@ interface World {
   authors: Map<number, { id: number; username: string }>;
   /** Access level per user ID; absent: not a member (404). */
   access: Map<number, number>;
-  admission: MentionAdmission;
+  admission: Admission;
+  /** The comment's text per note ID (default: it mentions the token's user). */
+  bodies?: Map<number, string>;
   /** The assignment of the merge request's task record (default: the polling one). */
   rowAssignment?: string;
   /** The token user per instance (default: `OWN` for each). */
@@ -246,7 +254,14 @@ function harness(w: World) {
         const all = [...w.authors].map(([id, author]) => ({
           id: DISCUSSION,
           individual_note: false,
-          notes: [{ id, body: `@bot rename it (${id})`, system: false, author }],
+          notes: [
+            {
+              id,
+              body: w.bodies?.get(id) ?? `@group_bot rename it (${id})`,
+              system: false,
+              author,
+            },
+          ],
         }));
         if (w.paged) {
           const list = [
@@ -323,6 +338,7 @@ function harness(w: World) {
   };
   let clock = 1_000_000;
   let admissionError: Error | null = null;
+  let statusFails = false;
   const log = { info: () => {}, warn: () => {}, error: () => {} };
   const mentions = new GitlabMentions({
     storageDir: w.storageDir ?? '/nonexistent-coding-store',
@@ -343,10 +359,14 @@ function harness(w: World) {
       if (admissionError) throw admissionError;
       admitted.push({ mention, prompt });
       events.push(`admit:${w.admission.outcome}`);
-      return w.admission;
+      return w.admission.outcome === 'started'
+        ? { ...w.admission, present: () => events.push('present') }
+        : w.admission;
     },
     status: async (_row, text) => {
+      if (statusFails) throw new Error('Slack is unavailable');
       statuses.push(text);
+      events.push('status');
     },
     halted: () => false,
   };
@@ -365,6 +385,9 @@ function harness(w: World) {
     },
     failAdmission: (error: Error | null) => {
       admissionError = error;
+    },
+    failStatus: () => {
+      statusFails = true;
     },
   };
 }
@@ -405,7 +428,14 @@ describe('the GitLab mention pass', () => {
   it('admits a run for a developer, records it, then marks the To-Do done', async () => {
     const h = harness(world());
     await h.pass();
-    expect(h.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(h.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
     expect(h.recorded.get(11)).toMatchObject({ outcome: 'admitted', noteId: 99, runId: RUN });
     expect(h.admitted[0]!.mention).toEqual({
       host: HOST,
@@ -419,9 +449,68 @@ describe('the GitLab mention pass', () => {
       targetBranch: 'main',
     });
     expect(h.admitted[0]!.prompt).toContain(
-      'The comment you answer:\n```text\nNote 99 by @dev:\n@bot rename it (99)\n```',
+      'The comment you answer:\n```text\nNote 99 by @dev:\n@group_bot rename it (99)\n```',
     );
     expect(h.statuses).toEqual(['A GitLab comment by @dev asked for a change; working on it.']);
+  });
+
+  it("passes over a comment that does not mention the token's user itself, without a reply", async () => {
+    for (const body of [
+      // A group's mention: GitLab gives each member, the bot too, a To-Do.
+      '@team please rename this helper',
+      // A longer username that starts with the bot's.
+      '@group_bot2 rename it',
+      '@group_bot.helper rename it',
+      '@group_bot-two rename it',
+      // Part of an address, or inside code.
+      'mail ops+group_bot@example.com about it, @team',
+      '@team see `@group_bot rename it`',
+      '@team\n```\n@group_bot rename it\n```',
+    ]) {
+      const h = harness(world({ bodies: new Map([[99, body]]) }));
+      await h.pass();
+      expect(h.events, body).toEqual(['done:11']);
+      expect(h.recorded.size, body).toBe(0);
+      expect(h.admitted, body).toEqual([]);
+      expect(h.statuses, body).toEqual([]);
+    }
+    // The bot's own name, at a sentence's end, in another case, after a group's.
+    for (const body of [
+      'Please rename it, @group_bot.',
+      '@GROUP_BOT rename it',
+      '@team and @group_bot: rename it',
+      '(@group_bot) rename it',
+    ]) {
+      const h = harness(world({ bodies: new Map([[99, body]]) }));
+      await h.pass();
+      expect(h.events, body).toEqual([
+        'record:queued',
+        'admit:started',
+        'record:admitted',
+        'status',
+        'present',
+        'done:11',
+      ]);
+    }
+  });
+
+  it('starts presenting a run only after its admission is recorded and its status line written', async () => {
+    const h = harness(world());
+    await h.pass();
+    // The answer's terminal status edit comes after "working on it".
+    expect(h.events.indexOf('present')).toBe(h.events.indexOf('status') + 1);
+    expect(h.events.indexOf('status')).toBe(h.events.indexOf('record:admitted') + 1);
+    // A failed status line still presents the run.
+    const failing = harness(world());
+    failing.failStatus();
+    await failing.pass();
+    expect(failing.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'present',
+      'done:11',
+    ]);
   });
 
   it("ignores the token's own comment", async () => {
@@ -468,6 +557,8 @@ describe('the GitLab mention pass', () => {
       'record:queued',
       'admit:started',
       'record:admitted',
+      'status',
+      'present',
       'done:11',
     ]);
     expect(h.recorded.get(11)).toMatchObject({ outcome: 'admitted', runId: RUN });
@@ -493,6 +584,8 @@ describe('the GitLab mention pass', () => {
       'record:queued',
       'admit:started',
       'record:admitted',
+      'status',
+      'present',
       'done:11',
     ]);
   });
@@ -649,12 +742,26 @@ describe('the GitLab mention pass', () => {
       '4/5',
       '2/20',
     ]);
-    expect(h.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(h.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
     // The comment in the smaller pages: no later page is read.
     const near = harness(world({ paged: { before: 2, bound: { index: 0, fits: 5 } } }));
     await near.pass();
     expect(near.discussionReads).toEqual(['1/20', '1/5']);
-    expect(near.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(near.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
     // A single discussion past the bound: nothing recorded, and the next pass reads it again.
     const huge = harness(world({ paged: { before: 25, bound: { index: 3, fits: 0 } } }));
     await huge.pass();
@@ -700,7 +807,14 @@ describe('the GitLab mention pass', () => {
     // Only the merge request's own project: admitted.
     const own = harness(world({ storageDir: storeWith([42]) }));
     await own.pass();
-    expect(own.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(own.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
     // Records that can't be read count as another project: refused, not retried forever.
     const damaged = storeWith([42]);
     fs.writeFileSync(
@@ -737,7 +851,14 @@ describe('the GitLab mention pass', () => {
     // An active membership, where GitLab answers one: admitted.
     const active = harness(world({ member: { state: 'active', membership_state: 'active' } }));
     await active.pass();
-    expect(active.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(active.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
   });
 
   it('reads small To-Do pages, and a page past the size bound once more with fewer', async () => {
@@ -747,7 +868,14 @@ describe('the GitLab mention pass', () => {
     const large = harness(world({ todoPages: 10 }));
     await large.pass();
     expect(large.todoReads).toEqual([20, 5, 20, 5]);
-    expect(large.events).toEqual(['record:queued', 'admit:started', 'record:admitted', 'done:11']);
+    expect(large.events).toEqual([
+      'record:queued',
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
   });
 
   it("answers one action's To-Dos when the other's page cannot be read", async () => {
@@ -770,6 +898,8 @@ describe('the GitLab mention pass', () => {
         'record:queued',
         'admit:started',
         'record:admitted',
+        'status',
+        'present',
         'done:12',
       ]);
     }
@@ -795,6 +925,82 @@ describe('the GitLab mention pass', () => {
     w.admission = { outcome: 'started', runId: RUN };
     h.later();
     await h.pass();
-    expect(h.events.slice(-3)).toEqual(['admit:started', 'record:admitted', 'done:11']);
+    expect(h.events.slice(-5)).toEqual([
+      'admit:started',
+      'record:admitted',
+      'status',
+      'present',
+      'done:11',
+    ]);
+  });
+});
+
+describe("a mention run's presentation", () => {
+  const log = { info: () => {}, warn: () => {}, error: () => {} } as never;
+  function run(present: () => Promise<unknown>, claimed = true, refuseFails = false) {
+    const events: string[] = [];
+    const done = presentMentionRun({
+      runId: RUN,
+      present: async () => {
+        events.push('present');
+        return present();
+      },
+      claim: async () => {
+        events.push('claim');
+        return claimed;
+      },
+      refuse: async (refusal) => {
+        events.push(`refuse:${refusal}`);
+        if (refuseFails) throw new Error('GitLab is unavailable');
+      },
+      log,
+    });
+    return { events, done };
+  }
+
+  it('replies nothing more when the run was presented', async () => {
+    const { events, done } = run(async () => ({ notice: 'notice:failure', outcome: 'delivered' }));
+    await done;
+    expect(events).toEqual(['present']);
+  });
+
+  it('answers the comment once with the fixed refusal when the presentation fails', async () => {
+    // A failed input or Slack check before the answer: unavailable.
+    const failed = run(async () => {
+      throw new CoordinatorError(409, 'input_source_unavailable');
+    });
+    await failed.done;
+    expect(failed.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+    // The requester lost the thread: the authority refusal.
+    for (const error of [new AuthorityDenied(), new CoordinatorError(409, 'origin_revoked')]) {
+      const denied = run(async () => {
+        throw error;
+      });
+      await denied.done;
+      expect(denied.events).toEqual(['present', 'claim', 'refuse:authority']);
+    }
+    // Any other failure: unavailable.
+    const other = run(async () => {
+      throw new Error('connection reset');
+    });
+    await other.done;
+    expect(other.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+  });
+
+  it('sends no second reply after the run replied (or tried), and never throws', async () => {
+    const replied = run(async () => {
+      throw new Error('this run replied on GitLab already');
+    }, false);
+    await replied.done;
+    expect(replied.events).toEqual(['present', 'claim']);
+    const unsent = run(
+      async () => {
+        throw new Error('connection reset');
+      },
+      true,
+      true,
+    );
+    await expect(unsent.done).resolves.toBeUndefined();
+    expect(unsent.events).toEqual(['present', 'claim', 'refuse:unavailable']);
   });
 });

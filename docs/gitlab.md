@@ -180,7 +180,9 @@ project (`get_project_member`) and the comment's discussion
 model tools. It answers in that discussion (`reply_to_merge_request_discussion`) and closes the To-Do
 (`mark_todo_done`). Mentions reach the agent as To-Dos of the token's user,
 so people mention that user (a group or project token's bot user, for
-example `@<bot>`).
+example `@<bot>`). The comment must name that user itself: a group's
+mention also gives the bot user a To-Do, and such a To-Do is marked done
+without a reply. The pass reads the user's username with `get_current_user`.
 
 The fixed refusals are:
 

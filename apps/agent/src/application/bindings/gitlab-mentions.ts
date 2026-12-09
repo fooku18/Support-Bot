@@ -6,6 +6,9 @@
  * most once:
  *
  * - a comment by the token's own user is ignored;
+ * - a comment that does not mention the token's user itself (`@<user>` as a
+ *   whole reference) is passed over without a reply: a group's mention gives
+ *   the token's user a `mentioned` To-Do too, and asks the group, not the bot;
  * - a merge request without an open task record of this assignment, or one
  *   GitLab no longer answers as `opened`, gets the fixed scope refusal
  *   (another bot user's task merge request is out of scope; one of another
@@ -32,6 +35,7 @@ import { parseTaskKey } from '../../contracts/task-key.js';
 import {
   MENTION_MIN_ACCESS,
   mentionPrompt,
+  mentionsUser,
   noteIdFromTodoUrl,
   type GitlabMention,
   type MentionPromptNote,
@@ -60,6 +64,7 @@ import {
   GitlabAnswerTooLarge,
   type GitlabNormalizedResult,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import { AuthorityDenied, CoordinatorError } from '../errors.js';
 import type { AssignedGitlab } from './task-completion.js';
 
 /** The pass reads the To-Dos at most this often. */
@@ -84,7 +89,12 @@ const DISCUSSION_PAGES = 50;
 
 /** What the admission of a mention run decided. */
 export type MentionAdmission =
-  | { outcome: 'started'; runId: string }
+  /**
+   * `present` starts presenting the run's answer (its GitLab reply and
+   * terminal status line): the pass calls it once it recorded the admission
+   * and wrote the initial status line, so the answer's edit comes last.
+   */
+  | { outcome: 'started'; runId: string; present(): void }
   | { outcome: 'busy'; reason: string }
   /**
    * `authority`: the thread's requester may not start it (`refused_authority`,
@@ -153,11 +163,53 @@ function ok(result: GitlabNormalizedResult, what: string): unknown {
   return result.data;
 }
 
+/** The refusal codes a mention answers with the fixed authority refusal. */
+export const MENTION_AUTHORITY_CODE = /revoked|authority|authorization|origin|owner/;
+
+/** The fixed refusal for a mention run that `error` stopped: authority, or unavailable. */
+export function mentionRefusalFor(error: unknown): 'authority' | 'unavailable' {
+  return error instanceof AuthorityDenied ||
+    (error instanceof CoordinatorError && MENTION_AUTHORITY_CODE.test(error.code))
+    ? 'authority'
+    : 'unavailable';
+}
+
+/**
+ * A mention run's presentation. One that ends in an error (its answer or
+ * notice could not be presented, for example because the requester lost
+ * the thread) still answers the comment once, with the fixed refusal: its
+ * To-Do is done, so nothing else would. `claim` takes the run's one GitLab
+ * reply (false: it replied, or tried, already). Never throws.
+ */
+export async function presentMentionRun(steps: {
+  runId: string;
+  present(): Promise<unknown>;
+  claim(): Promise<boolean>;
+  refuse(refusal: 'authority' | 'unavailable'): Promise<void>;
+  log: StageLogger;
+}): Promise<void> {
+  try {
+    await steps.present();
+    return;
+  } catch (error) {
+    steps.log.warn(
+      `native mention run presentation refused run_id=${steps.runId} reason=${message(error)}`,
+    );
+    try {
+      if (await steps.claim()) await steps.refuse(mentionRefusalFor(error));
+    } catch (failure) {
+      steps.log.warn(
+        `native mention refusal unconfirmed run_id=${steps.runId} reason=${message(failure)}`,
+      );
+    }
+  }
+}
+
 export class GitlabMentions {
   private readonly now: () => number;
   private lastPassMs = -Infinity;
   /** The token's own user per instance (`GET /user`), read once. */
-  private readonly ownUser = new Map<string, number>();
+  private readonly ownUser = new Map<string, { id: number; username: string }>();
 
   constructor(
     private readonly options: {
@@ -369,8 +421,18 @@ export class GitlabMentions {
       return;
     }
     const { discussionId, notes, note } = found;
-    if (note.author.id === (await this.own(assignment))) {
+    const self = await this.own(assignment);
+    if (note.author.id === self.id) {
       if (await record('ignored_own')) await this.done(assignment, todo);
+      return;
+    }
+    // A group's mention (or a longer name's) asks someone else: no reply,
+    // nothing recorded (deciding again gives the same answer).
+    if (!mentionsUser(note.body, self.username)) {
+      await this.done(assignment, todo);
+      this.options.log.info(
+        `gitlab mention passed over todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} reason=not_addressed`,
+      );
       return;
     }
     const refuse = async (outcome: MentionOutcome, refusal: MentionRefusal) => {
@@ -398,7 +460,7 @@ export class GitlabMentions {
         instanceId: row.assignmentId,
       };
       // The same token user: the To-Do is that assignment's too, its pass answers it.
-      if (owner && (await this.own(owner)) === (await this.own(assignment))) return;
+      if (owner && (await this.own(owner)).id === self.id) return;
       return refuse('refused_scope', 'scope');
     }
     // Closed or merged since the last status refresh: out of scope, as a
@@ -459,16 +521,22 @@ export class GitlabMentions {
         ? refuse('refused_authority', 'authority')
         : refuse('failed', 'unavailable');
     }
-    await record('admitted', note.id, admitted.runId);
-    await this.done(assignment, todo);
-    this.options.log.info(
-      `gitlab mention admitted todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} run_id=${admitted.runId}`,
-    );
-    await hooks
-      .status(row, `A GitLab comment by @${mention.username} asked for a change; working on it.`)
-      .catch((error: unknown) =>
-        this.options.log.warn(`gitlab mention status kept reason=${message(error)}`),
+    // The admission and the initial status line come before the answer's
+    // presentation starts, so its terminal edit is always the last.
+    try {
+      await record('admitted', note.id, admitted.runId);
+      this.options.log.info(
+        `gitlab mention admitted todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} run_id=${admitted.runId}`,
       );
+      await hooks
+        .status(row, `A GitLab comment by @${mention.username} asked for a change; working on it.`)
+        .catch((error: unknown) =>
+          this.options.log.warn(`gitlab mention status kept reason=${message(error)}`),
+        );
+    } finally {
+      admitted.present();
+    }
+    await this.done(assignment, todo);
   }
 
   /**
@@ -601,17 +669,19 @@ export class GitlabMentions {
     }
   }
 
-  private async own(assignment: Assignment): Promise<number> {
+  private async own(assignment: Assignment): Promise<{ id: number; username: string }> {
     const key = `${assignment.host}:${assignment.instanceId}`;
     const known = this.ownUser.get(key);
     if (known !== undefined) return known;
     const data = ok(
       await this.call(assignment, 'get_current_user', {}),
       "the token's user could not be read",
-    ) as { id?: unknown };
-    if (!positive(data.id)) throw new Error("GitLab answered no ID for the token's user");
-    this.ownUser.set(key, data.id);
-    return data.id;
+    ) as { id?: unknown; username?: unknown };
+    if (!positive(data.id) || typeof data.username !== 'string' || !data.username)
+      throw new Error("GitLab answered no ID or username for the token's user");
+    const user = { id: data.id, username: data.username };
+    this.ownUser.set(key, user);
+    return user;
   }
 
   /**

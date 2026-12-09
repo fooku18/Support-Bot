@@ -47,6 +47,23 @@ export function noteIdFromTodoUrl(url: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/**
+ * Whether `body` mentions the user `username` itself: `@<username>` as a
+ * whole GitLab user reference (case-insensitive), not part of an address,
+ * not the start of a longer username (`@bot.helper`, `@bot-two`; a dot that
+ * ends a sentence ends the name) and not inside code. A group's mention
+ * gives each member, the token's user too, a `mentioned` To-Do as well: it
+ * asks the group, not the bot.
+ */
+export function mentionsUser(body: string, username: string): boolean {
+  if (!/^[A-Za-z0-9_.+-]+$/.test(username)) return false;
+  const name = username.replace(/[.+-]/g, '\\$&');
+  const prose = body.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/g, ' ');
+  return new RegExp(`(?<![A-Za-z0-9_])@${name}(?![A-Za-z0-9_+-]|\\.+[A-Za-z0-9_+-])`, 'i').test(
+    prose,
+  );
+}
+
 /** A commit of a merge request's project, from the merge request's URL. */
 export function commitUrl(mrUrl: string, sha: string): string | null {
   const base = /^(https?:\/\/[^\s]+?)\/-\/merge_requests\/\d+$/.exec(mrUrl);

@@ -120,7 +120,7 @@ export async function readLinkedMessage(
       rootTs: threadTs,
     }));
   } catch (error) {
-    if (missing(error)) return { refused: 'message_not_found' };
+    if (threadMissing(error)) return { refused: 'message_not_found' };
     throw error;
   }
   const readable = thread.filter((message) => message.subtype !== 'tombstone');
@@ -363,12 +363,13 @@ async function listedReplies(installation: Installation, channel: string, rootTs
     const { thread } = await readPages(installation, { channel, rootTs }, 1);
     return thread.filter((m) => m.ts !== rootTs && m.subtype !== 'tombstone');
   } catch (error) {
-    if (missing(error)) return null;
+    if (threadMissing(error)) return null;
     throw error;
   }
 }
 
-function missing(error: unknown) {
+/** Slack's definite answer that the thread or message is gone (retention, deletion). */
+export function threadMissing(error: unknown) {
   return (
     error instanceof SlackPostError &&
     error.failure.kind === 'definite' &&

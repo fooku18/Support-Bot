@@ -158,7 +158,12 @@ export function createNativeAgentAuthority(
     remote: (check: () => Promise<void>) => Promise<void> = (check) => check(),
   ) {
     if (!options.inputs) return;
-    const receipts = await inputReceipts(r);
+    // A mention run reads no Slack message or file, and its model
+    // conversation is its own: only its own receipts (none) are inputs it
+    // can see. A file an earlier Slack run of the thread used, deleted
+    // since, is not its input. The run's requester, source message and
+    // channel are checked by `authorize` all the same.
+    const receipts = await inputReceipts(r, !!r.accepted.mention);
     if (!receipts.length) return;
     // Check both the current recipient and each original exposure's requester.
     // Owner is the current task owner; the historical identity is immutable.
