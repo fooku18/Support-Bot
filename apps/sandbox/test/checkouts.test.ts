@@ -982,7 +982,7 @@ describe('an upload whose checkout a command changes during the removal', () => 
     expect(state()).toEqual(baseline);
   });
 
-  it('never rolls back in a repository that replaced the checkout during a first upload (B1-R4-02)', async () => {
+  it('never rolls back in a repository that replaced the checkout during a first upload', async () => {
     const h = harness();
     const daemon = await h.start();
     const checkout = path.join(h.workspace, 'demo');
@@ -1022,7 +1022,7 @@ describe('an upload whose checkout a command changes during the removal', () => 
 });
 
 describe('an upload whose repository a command replaces', () => {
-  it("never rolls back in a .git that replaced the upload's own (B1-R5-01)", async () => {
+  it("never rolls back in a .git that replaced the upload's own", async () => {
     const h = harness();
     const daemon = await h.start();
     const checkout = path.join(h.workspace, 'demo');
@@ -1063,7 +1063,7 @@ describe('an upload whose repository a command replaces', () => {
   });
 });
 
-describe('an upload whose intermediate directory a command swaps for a link (B2-R2-04)', () => {
+describe('an upload whose intermediate directory a command swaps for a link', () => {
   /**
    * A checkout uploaded from `v1` and a directory outside it holding
    * `outside`; `linkAway` is the command: it moves the checkout's `a` to

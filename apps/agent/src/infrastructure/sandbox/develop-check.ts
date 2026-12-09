@@ -1,10 +1,9 @@
 /**
- * `admin-cli sandbox-check --develop` (handover section 8a, PR B2): the steps
- * that follow the base level's step 6, before 6a and the close. They drive
- * the sandbox the way the coding tools do, without a model or a GitLab
- * token: the agent's mirror of a checkout, the Compose override generator,
- * the daemon's processes, ports, screenshots, videos and git dependencies,
- * all through the `DaemonClient`.
+ * `admin-cli sandbox-check --develop`: the steps that follow the base level's
+ * step 6, before 6a and the close. They drive the sandbox the way the coding
+ * tools do, without a model or a GitLab token: the agent's mirror of a
+ * checkout, the Compose override generator, the daemon's processes, ports,
+ * screenshots, videos and git dependencies, all through the `DaemonClient`.
  *
  * Containers run an image the check builds in the sandbox from the sandbox's
  * own `node`, `git` and `sh` (`docker import`, as the image contract test
@@ -38,7 +37,7 @@ import {
 } from './probes.js';
 import type { CheckSettings } from './self-check.js';
 
-/** Longer than 5 minutes: a request silent that long is cut by Node's fetch (handover section 9). */
+/** Longer than 5 minutes: a request silent that long is cut by Node's fetch. */
 export const DEFAULT_LONG_COMMAND_SECONDS = 330;
 /** No request of the long command's polling may take this long. */
 export const DEFAULT_SILENT_BOUND_MS = 30_000;

@@ -1,11 +1,11 @@
 /**
- * `admin-cli sandbox-check [--develop]` (handover section 8a): the
- * deployment's self-test of the sandbox path, run from the runtime image as
- * a Job with the agent's service account. The base level is the post-deploy
- * canary; `--develop` adds the develop steps (B2). It needs the `SANDBOX_*` settings,
- * not `CODING_MODE`, and runs under its own owner (`SANDBOX_CHECK_OWNER`,
- * default `<SUPPORT_AGENT_INSTANCE>-check-<random>`) with a temp record
- * store, so it never touches the agent's sandboxes.
+ * `admin-cli sandbox-check [--develop]`: the deployment's self-test of the
+ * sandbox path, run from the runtime image as a Job with the agent's service
+ * account. The base level is the post-deploy canary; `--develop` adds the
+ * develop steps. It needs the `SANDBOX_*` settings, not `CODING_MODE`, and runs
+ * under its own owner (`SANDBOX_CHECK_OWNER`, default
+ * `<SUPPORT_AGENT_INSTANCE>-check-<random>`) with a temp record store, so it
+ * never touches the agent's sandboxes.
  *
  * stdout carries only the JSON report (`formatReport`); progress and the
  * provider's log lines go to stderr. Exit 0 only if every step passed (a

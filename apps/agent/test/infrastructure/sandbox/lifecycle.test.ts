@@ -1,7 +1,7 @@
 /**
- * `kubernetes-pods` against the simulated API (handover section 7 row B1-4,
- * section 8b): acquire = resume or create, suspend, close, limits, last-used,
- * the protocol check, identity and preconditions.
+ * `kubernetes-pods` against the simulated API: acquire = resume or create,
+ * suspend, close, limits, last-used, the protocol check, identity and
+ * preconditions.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claimOf, harness, labels, podOf, ws, type Harness } from './harness.js';
@@ -177,7 +177,7 @@ describe('limits, readiness and the protocol check', () => {
     expect(h.kube.pods.size).toBe(1);
   });
 
-  it('a pod list taken before another acquire created its pod is never combined with that acquire released (B1-R2-02)', async () => {
+  it('a pod list taken before another acquire created its pod is never combined with that acquire released', async () => {
     const provider = h.provider({ max: 1 });
     const firstList = h.kube.hold({ method: 'GET', path: /pods$/, stage: 'response' });
     const secondList = h.kube.hold({ method: 'GET', path: /pods$/, stage: 'response' });
@@ -273,7 +273,7 @@ describe('limits, readiness and the protocol check', () => {
   });
 });
 
-describe('the last-used claim annotation (decision 96)', () => {
+describe('the last-used claim annotation', () => {
   const annotation = 'support-agent/last-used';
   const mutations = () =>
     h.kube.requests

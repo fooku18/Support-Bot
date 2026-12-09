@@ -1,6 +1,6 @@
 /**
- * The lifecycle's pure decisions (handover section 8b), kept apart from the
- * Kubernetes I/O so each rule can be read and tested on its own:
+ * The lifecycle's pure decisions, kept apart from the Kubernetes I/O so each
+ * rule can be read and tested on its own:
  *
  * - `reconcileRow`: record × pod × claim → which row of the reconcile table
  *   applies (an intent takes precedence over the stable state; rows in order);

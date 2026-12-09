@@ -3137,9 +3137,9 @@ try {
         channelPrompt = null;
       }
     });
-    // The operator decision on the open item: settings that change while an
-    // admitted run executes apply to new requests; the run's answer is still
-    // delivered under its accepted settings.
+    // Settings that change while an admitted run executes apply to new
+    // requests; the run's answer is still delivered under its accepted
+    // settings.
     await check('settings-change-during-execution-delivers-under-accepted-settings', async () => {
       const input = makeInput('SETTINGS_DURING_RUN', '1794740070.100070', 'settings-during');
       channelModel = 'alt';

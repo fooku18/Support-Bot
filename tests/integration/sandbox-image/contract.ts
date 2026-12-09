@@ -40,7 +40,7 @@ import {
   type GitDependencyResult,
 } from '../../../apps/sandbox/src/protocol.js';
 
-/** The pod template's capabilities (handover section 9); nothing else. */
+/** The pod template's capabilities; nothing else. */
 const CAPABILITIES = [
   'AUDIT_WRITE',
   'CHOWN',

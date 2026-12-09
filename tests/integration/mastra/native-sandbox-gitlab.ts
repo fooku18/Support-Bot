@@ -12,7 +12,7 @@
  * the proxy; and two control routes (`/-/t3-control`, `/-/t3-state`) for the
  * suite's client only, behind their own synthetic token.
  *
- * B3 publication: `git-receive-pack` into the bare repositories (authorized
+ * Publication: `git-receive-pack` into the bare repositories (authorized
  * like the reads, each push recorded with the branch heads after it), and
  * `get_current_user`, `list_merge_requests`, `get_merge_request`,
  * `create_merge_request`, `update_merge_request`, `set_merge_request_state`,
@@ -23,7 +23,7 @@
  * or be refused with 403 (nothing applied), and marks a merge request merged,
  * closed or retargeted.
  *
- * Phase C's pipeline watch: a merge request's pipelines, a pipeline, its
+ * The pipeline watch: a merge request's pipelines, a pipeline, its
  * jobs, a job and its log (`get_merge_request_pipelines`, `get_pipeline`,
  * `get_pipeline_jobs`, `get_job`, `get_job_trace`), the reads GitLab 19.6
  * already has. The control route adds or changes a merge request's pipeline
@@ -64,7 +64,7 @@ export const T3_IMAGE = 't3/node:1';
 /** The header of the control routes. */
 export const CONTROL_HEADER = 'x-t3-control';
 
-/** Two apps on the same default port (spike 8.9): the env moves one and points the other at it. */
+/** Two apps on the same default port: the env moves one and points the other at it. */
 const BACKEND = `const http = require('node:http');
 const port = Number(process.env.PORT || 3100);
 http
@@ -562,7 +562,7 @@ export function serveGitlab(options: {
         return json(res, 200, mrJson(project, mr));
       }
     }
-    // Phase C's reads: pipelines, jobs and logs (all in GitLab 19.6).
+    // The pipeline watch's reads: pipelines, jobs and logs (all in GitLab 19.6).
     const pipelinesOf = /^\/merge_requests\/(\d+)\/pipelines$/.exec(rest);
     const pipelineJson = (p: FakePipeline) => ({
       id: p.id,

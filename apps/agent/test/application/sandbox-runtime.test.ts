@@ -1,8 +1,8 @@
 /**
- * The agent process's sandbox lifecycle (handover section 8b): reconcile
- * before coding runs use the sandbox, the periodic sweep, the suspend after
- * a cancel and retention's close. A readiness failure never stops the agent:
- * the tools refuse with the reason, and the next pass tries again.
+ * The agent process's sandbox lifecycle: reconcile before coding runs use the
+ * sandbox, the periodic sweep, the suspend after a cancel and retention's
+ * close. A readiness failure never stops the agent: the tools refuse with the
+ * reason, and the next pass tries again.
  */
 import { describe, expect, it } from 'vitest';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
@@ -102,7 +102,7 @@ describe('the sandbox lifecycle of the agent process', () => {
     expect(provider.calls).toEqual(['reconcile']);
   });
 
-  it('runs the watch-only callback in a pass whose retried start fails again (G-R2-01)', async () => {
+  it('runs the watch-only callback in a pass whose retried start fails again', async () => {
     const { provider, runtime } = fixture();
     let denied = true;
     Object.assign(provider, {

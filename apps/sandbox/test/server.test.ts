@@ -58,7 +58,7 @@ describe('settings', () => {
     );
   });
 
-  // Running commands as uid 1000 needs root; the image contract test (B1-3) proves the switch.
+  // Running commands as uid 1000 needs root; the image contract test proves the switch.
   it('drops commands to uid/gid 1000 only when the daemon runs as root', () => {
     expect(commandIdentity(0)).toEqual({ uid: 1000, gid: 1000 });
     expect(commandIdentity(1000)).toBeNull();

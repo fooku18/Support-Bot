@@ -1,9 +1,8 @@
 /**
- * The task-completion sweep (handover section 8b, decision 73) against a
- * stub GitLab: a sandbox is closed once all of its workspace's task MRs are
- * merged or closed and no run is active; anything else keeps it. GitLab is
- * read at most once per workspace per interval, a bounded number of
- * workspaces per pass, and never written.
+ * The task-completion sweep against a stub GitLab: a sandbox is closed once all
+ * of its workspace's task MRs are merged or closed and no run is active;
+ * anything else keeps it. GitLab is read at most once per workspace per
+ * interval, a bounded number of workspaces per pass, and never written.
  */
 import fs from 'node:fs';
 import os from 'node:os';

@@ -90,9 +90,9 @@ export interface CodingBinding {
     /**
      * Whether the channel still holds the GitLab assignment the checkout's
      * watch read its job logs through: a fix run's prompt carries them, so
-     * its admission and every authority check of its run require it
-     * (C-R9-01). `cfg` is the configuration an authority check just read:
-     * the assignment is judged in that same configuration (C-R10-01).
+     * its admission and every authority check of its run require it. `cfg`
+     * is the configuration an authority check just read: the assignment is
+     * judged in that same configuration.
      */
     assigned(workspaceId: string, slug: string, cfg?: CoordinatorConfig): Promise<boolean>;
     /** `CODING_MR_STATUS=on`: the task merge requests and their status messages. */
@@ -318,7 +318,7 @@ export function nativeCoding(options: {
         recheck: (workspaceId: string) => tasks.recheck(workspaceId),
         assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
           const watched = readWatch(options.storageDir, workspaceId, slug);
-          // A watch whose end is saved serves no fix run any more (C-R11-02).
+          // A watch whose end is saved serves no fix run any more.
           if (!watched || watched.ended) return false;
           const { teamId, channelId, instanceId } = watched.assignment;
           const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
@@ -351,8 +351,8 @@ export function nativeCoding(options: {
         ...(sandbox
           ? { closeSandbox: (id: string) => sandbox.closeForRetention(id, () => active(id)) }
           : {}),
-        // Only the poller removes a watch's record, after its end's report
-        // (C-R4-03); retention's 7-day backstop aside.
+        // Only the poller removes a watch's record, after its end's report;
+        // retention's 7-day backstop aside.
         ...(watch ? { watchPolled: true } : {}),
         log: retentionLog,
       }),

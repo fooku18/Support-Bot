@@ -1,10 +1,9 @@
 /**
- * Phase C's pipeline watch and fix loop (handover C1, plan "Phase C:
- * babysit"). One pass per minute, in the sandbox lifecycle's pass before the
- * task-completion sweep. For each watch file of a workspace without an
- * active run, it reads through the GitLab assignment the publication
- * recorded (reads only, each in GitLab 19.6, and with `CODING_MR_DRAFT=on`
- * `mark_merge_request_ready` after a passed pipeline):
+ * The pipeline watch and fix loop. One pass per minute, in the sandbox
+ * lifecycle's pass before the task-completion sweep. For each watch file of a
+ * workspace without an active run, it reads through the GitLab assignment the
+ * publication recorded (reads only, each in GitLab 19.6, and with
+ * `CODING_MR_DRAFT=on` `mark_merge_request_ready` after a passed pipeline):
  *
  * 1. `get_merge_request`: merged or closed ends the watch; a source branch
  *    head the agent didn't publish is a person's push and ends it.
@@ -25,7 +24,7 @@
  * that ended without publishing ends it. At the end, the thread gets one
  * report (a terminal blocker's names the merge request and says a person
  * must act), the file is removed and the workspace's task-completion check
- * runs (section 8b).
+ * runs.
  *
  * The record changes only while it still holds the generation the pass
  * read (`replaceWatch`), and never while a run of the workspace is active:
@@ -142,8 +141,7 @@ export type FixAdmission =
   | { outcome: 'refused'; reason: string }
   /**
    * The thread owner's answer may or may not have reached Slack, and is
-   * never sent again: a fix run must not follow it, so the watch ends
-   * (C-R8-02, option B).
+   * never sent again: a fix run must not follow it, so the watch ends.
    */
   | { outcome: 'delivery_unknown' };
 
@@ -177,8 +175,7 @@ export interface CiWatchHooks {
    * Posts the watch's end in the thread, once (`key`). It resolves once the
    * report was sent, was already there, or is refused for good (the send
    * itself is never retried); it throws only for a transient failure before
-   * the notice was admitted, and the saved end is reported on a later pass
-   * (C-R6-03).
+   * the notice was admitted, and the saved end is reported on a later pass.
    */
   report(
     workspaceId: string,
@@ -507,15 +504,14 @@ export class CiWatchPoller {
 
   /**
    * Before a publication's push: records who publishes `pending.slug`, for
-   * which receipt and since when. A restart after the push finds it.
-   * A pending record still there is unresolved (a confirmed publication
-   * whose watch a restart or a failed promotion left to the recovery, or an
-   * uncertain one), also one of this run: it is never overwritten, so this
-   * publication is refused until an idle pass resolved it (C-R4-01,
-   * C-R5-01). A promotion or a sure failure removes the record. A watch
-   * whose end is saved but not yet reported is not replaced either: the
-   * publication is refused until a pass reported it (C-R7-02). Only this
-   * checkout's records are read (C-R7-01).
+   * which receipt and since when. A restart after the push finds it. A pending
+   * record still there is unresolved (a confirmed publication whose watch a
+   * restart or a failed promotion left to the recovery, or an uncertain one),
+   * also one of this run: it is never overwritten, so this publication is
+   * refused until an idle pass resolved it. A promotion or a sure failure
+   * removes the record. A watch whose end is saved but not yet reported is not
+   * replaced either: the publication is refused until a pass reported it. Only
+   * this checkout's records are read.
    */
   begin(workspaceId: string, pending: PendingWatch, items?: PublicationItem[]): void {
     if (this.stopped(workspaceId, pending))
@@ -608,7 +604,7 @@ export class CiWatchPoller {
     const { slug, runId } = pending;
     const previous = readWatch(this.options.storageDir, workspaceId, slug);
     // A saved end not yet reported is never overwritten: the pending record
-    // stays, and the recovery promotes it once the end was reported (C-R7-02).
+    // stays, and the recovery promotes it once the end was reported.
     if (previous?.ended)
       throw new Error(`the end of the earlier watch of ${slug} awaits its report`);
     if (pending.publicationId) {
@@ -1105,14 +1101,14 @@ export class CiWatchPoller {
       let ended = false;
       for (const slug of slugs) {
         if (hooks.busy(workspaceId)) break;
-        // Each checkout on its own: a failure (a record that can't be read
-        // or written, say) is logged and kept, and the other checkouts, the
-        // other workspaces and the task-completion sweep after the pass
-        // still run (C-R5-02, C-R6-01). A checkout whose pending record
-        // can't be resolved isn't judged: its older watch must not advance.
+        // Each checkout on its own: a failure (a record that can't be read or
+        // written, say) is logged and kept, and the other checkouts, the other
+        // workspaces and the task-completion sweep after the pass still run. A
+        // checkout whose pending record can't be resolved isn't judged: its
+        // older watch must not advance.
         try {
           // A saved end first: its report decides nothing new, and a pending
-          // publication of the checkout waits for it (C-R7-02).
+          // publication of the checkout waits for it.
           const saved = readWatch(this.options.storageDir, workspaceId, slug);
           if (saved?.ended) {
             if (!(await this.finish(workspaceId, saved, hooks))) continue;
@@ -1236,9 +1232,9 @@ export class CiWatchPoller {
 
   /**
    * The saved end's report (once per key, also across a restart), then the
-   * record goes; true then. A transient failure before the report was
-   * admitted keeps the record for the next pass (C-R6-03), until 48 hours
-   * after the last publication.
+   * record goes; true then. A transient failure before the report was admitted
+   * keeps the record for the next pass, until 48 hours after the last
+   * publication.
    */
   private async finish(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks): Promise<boolean> {
     if (this.stopped(workspaceId, watch)) return false;

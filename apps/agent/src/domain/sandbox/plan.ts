@@ -42,10 +42,9 @@ export function isHandoffEvent(eventId: string): boolean {
 }
 
 /**
- * The early route (plan "Sandbox end-to-end verification", feasibility of
- * handing off before planning): the support model hands a request to the
- * channel's planning model before any plan; the routed run plans, takes
- * feedback and is confirmed itself.
+ * The early route (handing off before planning): the support model hands a
+ * request to the channel's planning model before any plan; the routed run
+ * plans, takes feedback and is confirmed itself.
  */
 const ROUTE_EVENT = 'coding-route:';
 

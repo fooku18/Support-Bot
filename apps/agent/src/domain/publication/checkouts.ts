@@ -509,11 +509,11 @@ export interface CommandOutcome {
   /** Why a command did not succeed (tool trace). */
   failureClass?: ToolFailureClass;
   /**
-   * The command's own output when its process exited non-zero (or was
-   * killed, not timed out): decision 89 scans this raw output, never the
-   * result text with the command, the mirror's diagnostics or the
-   * verification line. Absent after exit 0, also when a refused mirror made
-   * the verification fail.
+   * The command's own output when its process exited non-zero (or was killed,
+   * not timed out): the broken Docker store check scans this raw output, never
+   * the result text with the command, the mirror's diagnostics or the
+   * verification line. Absent after exit 0, also when a refused mirror made the
+   * verification fail.
    */
   failedOutput?: string;
 }

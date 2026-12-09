@@ -1,7 +1,7 @@
 /**
- * `SANDBOX_*` settings (handover section 8, rows Sandbox settings and Owner
- * label): defaults, bounds, the owner, the namespace fallback, the static
- * provider's endpoint and token, and the template files.
+ * `SANDBOX_*` settings and the owner label: defaults, bounds, the owner, the
+ * namespace fallback, the static provider's endpoint and token, and the
+ * template files.
  */
 import fs from 'node:fs';
 import os from 'node:os';

@@ -42,7 +42,7 @@ export function normalizeChannelPrompt(value: unknown): string | null {
   return text;
 }
 
-/** The audit detail of a prompt change: size, hash and the full text (D8). */
+/** The audit detail of a prompt change: size, hash and the full text. */
 export function promptAuditDetail(text: string | null): Record<string, unknown> {
   return text === null
     ? { chars: 0, sha256: null, text: null }

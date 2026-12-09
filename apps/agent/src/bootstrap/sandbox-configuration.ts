@@ -1,8 +1,8 @@
 /**
- * The `SANDBOX_*` settings (handover section 8, "Sandbox settings"): startup
- * and `admin-cli config-check` with `CODING_MODE=sandbox`, and
- * `admin-cli sandbox-check`, which works without `CODING_MODE`. Like every configuration rule they need no network; the template
- * files are read and validated here, and no value is ever printed.
+ * The `SANDBOX_*` settings: startup and `admin-cli config-check` with
+ * `CODING_MODE=sandbox`, and `admin-cli sandbox-check`, which works without
+ * `CODING_MODE`. Like every configuration rule they need no network; the
+ * template files are read and validated here, and no value is ever printed.
  */
 import fs from 'node:fs';
 import path from 'node:path';

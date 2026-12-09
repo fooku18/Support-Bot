@@ -1,9 +1,9 @@
 /**
- * The agent service in sandbox mode (handover section 8b, decision 85, and
- * the plan gate): a user's cancel suspends the thread's sandbox only after
- * the cancelled run stopped, as the lifecycle's step and not the run's; a
- * resume (the plan's confirmation) is admitted only for the run's requester
- * and owner; the lifecycle's sweep runs periodically.
+ * The agent service in sandbox mode (the lifecycle and the plan gate): a user's
+ * cancel suspends the thread's sandbox only after the cancelled run stopped, as
+ * the lifecycle's step and not the run's; a resume (the plan's confirmation) is
+ * admitted only for the run's requester and owner; the lifecycle's sweep runs
+ * periodically.
  */
 import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import { nativeConfiguration } from '../../src/application/configuration/native-configuration.js';
@@ -121,7 +121,7 @@ it('without publication, the pass gets no task-completion sweep', async () => {
   await service.close();
 });
 
-/** A watch of the request's thread (phase C). */
+/** A pipeline watch of the request's thread. */
 function watchOf(workspaceThread = request): CiWatch {
   return {
     version: 1,
@@ -172,7 +172,7 @@ function withWatch(watched = true) {
     }),
   };
   const recheck = vi.fn();
-  /** The channel still holds the watch's GitLab assignment (C-R9-01). */
+  /** The channel still holds the watch's GitLab assignment. */
   const assigned = vi.fn(
     async (_workspaceId: string, _slug: string, _cfg?: object): Promise<boolean> => true,
   );
@@ -201,7 +201,7 @@ async function passOnce(setupResult: ReturnType<typeof setup>) {
   await vi.advanceTimersByTimeAsync(60_000);
 }
 
-it('without a sandbox the watch still runs each pass, and admits no fix run (G-R2-01)', async () => {
+it('without a sandbox the watch still runs each pass, and admits no fix run', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const s = setup(watch.binding, { send: async () => ({ ts: '1794740099.000001' }) });
@@ -226,7 +226,7 @@ it('without a sandbox the watch still runs each pass, and admits no fix run (G-R
   await s.service.close();
 });
 
-it('a damaged pending record names no publication: no query fails on it (G-R2-03)', async () => {
+it('a damaged pending record names no publication: no query fails on it', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const s = setup(watch.binding);
@@ -528,7 +528,7 @@ it("a watch's report goes to the thread once, as a notice of its current request
   });
   expect([...actions].filter((a) => a.startsWith(`${RUN}:notice:ci-watch:`))).toHaveLength(1);
   expect([...actions].filter((a) => a.startsWith(`${RUN}:ack:notice:ci-watch:`))).toHaveLength(1);
-  // A report an earlier request of the thread holds is not sent again (C-R2-06).
+  // A report an earlier request of the thread holds is not sent again.
   const earlier = [...actions].find((a) => a.startsWith(`${RUN}:notice:ci-watch:`))!;
   actions.clear();
   actions.add(earlier.replace(RUN, 'run-earlier'));
@@ -545,7 +545,7 @@ it("a watch's report goes to the thread once, as a notice of its current request
   await s.service.close();
 });
 
-it("a watch report's lookup that fails is thrown before anything is admitted; the retry sends it once (C-R6-03)", async () => {
+it("a watch report's lookup that fails is thrown before anything is admitted; the retry sends it once", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const sent: string[] = [];
@@ -589,7 +589,7 @@ it("a watch report's lookup that fails is thrown before anything is admitted; th
   await s.service.close();
 });
 
-it('a watch report whose thread a follow-up took meanwhile is retried, not dropped, and sent once (C-R7-03)', async () => {
+it('a watch report whose thread a follow-up took meanwhile is retried, not dropped, and sent once', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const sent: string[] = [];
@@ -636,7 +636,7 @@ it('a watch report whose thread a follow-up took meanwhile is retried, not dropp
   await s.service.close();
 });
 
-it('a pass that rejects still lets the task-completion sweep run (C-R5-02)', async () => {
+it('a pass that rejects still lets the task-completion sweep run', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   watch.poller.pass.mockImplementation(async () => {
@@ -703,7 +703,7 @@ it("a watch reads its fix run's state from the durable request: none, or ended w
   await s.service.close();
 });
 
-it("a fix run suspended on a question waits while the question's notice awaits presentation (C-R8-01)", async () => {
+it("a fix run suspended on a question waits while the question's notice awaits presentation", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   // The run left `active`; its question is stored, but no notice:question action exists yet.
@@ -731,7 +731,7 @@ it("a fix run suspended on a question waits while the question's notice awaits p
       )
         return { rows: [{ run_id: 'run-fix' }], rowCount: 1 };
       if (values[1] === 'fix-config-refusal') return { rows: [], rowCount: 0 };
-      // Answers the actions the query asks for (also the query before C-R9-02).
+      // Answers the actions the query asks for (also an older form of the query).
       if (sql.startsWith('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action')) {
         const asked = ['cancel', 'notice:failure'].filter((a) => sql.includes(`'${a}'`));
         const found = asked.some((a) => actions.has(`${String(values[0])}:${a}`));
@@ -748,7 +748,7 @@ it("a fix run suspended on a question waits while the question's notice awaits p
     runId: 'run-fix',
   });
   // A cancelled question, or one a settings change withdrew with the
-  // failure notice (C-R9-02), no longer holds the watch.
+  // failure notice, no longer holds the watch.
   for (const ending of ['cancel', 'notice:failure']) {
     actions.clear();
     actions.add(`run-fix:${ending}`);
@@ -760,7 +760,7 @@ it("a fix run suspended on a question waits while the question's notice awaits p
   await s.service.close();
 });
 
-it("no fix run takes the thread from an owner's question whose notice awaits presentation (C-R9-03)", async () => {
+it("no fix run takes the thread from an owner's question whose notice awaits presentation", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   // The owner's run left the task lock suspended on `ask_user`; no notice yet.
@@ -848,7 +848,7 @@ it.each([1, 2] as const)(
   },
 );
 
-it("a fix run needs the watch's GitLab assignment in the channel, at admission and before it runs (C-R9-01)", async () => {
+it("a fix run needs the watch's GitLab assignment in the channel, at admission and before it runs", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   watch.assigned.mockResolvedValue(false);
@@ -996,7 +996,7 @@ it("a run's confirmed publication records its merge request before its pending r
   }
 });
 
-it('a fix run judges its GitLab assignment in the configuration its authority check read (C-R10-01)', async () => {
+it('a fix run judges its GitLab assignment in the configuration its authority check read', async () => {
   vi.useFakeTimers();
   const w = withWatch();
   // The assignment is gone in every configuration the service reads; a read
@@ -1033,7 +1033,7 @@ it('a fix run judges its GitLab assignment in the configuration its authority ch
   expect(r.services).not.toHaveBeenCalled();
 });
 
-it("a watch that ends withdraws its fix run's question, and the thread takes a new request (C-R10-02)", async () => {
+it("a watch that ends withdraws its fix run's question, and the thread takes a new request", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const sent: string[] = [];
@@ -1128,7 +1128,7 @@ it("a watch that ends withdraws its fix run's question, and the thread takes a n
   await s.service.close();
 });
 
-it("a fix run waits while the current owner's answer awaits its presentation, and its unknown delivery ends the watch (C-R8-02)", async () => {
+it("a fix run waits while the current owner's answer awaits its presentation, and its unknown delivery ends the watch", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   let outcome: string | null = 'retained';
@@ -1154,7 +1154,7 @@ it("a fix run waits while the current owner's answer awaits its presentation, an
   await passOnce(s);
   for (const [pending, admission] of [
     ['retained', { outcome: 'busy', reason: 'answer_presentation_pending' }],
-    // Never sent again: no fix run may follow it (option B).
+    // Never sent again: no fix run may follow it.
     ['uncertain', { outcome: 'delivery_unknown' }],
   ] as const) {
     outcome = pending;
@@ -1176,7 +1176,7 @@ it("a fix run waits while the current owner's answer awaits its presentation, an
   await s.service.close();
 });
 
-it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown (H-R1-01, H-R2-01, H-R3-01)", async () => {
+it("a fix run waits while a send of the owner's answer is under way: `uncertain` then means sending, not unknown", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const OTHER = '00000000-0000-4000-8000-0000000000b2';
@@ -1320,14 +1320,14 @@ it("a fix run waits while a send of the owner's answer is under way: `uncertain`
   expect(await admitted).toEqual(busy);
 
   // A presentation of an answer already `uncertain` (a `status` mention)
-  // takes nothing and sends nothing: the delivery is unknown (H-R3-01).
+  // takes nothing and sends nothing: the delivery is unknown.
   await reset();
   outcomes.set(s.row.run_id, 'uncertain');
   onRead = () => deliver().then(() => {});
   expect(await admit()).toEqual(unknown);
   expect(sent).toEqual([]);
 
-  // Another run's send during the read doesn't present this answer (H-R2-01).
+  // Another run's send during the read doesn't present this answer.
   await reset();
   outcomes.set(s.row.run_id, 'uncertain');
   outcomes.set(OTHER, 'retained');
@@ -1337,7 +1337,7 @@ it("a fix run waits while a send of the owner's answer is under way: `uncertain`
   await s.service.close();
 });
 
-it('an end report admitted before a stop is not sent again: one end, at most one send (H-R1-02)', async () => {
+it('an end report admitted before a stop is not sent again: one end, at most one send', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const sent: string[] = [];
@@ -1368,7 +1368,7 @@ it('an end report admitted before a stop is not sent again: one end, at most one
   await s.service.close();
 });
 
-it('a fix run whose watch a publication superseded is refused as busy under the task lock (C-R2-02)', async () => {
+it('a fix run whose watch a publication superseded is refused as busy under the task lock', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const s = setup(watch.binding, {
@@ -1402,7 +1402,7 @@ it('a fix run whose watch a publication superseded is refused as busy under the 
   await s.service.close();
 });
 
-it('reads a publication receipt by run and project for the watch (C-R2-05)', async () => {
+it('reads a publication receipt by run and project for the watch', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
   const evidence: { commit: string; created?: boolean } = { commit: 'b'.repeat(40) };
@@ -1447,7 +1447,7 @@ it("a fix run needs the agent's own delivery to the thread (C)", async () => {
   await s.service.close();
 });
 
-it('when a run of a watched thread ends, the sandbox stays hot for the pipeline (section 8b)', async () => {
+it('when a run of a watched thread ends, the sandbox stays hot for the pipeline', async () => {
   for (const watched of [true, false]) {
     const watch = withWatch(watched);
     const s = setup(watch.binding, {
@@ -1545,7 +1545,7 @@ async function fixQuestionThread(posted: boolean) {
   return { s, hooks: watch.hooks(), sent, actions, statesAfterInserts, FIX };
 }
 
-it("another checkout's watch ending leaves a fix run's question in place (C-R11-01)", async () => {
+it("another checkout's watch ending leaves a fix run's question in place", async () => {
   vi.useFakeTimers();
   const t = await fixQuestionThread(true);
   // Checkout `group__other` of the same thread passes while the fix run of
@@ -1562,7 +1562,7 @@ it("another checkout's watch ending leaves a fix run's question in place (C-R11-
   await t.s.service.close();
 });
 
-it('a withdrawal claims the question notice and records itself in one statement (C-R11-02, C-R12-02)', async () => {
+it('a withdrawal claims the question notice and records itself in one statement', async () => {
   vi.useFakeTimers();
   // The question's notice was not posted yet when the watch ends.
   const t = await fixQuestionThread(false);
@@ -1579,7 +1579,7 @@ it('a withdrawal claims the question notice and records itself in one statement 
   // No reader ever sees the claim alone, which would look like a posted
   // question and route the requester's next message as its answer.
   expect(t.statesAfterInserts.some((state) => state.has(claim) && !state.has(failure))).toBe(false);
-  // Under the run's notice lock (C-R12-01).
+  // Under the run's notice lock.
   const locks = t.s.client.query.mock.calls.map(([sql]) => String(sql));
   const lock = locks.find((sql) => /^SELECT pg_advisory_lock\(/.test(sql));
   expect(lock, 'the report holds a lock').toBeDefined();

@@ -1,11 +1,10 @@
 /**
- * `admin-cli sandbox-check` (handover section 8a): one sandbox under the
- * check's own owner and a fresh random workspace id, the base steps 1–6,
- * with `develop` the develop level's steps d1–d11 (`develop-check.ts`), then
- * suspend and resume (6a) and a close (7) that always runs, also after a
- * failed step or an interrupt. The develop steps come after step 6, as the
- * handover adds them, and before 6a, so the suspend and resume also carry
- * their state and the close stays last.
+ * `admin-cli sandbox-check`: one sandbox under the check's own owner and a
+ * fresh random workspace id, the base steps 1–6, with `develop` the develop
+ * level's steps d1–d11 (`develop-check.ts`), then suspend and resume (6a) and a
+ * close (7) that always runs, also after a failed step or an interrupt. The
+ * develop steps come after step 6 and before 6a, so the suspend and resume also
+ * carry their state and the close stays last.
  *
  * Owner isolation: the check never lists, reaps or deletes anything but its
  * own workspace's pod and claim. It never calls the provider's `reconcile`
@@ -114,7 +113,7 @@ export interface CheckReport {
 
 /** The checkout the check uploads; a plain name, not reserved by the daemon. */
 const SLUG = 'sandbox-check';
-/** Acquire failures worth one retry (spike: a fresh node's first volume can fail once). */
+/** Acquire failures worth one retry (a fresh node's first volume can fail once). */
 const RETRIED: ReadonlySet<string> = new Set([
   'scheduleTimeout',
   'startFailure',

@@ -41,8 +41,7 @@ const REPOSITORIES = `## Repositories
 Read a single known file through the GitLab tools. Where clone_repository is available, clone when you need to search across a repository or the repositories it depends on; a clone lasts for the current reply. Find those repositories yourself through its compose files, \`.env.example\`, configuration and package manifests. Routes and declines need no clone. When someone asks for a fix or a feature, the reply is a plan: the repositories involved, how they connect, what would change in each and how to test it; carrying it out is for people.`;
 
 /**
- * Sandbox mode only (handover section 7, row B2-2; spike 8.2, 8.9, 8.10,
- * 8.16; decision 95): plan first with `propose_plan`, then develop in the
+ * Sandbox mode only: plan first with `propose_plan`, then develop in the
  * thread's sandbox.
  */
 const SANDBOX_REPOSITORIES = `## Repositories
@@ -65,10 +64,10 @@ Run the acceptance case with the acceptance tool: on the base revisions before y
 
 Before blaming your change for a failure, check through the API that the test entity you use (a product, user or order) is valid. Run formatters and linters from the package's own directory with its own configuration (lint:fix, Prettier), not from the repository root. On ENOSPC in /workspace the sandbox's volume is full: run docker system prune -af, remove build leftovers and report the free space (df -h /workspace). `;
 
-/** B2's ending: no merge requests (`CODING_PUBLISH=off`). */
+/** The ending without publication: no merge requests (`CODING_PUBLISH=off`). */
 const SANDBOX_END = `Screenshots and videos show the running app; a video stays in the sandbox for now. Merge requests are not available yet: the bottom line is what you changed and where, with what you verified as its evidence.`;
 
-/** `CODING_PUBLISH=on` (handover section 7, row B3-1): one task merge request per repository. */
+/** `CODING_PUBLISH=on`: one task merge request per repository. */
 const publish = (draft: boolean) => `## Publish
 
 Screenshots and videos show the running app. For a sandbox-only plan, report what changed and what you verified in the sandbox. For a merge request plan, when the change is done and verify passed at its current state, publish it with publish: it commits that repository's state to the thread's task branch and opens its one task merge request${draft ? ' as a draft' : ''}, or updates it on later calls. A publication with open CI evidence or no acceptance case stays a draft. Include each open item's reference in the thread. Write the title in the repository's own form, from its AGENTS.md, CLAUDE.md or CONTRIBUTING and its recent merged titles, with a ticket key only when the thread names one. The description says what changed and why; publish adds the verification section itself, so write none. Pass the names screenshot and record_video returned as media to show the result in the merge request, and in planDeviations a one-line reason for each changed file the confirmed plan doesn't list and each planned file left unchanged. publish refuses until every check you ran with verify has passed on exactly the current files and, for a repository of the acceptance case, its candidate run passed on the current trees: after any edit, run the affected checks and the candidate again first. It shows the case, the baseline and candidate results and their revisions in the merge request, attaches a browser case's recordings labelled Before and After, and names any exception. A check that fails without your change too (the same check failing with the same diagnostics on the target branch's latest pipeline; a different failure in the same check is yours to fix) is pre-existing: run the named job with ci_job and preexisting, or a manual check with verify and preexisting, giving that evidence as the reason, instead of fixing unrelated code; a check that failed in exec needs such a verify too. Report draft transitions as publish describes them. If its outcome is unconfirmed, never publish again in this thread and tell the user that a person has to check GitLab. The bottom line names the merge request and whether it is a draft, as publish reported it, what you changed and what you verified.`;
@@ -88,7 +87,8 @@ export function nativeInstructions(
       reply('reading and your work in the sandbox'),
       SANDBOX_REPOSITORIES,
       PLAN,
-      // Without publication the sandbox section is B2's, byte for byte.
+      // Without publication the sandbox section stays byte for byte as it was
+      // before publication existed, so its policy pin is unchanged.
       ...(options.publish
         ? [SANDBOX.trimEnd(), publish(options.draft === true)]
         : [`${SANDBOX}${SANDBOX_END}`]),

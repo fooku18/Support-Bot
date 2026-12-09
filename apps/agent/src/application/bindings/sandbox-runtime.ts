@@ -1,12 +1,11 @@
 /**
- * The agent process's sandbox lifecycle in sandbox mode (handover section
- * 8b): one provider for the process, reconciled before coding runs use it,
- * swept periodically (idle TTL, park TTL, parked limit, stale intents and,
- * with publication, the task-completion sweep), the suspend after a user's
- * cancel and retention's close. Readiness failures
- * (no service account, missing RBAC, an unreachable API) make the sandbox
- * tools refuse with the logged reason; they never stop the agent, and the
- * next periodic pass tries again.
+ * The agent process's sandbox lifecycle in sandbox mode: one provider for the
+ * process, reconciled before coding runs use it, swept periodically (idle TTL,
+ * park TTL, parked limit, stale intents and, with publication, the
+ * task-completion sweep), the suspend after a user's cancel and retention's
+ * close. Readiness failures (no service account, missing RBAC, an unreachable
+ * API) make the sandbox tools refuse with the logged reason; they never stop
+ * the agent, and the next periodic pass tries again.
  */
 import type { StageLogger } from '../../infrastructure/logger.js';
 import type { AccessCheck } from '../../infrastructure/sandbox/kube-client.js';
@@ -105,9 +104,10 @@ export class SandboxRuntime {
   }
 
   /**
-   * Decision 85: a user's cancel suspends the thread's sandbox (pod deleted,
-   * claim kept), after the cancelled run has stopped; a "try again" resumes
-   * it warm after fresh plan confirmation. A suspend the parked limit defers is left to the idle sweep.
+   * A user's cancel suspends the thread's sandbox (pod deleted, claim kept),
+   * after the cancelled run has stopped; a "try again" resumes it warm after
+   * fresh plan confirmation. A suspend the parked limit defers is left to the
+   * idle sweep.
    */
   async afterCancel(workspaceId: string): Promise<void> {
     const provider = this.provider;

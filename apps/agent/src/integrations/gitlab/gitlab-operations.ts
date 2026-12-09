@@ -602,7 +602,7 @@ function parseMilestone(value: unknown, operation: string): string | undefined {
   return value;
 }
 
-/** Filters that narrow an instance-wide list enough to be meaningful (decision 3). */
+/** Filters that narrow an instance-wide list enough to be meaningful. */
 const MR_NARROWING_FILTERS = [
   'author_username',
   'assignee_username',

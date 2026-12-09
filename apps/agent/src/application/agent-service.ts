@@ -171,7 +171,7 @@ const FOLLOWUP_ENDING_REFUSALS = new Set([
   'followup_coding_thread',
 ]);
 /** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
-/** Appended to a watch's report that withdrew its fix run's question (C-R10-02). */
+/** Appended to a watch's report that withdrew its fix run's question. */
 const FIX_QUESTION_WITHDRAWN =
   "The fix run's open question is withdrawn; a new request in this thread starts fresh.";
 const FIX_BUSY = new Set([
@@ -182,7 +182,7 @@ const FIX_BUSY = new Set([
   'thread_requires_explicit_control',
   // A publication since the pass read the watch: the next pass judges the new one.
   'ci_watch_superseded',
-  // The current owner's answer awaits its presentation (C-R8-02).
+  // The current owner's answer awaits its presentation.
   'answer_presentation_pending',
 ]);
 
@@ -250,7 +250,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     : undefined;
   retention?.unref();
   // Sandbox mode: idle TTL, park TTL, parked limit and stale intents; with
-  // publication, the pipeline watch (phase C) and then the task-completion sweep.
+  // publication, the pipeline watch and then the task-completion sweep.
   const sandboxRuntime = options.coding?.sandbox;
   const completeTasks = options.coding?.completeTasks?.bind(options.coding);
   const ciWatch = options.coding?.watch;
@@ -262,9 +262,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await completeTasks?.(provider, (id) => running.has(id));
         }
       : undefined;
-  // Without a sandbox the watch still runs: it reports an ended watch, so
-  // its record goes and retention can remove the workspace (C-R4-03); fix
-  // admission waits for the sandbox (G-R2-01).
+  // Without a sandbox the watch still runs: it reports an ended watch, so its
+  // record goes and retention can remove the workspace; fix admission waits for
+  // the sandbox.
   const watchOnly = ciWatch ? () => watchPass(ciWatch) : undefined;
   /** The pipeline watch, then (`CODING_MR_STATUS=on`) the status pass. Never throws. */
   async function watchPass(watch: NonNullable<typeof ciWatch>) {
@@ -435,10 +435,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // admitted require a fresh request (the failure notice, or a refused
     // `continue`); never start a segment under stale settings.
     if (trusted.hash !== r.execution_policy_hash) fail('execution_policy_changed_start_fresh');
-    // Phase C: a fix run's prompt carries job logs read through its watch's
+    // A pipeline fix run's prompt carries job logs read through its watch's
     // GitLab assignment. Checked before anything runs and with every
-    // authority check of the run, also the one before each model request
-    // (C-R9-01), in the configuration that authority check read (C-R10-01).
+    // authority check of the run, also the one before each model request,
+    // in the configuration that authority check read.
     const fixAssigned = async (checked: Awaited<ReturnType<typeof authorize>>) => {
       if (!(await fixAnswerable(r, checked))) fail('ci_fix_assignment_revoked');
     };
@@ -1317,9 +1317,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
   }
   /**
-   * Phase C: a suspended question that can still be answered, posted or not
+   * A suspended question that can still be answered, posted or not
    * (its notice may still await presentation). A cancel, or the failure
-   * notice that withdraws it after a settings change, ends it (C-R9-02).
+   * notice that withdraws it after a settings change, ends it.
    */
   async function openQuestion(runId: string) {
     const { suspended } = await readNativeRun(options.storage, runId);
@@ -1333,7 +1333,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   /**
    * A suspended question whose notice was posted and that was neither
    * cancelled nor withdrawn with the failure notice (a settings change, or
-   * the end of a fix run's watch: C-R10-02).
+   * the end of a fix run's watch).
    */
   async function postedQuestion(runId: string) {
     const { suspended } = await readNativeRun(options.storage, runId);
@@ -1347,9 +1347,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       : undefined;
   }
   /**
-   * Phase C: whether a run may go on in `cfg`. A fix run needs its watch,
+   * Whether a run may go on in `cfg`. A pipeline fix run needs its watch,
    * and the channel's GitLab assignment in `cfg` must be the one the watch
-   * read the job logs through (C-R9-01, C-R10-01); any other run may.
+   * read the job logs through; any other run may.
    */
   async function fixAnswerable(r: IdentityRow, cfg: Awaited<ReturnType<typeof authorize>>) {
     const slug = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
@@ -1364,14 +1364,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return ciWatch!.assigned(digest(r.task_key), slug, cfg);
   }
   /**
-   * Phase C: a watch ended while its fix run, the thread's current owner,
+   * A pipeline watch ended while its fix run, the thread's current owner,
    * holds a question. Without its watch the answer would be refused, so
    * the question is withdrawn as after a settings change (`notice:failure`;
    * the watch's report is its notice), and the thread takes new requests
-   * again (C-R10-02). Only the fix run of the ending watch's checkout
-   * (C-R11-01). A run executing now finds its watch gone itself. True while
-   * the question is withdrawn (also by an earlier attempt of the report), so
-   * a retried report says so too.
+   * again. Only the fix run of the ending watch's checkout is withdrawn. A
+   * run executing now finds its watch gone itself. True while the question
+   * is withdrawn (also by an earlier attempt of the report), so a retried
+   * report says so too.
    */
   async function withdrawFixQuestion(r: IdentityRow, watch: CiWatch) {
     if (fixRunSlug(r.accepted.eventId) !== watch.slug || active.has(r.run_id)) return false;
@@ -1385,7 +1385,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (rows.length) return true;
     // Under the run's notice lock, with the question's notice claimed in the
     // same statement: a presentation posted the question before, or posts
-    // nothing (C-R11-02, C-R12-01, C-R12-02).
+    // nothing.
     if (
       await withdrawQuestion(
         options.pool,
@@ -1450,7 +1450,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     anyParticipant = false,
     newThread = false,
     /**
-     * Phase C: a fix run the pipeline watch admits in an existing thread;
+     * A fix run the pipeline watch admits in an existing thread;
      * whether its watch is still the one it was decided for (checked under
      * the task lock).
      */
@@ -1728,18 +1728,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           fail('publication_uncertain');
         }
         // Also a question whose notice awaits presentation: its run left the
-        // task lock before the notice was recorded (C-R9-03).
+        // task lock before the notice was recorded.
         if (await openQuestion(current.run_id)) fail('thread_requires_explicit_control');
         // A publication since the watch's pass read it decides in a later pass.
         if (!fix.current()) fail('ci_watch_superseded');
         // The prompt carries job logs read through the watch's GitLab
-        // assignment: only while the channel still holds it (C-R9-01).
+        // assignment: only while the channel still holds it.
         if (!(await fix.assigned())) fail('ci_fix_assignment_revoked');
         // The current owner's answer (the publishing run's, with the MR link;
         // one delivery per run) is presented first: a fix run taking the
-        // thread now would make its recipient check fail as `stale_owner`
-        // (C-R8-02). One whose send may or may not have reached Slack is
-        // never sent again: no fix run follows it, the watch ends (option B).
+        // thread now would make its recipient check fail as `stale_owner`.
+        // One whose send may or may not have reached Slack is never sent
+        // again: no fix run follows it, the watch ends.
         const sends = delivery.observeSends(current.run_id);
         let sent = true;
         let answer;
@@ -1772,9 +1772,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (answer?.outcome === 'uncertain') {
           // A send marks it `uncertain` before it calls Slack: a send of this
           // answer under way, or one that took it while the row was read, is
-          // still presenting it (H-R1-01); another run's send (H-R2-01) or a
-          // presentation that found it taken already (H-R3-01) is not. Only
-          // one this process isn't sending is unknown.
+          // still presenting it; another run's send or a presentation that
+          // found it taken already is not. Only one this process isn't sending
+          // is unknown.
           if (sent) fail('answer_presentation_pending');
           fail('answer_delivery_unknown');
         }
@@ -1941,7 +1941,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
   }
   /**
-   * Phase C: admits a fix run in the watch's thread as the requester of the
+   * Admits a pipeline fix run in the watch's thread as the requester of the
    * run that published, under that requester's current authority, and
    * presents its answer through the adapter's delivery. The event ID names
    * the failed pipeline, so a second admission is a duplicate.
@@ -1954,7 +1954,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   ): Promise<FixAdmission> {
     const send = options.send;
     if (!watch.fix) return { outcome: 'refused', reason: 'no fix is recorded' };
-    // A fix run needs the sandbox: tried again on a later pass (G-R2-01).
+    // A fix run needs the sandbox: tried again on a later pass.
     if (sandboxRuntime && sandboxRuntime.provider === null)
       return { outcome: 'busy', reason: 'sandbox_unavailable' };
     if (!send) return { outcome: 'refused', reason: 'the agent has no delivery to the thread' };
@@ -2161,12 +2161,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
   }
   /**
-   * Phase C: a pipeline watch's end in its thread, once per `key` (an action
+   * A pipeline watch's end in its thread, once per `key` (an action
    * on the thread's current request, as the other notices); current
    * recipient authority is checked first, and a refusal drops the report.
    * A failure before the action is admitted (a database error, say) throws,
    * so the poller reports the saved end on a later pass; once admitted, the
-   * send is never retried (C-R6-03).
+   * send is never retried.
    */
   async function watchReport(
     watch: CiWatch | PendingWatch | { thread: TaskIdentity },
@@ -2192,7 +2192,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const r = await threadOwner(taskKey);
     if (!r) return;
     // Before the report (also one that is refused): the question is never
-    // left open after its watch (C-R10-02).
+    // left open after its watch.
     const withdrawn = 'ended' in watch && (await withdrawFixQuestion(r, watch));
     // The status message shows this end already: nothing to withdraw, no report.
     if (withdrawing && !withdrawn) return;
@@ -2202,7 +2202,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } catch (error) {
       // A refusal (409) is final; anything else may pass. A follow-up that
       // took the thread meanwhile (`stale_owner`) is not a refusal: the next
-      // pass reads the current request again (C-R7-03).
+      // pass reads the current request again.
       if (
         !(error instanceof CoordinatorError) ||
         error.status !== 409 ||
@@ -2558,8 +2558,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).rows[0];
         if (!found) return { state: 'none' };
         // Active, or suspended on a question that wasn't cancelled: also
-        // while its notice awaits presentation, after the run left `active`
-        // (C-R8-01).
+        // while its notice awaits presentation, after the run left `active`.
         const waiting =
           active.has(found.run_id) || (await openQuestion(found.run_id)) !== undefined;
         if (waiting) return { state: 'waiting', runId: found.run_id };
@@ -2575,7 +2574,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       admitFix: startFix,
       receipt: async (runId, project) => {
         // A damaged pending record's run ID names no publication: the record
-        // goes instead of failing the query on every pass (G-R2-03).
+        // goes instead of failing the query on every pass.
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId))
           return null;
         const found = (

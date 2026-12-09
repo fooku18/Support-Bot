@@ -198,7 +198,7 @@ it('starts every run with no checkouts, whatever an earlier run left', async () 
 
 it("never touches or shows a sandbox's mirror in the thread workspace", async () => {
   // A suspended sandbox with unpublished edits: its mirror and records sit
-  // at the thread root (B2). Explore must keep them and must not see them.
+  // at the thread root. Explore must keep them and must not see them.
   const thread = threadDir();
   fs.mkdirSync(path.join(thread, 'checkouts', 'group__app'), { recursive: true });
   fs.writeFileSync(path.join(thread, 'checkouts', 'group__app', 'EDITED.md'), 'unpublished\n');

@@ -1,13 +1,12 @@
 /**
- * `publish` in sandbox mode with `CODING_PUBLISH=on` (B3) through
+ * `publish` in sandbox mode with `CODING_PUBLISH=on` through
  * `createSandboxBinding`, against the real daemon in process, a real Git
- * remote, a fake typed GitLab, and an
- * in-memory receipt gate with the semantics of `publicationGate`: the plan
- * gate and cancellation before any GitLab call or acquire, a fresh
- * verification of the exact mirror, the task branch and the one task merge
- * request per (workspace, project), a sandbox loss, uncertain outcomes that
- * are never replayed, merge requests a person merged, closed or retargeted,
- * media, and the credential.
+ * remote, a fake typed GitLab, and an in-memory receipt gate with the semantics
+ * of `publicationGate`: the plan gate and cancellation before any GitLab call
+ * or acquire, a fresh verification of the exact mirror, the task branch and the
+ * one task merge request per (workspace, project), a sandbox loss, uncertain
+ * outcomes that are never replayed, merge requests a person merged, closed or
+ * retargeted, media, and the credential.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -1316,7 +1315,7 @@ describe('the publish tool', () => {
     expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toEqual(prior);
   });
 
-  it('a pending watch that cannot be written refuses before any GitLab write; an uncertain outcome keeps the pending record (C-R3-01)', async () => {
+  it('a pending watch that cannot be written refuses before any GitLab write; an uncertain outcome keeps the pending record', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();
     const calls: string[] = [];

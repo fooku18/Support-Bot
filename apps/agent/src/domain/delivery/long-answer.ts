@@ -19,7 +19,7 @@ const TAIL_CHARS = 4_000;
 /** Application-owned status paragraphs appended after a coding answer. The
  * preview keeps them, so a long answer still shows its merge request link.
  * Restored from 79f4c4a (long-answer.ts); a failed publication (a receipt
- * resolved as `failed`, B3) has no line: the answer reports it. */
+ * resolved as `failed`) has no line: the answer reports it. */
 export const PUBLICATION_CONFIRMED_PREFIX = 'Verified publication: ';
 export const PUBLICATION_UNCONFIRMED_LINE =
   'Publication outcome unconfirmed. Do not retry; operator reconciliation required.';

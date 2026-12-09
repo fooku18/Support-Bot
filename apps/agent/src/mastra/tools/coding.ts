@@ -81,7 +81,7 @@ export class BoundedFilesystem extends LocalFilesystem {
 /**
  * Explore's own part of the thread workspace (`workspaces/<id>/explore/`):
  * its checkouts, records and staging. A sandbox's mirror (`checkouts/` at the
- * thread root, from B2) is never touched by explore and never visible to it.
+ * thread root) is never touched by explore and never visible to it.
  */
 export function explorePaths(thread: WorkspacePaths): WorkspacePaths {
   const root = path.join(thread.root, 'explore');

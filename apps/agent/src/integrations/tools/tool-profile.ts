@@ -1,6 +1,6 @@
 /**
  * The run's effective tool profile, built from the tools the admin service
- * assigned to the task's channel (`claim.tools`, D5). There is no file or
+ * assigned to the task's channel (`claim.tools`). There is no file or
  * environment tool configuration: a channel exposes exactly its assigned,
  * ready instances, and a channel without assignments exposes no optional
  * tool.

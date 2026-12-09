@@ -56,7 +56,7 @@ export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit'
 const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit', 'review'];
 /** Coding modes with publication. */
 const PUBLISH_CODING_MODES = ['publish', 'babysit', 'review'];
-/** Every report that ends a pipeline watch says so (phase C). */
+/** Every report that ends a pipeline watch says so. */
 const WATCH_END = 'The CI watch ends';
 /** A task merge request's status message (`CODING_MR_STATUS=on`, apps/slack/src/mr-status.ts). */
 const MR_STATUS_TYPE = 'support_agent_mr_status';
@@ -573,7 +573,7 @@ function validatePublications(steps, coding) {
         !w.report.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 300) ||
         !Number.isSafeInteger(w.fixRuns) ||
         w.fixRuns < 0 ||
-        // The babysit stack allows this many fix runs per watch (C-R4-04);
+        // The babysit stack allows this many fix runs per watch;
         // the publish stack's repair budget is 0.
         w.fixRuns > (coding === 'babysit' ? BABYSIT_FIX_ATTEMPTS : 0) ||
         // The files the last fix run publishes; none without a fix run.
@@ -2289,16 +2289,16 @@ export async function runScenario({
     return assertLongAnswer(answer, full, withChannel(expected), citationIds);
   }
   /**
-   * Phase C (`publication.watch`): after the step's publication the agent
-   * watches the task MR's pipeline. The driver posts nothing. It waits for
-   * the watch's one report in the thread, and checks each fix run the agent
+   * The pipeline watch (`publication.watch`): after the step's publication the
+   * agent watches the task MR's pipeline. The driver posts nothing. It waits
+   * for the watch's one report in the thread, and checks each fix run the agent
    * starts for the step's request (admitted for its message, never another
    * one): delivered, and the last one with a confirmed publication of a new
    * commit to the same MR holding the declared files. The fix runs' model
    * requests count toward the scenario's budget. With `statusMessage` the
-   * report is the task MR's status message: one message, posted once and
-   * edited in place (the driver sees at least two of its texts), and no
-   * other app message reports the watch's end.
+   * report is the task MR's status message: one message, posted once and edited
+   * in place (the driver sees at least two of its texts), and no other app
+   * message reports the watch's end.
    */
   async function watchPipeline(value, entry, rootTs) {
     const w = value.publication.watch;
@@ -3209,8 +3209,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
           state: 'changing',
         };
     }
-    // A sandbox or publish scenario starts on an empty static sandbox (handover:
-    // reset between scenarios); a resumed report continues on the sandbox it left.
+    // A sandbox or publish scenario starts on an empty static sandbox (reset
+    // between scenarios); a resumed report continues on the sandbox it left.
     if (SANDBOX_CODING_MODES.includes(scenario.coding) && !values['resume-report']) {
       report.sandboxReset = (deps.sandboxReset ?? sandboxReset)(d);
       save();
@@ -3260,7 +3260,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     });
     // Every model request of the scenario's runs, from the settings service's
     // cost ledger. This also proves the agent's ledger reaches the service.
-    // The pipeline watch's fix runs (phase C) are the scenario's runs too.
+    // The pipeline watch's fix runs are the scenario's runs too.
     const runIds = [
       ...new Set(
         report.attempts

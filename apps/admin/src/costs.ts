@@ -70,7 +70,7 @@ export class CostInputError extends Error {
   }
 }
 
-/** `YYYY-MM-DD` of a time in UTC (D7). */
+/** `YYYY-MM-DD` of a time in UTC. */
 export function utcDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }

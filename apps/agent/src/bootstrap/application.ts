@@ -228,7 +228,8 @@ export async function startNativeAnswerProcess(
       await adapter('/native-authority/ready');
     };
     // Explore runs clone and read repositories: the pre-#51 coding budget.
-    // Sandbox runs build and test in the sandbox (decision 66).
+    // Sandbox runs build and test in the sandbox: an ideal end-to-end run
+    // needed about 1600 s before model time, hence the hour.
     const { outputCaps, lengthRetries } = settings;
     const limits = {
       outputTokens: outputCaps.answer,

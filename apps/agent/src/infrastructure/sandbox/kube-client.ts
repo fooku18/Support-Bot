@@ -322,7 +322,7 @@ export class KubeClient {
   }
 }
 
-/** What the provider needs (handover section 8b; `patch` for the last-used annotation). */
+/** What the provider needs (`patch` for the last-used annotation). */
 export const SANDBOX_ACCESS: AccessCheck[] = [
   ...['create', 'get', 'list', 'delete'].map((verb) => ({ verb, resource: 'pods' })),
   ...['create', 'get', 'list', 'delete', 'patch'].map((verb) => ({

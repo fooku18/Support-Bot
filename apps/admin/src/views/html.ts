@@ -1,5 +1,5 @@
 /**
- * Server-rendered HTML (D4). Every interpolated value goes through `html`
+ * Server-rendered HTML. Every interpolated value goes through `html`
  * tagged templates, which escape by default; `raw` marks trusted fragments.
  * Names and IDs from Slack are never rendered unescaped.
  */

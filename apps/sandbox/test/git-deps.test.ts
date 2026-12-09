@@ -294,7 +294,7 @@ describe('git dependencies', () => {
   });
 });
 
-describe('git dependencies whose intermediate directory a command swaps for a link (B2-R2-04)', () => {
+describe('git dependencies whose intermediate directory a command swaps for a link', () => {
   const route = '/v1/git-deps/gitlab.example.com/group/sub/lib';
 
   /**

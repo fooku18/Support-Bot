@@ -1,12 +1,11 @@
 /**
- * Phase C's pipeline watch record (`workspaces/<id>/watch/<slug>.json`,
- * decision of 2026-11-28: no schema change). One file per published
- * checkout: the commit the agent last published to the task merge request,
- * the thread a fix run is admitted in, and the fix attempts so far. A
- * confirmed publication writes it (`watchPublication`); the poller
- * (`application/bindings/ci-watch.ts`) reads, updates and removes it. The
- * file survives a restart, and workspace retention keeps a workspace that
- * has one.
+ * The pipeline watch record (`workspaces/<id>/watch/<slug>.json`, a file, so no
+ * schema change). One file per published checkout: the commit the agent last
+ * published to the task merge request, the thread a fix run is admitted in, and
+ * the fix attempts so far. A confirmed publication writes it
+ * (`watchPublication`); the poller (`application/bindings/ci-watch.ts`) reads,
+ * updates and removes it. The file survives a restart, and workspace retention
+ * keeps a workspace that has one.
  *
  * Before its push, a publication writes a pending record
  * (`watch/<slug>.pending`): who published, for which receipt, and when. The
@@ -100,12 +99,12 @@ export interface PendingWatch {
   pushedAtMs: number;
 }
 
-/** The longest a watch waits after the agent's last publication (handover C1). */
+/** The longest a watch waits after the agent's last publication. */
 export const WATCH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /**
  * While the poller is on, workspace retention keeps a watched workspace
  * until the poller removed its record, but never past this long after the
- * record's last write (Jakob's decision on #136): a stop of the agent or a
+ * record's last write (decided in #136): a stop of the agent or a
  * stuck poller longer than that loses the watch's `expired` report, and
  * workspaces never stay forever.
  */
@@ -366,9 +365,9 @@ export function readPending(
 }
 
 /**
- * A record file's bytes, or null when it is gone. Any other read error
- * throws (C-R4-02): only bytes that were read and fail validation make a
- * record damaged, so an I/O error never removes a watch.
+ * A record file's bytes, or null when it is gone. Any other read error throws:
+ * only bytes that were read and fail validation make a record damaged, so an
+ * I/O error never removes a watch.
  */
 function readRecord(file: string): string | null {
   try {
@@ -398,12 +397,12 @@ function parsePending(slug: string, raw: string): PendingWatch | null {
     ) ||
     value.slug !== slug ||
     // A run ID is a UUID: another one can't name a publication, and the
-    // record goes as damaged before anything reads or logs it (G-R4-01).
+    // record goes as damaged before anything reads or logs it.
     typeof value.runId !== 'string' ||
     !RUN_ID.test(value.runId) ||
     !nonEmpty(value.project) ||
     // Nor does a project path with a control character: Postgres rejects a
-    // NUL in the receipt's query on every pass (G-R5-02).
+    // NUL in the receipt's query on every pass.
     CONTROL.test(value.project) ||
     thread === null ||
     typeof value.fixRun !== 'boolean' ||
@@ -467,7 +466,7 @@ export function removePending(
   runId?: string,
 ): void {
   if (runId !== undefined) {
-    // Only this checkout's record is read (C-R7-01).
+    // Only this checkout's record is read.
     const found = readPending(storageDir, workspaceId, slug);
     if (found && found.runId !== runId) return;
   }
@@ -480,7 +479,7 @@ export function removePending(
  * (a watch ends 24 hours after its last publication, which wrote it), also
  * when the poller is off after a rollback to `CODING_PUBLISH=off`. With
  * the poller on, retention passes `WATCH_RETENTION_BACKSTOP_MS`: the poller
- * removes a record once it reported the watch's end or gave up (C-R4-03). Any
+ * removes a record once it reported the watch's end or gave up. Any
  * read error other than
  * absence is `unreadable`. Workspace retention and the sweepers' closes keep
  * a workspace in either case.
@@ -501,16 +500,16 @@ export function liveWatch(
   for (const name of names) {
     // Only a record the poller reads (a valid checkout's `.json` or
     // `.pending`) is kept longer than 24 hours: the poller never removes
-    // another name (G-R2-02). Any other file (an interrupted write's, say)
-    // keeps the workspace for 24 hours (G-R4-03).
+    // another name. Any other file (an interrupted write's, say)
+    // keeps the workspace for 24 hours.
     const record = name.endsWith('.json') || name.endsWith('.pending');
     const polled =
       record && validSlug(name.slice(0, name.lastIndexOf('.'))) && maxAgeMs > WATCH_MAX_AGE_MS;
     try {
-      // The entry's own age: a symbolic link's target doesn't age it (G-R5-01).
+      // The entry's own age: a symbolic link's target doesn't age it.
       const age = nowMs - fs.lstatSync(path.join(dir, name)).mtimeMs;
-      // The backstop takes a record only once it is more than its bound old
-      // (G-R3-02); the 24-hour expiry as before.
+      // The backstop takes a record only once it is more than its bound old;
+      // the 24-hour expiry as before.
       if (polled ? age <= maxAgeMs : age < WATCH_MAX_AGE_MS) return 'live';
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable = true;
@@ -542,7 +541,7 @@ export function watchedWorkspaces(storageDir: string): string[] {
           .some((name) => name.endsWith('.json') || name.endsWith('.pending'));
       } catch (error) {
         // A directory that can't be listed stays in the pass, which logs why
-        // its watches wait (C-R8-03); only absence leaves it out.
+        // its watches wait; only absence leaves it out.
         return (error as NodeJS.ErrnoException).code !== 'ENOENT';
       }
     })

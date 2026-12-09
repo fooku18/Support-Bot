@@ -1,12 +1,11 @@
 /**
  * The sandbox daemon's wire contract, shared by the daemon (`apps/sandbox`)
  * and its clients in the agent (providers, `sandbox-check`, the remote
- * workspace and the sandbox tools). Protocol 1 was PR B1; protocol 2 (PR B2)
- * adds the file API on the checkouts (`/v1/files/…`), the media directory
- * (`GET /v1/media/<name>`, the screenshot's `name`), `POST /v1/video`, and
- * for the `static` provider `DELETE /v1/processes`,
- * `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps` and
- * `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` and
+ * workspace and the sandbox tools). Protocol 2 adds the file API on the
+ * checkouts (`/v1/files/…`), the media directory (`GET /v1/media/<name>`,
+ * the screenshot's `name`), `POST /v1/video`, and for the `static` provider
+ * `DELETE /v1/processes`, `DELETE /v1/checkouts/<slug>`, `DELETE /v1/git-deps`
+ * and `DELETE /v1/media`, and `PUT /v1/compose-overrides/<id>` and
  * `DELETE /v1/compose-overrides` (additive: an older agent never calls
  * them). Protocol 3 reserves the acceptance scratch directory and adds media import.
  * Protocol 4 adds the tree digest of the walk to a complete `changes` answer.

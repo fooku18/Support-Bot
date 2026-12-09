@@ -94,9 +94,9 @@ function buttonChoices(question: NonNullable<Inspection['suspended']>) {
  * Settings changes apply to new requests: a finished run is presented under the
  * settings it was accepted with. Authorization changes apply immediately. */
 /**
- * Phase C: runs `work` under a fix run's notice lock (a session advisory
+ * Runs `work` under a pipeline fix run's notice lock (a session advisory
  * lock on its own connection). The presentation of the run's question and
- * the question's withdrawal at the end of its watch take it (C-R12-01). A
+ * the question's withdrawal at the end of its watch take it. A
  * lock that can't be released goes with its connection.
  */
 export async function withQuestionLock<T>(
@@ -126,10 +126,10 @@ export async function withQuestionLock<T>(
 }
 
 /**
- * Phase C: withdraws a fix run's question `toolCallId` under its notice
+ * Withdraws a pipeline fix run's question `toolCallId` under its notice
  * lock: the question's notice is claimed (a later presentation posts
  * nothing) and `notice:failure` recorded in one statement, so no reader
- * sees the claim alone (C-R12-02). True when this call recorded it.
+ * sees the claim alone. True when this call recorded it.
  */
 export async function withdrawQuestion(
   pool: Pool,
@@ -156,9 +156,9 @@ export function createNativeAgentDelivery(
     result(runId: string, actor: string, owner: string): Promise<unknown>;
     inspect(runId: string, actor: string, owner: string): Promise<Inspection>;
     /**
-     * Phase C: whether the run could go on in `cfg` (a fix run needs its
+     * Whether the run could go on in `cfg` (a pipeline fix run needs its
      * watch and the watch's GitLab assignment); a question it couldn't
-     * answer is withdrawn like one after a settings change (C-R10-02).
+     * answer is withdrawn like one after a settings change.
      */
     answerable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
   },
@@ -200,7 +200,7 @@ export function createNativeAgentDelivery(
    * takes it, before it calls Slack, so fix admission tells a send under
    * way from one that ended unconfirmed by these. A claim that finds the
    * answer taken already (a `status` mention's presentation) sends nothing
-   * and counts for nothing (C-R8-02 option B, H-R1-01, H-R2-01, H-R3-01).
+   * and counts for nothing.
    */
   const sending = new Map<string, number>();
   const claims = new Map<string, Set<Promise<boolean>>>();
@@ -284,7 +284,7 @@ export function createNativeAgentDelivery(
           // run's accepted settings. After a settings change it could never be
           // answered, so the run ends with the failure notice instead.
           // A question already withdrawn (the end of a fix run's watch) is
-          // never posted after it (C-R11-02).
+          // never posted after it.
           const withdrawn = inspected.actions.some((a) => a.action === 'notice:failure');
           const asked = cancelled || withdrawn ? undefined : inspected.suspended;
           const current = asked ? await policyCurrent(r, cfg) : true;
@@ -342,7 +342,7 @@ export function createNativeAgentDelivery(
           };
           // A fix run's question is posted (from its notice to the send) only
           // under the run's notice lock, which its withdrawal takes too: the
-          // question goes before the withdrawal, or not at all (C-R12-01).
+          // question goes before the withdrawal, or not at all.
           if (!question || fixRunSlug(r.accepted.eventId) === null) return post();
           return withQuestionLock(options.pool, runId, async () =>
             (

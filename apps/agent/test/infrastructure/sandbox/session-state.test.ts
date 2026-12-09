@@ -1,6 +1,6 @@
 /**
- * The sandbox sessions' durable state (`session-state.ts`): decision 89's
- * state per run ID, kept across sessions, and the safe answer for a file
+ * The sandbox sessions' durable state (`session-state.ts`): the broken Docker
+ * store state per run ID, kept across sessions, and the safe answer for a file
  * that can't be read.
  */
 import fs from 'node:fs';
@@ -27,7 +27,7 @@ function paths() {
   return workspacePaths(root, 'abcdef0123456789abcdef0123456789');
 }
 
-describe('decision 89 state per run', () => {
+describe('broken Docker store state per run', () => {
   it('is kept per run ID, and a fresh workspace has none', () => {
     const p = paths();
     expect(readRunStoreState(p, 'run-1')).toEqual({ checkPending: false, resetDone: false });

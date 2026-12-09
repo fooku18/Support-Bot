@@ -1,6 +1,6 @@
 /**
  * The Slack Web API calls the admin service makes: the OAuth exchange and
- * identity check at pairing (D7), the bot's channels and the workspace's
+ * identity check at pairing, the bot's channels and the workspace's
  * users for the Channels and Members pages (cached in `SlackDirectory`), and
  * single-item lookups for saves. Token values never appear in errors.
  */

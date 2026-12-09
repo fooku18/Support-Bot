@@ -1,11 +1,10 @@
 /**
  * The confirmed plan's acceptance case and its evidence
- * (`workspaces/<id>/acceptance.json`, plan "Sandbox end-to-end verification
- * and frontend recordings"). The plan names one observable case: what to
- * observe, its fixture, the participating services and checkouts, the
- * expected result and the interface it is observed through. Confirming the
- * plan records the case. The `acceptance` tool records two runs of the
- * case's command:
+ * (`workspaces/<id>/acceptance.json`). The plan names one observable case: what
+ * to observe, its fixture, the participating services and checkouts, the
+ * expected result and the interface it is observed through. Confirming the plan
+ * records the case. The `acceptance` tool records two runs of the case's
+ * command:
  *
  * - the **baseline** on the base revisions (every participating checkout
  *   without a change against its clone), which for a defect demonstrates the

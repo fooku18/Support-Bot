@@ -1504,7 +1504,7 @@ describe('admin app', () => {
         { workspace: 'T0TEAM1', channels: ['C0GENERAL'], roles: ['user-gl'] },
       ]);
 
-      // A second GitLab instance replaces the first (D3).
+      // A second GitLab instance replaces the first.
       const second = await api('/installations/T0TEAM1/tools', 'POST', {
         kind: 'gitlab',
         label: 'GitLab (other)',
@@ -2371,7 +2371,7 @@ describe('admin app', () => {
       expect(await store.listModelAssignments()).toEqual([]);
     });
 
-    it('keeps a stored key after the operator removes it from the allowlist and flags it (D3)', async () => {
+    it('keeps a stored key after the operator removes it from the allowlist and flags it', async () => {
       await channelModel('opus');
       // Simulates a restart with MODEL_CATALOG with sonnet only.
       const trimmed = await listen(

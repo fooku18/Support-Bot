@@ -308,8 +308,8 @@ most 256 KiB, never splitting a UTF-8 character.
 **Media.** `/workspace/.media` holds every screenshot (`POST /v1/screenshot`
 keeps its PNG) and video (`POST /v1/video`) under a generated name
 (`screenshot-<UTC time>-<8 hex>.png`, `video-<UTC time>-<8 hex>.mp4`), until
-B3 attaches them to a merge request. The daemon creates it on start (a link
-or file in its place is replaced, the directory is kept, so it survives a
+publication attaches them to a merge request. The daemon creates it on start
+(a link or file in its place is replaced, the directory is kept, so it survives a
 resume; only `DELETE /v1/media`, the `static` provider's close, empties it)
 and owns it (root, 0755 in the image): commands can't add
 anything there, so no link can be planted, and `GET /v1/media/<name>`
@@ -543,7 +543,7 @@ so an explicit `-e GIT_SSH_COMMAND=…` given by the call wins. An explicit
 `--network`, `--network=…`, `--net` or `--net=…` keeps the call's network:
 for `run` and `create` it counts only among the options before the image (the
 container's own arguments don't), for `build` anywhere. Compose talks to the
-API itself and gets host networking from its generated override (B2).
+API itself and gets host networking from its generated override.
 
 `SIGTERM` or `SIGINT` stops the running commands, then `dockerd` (bounded at
 20 s), writes `/workspace/.sandbox/clean-stop` if `dockerd` stopped by itself,
@@ -611,7 +611,7 @@ and under gVisor (`runsc --platform=systrap`):
    `dockerStoreSuspect: false`; the container and the sentinel run again.
 3. **Truncated `meta.db`**, after a clean stop and after an unclean one
    (`docker kill` of the sandbox container): truncate containerd's metadata
-   database as the spike did (`truncate -s 0
+   database (`truncate -s 0
 /workspace/docker/containerd/daemon/io.containerd.metadata.v1.bolt/meta.db`;
    confirm the path on the pinned Docker version). The next start reports
    `dockerStoreSuspect: true` and `dockerStateReset: false`; `POST

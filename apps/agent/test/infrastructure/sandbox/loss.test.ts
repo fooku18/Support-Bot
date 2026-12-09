@@ -1,5 +1,5 @@
 /**
- * The four loss cases of handover section 8b kept apart (`scheduleTimeout`,
+ * The four loss cases of the sandbox lifecycle kept apart (`scheduleTimeout`,
  * `startFailure`, `podLost`, `claimLost`), their counters, the one recreate at
  * acquire time, the Docker reset failures, and the claims the deployment's
  * backstop deletes — against the simulated API with a fake clock.

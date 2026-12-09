@@ -1,9 +1,9 @@
 /**
- * The fixture project of `sandbox-check --develop` (handover section 8a). It
- * ships inside the agent bundle (`dist/native/sandbox-check.mjs`), like the
- * base level's page server: the runtime image's build context leaves out
- * `.gitignore`, `*.md` and `compose*.yaml` files (`.dockerignore`), and the
- * check writes the tree to a temp mirror at run time anyway.
+ * The fixture project of `sandbox-check --develop`. It ships inside the agent
+ * bundle (`dist/native/sandbox-check.mjs`), like the base level's page server:
+ * the runtime image's build context leaves out `.gitignore`, `*.md` and
+ * `compose*.yaml` files (`.dockerignore`), and the check writes the tree to a
+ * temp mirror at run time anyway.
  *
  * - `package.json` and `package-lock.json`: one tiny public package, pinned
  *   with its registry integrity, so `npm ci` must fetch it through the proxy;

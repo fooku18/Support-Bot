@@ -627,7 +627,7 @@ describe('typed GitLab operations (contract v12)', () => {
       expect(() => validateGitlabOperation('list_issues', { project: 'g/p', group: 'g' })).toThrow(
         /either project or group/,
       );
-      // Decision 3: an unfiltered instance-wide list is refused with an explicit message.
+      // An unfiltered instance-wide list is refused with an explicit message.
       expect(() => validateGitlabOperation('list_merge_requests', {})).toThrow(INSTANCE_REFUSAL);
       expect(() =>
         validateGitlabOperation('list_merge_requests', {

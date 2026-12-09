@@ -528,7 +528,7 @@ the same thread with it on. The checks:
 5. the mirror holds the edits and a file a command wrote;
 6. two apps that default to one port: the backend moved by `PORT`, the
    caller pointed at it by `BACKEND_URL`, and a request through the caller
-   reaches the backend (spike 8.9); `process_logs` of the background backend;
+   reaches the backend; `process_logs` of the background backend;
 7. a screenshot of the caller's page, kept in `.media`;
 8. a Compose stack on an image built in the sandbox: up, reached through a
    service name, down;

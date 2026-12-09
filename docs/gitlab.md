@@ -64,8 +64,8 @@ exploration can reach them; the model reaches `set_merge_request_state` only
 through `close_merge_request` and `reopen_merge_request`, whose targets come
 from the thread's publication records.
 They are tested against the behaviour of GitLab 19.6 (the oldest release
-B3 supports, a chosen floor) and of 19.7, which adds the version check of an
-update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
+publication supports, a chosen floor) and of 19.7, which adds the version
+check of an update (below). [The pipeline watch](sandbox.md#the-pipeline-watch)
 (on with publication; `CI_FIX_MAX_ATTEMPTS` is its repair budget) uses reads
 of the catalog above
 (`get_merge_request`, `get_merge_request_pipelines`, `get_pipeline_jobs`,

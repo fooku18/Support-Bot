@@ -2,7 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
 import { isPrivateAddress } from './net.js';
 
-// IANA globally-reachable column, with the plan's conservative IPv4 protocol and 6to4 exclusions.
+// IANA globally-reachable column, with conservative IPv4 protocol and 6to4 exclusions.
 // https://www.iana.org/assignments/iana-ipv4-special-registry/
 // https://www.iana.org/assignments/iana-ipv6-special-registry/
 const registry = {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 
-/** `GIT_SSH_COMMAND` inside containers: port 22 is dropped, not refused (decision 94). */
+/** `GIT_SSH_COMMAND` inside containers: port 22 is dropped, not refused. */
 export const CONTAINER_GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o ConnectTimeout=5';
 
 /** Long boolean options of `docker run` and `docker create` (all others take a value). */

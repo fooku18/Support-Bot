@@ -159,7 +159,7 @@ describe('provider factory', () => {
     expect(await (provider as KubernetesPodsProvider).deniedAccess()).toEqual([]);
   });
 
-  it('tells the Kubernetes provider which workspaces a live pipeline watch holds (C-R3-03)', () => {
+  it('tells the Kubernetes provider which workspaces a live pipeline watch holds', () => {
     const watched = pipelineWatched(h.store.root);
     const dir = (n: number) => path.join(h.store.root, 'workspaces', ws(n), 'watch');
     fs.mkdirSync(dir(1), { recursive: true });

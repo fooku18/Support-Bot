@@ -1,5 +1,5 @@
 /**
- * The Compose override behind `compose_up` / `compose_down` (PR B2-2). Pure:
+ * The Compose override behind `compose_up` / `compose_down`. Pure:
  * it reads the repository's compose file(s) as text and returns the override
  * YAML, the directory to run `docker compose` in, its argv for a stored
  * override and a report. The tool package does the I/O.
@@ -22,8 +22,8 @@
  *   adds nothing), all as service environment and as build args. The agent
  *   never knows the proxy values: the deployment's template carries them;
  * - sets `NODE_USE_ENV_PROXY=1`, `NX_NATIVE_COMMAND_RUNNER=false` and
- *   `NX_TUI=false` (Nx's native runner fails without output under gVisor,
- *   spike 3.4) in the environment and as build args (they only reach a
+ *   `NX_TUI=false` (Nx's native runner fails without output under gVisor)
+ *   in the environment and as build args (they only reach a
  *   build step whose Dockerfile declares the `ARG`).
  *
  * Everything else, including the repo's own environment values, stays as

@@ -112,16 +112,15 @@ function controlText(request: { text: string; canonicalText: string }) {
 }
 
 /**
- * A reply to a pending plan as the agent's confirmation rule reads it:
- * Slack's `event.text` exactly as delivered (raw `<@U…>` mentions, `&lt;`,
- * `&gt;` and `&amp;` still escaped, every line, nothing trimmed or cut).
- * That field is authoritative. Blocks and attachments are renderings an API
- * sender can make say something else, and display flattening decodes
- * entities (a typed `<@U…>` would become a mention), falls back to the
- * blocks, and caps at 16 KiB with `[truncated]` on a new line, which can cut
- * a condition off the first line (review B2-R3-01). So the reply goes whole
- * or not at all: undefined for a message without text or longer than the
- * resume accepts.
+ * A reply to a pending plan as the agent's confirmation rule reads it: Slack's
+ * `event.text` exactly as delivered (raw `<@U…>` mentions, `&lt;`, `&gt;` and
+ * `&amp;` still escaped, every line, nothing trimmed or cut). That field is
+ * authoritative. Blocks and attachments are renderings an API sender can make
+ * say something else, and display flattening decodes entities (a typed `<@U…>`
+ * would become a mention), falls back to the blocks, and caps at 16 KiB with
+ * `[truncated]` on a new line, which can cut a condition off the first line. So
+ * the reply goes whole or not at all: undefined for a message without text or
+ * longer than the resume accepts.
  */
 function planReply(request: { text: string }): string | undefined {
   const { text } = request;
@@ -1274,8 +1273,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         }
         if (/^cancel$/i.test(command)) await adapter.cancel(who);
         else if (/^continue(?:\s|$)/i.test(command)) {
-          // The suspended tool decides what answers it, so it is read first
-          // (review B2-R3-05).
+          // The suspended tool decides what answers it, so it is read first.
           const inspected = (await adapter.inspect(who)) as {
             actions?: Array<{ action: string }>;
             suspended?: { toolCallId: string; tool?: 'propose_plan' };

@@ -1,5 +1,5 @@
 /**
- * The sweep entry points B2's scheduler calls (handover section 8b): idle
+ * The sweep entry points the sandbox runtime's scheduler calls: idle
  * TTL, park TTL, the parked limit (least recently used first) and the
  * stale-intent reconcile. Sweepers only try-lock and skip a busy workspace.
  */
@@ -67,7 +67,7 @@ describe('TTLs', () => {
     expect(h.kube.claims.has(claimOf(1))).toBe(false);
   });
 
-  it('the park TTL leaves a watched sandbox parked until its watch ends (C-R3-03)', async () => {
+  it('the park TTL leaves a watched sandbox parked until its watch ends', async () => {
     const provider = h.provider({ parkTtlDays: 2 });
     await provider.acquire(ws(1));
     await provider.suspend(ws(1));
@@ -136,7 +136,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect(h.kube.claims.size).toBe(1);
   });
 
-  it('a locked sole victim: the suspend waits a bounded time, then the sandbox stays hot within the limit (B1-R2-03)', async () => {
+  it('a locked sole victim: the suspend waits a bounded time, then the sandbox stays hot within the limit', async () => {
     const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60, idleTtlSeconds: 600 });
     await provider.acquire(ws(1));
     await provider.suspend(ws(1)); // the only parked slot
@@ -165,7 +165,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect([...h.kube.claims.keys()]).toEqual([claimOf(2)]);
   });
 
-  it('a watched parked sandbox is never the victim: the other suspend defers and stays hot (C-R3-03)', async () => {
+  it('a watched parked sandbox is never the victim: the other suspend defers and stays hot', async () => {
     const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60, idleTtlSeconds: 600 });
     await provider.acquire(ws(1));
     await provider.suspend(ws(1)); // the only parked slot, workspace 1's pipeline wait
@@ -190,7 +190,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect([1, 2].map((n) => h.record(n)?.state)).toEqual(['closed', 'suspended']);
   });
 
-  it('a watch that starts after the victim was chosen keeps it: checked again under its lock (C-R3-03)', async () => {
+  it('a watch that starts after the victim was chosen keeps it: checked again under its lock', async () => {
     const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60 });
     await provider.acquire(ws(1));
     await provider.suspend(ws(1));
@@ -241,7 +241,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect([1, 2, 3].map((n) => h.record(n)?.state)).toEqual(['suspended', 'closed', 'suspended']);
   });
 
-  it('an idle candidate that becomes active before anything is closed for it: nothing is closed (B1-R2-03)', async () => {
+  it('an idle candidate that becomes active before anything is closed for it: nothing is closed', async () => {
     const provider = h.provider({ maxParked: 1, idleTtlSeconds: 600 });
     await provider.acquire(ws(2));
     h.clock.t += 60_000;
@@ -272,7 +272,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect([...h.kube.claims.keys()]).toEqual([claimOf(2)]);
   });
 
-  it('a resume keeps its parked slot until it succeeds: a 403 on its last-used patch leaves the limit held and the claim kept (B1-R3-01)', async () => {
+  it('a resume keeps its parked slot until it succeeds: a 403 on its last-used patch leaves the limit held and the claim kept', async () => {
     const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60 });
     await provider.acquire(ws(1));
     await provider.suspend(ws(1)); // the only parked slot
@@ -304,7 +304,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect(parkedMax()).toBe(1);
   });
 
-  it('a resume that fails after its patch (readiness timeout) keeps its parked slot throughout (B1-R3-01)', async () => {
+  it('a resume that fails after its patch (readiness timeout) keeps its parked slot throughout', async () => {
     const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 40, idleTtlSeconds: 600 });
     await provider.acquire(ws(1));
     await provider.suspend(ws(1));
@@ -327,7 +327,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect(parkedMax()).toBe(1);
   });
 
-  it('the idle sweep never waits for a suspend in flight: it lets the workspace go at once (B1-R3-05)', async () => {
+  it('the idle sweep never waits for a suspend in flight: it lets the workspace go at once', async () => {
     const provider = h.provider({ maxParked: 1, idleTtlSeconds: 600 });
     await provider.acquire(ws(1));
     h.clock.t += 60_000;
@@ -357,7 +357,7 @@ describe('parked limit (SANDBOX_MAX_PARKED)', () => {
     expect(h.record(2)).toMatchObject({ state: 'hot', intent: null });
   });
 
-  it('an explicit suspend waits for a suspend in flight no longer than its admission wait (B1-R3-05)', async () => {
+  it('an explicit suspend waits for a suspend in flight no longer than its admission wait', async () => {
     const provider = h.provider({ maxParked: 1, readyTimeoutSeconds: 60 });
     await provider.acquire(ws(1));
     await provider.acquire(ws(2));
@@ -454,7 +454,7 @@ describe('stale intents and busy workspaces', () => {
   });
 });
 
-describe("a run's lease (B2-2: a run holds the lifecycle lock)", () => {
+describe("a run's lease (a run holds the lifecycle lock)", () => {
   it('holds the lock for the whole run: the sweepers skip it; at its end the idle TTL starts', async () => {
     const provider = h.provider({ idleTtlSeconds: 600 });
     const lease = await provider.lease(ws(1));
@@ -497,7 +497,7 @@ describe("a run's lease (B2-2: a run holds the lifecycle lock)", () => {
   });
 });
 
-describe("retention's close (A4 with a provider)", () => {
+describe("retention's close with a provider", () => {
   it('closes a suspended sandbox (pod and claim gone) and answers true; a busy one is skipped', async () => {
     const provider = h.provider();
     await provider.acquire(ws(1));
@@ -515,7 +515,7 @@ describe("retention's close (A4 with a provider)", () => {
   });
 });
 
-describe('a pipeline watch keeps the sandbox hot (section 8b)', () => {
+describe('a pipeline watch keeps the sandbox hot', () => {
   it('the idle sweep never suspends a watched sandbox; its idle TTL counts from the end of the watch', async () => {
     const provider = h.provider({ idleTtlSeconds: 600 });
     await provider.acquire(ws(1));

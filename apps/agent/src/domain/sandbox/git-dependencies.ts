@@ -1,10 +1,9 @@
 /**
- * The git dependencies a thread's sandbox was given (`provide_git_dependency`,
- * decision 68), recorded in `workspaces/<id>/git-deps.json` before each
- * upload: the trusted origin (GitLab host, project ID, canonical path) of
- * every repository whose history the workspace may hold, so each run
- * re-authorizes them with its current GitLab access, like its checkouts,
- * before it exposes the workspace.
+ * The git dependencies a thread's sandbox was given (`provide_git_dependency`),
+ * recorded in `workspaces/<id>/git-deps.json` before each upload: the trusted
+ * origin (GitLab host, project ID, canonical path) of every repository whose
+ * history the workspace may hold, so each run re-authorizes them with its
+ * current GitLab access, like its checkouts, before it exposes the workspace.
  *
  * The provenance lasts as long as the workspace. A lost sandbox takes the
  * bare repositories in `/workspace/.git-deps` with it, but what a build made

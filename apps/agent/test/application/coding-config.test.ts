@@ -134,7 +134,7 @@ const cases: Case[] = [
     },
     mode: 'sandbox',
   },
-  // B3: publication is available in sandbox mode.
+  // Publication is available in sandbox mode.
   { name: 'sandbox with publish', env: { ...sandbox, CODING_PUBLISH: 'on' }, mode: 'sandbox' },
   // Publication always watches its pipelines; the repair budget is 0 to 10 fix runs.
   ...['0', '1', '3', '10'].map((value) => ({

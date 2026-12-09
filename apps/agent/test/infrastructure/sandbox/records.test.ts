@@ -1,6 +1,6 @@
 /**
  * The lease record `workspaces/<id>/sandbox.json` and the per-workspace
- * lifecycle lock (handover section 8b, "Serialization").
+ * lifecycle lock.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -72,7 +72,7 @@ describe('record store', () => {
     expect(() => new SandboxRecordStore(path.join(root, 'unmounted')).list()).toThrow('ENOENT');
   });
 
-  it('is complete only with the inventory marker, which the listing and retention pass over (B1-R2-01)', async () => {
+  it('is complete only with the inventory marker, which the listing and retention pass over', async () => {
     fs.mkdirSync(path.join(root, 'workspaces'));
     // An empty directory (an unmounted volume's mountpoint looks the same) is not complete.
     expect(store.list()).toEqual({ records: [], unreadable: [], complete: false });

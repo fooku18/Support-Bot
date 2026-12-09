@@ -1,8 +1,8 @@
 /**
- * The `kubernetes-pods` provider (handover section 8b): one claim
- * `sandbox-ws-<workspace16>` and one pod `sandbox-<workspace16>` per
- * workspace, created from the deployment's templates, with the lease record
- * `workspaces/<id>/sandbox.json` as the agent's memory across restarts.
+ * The `kubernetes-pods` provider: one claim `sandbox-ws-<workspace16>` and one
+ * pod `sandbox-<workspace16>` per workspace, created from the deployment's
+ * templates, with the lease record `workspaces/<id>/sandbox.json` as the
+ * agent's memory across restarts.
  *
  * Every transition persists its intent before its first mutation and clears
  * it after its last. The reconcile table (`decisions.ts`) runs on start,
@@ -82,12 +82,12 @@ export interface KubernetesPodsOptions {
   /** How long a pod may take to go after its grace-period-0 delete. */
   forceWaitMs?: number;
   /**
-   * Whether a pipeline watch holds the workspace (its records are files, so
-   * the answer holds across a restart). The idle sweep and the start's
-   * reconcile never suspend such a sandbox, and the park TTL and the parked
-   * limit never close it (section 8b), checked again under the workspace's
-   * lock. While it is hot, every sweep counts it as used, so its idle TTL
-   * starts when the last watch of the workspace ends.
+   * Whether a pipeline watch holds the workspace (its records are files, so the
+   * answer holds across a restart). The idle sweep and the start's reconcile
+   * never suspend such a sandbox, and the park TTL and the parked limit never
+   * close it, checked again under the workspace's lock. While it is hot, every
+   * sweep counts it as used, so its idle TTL starts when the last watch of the
+   * workspace ends.
    */
   watched?: (workspaceId: string) => boolean;
 }
@@ -590,7 +590,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * (also while being closed, until the claim is gone), and suspends a
    * restart interrupted. A resume in flight keeps its parked slot until it
    * succeeds (the record turns hot) or its claim is gone: a failed resume
-   * leaves the claim parked (review B1-R3-01).
+   * leaves the claim parked.
    */
   private parkedClaims(except: string | undefined): SandboxRecord[] {
     return this.options.records
@@ -611,13 +611,12 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * count, after the closes actually done, leaves room, and in the same
    * synchronous step as that count.
    *
-   * While over the limit it closes the least recently used parked sandbox
-   * (one that is busy is passed over; while another close of a parked
-   * sandbox runs, nothing more is closed, as that close frees a slot),
-   * waits for other suspends in flight (they end parked, so closable), and
-   * else looks again every poll until `waitMs` passed. Every wait ends by
-   * that deadline: with `waitMs = 0` (the idle sweep) nothing is waited for
-   * (review B1-R3-05). Null: no room.
+   * While over the limit it closes the least recently used parked sandbox (one
+   * that is busy is passed over; while another close of a parked sandbox runs,
+   * nothing more is closed, as that close frees a slot), waits for other
+   * suspends in flight (they end parked, so closable), and else looks again
+   * every poll until `waitMs` passed. Every wait ends by that deadline: with
+   * `waitMs = 0` (the idle sweep) nothing is waited for. Null: no room.
    */
   private async makeParkedRoom(
     making: string | undefined,
@@ -770,7 +769,7 @@ export class KubernetesPodsProvider implements SandboxProvider {
    * is never touched. No resource version: the backstop's delete carries
    * the claim's UID and resource version, so an update that lands first
    * wins; when the delete landed first, this UID still answers 404 or a
-   * terminating claim, the outcomes section 8b handles; and an unrelated
+   * terminating claim, outcomes the loss handling covers; and an unrelated
    * status update (binding, resize) must not fail an acquire.
    */
   private lastUsedPatch(claimUid: string) {

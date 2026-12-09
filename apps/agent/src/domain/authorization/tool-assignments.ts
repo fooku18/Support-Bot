@@ -178,7 +178,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     const tools = entry.tools.map((tool, toolIndex) =>
       parseTool(tool, `${where}.tools[${toolIndex}]`),
     );
-    // At most one instance per kind per channel (plan D3).
+    // At most one instance per kind per channel.
     if (new Set(tools.map((tool) => tool.kind)).size !== tools.length)
       fail(`${where}.tools repeats a tool kind`);
     // A document compiled before the admin knew about models has no field:

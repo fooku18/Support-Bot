@@ -5,7 +5,7 @@ import path from 'node:path';
 import { errorMessage, type Logger } from '../log.js';
 import { DockerStartError } from './supervisor.js';
 
-/** dockerd output naming the bridge or the network controller (spike r11 Result 1). */
+/** dockerd output naming the bridge or the network controller. */
 const NETWORK_ERROR_RE = /docker0|network controller/i;
 const POLL_MS = 100;
 const OUTPUT_TAIL_BYTES = 16 * 1024;

@@ -602,12 +602,12 @@ export async function cloneApprovedProject(
 }
 
 /**
- * A git dependency for the sandbox (decision 68): the project's target
- * branch with its whole history, through the same trusted transport and
- * pinned identity as `cloneApprovedProject`, packed as a `git bundle` (a
- * shallow clone's bundle can't be cloned: its parents are missing). The
- * bundle holds that branch and `HEAD` only: no remote, configuration, hooks
- * or credential; the credential stays in this process's environment.
+ * A git dependency for the sandbox: the project's target branch with its whole
+ * history, through the same trusted transport and pinned identity as
+ * `cloneApprovedProject`, packed as a `git bundle` (a shallow clone's bundle
+ * can't be cloned: its parents are missing). The bundle holds that branch and
+ * `HEAD` only: no remote, configuration, hooks or credential; the credential
+ * stays in this process's environment.
  */
 export async function bundleApprovedProject(
   options: PublisherOptions & { workDir: string; bundleFile: string },
@@ -1021,7 +1021,7 @@ export function readIntent(
   try {
     raw = fs.readFileSync(intentFileFor(storageDir, workspaceId, slug), 'utf8');
   } catch (error) {
-    // `strict` (the pipeline watch, C-R4-02): only absence is null; an I/O
+    // `strict` (the pipeline watch): only absence is null; an I/O
     // error throws, so it never passes for a journal without the publication.
     if (options.strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return null;

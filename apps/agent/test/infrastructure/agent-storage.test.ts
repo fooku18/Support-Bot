@@ -182,7 +182,7 @@ it('publication receipts: GitLab took it but the run was cancelled meanwhile: un
   expect(rows.get('run-1\0group/project')?.outcome).toBe('uncertain');
 });
 
-it('publication receipts: a confirmation whose answer is lost is uncertain, never a sure failure (C-R3-01)', async () => {
+it('publication receipts: a confirmation whose answer is lost is uncertain, never a sure failure', async () => {
   const { rows, pool } = publicationsPool({ confirmAnswerLost: true });
   const storage = createNativeAgentStorage(pool);
   const failure = await storage

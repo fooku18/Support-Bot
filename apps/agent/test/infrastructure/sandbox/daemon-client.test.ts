@@ -389,7 +389,7 @@ describe('protocol edges', () => {
     expect((error as DaemonError).code).toBe('browser-failed');
   });
 
-  it('decodes a multibyte path split across two chunks exactly (B1-R4-01)', async () => {
+  it('decodes a multibyte path split across two chunks exactly', async () => {
     const line = Buffer.from(
       `${JSON.stringify({ result: { files: [], deleted: ['café.txt'], complete: true, omitted: [], reason: null, digest: 'a'.repeat(64) } })}\n`,
     );

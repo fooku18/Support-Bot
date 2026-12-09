@@ -1,5 +1,5 @@
 /**
- * B2-R5-01: before it listens, the daemon makes the claim's root and its own
+ * Before it listens, the daemon makes the claim's root and its own
  * directories (`.sandbox`, `compose-overrides`, `.media`) its own, 0755, and
  * verifies the path to the Compose overrides; a claim it can't make safe
  * ends the start with `workspace-unsafe: …` in the termination message. The
@@ -93,7 +93,7 @@ describe('the claim root and the daemon’s directories', () => {
     expect(h.starts()).toEqual([]);
   }
 
-  it('ends the start with workspace-unsafe when the root is the daemon’s but its mode can’t be set (B2-R6-01)', async () => {
+  it('ends the start with workspace-unsafe when the root is the daemon’s but its mode can’t be set', async () => {
     const h = harness();
     fs.mkdirSync(h.workspace);
     fs.chmodSync(h.workspace, 0o777);
@@ -108,7 +108,7 @@ describe('the claim root and the daemon’s directories', () => {
     expect(fs.existsSync(path.join(h.workspace, '.sandbox'))).toBe(false);
   });
 
-  it('ends the start with workspace-unsafe when the root’s owner can’t be set (B2-R6-01)', async () => {
+  it('ends the start with workspace-unsafe when the root’s owner can’t be set', async () => {
     const h = harness();
     fs.mkdirSync(h.workspace);
     // Another daemon uid, so the root needs an owner change; the volume refuses it, as for root too.
@@ -124,7 +124,7 @@ describe('the claim root and the daemon’s directories', () => {
   });
 
   it.each(['.sandbox', '.sandbox/staging', '.sandbox/compose-overrides', '.media'])(
-    'ends the start with workspace-unsafe when the mode of %s can’t be set (B2-R6-01)',
+    'ends the start with workspace-unsafe when the mode of %s can’t be set',
     async (name) => {
       const h = harness();
       const dir = path.join(h.workspace, name);
