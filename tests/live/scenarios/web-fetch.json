@@ -8,17 +8,21 @@
   "mode": "tools",
   "steps": [
     {
-      "prompt": "Discovery only: use web_fetch to fetch https://example.com/ directly and quote its page title and English body text. Cite the fetched URL. Do not use web search or memory as a substitute. Do not clone, edit, run commands or tests, export, publish, or write to GitLab.",
-      "contains": ["Example Domain", "https://example.com"],
+      "prompt": "Discovery only: use web_fetch to fetch https://www.iana.org/help/example-domains directly and quote its page heading and first sentence. Cite the fetched URL. Do not use web search or memory as a substitute. Do not clone, edit, run commands or tests, export, publish, or write to GitLab.",
+      "contains": [
+        "Example Domains",
+        "maintained for documentation purposes",
+        "https://www.iana.org/help/example-domains"
+      ],
       "webFetch": {
-        "url": "https://example.com/"
+        "url": "https://www.iana.org/help/example-domains"
       }
     },
     {
-      "prompt": "Discovery only: perform a fresh direct web_fetch of https://example.com/ and quote the page title. Do not use web search. Do not clone, edit, run commands or tests, export, publish, or write to GitLab.",
-      "contains": ["Example Domain", "https://example.com"],
+      "prompt": "Discovery only: perform a fresh direct web_fetch of https://www.iana.org/help/example-domains and quote the page heading. Do not use web search. Do not clone, edit, run commands or tests, export, publish, or write to GitLab.",
+      "contains": ["Example Domains", "https://www.iana.org/help/example-domains"],
       "webFetch": {
-        "url": "https://example.com/"
+        "url": "https://www.iana.org/help/example-domains"
       }
     }
   ]

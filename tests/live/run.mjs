@@ -818,8 +818,13 @@ const FIXTURES = {
     target: ['E2E_OPSGENIE_TARGET', /^[A-Za-z0-9@][A-Za-z0-9 @._:-]{1,99}$/],
     schedule: ['E2E_OPSGENIE_SCHEDULE', /^[A-Za-z0-9][A-Za-z0-9 ._:-]{1,99}$/],
   },
+  confluence: { pageId: ['E2E_CONFLUENCE_PAGE_ID', /^[1-9][0-9]{0,19}$/] },
+  slack: {
+    userId: ['E2E_SLACK_USER_ID', /^[UW][A-Z0-9]{2,20}$/],
+    userName: ['E2E_SLACK_USER_NAME', /^[^<>\p{C}]{1,80}$/u],
+  },
 };
-/** Replaces `{{gitlab.<key>}}` and `{{opsgenie.<key>}}` in every string. A
+/** Replaces `{{<kind>.<key>}}` of every kind in `FIXTURES` in every string. A
  * `projectId` field that is exactly `{{gitlab.projectId}}` becomes a number. A
  * used but missing value is BLOCKED. */
 export function resolveScenarioFixtures(value, env) {
@@ -833,7 +838,7 @@ export function resolveScenarioFixtures(value, env) {
     if (typeof v === 'string') {
       if (field === 'projectId' && v === '{{gitlab.projectId}}')
         return Number(lookup('gitlab', 'projectId'));
-      return v.replace(/\{\{(gitlab|opsgenie)\.([A-Za-z]+)\}\}/g, (_, kind, key) =>
+      return v.replace(/\{\{(gitlab|opsgenie|confluence|slack)\.([A-Za-z]+)\}\}/g, (_, kind, key) =>
         lookup(kind, key),
       );
     }
@@ -1347,6 +1352,11 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
   let footer;
   if (message.blocks?.length) {
     const parts = [];
+    // Slack drops a table's separator line; a model writes it in either form.
+    const separators = [
+      (n) => '| ' + Array(n).fill('---').join(' | ') + ' |',
+      (n) => '|' + '---|'.repeat(n),
+    ];
     for (const block of message.blocks) {
       if (block.type === 'actions') continue;
       if (block.type === 'markdown' && typeof block.text === 'string') parts.push(block.text);
@@ -1362,8 +1372,7 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
           return '| ' + cells.map((cell) => cell.replaceAll('\n', '<br>')).join(' | ') + ' |';
         });
         if (!rows.length) throw new LiveError('empty_table');
-        rows.splice(1, 0, '| ' + block.rows[0].map(() => '---').join(' | ') + ' |');
-        parts.push(rows.join('\n'));
+        parts.push((separator) => rows.toSpliced(1, 0, separator(block.rows[0].length)).join('\n'));
       }
       // The footer (check mark and model key) is a context line outside the answer.
       else if (block.type === 'context' && Array.isArray(block.elements) && footer === undefined)
@@ -1400,7 +1409,19 @@ export function assertAnswer(messages, inspection, bot, expected, citationIds) {
       } else throw new LiveError(`unsupported_delivery_rendering:block:${block.type}`);
     }
     if (!parts.length) throw new LiveError('unsupported_delivery_rendering');
-    candidates = [parts.join('\n'), parts.reduce((a, b) => a + (a.endsWith('\n') ? '' : '\n') + b)];
+    candidates = separators.flatMap((separator) => {
+      const texts = parts.map((part) => (typeof part === 'string' ? part : part(separator)));
+      return [
+        texts.join('\n'),
+        texts.reduce((a, b) => a + (a.endsWith('\n') ? '' : '\n') + b),
+        // A blank line separates a table from the text around it.
+        texts.reduce((a, b, i) =>
+          [parts[i - 1], parts[i]].some((part) => typeof part !== 'string')
+            ? a.replace(/\n+$/, '') + '\n\n' + b.replace(/^\n+/, '')
+            : a + (a.endsWith('\n') ? '' : '\n') + b,
+        ),
+      ];
+    });
     text = candidates.find((v) => hash(v) === d.sha256 && Buffer.byteLength(v) === Number(d.bytes));
   }
   // A long answer: the message is a notice and preview; the full answer is the

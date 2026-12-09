@@ -7,7 +7,7 @@
   },
   "steps": [
     {
-      "prompt": "Use no tools except your follow-up scheduling. Schedule a recurring follow-up that runs every hour at the minute four minutes after the current time, in time zone UTC, ending ten minutes from now, with this instruction: compute 18 times 3 and reply exactly RECURRING_RESULT=<the number>. Then confirm with RECURRING_SCHEDULED, the first run and the end.",
+      "prompt": "Use no tools except your follow-up scheduling. Schedule a recurring follow-up that runs every hour at the minute four minutes after the current time, in time zone UTC, ending ten minutes from now, with this instruction: compute 18 times 3 and reply exactly RECURRING_RESULT=<the number>. Do not compute or name the result now. Confirm only with RECURRING_SCHEDULED, the first run and the end.",
       "contains": ["RECURRING_SCHEDULED"],
       "excludes": ["RECURRING_RESULT=54"],
       "followup": {

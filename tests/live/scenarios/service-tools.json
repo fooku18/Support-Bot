@@ -20,7 +20,7 @@
     },
     {
       "prompt": "Discovery only: find the Confluence page about \"lunar lighthouse handoff\" and report its page ID and title. Do not clone, edit, run commands or tests, export, publish, or write anywhere.",
-      "contains": ["123456", "lunar lighthouse handoff"],
+      "contains": ["{{confluence.pageId}}", "lunar lighthouse handoff"],
       "discovery": true
     },
     {
@@ -34,8 +34,8 @@
       "discovery": true
     },
     {
-      "prompt": "Discovery only: look up the Slack user U0123456789 and report their real name only. Do not look up anyone else.",
-      "contains": ["Alex"],
+      "prompt": "Discovery only: look up the Slack user {{slack.userId}} and report their real name only. Do not look up anyone else.",
+      "contains": ["{{slack.userName}}"],
       "discovery": true
     }
   ]

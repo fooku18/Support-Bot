@@ -169,20 +169,23 @@ contains. Both stay in `.env.e2e`; a missing one is BLOCKED
 #### Service-tools prerequisites
 
 One scenario requests all four tool kinds up front and runs five turns in
-order. A failed turn stops the later turns. The checked-in scenario owns the
-expected IDs and answer facts. [Scenario](../tests/live/scenarios/service-tools.json)
+order. A failed turn stops the later turns. `.env.e2e` holds the Confluence
+page ID (`E2E_CONFLUENCE_PAGE_ID`) and the Slack fixture user
+(`E2E_SLACK_USER_ID`, `E2E_SLACK_USER_NAME`); a missing one is BLOCKED
+(`missing_E2E_CONFLUENCE_PAGE_ID`, `missing_E2E_SLACK_USER_*`). The checked-in
+scenario owns the other expected facts. [Scenario](../tests/live/scenarios/service-tools.json)
 
 | Turn         | What the operator prepares                                                                                                                                                                                                                       | What the turn checks                                                                                                                                    |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Jira         | Approved test site in `ATLASSIAN_SITES`, matching cloud ID and email, Jira-scoped token with `read:jira-work` and `read:jira-user`. The token account can find the issue by summary.                                                             | `KAN-1` and `lunar lighthouse handoff`.                                                                                                                 |
-| Confluence   | Same site and account, separate Confluence-scoped token. Enable the v2 spaces probe, CQL search and v2 page reads. Publish a searchable page visible to that account. [Scope list and rotation](atlassian.md#2-create-the-confluence-read-token) | Page `123456` and title `lunar lighthouse handoff`.                                                                                                     |
+| Confluence   | Same site and account, separate Confluence-scoped token. Enable the v2 spaces probe, CQL search and v2 page reads. Publish a searchable page visible to that account. [Scope list and rotation](atlassian.md#2-create-the-confluence-read-token) | The page ID from `.env.e2e` and title `lunar lighthouse handoff`.                                                                                       |
 | Datadog      | Approved bare site in `DATADOG_SITES`, read-only PAT or SAT with `mcp_read`, `logs_read_data` and `logs_read_index_data`. The assigned catalog must expose `search_datadog_logs`. [Token setup](datadog.md#1-create-the-token)                   | Search `env:prod status:error` over the last five minutes, at most 100 entries. Zero results are valid. Report query, window, count and tool name only. |
 | Cloudflare   | `CLOUDFLARE_HOSTS=api.cloudflare.com`, Read-only API token, Zone Read and at least one visible zone. A configured account ID also needs account visibility. [Token setup and verify endpoints](cloudflare.md#verification)                       | Token status `active`. No traffic, DNS records or analytics fixture is needed.                                                                          |
-| Slack lookup | Slack instance for the paired test workspace. Its installed app needs `users:read` and access to the approved fixture user. [Slack setup](slack-tool.md)                                                                                         | Look up the scenario's single user ID and return its real name. No directory or message search.                                                         |
+| Slack lookup | Slack instance for the paired test workspace. Its installed app needs `users:read` and access to the approved fixture user. [Slack setup](slack-tool.md)                                                                                         | Look up the one user ID from `.env.e2e` and return its real name. No directory or message search.                                                       |
 
 For a different approved Atlassian fixture, the operator confirms its actual
-key or numeric page ID and visibility. Update the expected facts before
-running the test. Keep the IDs out of the discovery prompts.
+key or numeric page ID and visibility. Put the page ID into `.env.e2e` and the
+issue key into the scenario before running the test. Keep the IDs out of the discovery prompts.
 
 #### Tools per scenario
 
