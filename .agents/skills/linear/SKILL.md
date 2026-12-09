@@ -18,6 +18,13 @@ Read the issue and its latest comments. You get no Linear notifications, so
 this is how you learn about decisions, objections and overlapping work. Search
 the project for related issues before creating a new one.
 
+Implement only issues that are ready. Take new work from **Todo**. If you are
+asked to implement a **Backlog** issue, refine it first with the
+[refine skill](../refine/SKILL.md); for a small fix that takes minutes. If you
+find a gap while implementing, settle what the code or docs answer and record
+it. If a person must decide, move the issue to Human Review with the question.
+If the plan itself no longer holds, move it back to Backlog.
+
 ## Plan
 
 For anything beyond a small fix, write the plan into the issue description:
@@ -30,6 +37,14 @@ For anything beyond a small fix, write the plan into the issue description:
 ## Plan
 
 <Design, tradeoffs, work order as checkboxes.>
+
+## Acceptance criteria
+
+- [ ] <Result that someone else can check with yes or no>
+
+## Open questions
+
+- [ ] Q1: <question, who can answer it, your recommendation>
 
 ## Decisions
 
@@ -49,8 +64,12 @@ For anything beyond a small fix, write the plan into the issue description:
 - [ ] <Remaining step, and who it waits on>
 ```
 
-Read the affected code and `docs/` before writing it. Do a YAGNI pass, then ask
-for review in a comment. Move the issue to **Todo** once the plan is agreed.
+A new issue starts in **Backlog** and may have gaps; list the ones you know
+under _Open questions_. An answered question moves to _Decisions_. The
+[refine skill](../refine/SKILL.md) closes the gaps and has the checklist for
+**Todo**. An issue with an open question is never in Todo, and a person agrees
+before it moves there.
+
 Long material (file lists, logs) goes in a collapsible `>>> Agent notes`
 section at the end of the description.
 
@@ -58,8 +77,8 @@ section at the end of the description.
 
 | State        | Use it when                                                                                                                                                                                                                                                                |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backlog      | Idea or draft, not scheduled.                                                                                                                                                                                                                                              |
-| Todo         | Plan agreed, not started.                                                                                                                                                                                                                                                  |
+| Backlog      | Not ready: an idea, a draft, or an issue with open questions or something to wait for. Do not implement it; refine it.                                                                                                                                                     |
+| Todo         | Ready: it meets the whole checklist of the refine skill and a person agreed. Anyone can start without asking a question.                                                                                                                                                   |
 | In Progress  | You are implementing. Review feedback that needs real rework sends it back here.                                                                                                                                                                                           |
 | Agent Review | The PR is open: CI, bot reviews and agent review rounds are running, and no person is needed yet. Linear sets it when the PR opens.                                                                                                                                        |
 | Human Review | It waits on a person: a decision, PR merge, credentials, an env edit, a deploy, production acceptance. Assign that person and say exactly what is needed; add **Operator gate** for operator steps. A PR that is green and reviewed goes here, assigned to whoever merges. |

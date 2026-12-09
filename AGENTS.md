@@ -18,6 +18,10 @@ released one.
 - Plans, decisions, discussion and status live in Linear, one issue per work
   item in the **Coding Bot** project. Follow the [Linear skill](.agents/skills/linear/SKILL.md);
   the `linear` MCP server is configured in `.mcp.json` and `.codex/config.toml`.
+- Backlog issues may have gaps; Todo issues are fully refined and ready to
+  implement. Do not implement a Backlog issue: refine it first with the
+  [refine skill](.agents/skills/refine/SKILL.md). A person agrees before an
+  issue moves to Todo.
 - Before planning or implementing a change, and again before merging or
   releasing, read its Linear issue and the latest comments, and search the
   project for overlapping work. Agents get no Linear notifications. When a
@@ -46,7 +50,8 @@ released one.
 
 Maintain project skills in `.agents/skills/` and expose each skill to
 Claude Code with a relative directory symlink under `.claude/skills/`.
-Invoke the Linear skill as `$linear` in Codex or `/linear` in Claude Code.
+Invoke a skill by name, for example `$linear` or `$refine KAU-123` in Codex and
+`/linear` or `/refine KAU-123` in Claude Code.
 
 Claude's `.claude/settings.json` and Codex's `.codex/hooks.json` register
 the deployment guard and the Linear reminder in `.agents/hooks/`. The
