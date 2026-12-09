@@ -95,7 +95,12 @@ function publish(projectId: number, mrIid: number | null, extra: Partial<Publica
   });
 }
 
-const change = (event: 'close' | 'reopen', project?: string | number, host = HOST) =>
+const change = (
+  event: 'close' | 'reopen',
+  project?: string | number,
+  host = HOST,
+  reopened?: (mr: { host: string; projectId: number; mrIid: number }) => Promise<void>,
+) =>
   changeTaskMrState(
     {
       storageDir,
@@ -107,6 +112,7 @@ const change = (event: 'close' | 'reopen', project?: string | number, host = HOS
         warn: (line) => lines.push(line),
         error: (line) => lines.push(line),
       },
+      ...(reopened ? { reopened } : {}),
     },
     event,
     project,
@@ -188,6 +194,46 @@ describe("changing the state of the thread's task merge requests", () => {
     expect(reopened[1]).toMatch(/is merged; it stays as it is/);
     expect(writes().map((call) => [call.project, call.state_event])).toEqual([['11', 'reopen']]);
     expect(await change('reopen', 11)).toMatch(/!3 of group\/p11 .* is already open\./);
+  });
+
+  it('opens the status record of each merge request a reopen confirmed open, and only those', async () => {
+    publish(11, 3);
+    publish(12, 7);
+    publish(13, 9);
+    states.set('11!3', 'closed');
+    states.set('12!7', 'merged');
+    const opened: Array<{ host: string; projectId: number; mrIid: number }> = [];
+    const record = async (mr: { host: string; projectId: number; mrIid: number }) => {
+      opened.push(mr);
+    };
+    // Closing opens no record.
+    await change('close', 13, HOST, record);
+    expect(opened).toEqual([]);
+    states.set('13!9', 'opened');
+    // !3 reopened, !7 merged (left as it is), !9 already open (a person reopened it).
+    await change('reopen', undefined, HOST, record);
+    expect(opened).toEqual([
+      { host: HOST, projectId: 11, mrIid: 3 },
+      { host: HOST, projectId: 13, mrIid: 9 },
+    ]);
+    // A refused reopen opens no record.
+    opened.length = 0;
+    states.set('11!3', 'closed');
+    onWrite = (validated) =>
+      result(validated, { ok: false, errorCategory: 'forbidden', error: 'GitLab refused' });
+    await change('reopen', 11, HOST, record);
+    expect(opened).toEqual([]);
+    // A failed record write keeps the reopen's answer and says how to retry.
+    onWrite = null;
+    expect(
+      await change('reopen', 11, HOST, async () =>
+        Promise.reject(new Error('Connection terminated unexpectedly')),
+      ),
+    ).toMatch(
+      /^Reopened the task merge request !3 .* Its status message was not updated \(Connection terminated unexpectedly\); reopen_merge_request again updates it\.$/,
+    );
+    expect(await change('reopen', 11, HOST, record)).toMatch(/is already open\.$/);
+    expect(opened).toEqual([{ host: HOST, projectId: 11, mrIid: 3 }]);
   });
 
   it("reports the runtime's refusal and GitLab's definite refusal as nothing changed", async () => {

@@ -58,6 +58,7 @@ import {
   UncertainOutcomeError,
 } from '../../integrations/tools/runtime-client.js';
 import { GitlabNotSentError } from '../../domain/publication/publish-project.js';
+import { createdMergeRequest } from '../../domain/publication/publication-phases.js';
 import {
   MAX_TRACE_RAW_BYTES,
   type GitlabNormalizedResult,
@@ -94,6 +95,7 @@ import {
   type PublicationIntent,
 } from '../../domain/publication/publisher.js';
 import { MAX_REQUEST_CHARS } from '../agent-support.js';
+import type { MergeRequestInputs } from '../../domain/publication/mr-status.js';
 import type { AssignedGitlab } from './task-completion.js';
 
 /** Pipeline states that end the watch without a fix: a person's or a manual job's turn. */
@@ -122,6 +124,13 @@ const WATCH_ENDS = 'The CI watch ends';
 /** A terminal blocker's report says who goes on. */
 const PERSON = 'A person must act';
 const NO_DRAFT_NOTE = new Set(['passed', 'merged', 'closed', 'ready-unconfirmed']);
+/**
+ * With status messages (`CODING_MR_STATUS=on`), the ends the status message
+ * shows on its own; every other end is a new message, because a person must
+ * act.
+ */
+const STATUS_ONLY = new Set(['passed', 'pushed', 'merged', 'closed']);
+const PERSON_ACTS = /\ba person\b|Open items:/i;
 const MERGE_REF = /^refs\/merge-requests\/\d+\/(merge|train)$/;
 
 /** What admitting a fix run did. */
@@ -148,11 +157,11 @@ export interface CiWatchHooks {
   busy(workspaceId: string): boolean;
   /** The run admitted with this event ID in the watch's thread, if any. */
   fixRun(watch: CiWatch, eventId: string): Promise<FixRunState>;
-  /** The publication receipt of `runId` for `project`: its outcome and commit, if any. */
-  receipt(
-    runId: string,
-    project: string,
-  ): Promise<{ outcome: string; commit: string | null; publicationId?: string } | null>;
+  /**
+   * The publication receipt of `runId` for `project`: its outcome and
+   * commit, if any, and whether the publication created its merge request.
+   */
+  receipt(runId: string, project: string): Promise<PublicationReceipt | null>;
   /**
    * Admits the fix run in the watch's thread, as its requester, with
    * `prompt`; `current` is checked again under the thread's task lock (a
@@ -176,6 +185,11 @@ export interface CiWatchHooks {
     watch: CiWatch | PendingWatch,
     key: string,
     text: string,
+    /**
+     * `withdrawing`: the status message already shows this end; the report
+     * is posted only when it withdraws a fix run's open question.
+     */
+    options?: { withdrawing?: boolean },
   ): Promise<void>;
   uncertain(thread: CiWatch['thread']): Promise<boolean>;
   stopped?(workspaceId: string, stop: WatchStop, observations: string[]): Promise<void>;
@@ -186,6 +200,59 @@ export interface CiWatchHooks {
   ): Promise<{ held: true; value: T } | { held: false; reason: string }>;
   /** The watch ended: the workspace's task-completion check runs now. */
   ended(workspaceId: string): void;
+  /**
+   * `CODING_MR_STATUS=on`: what the watch read of its task merge request, or
+   * its end, for the status message. False when the merge request has no
+   * record (one opened before the switch): its end is reported as before.
+   */
+  status?(
+    workspaceId: string,
+    watch: CiWatch,
+    inputs: Partial<MergeRequestInputs>,
+  ): Promise<boolean>;
+  /**
+   * `CODING_MR_STATUS=on`: the recovery confirmed a publication and its task
+   * merge request, as GitLab showed it. It records the merge request before
+   * the pending record goes; a failure throws, and the recovery tries again.
+   */
+  opened?(workspaceId: string, mr: PublishedMergeRequest, thread: CiWatch['thread']): Promise<void>;
+}
+
+/** A confirmed publication's task merge request, as verified on GitLab or in its intent. */
+export interface PublishedMergeRequest {
+  intent: PublicationIntent;
+  runId: string;
+  mrIid: number;
+  mrUrl: string;
+  /**
+   * Whether this publication created the merge request (the receipt's
+   * `created`, or the publication journal's creation): only then does it
+   * get a record. An update only changes a tracked one.
+   */
+  created: boolean;
+}
+
+export interface PublicationReceipt {
+  outcome: string;
+  commit: string | null;
+  publicationId?: string;
+  created?: boolean;
+}
+
+/** Whether a receipt confirms the pending publication its intent describes. */
+function confirmedReceipt(
+  receipt: PublicationReceipt | null,
+  pending: PendingWatch,
+  intent: PublicationIntent | null,
+): intent is PublicationIntent & { commit: string } {
+  return (
+    receipt?.outcome === 'confirmed' &&
+    (!pending.publicationId || receipt.publicationId === pending.publicationId) &&
+    intent?.state === 'completed' &&
+    intent.runId === pending.runId &&
+    intent.commit !== null &&
+    receipt.commit === intent.commit
+  );
 }
 
 type PipelineTarget = Pick<CiWatch, 'assignment' | 'host' | 'projectId' | 'sha' | 'publishedAtMs'>;
@@ -312,6 +379,8 @@ function isJob(value: unknown): value is Job {
 export class CiWatchPoller {
   private readonly now: () => number;
   private readonly decided = new Map<string, { watch: CiWatch; end: WatchEnd }>();
+  /** What the last pass read of each watch's merge request, for the status message. */
+  private readonly seen = new Map<string, Partial<MergeRequestInputs>>();
 
   constructor(
     private readonly options: {
@@ -350,6 +419,8 @@ export class CiWatchPoller {
           const pending = readPending(dir, workspaceId, slug);
           const watch = readWatch(dir, workspaceId, slug);
           const intent = readIntent(dir, workspaceId, slug, { strict: true });
+          /** GitLab shows the merge request the intent names. */
+          let verified = false;
           if (intent) {
             try {
               if (stop.pending[slug]) {
@@ -376,6 +447,7 @@ export class CiWatchPoller {
                 );
                 if (mr.iid !== intent.mrIid || mr.project_id !== intent.projectId)
                   throw new Error('unexpected MR');
+                verified = intent.mrUrl !== null;
               } else if (stop.pending[slug] === intent.runId) {
                 mr = await this.recoveryMr(workspaceId, intent, pending?.publicationId);
                 if (mr)
@@ -400,8 +472,27 @@ export class CiWatchPoller {
               );
             }
           }
-          if (pending && stopsPublication(stop, pending))
+          if (pending && stopsPublication(stop, pending)) {
+            // A confirmed publication whose record failed before: its merge
+            // request is recorded before the pending record goes (no watch
+            // starts). A failure throws, and the stop is taken up again.
+            if (verified && hooks.opened) {
+              const receipt = await hooks.receipt(pending.runId, pending.project);
+              if (confirmedReceipt(receipt, pending, intent))
+                await hooks.opened(
+                  workspaceId,
+                  {
+                    intent,
+                    runId: pending.runId,
+                    mrIid: intent.mrIid!,
+                    mrUrl: intent.mrUrl!,
+                    created: receipt!.created === true,
+                  },
+                  pending.thread,
+                );
+            }
             removePending(dir, workspaceId, slug, pending.runId);
+          }
           if (watch && stopsWatch(stop, watch)) replaceWatch(dir, workspaceId, watch, null);
         }
         if (!hooks.stopped) throw new Error('the stop report is unavailable');
@@ -829,6 +920,29 @@ export class CiWatchPoller {
     if (mr && head === sha) {
       if (mr.state === 'opened' && mr.sha !== sha)
         throw new Error('waiting for the task merge request to reflect the branch head');
+      // The merge request GitLab showed, also when its creation's answer was
+      // lost: the publication journal says whether this attempt created it.
+      if (hooks.opened)
+        await hooks.opened(
+          workspaceId,
+          {
+            intent,
+            runId: pending.runId,
+            mrIid: mr.iid as number,
+            mrUrl: mr.web_url as string,
+            created:
+              pending.publicationId !== undefined &&
+              createdMergeRequest(
+                workspacePaths(this.options.storageDir, workspaceId).root,
+                pending.runId,
+                pending.publicationId,
+              ),
+          },
+          pending.thread,
+        );
+      // A stop during that write saw no watch: none starts, the stop's
+      // reconciliation removes the pending record.
+      if (this.stopped(workspaceId, pending)) return false;
       writeIntent(this.options.storageDir, workspaceId, pending.slug, {
         ...intent,
         expectedRemoteHead: sha,
@@ -889,15 +1003,21 @@ export class CiWatchPoller {
         }
       }
     }
-    const confirmed =
-      receipt?.outcome === 'confirmed' &&
-      (!pending.publicationId || receipt.publicationId === pending.publicationId) &&
-      intent?.state === 'completed' &&
-      intent.runId === pending.runId &&
-      intent.commit !== null &&
-      receipt.commit === intent.commit;
-    if (confirmed) {
-      // A write that fails throws: the record stays for the next pass.
+    if (confirmedReceipt(receipt, pending, intent)) {
+      // A write that fails throws: the record stays for the next pass. The
+      // merge request is recorded first, while the pending record still is.
+      if (intent.mrIid !== null && intent.mrUrl !== null)
+        await hooks.opened?.(
+          workspaceId,
+          {
+            intent,
+            runId: pending.runId,
+            mrIid: intent.mrIid,
+            mrUrl: intent.mrUrl,
+            created: receipt!.created === true,
+          },
+          pending.thread,
+        );
       if (this.published(workspaceId, slug, pending.runId) === null)
         throw new Error('the confirmed publication could not be turned into its watch');
       this.options.log.info(
@@ -907,6 +1027,35 @@ export class CiWatchPoller {
       this.notConfirmed(workspaceId, pending);
     }
     return true;
+  }
+
+  /**
+   * Whether a watch of the workspace reads this merge request, or a
+   * publication of its project is pending: the status pass leaves it to
+   * the watch. Another project's publication does not hold it.
+   */
+  reads(
+    workspaceId: string,
+    mr: { host: string; projectId: number; mrIid: number; canonicalPath: string },
+  ): boolean {
+    try {
+      return (
+        listPending(this.options.storageDir, workspaceId).some(({ slug, pending }) => {
+          if (pending === null || pending.project === mr.canonicalPath) return true;
+          const intent = readIntent(this.options.storageDir, workspaceId, slug, { strict: true });
+          return intent === null || (intent.host === mr.host && intent.projectId === mr.projectId);
+        }) ||
+        listWatches(this.options.storageDir, workspaceId).some(
+          ({ watch }) =>
+            watch === null ||
+            (watch.host === mr.host &&
+              watch.projectId === mr.projectId &&
+              watch.mrIid === mr.mrIid),
+        )
+      );
+    } catch {
+      return true;
+    }
   }
 
   private notConfirmed(workspaceId: string, pending: PendingWatch): void {
@@ -1016,6 +1165,7 @@ export class CiWatchPoller {
     }
     try {
       await this.step(workspaceId, watch, hooks);
+      await this.observed(workspaceId, watch, hooks);
       return false;
     } catch (error) {
       if (error instanceof SavedEnd)
@@ -1093,8 +1243,36 @@ export class CiWatchPoller {
   private async finish(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks): Promise<boolean> {
     if (this.stopped(workspaceId, watch)) return false;
     const ended = watch.ended!;
+    const seen = `${workspaceId}/${watch.slug}`;
     try {
-      await hooks.report(workspaceId, watch, ended.key, ended.text);
+      const reason = ended.key.slice(ended.key.lastIndexOf(':') + 1);
+      const ending = reason === 'merged' || reason === 'closed';
+      let read = this.seen.get(seen);
+      // A saved end after a restart: no pass read the merge request, so its
+      // last pipeline and comment count are read again, never left as the
+      // message showed them.
+      if (ending && hooks.status !== undefined && read?.pipelineStatus === undefined)
+        read = { ...read, ...(await this.lastRead(workspaceId, watch)) };
+      // A fix run's open question goes first, as without status messages:
+      // the report withdraws it before anything else is sent, so a status
+      // message or a merge notice that keeps failing never leaves it open
+      // past the watch. That notice is sent again by the status pass.
+      if (hooks.status !== undefined && watch.fix !== null)
+        await hooks.report(workspaceId, watch, ended.key, ended.text, { withdrawing: true });
+      const shown =
+        hooks.status !== undefined &&
+        (await hooks.status(workspaceId, watch, {
+          ...read,
+          ...(ending ? { status: reason, watchText: `${WATCH_ENDS}.` } : { watchText: ended.text }),
+        }));
+      // The status message shows this end; a new message only when a person
+      // must act (one that withdrew the question above was that report: it
+      // goes once per key). A merge or a close has its own notice: its open
+      // items ask nothing more. A fix run that published another commit may
+      // still hold its question: the service withdraws it only when the
+      // checkout's owner does.
+      if (!shown || (!ending && (!STATUS_ONLY.has(reason) || PERSON_ACTS.test(ended.text))))
+        await hooks.report(workspaceId, watch, ended.key, ended.text);
     } catch (error) {
       if (this.now() - watch.publishedAtMs < 2 * WATCH_MAX_AGE_MS) {
         this.options.log.warn(
@@ -1106,6 +1284,7 @@ export class CiWatchPoller {
         `ci watch report failed workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} reason=${message(error)}`,
       );
     }
+    this.seen.delete(seen);
     if (
       replaceWatch(this.options.storageDir, workspaceId, watch, null) &&
       watch.publicationId &&
@@ -1118,6 +1297,36 @@ export class CiWatchPoller {
       );
     }
     return true;
+  }
+
+  /**
+   * The watch's merge request's head pipeline status (null when unread) and
+   * comment count. Never throws.
+   */
+  private async lastRead(
+    workspaceId: string,
+    watch: CiWatch,
+  ): Promise<Pick<MergeRequestInputs, 'pipelineStatus'> & Partial<MergeRequestInputs>> {
+    try {
+      const current = dataOf<Record<string, unknown>>(
+        await this.read(watch, 'get_merge_request', { merge_request_iid: watch.mrIid }),
+        `task merge request !${watch.mrIid}`,
+      );
+      if (current.iid !== watch.mrIid || current.project_id !== watch.projectId)
+        throw new Error(`GitLab answered another merge request than !${watch.mrIid}`);
+      const head = current.head_pipeline as { status?: unknown } | null | undefined;
+      return {
+        pipelineStatus: typeof head?.status === 'string' ? head.status : null,
+        ...(Number.isSafeInteger(current.user_notes_count)
+          ? { userNotesCount: current.user_notes_count as number }
+          : {}),
+      };
+    } catch (error) {
+      this.options.log.warn(
+        `ci watch pipeline unread workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} reason=${message(error)}`,
+      );
+      return { pipelineStatus: null };
+    }
   }
 
   /** Whether the file still holds this generation of the watch. */
@@ -1171,12 +1380,35 @@ export class CiWatchPoller {
     if (current.iid !== stored.mrIid || current.project_id !== stored.projectId)
       throw new Error(`GitLab answered another merge request than ${mr}`);
     const draft = isDraftMergeRequest(current);
+    const seen: Partial<MergeRequestInputs> = {
+      status:
+        current.state === 'merged' ? 'merged' : current.state === 'closed' ? 'closed' : 'open',
+      draft,
+      ...(Number.isSafeInteger(current.user_notes_count)
+        ? { userNotesCount: current.user_notes_count as number }
+        : {}),
+    };
+    this.seen.set(`${workspaceId}/${stored.slug}`, seen);
     try {
-      await this.advance(workspaceId, stored, hooks, current, draft);
+      await this.advance(workspaceId, stored, hooks, current, draft, seen);
     } catch (error) {
       if (error instanceof WatchEnd && error.draft === undefined)
         throw new WatchEnd(error.key, error.text, error.watch, draft);
       throw error;
+    }
+  }
+
+  /** With status messages: what this pass read of the watch's merge request. Never throws. */
+  private async observed(workspaceId: string, watch: CiWatch, hooks: CiWatchHooks) {
+    const seen = this.seen.get(`${workspaceId}/${watch.slug}`);
+    if (!hooks.status || !seen) return;
+    try {
+      // A running watch shows no end: an earlier watch's last line goes.
+      await hooks.status(workspaceId, watch, { ...seen, watchText: null });
+    } catch (error) {
+      this.options.log.warn(
+        `ci watch status message kept workspace=${workspaceId.slice(0, 16)} slug=${watch.slug} reason=${message(error)}`,
+      );
     }
   }
 
@@ -1186,20 +1418,27 @@ export class CiWatchPoller {
     hooks: CiWatchHooks,
     current: Record<string, unknown>,
     wasDraft: boolean,
+    seen: Partial<MergeRequestInputs>,
   ): Promise<void> {
     let watch = stored;
     let retry: 0 | 1 | 2 = 0;
     let exhausted = false;
     const mr = `!${watch.mrIid}`;
-    if (current.state === 'merged' || current.state === 'closed')
+    if (current.state === 'merged' || current.state === 'closed') {
+      // The message shows the merge request's last pipeline, not an earlier read's.
+      const head = current.head_pipeline as { status?: unknown } | null | undefined;
+      seen.pipelineStatus = typeof head?.status === 'string' ? head.status : null;
       throw new WatchEnd(
         String(current.state),
         `Task merge request ${mr} was ${String(current.state)}. ${WATCH_ENDS}.`,
       );
+    }
     const head = current.sha;
     if (typeof head !== 'string' || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head))
       throw new Error(`task merge request ${mr} was answered without a valid head commit`);
     if (head !== watch.sha) {
+      // Neither commit's pipeline is the watched one: the message shows none.
+      seen.pipelineStatus = null;
       // GitLab updates a merge request's head after a push, not with it.
       if (watch.published.includes(head)) return;
       throw new WatchEnd(
@@ -1228,6 +1467,8 @@ export class CiWatchPoller {
     }
 
     const pipeline = await this.selectedPipeline(watch);
+    // No pipeline for this commit yet: an earlier commit's pipeline is not shown.
+    seen.pipelineStatus = pipeline?.status ?? null;
     if (pipeline === undefined) {
       if (this.now() - watch.publishedAtMs >= WATCH_NO_PIPELINE_MS)
         throw new WatchEnd(
@@ -1289,7 +1530,7 @@ export class CiWatchPoller {
     if (pipeline.status === 'success') {
       const passed = `CI passed: pipeline ${where} of ${mr} succeeded on ${short(watch.sha)}${watch.attempts > 0 ? ` after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'}` : ''}.`;
       if (this.options.ready)
-        await this.markReady(workspaceId, stored, watch, wasDraft, passed, hooks);
+        await this.markReady(workspaceId, stored, watch, wasDraft, passed, hooks, seen);
       throw new WatchEnd('passed', `${passed} ${WATCH_ENDS}.`);
     }
     // Created, pending, running, scheduled and the like: the pipeline still runs.
@@ -1500,6 +1741,7 @@ export class CiWatchPoller {
     wasDraft: boolean,
     passed: string,
     hooks: CiWatchHooks,
+    seen: Partial<MergeRequestInputs>,
   ): Promise<never> {
     const mr = `!${watch.mrIid}`;
     const ended = (key: string, why: string) =>
@@ -1561,6 +1803,7 @@ export class CiWatchPoller {
           })
           .catch(unsent);
         const ready = this.readyText(workspaceId, watch, wasDraft, result, ended);
+        seen.draft = false;
         throw new WatchEnd('passed', `${passed}${ready} ${WATCH_ENDS}.`, undefined, wasDraft);
       } catch (error) {
         if (!(error instanceof WatchEnd)) throw error;

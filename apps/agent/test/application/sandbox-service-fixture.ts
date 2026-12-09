@@ -9,7 +9,11 @@ import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
-import type { NativeAgentInput, NativeAgentSender } from '../../src/application/agent-options.js';
+import type {
+  NativeAgentInput,
+  NativeAgentOptions,
+  NativeAgentSender,
+} from '../../src/application/agent-options.js';
 
 export const RUN = '7f0c6a3e-2b1d-4c5e-9a8f-0e1d2c3b4a59';
 export const request: NativeAgentInput = {
@@ -29,6 +33,7 @@ export function setupSandboxService(
   extra: Partial<CodingBinding> = {},
   more: {
     send?: NativeAgentSender;
+    mergeRequestStatus?: NativeAgentOptions['mergeRequestStatus'];
     codingModel?: boolean;
     /** Answers queries the default handler doesn't know (null: not handled). */
     query?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
@@ -106,6 +111,7 @@ export function setupSandboxService(
   const warn = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
+    ...(more.mergeRequestStatus ? { mergeRequestStatus: more.mergeRequestStatus } : {}),
     pool: { options: { max: 10 }, connect, query } as unknown as Pool,
     log: { info() {}, warn, error() {} },
     storage: (more.storage ?? {}) as PostgresStore,

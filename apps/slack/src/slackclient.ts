@@ -364,6 +364,8 @@ function reactionAlreadyPresent(err: unknown): boolean {
 }
 
 export const RUN_STATUS_TYPE = 'support_agent_run_status';
+/** A task merge request's status message; its payload names the merge request. */
+export const MR_STATUS_TYPE = 'support_agent_mr_status';
 
 export interface ReplyPage {
   messages: Array<{
@@ -384,6 +386,8 @@ export interface ReplyPage {
     delivery?: DeliveryMetadata;
     commandReceiptId?: string;
     statusRunId?: string;
+    /** A task merge request's status message: the merge request it shows. */
+    mergeRequest?: string;
     thread_ts?: string;
     reply_count?: number;
   }>;
@@ -435,7 +439,8 @@ export async function fetchRepliesPage(
 
 function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][number] {
   const metadata = message.metadata as
-    { event_type?: unknown; event_payload?: { runId?: unknown } } | undefined;
+    | { event_type?: unknown; event_payload?: { runId?: unknown; mergeRequest?: unknown } }
+    | undefined;
   return {
     ts: String(message.ts ?? ''),
     user: typeof message.user === 'string' ? message.user : undefined,
@@ -453,6 +458,11 @@ function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][nu
     statusRunId:
       metadata?.event_type === RUN_STATUS_TYPE && typeof metadata.event_payload?.runId === 'string'
         ? metadata.event_payload.runId
+        : undefined,
+    mergeRequest:
+      metadata?.event_type === MR_STATUS_TYPE &&
+      typeof metadata.event_payload?.mergeRequest === 'string'
+        ? metadata.event_payload.mergeRequest
         : undefined,
     thread_ts: typeof message.thread_ts === 'string' ? message.thread_ts : undefined,
     reply_count: typeof message.reply_count === 'number' ? message.reply_count : undefined,
@@ -496,7 +506,7 @@ function isEdited(value: unknown): { user: string; ts: string } | undefined {
   return undefined;
 }
 
-function asSlackPostError(err: unknown): SlackPostError {
+export function asSlackPostError(err: unknown): SlackPostError {
   if (err instanceof SlackPostError) {
     return err;
   }

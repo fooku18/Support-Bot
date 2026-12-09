@@ -3,7 +3,8 @@
   "covers": [
     "a failed task merge request pipeline starts one fix run from its job log",
     "the fix run publishes a new commit to the same task merge request",
-    "the pipeline watch reports the passing pipeline once in the thread"
+    "the pipeline watch reports the passing pipeline once in the thread",
+    "one status message per task merge request is posted once and edited in place through the watch"
   ],
   "budget": {
     "turns": 2,
@@ -44,7 +45,8 @@
               "content": "coding-babysit v1\n"
             }
           ],
-          "timeoutSeconds": 2400
+          "timeoutSeconds": 2400,
+          "statusMessage": true
         }
       }
     }

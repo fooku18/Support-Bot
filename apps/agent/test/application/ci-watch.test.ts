@@ -56,6 +56,10 @@ import {
   sweepWorkspaces,
 } from '../../src/infrastructure/storage/workspace-retention.js';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import type { MergeRequestInputs } from '../../src/domain/publication/mr-status.js';
+import { MergeRequestStatus } from '../../src/application/bindings/mr-status.js';
+import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';
+import { buildTaskKey } from '../../src/contracts/protocol.js';
 import {
   cleanTraceText,
   normalizeGitlabOutput,
@@ -112,13 +116,13 @@ let waiting: Set<string>;
 let onRead: (kind: string) => void;
 let admitAnswer: FixAdmission;
 /** Publication receipts by run ID: outcome and commit. */
-let receipts: Map<string, { outcome: string; commit: string | null }>;
+let receipts: Map<string, { outcome: string; commit: string | null; created?: boolean }>;
 /** What `current` answered under the admission's task lock, per admission. */
 let currentAtAdmission: boolean[];
 /** The jobs read answers with rows left out (the normalizer's bound). */
 let jobsTruncated: boolean;
 /** Reports with the watch's start taken out of the key (`rawKeys` keeps it). */
-let reports: Array<{ key: string; text: string }>;
+let reports: Array<{ key: string; text: string; withdrawing?: true }>;
 let rawKeys: string[];
 /** Report calls that fail before anything was admitted (C-R6-03). */
 let reportFailures: number;
@@ -354,7 +358,7 @@ const hooks: CiWatchHooks = {
     admissions.push({ eventId: watch.fix!.eventId, prompt, attempts: watch.attempts });
     return admitAnswer;
   },
-  report: async (workspaceId, watch, key, text) => {
+  report: async (workspaceId, watch, key, text, options) => {
     expect(workspaceId).toBe(WS);
     if (reportFailures > 0) {
       reportFailures -= 1;
@@ -364,7 +368,11 @@ const hooks: CiWatchHooks = {
     const start = 'startedAtMs' in watch ? `${watch.slug}:${watch.startedAtMs}:` : 'publication:';
     expect(key.startsWith(start)).toBe(true);
     rawKeys.push(key);
-    reports.push({ key: `${watch.slug}:${key.slice(start.length)}`, text });
+    reports.push({
+      key: `${watch.slug}:${key.slice(start.length)}`,
+      text,
+      ...(options?.withdrawing ? { withdrawing: true as const } : {}),
+    });
   },
   ended: (workspaceId) => {
     expect(workspaceId).toBe(WS);
@@ -1754,10 +1762,10 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(lines.some((line) => line.includes('the publication was not confirmed'))).toBe(true);
   });
 
-  function uncertain(commit: string, fixRun = false) {
+  function uncertain(commit: string, fixRun = false, publicationId = '') {
     const previous = watchNow();
     const runId = '00000000-0000-4000-8000-000000000002';
-    publish(poller(), commit, fixRun, { runId, watched: false });
+    publish(poller(), commit, fixRun, { runId, watched: false, publicationId });
     const intent = readIntent(storageDir, WS, SLUG)!;
     writeIntent(storageDir, WS, SLUG, {
       ...intent,
@@ -2044,6 +2052,67 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     expect(watchNow()).toMatchObject({ sha: A, mrIid: IID, mrUrl: MR_URL });
     expect(listPending(storageDir, WS)).toEqual([]);
     expect(reports).toEqual([]);
+  });
+
+  it('records the merge request GitLab shows when its creation answer was lost, through the recording hook (CODING_MR_STATUS=on)', async () => {
+    // The real recording hook, with the queries it sends.
+    const queries: Array<{ sql: string; values: unknown[] }> = [];
+    let failInsert = true;
+    const db = {
+      query: async (sql: string, values: unknown[]) => {
+        if (failInsert) throw new Error('Connection terminated unexpectedly');
+        queries.push({ sql, values });
+        return { rows: [], rowCount: 1 };
+      },
+    } as never;
+    const status = new MergeRequestStatus({
+      storageDir,
+      gitlab: (() => {
+        throw new Error('unused');
+      }) as never,
+      log: { info: () => {}, warn: () => {}, error: () => {} },
+    });
+    const recording: CiWatchHooks = {
+      ...hooks,
+      opened: (_workspaceId, mr, thread) => status.record(db, buildTaskKey(thread), mr),
+    };
+    uncertain(A, false, '00000000-0000-4000-8000-0000000000b1');
+    // The intent names no merge request: GitLab created it, its answer was lost.
+    expect(readIntent(storageDir, WS, SLUG)).toMatchObject({ mrIid: null, mrUrl: null });
+    // The journal holds the creation, sent without an answer.
+    new PublicationPhases(
+      workspacePaths(storageDir, WS).root,
+      '00000000-0000-4000-8000-000000000002',
+      '00000000-0000-4000-8000-0000000000b1',
+      'group/app',
+      `support-agent/${WS.slice(0, 16)}`,
+    ).sent({ kind: 'create' });
+    pipeline(100, A, 'running');
+    await poller().pass(recording);
+    // The insert failed: the publication stays pending for the recovery.
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(watchNow()).toBeNull();
+    failInsert = false;
+    await poller().pass(recording);
+    expect(queries).toEqual([
+      {
+        sql: expect.stringContaining('INSERT INTO native_agents.merge_requests'),
+        values: [
+          'gitlab.example.com',
+          PROJECT,
+          IID,
+          buildTaskKey(THREAD),
+          ASSIGNMENT.instanceId,
+          'group/app',
+          MR_URL,
+          `support-agent/${WS.slice(0, 16)}`,
+          'main',
+          '00000000-0000-4000-8000-000000000002',
+        ],
+      },
+    ]);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(watchNow()).toMatchObject({ sha: A, mrIid: IID, mrUrl: MR_URL });
   });
 
   it('clears a first uncertain publication without a watch or extra report when GitLab has no MR', async () => {
@@ -4146,5 +4215,544 @@ describe('comparison with the recorded target commit', () => {
     expect(admissions[0]?.prompt).toContain('lint: already failing on the target branch');
     expect(admissions[0]?.prompt).toContain('- unit (stage test)');
     expect(admissions[0]?.prompt).not.toContain('- lint (stage test)');
+  });
+});
+
+describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => {
+  /** What the watch gave the status message, in order. */
+  let shown: Array<Partial<MergeRequestInputs>>;
+  /** Whether the merge request has a record (false: opened before the switch). */
+  let recorded: boolean;
+  let opened: Array<{ runId: string; mrIid: number; mrUrl: string; created: boolean }>;
+  const statusHooks = (): CiWatchHooks => ({
+    ...hooks,
+    status: async (workspaceId, watch, inputs) => {
+      expect(workspaceId).toBe(WS);
+      expect(watch).toMatchObject({ host: 'gitlab.example.com', projectId: PROJECT, mrIid: IID });
+      shown.push(inputs);
+      return recorded;
+    },
+    opened: async (workspaceId, mr, thread) => {
+      expect(workspaceId).toBe(WS);
+      expect(thread).toEqual(THREAD);
+      opened.push({ runId: mr.runId, mrIid: mr.mrIid, mrUrl: mr.mrUrl, created: mr.created });
+    },
+  });
+
+  beforeEach(() => {
+    shown = [];
+    recorded = true;
+    opened = [];
+  });
+
+  it("feeds the message from the watch's reads and shows a passed pipeline without a report", async () => {
+    const p = new CiWatchPoller({
+      storageDir,
+      maxAttempts: 1,
+      gitlab: async (assignment, host, operation) => {
+        if (operation.kind !== 'mark_merge_request_ready')
+          return gitlab(assignment, host, operation);
+        reads.push(operation.kind);
+        return result(operation.kind, {
+          iid: IID,
+          project_id: PROJECT,
+          state: 'opened',
+          sha: mr.sha,
+          title: 'Fix',
+          draft: false,
+          reviewers: [],
+        });
+      },
+      log: { info: () => {}, warn: (line) => lines.push(`warn ${line}`), error: () => {} },
+      now: () => now,
+      ready: { reviewers: [] },
+    });
+    mr = { ...mr, draft: true, title: 'Draft: Fix' };
+    Object.assign(mr, { user_notes_count: 2 });
+    publish(p, A);
+    await p.pass(statusHooks());
+    pipeline(100, A, 'running');
+    await p.pass(statusHooks());
+    expect(shown).toEqual([
+      { status: 'open', draft: true, userNotesCount: 2, pipelineStatus: null, watchText: null },
+      {
+        status: 'open',
+        draft: true,
+        userNotesCount: 2,
+        pipelineStatus: 'running',
+        watchText: null,
+      },
+    ]);
+    pipelines[0]!.status = 'success';
+    await p.pass(statusHooks());
+    // The end edits the message: ready now, the watch's line with its last sentence.
+    expect(shown.at(-1)).toEqual({
+      status: 'open',
+      draft: false,
+      userNotesCount: 2,
+      pipelineStatus: 'success',
+      watchText: expect.stringMatching(/^CI passed: .* Marked ready\. The CI watch ends\.$/),
+    });
+    expect(reports).toEqual([]);
+    expect(watchNow()).toBeNull();
+    expect(ended).toBe(1);
+  });
+
+  it('still posts an end where a person must act, and shows it in the message too', async () => {
+    const p = poller(0);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:repair-off`]);
+    expect(shown.at(-1)).toMatchObject({
+      pipelineStatus: 'failed',
+      watchText: reports[0]!.text,
+    });
+  });
+
+  it('shows a merge in the message only, with the watch ending', async () => {
+    publish(poller(), A);
+    mr.state = 'merged';
+    await poller().pass(statusHooks());
+    expect(shown).toEqual([
+      { status: 'merged', draft: false, pipelineStatus: null, watchText: 'The CI watch ends.' },
+    ]);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it("shows the merged merge request's last pipeline, not the running one an earlier pass read", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'running');
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'running' });
+    // The pipeline passed and the merge request merged between two passes.
+    pipelines[0]!.status = 'success';
+    mr.state = 'merged';
+    Object.assign(mr, { head_pipeline: { id: 100, sha: A, status: 'success' } });
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toEqual({
+      status: 'merged',
+      draft: false,
+      pipelineStatus: 'success',
+      watchText: 'The CI watch ends.',
+    });
+    expect(reports).toEqual([]);
+  });
+
+  it("reports a merge while a fix run's question is open: the report withdraws it", async () => {
+    const p = poller(2);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    waiting.add(fixEventId(SLUG, 100));
+    mr.state = 'merged';
+    await p.pass(statusHooks());
+    // Only to withdraw the question: the service posts it only when it does.
+    expect(reports).toEqual([
+      { key: `${SLUG}:${A.slice(0, 12)}:merged`, text: expect.any(String), withdrawing: true },
+    ]);
+    expect(shown.at(-1)).toMatchObject({ status: 'merged' });
+  });
+
+  it("withdraws a fix run's question before a merge notice that keeps failing, and the watch still goes at its cutoff", async () => {
+    const p = poller(2);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    waiting.add(fixEventId(SLUG, 100));
+    mr.state = 'merged';
+    // The adapter refuses the merge notice every time (the requester left
+    // the channel, say): the status hook throws on every pass.
+    const order: string[] = [];
+    const failing = (): CiWatchHooks => ({
+      ...statusHooks(),
+      report: async (workspaceId, watch, key, text, options) => {
+        order.push(options?.withdrawing ? 'withdraw' : 'report');
+        await hooks.report(workspaceId, watch, key, text, options);
+      },
+      status: async () => {
+        order.push('status');
+        throw new Error('the adapter refused the notice: 503');
+      },
+    });
+    await p.pass(failing());
+    // The question is withdrawn before the notice is tried.
+    expect(order).toEqual(['withdraw', 'status']);
+    expect(reports).toEqual([
+      { key: `${SLUG}:${A.slice(0, 12)}:merged`, text: expect.any(String), withdrawing: true },
+    ]);
+    expect(watchNow()?.ended?.key).toContain(':merged');
+    // Past the cutoff the watch goes although the notice still fails; the
+    // status pass sends that notice on its own.
+    now += 2 * WATCH_MAX_AGE_MS;
+    order.length = 0;
+    await p.pass(failing());
+    expect(order).toEqual(['withdraw', 'status']);
+    expect(watchNow()).toBeNull();
+  });
+
+  it('sends no second close report for open items: only one that withdraws a question', async () => {
+    const publicationId = '00000000-0000-4000-8000-000000000011';
+    const items: PublicationItem[] = [
+      {
+        id: 'case',
+        kind: 'missing-case',
+        job: null,
+        reason: 'no acceptance case',
+        state: { kind: 'open' },
+      },
+    ];
+    const p = poller(2);
+    publish(p, A, false, { publicationId, items });
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    expect(watchNow()?.fix?.sha).toBe(A);
+    mr.state = 'closed';
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ status: 'closed', watchText: 'The CI watch ends.' });
+    // The end's text names the open items, yet the status hook's close
+    // notice stands alone: the report only withdraws a fix run's question.
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:closed`,
+        text: expect.stringContaining('Open items:'),
+        withdrawing: true,
+      },
+    ]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it("withdraws the question of a fix run that published another commit when that commit's pipeline passes", async () => {
+    const p = poller(2);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    // The fix run for A published B, then asked its requester a question.
+    publish(p, B, true);
+    waiting.add(fixEventId(SLUG, 100));
+    mr.sha = B;
+    expect(watchNow()).toMatchObject({ sha: B, fix: { sha: A } });
+    pipeline(101, B, 'success');
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({
+      pipelineStatus: 'success',
+      watchText: expect.stringContaining('CI passed:'),
+    });
+    // The service withdraws the question when the fix run still holds it.
+    expect(reports).toEqual([
+      { key: `${SLUG}:${B.slice(0, 12)}:passed`, text: expect.any(String), withdrawing: true },
+    ]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it("shows no pipeline while GitLab still reports the fix run's earlier commit", async () => {
+    const p = poller(2);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'failed' });
+    publish(p, B, true);
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: null, watchText: null });
+    expect(watchNow()?.sha).toBe(B);
+  });
+
+  it("shows no earlier commit's pipeline after someone else's push", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'running');
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'running' });
+    mr.sha = C;
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({
+      pipelineStatus: null,
+      watchText: expect.stringContaining('Someone else pushed'),
+    });
+    expect(watchNow()).toBeNull();
+  });
+
+  it("rereads the merged merge request's last pipeline for a saved end after a restart", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'running');
+    Object.assign(mr, { user_notes_count: 1 });
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'running', userNotesCount: 1 });
+    pipelines[0]!.status = 'success';
+    mr.state = 'merged';
+    Object.assign(mr, { head_pipeline: { id: 100, sha: A, status: 'success' } });
+    // The merge notice did not reach the adapter: the end stays saved.
+    await p.pass({
+      ...statusHooks(),
+      status: async () => Promise.reject(new Error('Slack is unavailable')),
+    });
+    expect(watchNow()?.ended?.key).toContain(':merged');
+    // A restart: no pass read the merge request, so the end reads its
+    // pipeline and its comment count again.
+    Object.assign(mr, { user_notes_count: 3 });
+    await poller().pass(statusHooks());
+    expect(shown.at(-1)).toEqual({
+      status: 'merged',
+      pipelineStatus: 'success',
+      userNotesCount: 3,
+      watchText: 'The CI watch ends.',
+    });
+    expect(reports).toEqual([]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it('asks for no merge report of its own when a saved fix was never admitted (busy)', async () => {
+    const p = poller(2);
+    admitAnswer = { outcome: 'busy', reason: 'thread_busy' };
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    expect(watchNow()?.fix?.sha).toBe(A);
+    mr.state = 'merged';
+    await p.pass(statusHooks());
+    // Without a question to withdraw the service posts nothing: the status
+    // hook's merge notice is the only one.
+    expect(reports.every((r) => r.withdrawing === true)).toBe(true);
+    expect(watchNow()).toBeNull();
+  });
+
+  it('reports as before for a merge request without a record (opened before the switch)', async () => {
+    recorded = false;
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(statusHooks());
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
+  });
+
+  it('keeps a saved end whose status message could not be saved, and shows it on the next pass', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    let fail = true;
+    const failing: CiWatchHooks = {
+      ...statusHooks(),
+      status: async (workspaceId, watch, inputs) => {
+        if (fail) throw new Error('Connection terminated unexpectedly');
+        return statusHooks().status!(workspaceId, watch, inputs);
+      },
+    };
+    await p.pass(failing);
+    expect(watchNow()?.ended?.key).toContain(':passed');
+    expect(lines.some((line) => line.includes('ci watch report deferred'))).toBe(true);
+    fail = false;
+    // A restart in between: only the saved end is known, not the reads.
+    await poller().pass(failing);
+    expect(shown).toEqual([{ watchText: expect.stringContaining('CI passed:') }]);
+    expect(reports).toEqual([]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it.each([true, false])(
+    'records the task merge request of a recovered confirmed publication (created=%s)',
+    async (created) => {
+      publish(poller(), A, false, { watched: false });
+      receipts.set('00000000-0000-4000-8000-000000000001', {
+        outcome: 'confirmed',
+        commit: A,
+        created,
+      });
+      pipeline(100, A, 'running');
+      await poller().pass(statusHooks());
+      expect(opened).toEqual([
+        { runId: '00000000-0000-4000-8000-000000000001', mrIid: IID, mrUrl: MR_URL, created },
+      ]);
+      expect(watchNow()?.sha).toBe(A);
+    },
+  );
+
+  it('records a recovered uncertain update as an update: the journal shows no creation', async () => {
+    publish(poller(), A);
+    const runId = '00000000-0000-4000-8000-000000000002';
+    publish(poller(), B, false, {
+      runId,
+      watched: false,
+      publicationId: '00000000-0000-4000-8000-0000000000b2',
+    });
+    writeIntent(storageDir, WS, SLUG, { ...readIntent(storageDir, WS, SLUG)!, state: 'failed' });
+    receipts.set(runId, { outcome: 'uncertain', commit: null });
+    const phases = new PublicationPhases(
+      workspacePaths(storageDir, WS).root,
+      runId,
+      '00000000-0000-4000-8000-0000000000b2',
+      'group/app',
+      `support-agent/${WS.slice(0, 16)}`,
+    );
+    phases.foundMr({ iid: IID, url: MR_URL });
+    phases.sent({ kind: 'update', mr: { iid: IID, url: MR_URL } });
+    branchHead = B;
+    mr.sha = B;
+    mr.description = `[task:${WS}]\n${publicationMarker('00000000-0000-4000-8000-0000000000b2')}`;
+    await poller().pass(statusHooks());
+    expect(opened).toEqual([{ runId, mrIid: IID, mrUrl: MR_URL, created: false }]);
+    expect(watchNow()?.sha).toBe(B);
+  });
+
+  it('starts no watch when a stop arrives while a recovered uncertain update is recorded', async () => {
+    publish(poller(), A);
+    const runId = '00000000-0000-4000-8000-000000000002';
+    publish(poller(), B, false, {
+      runId,
+      watched: false,
+      publicationId: '00000000-0000-4000-8000-0000000000b2',
+    });
+    writeIntent(storageDir, WS, SLUG, { ...readIntent(storageDir, WS, SLUG)!, state: 'failed' });
+    receipts.set(runId, { outcome: 'uncertain', commit: null });
+    const phases = new PublicationPhases(
+      workspacePaths(storageDir, WS).root,
+      runId,
+      '00000000-0000-4000-8000-0000000000b2',
+      'group/app',
+      `support-agent/${WS.slice(0, 16)}`,
+    );
+    phases.foundMr({ iid: IID, url: MR_URL });
+    phases.sent({ kind: 'update', mr: { iid: IID, url: MR_URL } });
+    branchHead = B;
+    mr.sha = B;
+    mr.description = `[task:${WS}]\n${publicationMarker('00000000-0000-4000-8000-0000000000b2')}`;
+    const stopped = vi.fn(async () => {});
+    const stopping: CiWatchHooks = {
+      ...statusHooks(),
+      stopped,
+      // The stop arrives during the record's write: it sees the earlier watch only.
+      opened: async (workspaceId, published, thread) => {
+        recordStop(storageDir, WS, runId, THREAD, [SLUG]);
+        await statusHooks().opened!(workspaceId, published, thread);
+      },
+    };
+    await poller().pass(stopping);
+    expect(watchNow()?.sha).toBe(A);
+    await poller().pass({ ...statusHooks(), stopped });
+    expect(stopped).toHaveBeenCalledOnce();
+    expect(listPending(storageDir, WS)).toEqual([]);
+    // No watch of the update survives the stop, so no fix run can start.
+    expect(watchNow()).toBeNull();
+  });
+
+  it('records a confirmed merge request before a stop removes its pending publication', async () => {
+    publish(poller(), A, false, { watched: false });
+    receipts.set('00000000-0000-4000-8000-000000000001', {
+      outcome: 'confirmed',
+      commit: A,
+      created: true,
+    });
+    recordStop(storageDir, WS, '00000000-0000-4000-8000-000000000001', THREAD, [SLUG]);
+    const stopped = vi.fn(async () => {});
+    // The record fails: the pending publication stays, the stop waits.
+    await poller().pass({
+      ...statusHooks(),
+      stopped,
+      opened: async () => Promise.reject(new Error('Connection terminated unexpectedly')),
+    });
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(stopped).not.toHaveBeenCalled();
+    await poller().pass({ ...statusHooks(), stopped });
+    expect(opened).toEqual([
+      { runId: '00000000-0000-4000-8000-000000000001', mrIid: IID, mrUrl: MR_URL, created: true },
+    ]);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(stopped).toHaveBeenCalledOnce();
+    // No watch starts.
+    expect(watchNow()).toBeNull();
+  });
+
+  it('keeps the pending publication while its merge request cannot be recorded', async () => {
+    publish(poller(), A, false, { watched: false });
+    receipts.set('00000000-0000-4000-8000-000000000001', { outcome: 'confirmed', commit: A });
+    pipeline(100, A, 'running');
+    await poller().pass({
+      ...statusHooks(),
+      opened: async () => Promise.reject(new Error('Connection terminated unexpectedly')),
+    });
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(watchNow()).toBeNull();
+    // A restart: the recovery records it and starts the watch.
+    await poller().pass(statusHooks());
+    expect(opened).toHaveLength(1);
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(watchNow()?.sha).toBe(A);
+  });
+
+  it("clears an earlier watch's end and pipeline when a new commit's watch runs", async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'success');
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({
+      pipelineStatus: 'success',
+      watchText: expect.stringContaining('CI passed'),
+    });
+    // A follow-up publication of a new commit to the same merge request.
+    mr.sha = B;
+    publish(p, B, false, { runId: '00000000-0000-4000-8000-000000000003' });
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toEqual({
+      status: 'open',
+      draft: false,
+      pipelineStatus: null,
+      watchText: null,
+    });
+    pipeline(101, B, 'running');
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'running', watchText: null });
+  });
+
+  it('leaves a merge request to the status pass only while no watch or publication reads it', () => {
+    const p = poller();
+    const named = {
+      host: 'gitlab.example.com',
+      projectId: PROJECT,
+      mrIid: IID,
+      canonicalPath: 'group/app',
+    };
+    expect(p.reads(WS, named)).toBe(false);
+    publish(p, A);
+    expect(p.reads(WS, named)).toBe(true);
+    expect(p.reads(WS, { ...named, mrIid: IID + 1 })).toBe(false);
+  });
+
+  it("keeps another project's merge request in the status pass while one project's publication is pending", () => {
+    const other = {
+      host: 'gitlab.example.com',
+      projectId: PROJECT + 1,
+      mrIid: 3,
+      canonicalPath: 'group/other',
+    };
+    // The pending publication of group/app, unresolved.
+    publish(poller(), A, false, { watched: false });
+    expect(listPending(storageDir, WS)).toHaveLength(1);
+    expect(poller().reads(WS, other)).toBe(false);
+    expect(
+      poller().reads(WS, {
+        host: 'gitlab.example.com',
+        projectId: PROJECT,
+        mrIid: IID,
+        canonicalPath: 'group/app',
+      }),
+    ).toBe(true);
+    // Renamed since: the intent's project still names it.
+    expect(
+      poller().reads(WS, {
+        host: 'gitlab.example.com',
+        projectId: PROJECT,
+        mrIid: IID,
+        canonicalPath: 'group/renamed',
+      }),
+    ).toBe(true);
   });
 });

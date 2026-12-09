@@ -16,6 +16,15 @@ export function reason(error: unknown): string {
   const cause = error.cause instanceof Error ? ` cause=${errorLabel(error.cause)}` : '';
   return `${typeof stage === 'string' && /^[a-z-]{1,40}$/.test(stage) ? `stage=${stage} ` : ''}${errorLabel(error)}${cause}`;
 }
+/**
+ * An adapter call that surely did not reach the adapter (it carries
+ * `notSent: true`): nothing was posted. Any other failure may have posted.
+ */
+export function notSent(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { notSent?: unknown }).notSent === true
+  );
+}
 function errorLabel(error: Error): string {
   const code = (error as { code?: unknown }).code;
   if (typeof code === 'string' && /^[A-Z0-9_]{2,32}$/.test(code)) return `${error.name}:${code}`;

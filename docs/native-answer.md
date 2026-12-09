@@ -388,7 +388,8 @@ the archive. An arbitrary stale backup is not safe to replay external writes.
 Back up the whole dedicated `native_answer` database. Mastra owns `framework`,
 including messages, threads, durable snapshots and memory/run ownership fences.
 Keep all `native_agents` tables: `tasks`, `requests` (including input
-provenance), `actions`, `deliveries`, `publications` and `schema_migrations`.
+provenance), `actions`, `deliveries`, `publications`, `followups`,
+`merge_requests` and `schema_migrations`.
 Preserve schema comments, ownership, constraints and table/column/database ACLs.
 Do not select individual framework tables or reconstruct framework state.
 

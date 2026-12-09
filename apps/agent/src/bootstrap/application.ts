@@ -31,6 +31,67 @@ import { SandboxRuntime } from '../application/bindings/sandbox-runtime.js';
 import { createSandboxProvider } from './sandbox-configuration.js';
 import { setting } from './settings.js';
 
+/** Connection failures before a request is sent: the adapter got nothing. */
+const UNCONNECTED = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  // undici gave up on the TCP connect: no request was sent.
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+/** Whether a failed fetch never connected (refused, or no address or route). */
+function unconnected(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown; errors?: Array<{ code?: unknown }> } })
+    ?.cause;
+  if (!cause) return false;
+  if (UNCONNECTED.has(String(cause.code))) return true;
+  return (
+    Array.isArray(cause.errors) &&
+    cause.errors.length > 0 &&
+    cause.errors.every((inner) => UNCONNECTED.has(String(inner?.code)))
+  );
+}
+
+/** How long the agent waits for the adapter on each route. */
+export function adapterTimeoutMs(route: string): number {
+  if (route === '/native-delivery') return 180000;
+  if (route === '/native-status') return 10000;
+  if (route === '/native-mr-status') return 30000;
+  return 90000;
+}
+
+/**
+ * Calls the Slack adapter. A failure that surely did not reach it (no
+ * connection, or a refusal before any handling) carries `notSent: true`.
+ */
+export function nativeAdapterCall(adapterUrl: string, token: string) {
+  return async (route: string, body?: unknown): Promise<unknown> => {
+    let response: Response;
+    try {
+      response = await fetch(`${adapterUrl}${route}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        redirect: 'error',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(adapterTimeoutMs(route)),
+      });
+    } catch (error) {
+      if (unconnected(error)) Object.assign(error as object, { notSent: true });
+      throw error;
+    }
+    if (!response.ok)
+      throw Object.assign(new Error('native adapter authority unavailable'), {
+        code: `HTTP_${response.status}`,
+        // A wrong token or an unknown route: refused before any handling.
+        ...(response.status === 401 || response.status === 404 ? { notSent: true } : {}),
+      });
+    return response.json();
+  };
+}
+
 export function watchIdleConnections(pool: Pool, log: StageLogger) {
   pool.on('error', (error) => log.error(`idle database connection failed reason=${reason(error)}`));
 }
@@ -120,22 +181,7 @@ export async function startNativeAnswerProcess(
         execution: { maxInferenceInvocations: 1 },
       },
     });
-    const adapter = async (route: string, body?: unknown) => {
-      const response = await fetch(`${adapterUrl}${route}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        redirect: 'error',
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(
-          route === '/native-delivery' ? 180000 : route === '/native-status' ? 10000 : 90000,
-        ),
-      });
-      if (!response.ok)
-        throw Object.assign(new Error('native adapter authority unavailable'), {
-          code: `HTTP_${response.status}`,
-        });
-      return response.json();
-    };
+    const adapter = nativeAdapterCall(adapterUrl, token);
     // Reuse the existing authenticated memory transport. The validated admin
     // snapshot is process-owned here, so its proxy can stay on loopback too.
     stage = 'channel-memory';
@@ -267,6 +313,7 @@ export async function startNativeAnswerProcess(
                       mrDraft: coding.mrDraft,
                       mrReviewers: coding.mrReviewers,
                       review: coding.review,
+                      mrStatus: coding.mrStatus,
                     }
                   : {}),
               }),
@@ -276,6 +323,8 @@ export async function startNativeAnswerProcess(
         ...(settings.followups ? { followups: true as const } : {}),
         messages,
         status: (value) => adapter('/native-status', value),
+        mergeRequestStatus: async (value) =>
+          (await adapter('/native-mr-status', value)) as { ts?: string },
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
         ...(cli ? { mcp: nativeMcpBinding(cli, configuration) } : {}),
         services: nativeReadServices({

@@ -126,6 +126,56 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           ADD CONSTRAINT followups_recurrence CHECK (
             (cron IS NULL) = (timezone IS NULL) AND (cron IS NULL) = (expires_at IS NULL))`),
   },
+  {
+    // CODING_MR_STATUS: the task merge requests the agent opened, and the
+    // inputs and Slack message of each one's status message.
+    name: '0007-merge-requests',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.merge_requests (
+          host text NOT NULL,
+          project_id bigint NOT NULL,
+          mr_iid integer NOT NULL,
+          task_key text NOT NULL,
+          assignment_id text NOT NULL,
+          canonical_path text NOT NULL,
+          mr_url text NOT NULL,
+          source_branch text NOT NULL,
+          target_branch text NOT NULL,
+          opened_run_id uuid NOT NULL REFERENCES native_agents.requests,
+          status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','merged','closed')),
+          draft boolean,
+          pipeline_status text,
+          user_notes_count integer,
+          watch_text text,
+          status_ts text,
+          status_sha256 text,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          ended_at timestamptz,
+          PRIMARY KEY (host, project_id, mr_iid));
+        CREATE INDEX merge_requests_task ON native_agents.merge_requests(task_key)`),
+  },
+  {
+    // CODING_MR_STATUS: a merge or close notice whose send surely did not
+    // reach the adapter frees its claim, so a later pass sends it. The
+    // runtime deletes no action rows itself: only an unacknowledged task
+    // merge request notice claim (`notice:mr-status:`) goes.
+    name: '0008-release-notice-claim',
+    up: (client) =>
+      client.query(`
+        CREATE FUNCTION native_agents.release_notice_claim(claim_run uuid, claim text)
+          RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+            WITH released AS (
+              DELETE FROM native_agents.actions
+               WHERE run_id = claim_run AND action = claim
+                 AND starts_with(claim, 'notice:mr-status:')
+                 AND NOT EXISTS (SELECT 1 FROM native_agents.actions acked
+                                  WHERE acked.run_id = claim_run AND acked.action = 'ack:' || claim)
+              RETURNING 1)
+            SELECT EXISTS (SELECT 1 FROM released) $$;
+        REVOKE ALL ON FUNCTION native_agents.release_notice_claim(uuid, text) FROM PUBLIC`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);
@@ -193,9 +243,12 @@ export async function pendingNativeMigrations(pool: Pool): Promise<string[]> {
   );
   if (pending.length) return pending;
   const { rows } = await pool.query<{ missing: number }>(
-    `SELECT count(*)::int AS missing FROM pg_class c
-     WHERE c.relnamespace = 'native_agents'::regnamespace AND c.relkind = 'r'
-       AND NOT has_table_privilege(c.oid, 'SELECT')`,
+    `SELECT (SELECT count(*) FROM pg_class c
+              WHERE c.relnamespace = 'native_agents'::regnamespace AND c.relkind = 'r'
+                AND NOT has_table_privilege(c.oid, 'SELECT'))::int
+          + (SELECT count(*) FROM pg_proc p
+              WHERE p.pronamespace = 'native_agents'::regnamespace
+                AND NOT has_function_privilege(p.oid, 'EXECUTE'))::int AS missing`,
   );
   return rows[0]?.missing ? ['runtime grants'] : [];
 }

@@ -21,6 +21,7 @@ import {
 import { nativeInputHandler } from './native-inputs.js';
 import { sendAnswerFile } from './long-answer.js';
 import { createRunStatuses, RUN_STATUS_CHARS } from './run-status.js';
+import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
@@ -570,6 +571,51 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           },
         );
         result = { ok: true };
+      } else if (req.url === '/native-mr-status') {
+        // A task merge request's status message, as the thread's current
+        // requester: the same installation, channel, membership and thread
+        // checks as a delivery. It posts or edits only the app's own message.
+        const identity = parseTaskKey(body.taskKey);
+        if (
+          !identity ||
+          identity.channelId !== body.channel ||
+          identity.rootTs !== body.rootTs ||
+          typeof body.requesterUserId !== 'string' ||
+          typeof body.messageTs !== 'string' ||
+          (body.authorBotId !== null && typeof body.authorBotId !== 'string') ||
+          typeof body.mergeRequest !== 'string' ||
+          body.mergeRequest.length === 0 ||
+          body.mergeRequest.length > 512 ||
+          typeof body.text !== 'string' ||
+          body.text.length === 0 ||
+          body.text.length > MR_STATUS_CHARS ||
+          (body.ts !== undefined &&
+            (typeof body.ts !== 'string' || !SLACK_TS_PATTERN.test(body.ts)))
+        )
+          throw new Error('merge request status identity refused');
+        // The thread's current request, as for a run's status line: a
+        // deleted request shows no status.
+        const { installation } = await authority({
+          ...identity,
+          userId: body.requesterUserId,
+          messageTs: body.messageTs,
+          authorBotId: body.authorBotId,
+        });
+        result = await showMergeRequestStatus(
+          installation.slack,
+          installation.identity,
+          {
+            channel: body.channel,
+            rootTs: body.rootTs,
+            mergeRequest: body.mergeRequest,
+            text: body.text,
+            ...(body.ts === undefined ? {} : { ts: body.ts }),
+          },
+          // The history read can take a while: a replaced installation gets no write.
+          () => {
+            if (resolve(identity) !== installation) throw new Error('installation replaced');
+          },
+        );
       } else if (req.url === '/native-delivery') {
         const identity = parseTaskKey(body.taskKey);
         if (

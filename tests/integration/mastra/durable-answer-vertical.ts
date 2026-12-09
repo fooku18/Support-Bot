@@ -18,6 +18,15 @@ const { Pool } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
 )('pg');
 import { CiWatchPoller } from '../../../apps/agent/src/application/bindings/ci-watch.js';
+import {
+  MergeRequestStatus,
+  type MergeRequestStatusHooks,
+} from '../../../apps/agent/src/application/bindings/mr-status.js';
+import {
+  clearShownHash,
+  recordMergeRequest,
+  reopenMergeRequest,
+} from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
 import {
   readStops,
@@ -1873,6 +1882,7 @@ try {
           'actions',
           'deliveries',
           'followups',
+          'merge_requests',
           'publications',
           'requests',
           'schema_migrations',
@@ -3535,6 +3545,154 @@ try {
       assert.match(messages, /Native answer/);
       return { first: runId, followup: next.runId };
     });
+  } else if (phase === 'mr-status' || phase === 'mr-status-cold') {
+    // CODING_MR_STATUS=on: the merge request's row and its status message's
+    // timestamp, written by the runtime role, survive a restart (the next
+    // phase is a new process) and the message is edited, not posted again.
+    const mr = { host: 'gitlab.example.com', projectId: 42, mrIid: 7 };
+    const shown: Array<string | null> = [];
+    const notices: string[] = [];
+    const hooks: MergeRequestStatusHooks = {
+      db: pool,
+      show: async (row) => {
+        shown.push(row.statusTs);
+        return row.statusTs ?? '1794740068.200001';
+      },
+      notice: async (_row, key) => {
+        notices.push(key);
+      },
+      watched: () => false,
+      halted: () => false,
+    };
+    const status = new MergeRequestStatus({
+      storageDir: root,
+      gitlab: {} as never,
+      log: { info() {}, warn() {}, error() {} },
+    });
+    const row = async () =>
+      (
+        await pool.query(
+          `SELECT status, draft, pipeline_status, status_ts, ended_at IS NOT NULL AS ended
+             FROM native_agents.merge_requests WHERE host=$1 AND project_id=$2 AND mr_iid=$3`,
+          [mr.host, mr.projectId, mr.mrIid],
+        )
+      ).rows;
+    if (phase === 'mr-status')
+      await check('merge-request-recorded-once-and-its-status-shown', async () => {
+        const input = makeInput('MR_STATUS_RESTART', '1794740068.100068', 'mr-status');
+        const result = (await startAndWait(input)) as any;
+        const record = {
+          ...mr,
+          taskKey: buildTaskKey(input),
+          assignmentId: 'gitlab-test',
+          canonicalPath: 'group/project',
+          mrUrl: 'https://gitlab.example.com/group/project/-/merge_requests/7',
+          sourceBranch: 'support-agent/0123456789abcdef',
+          targetBranch: 'main',
+          openedRunId: result.runId,
+        };
+        await recordMergeRequest(pool, record);
+        await recordMergeRequest(pool, record);
+        const inputs = { status: 'open', draft: true, pipelineStatus: 'running' } as const;
+        assert.equal(await status.update(mr, inputs, hooks), true);
+        // The same text again: no edit.
+        assert.equal(await status.update(mr, inputs, hooks), true);
+        assert.deepEqual(shown, [null]);
+        assert.deepEqual(await row(), [
+          {
+            status: 'open',
+            draft: true,
+            pipeline_status: 'running',
+            status_ts: '1794740068.200001',
+            ended: false,
+          },
+        ]);
+        // A changed edit forgets the saved hash first; the timestamp stays,
+        // and the same text is edited again.
+        await clearShownHash(pool, mr);
+        assert.deepEqual(
+          (
+            await pool.query(
+              `SELECT status_ts, status_sha256 FROM native_agents.merge_requests
+                WHERE host=$1 AND project_id=$2 AND mr_iid=$3`,
+              [mr.host, mr.projectId, mr.mrIid],
+            )
+          ).rows,
+          [{ status_ts: '1794740068.200001', status_sha256: null }],
+        );
+        assert.equal(await status.update(mr, inputs, hooks), true);
+        assert.deepEqual(shown, [null, '1794740068.200001']);
+        // The runtime role can't change what identifies the merge request.
+        await assert.rejects(
+          pool.query('UPDATE native_agents.merge_requests SET mr_url=mr_url WHERE false'),
+        );
+        await assert.rejects(pool.query('DELETE FROM native_agents.merge_requests WHERE false'));
+        // A merge request notice whose send surely did not reach the
+        // adapter frees its claim; an acknowledged one, a pipeline watch
+        // notice and any other action stay.
+        const unsent = `notice:mr-status:${'a'.repeat(64)}`;
+        const acked = `notice:mr-status:${'b'.repeat(64)}`;
+        const watchNotice = `notice:ci-watch:${'c'.repeat(64)}`;
+        await pool.query(
+          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES ($1,$2,$5),($1,$3,$5),($1,$4,$5),($1,$6,$5)',
+          [result.runId, unsent, acked, `ack:${acked}`, 'U1', watchNotice],
+        );
+        const release = async (action: string) =>
+          (
+            await pool.query('SELECT native_agents.release_notice_claim($1,$2) AS released', [
+              result.runId,
+              action,
+            ])
+          ).rows[0].released;
+        assert.equal(await release(unsent), true);
+        assert.equal(await release(unsent), false);
+        assert.equal(await release(acked), false);
+        assert.equal(await release(`ack:${acked}`), false);
+        assert.equal(await release(watchNotice), false);
+        assert.deepEqual(
+          (
+            await pool.query(
+              "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE '%notice:%' ORDER BY action",
+              [result.runId],
+            )
+          ).rows.map((r: { action: string }) => r.action),
+          [`ack:${acked}`, watchNotice, acked],
+        );
+        await assert.rejects(pool.query('DELETE FROM native_agents.actions WHERE false'));
+        return { runId: result.runId };
+      });
+    else
+      await check('a-restart-edits-the-saved-status-message-and-ends-it-once', async () => {
+        assert.equal(await status.update(mr, { pipelineStatus: 'success' }, hooks), true);
+        assert.deepEqual(shown, ['1794740068.200001']);
+        assert.equal(await status.update(mr, { status: 'merged' }, hooks), true);
+        assert.equal(await status.update(mr, { status: 'merged' }, hooks), true);
+        assert.deepEqual(notices, ['mr-status:gitlab.example.com:42:7:merged']);
+        assert.deepEqual(shown, ['1794740068.200001', '1794740068.200001']);
+        assert.deepEqual(await row(), [
+          {
+            status: 'merged',
+            draft: true,
+            pipeline_status: 'success',
+            status_ts: '1794740068.200001',
+            ended: true,
+          },
+        ]);
+        // A later publication's update opens a tracked row again; it adds none.
+        await reopenMergeRequest(pool, mr);
+        await reopenMergeRequest(pool, { ...mr, mrIid: 8 });
+        assert.deepEqual(
+          (
+            await pool.query(
+              `SELECT mr_iid, status, ended_at IS NOT NULL AS ended
+                 FROM native_agents.merge_requests WHERE host=$1 AND project_id=$2`,
+              [mr.host, mr.projectId],
+            )
+          ).rows,
+          [{ mr_iid: 7, status: 'open', ended: false }],
+        );
+        return { edits: shown.length, notices: notices.length };
+      });
   } else if (phase === 'interrupt') {
     const input = makeInput('HOLD_MODEL', '1794740040.100040', 'uncertain-process');
     const inFlight = new Promise<void>((resolve) => {

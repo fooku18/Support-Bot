@@ -1344,6 +1344,76 @@ the watch's read of that pass saw the merge request as a draft, among them `repa
 person must do. A failed ready write names the merge request with its link
 like the watch's other blocker reports.
 
+### The status message
+
+With `CODING_MR_STATUS=on` (off by default; needs `CODING_PUBLISH=on`) the
+agent remembers the task merge requests it opened and keeps one status
+message per task merge request in the request's thread, edited in place.
+
+- **The record.** A confirmed publication that created its merge request
+  (the receipt's `created`), and the watch's recovery of one (also one whose
+  creation answer was lost: the recovery records the merge request it found
+  on GitLab when the publication journal holds the creation), records it in
+  `native_agents.merge_requests` before its pending publication goes, also
+  when a stop removes it (no watch starts then); a failed insert leaves the
+  publication to the recovery. A publication that only updated the merge
+  request adds no record; it only opens a tracked one again, as does
+  `reopen_merge_request` once it confirmed the merge request open. The record holds
+  the host, project ID and IID, the thread's task key, the GitLab instance of the
+  publication's assignment, the path, link and branches, and the run that
+  opened it (once; a publication to a closed one opens it again). Merge
+  requests opened before the switch have no record and keep today's reports.
+  With the switch off nothing is recorded and nothing changes.
+- **The text.** One text per merge request: its link, draft or ready for
+  review, the pipeline's status, the number of comments
+  (`user_notes_count`), merged or closed, and the watch's last line (its
+  end, for example "CI passed: … Marked ready; review requested from @x.
+  The CI watch ends."). The agent posts it once, saves its Slack timestamp
+  and the text's SHA-256 on the record, and then edits that message; an edit
+  with the same text is skipped. After a restart the saved timestamp keeps
+  the same message. A changed edit clears the saved hash first and saves the
+  new one once Slack took it, so a restart in between edits again. The saved
+  timestamp is only a hint: the adapter edits a
+  message only when it is in the thread, the app's own and names this merge
+  request in its metadata. Otherwise (or without one: a post whose answer
+  was lost) it finds the thread's status message of the merge request by its
+  metadata, and posts a new one only when there is none.
+- **Who reads.** While a watch runs, its own reads (`get_merge_request` and
+  the pipeline it selected) feed the message each pass. After the watch, a
+  status pass after the watch's pass (skipped like it while the agent is
+  fenced or closing, and stopped between merge requests once it is) reads
+  each open merge request without a watch at most once every 10 minutes with
+  one `get_merge_request` (its head pipeline, which only these trusted reads
+  carry; the model's `get_merge_request` answer is unchanged), at most 5
+  reads per pass, through the publication's GitLab assignment. Merge
+  requests a watch or a run reads, or whose project has a pending
+  publication, are passed over and take no read. A running watch clears an
+  earlier watch's last line, and the pipeline until the new commit has one;
+  a merge or close shows the merge request's head pipeline (read again for
+  an end a restart left unreported).
+- **New messages.** The status message replaces the watch's reports that
+  need nobody: a passed pipeline and another person's push edit it and post
+  nothing. An end where a person must act (every other end, and a pass that
+  names open items or a reviewer a person must ask) still posts its report,
+  as does an end while a fix run's question is open, which the report
+  withdraws (without an open question, none). A merge or a close posts one
+  message of its own, once, also when the end names open items. When that message surely did not reach the
+  adapter (no connection, a connect timeout, or a refusal before any
+  handling), its claim (`notice:mr-status:`, the only kind the runtime can
+  free) is freed and the record stays open, so a
+  later pass sends it; any other failure counts as sent and is never sent
+  again. The record ends only once its status message shows the merge or
+  close: a failed edit keeps it open for the next read.
+- **Slack.** The adapter's `/native-mr-status` posts or edits the message
+  with the same installation, private channel, membership, thread and
+  request message checks as a run's status line, as the thread's current
+  requester, whose authority the agent checks first. Right before each edit
+  or post it checks again that the installation it resolved is still the
+  current one. A new message replaces the saved one only when Slack answers
+  the edit with `message_not_found`; any other refusal (`cant_update_message`
+  too) fails the edit, so no second message stays beside it. The agent waits up to
+  30 seconds for it (10 for a run's status line).
+
 ### Independent review
 
 `CODING_REVIEW=advise` (needs `CODING_PUBLISH=on`; default `off`) runs a

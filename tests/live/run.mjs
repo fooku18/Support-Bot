@@ -58,6 +58,8 @@ const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit', 'review'];
 const PUBLISH_CODING_MODES = ['publish', 'babysit', 'review'];
 /** Every report that ends a pipeline watch says so (phase C). */
 const WATCH_END = 'The CI watch ends';
+/** A task merge request's status message (`CODING_MR_STATUS=on`, apps/slack/src/mr-status.ts). */
+const MR_STATUS_TYPE = 'support_agent_mr_status';
 export class LiveError extends Error {
   constructor(code, blocked = false) {
     super(code);
@@ -514,7 +516,9 @@ export function validateScenario(value, file) {
  * task MR's pipeline after the publication. The driver waits up to
  * `timeoutSeconds` for the watch's one report, which must contain every
  * `report` string, and expects exactly `fixRuns` fix runs, the last of which
- * publishes `files` to the same MR.
+ * publishes `files` to the same MR. With `statusMessage` (babysit only: its
+ * stack sets `CODING_MR_STATUS=on`) the report is the task MR's one status
+ * message, edited in place.
  */
 function validatePublications(steps, coding) {
   const keys = (v, allowed) =>
@@ -561,7 +565,8 @@ function validatePublications(steps, coding) {
       w !== undefined &&
       (!PUBLISH_CODING_MODES.includes(coding) ||
         step !== steps.at(-1) ||
-        !keys(w, ['report', 'fixRuns', 'files', 'timeoutSeconds']) ||
+        !keys(w, ['report', 'fixRuns', 'files', 'timeoutSeconds', 'statusMessage']) ||
+        (w.statusMessage !== undefined && (w.statusMessage !== true || coding !== 'babysit')) ||
         !Array.isArray(w.report) ||
         !w.report.length ||
         w.report.length > 6 ||
@@ -1539,7 +1544,7 @@ export function nativeRead(d, operation, body, execute = compose) {
         console.log(JSON.stringify({requests,inference}));
       } else if(op==='coding') {
         const mode=(process.env.CODING_MODE||'').trim()||'off';
-        console.log(JSON.stringify({followups:(process.env.FOLLOWUPS||'').trim()==='on',mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':(process.env.CODING_REVIEW||'').trim()==='advise'?'review':'publish'):mode}));
+        console.log(JSON.stringify({followups:(process.env.FOLLOWUPS||'').trim()==='on',mrStatus:(process.env.CODING_MR_STATUS||'').trim()==='on',mode:mode==='sandbox'&&(process.env.CODING_PUBLISH||'').trim()==='on'?(Number((process.env.CI_FIX_MAX_ATTEMPTS||'').trim())>0?'babysit':(process.env.CODING_REVIEW||'').trim()==='advise'?'review':'publish'):mode}));
       } else if(op==='model') {
         console.log(JSON.stringify(await call('http://127.0.0.1:'+process.env.NATIVE_APPLICATION_PORT+'/agents/model',process.env.SERVICE_TOKEN,body)));
       } else if(op==='identity'||op==='publication') {
@@ -2290,7 +2295,10 @@ export async function runScenario({
    * starts for the step's request (admitted for its message, never another
    * one): delivered, and the last one with a confirmed publication of a new
    * commit to the same MR holding the declared files. The fix runs' model
-   * requests count toward the scenario's budget.
+   * requests count toward the scenario's budget. With `statusMessage` the
+   * report is the task MR's status message: one message, posted once and
+   * edited in place (the driver sees at least two of its texts), and no
+   * other app message reports the watch's end.
    */
   async function watchPipeline(value, entry, rootTs) {
     const w = value.publication.watch;
@@ -2347,14 +2355,33 @@ export async function runScenario({
           ...entry.watch.fixRuns.map((f) => f.answer?.operationId),
         ].filter(Boolean),
       );
-      const reports = (await threadMessages(slack, channel, rootTs)).filter(
+      const messages = await threadMessages(slack, channel, rootTs);
+      const statusOf = (m) =>
+        m.user === bot &&
+        m.metadata?.event_type === MR_STATUS_TYPE &&
+        m.metadata.event_payload?.mergeRequest === entry.publication?.mrUrl;
+      let reports = messages.filter(
         (m) =>
           m.user === bot &&
+          (!w.statusMessage || !statusOf(m)) &&
           Number(m.ts) > Number(entry.answer.ts) &&
           !answers.has(m.metadata?.event_payload?.operation_id) &&
           typeof m.text === 'string' &&
           m.text.includes(WATCH_END),
       );
+      if (w.statusMessage) {
+        if (reports.length) throw new LiveError('ci_watch_reported_twice');
+        const statuses = messages.filter(statusOf);
+        if (statuses.length > 1) throw new LiveError('mr_status_posted_twice');
+        if (statuses.length === 1) {
+          const shown = (entry.watch.statusMessage ??= { ts: statuses[0].ts, texts: [] });
+          if (shown.ts !== statuses[0].ts) throw new LiveError('mr_status_posted_twice');
+          const texted = hash(String(statuses[0].text ?? ''));
+          if (!shown.texts.includes(texted)) shown.texts.push(texted);
+          save();
+        }
+        reports = statuses.filter((m) => typeof m.text === 'string' && m.text.includes(WATCH_END));
+      }
       if (reports.length > 1) throw new LiveError('ci_watch_reported_twice');
       if (reports.length === 1) {
         const text = reports[0].text;
@@ -2368,6 +2395,8 @@ export async function runScenario({
             throw new LiveError('ci_fix_run_count_mismatch');
           if (w.fixRuns > 0 && !entry.watch.fixRuns.at(-1).publication)
             throw new LiveError('ci_fix_run_published_nothing');
+          if (w.statusMessage && entry.watch.statusMessage.texts.length < 2)
+            throw new LiveError('mr_status_not_edited');
           entry.watch.state = 'passed';
           save();
           return;
@@ -3102,6 +3131,8 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     if (report.codingMode !== (scenario.coding ?? 'off'))
       fail(scenario.coding ? 'coding_mode_required' : 'coding_mode_off_required');
     if (scenario.steps.some((s) => s.followup) && !modes?.followups) fail('followups_required');
+    if (scenario.steps.some((s) => s.publication?.watch?.statusMessage) && !modes?.mrStatus)
+      fail('mr_status_required');
     // Work of an earlier run (a failed scenario's last request, a delivery)
     // usually settles within seconds. Wait for it, bounded, before blocking.
     const readStatus = deps.status ?? status;

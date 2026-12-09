@@ -109,6 +109,7 @@ if (phase === 'provision') {
         'actions',
         'deliveries',
         'followups',
+        'merge_requests',
         'publications',
         'requests',
         'schema_migrations',

@@ -184,6 +184,26 @@ const cases: Case[] = [
     refused: 'CODING_REVIEW must be one of off, advise',
   },
   {
+    name: 'status messages with publish',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on' },
+    mode: 'sandbox' as const,
+  },
+  {
+    name: 'status messages without publish',
+    env: { ...sandbox, CODING_MR_STATUS: 'on' },
+    refused: 'CODING_MR_STATUS=on requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'status messages with coding off',
+    env: { CODING_MR_STATUS: 'on' },
+    refused: 'CODING_MR_STATUS=on requires CODING_PUBLISH=on',
+  },
+  {
+    name: 'an unknown status message value',
+    env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'yes' },
+    refused: 'CODING_MR_STATUS must be one of off, on',
+  },
+  {
     name: 'draft merge requests without publish',
     env: { ...sandbox, CODING_MR_DRAFT: 'on' },
     refused: 'CODING_MR_DRAFT=on requires CODING_PUBLISH=on',
@@ -523,6 +543,14 @@ describe('the coding switches', () => {
         { cli: true },
       ),
     ).toMatchObject({ mrDraft: true, mrReviewers: ['codereviewer', 'jane.doe'] });
+  });
+
+  it('reports the status messages: off by default, on when set', () => {
+    const publish = { ...service, ...sandbox, CODING_PUBLISH: 'on' };
+    expect(codingConfiguration(publish, { cli: true })).toMatchObject({ mrStatus: false });
+    expect(
+      codingConfiguration({ ...publish, CODING_MR_STATUS: 'on' }, { cli: true }),
+    ).toMatchObject({ mrStatus: true });
   });
 
   it('reports the review: off by default, on under advise', () => {

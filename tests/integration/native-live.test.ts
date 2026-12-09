@@ -3750,6 +3750,78 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     }
   });
 
+  it('blocks a status message scenario on a stack without CODING_MR_STATUS=on', async () => {
+    const s = stackFixture();
+    s.write('.env.e2e', {
+      E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
+      E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
+      E2E_SLACK_TEAM_ID: 'TTEST',
+      E2E_SLACK_CHANNEL_ID: 'CTEST',
+      ...LIVE_PROJECT_ENV,
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const file = `${s.root}/repo/tests/live/scenarios/babysit.json`;
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        name: 'babysit flow',
+        covers: ['synthetic babysit flow'],
+        budget: { turns: 1, modelRequests: 3 },
+        mode: 'tools',
+        coding: 'babysit',
+        requires: ['gitlab'],
+        steps: [
+          {
+            prompt: 'change and publish',
+            contains: ['Verified publication:'],
+            sandbox: true,
+            publication: {
+              ...publicationFixture(),
+              watch: {
+                report: ['CI passed:'],
+                fixRuns: 1,
+                files: [{ path: 'SUPPORT_AGENT_PUBLISH.md', content: 'v2\n' }],
+                timeoutSeconds: 600,
+                statusMessage: true,
+              },
+            },
+          },
+        ],
+      }),
+    );
+    const order: string[] = [];
+    let mrStatus = false;
+    const deps = {
+      ...s.deps,
+      services: () =>
+        ['native-answer', 'native-postgres', 'adapter', 'sandbox', 'sandbox-egress'].map(
+          (service) => ({ service, running: true, image: 'sha256:same' }),
+        ),
+      nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+        op === 'coding' ? { mode: 'babysit', mrStatus } : mockModelRead(d, op, body, 1),
+      sandboxReset: () => {
+        order.push('reset');
+        return {};
+      },
+      runScenario: async ({ report }: { report: { attempts: unknown[] } }) => {
+        order.push('steps');
+        report.attempts.push({ runId: 'r1', watch: { fixRuns: [] } });
+      },
+    };
+    const values = { run: true, 'gateway-ready': true };
+    type Ran = { code: number; report: { reason?: string } };
+    try {
+      const blocked = await s.withDocker<Ran>(() => runOne({ root: s.root, file, values, deps }));
+      expect(blocked.report.reason).toBe('mr_status_required');
+      expect(order).toEqual([]);
+      mrStatus = true;
+      await s.withDocker<Ran>(() => runOne({ root: s.root, file, values, deps }));
+      expect(order).toEqual(['reset', 'steps']);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('releases the lock when the scenario report cannot be written (D-01)', async () => {
     const s = stackFixture();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -5057,6 +5129,7 @@ describe('babysit scenarios', () => {
       fixRuns: 1,
       files: [{ path: 'SUPPORT_AGENT_BABYSIT.md', content: 'coding-babysit v1\n' }],
       timeoutSeconds: 2400,
+      statusMessage: true,
     });
     const variant = (change: (v: Loose, w: Loose) => void) => () => {
       const v = resolved();
@@ -5076,6 +5149,7 @@ describe('babysit scenarios', () => {
         v.coding = 'publish';
         w.fixRuns = 0;
         delete w.files;
+        delete w.statusMessage;
       }),
     ).not.toThrow();
     for (const change of [
@@ -5098,6 +5172,14 @@ describe('babysit scenarios', () => {
       (_v: Loose, w: Loose) => (w.timeoutSeconds = 299),
       (_v: Loose, w: Loose) => (w.timeoutSeconds = 3601),
       (_v: Loose, w: Loose) => (w.extra = true),
+      // The status message is a babysit stack's (CODING_MR_STATUS=on), and only true.
+      (_v: Loose, w: Loose) => (w.statusMessage = false),
+      (_v: Loose, w: Loose) => (w.statusMessage = 'yes'),
+      (v: Loose, w: Loose) => {
+        v.coding = 'publish';
+        w.fixRuns = 0;
+        delete w.files;
+      },
       // Only on the last step: a later step would race the fix run.
       (v: Loose) => {
         v.budget.turns = 3;
@@ -5135,6 +5217,27 @@ describe('babysit scenarios', () => {
     expect(mode({ CODING_MODE: 'sandbox', CI_FIX_MAX_ATTEMPTS: '1' })).toBe('sandbox');
   });
 
+  it('reports the status message switch of the agent container', () => {
+    let code = '',
+      argument = '';
+    nativeRead({}, 'coding', {}, (_d: unknown, args: string[]) => {
+      code = args[6]!;
+      argument = args[7]!;
+      return '{}';
+    });
+    const mrStatus = (env: Record<string, string>) => {
+      const p = spawnSync(process.execPath, ['--input-type=module', '-e', code, argument], {
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, ...env },
+      });
+      expect(p.status, p.stderr).toBe(0);
+      return JSON.parse(p.stdout).mrStatus;
+    };
+    expect(mrStatus({ CODING_MR_STATUS: ' on\n' })).toBe(true);
+    expect(mrStatus({ CODING_MR_STATUS: 'off' })).toBe(false);
+    expect(mrStatus({})).toBe(false);
+  });
+
   describe('the watch of a publication step', () => {
     const watch = {
       report: ['CI passed:'],
@@ -5159,6 +5262,7 @@ describe('babysit scenarios', () => {
         ],
       });
     const passing = 'CI passed: pipeline 9 of !7 succeeded after 1 fix run. The CI watch ends.';
+    const MR_URL = 'https://gitlab.example.com/group/project/-/merge_requests/7';
     /**
      * The publishing run (run-1, message 1.1, answer 1.9), then what the
      * watch does: each fix run is first active, then delivered with its
@@ -5172,6 +5276,7 @@ describe('babysit scenarios', () => {
       outcome = 'delivered',
       value = scenario(),
       retained,
+      statuses = [],
     }: {
       fixes?: number;
       reports?: string[];
@@ -5180,6 +5285,8 @@ describe('babysit scenarios', () => {
       outcome?: 'delivered' | 'failed';
       value?: Loose;
       retained?: Loose;
+      /** Per poll while watching, the status messages as [ts, text]; the last repeats. */
+      statuses?: [string, string][][];
     } = {}) => {
       const app = answeringApp(() => 'published');
       const extra: Loose[] = [];
@@ -5205,8 +5312,24 @@ describe('babysit scenarios', () => {
       });
       const slack = async (method: string, body: Record<string, unknown> = {}) => {
         const result = (await app.slack(method, body)) as Loose;
+        const shown = (watching && statuses[Math.min(polls, statuses.length) - 1]) || [];
         return method === 'conversations.replies'
-          ? { ...result, messages: [...result.messages, ...extra] }
+          ? {
+              ...result,
+              messages: [
+                ...result.messages,
+                ...extra,
+                ...shown.map(([ts, text]) => ({
+                  ts,
+                  user: 'UAPP',
+                  text,
+                  metadata: {
+                    event_type: 'support_agent_mr_status',
+                    event_payload: { mergeRequest: MR_URL },
+                  },
+                })),
+              ],
+            }
           : result;
       };
       // The agent delivers its report like an answer, with the same metadata.
@@ -5266,7 +5389,9 @@ describe('babysit scenarios', () => {
         verifyPublication: async (current: Loose, fixture: unknown, previous: unknown) => {
           calls.push([current.runId, fixture, previous]);
           watching = true;
-          return { commit: `commit-${calls.length}` };
+          return statuses.length
+            ? { commit: `commit-${calls.length}`, mrUrl: MR_URL }
+            : { commit: `commit-${calls.length}` };
         },
       })
         .then(
@@ -5327,6 +5452,64 @@ describe('babysit scenarios', () => {
       expect((await run({ outcome: 'failed' })).outcome).toBe('ci_fix_run_not_successful');
       // A run admitted for another message is not the watch's fix run.
       expect((await run({ fixMessageTs: '3.1' })).outcome).toBe('ci_fix_run_identity_mismatch');
+    });
+
+    describe('with the status message (CODING_MR_STATUS=on)', () => {
+      const value = () => scenario({ ...watch, statusMessage: true });
+      const status = (pipeline: string, end = '') =>
+        `Task merge request !7 (${MR_URL}): draft, pipeline ${pipeline}, 0 comments.${end}`;
+      const edited: [string, string][][] = [
+        [['6.1', status('failed')]],
+        [['6.1', status('passed', `\n${passing}`)]],
+      ];
+
+      it('passes when one status message is edited in place to the watch end', async () => {
+        const { outcome, report } = await run({ value: value(), reports: [], statuses: edited });
+        expect(outcome).toBeNull();
+        expect(report.attempts[0]).toMatchObject({
+          watch: {
+            state: 'passed',
+            report: { ts: '6.1', sha256: hash(status('passed', `\n${passing}`)) },
+            statusMessage: {
+              ts: '6.1',
+              texts: [hash(status('failed')), hash(status('passed', `\n${passing}`))],
+            },
+          },
+        });
+      });
+
+      it('fails on a separate end report, a second or a reposted message, or no edit', async () => {
+        // The watch's end in a message of its own as well as in the status message.
+        expect((await run({ value: value(), statuses: edited })).outcome).toBe(
+          'ci_watch_reported_twice',
+        );
+        expect(
+          (
+            await run({
+              value: value(),
+              reports: [],
+              statuses: [[...edited[1]!, ['6.2', status('passed')]]],
+            })
+          ).outcome,
+        ).toBe('mr_status_posted_twice');
+        expect(
+          (
+            await run({
+              value: value(),
+              reports: [],
+              statuses: [edited[0]!, [['6.2', status('passed', `\n${passing}`)]]],
+            })
+          ).outcome,
+        ).toBe('mr_status_posted_twice');
+        // Posted once with its final text: never edited.
+        expect((await run({ value: value(), reports: [], statuses: [edited[1]!] })).outcome).toBe(
+          'mr_status_not_edited',
+        );
+        // No status message: the watch's end never shows.
+        expect((await run({ value: value(), reports: [], statuses: [[]] })).outcome).toBe(
+          'ci_watch_report_timeout',
+        );
+      });
     });
 
     it('expects fix runs for the message that started a resumed publishing run', async () => {

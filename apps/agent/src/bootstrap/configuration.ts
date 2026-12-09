@@ -58,6 +58,12 @@ export type CodingConfiguration =
       mrDraft: boolean;
       mrReviewers: string[];
       review: boolean;
+      /**
+       * `CODING_MR_STATUS=on`: the agent remembers the task merge requests it
+       * opened (`native_agents.merge_requests`) and keeps one status message
+       * per task merge request in the thread.
+       */
+      mrStatus: boolean;
     };
 
 export interface AgentConfiguration {
@@ -116,6 +122,9 @@ export function codingConfiguration(
   const review = choice(env, 'CODING_REVIEW', ['off', 'advise'] as const, 'off');
   if (review === 'advise' && publish !== 'on')
     throw new RuntimeConfigurationError('CODING_REVIEW=advise requires CODING_PUBLISH=on');
+  const mrStatus = choice(env, 'CODING_MR_STATUS', ['off', 'on'] as const, 'off');
+  if (mrStatus === 'on' && publish !== 'on')
+    throw new RuntimeConfigurationError('CODING_MR_STATUS=on requires CODING_PUBLISH=on');
   const mrReviewers = reviewers(env);
   if (mrReviewers.length > 0 && mrDraft !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on');
@@ -143,6 +152,7 @@ export function codingConfiguration(
     mrDraft: mrDraft === 'on',
     mrReviewers,
     review: review === 'advise',
+    mrStatus: mrStatus === 'on',
   };
 }
 

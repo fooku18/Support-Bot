@@ -34,6 +34,8 @@ describe('native migrations', () => {
       '0004-mcp-run-pins',
       '0005-followups',
       '0006-recurring-followups',
+      '0007-merge-requests',
+      '0008-release-notice-claim',
     ]);
     expect([...names].sort()).toEqual(names);
   });
@@ -44,6 +46,8 @@ describe('native migrations', () => {
       '0004-mcp-run-pins',
       '0005-followups',
       '0006-recurring-followups',
+      '0007-merge-requests',
+      '0008-release-notice-claim',
     ]);
   });
 
@@ -55,6 +59,8 @@ describe('native migrations', () => {
         '0004-mcp-run-pins',
         '0005-followups',
         '0006-recurring-followups',
+        '0007-merge-requests',
+        '0008-release-notice-claim',
       ],
     });
   });

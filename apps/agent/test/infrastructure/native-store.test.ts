@@ -75,6 +75,12 @@ describe('native store grants', () => {
       'GRANT SELECT ON ALL TABLES IN SCHEMA native_agents TO native_answer;',
     );
     expect(grants).toContain(publicationGrant);
+    expect(grants).toContain(
+      'GRANT INSERT,UPDATE(status,draft,pipeline_status,user_notes_count,watch_text,status_ts,status_sha256,updated_at,ended_at) ON native_agents.merge_requests TO native_answer;',
+    );
+    expect(grants).toContain(
+      'GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;',
+    );
   });
 
   it('grants them again after the migrations of an upgrade', async () => {
@@ -95,6 +101,9 @@ describe('checkNativeStorage', () => {
     followup_text: true,
     followup_due: true,
     followup_count: true,
+    mr_insert: true,
+    mr_update: true,
+    notice_release: true,
   };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
@@ -132,6 +141,14 @@ describe('checkNativeStorage', () => {
     ])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native follow-ups unavailable',
+      );
+    expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing merge request insert, update or notice release grant', async () => {
+    for (const missing of ['mr_insert', 'mr_update', 'notice_release'])
+      await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
+        'native merge request records unavailable',
       );
     expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
   });

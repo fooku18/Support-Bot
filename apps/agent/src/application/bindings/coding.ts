@@ -30,6 +30,7 @@ import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import type { SandboxRuntime } from './sandbox-runtime.js';
 import { TaskCompletionSweep, type AssignedGitlab } from './task-completion.js';
 import { CiWatchPoller } from './ci-watch.js';
+import { MergeRequestStatus } from './mr-status.js';
 import { readWatch } from '../../domain/publication/ci-watch.js';
 
 /** What a run's coding tools get: process-local, never Workspace or framework state. */
@@ -94,6 +95,8 @@ export interface CodingBinding {
      * the assignment is judged in that same configuration (C-R10-01).
      */
     assigned(workspaceId: string, slug: string, cfg?: CoordinatorConfig): Promise<boolean>;
+    /** `CODING_MR_STATUS=on`: the task merge requests and their status messages. */
+    status?: MergeRequestStatus;
   };
   /** The run's context, or undefined when the channel has no ready GitLab. */
   prepare(input: {
@@ -194,6 +197,8 @@ async function gitlabCall(
     ...('page' in operation ? { page: operation.page } : {}),
     ...('per_page' in operation ? { per_page: operation.per_page } : {}),
     ...(operation.kind === 'search' ? { scope: operation.scope } : {}),
+    // A trusted read: the pipeline watch and the status message read the head pipeline.
+    headPipeline: true,
     textMeta: response.textMeta,
   });
 }
@@ -268,6 +273,8 @@ export function nativeCoding(options: {
   mrDraft?: boolean;
   mrReviewers?: string[];
   review?: boolean;
+  /** `CODING_MR_STATUS=on`; only with `publish`. */
+  mrStatus?: boolean;
 }): CodingBinding {
   if (!path.isAbsolute(options.storageDir)) throw new Error('absolute coding store required');
   const retentionLog = createStageLogger('coding-retention');
@@ -299,6 +306,15 @@ export function nativeCoding(options: {
           ready: draft ?? { reviewers: [] },
         }),
         maxAttempts: ciFix,
+        ...(options.mrStatus === true
+          ? {
+              status: new MergeRequestStatus({
+                storageDir: options.storageDir,
+                gitlab: assignedGitlab(options, false),
+                log: createStageLogger('mr-status'),
+              }),
+            }
+          : {}),
         recheck: (workspaceId: string) => tasks.recheck(workspaceId),
         assigned: async (workspaceId: string, slug: string, cfg?: CoordinatorConfig) => {
           const watched = readWatch(options.storageDir, workspaceId, slug);

@@ -467,8 +467,11 @@ export interface SandboxToolsContext extends CodingContext {
       items: PublicationItem[],
       target: ComparisonAnchor,
     ): void;
-    confirmed(slug: string): string | null;
+    /** `created`: the publication created its merge request (the receipt's `created`). */
+    confirmed(slug: string, created: boolean): string | null | Promise<string | null>;
     abandon(slug: string): void;
+    /** `CODING_MR_STATUS=on`: `reopen_merge_request` confirmed the merge request open. */
+    reopened?(mr: { host: string; projectId: number; mrIid: number }): Promise<void>;
   };
   /**
    * A CI fix run (phase C): the checkout of the watched task merge request,
@@ -1558,7 +1561,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         // the pending record, which the poller checks against the receipt.
         let watching: string | null = null;
         try {
-          watching = ciWatch?.confirmed(record.slug) ?? null;
+          watching = (await ciWatch?.confirmed(record.slug, published.created === true)) ?? null;
         } catch (error) {
           // The publication stands; its pending record stays, and the
           // poller's recovery starts the watch from the confirmed receipt.
@@ -1610,7 +1613,11 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       execute: async (args) => {
         context.signal.throwIfAborted();
         await context.authorize();
-        const outcome = await changeTaskMrState(context, event, args.project);
+        const outcome = await changeTaskMrState(
+          { ...context, reopened: context.watch?.reopened },
+          event,
+          args.project,
+        );
         await context.authorize();
         return outcome;
       },

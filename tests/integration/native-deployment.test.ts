@@ -76,7 +76,7 @@ function fixture() {
   fs.writeFileSync(
     path.join(dir, 'docker.cjs'),
     `const fs=require('fs'),root=__dirname,a=process.argv.slice(2);
-fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT,review:process.env.NATIVE_TEST_CODING_REVIEW})+String.fromCharCode(10));
+fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT,status:process.env.NATIVE_TEST_CODING_MR_STATUS,review:process.env.NATIVE_TEST_CODING_REVIEW})+String.fromCharCode(10));
 if(a[0]==='ps') console.log('owned');
 else if(a[0]==='inspect') console.log(fs.readFileSync(root+'/services.json','utf8'));
 else if(a.includes('exec')) {
@@ -120,6 +120,7 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     publish?: string;
     ciFix?: string;
     draft?: string;
+    status?: string;
     review?: string;
   }> =>
     fs.existsSync(path.join(dir, 'calls.jsonl'))
@@ -519,6 +520,10 @@ describe('native deployment conversion', () => {
       '${NATIVE_TEST_CODING_MR_DRAFT:-off}',
     );
     expect(c.services['native-cli-runtime'].environment.CODING_MR_DRAFT).toBeUndefined();
+    expect(c.services['native-answer'].environment.CODING_MR_STATUS).toBe(
+      '${NATIVE_TEST_CODING_MR_STATUS:-off}',
+    );
+    expect(c.services['native-cli-runtime'].environment.CODING_MR_STATUS).toBeUndefined();
     expect(c.networks.nativedb.internal).toBe(true);
     expect(c.networks.frontend.internal).toBe(true);
     expect(c.networks.tools.internal).toBe(true);
@@ -1120,7 +1125,8 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
           c.publish === 'on' &&
           c.review === 'advise' &&
           c.ciFix === undefined &&
-          c.draft === undefined,
+          c.draft === undefined &&
+          c.status === undefined,
       ),
     ).toBe(true);
     const mark = f.calls().length;
@@ -1141,7 +1147,7 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
   });
 
-  it('--coding-mode babysit is publish mode with one CI fix run per pipeline watch and draft MRs', () => {
+  it('--coding-mode babysit is publish mode with one CI fix run per pipeline watch, draft MRs and status messages', () => {
     const f = fixture();
     Object.assign(f.env, SANDBOX_ENV);
     f.save();
@@ -1156,7 +1162,12 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     ).toBe(true);
     expect(
       compose.every(
-        (c) => c.coding === 'sandbox' && c.publish === 'on' && c.ciFix === '1' && c.draft === 'on',
+        (c) =>
+          c.coding === 'sandbox' &&
+          c.publish === 'on' &&
+          c.ciFix === '1' &&
+          c.draft === 'on' &&
+          c.status === 'on',
       ),
     ).toBe(true);
     // Every other mode leaves the watch off (unset: compose's default is 0).
@@ -1169,14 +1180,16 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
       f
         .calls()
         .slice(mark)
-        .every((c) => c.ciFix === undefined && c.draft === undefined),
+        .every((c) => c.ciFix === undefined && c.draft === undefined && c.status === undefined),
     ).toBe(true);
     // The env file can't switch either on.
     for (const [name, value] of [
       ['NATIVE_TEST_CI_FIX_MAX_ATTEMPTS', '3'],
       ['NATIVE_TEST_CODING_MR_DRAFT', 'on'],
+      ['NATIVE_TEST_CODING_MR_STATUS', 'on'],
     ] as const) {
       delete f.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS;
+      delete f.env.NATIVE_TEST_CODING_MR_DRAFT;
       f.env[name] = value;
       f.save();
       const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);

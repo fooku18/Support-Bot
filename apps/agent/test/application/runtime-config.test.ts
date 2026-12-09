@@ -2,11 +2,18 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { Pool, PoolClient } from 'pg';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { readSecret } from '../../src/infrastructure/secret.js';
 import { maintenanceConnection } from '../../src/bootstrap/maintenance.js';
-import { holdExecutionLease, watchIdleConnections } from '../../src/bootstrap/application.js';
+import {
+  adapterTimeoutMs,
+  holdExecutionLease,
+  nativeAdapterCall,
+  watchIdleConnections,
+} from '../../src/bootstrap/application.js';
 
 it('resolves one secret source and reports only variable names on failure', () => {
   const root = mkdtempSync(join(tmpdir(), 'runtime-config-'));
@@ -127,4 +134,64 @@ it('logs idle connection failures and exits on purpose when the execution lease 
   lease.emit('error', new Error('Connection terminated unexpectedly'));
   expect(lines).toEqual([]);
   expect(exits).toEqual([1]);
+});
+
+it('waits 10 s for a run status line and 30 s for a merge request status message', () => {
+  expect(adapterTimeoutMs('/native-status')).toBe(10000);
+  expect(adapterTimeoutMs('/native-mr-status')).toBe(30000);
+  expect(adapterTimeoutMs('/native-delivery')).toBe(180000);
+  expect(adapterTimeoutMs('/native-authority/check')).toBe(90000);
+});
+
+it('marks an adapter call that surely did not reach the adapter, and only that', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/refused') res.writeHead(401).end();
+    else if (req.url === '/unknown') res.writeHead(404).end();
+    else if (req.url === '/failed')
+      res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
+    else res.writeHead(200, { 'content-type': 'application/json' }).end('{"ts":"1"}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const call = nativeAdapterCall(`http://127.0.0.1:${port}`, 'synthetic');
+  const outcome = (route: string) =>
+    call(route, {}).then(
+      (value) => value,
+      (error: { notSent?: boolean; code?: string }) => ({
+        notSent: !!error.notSent,
+        code: error.code,
+      }),
+    );
+  try {
+    expect(await outcome('/ok')).toEqual({ ts: '1' });
+    expect(await outcome('/refused')).toEqual({ notSent: true, code: 'HTTP_401' });
+    expect(await outcome('/unknown')).toEqual({ notSent: true, code: 'HTTP_404' });
+    // The adapter may have posted before it failed.
+    expect(await outcome('/failed')).toEqual({ notSent: false, code: 'HTTP_503' });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  // An adapter that is not there: the connection is refused.
+  const gone = createServer();
+  await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
+  const free = (gone.address() as AddressInfo).port;
+  await new Promise((resolve) => gone.close(resolve));
+  const closed = nativeAdapterCall(`http://127.0.0.1:${free}`, 'synthetic');
+  await expect(closed('/native-delivery', {})).rejects.toMatchObject({ notSent: true });
+  const localhost = nativeAdapterCall(`http://localhost:${free}`, 'synthetic');
+  await expect(localhost('/native-delivery', {})).rejects.toMatchObject({ notSent: true });
+  // The TCP connect timed out: nothing was sent. A request timeout may have been.
+  const failing = (cause: unknown) =>
+    vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause });
+    });
+  try {
+    vi.stubGlobal('fetch', failing({ code: 'UND_ERR_CONNECT_TIMEOUT' }));
+    await expect(closed('/native-delivery', {})).rejects.toMatchObject({ notSent: true });
+    vi.stubGlobal('fetch', failing({ code: 'UND_ERR_HEADERS_TIMEOUT' }));
+    await expect(closed('/native-delivery', {})).rejects.not.toHaveProperty('notSent');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

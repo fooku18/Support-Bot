@@ -120,6 +120,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** When lint conflicts with a requested change, the bot asks in the thread and the branch head holds until the requester answers.
 - **Boundaries.** T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
 
+### Follow a task merge request in one status message
+
+- **Ask.** See a task MR's state in the thread without a new message for each pipeline step.
+- **Variants.** Watch passes, merge or close, an end where a person must act, a restart with a saved message, an MR opened before the switch, and the switch off.
+- **Entry point.** Publish a task MR with `CODING_MR_STATUS=on`.
+- **Source of truth.** [The status message](sandbox.md#the-status-message).
+- **Prerequisites.** `CODING_PUBLISH=on` and `CODING_MR_STATUS=on`.
+- **Checks.** T1 exercises the record from a confirmed publication that created the merge request and its recovery (also after a lost creation answer, before the pending publication goes and before a stop removes it; an update adds no record), the text per state, a cleared hash before a changed edit, a pending publication of another project that leaves a merge request to the pass, the head pipeline of a merged merge request, a skipped identical edit, the 10-minute read throttle and per-pass bound counted in reads, a stop when fenced, one notice at merge or close and its retry when it surely did not reach the adapter, a record that ends only once its message shows it, the watch's ends with and without a record, the adapter endpoint with its saved-timestamp check and its installation check before each write, and the configuration. T3 `application` checks the table, its grants, the merge request notice claim release and the migrations. [Status tests](../apps/agent/test/application/mr-status.test.ts) · [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Adapter tests](../apps/slack/test/native-mr-status.test.ts)
+- **Observable success.** One app message per task MR, edited in place; a new message only when a person must act and once at merge or close.
+- **Boundaries.** No stub scenario: the message needs a published task MR, and a stub scenario takes no tool. T5 `coding-babysit.json` checks it through a real pipeline watch. Comments are counted, never read.
+
 ### Accept a verification item on a published change
 
 - **Ask.** Accept the missing case or a failure proven on the target branch for this merge request.

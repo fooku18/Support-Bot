@@ -26,7 +26,7 @@ import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
 import { botUserMention, withoutAttribution } from '../contracts/slack-message-content.js';
 import { planReplyFeedback } from '../contracts/plan-confirmation.js';
-import { SLACK_TS_PATTERN } from '../contracts/task-key.js';
+import { parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from '../contracts/task-key.js';
 import { SLACK_READ_TS } from '../contracts/slack-messages.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
@@ -70,6 +70,7 @@ import {
   atMostEvery,
   fail,
   digest,
+  notSent,
   reason,
   underTaskLock,
 } from './agent-support.js';
@@ -121,7 +122,10 @@ import {
 } from '../domain/sandbox/route.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { sameModelConversation } from '../contracts/model-catalog.js';
-import type { CiWatchHooks, FixAdmission } from './bindings/ci-watch.js';
+import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
+import type { MergeRequestStatusHooks } from './bindings/mr-status.js';
+import type { MergeRequestKey, MergeRequestRow } from '../infrastructure/storage/merge-requests.js';
+import type { MergeRequestInputs } from '../domain/publication/mr-status.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
 import { publicationLine } from '../domain/delivery/long-answer.js';
@@ -254,22 +258,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ciWatch || completeTasks
       ? async (provider: SandboxProvider) => {
           // The pass never throws; the sweep runs after it in any case.
-          if (ciWatch)
-            await ciWatch.poller.pass(watchHooks()).catch((error: unknown) => {
-              options.log.warn(`ci watch pass failed reason=${reason(error)}`);
-            });
+          if (ciWatch) await watchPass(ciWatch);
           await completeTasks?.(provider, (id) => running.has(id));
         }
       : undefined;
   // Without a sandbox the watch still runs: it reports an ended watch, so
   // its record goes and retention can remove the workspace (C-R4-03); fix
   // admission waits for the sandbox (G-R2-01).
-  const watchOnly = ciWatch
-    ? () =>
-        ciWatch.poller.pass(watchHooks()).catch((error: unknown) => {
-          options.log.warn(`ci watch pass failed reason=${reason(error)}`);
-        })
-    : undefined;
+  const watchOnly = ciWatch ? () => watchPass(ciWatch) : undefined;
+  /** The pipeline watch, then (`CODING_MR_STATUS=on`) the status pass. Never throws. */
+  async function watchPass(watch: NonNullable<typeof ciWatch>) {
+    await watch.poller.pass(watchHooks()).catch((error: unknown) => {
+      options.log.warn(`ci watch pass failed reason=${reason(error)}`);
+    });
+    // A fence or a close during the watch's reads: no status pass starts.
+    if (!watch.status || admissionRefusal()) return;
+    await watch.status.pass(mergeRequestHooks()).catch((error: unknown) => {
+      options.log.warn(`mr status pass failed reason=${reason(error)}`);
+    });
+  }
   const sandboxSweep = sandboxRuntime
     ? setInterval(() => {
         if (!admissionRefusal()) track(sandboxRuntime.pass(afterSweep, watchOnly));
@@ -661,10 +668,28 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                         },
                         items,
                       ),
-                    confirmed: (slug: string) =>
-                      ciWatch.poller.published(digest(r.task_key), slug, r.run_id),
+                    confirmed: async (slug: string, created: boolean) => {
+                      // The merge request is recorded while the pending
+                      // record still is: a failure throws, and the
+                      // recovery records it and starts the watch.
+                      await ciWatch.status?.opened(
+                        options.pool,
+                        digest(r.task_key),
+                        r.task_key,
+                        slug,
+                        r.run_id,
+                        created,
+                      );
+                      return ciWatch.poller.published(digest(r.task_key), slug, r.run_id);
+                    },
                     abandon: (slug: string) =>
                       ciWatch.poller.abandon(digest(r.task_key), slug, r.run_id),
+                    ...(ciWatch.status
+                      ? {
+                          reopened: (mr: MergeRequestKey) =>
+                            ciWatch.status!.reopen(options.pool, mr),
+                        }
+                      : {}),
                   },
                 }
               : {}),
@@ -2144,9 +2169,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * send is never retried (C-R6-03).
    */
   async function watchReport(
-    watch: CiWatch | PendingWatch | { thread: WatchThread },
+    watch: CiWatch | PendingWatch | { thread: TaskIdentity },
     key: string,
     text: string,
+    {
+      mergeRequest = false,
+      withdrawing = false,
+    }: {
+      /**
+       * A task merge request's merge or close notice (`notice:mr-status:`):
+       * a send that surely did not reach the adapter frees its claim and
+       * throws, so the caller tries again; any other failure still counts
+       * as sent.
+       */
+      mergeRequest?: boolean;
+      /** Posted only when it withdraws a fix run's open question. */
+      withdrawing?: boolean;
+    } = {},
   ) {
     const send = options.send;
     const taskKey = buildTaskKey(watch.thread);
@@ -2154,10 +2193,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!r) return;
     // Before the report (also one that is refused): the question is never
     // left open after its watch (C-R10-02).
-    const notice =
-      'ended' in watch && (await withdrawFixQuestion(r, watch))
-        ? `${text} ${FIX_QUESTION_WITHDRAWN}`
-        : text;
+    const withdrawn = 'ended' in watch && (await withdrawFixQuestion(r, watch));
+    // The status message shows this end already: nothing to withdraw, no report.
+    if (withdrawing && !withdrawn) return;
+    const notice = withdrawn ? `${text} ${FIX_QUESTION_WITHDRAWN}` : text;
     try {
       await authorize(r, 'task.read');
     } catch (error) {
@@ -2176,7 +2215,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return;
     }
     if (!send) return;
-    const action = `notice:ci-watch:${digest(key)}`;
+    const kind = mergeRequest ? 'mr-status' : 'ci-watch';
+    const action = `notice:${kind}:${digest(key)}`;
     // Once per thread: also when another request took the thread meanwhile.
     const reported = await options.pool.query(
       'SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q ON q.run_id=a.run_id WHERE q.task_key=$1 AND a.action=$2',
@@ -2205,10 +2245,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         text: notice,
       });
       if (sent.ts) await admit(r, `ack:${action}`);
-      else options.log.warn(`native notice unconfirmed run_id=${r.run_id} notice=ci-watch`);
+      else options.log.warn(`native notice unconfirmed run_id=${r.run_id} notice=${kind}`);
     } catch (error) {
+      if (mergeRequest && notSent(error)) {
+        await options.pool.query('SELECT native_agents.release_notice_claim($1,$2)', [
+          r.run_id,
+          action,
+        ]);
+        throw error;
+      }
       options.log.warn(
-        `native notice unconfirmed run_id=${r.run_id} notice=ci-watch reason=${reason(error)}`,
+        `native notice unconfirmed run_id=${r.run_id} notice=${kind} reason=${reason(error)}`,
       );
     }
   }
@@ -2534,7 +2581,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const found = (
           await options.pool.query<{
             outcome: string;
-            evidence: { commit?: unknown; publicationId?: string } | null;
+            evidence: { commit?: unknown; publicationId?: string; created?: unknown } | null;
           }>(
             'SELECT outcome,evidence FROM native_agents.publications WHERE run_id=$1 AND project=$2',
             [runId, project],
@@ -2546,10 +2593,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           outcome: found.outcome,
           commit: typeof commit === 'string' ? commit : null,
           publicationId: found.evidence?.publicationId,
+          created: found.evidence?.created === true,
         };
       },
       uncertain: (thread) => hasUncertainPublication(options.pool, buildTaskKey(thread)),
-      report: (_workspaceId, watch, key, text) => watchReport(watch, key, text),
+      report: (_workspaceId, watch, key, text, report) =>
+        watchReport(watch, key, text, { withdrawing: report?.withdrawing === true }),
+      ...(ciWatch?.status
+        ? {
+            status: (_workspaceId: string, watch: CiWatch, inputs: Partial<MergeRequestInputs>) =>
+              ciWatch.status!.update(watch, inputs, mergeRequestHooks()),
+            opened: (_workspaceId: string, mr: PublishedMergeRequest, thread: WatchThread) =>
+              ciWatch.status!.record(options.pool, buildTaskKey(thread), mr),
+          }
+        : {}),
       ended: (workspaceId) => {
         ciWatch?.recheck(workspaceId);
         sandboxRuntime?.provider?.watchEnded?.(workspaceId);
@@ -2565,6 +2622,62 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         );
       },
     };
+  }
+  function taskIdentity(taskKey: string): TaskIdentity {
+    const identity = parseTaskKey(taskKey);
+    if (!identity) throw new Error('the merge request names no thread');
+    return identity;
+  }
+  function mergeRequestHooks(): MergeRequestStatusHooks {
+    return {
+      db: options.pool,
+      show: showMergeRequestStatus,
+      // Once per thread and key, as the watch's reports; one that surely
+      // did not reach the adapter is sent again by a later update.
+      notice: (row, key, text) =>
+        watchReport({ thread: taskIdentity(row.taskKey) }, key, text, { mergeRequest: true }),
+      watched: (row) => {
+        const workspaceId = digest(row.taskKey);
+        return running.has(workspaceId) || !!ciWatch?.poller.reads(workspaceId, row);
+      },
+      halted: () => admissionRefusal() !== null,
+    };
+  }
+  /**
+   * Posts or edits a task merge request's status message in its thread, as
+   * the thread's current request (its authority is checked first; a refusal
+   * shows nothing). The message's timestamp, or null when refused.
+   */
+  async function showMergeRequestStatus(row: MergeRequestRow, text: string) {
+    const show = options.mergeRequestStatus;
+    const r = await threadOwner(row.taskKey);
+    if (!r || !show) return null;
+    try {
+      await authorize(r, 'task.read');
+    } catch (error) {
+      if (
+        !(error instanceof CoordinatorError) ||
+        error.status !== 409 ||
+        error.code === 'stale_owner'
+      )
+        throw error;
+      options.log.warn(
+        `native notice refused run_id=${r.run_id} notice=mr-status reason=${reason(error)}`,
+      );
+      return null;
+    }
+    const shown = await show({
+      taskKey: row.taskKey,
+      channel: r.accepted.channelId,
+      rootTs: r.accepted.rootTs,
+      requesterUserId: r.accepted.userId,
+      messageTs: r.accepted.messageTs,
+      authorBotId: r.accepted.authorBotId ?? null,
+      mergeRequest: row.mrUrl,
+      text,
+      ...(row.statusTs ? { ts: row.statusTs } : {}),
+    });
+    return typeof shown.ts === 'string' ? shown.ts : null;
   }
   async function resume(
     runId: string,

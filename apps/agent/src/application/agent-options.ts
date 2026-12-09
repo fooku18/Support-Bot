@@ -41,6 +41,24 @@ export interface NativeAgentOptions {
     text: string;
     editOnly: boolean;
   }): Promise<unknown>;
+  /**
+   * `CODING_MR_STATUS=on`: posts a task merge request's status message in
+   * its thread, or edits it at `ts`. The adapter finds a message of the
+   * same merge request (`mergeRequest`) before it posts another.
+   */
+  mergeRequestStatus?(value: {
+    taskKey: string;
+    channel: string;
+    rootTs: string;
+    requesterUserId: string;
+    /** The thread's current request, checked as for a run status line. */
+    messageTs: string;
+    authorBotId: string | null;
+    mergeRequest: string;
+    text: string;
+    /** The saved message: the adapter edits it only when it is this merge request's own. */
+    ts?: string;
+  }): Promise<{ ts?: string }>;
   pool: Pool;
   storage: MastraCompositeStore;
   /** Operational log for refused, unknown and unconfirmed outcomes. Lines carry
@@ -84,7 +102,8 @@ export interface NativeAgentOptions {
   /**
    * The adapter's delivery, for messages the agent starts itself (phase C:
    * a fix run's answer and a pipeline watch's report). Requests from Slack
-   * are presented through the transport's sender instead.
+   * are presented through the transport's sender instead. A failure that
+   * surely did not reach the adapter carries `notSent: true`.
    */
   send?: NativeAgentSender;
   /** The sandbox lifecycle's pass interval (default one minute); shorter only in tests. */

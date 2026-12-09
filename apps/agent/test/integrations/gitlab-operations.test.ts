@@ -410,6 +410,59 @@ describe('typed GitLab operations (contract v12)', () => {
     ).toBeUndefined();
   });
 
+  it("keeps a merge request's head pipeline, for a trusted read only, as its ID, commit, status and link", () => {
+    const head = {
+      id: 9,
+      sha: 'a'.repeat(40),
+      status: 'running',
+      web_url: 'https://gitlab.example/g/p/-/pipelines/9',
+      user: { id: 1, username: 'someone' },
+      detailed_status: { icon: 'status_running' },
+    };
+    const mr = {
+      iid: 7,
+      project_id: 42,
+      state: 'opened',
+      user_notes_count: 2,
+      head_pipeline: head,
+    };
+    const read = (
+      operation: 'get_merge_request' | 'list_merge_requests',
+      data: unknown,
+      headPipeline?: boolean,
+    ) =>
+      normalizeGitlabOutput({
+        operation,
+        project: 'g/p',
+        status: 'completed',
+        httpStatus: 200,
+        output: JSON.stringify(data),
+        ...(headPipeline === undefined ? {} : { headPipeline }),
+      });
+    // The model's get_merge_request answer is unchanged.
+    expect(read('get_merge_request', mr).data).toEqual({
+      iid: 7,
+      project_id: 42,
+      state: 'opened',
+      user_notes_count: 2,
+    });
+    expect(read('get_merge_request', mr, true).data).toEqual({
+      iid: 7,
+      project_id: 42,
+      state: 'opened',
+      user_notes_count: 2,
+      head_pipeline: {
+        id: 9,
+        sha: 'a'.repeat(40),
+        status: 'running',
+        web_url: 'https://gitlab.example/g/p/-/pipelines/9',
+      },
+    });
+    expect(read('list_merge_requests', [mr], true).data).toEqual([
+      { iid: 7, project_id: 42, state: 'opened', user_notes_count: 2 },
+    ]);
+  });
+
   it('bounds collections and decodes repository files explicitly', () => {
     const many = Array.from({ length: 150 }, (_, index) => ({
       id: index,

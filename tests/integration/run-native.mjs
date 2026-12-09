@@ -307,7 +307,7 @@ async function inProcessSuite() {
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
   const all =
-    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups';
+    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim';
   assert.equal(sql(migrations), all, 'fresh store migrated');
   // The publications table as the catalog shows it, its identity, and the
   // runtime's receipt grants (has_*_privilege is true for any listed one).
@@ -330,11 +330,18 @@ async function inProcessSuite() {
     'fresh store has the pre-#51 publications table',
   );
   assert.equal(sql(receipts), 't', 'fresh store grants the publication receipts');
+  // The runtime frees only a notice claim, through the function, never a row itself.
+  const noticeRelease = `SELECT has_function_privilege('native_answer','native_agents.release_notice_claim(uuid,text)','EXECUTE')
+    AND NOT has_function_privilege('public','native_agents.release_notice_claim(uuid,text)','EXECUTE')
+    AND NOT has_table_privilege('native_answer','native_agents.actions','DELETE')`;
+  assert.equal(sql(noticeRelease), 't', 'fresh store grants only the notice release');
   // A store provisioned before #51 and migrations: the empty publications
   // table is still there (the orphan), as is exports.
   const orphanOid = sql(tableOid);
   sql(`DROP TABLE native_agents.schema_migrations;
     DROP TABLE native_agents.followups;
+    DROP TABLE native_agents.merge_requests;
+    DROP FUNCTION native_agents.release_notice_claim(uuid,text);
     ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
     CREATE TABLE native_agents.exports (id text PRIMARY KEY,
       run_id uuid NOT NULL REFERENCES native_agents.requests);
@@ -345,10 +352,11 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups\n/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim\n/,
     'adopt a store from before migrations',
   );
   assert.equal(sql(migrations), all, 'adopted store migrated');
+  assert.equal(sql(noticeRelease), 't', 'adopted store grants only the notice release');
   assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
   assert.equal(sql(tableOid), orphanOid, 'orphan publications table adopted without DDL');
   assert.equal(
@@ -371,8 +379,10 @@ async function inProcessSuite() {
   assert.equal(seal, sealed, 'seal unchanged');
   // A store migrated to 0002 (after #51, after migrations) has no publications table.
   const before0003 = (table) =>
-    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups');
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim');
       DROP TABLE native_agents.followups;
+      DROP TABLE native_agents.merge_requests;
+      DROP FUNCTION native_agents.release_notice_claim(uuid,text);
       ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
       DROP TABLE native_agents.publications;
       ${table ?? ''}`);
@@ -381,7 +391,7 @@ async function inProcessSuite() {
   assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
   assert.match(
     String(added.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim\n/,
     'apply only 0003-publications',
   );
   assert.equal(sql(migrations), all, 'store migrated to 0003');
@@ -397,7 +407,7 @@ async function inProcessSuite() {
   assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
   assert.match(
     String(recreated.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim\n/,
   );
   assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
   assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
@@ -456,6 +466,8 @@ async function inProcessSuite() {
     'resume',
     'explore',
     'followups',
+    'mr-status',
+    'mr-status-cold',
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is

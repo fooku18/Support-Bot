@@ -15,6 +15,12 @@ export interface TaskMrStateOptions {
   gitlabHost: string;
   gitlab: TrustedGitlab;
   log: StageLogger;
+  /**
+   * `CODING_MR_STATUS=on`: after a reopen confirmed the task merge request
+   * open (also one found open), its status record opens again. A failure
+   * throws.
+   */
+  reopened?(mr: { host: string; projectId: number; mrIid: number }): Promise<void>;
 }
 
 export class TaskMrStateRefusal extends Error {
@@ -125,9 +131,20 @@ async function changeOne(
   }
   const { from, to } = MERGE_REQUEST_STATE_CHANGES[event];
   const words = WORDS[event];
+  /** A confirmed open merge request's status record opens again: a later merge shows. */
+  const opened = async (line: string) => {
+    if (event !== 'reopen' || !options.reopened) return line;
+    try {
+      await options.reopened({ host: intent.host, projectId: intent.projectId, mrIid: iid });
+      return line;
+    } catch (error) {
+      log('status-unrecorded');
+      return `${line} Its status message was not updated (${message(error)}); reopen_merge_request again updates it.`;
+    }
+  };
   if (before.state === to) {
     log('unchanged');
-    return `The ${what}${url} is already ${words.already}.`;
+    return opened(`The ${what}${url} is already ${words.already}.`);
   }
   if (before.state === 'merged') {
     log('merged');
@@ -162,7 +179,7 @@ async function changeOne(
   const after = state === to ? { state } : await readState(options, intent, iid);
   if ('state' in after && after.state === to) {
     log(to);
-    return `${words.did} the ${what}${url}: ${words.after}.`;
+    return opened(`${words.did} the ${what}${url}: ${words.after}.`);
   }
   log('unconfirmed');
   return `The outcome for the ${what}${url} is unconfirmed: do not try again; a person has to check it on GitLab.`;

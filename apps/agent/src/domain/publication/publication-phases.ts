@@ -264,3 +264,36 @@ export function interruptedPublications(
   if (incomplete) reports.push('Some publication evidence could not be read. Check GitLab.');
   return reports;
 }
+
+/**
+ * Whether a publication's attempt created its merge request: its last merge
+ * request write is a creation GitLab did not refuse (confirmed, or sent and
+ * unanswered). False after an update, without a write, and without a
+ * readable journal; an I/O error other than absence throws.
+ */
+export function createdMergeRequest(root: string, runId: string, publicationId: string): boolean {
+  if (!/^[\w-]+$/.test(publicationId)) return false;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(path.join(directory(root, runId), publicationId + '.json'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  let attempt: Attempt;
+  try {
+    attempt = attemptSchema.parse(JSON.parse(raw));
+  } catch {
+    return false;
+  }
+  if (
+    attempt.runId !== runId ||
+    attempt.publicationId !== publicationId ||
+    attempt.workspaceId !== path.basename(root)
+  )
+    return false;
+  const write = attempt.steps.findLast(
+    (step) => step.effect.kind === 'create' || step.effect.kind === 'update',
+  );
+  return write?.effect.kind === 'create' && write.outcome !== 'refused';
+}

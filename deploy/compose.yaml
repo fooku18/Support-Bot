@@ -71,6 +71,8 @@ services:
       # On only with test:stack:up --coding-mode babysit: draft task MRs, marked ready on green.
       CODING_MR_DRAFT: ${NATIVE_TEST_CODING_MR_DRAFT:-off}
       CODING_REVIEW: ${NATIVE_TEST_CODING_REVIEW:-off}
+      # On only with test:stack:up --coding-mode babysit: one status message per task MR.
+      CODING_MR_STATUS: ${NATIVE_TEST_CODING_MR_STATUS:-off}
       ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]

@@ -78,6 +78,7 @@ Coding is off by default. Each step has its own switch on the agent, and merged 
 | `CI_FIX_MAX_ATTEMPTS` | integer 0–10                | `0`     | The repair budget of [the pipeline watch](sandbox.md#the-pipeline-watch): at most this many fix runs per task merge request's watch. The watch itself runs and reports whenever `CODING_PUBLISH=on`; above 0 needs it |
 | `CODING_MR_DRAFT`     | `off`, `on`                 | `off`   | Also start [merge requests with no open items](sandbox.md#draft-merge-requests) in draft until their pipeline passes. Publications with open items always use drafts. Requires `CODING_PUBLISH=on`                    |
 | `CODING_MR_REVIEWERS` | comma list of usernames     | empty   | Up to 5 GitLab usernames (without `@`) the watch requests review from when it marks a draft ready; needs `CODING_MR_DRAFT=on`                                                                                         |
+| `CODING_MR_STATUS`    | `off`, `on`                 | `off`   | [One status message per task merge request](sandbox.md#the-status-message) in its thread, kept current after the pipeline watch ends. Requires `CODING_PUBLISH=on`                                                    |
 
 `FOLLOWUPS` (`off`, `on`, default `off`) turns on [scheduled follow-ups](native-answer.md#slack-and-operations).
 

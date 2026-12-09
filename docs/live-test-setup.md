@@ -48,8 +48,10 @@ store on the `native-coding` volume; `--coding-mode sandbox` also starts
 `CODING_PUBLISH=on` on the agent and the CLI runtime (the `publish` tool and
 its GitLab writes, for `coding-publish.json`); its pipeline watch reports
 each task merge request's pipeline in the thread, with no fix run.
-`--coding-mode babysit` is publish mode with `CI_FIX_MAX_ATTEMPTS=1` on the
-agent (a repair budget of one fix run, for `coding-babysit.json`). Without the flag every `up`
+`--coding-mode babysit` is publish mode with `CI_FIX_MAX_ATTEMPTS=1`,
+`CODING_MR_DRAFT=on` and `CODING_MR_STATUS=on` on the agent (a repair budget
+of one fix run, draft task MRs and one status message per task MR, for
+`coding-babysit.json`). Without the flag every `up`
 starts it with coding `off`. `up` records it in `$D/coding-mode`, and `ps` and `down` use the
 record. Only the coding scenarios need it, and the driver's `--switch-mode`
 switches it for each of them and back.
@@ -654,12 +656,14 @@ thread the agent clones the project, proposes a plan, and after a plain
 blank to a new task merge request. Its merge request pipeline fails in
 `lint`; the agent's fix run, started from the job's log, removes the blank,
 verifies and publishes a second commit to the same merge request; that
-pipeline passes, and the watch reports `CI passed: … after 1 fix run` once
-in the thread.
+pipeline passes, and the watch marks the merge request ready. The task
+merge request's one status message, posted once and edited in place,
+then ends with `CI passed: … after 1 fix run`; no other message reports
+the watch's end.
 
 - **The mode.** `test:stack:up --coding-mode babysit` (or `--switch-mode`)
   starts publish mode with `CI_FIX_MAX_ATTEMPTS=1` (a repair budget of one
-  fix run) on the agent.
+  fix run), `CODING_MR_DRAFT=on` and `CODING_MR_STATUS=on` on the agent.
 - **A runner.** The project's merge request pipelines need a runner that
   takes the `lint` job (the image `alpine:3.20`). The scenario waits up to
   40 minutes for the watch's report (`ci_watch_report_timeout`).
@@ -746,4 +750,6 @@ scenario the section must be absent.
 | `step_produced_unexpected_publication`                                           | A step without a `publication` fixture published something                                                                                                                                                                                  |
 | `ci_watch_report_timeout`                                                        | No pipeline watch report reached the thread in time: check the task MR's pipelines (a runner for `lint`?) and the agent's `ci watch` log lines                                                                                              |
 | `ci_watch_report_mismatch` / `ci_watch_reported_twice`                           | The watch ended for another reason than the fixture expects (its report says which), or reported twice                                                                                                                                      |
+| `mr_status_required`                                                             | A scenario whose watch has `statusMessage` needs `CODING_MR_STATUS=on` on the agent: start the stack with `--coding-mode babysit` (or `--switch-mode`)                                                                                      |
+| `mr_status_posted_twice` / `mr_status_not_edited`                                | The task MR got a second status message or a new one in place of the first, or the driver never saw its text change: check the agent's `mr-status` and `ci watch` log lines                                                                 |
 | `ci_fix_run_*` / `ci_fix_runs_exceeded`                                          | The watch's fix runs differ from the fixture: another number, a run that failed or published nothing, or one admitted for another message                                                                                                   |

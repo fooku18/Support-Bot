@@ -24,7 +24,8 @@ export const CODING_MODES = ['off', 'explore', 'sandbox', 'publish', 'babysit', 
  * runtime: the pipeline watch reports each task MR's pipeline, with no fix
  * run (`CI_FIX_MAX_ATTEMPTS=0`); `babysit` is `publish` with a repair budget
  * (`CI_FIX_MAX_ATTEMPTS=1`: at most one fix run per watch) and draft task
- * merge requests (`CODING_MR_DRAFT=on`), which the watch marks ready;
+ * merge requests (`CODING_MR_DRAFT=on`), which the watch marks ready, and
+ * one status message per task merge request (`CODING_MR_STATUS=on`);
  * `review` is `publish` with the reviewer run before each push
  * (`CODING_REVIEW=advise`).
  */
@@ -274,6 +275,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
           'NATIVE_TEST_CODING_PUBLISH',
           'NATIVE_TEST_CI_FIX_MAX_ATTEMPTS',
           'NATIVE_TEST_CODING_MR_DRAFT',
+          'NATIVE_TEST_CODING_MR_STATUS',
           'NATIVE_TEST_CODING_REVIEW',
           'NATIVE_GATEWAY_KEYS_FILE',
           'CLAUDE_MODELS',
@@ -316,6 +318,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
         ? {
             NATIVE_TEST_CI_FIX_MAX_ATTEMPTS: String(BABYSIT_FIX_ATTEMPTS),
             NATIVE_TEST_CODING_MR_DRAFT: 'on',
+            NATIVE_TEST_CODING_MR_STATUS: 'on',
           }
         : {}),
       ...(codingMode === 'review' ? { NATIVE_TEST_CODING_REVIEW: 'advise' } : {}),

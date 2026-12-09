@@ -2148,6 +2148,26 @@ describe("closing and reopening the thread's task merge request", () => {
     ).toEqual(['close', 'reopen']);
   });
 
+  it("opens the merge request's status record once a reopen confirmed it open", async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    await t.call('publish', publish);
+    expect(await t.text('close_merge_request', {})).toMatch(/^Closed the task merge request !1 /);
+    const reopened = vi.fn(async (_mr: { host: string; projectId: number; mrIid: number }) => {});
+    await t.nextRun({
+      watch: { begin: vi.fn(), confirmed: vi.fn(() => null), abandon: vi.fn(), reopened },
+    });
+    expect(await t.text('reopen_merge_request', {})).toMatch(
+      /^Reopened the task merge request !1 /,
+    );
+    expect(reopened).toHaveBeenCalledOnce();
+    expect(reopened).toHaveBeenCalledWith({
+      host: '127.0.0.1',
+      projectId: t.gl.mrs[0]!.project_id,
+      mrIid: 1,
+    });
+  });
+
   it('never reopens a task merge request a person closed', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

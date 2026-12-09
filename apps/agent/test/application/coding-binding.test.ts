@@ -536,6 +536,39 @@ describe('the task-completion sweep of the binding', () => {
     expect(runtimeCalls.map((c) => c.operation)).toEqual(['mark_merge_request_ready']);
   });
 
+  it("a trusted merge request read names its head pipeline (the model's read does not)", async () => {
+    const source = {
+      configuration: async () => config(true),
+      adminUrl: base,
+      adminToken: 'fixture-admin-token',
+      url: base,
+      token: 'fixture-cli-token',
+    };
+    const assignment = { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE };
+    gitlabAnswers.set('get_merge_request', {
+      status: 'completed',
+      httpStatus: 200,
+      output: JSON.stringify({
+        iid: 3,
+        project_id: 7,
+        state: 'opened',
+        head_pipeline: { id: 9, sha: 'a'.repeat(40), status: 'running', web_url: 'x', user: {} },
+      }),
+      truncated: false,
+    });
+    const read = await assignedGitlab(source, false)(
+      assignment,
+      'gitlab.example.com',
+      validateGitlabOperation('get_merge_request', { project: '7', merge_request_iid: 3 }),
+    );
+    expect((read.data as Record<string, unknown>).head_pipeline).toEqual({
+      id: 9,
+      sha: 'a'.repeat(40),
+      status: 'running',
+      web_url: 'x',
+    });
+  });
+
   it('allows the watch to clear evidence drafts with the ordinary draft setting off', async () => {
     const watchGitlab = (coding: ReturnType<typeof fixture>['coding']) =>
       (coding.watch!.poller as unknown as { options: { gitlab: AssignedGitlab } }).options.gitlab;

@@ -1237,6 +1237,11 @@ function normalizeAnswer(args: {
    * fresh page minus those rows continues the list instead of `offset`.
    */
   mergeRequestListPage?: { offset: number; token: string; returned?: readonly string[] };
+  /**
+   * Trusted reads only: `get_merge_request` also names its head pipeline (the
+   * status message reads it). The model-facing answer stays without it.
+   */
+  headPipeline?: boolean;
   /** Retention report of a streamed text body (`get_job_trace` only). */
   textMeta?: GitlabTextMeta;
 }): GitlabNormalizedResult {
@@ -1312,7 +1317,12 @@ function normalizeAnswer(args: {
     };
   }
   try {
-    const normalized = normalizeOperationPayload(args.operation, parsed, args.scope);
+    const normalized = normalizeOperationPayload(
+      args.operation,
+      parsed,
+      args.scope,
+      args.headPipeline === true,
+    );
     let data = normalized.data;
     let truncated = normalized.truncated;
     const warnings = [...base.warnings, ...normalized.warnings];
@@ -1655,6 +1665,7 @@ function normalizeOperationPayload(
   operation: GitlabTransportOperationName,
   parsed: unknown,
   scope?: string,
+  headPipeline = false,
 ): { data: unknown; truncated: boolean; warnings: string[] } {
   const warnings: string[] = [];
   // A write answers with the one object it created or changed.
@@ -1665,7 +1676,7 @@ function normalizeOperationPayload(
     throw new Error('unexpected GitLab response shape');
   if (Array.isArray(parsed)) {
     const { items, truncated } = truncateCollection(parsed);
-    const data = items.map((entry) => boundEntry(operation, entry, scope));
+    const data = items.map((entry) => boundEntry(operation, entry, scope, headPipeline));
     if (truncated)
       warnings.push(
         `collection truncated to ${MAX_COLLECTION_ITEMS} items with an explicit marker`,
@@ -1673,7 +1684,7 @@ function normalizeOperationPayload(
     return { data, truncated, warnings };
   }
   if (parsed !== null && typeof parsed === 'object') {
-    return { data: boundEntry(operation, parsed, scope), truncated: false, warnings };
+    return { data: boundEntry(operation, parsed, scope, headPipeline), truncated: false, warnings };
   }
   throw new Error('unexpected GitLab response shape');
 }
@@ -1776,6 +1787,7 @@ function boundEntry(
   operation: GitlabTransportOperationName,
   entry: unknown,
   scope?: string,
+  headPipeline = false,
 ): unknown {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
   const bounded: Record<string, unknown> = { ...(entry as Record<string, unknown>) };
@@ -1856,6 +1868,21 @@ function boundEntry(
     case 'list_merge_requests':
     case 'get_merge_request': {
       const row = pick(bounded, MR_FIELDS);
+      // A trusted read of one merge request also names its head pipeline (the
+      // status message reads it); the model's answer stays without it.
+      const head = bounded.head_pipeline;
+      if (
+        headPipeline &&
+        operation === 'get_merge_request' &&
+        typeof head === 'object' &&
+        head !== null
+      )
+        row.head_pipeline = pick(head as Record<string, unknown>, [
+          'id',
+          'sha',
+          'status',
+          'web_url',
+        ]);
       if (row.description_truncated === true)
         row.publication_footer = publicationFooter((entry as Record<string, unknown>).description);
       return row;

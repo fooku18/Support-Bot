@@ -15,6 +15,9 @@ import { buildTaskKey } from '../../src/contracts/protocol.js';
 import type { NativeAgentSender } from '../../src/application/agent-options.js';
 import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 import type { CiWatch } from '../../src/domain/publication/ci-watch.js';
+import type { MergeRequestStatusHooks } from '../../src/application/bindings/mr-status.js';
+import type { MergeRequestRow } from '../../src/infrastructure/storage/merge-requests.js';
+import * as sandboxTools from '../../src/mastra/tools/sandbox.js';
 import { setupSandboxService as setup, request, RUN } from './sandbox-service-fixture.js';
 
 afterEach(() => vi.useRealTimers());
@@ -161,6 +164,7 @@ function withWatch(watched = true) {
   let hooks: CiWatchHooks | undefined;
   const poller = {
     watched: vi.fn(() => watched),
+    reads: vi.fn(() => true),
     published: vi.fn(() => null),
     pass: vi.fn(async (given: CiWatchHooks) => {
       order.push('watch');
@@ -265,6 +269,222 @@ it('with a pipeline watch, each pass runs the watch first, then the task-complet
   await s.service.close();
 });
 
+it('without CODING_MR_STATUS the watch gets no status hooks and no status pass runs', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const shown = vi.fn();
+  const s = setup(watch.binding, { mergeRequestStatus: shown });
+  await passOnce(s);
+  expect(watch.order).toEqual(['watch', 'tasks']);
+  expect(watch.hooks().status).toBeUndefined();
+  expect(watch.hooks().opened).toBeUndefined();
+  expect(shown).not.toHaveBeenCalled();
+  expect(s.queries.some((sql) => sql.includes('merge_requests'))).toBe(false);
+  await s.service.close();
+});
+
+it('with CODING_MR_STATUS the status pass follows the watch, and the message goes through the adapter as the current request', async () => {
+  vi.useFakeTimers();
+  const watch = withWatch();
+  const order = watch.order;
+  let given: MergeRequestStatusHooks | undefined;
+  const status = {
+    pass: vi.fn(async (hooks: MergeRequestStatusHooks) => {
+      order.push('status');
+      given = hooks;
+    }),
+    update: vi.fn(async () => true),
+    opened: vi.fn(async () => true),
+    record: vi.fn(async () => {}),
+  };
+  const shown: unknown[] = [];
+  const sent: string[] = [];
+  const actions = new Set<string>();
+  const s = setup(
+    { ...watch.binding, watch: { ...watch.binding.watch, status: status as never } },
+    {
+      mergeRequestStatus: async (value) => {
+        shown.push(value);
+        return { ts: '1794740099.000009' };
+      },
+      send: async (value) => {
+        sent.push(value.text);
+        return { ts: '1794740099.000001' };
+      },
+      query: (sql, values) => {
+        if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+          return { rows: [s.row], rowCount: 1 };
+        if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q'))
+          return { rows: [], rowCount: actions.has(String(values[1])) ? 1 : 0 };
+        if (sql.startsWith('INSERT INTO native_agents.actions')) {
+          if (actions.has(String(values[1]))) return { rows: [], rowCount: 0 };
+          actions.add(String(values[1]));
+          return { rows: [{ action: values[1] }], rowCount: 1 };
+        }
+        return null;
+      },
+    },
+  );
+  await passOnce(s);
+  expect(order).toEqual(['watch', 'status', 'tasks']);
+  const row = {
+    host: 'gitlab.example.com',
+    projectId: 42,
+    mrIid: 7,
+    taskKey: s.row.task_key,
+    mrUrl: 'https://gitlab.example.com/group/app/-/merge_requests/7',
+    statusTs: null,
+  } as unknown as MergeRequestRow;
+  expect(await given!.show(row, 'Task merge request !7: draft.')).toBe('1794740099.000009');
+  expect(
+    await given!.show({ ...row, statusTs: '1794740099.000009' }, 'Task merge request !7: ready.'),
+  ).toBe('1794740099.000009');
+  expect(shown).toEqual([
+    {
+      taskKey: s.row.task_key,
+      channel: 'C1',
+      rootTs: request.rootTs,
+      requesterUserId: 'U1',
+      messageTs: request.messageTs,
+      authorBotId: null,
+      mergeRequest: row.mrUrl,
+      text: 'Task merge request !7: draft.',
+    },
+    expect.objectContaining({ ts: '1794740099.000009', text: 'Task merge request !7: ready.' }),
+  ]);
+  // The merge's one message: a notice of the thread, once per key.
+  await given!.notice(row, 'mr-status:gitlab.example.com:42:7:merged', 'was merged');
+  await given!.notice(row, 'mr-status:gitlab.example.com:42:7:merged', 'was merged');
+  expect(sent).toEqual(['was merged']);
+  // A running thread or a watch of the merge request keeps the status pass away.
+  expect(given!.watched(row)).toBe(true);
+  watch.poller.reads = vi.fn(() => false);
+  expect(given!.watched(row)).toBe(false);
+  // The watch gets the status hooks, which update the record.
+  const hooks = watch.hooks();
+  await hooks.status!(s.workspaceId, watchOf(), { draft: true });
+  expect(status.update).toHaveBeenCalledWith(watchOf(), { draft: true }, expect.anything());
+  const verified = { intent: {} as never, runId: RUN, mrIid: 7, mrUrl: row.mrUrl, created: true };
+  await hooks.opened!(s.workspaceId, verified, watchOf().thread);
+  expect(status.record).toHaveBeenCalledWith(expect.anything(), s.row.task_key, verified);
+  await s.service.close();
+});
+
+/** The service with a status binding and a send that fails as `failure` says. */
+function withStatus(failure: () => Error | null) {
+  const watch = withWatch();
+  let given: MergeRequestStatusHooks | undefined;
+  const status = {
+    pass: vi.fn(async (hooks: MergeRequestStatusHooks) => {
+      watch.order.push('status');
+      given = hooks;
+    }),
+    update: vi.fn(async () => true),
+    opened: vi.fn(async () => true),
+    record: vi.fn(async () => {}),
+  };
+  const sent: string[] = [];
+  const actions = new Set<string>();
+  const released: string[] = [];
+  const s = setup(
+    { ...watch.binding, watch: { ...watch.binding.watch, status: status as never } },
+    {
+      mergeRequestStatus: async () => ({ ts: '1794740099.000009' }),
+      send: async (value) => {
+        const error = failure();
+        if (error) throw error;
+        sent.push(value.text);
+        return { ts: '1794740099.000001' };
+      },
+      query: (sql, values) => {
+        if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+          return { rows: [s.row], rowCount: 1 };
+        if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN native_agents.requests q'))
+          return { rows: [], rowCount: actions.has(String(values[1])) ? 1 : 0 };
+        if (sql.startsWith('INSERT INTO native_agents.actions')) {
+          if (actions.has(String(values[1]))) return { rows: [], rowCount: 0 };
+          actions.add(String(values[1]));
+          return { rows: [{ action: values[1] }], rowCount: 1 };
+        }
+        if (sql.startsWith('SELECT native_agents.release_notice_claim')) {
+          released.push(String(values[1]));
+          actions.delete(String(values[1]));
+          return { rows: [{ release_notice_claim: true }], rowCount: 1 };
+        }
+        return null;
+      },
+    },
+  );
+  return { s, watch, status, sent, released, hooks: () => given! };
+}
+
+const mergeRow = (taskKey: string) =>
+  ({
+    host: 'gitlab.example.com',
+    projectId: 42,
+    mrIid: 7,
+    taskKey,
+    mrUrl: 'https://gitlab.example.com/group/app/-/merge_requests/7',
+    statusTs: null,
+  }) as unknown as MergeRequestRow;
+
+it('a merge notice that surely did not reach the adapter keeps its claim free and is sent later', async () => {
+  vi.useFakeTimers();
+  let failure: Error | null = Object.assign(new TypeError('fetch failed'), { notSent: true });
+  const t = withStatus(() => failure);
+  await passOnce(t.s);
+  const row = mergeRow(t.s.row.task_key);
+  const key = 'mr-status:gitlab.example.com:42:7:merged';
+  await expect(t.hooks().notice(row, key, 'was merged')).rejects.toThrow('fetch failed');
+  // Only a merge request notice's claim can be freed.
+  expect(t.released).toEqual([expect.stringMatching(/^notice:mr-status:[0-9a-f]{64}$/)]);
+  expect(t.sent).toEqual([]);
+  failure = null;
+  await t.hooks().notice(row, key, 'was merged');
+  await t.hooks().notice(row, key, 'was merged');
+  expect(t.sent).toEqual(['was merged']);
+  await t.s.service.close();
+});
+
+it('a merge notice whose send may have reached the adapter counts as sent', async () => {
+  vi.useFakeTimers();
+  let failure: Error | null = Object.assign(new Error('The operation was aborted due to timeout'), {
+    name: 'TimeoutError',
+  });
+  const t = withStatus(() => failure);
+  await passOnce(t.s);
+  const row = mergeRow(t.s.row.task_key);
+  const key = 'mr-status:gitlab.example.com:42:7:merged';
+  await t.hooks().notice(row, key, 'was merged');
+  failure = null;
+  await t.hooks().notice(row, key, 'was merged');
+  expect(t.released).toEqual([]);
+  expect(t.sent).toEqual([]);
+  expect(t.s.warn).toHaveBeenCalledWith(expect.stringContaining('native notice unconfirmed'));
+  await t.s.service.close();
+});
+
+it('no status pass starts, and a running one stops, once the process is fenced', async () => {
+  vi.useFakeTimers();
+  const t = withStatus(() => null);
+  // Fenced while the watch's pass reads GitLab.
+  t.watch.poller.pass.mockImplementationOnce(async () => {
+    t.watch.order.push('watch');
+    t.s.service.fence('drain');
+  });
+  await passOnce(t.s);
+  expect(t.watch.order).not.toContain('status');
+  expect(t.status.pass).not.toHaveBeenCalled();
+  t.s.service.unfence({ owner: 'drain' });
+  await passOnce(t.s);
+  expect(t.status.pass).toHaveBeenCalledOnce();
+  expect(t.hooks().halted()).toBe(false);
+  t.s.service.fence('drain');
+  expect(t.hooks().halted()).toBe(true);
+  t.s.service.unfence({ owner: 'drain' });
+  await t.s.service.close();
+});
+
 it("a watch's report goes to the thread once, as a notice of its current request, never again (C)", async () => {
   vi.useFakeTimers();
   const watch = withWatch();
@@ -314,6 +534,14 @@ it("a watch's report goes to the thread once, as a notice of its current request
   actions.add(earlier.replace(RUN, 'run-earlier'));
   await hooks.report(s.workspaceId, watchOf(), 'group__app:aaaaaaaaaaaa:passed', 'CI passed.');
   expect(sent).toHaveLength(1);
+  // An end the status message shows, reported only to withdraw a fix run's
+  // question: without one open nothing is claimed or sent.
+  actions.clear();
+  await hooks.report(s.workspaceId, watchOf(), 'group__app:aaaaaaaaaaaa:merged', 'Merged.', {
+    withdrawing: true,
+  });
+  expect(sent).toHaveLength(1);
+  expect(actions.size).toBe(0);
   await s.service.close();
 });
 
@@ -681,6 +909,90 @@ it("a fix run needs the watch's GitLab assignment in the channel, at admission a
     await r.service.close();
     expect(w.assigned).toHaveBeenCalledWith(r.workspaceId, 'group__app', expect.anything());
     expect(r.services).toHaveBeenCalledTimes(held ? 1 : 0);
+  }
+});
+
+it("a run's confirmed publication records its merge request before its pending record goes", async () => {
+  vi.useFakeTimers();
+  const w = withWatch();
+  const steps: string[] = [];
+  let record: () => Promise<boolean> = async () => true;
+  const status = {
+    pass: vi.fn(async () => {}),
+    update: vi.fn(async () => true),
+    opened: vi.fn(async (..._args: unknown[]) => {
+      steps.push('record');
+      return record();
+    }),
+    record: vi.fn(async () => {}),
+  };
+  w.poller.published.mockImplementation(() => {
+    steps.push('published');
+    return null;
+  });
+  let confirmed: ((slug: string, created: boolean) => unknown) | undefined;
+  const binding = vi
+    .spyOn(sandboxTools, 'createSandboxBinding')
+    .mockImplementation(async (options) => {
+      confirmed = options.watch?.confirmed;
+      throw new Error('end synthetic binding');
+    });
+  const admitted = () =>
+    (r.client.query.mock.calls as unknown as [string, unknown[]?][]).find(([sql]) =>
+      sql.includes('INSERT INTO native_agents.requests'),
+    )?.[1];
+  const r = setup(
+    {
+      ...w.binding,
+      prepare: async () => ({}) as never,
+      watch: { ...w.binding.watch, status: status as never },
+    },
+    {
+      storage: { getStore: async () => undefined },
+      query: (sql) =>
+        sql.startsWith('SELECT count(*)::int AS n FROM native_agents.requests')
+          ? { rows: [{ n: 1 }], rowCount: 1 }
+          : sql.startsWith('SELECT owner FROM native_agents.tasks')
+            ? admitted()
+              ? { rows: [{ owner: admitted()![3] }], rowCount: 1 }
+              : { rows: [], rowCount: 0 }
+            : sql.startsWith(
+                  'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+                ) ||
+                sql.startsWith(
+                  "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+                )
+              ? { rows: [], rowCount: 0 }
+              : null,
+    },
+  );
+  r.services.mockResolvedValue({
+    unavailable: [],
+    enabled: new Set(),
+    services: {},
+    catalog: {},
+  });
+  try {
+    await r.service.start({ ...request, eventId: 'ci-fix:group__app:100' });
+    await vi.waitFor(() => expect(confirmed).toBeDefined());
+    // The record fails: the pending record stays for the recovery.
+    record = async () => Promise.reject(new Error('Connection terminated unexpectedly'));
+    await expect(Promise.resolve(confirmed!('group__app', true))).rejects.toThrow('Connection');
+    expect(steps).toEqual(['record']);
+    record = async () => true;
+    await confirmed!('group__app', true);
+    expect(steps).toEqual(['record', 'record', 'published']);
+    expect(status.opened).toHaveBeenLastCalledWith(
+      expect.anything(),
+      r.workspaceId,
+      r.row.task_key,
+      'group__app',
+      expect.any(String),
+      true,
+    );
+  } finally {
+    binding.mockRestore();
+    await r.service.close();
   }
 });
 
@@ -1093,11 +1405,15 @@ it('a fix run whose watch a publication superseded is refused as busy under the 
 it('reads a publication receipt by run and project for the watch (C-R2-05)', async () => {
   vi.useFakeTimers();
   const watch = withWatch();
+  const evidence: { commit: string; created?: boolean } = { commit: 'b'.repeat(40) };
   const s = setup(watch.binding, {
     query: (sql, values) =>
       sql.startsWith('SELECT outcome,evidence FROM native_agents.publications')
         ? values[0] === '00000000-0000-4000-8000-0000000000a1' && values[1] === 'group/app'
-          ? { rows: [{ outcome: 'confirmed', evidence: { commit: 'b'.repeat(40) } }], rowCount: 1 }
+          ? {
+              rows: [{ outcome: 'confirmed', evidence }],
+              rowCount: 1,
+            }
           : { rows: [], rowCount: 0 }
         : null,
   });
@@ -1105,6 +1421,13 @@ it('reads a publication receipt by run and project for the watch (C-R2-05)', asy
   expect(await watch.hooks().receipt('00000000-0000-4000-8000-0000000000a1', 'group/app')).toEqual({
     outcome: 'confirmed',
     commit: 'b'.repeat(40),
+    created: false,
+  });
+  evidence.created = true;
+  expect(await watch.hooks().receipt('00000000-0000-4000-8000-0000000000a1', 'group/app')).toEqual({
+    outcome: 'confirmed',
+    commit: 'b'.repeat(40),
+    created: true,
   });
   expect(
     await watch.hooks().receipt('00000000-0000-4000-8000-0000000000a2', 'group/app'),
