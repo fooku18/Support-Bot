@@ -80,7 +80,7 @@ same rules, except where a rule says "stub suite only".
 - **Atlassian:** read-only through the test Atlassian instance (the test site,
   scoped Jira and Confluence read tokens) only. Never use an unscoped or MCP
   token, and never write to Jira or Confluence. Assert only the fixture facts
-  recorded in the scenario files (see [atlassian.md](atlassian.md)).
+  recorded in the scenario files and `.env.e2e` (see [atlassian.md](atlassian.md)).
 - **Datadog:** read-only through the test Datadog instance (a PAT or SAT with
   `mcp_read` plus read scopes only). Use a dedicated test token scoped to test data. Never use a token with `mcp_write` or any `*_write` scope,
   or any API or application key, never write to Datadog, and assert only
@@ -99,8 +99,8 @@ same rules, except where a rule says "stub suite only".
   `E2E_OPSGENIE_SCHEDULE`, never people, alerts or other account content
   (see [opsgenie.md](opsgenie.md)).
 - **Slack tool:** the test app's bot token through the test settings
-  service's Slack instance only. Look up only the fixture users named in the
-  scenario files. The current scenario only looks up a user. Never list the
+  service's Slack instance only. Look up only the fixture user named in
+  `.env.e2e`. The current scenario only looks up a user. Never list the
   directory. Any authorized search is limited to a scenario's fixture phrase
   in public channels only (see [slack-tool.md](slack-tool.md)).
 - **Model:** only the direct provider route and model in the designated

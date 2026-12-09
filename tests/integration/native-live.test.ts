@@ -195,6 +195,21 @@ it('qualifies the stub table only when Slack returns the cells matching the reta
   expect(check([{ type: 'table', rows: [rows[0], [emptyCell, rows[1]![1]]] }], blank).sha256).toBe(
     hash(blank),
   );
+  // A model may write the short separator and put text around the table.
+  const paragraph = (text: string) => ({
+    type: 'rich_text',
+    elements: [{ type: 'rich_text_section', elements: [{ type: 'text', text }] }],
+  });
+  const compact = text.replace('| --- | --- |', '|---|---|');
+  for (const table of [text, compact]) {
+    expect(check([{ type: 'table', rows }], table).sha256).toBe(hash(table));
+    const answer = `One service.\n\n${table}\n\nNo failures.`;
+    const blocks = [paragraph('One service.'), { type: 'table', rows }, paragraph('No failures.')];
+    expect(check(blocks, answer).sha256).toBe(hash(answer));
+    expect(() => check(blocks, answer.replace('No failures', 'Two failures'))).toThrow(
+      'delivery_bytes_mismatch',
+    );
+  }
   expect(() => check([{ type: 'markdown', text }])).toThrow('expected_table_missing');
   rows[1]![1]!.text = 'Changed';
   expect(() => check([{ type: 'table', rows }])).toThrow('delivery_bytes_mismatch');
@@ -964,6 +979,25 @@ describe('native live driver', () => {
     expect(resolveScenarioFixtures({ projectId: '{{opsgenie.target}}' }, opsgenie)).toEqual({
       projectId: '@opsgenie-team_alpha',
     });
+  });
+  it('fills the service-tools fixtures from .env.e2e and blocks a missing value', () => {
+    const values = {
+      E2E_CONFLUENCE_PAGE_ID: '123456',
+      E2E_SLACK_USER_ID: 'U0123456789',
+      E2E_SLACK_USER_NAME: "Zoë O'Example",
+    };
+    const raw = JSON.parse(fs.readFileSync('tests/live/scenarios/service-tools.json', 'utf8'));
+    const resolved = validateScenario(resolveScenarioFixtures(raw, values));
+    expect(JSON.stringify(resolved)).not.toContain('{{');
+    expect(resolved.steps[1].contains).toEqual(['123456', 'lunar lighthouse handoff']);
+    expect(resolved.steps[1].prompt).not.toContain('123456');
+    expect(resolved.steps[4].prompt).toContain('the Slack user U0123456789 ');
+    expect(resolved.steps[4].contains).toEqual(["Zoë O'Example"]);
+    for (const name of Object.keys(values))
+      for (const value of ['', '<operator: value>'])
+        expect(() => resolveScenarioFixtures(raw, { ...values, [name]: value })).toThrow(
+          exactly(`missing_${name}`),
+        );
   });
   it('never retries uncertain Slack writes and never includes raw errors or credentials', async () => {
     let calls = 0;

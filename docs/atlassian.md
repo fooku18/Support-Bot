@@ -172,7 +172,8 @@ For the T5 fixture, an operator creates one issue in the approved test Jira
 project with the summary `lunar lighthouse handoff`, and publishes one page
 in the approved test Confluence space with the same title. Use synthetic
 content. Verify that the token account can open both. Jira assigns the issue
-key and Confluence assigns the numeric page ID. If they differ from the
-expected values in `tests/live/scenarios/service-tools.json`, record the
-operator-confirmed key and ID there before running T5. Keep the discovery
-prompts free of those identifiers.
+key and Confluence assigns the numeric page ID. The operator puts the page ID
+into `.env.e2e` as `E2E_CONFLUENCE_PAGE_ID`. If the issue key differs from the
+one in `tests/live/scenarios/service-tools.json`, record the operator-confirmed
+key there before running T5. Keep the discovery prompts free of those
+identifiers.
