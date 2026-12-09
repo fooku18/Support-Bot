@@ -1428,6 +1428,10 @@ change on a task merge request by mentioning the bot in a comment on it.
   once more with 5. A To-Do read that still fails costs only that action's
   new To-Dos of that pass: the other action's and the queued mentions are
   answered all the same. To-Dos are the only source; there is no webhook.
+  Several channels may share one GitLab instance (one group token): the
+  pass reads through the first of them (open task merge requests and the
+  most recently read first) that holds the instance now, so a channel that
+  gave GitLab up never keeps the others' mentions unanswered.
 - **Each To-Do once.** `native_agents.gitlab_mentions` holds one row per
   host and To-Do with its outcome, written before any reply and before the
   To-Do is marked done. A recorded To-Do is only marked done again (after a
@@ -1449,7 +1453,8 @@ change on a task merge request by mentioning the bot in a comment on it.
   thread. A record of another instance with the same token user is left to
   that instance's pass. A merge request GitLab no longer answers as
   `opened` (closed or merged since the last status refresh) gets the fixed
-  scope refusal too, before any run. An author below the Developer role in the project,
+  scope refusal too, before any run and before the author's role or the
+  thread's workspace is checked. An author below the Developer role in the project,
   inherited roles included, gets the fixed access refusal
   (`refused_access`); so does a membership GitLab doesn't answer as the
   author's own account in the `active` state (`blocked`, `ldap_blocked`
@@ -1537,7 +1542,9 @@ change on a task merge request by mentioning the bot in a comment on it.
   @user." when nothing was pushed. Whatever the run presents, a failure
   too, goes to that reply; the Slack thread gets no answer of its own. A run
   that stopped without an answer (a failed model call after `publish`, for
-  example) replies with a fixed notice and the same publication lines.
+  example) replies with a fixed notice and the same publication lines; so
+  does a run the requester stopped from Slack (`stop` or `cancel`), once,
+  besides the Slack stop's own message.
 - **Residual risk.** The thread's live sandbox keeps git-ignored files
   across runs, and the checks above don't cover them, so a mention run can
   read unpublished content a Slack run left in a git-ignored file; such

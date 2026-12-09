@@ -26,6 +26,7 @@ import {
   clearShownHash,
   recordMergeRequest,
   reopenMergeRequest,
+  saveInputs,
 } from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
 import {
@@ -3729,7 +3730,10 @@ try {
         truncated: false,
         warnings: [],
       }) as never;
-    const gitlab = async (_assignment: unknown, _host: string, operation: any) => {
+    /** The channels the pass read through; `CSTALE` gave the instance up. */
+    const readThrough = new Set<string>();
+    const gitlab = async (assignment: { channelId: string }, _host: string, operation: any) => {
+      readThrough.add(assignment.channelId);
       switch (operation.kind) {
         case 'list_todos':
           return ok(
@@ -3778,6 +3782,7 @@ try {
     const mentions = new GitlabMentions({
       storageDir: root,
       gitlab: gitlab as never,
+      holds: async (_teamId, channelId) => channelId !== 'CSTALE',
       log: { info() {}, warn() {}, error() {} },
     });
     let admission: MentionAdmission = { outcome: 'busy', reason: 'task_busy' };
@@ -3811,8 +3816,25 @@ try {
           targetBranch: 'main',
           openedRunId: result.runId,
         });
+        // Another channel of the same instance (one group token) that gave
+        // GitLab up: its task merge request, the newest, is passed over.
+        const stale = {
+          host,
+          projectId: 42,
+          mrIid: 8,
+          taskKey: buildTaskKey({ ...input, channelId: 'CSTALE' }),
+          assignmentId: 'gitlab-test',
+          canonicalPath: 'group/project',
+          mrUrl: `https://${host}/group/project/-/merge_requests/8`,
+          sourceBranch: 'support-agent/fedcba9876543210',
+          targetBranch: 'main',
+          openedRunId: result.runId,
+        };
+        await recordMergeRequest(pool, stale);
         await fs.writeFile(`${root}/gitlab-mention-run.json`, JSON.stringify(result.runId));
         await mentions.pass(hooks);
+        assert.deepEqual([...readThrough], [input.channelId]);
+        await saveInputs(pool, stale, { status: 'closed' });
         // !7 is busy (queued, its To-Do pending); !9 has no task record: one refusal.
         assert.deepEqual(sent, ['reply:scope:9', 'done:12']);
         assert.deepEqual(await records(), [

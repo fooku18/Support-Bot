@@ -163,6 +163,8 @@ export class GitlabMentions {
     private readonly options: {
       storageDir: string;
       gitlab: AssignedGitlab;
+      /** Whether the channel holds the GitLab instance `instanceId` on `host` now. */
+      holds(teamId: string, channelId: string, instanceId: string, host: string): Promise<boolean>;
       log: StageLogger;
       now?: () => number;
     },
@@ -197,11 +199,14 @@ export class GitlabMentions {
    * One channel per GitLab instance and host with an open task merge request
    * or a queued mention. A queued mention's merge request may have merged or
    * closed since: its task record names the channel, and the pass answers
-   * the mention with the fixed scope refusal.
+   * the mention with the fixed scope refusal. Several channels may share an
+   * instance (one group token): the pass reads through the first of them,
+   * open task merge requests and recent ones first, that holds the instance
+   * now. One that gave it up is passed over, so the others' To-Dos are read.
    */
   private async assignments(db: GitlabMentionHooks['db']): Promise<Assignment[]> {
     const found = await db.query<{ host: string; assignment_id: string; task_key: string }>(
-      `SELECT DISTINCT ON (host, assignment_id) host, assignment_id, task_key FROM (
+      `SELECT host, assignment_id, task_key FROM (
          SELECT host, assignment_id, task_key, updated_at, true AS open
            FROM native_agents.merge_requests WHERE status='open'
          UNION ALL
@@ -212,19 +217,38 @@ export class GitlabMentions {
           WHERE q.outcome='queued') candidates
         ORDER BY host, assignment_id, open DESC, updated_at DESC`,
     );
-    return found.rows.flatMap((row) => {
-      const thread = parseTaskKey(row.task_key);
-      return thread
-        ? [
-            {
-              host: row.host,
-              teamId: thread.teamId,
-              channelId: thread.channelId,
-              instanceId: row.assignment_id,
-            },
-          ]
-        : [];
-    });
+    const chosen = new Map<string, Assignment>();
+    const checked = new Set<string>();
+    for (const row of found.rows) {
+      const instance = JSON.stringify([row.host, row.assignment_id]);
+      const thread = chosen.has(instance) ? null : parseTaskKey(row.task_key);
+      if (!thread) continue;
+      const channel = JSON.stringify([instance, thread.teamId, thread.channelId]);
+      if (checked.has(channel)) continue;
+      checked.add(channel);
+      const candidate: Assignment = {
+        host: row.host,
+        teamId: thread.teamId,
+        channelId: thread.channelId,
+        instanceId: row.assignment_id,
+      };
+      try {
+        if (
+          await this.options.holds(
+            candidate.teamId,
+            candidate.channelId,
+            candidate.instanceId,
+            candidate.host,
+          )
+        )
+          chosen.set(instance, candidate);
+      } catch (error) {
+        this.options.log.warn(
+          `gitlab mention channel unchecked instance=${row.assignment_id} reason=${message(error)}`,
+        );
+      }
+    }
+    return [...chosen.values()];
   }
 
   private call(assignment: Assignment, operation: string, args: Record<string, unknown>) {
@@ -377,6 +401,16 @@ export class GitlabMentions {
       if (owner && (await this.own(owner)) === (await this.own(assignment))) return;
       return refuse('refused_scope', 'scope');
     }
+    // Closed or merged since the last status refresh: out of scope, as a
+    // stored one, whoever wrote the comment and whatever the thread holds.
+    const mr = ok(
+      await this.call(assignment, 'get_merge_request', {
+        project: String(todo.projectId),
+        merge_request_iid: todo.mrIid,
+      }),
+      'the merge request could not be read',
+    ) as { title?: unknown; description?: unknown; state?: unknown };
+    if (mr.state !== 'opened') return refuse('refused_scope', 'scope');
     if ((await this.access(assignment, todo.projectId, note.author.id)) < MENTION_MIN_ACCESS)
       return refuse('refused_access', 'access');
     // The author's role holds for this project only, and the run's sandbox
@@ -395,15 +429,6 @@ export class GitlabMentions {
       assignmentId: row.assignmentId,
       targetBranch: row.targetBranch,
     };
-    const mr = ok(
-      await this.call(assignment, 'get_merge_request', {
-        project: String(todo.projectId),
-        merge_request_iid: todo.mrIid,
-      }),
-      'the merge request could not be read',
-    ) as { title?: unknown; description?: unknown; state?: unknown };
-    // Closed or merged since the last status refresh: out of scope, as a stored one.
-    if (mr.state !== 'opened') return refuse('refused_scope', 'scope');
     const plan = readPlanConfirmation(
       workspacePaths(this.options.storageDir, digest(row.taskKey)),
     )?.plan;

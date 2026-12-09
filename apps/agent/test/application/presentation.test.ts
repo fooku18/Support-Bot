@@ -26,6 +26,8 @@ function fixture(
     actions?: { action: string }[];
     /** A mention run's comment (`CODING_MR_MENTIONS=on`). */
     mention?: Record<string, unknown>;
+    /** The run was stopped before its presentation (a `cancel` action). */
+    cancelled?: boolean;
   },
   policyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
@@ -33,7 +35,7 @@ function fixture(
   const actions: unknown[][] = [];
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
-      return { rows: [], rowCount: 0 };
+      return inspection.cancelled ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [], rowCount: 0 };
     if (sql.startsWith('INSERT INTO native_agents.actions')) {
@@ -67,6 +69,7 @@ function fixture(
       row: async () => row,
       admit: async () => {},
       runModel: async () => ({ key: 'fixture' }),
+      publicationReceipts: async () => inspection.publications ?? [],
     } as never,
     {
       authorize: async () => ({}),
@@ -168,6 +171,68 @@ describe('native presentation', () => {
     expect(send.mock.calls[1]![0].text).toContain(
       'Whether this change was pushed is unconfirmed: check the merge request before you ask again.',
     );
+  });
+
+  it("replies once on GitLab with the commit link when a mention run's requester stopped it from Slack", async () => {
+    const mrUrl = 'https://gitlab.example.com/group/app/-/merge_requests/3';
+    const commit = 'c'.repeat(40);
+    const mention = { host: 'gitlab.example.com', projectId: 42, mrIid: 3, noteId: 99 };
+    const f = fixture({
+      active: false,
+      cancelled: true,
+      mention,
+      // The Slack stop claimed (and acknowledged) the Slack cancel notice.
+      actions: [{ action: 'cancel' }, { action: 'notice:cancel' }, { action: 'ack:notice:cancel' }],
+      publications: [
+        {
+          run_id: runId,
+          project: 'group/app',
+          outcome: 'confirmed',
+          evidence: { publicationId: 'p1', mrIid: 3, mrUrl, commit },
+        },
+        // Another run's publication is not this reply's.
+        {
+          run_id: owner,
+          project: 'group/app',
+          outcome: 'confirmed',
+          evidence: { publicationId: 'p0', mrIid: 3, mrUrl, commit: 'd'.repeat(40) },
+        },
+      ],
+    });
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: 'gitlab-note:1234' }));
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      notice: 'notice:mention-cancel',
+      outcome: 'delivered',
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = send.mock.calls[0]![0].text;
+    expect(text).toBe(
+      'This run was stopped before it answered, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.' +
+        `\n\nPushed https://gitlab.example.com/group/app/-/commit/${commit}.`,
+    );
+    expect(text).not.toContain('d'.repeat(40));
+    // A second presentation finds the reply claimed and sends nothing.
+    const again = fixture({
+      active: false,
+      cancelled: true,
+      mention,
+      actions: [{ action: 'cancel' }, { action: 'notice:mention-cancel' }],
+    });
+    expect(await again.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      duplicate: true,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    // A Slack run stopped the same way keeps the Slack stop's claim.
+    const slack = fixture({
+      active: false,
+      cancelled: true,
+      actions: [{ action: 'cancel' }, { action: 'notice:cancel' }],
+    });
+    expect(await slack.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      duplicate: true,
+      notice: 'notice:cancel',
+    });
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('never posts the failure notice for a run that still executes', async () => {

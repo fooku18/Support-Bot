@@ -2903,7 +2903,12 @@ async function client() {
         publishingService(
           {
             status: new MergeRequestStatus({ storageDir, gitlab: watchGitlab, log }),
-            mentions: new GitlabMentions({ storageDir, gitlab: watchGitlab, log }),
+            mentions: new GitlabMentions({
+              storageDir,
+              gitlab: watchGitlab,
+              holds: async () => true,
+              log,
+            }),
             holds: async () => true,
           },
           {

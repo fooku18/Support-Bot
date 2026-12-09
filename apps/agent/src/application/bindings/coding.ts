@@ -308,6 +308,21 @@ export function nativeCoding(options: {
   const ciFix = publish ? (options.ciFixMaxAttempts ?? 0) : 0;
   const draft =
     publish && options.mrDraft === true ? { reviewers: options.mrReviewers ?? [] } : undefined;
+  /** Whether the channel holds the GitLab instance `instanceId` on `host` in `cfg`. */
+  const holds = async (
+    teamId: string,
+    channelId: string,
+    instanceId: string,
+    host: string,
+    cfg?: CoordinatorConfig,
+  ) => {
+    const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
+    return (
+      pinned !== null &&
+      pinned.instanceId === instanceId &&
+      pinned.host.trim().toLowerCase() === host
+    );
+  };
   // Publication always watches its pipelines; the budget only allows fix runs.
   const watch = tasks
     ? {
@@ -336,26 +351,10 @@ export function nativeCoding(options: {
                   'reply_to_merge_request_discussion',
                   'mark_todo_done',
                 ]),
+                holds,
                 log: createStageLogger('gitlab-mentions'),
               }),
-              holds: async (
-                teamId: string,
-                channelId: string,
-                instanceId: string,
-                host: string,
-                cfg?: CoordinatorConfig,
-              ) => {
-                const pinned = channelGitlab(
-                  cfg ?? (await options.configuration()),
-                  teamId,
-                  channelId,
-                );
-                return (
-                  pinned !== null &&
-                  pinned.instanceId === instanceId &&
-                  pinned.host.trim().toLowerCase() === host
-                );
-              },
+              holds,
             }
           : {}),
         recheck: (workspaceId: string) => tasks.recheck(workspaceId),

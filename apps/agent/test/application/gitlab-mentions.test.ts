@@ -27,6 +27,8 @@ import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths
 
 const HOST = 'gitlab.example.com';
 const TASK_KEY = 'v1:TTEAM:TTEAM:CCHAN:1700000000.000100';
+/** A thread in another channel of the same GitLab instance (one group token). */
+const STALE_KEY = 'v1:TTEAM:TTEAM:CSTALE:1700000000.000200';
 const INSTANCE = 'ti_0000000000000001';
 /** Another GitLab instance on the same host: another bot user's token. */
 const OTHER = 'ti_0000000000000002';
@@ -68,6 +70,12 @@ interface World {
   paged?: { before: number; bound?: { index: number; fits: number } };
   /** The merge request's live `state` (default: `opened`). */
   liveState?: string;
+  /**
+   * Channels of the polling instance with a task merge request, the pass's
+   * first candidate first, and whether each holds the instance now
+   * (default: `CCHAN`, which holds it).
+   */
+  channels?: Array<{ taskKey: string; holds: boolean | 'fails' }>;
 }
 
 function world(overrides: Partial<World> = {}): World {
@@ -102,9 +110,12 @@ function harness(w: World) {
   >();
   const admitted: Array<{ mention: GitlabMention; prompt: string }> = [];
   const statuses: string[] = [];
+  const channels = w.channels ?? [{ taskKey: TASK_KEY, holds: true }];
+  /** The channels asked whether they hold the instance. */
+  const held: string[] = [];
   const db: GitlabMentionHooks['db'] = {
     query: (async (sql: string, params: unknown[] = []) => {
-      if (sql.includes('SELECT DISTINCT ON'))
+      if (sql.includes(') candidates'))
         return {
           // An open task merge request, or a queued mention of a recorded one.
           rows:
@@ -114,7 +125,11 @@ function harness(w: World) {
               [...recorded.values()].some(
                 (r) => r.outcome === 'queued' && r.mrIid !== undefined && w.rows.has(r.mrIid),
               ))
-              ? [{ host: HOST, assignment_id: INSTANCE, task_key: TASK_KEY }]
+              ? channels.map(({ taskKey }) => ({
+                  host: HOST,
+                  assignment_id: INSTANCE,
+                  task_key: taskKey,
+                }))
               : [],
         };
       if (sql.includes("outcome='queued' ORDER BY"))
@@ -312,6 +327,13 @@ function harness(w: World) {
   const mentions = new GitlabMentions({
     storageDir: w.storageDir ?? '/nonexistent-coding-store',
     gitlab,
+    holds: async (teamId, channelId, instanceId, host) => {
+      expect([teamId, instanceId, host]).toEqual(['TTEAM', INSTANCE, HOST]);
+      held.push(channelId);
+      const answer = channels.find(({ taskKey }) => taskKey.split(':')[3] === channelId)!.holds;
+      if (answer === 'fails') throw new Error('the configuration is unavailable');
+      return answer;
+    },
     log: log as never,
     now: () => clock,
   });
@@ -336,6 +358,7 @@ function harness(w: World) {
     recorded,
     admitted,
     statuses,
+    held,
     pass: () => mentions.pass(hooks),
     later: () => {
       clock += MENTION_PASS_MS;
@@ -549,6 +572,36 @@ describe('the GitLab mention pass', () => {
     expect(idle.events).toEqual([]);
   });
 
+  it('reads the To-Dos through a channel that still holds a shared instance, passing over one that gave it up', async () => {
+    // The channel that gave GitLab up comes first (its task merge request
+    // was read last), on every pass; the To-Dos are read through the other.
+    for (const holds of [false, 'fails'] as const) {
+      const h = harness(
+        world({
+          admission: { outcome: 'busy', reason: 'task_busy' },
+          channels: [
+            { taskKey: STALE_KEY, holds },
+            { taskKey: TASK_KEY, holds: true },
+            { taskKey: STALE_KEY, holds },
+          ],
+        }),
+      );
+      await h.pass();
+      expect(h.held, String(holds)).toEqual(['CSTALE', 'CCHAN']);
+      expect(h.todoReads, String(holds)).toEqual([20, 20]);
+      expect(h.events, String(holds)).toEqual(['record:queued', 'admit:busy']);
+      h.later();
+      await h.pass();
+      expect(h.held, String(holds)).toEqual(['CSTALE', 'CCHAN', 'CSTALE', 'CCHAN']);
+      expect(h.events.slice(2), String(holds)).toEqual(['record:queued', 'admit:busy']);
+    }
+    // No channel holds it: no To-Do is read.
+    const none = harness(world({ channels: [{ taskKey: STALE_KEY, holds: false }] }));
+    await none.pass();
+    expect(none.todoReads).toEqual([]);
+    expect(none.events).toEqual([]);
+  });
+
   it("refuses another bot user's task merge request on the same host, never with its credential", async () => {
     const h = harness(world({ rowAssignment: OTHER, owners: new Map([[OTHER, OWN + 1]]) }));
     await h.pass();
@@ -626,6 +679,16 @@ describe('the GitLab mention pass', () => {
       await h.pass();
       expect(h.events, liveState).toEqual(['record:refused_scope', 'reply:scope', 'done:11']);
       expect(h.admitted).toEqual([]);
+      // The scope refusal, also for a Reporter or a thread holding another project.
+      for (const other of [{ access: new Map([[7, 20]]) }, { storageDir: storeWith([42, 77]) }]) {
+        const refused = harness(world({ liveState, ...other }));
+        await refused.pass();
+        expect(refused.events, liveState).toEqual([
+          'record:refused_scope',
+          'reply:scope',
+          'done:11',
+        ]);
+      }
     }
   });
 

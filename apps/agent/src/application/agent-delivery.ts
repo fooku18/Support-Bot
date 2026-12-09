@@ -59,6 +59,14 @@ export function confirmedStopPublications(
 /** A mention run's reply when it stopped without an answer. */
 const MENTION_INTERRUPTED =
   'This run stopped before it could answer, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.';
+/** A mention run's reply when it was stopped (from Slack) before it answered. */
+const MENTION_CANCELLED =
+  'This run was stopped before it answered, and it does not restart. Check the merge request, then ask again in a new comment if the change is still needed.';
+/**
+ * A mention run's cancellation reply has its own claim: a Slack stop claims
+ * `notice:cancel` for its Slack message, which must not take the GitLab reply.
+ */
+const MENTION_CANCEL_NOTICE = 'notice:mention-cancel';
 
 function interruptionNotice(
   storageDir: string | undefined,
@@ -314,21 +322,33 @@ export function createNativeAgentDelivery(
           const current = asked ? await policyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);
-          const text = cancelled
-            ? CANCEL_NOTICE
-            : question
-              ? answerPreview(
-                  [
-                    question.question,
-                    ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
-                  ].join('\n'),
-                )
-              : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
-          const action = cancelled
-            ? 'notice:cancel'
-            : question
-              ? `notice:question:${question.toolCallId}`
-              : 'notice:failure';
+          // A stopped mention run replies once on GitLab, naming each
+          // publication of the run with a confirmed one's commit link.
+          const mention = cancelled && !!r.accepted.mention;
+          const text = mention
+            ? mentionRunReply(
+                MENTION_CANCELLED,
+                (inspected.publications ?? (await receipts.publicationReceipts(r))).filter(
+                  (receipt) => receipt.run_id === r.run_id,
+                ),
+              )
+            : cancelled
+              ? CANCEL_NOTICE
+              : question
+                ? answerPreview(
+                    [
+                      question.question,
+                      ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
+                    ].join('\n'),
+                  )
+                : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
+          const action = mention
+            ? MENTION_CANCEL_NOTICE
+            : cancelled
+              ? 'notice:cancel'
+              : question
+                ? `notice:question:${question.toolCallId}`
+                : 'notice:failure';
           const post = async () => {
             const admitted = await options.pool.query(
               'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
