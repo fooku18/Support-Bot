@@ -402,7 +402,7 @@ export function digestEndedText(
 /** The fixed answers to the opt-in phrases. */
 export const DIGEST_REPLIES = {
   watching: (mrIid: number) =>
-    `Comment digests are on for task merge request !${mrIid}: new GitLab comments come to this thread in batches. Mention me with \`stop watching\` to end them.`,
+    `Comment digests are on for task merge request !${mrIid}: new GitLab comments come to this thread in batches. Mention me with \`stop watching !${mrIid}\` to end them.`,
   stopped: 'Your comment digests in this thread are off.',
   stoppedOne: (mrIid: number) => `Comment digests are off for task merge request !${mrIid}.`,
   noMergeRequest: (mrIid: number) => `This thread has no open task merge request !${mrIid}.`,
