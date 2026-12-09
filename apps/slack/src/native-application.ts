@@ -1410,7 +1410,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           owner: string;
           duplicate?: boolean;
           steered?: boolean;
+          /** A comment digest command's fixed answer (`CODING_MR_DIGESTS=on`): no run. */
+          reply?: unknown;
         };
+        if (typeof accepted.reply === 'string') {
+          await installation.slack.webClient.chat
+            .postMessage({
+              channel: event.channel,
+              thread_ts: decision.request.rootTs,
+              text: accepted.reply,
+            })
+            .catch(() => log.warn('digest command reply unconfirmed'));
+          return;
+        }
         if (accepted.steered) {
           log.info(
             `native correction ${accepted.duplicate ? 'duplicate' : 'accepted'} event_id=${eventId} run_id=${accepted.runId}`,

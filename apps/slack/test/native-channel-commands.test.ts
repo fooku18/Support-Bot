@@ -371,6 +371,30 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
+  it("posts a comment digest command's fixed answer once in the thread and presents no run", async () => {
+    const { send, calls, postMessage, responses } = await setup();
+    responses.set('/agents/start', () =>
+      Response.json({ reply: 'Comment digests are on for task merge request !7.' }),
+    );
+    for (let n = 0; n < 2; n++)
+      await send(
+        '<@UBOT> watch !7',
+        { thread_ts: '1792940000.000001', ts: '1792940000.000009' },
+        'EvSame',
+      );
+    // The phrase reaches the agent as Slack delivered it: the agent decides.
+    expect(calls.find((c) => c.path === '/agents/start')?.body).toMatchObject({
+      text: '<@UBOT> watch !7',
+      rootTs: '1792940000.000001',
+    });
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+      channel: 'C1',
+      thread_ts: '1792940000.000001',
+      text: 'Comment digests are on for task merge request !7.',
+    });
+    expect(calls.some((c) => c.path === '/agents/present')).toBe(false);
+  });
+
   it('starts an unmentioned follow-up only when the reply decider says it is meant for the bot', async () => {
     const { send, calls, responses, ack } = await setup({
       THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',

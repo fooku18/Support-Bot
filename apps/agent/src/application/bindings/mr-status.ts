@@ -40,6 +40,7 @@ import {
 } from '../../integrations/gitlab/gitlab-operations.js';
 import type { AssignedGitlab } from './task-completion.js';
 import type { PublishedMergeRequest } from './ci-watch.js';
+import type { MergeRequestDigests } from './mr-digests.js';
 
 /** How often the status pass reads one merge request. */
 export const MR_STATUS_READ_MS = 10 * 60 * 1000;
@@ -67,6 +68,13 @@ export interface MergeRequestStatusHooks {
   halted(): boolean;
 }
 
+/** What one read of a merge request showed. */
+interface StatusRead {
+  inputs: Partial<MergeRequestInputs>;
+  /** GitLab's `updated_at`, for comment digests. */
+  updatedAt: string | null;
+}
+
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).slice(0, 200);
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -81,6 +89,11 @@ export class MergeRequestStatus {
       gitlab: AssignedGitlab;
       log: StageLogger;
       now?: () => number;
+      /**
+       * `CODING_MR_DIGESTS=on`: after a read of an open merge request with
+       * digests on, its discussions when its comments changed.
+       */
+      digests?: MergeRequestDigests;
     },
   ) {
     this.now = options.now ?? Date.now;
@@ -250,18 +263,34 @@ export class MergeRequestStatus {
           continue;
         }
         reads++;
+        let read: StatusRead;
         try {
-          await this.update(row, await this.read(row), hooks);
+          read = await this.read(row);
+          await this.update(row, read.inputs, hooks);
         } catch (error) {
           this.options.log.warn(`mr status kept ${named(row)} reason=${message(error)}`);
+          continue;
         }
+        const digests = this.options.digests;
+        if (digests && read.inputs.status === 'open' && row.digest != null)
+          await digests
+            .observe(hooks.db, row, {
+              notes: read.inputs.userNotesCount ?? null,
+              updatedAt: read.updatedAt,
+            })
+            .catch((error: unknown) =>
+              this.options.log.warn(`mr digest unread ${named(row)} reason=${message(error)}`),
+            );
       }
       if (rows.length < MR_STATUS_PAGE) return;
     }
   }
 
-  /** One `get_merge_request` through the assignment the publication used. */
-  private async read(row: MergeRequestRow): Promise<Partial<MergeRequestInputs>> {
+  /**
+   * One `get_merge_request` through the assignment the publication used:
+   * what the status message shows, and GitLab's `updated_at` (for digests).
+   */
+  private async read(row: MergeRequestRow): Promise<StatusRead> {
     const thread = parseTaskKey(row.taskKey);
     if (!thread) throw new Error('the row names no thread');
     const result = await this.options.gitlab(
@@ -281,12 +310,15 @@ export class MergeRequestStatus {
       throw new Error('GitLab answered another merge request');
     const pipeline = data.head_pipeline as { status?: unknown } | null | undefined;
     return {
-      status: data.state === 'merged' ? 'merged' : data.state === 'closed' ? 'closed' : 'open',
-      draft: isDraftMergeRequest(data),
-      pipelineStatus: typeof pipeline?.status === 'string' ? pipeline.status : null,
-      ...(Number.isSafeInteger(data.user_notes_count)
-        ? { userNotesCount: data.user_notes_count as number }
-        : {}),
+      inputs: {
+        status: data.state === 'merged' ? 'merged' : data.state === 'closed' ? 'closed' : 'open',
+        draft: isDraftMergeRequest(data),
+        pipelineStatus: typeof pipeline?.status === 'string' ? pipeline.status : null,
+        ...(Number.isSafeInteger(data.user_notes_count)
+          ? { userNotesCount: data.user_notes_count as number }
+          : {}),
+      },
+      updatedAt: typeof data.updated_at === 'string' ? data.updated_at : null,
     };
   }
 }

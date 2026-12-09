@@ -224,6 +224,13 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
             SELECT substr(action, 21)::integer FROM attempt $$;
         REVOKE ALL ON FUNCTION native_agents.release_mention_reply(uuid, text, text) FROM PUBLIC`),
   },
+  {
+    // CODING_MR_DIGESTS: the comment digest of a task merge request, null
+    // while off. Nullable, so the previous image runs on the migrated store.
+    name: '0011-merge-request-digests',
+    up: (client) =>
+      client.query('ALTER TABLE native_agents.merge_requests ADD COLUMN digest jsonb'),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

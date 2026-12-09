@@ -76,7 +76,7 @@ describe('native store grants', () => {
     );
     expect(grants).toContain(publicationGrant);
     expect(grants).toContain(
-      'GRANT INSERT,UPDATE(status,draft,pipeline_status,user_notes_count,watch_text,status_ts,status_sha256,updated_at,ended_at) ON native_agents.merge_requests TO native_answer;',
+      'GRANT INSERT,UPDATE(status,draft,pipeline_status,user_notes_count,watch_text,status_ts,status_sha256,updated_at,ended_at,digest) ON native_agents.merge_requests TO native_answer;',
     );
     expect(grants).toContain(
       'GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;',

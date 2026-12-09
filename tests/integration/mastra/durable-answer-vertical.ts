@@ -24,10 +24,14 @@ import {
 } from '../../../apps/agent/src/application/bindings/mr-status.js';
 import {
   clearShownHash,
+  readMergeRequest,
   recordMergeRequest,
   reopenMergeRequest,
+  saveDigest,
   saveInputs,
 } from '../../../apps/agent/src/infrastructure/storage/merge-requests.js';
+import { MergeRequestDigests } from '../../../apps/agent/src/application/bindings/mr-digests.js';
+import { digestState } from '../../../apps/agent/src/domain/publication/mr-digest.js';
 import { SandboxRuntime } from '../../../apps/agent/src/application/bindings/sandbox-runtime.js';
 import {
   GitlabMentions,
@@ -4050,6 +4054,114 @@ try {
           pool.query('DELETE FROM native_agents.actions WHERE run_id=$1', [runId]),
         );
         return { records: 2 };
+      });
+  } else if (phase === 'mr-digests' || phase === 'mr-digests-cold') {
+    // CODING_MR_DIGESTS=on: the digest state, written by the runtime role,
+    // keeps its cursor and its pending comments across a restart (the next
+    // phase is a new process), which sends them once and ends the digest.
+    const mr = { host: 'gitlab.example.com', projectId: 42, mrIid: 27 };
+    const notices: string[] = [];
+    const ok = (operation: string, data: unknown) =>
+      ({
+        ok: true,
+        operation,
+        project: '42',
+        data,
+        pagination: {},
+        truncated: false,
+        warnings: [],
+      }) as never;
+    const created = new Date(Date.now() + 1000).toISOString();
+    const digestsAt = (now: () => number) =>
+      new MergeRequestDigests({
+        gitlab: async (_assignment, _host, operation) =>
+          ok(
+            operation.kind,
+            operation.kind === 'get_current_user'
+              ? { id: 99, username: 'taskbot' }
+              : [
+                  {
+                    id: 'd'.repeat(40),
+                    notes: [
+                      {
+                        id: 201,
+                        body: 'Please rename <b>it</b>',
+                        system: false,
+                        author: { id: 5, username: 'reviewer' },
+                        created_at: created,
+                        updated_at: created,
+                      },
+                    ],
+                  },
+                ],
+          ),
+        mentions: false,
+        log: { info() {}, warn() {}, error() {} },
+        now,
+      });
+    const hooks = {
+      db: pool,
+      notice: async (_row: unknown, key: string, text: string) => {
+        notices.push(`${key.split(':').at(-1)} ${text}`);
+      },
+      halted: () => false,
+      holds: async () => true,
+    };
+    const current = async () => {
+      const found = await readMergeRequest(pool, mr);
+      assert.ok(found);
+      return found;
+    };
+    if (phase === 'mr-digests')
+      await check('merge-request-digest-opted-in-with-a-pending-comment', async () => {
+        const input = makeInput('MR_DIGESTS', '1794740072.100072', 'mr-digests');
+        const result = (await startAndWait(input)) as any;
+        await recordMergeRequest(pool, {
+          ...mr,
+          taskKey: buildTaskKey(input),
+          assignmentId: 'gitlab-test',
+          canonicalPath: 'group/project',
+          mrUrl: 'https://gitlab.example.com/group/project/-/merge_requests/27',
+          sourceBranch: 'support-agent/0123456789abcdef',
+          targetBranch: 'main',
+          openedRunId: result.runId,
+        });
+        assert.equal((await current()).digest, null);
+        const digests = digestsAt(Date.now);
+        await digests.watch(pool, [await current()]);
+        await digests.observe(pool, await current(), { notes: 1, updatedAt: created });
+        // Read again without a change: no comment twice.
+        await digests.observe(pool, await current(), { notes: 1, updatedAt: created });
+        const state = digestState((await current()).digest);
+        assert.deepEqual(
+          state?.pending.map((entry) => [entry.noteId, entry.kind]),
+          [[201, 'new']],
+        );
+        // A write on a state that changed meanwhile is refused.
+        assert.equal(await saveDigest(pool, mr, null, null), false);
+        await digests.pass(hooks);
+        assert.deepEqual(notices, [], 'not quiet yet');
+        return { runId: result.runId };
+      });
+    else
+      await check('a-restart-sends-the-pending-digest-once-and-ends-it', async () => {
+        const later = () => Date.now() + 5 * 60 * 1000;
+        await digestsAt(later).pass(hooks);
+        await digestsAt(later).pass(hooks);
+        assert.equal(notices.length, 1);
+        assert.match(
+          notices[0]!,
+          /^0 New comments on task merge request !27 [\s\S]*- @reviewer: Please rename &lt;b&gt;it&lt;\/b&gt;$/,
+        );
+        assert.deepEqual(digestState((await current()).digest)?.pending, []);
+        assert.equal(digestState((await current()).digest)?.sequence, 1);
+        await saveInputs(pool, mr, { status: 'merged' });
+        await digestsAt(later).pass(hooks);
+        await digestsAt(later).pass(hooks);
+        assert.equal(notices.length, 2);
+        assert.match(notices[1]!, /^end Comment digests of .* stopped: it was merged\.$/);
+        assert.equal((await current()).digest, null);
+        return { notices: notices.length };
       });
   } else if (phase === 'interrupt') {
     const input = makeInput('HOLD_MODEL', '1794740040.100040', 'uncertain-process');

@@ -124,6 +124,9 @@ import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { sameModelConversation } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
 import type { MergeRequestStatusHooks } from './bindings/mr-status.js';
+import type { MergeRequestDigestHooks } from './bindings/mr-digests.js';
+import { parseMrDigestCommand } from '../contracts/mr-digest-command.js';
+import { DIGEST_REPLIES } from '../domain/publication/mr-digest.js';
 import type { MergeRequestKey, MergeRequestRow } from '../infrastructure/storage/merge-requests.js';
 import type { MergeRequestInputs } from '../domain/publication/mr-status.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
@@ -150,7 +153,7 @@ import {
   settleMention,
   unsentMentionRuns,
 } from '../infrastructure/storage/gitlab-mentions.js';
-import { readMergeRequest } from '../infrastructure/storage/merge-requests.js';
+import { readMergeRequest, threadMergeRequests } from '../infrastructure/storage/merge-requests.js';
 import { GitlabNotSentError } from '../domain/publication/publish-project.js';
 import type { MentionRefusal } from '../integrations/gitlab/gitlab-operations.js';
 import {
@@ -333,7 +336,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const watchOnly = ciWatch ? () => watchPass(ciWatch) : undefined;
   /**
    * The pipeline watch, then (`CODING_MR_STATUS=on`) the status pass, then
-   * (`CODING_MR_MENTIONS=on`) the mention pass. Never throws.
+   * (`CODING_MR_MENTIONS=on`) the mention pass, then (`CODING_MR_DIGESTS=on`)
+   * the digest pass. Never throws.
    */
   async function watchPass(watch: NonNullable<typeof ciWatch>) {
     await watch.poller.pass(watchHooks()).catch((error: unknown) => {
@@ -344,9 +348,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     await watch.status.pass(mergeRequestHooks()).catch((error: unknown) => {
       options.log.warn(`mr status pass failed reason=${reason(error)}`);
     });
-    if (!watch.mentions || admissionRefusal()) return;
-    await watch.mentions.pass(gitlabMentionHooks()).catch((error: unknown) => {
-      options.log.warn(`gitlab mention pass failed reason=${reason(error)}`);
+    if (watch.mentions && !admissionRefusal())
+      await watch.mentions.pass(gitlabMentionHooks()).catch((error: unknown) => {
+        options.log.warn(`gitlab mention pass failed reason=${reason(error)}`);
+      });
+    if (!watch.digests || admissionRefusal()) return;
+    await watch.digests.pass(mergeRequestDigestHooks()).catch((error: unknown) => {
+      options.log.warn(`mr digest pass failed reason=${reason(error)}`);
     });
   }
   const sandboxSweep = sandboxRuntime
@@ -2783,6 +2791,114 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       halted: () => admissionRefusal() !== null,
     };
   }
+  /** `CODING_MR_DIGESTS=on`: the digest pass's messages are thread notices, as a merge's. */
+  function mergeRequestDigestHooks(): MergeRequestDigestHooks {
+    const { db, notice, halted } = mergeRequestHooks();
+    return {
+      db,
+      notice,
+      halted,
+      holds: async (row) => {
+        const thread = parseTaskKey(row.taskKey);
+        const holds = ciWatch?.holds;
+        return (
+          !!thread && !!holds && holds(thread.teamId, thread.channelId, row.assignmentId, row.host)
+        );
+      },
+    };
+  }
+  /**
+   * `CODING_MR_DIGESTS=on`: a thread reply `@<bot> watch !<iid>` or
+   * `@<bot> stop watching` (`parseMrDigestCommand`) by the requester of the
+   * thread's task merge request turns its comment digests on or off; the
+   * fixed answer goes back to the thread. Null for anything else (and with
+   * the switch off): the reply is an ordinary request. No run, no model.
+   */
+  async function digestCommand(
+    accepted: NativeAgentInput,
+    newThread: boolean,
+  ): Promise<{ reply: string } | null> {
+    const digests = ciWatch?.digests;
+    if (
+      !digests ||
+      newThread ||
+      typeof accepted?.text !== 'string' ||
+      'inputFiles' in accepted ||
+      accepted.files?.length ||
+      accepted.rootTs === accepted.messageTs ||
+      !isRequesterId(accepted.userId, accepted.authorBotId ?? null)
+    )
+      return null;
+    const command = parseMrDigestCommand(accepted.text, accepted.installationId);
+    if (!command) return null;
+    let taskKey: string;
+    try {
+      taskKey = buildTaskKey(accepted);
+    } catch {
+      return null;
+    }
+    const identity: NativeAgentInput = {
+      installationId: accepted.installationId,
+      teamId: accepted.teamId,
+      channelId: accepted.channelId,
+      rootTs: accepted.rootTs,
+      eventId: accepted.eventId,
+      messageTs: accepted.messageTs,
+      userId: accepted.userId,
+      text: '',
+      canonicalText: '',
+      authorBotId: accepted.authorBotId ?? null,
+    };
+    // The author's current authority in the channel, as for a request.
+    await authorize(
+      {
+        run_id: randomUUID(),
+        task_key: taskKey,
+        owner: randomUUID(),
+        accepted: identity,
+        execution_policy_hash: '',
+      },
+      'task.start',
+      undefined,
+      true,
+    );
+    const rows = await threadMergeRequests(options.pool, taskKey);
+    const chosen =
+      command.kind === 'watch'
+        ? rows.filter((row) => row.status === 'open' && row.mrIid === command.mrIid)
+        : rows.filter((row) => row.digest != null);
+    const answer = (reply: string, outcome: string) => {
+      options.log.info(`native mr digest command kind=${command.kind} outcome=${outcome}`);
+      return { reply };
+    };
+    if (!chosen.length)
+      return command.kind === 'watch'
+        ? answer(DIGEST_REPLIES.noMergeRequest(command.mrIid), 'no_merge_request')
+        : answer(DIGEST_REPLIES.noneOn, 'none_on');
+    // Only merge requests whose opening run this person asked for: a thread
+    // may hold another requester's too.
+    const own: MergeRequestRow[] = [];
+    for (const row of chosen) {
+      const opened = (
+        await options.pool.query<{ accepted: NativeAgentInput }>(
+          'SELECT accepted FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
+          [row.openedRunId, taskKey],
+        )
+      ).rows[0]?.accepted;
+      if (
+        opened?.userId === identity.userId &&
+        (opened.authorBotId ?? null) === identity.authorBotId
+      )
+        own.push(row);
+    }
+    if (!own.length) return answer(DIGEST_REPLIES.notRequester, 'not_requester');
+    if (command.kind === 'stop') {
+      await digests.stop(options.pool, own);
+      return answer(DIGEST_REPLIES.stopped, 'stopped');
+    }
+    await digests.watch(options.pool, own);
+    return answer(DIGEST_REPLIES.watching(command.mrIid), 'watching');
+  }
   /**
    * Posts or edits a task merge request's status message in its thread, as
    * the thread's current request (its authority is checked first; a refusal
@@ -3311,6 +3427,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     start(accepted: NativeAgentInput, newThread = false) {
       return accept(() => start(accepted, undefined, false, newThread));
+    },
+    /**
+     * `CODING_MR_DIGESTS=on`: the fixed `reply` to a digest command, tried
+     * before `start`; null for an ordinary request and with the switch off.
+     */
+    digestCommand(accepted: NativeAgentInput, newThread = false) {
+      return ciWatch?.digests
+        ? accept(() => digestCommand(accepted, newThread))
+        : Promise.resolve(null);
     },
     resumeStop(accepted: NativeAgentInput, stoppedRunId?: string) {
       if (accepted.files?.length) fail('invalid_input');

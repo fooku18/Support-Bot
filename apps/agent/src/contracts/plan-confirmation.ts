@@ -27,7 +27,7 @@ const LEADING_MENTIONS = /^(?:\s*(?:<@[UW][A-Z0-9]+(?:\|[^>]*)?>|@assistant\b))+
  * `Sent using`, whitespace, one raw user mention (`<@U…>`, `<@W…>`, with or
  * without a `|label`).
  */
-const APP_ATTRIBUTION = /(?:\*Sent using\*|Sent using)\s+<@[UW][A-Z0-9]+(?:\|[^>]*)?>$/;
+export const APP_ATTRIBUTION = /(?:\*Sent using\*|Sent using)\s+<@[UW][A-Z0-9]+(?:\|[^>]*)?>$/;
 const CONFIRMATION_SUFFIX = new RegExp('^\\s+' + APP_ATTRIBUTION.source);
 const FEEDBACK_SUFFIX = new RegExp('(?:^|\\s)' + APP_ATTRIBUTION.source);
 

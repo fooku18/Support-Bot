@@ -314,6 +314,31 @@ it('requires an absolute store', () => {
   ).toThrow('absolute coding store required');
 });
 
+it('binds comment digests only with publication, status messages and their own switch', () => {
+  const watch = (switches: { publish?: boolean; mrStatus?: boolean; mrDigests?: boolean }) =>
+    nativeCoding({
+      configuration: async () => config(true),
+      storageDir: os.tmpdir(),
+      workspaceTtlDays: 7,
+      adminUrl: base,
+      adminToken: 'x',
+      url: base,
+      token: 'x',
+      sandbox: {} as never,
+      ...switches,
+    }).watch;
+  const on = watch({ publish: true, mrStatus: true, mrDigests: true });
+  expect(on?.digests).toBeDefined();
+  expect(on?.holds).toBeDefined();
+  expect(on?.mentions).toBeUndefined();
+  const off = watch({ publish: true, mrStatus: true });
+  expect(off?.status).toBeDefined();
+  expect(off).not.toHaveProperty('digests');
+  expect(off).not.toHaveProperty('holds');
+  expect(watch({ publish: true, mrDigests: true })).not.toHaveProperty('digests');
+  expect(watch({ mrStatus: true, mrDigests: true })).toBeUndefined();
+});
+
 describe('the task-completion sweep of the binding', () => {
   const WORKSPACE = 'c'.repeat(64);
   let storageDir: string;

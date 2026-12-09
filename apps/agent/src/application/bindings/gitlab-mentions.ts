@@ -90,9 +90,9 @@ const TODO_PAGE_SMALL = 5;
  * keeps the comment pending.
  */
 const DISCUSSION_PAGE_SIZES = [20, 5, 1] as const;
-const DISCUSSION_PAGE = DISCUSSION_PAGE_SIZES[0];
+export const DISCUSSION_PAGE = DISCUSSION_PAGE_SIZES[0];
 /** The most pages of `DISCUSSION_PAGE` searched for a comment. */
-const DISCUSSION_PAGES = 50;
+export const DISCUSSION_PAGES = 50;
 
 /** What the admission of a mention run decided. */
 export type MentionAdmission =
@@ -312,6 +312,51 @@ export async function sendMentionReply(steps: {
       final,
     );
   }
+}
+
+/**
+ * The `DISCUSSION_PAGE_SIZES[level]` discussions of a merge request from
+ * `offset` (a multiple of that size), read through `call` (a trusted
+ * `get_merge_request_discussions`: whole notes). A page past the runtime's
+ * answer bound is read again as pages of the next size; a single discussion
+ * past it throws. `end`: GitLab has no discussion after these; `cut`: the
+ * answer was cut off.
+ */
+export async function readDiscussionPage(
+  call: (args: Record<string, unknown>) => Promise<GitlabNormalizedResult>,
+  projectId: number,
+  mrIid: number,
+  offset: number,
+  level = 0,
+): Promise<{ discussions: unknown[]; cut: boolean; end: boolean }> {
+  const size = DISCUSSION_PAGE_SIZES[level]!;
+  let result: GitlabNormalizedResult;
+  try {
+    result = await call({
+      project: String(projectId),
+      merge_request_iid: mrIid,
+      page: offset / size + 1,
+      per_page: size,
+    });
+  } catch (error) {
+    if (!(error instanceof GitlabAnswerTooLarge)) throw error;
+    const smaller = DISCUSSION_PAGE_SIZES[level + 1];
+    if (smaller === undefined)
+      throw new Error('a discussion passes the answer bound; the comment stays pending', {
+        cause: error,
+      });
+    const page = { discussions: [] as unknown[], cut: false, end: false };
+    for (let part = offset; part < offset + size && !page.end; part += smaller) {
+      const read = await readDiscussionPage(call, projectId, mrIid, part, level + 1);
+      page.discussions.push(...read.discussions);
+      page.cut ||= read.cut;
+      page.end = read.end;
+    }
+    return page;
+  }
+  const data = ok(result, 'the discussions could not be read');
+  const discussions = Array.isArray(data) ? (data as unknown[]) : [];
+  return { discussions, cut: result.truncated, end: discussions.length < size };
 }
 
 export class GitlabMentions {
@@ -749,47 +794,14 @@ export class GitlabMentions {
     throw new Error(`the comment is not in the first ${DISCUSSION_PAGES} discussion pages`);
   }
 
-  /**
-   * The `DISCUSSION_PAGE_SIZES[level]` discussions from `offset` (a multiple
-   * of that size). A page past the runtime's answer bound is read again as
-   * pages of the next size; a single discussion past it throws, so the
-   * To-Do stays pending. `end`: GitLab has no discussion after these.
-   */
-  private async discussionPage(
-    assignment: Assignment,
-    projectId: number,
-    mrIid: number,
-    offset: number,
-    level = 0,
-  ): Promise<{ discussions: unknown[]; cut: boolean; end: boolean }> {
-    const size = DISCUSSION_PAGE_SIZES[level]!;
-    let result: GitlabNormalizedResult;
-    try {
-      result = await this.call(assignment, 'get_merge_request_discussions', {
-        project: String(projectId),
-        merge_request_iid: mrIid,
-        page: offset / size + 1,
-        per_page: size,
-      });
-    } catch (error) {
-      if (!(error instanceof GitlabAnswerTooLarge)) throw error;
-      const smaller = DISCUSSION_PAGE_SIZES[level + 1];
-      if (smaller === undefined)
-        throw new Error('a discussion passes the answer bound; the comment stays pending', {
-          cause: error,
-        });
-      const page = { discussions: [] as unknown[], cut: false, end: false };
-      for (let part = offset; part < offset + size && !page.end; part += smaller) {
-        const read = await this.discussionPage(assignment, projectId, mrIid, part, level + 1);
-        page.discussions.push(...read.discussions);
-        page.cut ||= read.cut;
-        page.end = read.end;
-      }
-      return page;
-    }
-    const data = ok(result, 'the discussions could not be read');
-    const discussions = Array.isArray(data) ? (data as unknown[]) : [];
-    return { discussions, cut: result.truncated, end: discussions.length < size };
+  /** One page of the merge request's discussions (`readDiscussionPage`). */
+  private discussionPage(assignment: Assignment, projectId: number, mrIid: number, offset: number) {
+    return readDiscussionPage(
+      (args) => this.call(assignment, 'get_merge_request_discussions', args),
+      projectId,
+      mrIid,
+      offset,
+    );
   }
 
   /** Whether the thread's workspace holds another project's repository; unreadable records do too. */

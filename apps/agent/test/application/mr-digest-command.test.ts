@@ -1,0 +1,220 @@
+/**
+ * `CODING_MR_DIGESTS=on` in the agent service: a thread reply `@<bot> watch
+ * !<iid>` or `@<bot> stop watching` by the requester of the thread's task
+ * merge request is answered with a fixed reply and starts no run; with the
+ * switch off it is an ordinary request. The digest pass follows the other
+ * passes, and its messages are thread notices.
+ */
+import { afterEach, expect, it, vi } from 'vitest';
+import type { CodingBinding } from '../../src/application/bindings/coding.js';
+import type { MergeRequestDigestHooks } from '../../src/application/bindings/mr-digests.js';
+import { DIGEST_REPLIES } from '../../src/domain/publication/mr-digest.js';
+import type { MergeRequestRow } from '../../src/infrastructure/storage/merge-requests.js';
+import { request, RUN, setupSandboxService } from './sandbox-service-fixture.js';
+
+afterEach(() => vi.useRealTimers());
+
+const reply = {
+  ...request,
+  rootTs: request.rootTs,
+  messageTs: '1794740099.000100',
+  eventId: 'EvReply',
+};
+const rowOf = (mrIid: number, extra: object = {}) => ({
+  host: 'gitlab.example.com',
+  project_id: '42',
+  mr_iid: mrIid,
+  task_key: '',
+  assignment_id: 'ti_1',
+  canonical_path: 'group/app',
+  mr_url: `https://gitlab.example.com/group/app/-/merge_requests/${mrIid}`,
+  source_branch: 'task',
+  target_branch: 'main',
+  opened_run_id: RUN,
+  status: 'open',
+  draft: false,
+  pipeline_status: null,
+  user_notes_count: 0,
+  watch_text: null,
+  status_ts: null,
+  status_sha256: null,
+  updated_at: new Date(0),
+  digest: null,
+  ...extra,
+});
+
+function setup(rows: object[], switchOn = true, opener = request.userId) {
+  const digests = {
+    watch: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    pass: vi.fn(async (_hooks: MergeRequestDigestHooks) => {}),
+  };
+  const holds = vi.fn(async () => true);
+  const watch: NonNullable<CodingBinding['watch']> = {
+    poller: {
+      pass: async () => {},
+      reads: () => false,
+      watched: () => false,
+      published: () => null,
+    } as never,
+    maxAttempts: 0,
+    recheck() {},
+    assigned: async () => true,
+    status: { pass: async () => {} } as never,
+    ...(switchOn ? { digests: digests as never, holds } : {}),
+  };
+  const actions: string[] = [];
+  const sent: string[] = [];
+  const s = setupSandboxService(
+    { publish: true, version: 'sandbox-publish-8', watch },
+    {
+      send: async (value) => {
+        sent.push(value.text);
+        return { ts: '1794740199.000001' };
+      },
+      query: (sql, values) => {
+        if (sql.includes('FROM native_agents.merge_requests') && sql.includes('WHERE task_key=$1'))
+          return {
+            rows: rows.map((row) => ({ ...row, task_key: values[0] })),
+            rowCount: rows.length,
+          };
+        if (sql.startsWith('SELECT accepted FROM native_agents.requests'))
+          return {
+            rows: [{ accepted: { ...request, userId: values[0] === RUN ? opener : 'UOTHER' } }],
+            rowCount: 1,
+          };
+        if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id'))
+          return { rows: [], rowCount: 0 };
+        if (sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r'))
+          return { rows: [s.row], rowCount: 1 };
+        if (sql.startsWith('SELECT 1 FROM native_agents.actions a JOIN'))
+          return { rows: [], rowCount: actions.includes(String(values[1])) ? 1 : 0 };
+        if (sql.startsWith('INSERT INTO native_agents.actions')) {
+          actions.push(String(values[1]));
+          return { rows: [{ action: values[1] }], rowCount: 1 };
+        }
+        return null;
+      },
+    },
+  );
+  return { s, digests, holds, sent, actions };
+}
+
+const admitted = (s: ReturnType<typeof setup>['s']) =>
+  s.connect.mock.calls.length > 0 ||
+  s.queries.some((sql) => sql.includes('INSERT INTO native_agents.requests'));
+
+it('turns digests on for the requester’s open merge request of the thread, without a run', async () => {
+  const { s, digests } = setup([rowOf(7), rowOf(8)]);
+  const result = await s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' });
+  expect(result).toEqual({ reply: DIGEST_REPLIES.watching(7) });
+  expect(digests.watch).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+    expect.objectContaining({ mrIid: 7 }),
+  ]);
+  expect(admitted(s)).toBe(false);
+  await s.service.close();
+});
+
+it.each([
+  [
+    'another merge request',
+    [rowOf(8)],
+    'watch !7',
+    request.userId,
+    DIGEST_REPLIES.noMergeRequest(7),
+  ],
+  [
+    'a merge request that ended',
+    [rowOf(7, { status: 'merged' })],
+    'watch !7',
+    request.userId,
+    DIGEST_REPLIES.noMergeRequest(7),
+  ],
+  ['a thread without one', [], 'watch !7', request.userId, DIGEST_REPLIES.noMergeRequest(7)],
+  ['another requester', [rowOf(7)], 'watch !7', 'UOTHER', DIGEST_REPLIES.notRequester],
+  ['nothing to stop', [rowOf(7)], 'stop watching', request.userId, DIGEST_REPLIES.noneOn],
+  [
+    'another requester’s stop',
+    [rowOf(7, { digest: { v: 1 } })],
+    'stop watching',
+    'UOTHER',
+    DIGEST_REPLIES.notRequester,
+  ],
+])('refuses with a fixed reply: %s', async (_case, rows, phrase, opener, text) => {
+  const { s, digests } = setup(rows, true, opener);
+  expect(await s.service.digestCommand({ ...reply, text: `<@UBOT> ${phrase}` })).toEqual({
+    reply: text,
+  });
+  expect(digests.watch).not.toHaveBeenCalled();
+  expect(digests.stop).not.toHaveBeenCalled();
+  expect(admitted(s)).toBe(false);
+  await s.service.close();
+});
+
+it('leaves the digests of another requester in the same thread on', async () => {
+  const other = { opened_run_id: '00000000-0000-4000-8000-000000000002', digest: { v: 1 } };
+  const { s, digests } = setup([rowOf(7, { digest: { v: 1 } }), rowOf(8, other)]);
+  expect(await s.service.digestCommand({ ...reply, text: '<@UBOT> stop watching' })).toEqual({
+    reply: DIGEST_REPLIES.stopped,
+  });
+  expect(digests.stop).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+    expect.objectContaining({ mrIid: 7 }),
+  ]);
+  await s.service.close();
+});
+
+it('turns the requester’s digests of the thread off', async () => {
+  const { s, digests } = setup([rowOf(7, { digest: { v: 1 } }), rowOf(8)]);
+  expect(await s.service.digestCommand({ ...reply, text: '<@UBOT> stop watching' })).toEqual({
+    reply: DIGEST_REPLIES.stopped,
+  });
+  expect(digests.stop).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+    expect.objectContaining({ mrIid: 7 }),
+  ]);
+  await s.service.close();
+});
+
+it.each([
+  ['with the switch off', false, { ...reply, text: '<@UBOT> watch !7' }],
+  ['a new message, not a thread reply', true, { ...request, text: '<@UBOT> watch !7' }],
+  ['more than the phrase', true, { ...reply, text: '<@UBOT> watch !7 and fix the typo' }],
+  ['a reply with files', true, { ...reply, text: '<@UBOT> watch !7', files: [{}] as never }],
+])('leaves it an ordinary request: %s', async (_case, switchOn, input) => {
+  const { s, digests } = setup([rowOf(7)], switchOn);
+  expect(await s.service.digestCommand(input)).toBeNull();
+  expect(digests.watch).not.toHaveBeenCalled();
+  expect(s.queries.some((sql) => sql.includes('merge_requests'))).toBe(false);
+  await s.service.close();
+});
+
+it('refuses a command whose author lost the channel, as a request', async () => {
+  const { s, digests } = setup([rowOf(7)]);
+  await expect(
+    s.service.digestCommand({ ...reply, channelId: 'C2', text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: expect.any(String) });
+  expect(digests.watch).not.toHaveBeenCalled();
+  await s.service.close();
+});
+
+it('runs the digest pass each sweep; its messages are claimed thread notices', async () => {
+  vi.useFakeTimers();
+  const { s, digests, holds, sent, actions } = setup([]);
+  s.sandbox.pass.mockImplementation(async (after?: (ready: unknown) => Promise<void>) => {
+    await after?.({ kind: 'fake' });
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(digests.pass).toHaveBeenCalledOnce();
+  const hooks = digests.pass.mock.calls[0]![0];
+  const mr = {
+    taskKey: s.row.task_key,
+    assignmentId: 'ti_1',
+    host: 'gitlab.example.com',
+  } as MergeRequestRow;
+  await hooks.notice(mr, 'mr-digest:1', 'digest text');
+  await hooks.notice(mr, 'mr-digest:1', 'digest text');
+  expect(sent).toEqual(['digest text']);
+  expect(actions[0]).toMatch(/^notice:mr-status:/);
+  expect(await hooks.holds(mr)).toBe(true);
+  expect(holds).toHaveBeenCalledWith('T1', 'C1', 'ti_1', 'gitlab.example.com');
+  await s.service.close();
+});

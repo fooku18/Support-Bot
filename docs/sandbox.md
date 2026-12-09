@@ -1656,6 +1656,55 @@ followup ms model`. The section text passes the run's redaction; HTML is escaped
 `@` in it mentions no one and no line starts with a quick action. Advise changes neither the coding run's tools nor its
 instructions, so switching it leaves the execution policy hash alone.
 
+### Comment digests
+
+With `CODING_MR_DIGESTS=on` (off by default; needs `CODING_MR_STATUS=on`) the
+requester of a task merge request can have its new GitLab comments posted in
+the thread, in batches. No model reads them.
+
+- **The opt-in.** The requester replies in the thread `@<bot> watch !<number>`,
+  exactly as the plan confirmation is recognised: the first line is the bot's
+  mention and the phrase (any case), optionally followed by a Slack app's
+  attribution. A reply with more text is an ordinary request. The number is
+  an open task merge request of this thread (its record's task key);
+  `@<bot> stop watching` ends the requester's digests in the thread. The
+  requester is the one of the run that opened the merge request. The agent answers with a
+  fixed text in the thread (also a refusal: no such merge request in this
+  thread, not the requester, nothing to stop) and starts no run. A reply
+  while a plan waits for its confirmation goes to that plan, as before. With
+  the switch off the phrase is an ordinary request.
+- **What it reads.** The state is `merge_requests.digest` (migration `0011`;
+  null is off). The status pass reads a merge request with digests on as
+  before, at most once every 10 minutes, and reads its discussions (the
+  controller read `get_merge_request_discussions` of
+  [GitLab mentions](#gitlab-mentions)) only when its comment count
+  (`user_notes_count`) or `updated_at` changed. The state holds the highest
+  note ID, and per note its `updated_at` and body hash. On the first read
+  only comments after the opt-in are new. A read that was cut off changes
+  nothing and is tried again. Like the status pass, it waits while a pipeline
+  watch or a run of the thread is active.
+- **What counts.** New comments, edits whose text changed, and a resolved
+  discussion that is open again (with its last comment). Not: system notes,
+  the token user's own comments, with `CODING_MR_MENTIONS=on` the comments
+  that mention the bot or that the mention pass recorded, and comments of a
+  discussion that was already resolved when the agent first saw them.
+- **When it sends.** A digest goes once no new comment came for 3 minutes,
+  at the latest 15 minutes after its first one, at most 10 per merge request
+  and UTC day. The digest pass after the status and mention passes sends it
+  as one thread message: grouped by discussion, with the file and line of a
+  diff comment and a link to the comment, at most 20 comments (the rest are
+  counted, as are those past 10 000 characters of text), each on one line of
+  at most 280 characters, with `&`, `<`, `>` and Markdown markup escaped, so
+  a comment notifies no one and no link hides its address. Each digest is a thread notice with its own key: a send that
+  surely did not reach the adapter is tried again, any other is never sent
+  twice.
+- **When it ends.** `stop watching`, a merge, a close, 7 days without a
+  digest (counted from the opt-in, or a repeated `watch`, or the last
+  digest), or when the channel no longer holds the GitLab instance that
+  opened the merge request. Except for `stop watching`, one fixed note in the
+  thread says that the digests stopped and why. Comments still waiting then
+  are dropped.
+
 ## `admin-cli sandbox-check`
 
 The deployment's self-test of the sandbox path: run from the runtime image as

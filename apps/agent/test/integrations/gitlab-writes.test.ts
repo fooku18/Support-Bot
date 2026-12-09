@@ -1296,6 +1296,8 @@ describe('the operations of GitLab mentions (contract v13)', () => {
             system: false,
             resolvable: true,
             resolved: false,
+            created_at: '2026-12-09T10:00:00.000Z',
+            updated_at: '2026-12-09T10:05:00.000Z',
             author: { id: 9, username: 'dev' },
             position: { new_path: 'src/a.ts', new_line: 4, old_path: 'src/a.ts', old_line: null },
           },
@@ -1366,6 +1368,8 @@ describe('the operations of GitLab mentions (contract v13)', () => {
       system: false,
       resolvable: true,
       resolved: false,
+      created_at: '2026-12-09T10:00:00.000Z',
+      updated_at: '2026-12-09T10:05:00.000Z',
       author: { id: 9, username: 'dev' },
       position: { new_path: 'src/a.ts', new_line: 4 },
     });

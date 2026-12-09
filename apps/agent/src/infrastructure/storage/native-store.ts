@@ -27,7 +27,7 @@ const APPLICATION_GRANTS = `
     GRANT INSERT,UPDATE(outcome,slack_ts) ON native_agents.deliveries TO native_answer;
     GRANT INSERT,UPDATE(outcome,evidence) ON native_agents.publications TO native_answer;
     GRANT INSERT,UPDATE(state,instruction,due_at,occurrences) ON native_agents.followups TO native_answer;
-    GRANT INSERT,UPDATE(status,draft,pipeline_status,user_notes_count,watch_text,status_ts,status_sha256,updated_at,ended_at) ON native_agents.merge_requests TO native_answer;
+    GRANT INSERT,UPDATE(status,draft,pipeline_status,user_notes_count,watch_text,status_ts,status_sha256,updated_at,ended_at,digest) ON native_agents.merge_requests TO native_answer;
     GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;
     GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;
     GRANT EXECUTE ON FUNCTION native_agents.release_mention_reply(uuid,text,text) TO native_answer;`;
@@ -120,7 +120,7 @@ export async function checkNativeStorage(pool: Pool) {
         has_table_privilege(current_user,'native_agents.merge_requests','INSERT') AS mr_insert,
         (SELECT bool_and(has_column_privilege(current_user,'native_agents.merge_requests',c,'UPDATE'))
           FROM unnest(ARRAY['status','draft','pipeline_status','user_notes_count','watch_text',
-            'status_ts','status_sha256','updated_at','ended_at']) AS c) AS mr_update,
+            'status_ts','status_sha256','updated_at','ended_at','digest']) AS c) AS mr_update,
         has_function_privilege(current_user,'native_agents.release_notice_claim(uuid,text)','EXECUTE') AS notice_release,
         has_table_privilege(current_user,'native_agents.gitlab_mentions','INSERT') AS mention_insert,
         has_column_privilege(current_user,'native_agents.gitlab_mentions','outcome','UPDATE') AS mention_outcome,

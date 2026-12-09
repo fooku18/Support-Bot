@@ -29,13 +29,15 @@ export interface MergeRequestRow extends MergeRequestRecord, MergeRequestInputs 
   statusSha256: string | null;
   /** The last read (or attempt) of the merge request. */
   updatedAt: Date;
+  /** `CODING_MR_DIGESTS=on`: the comment digest's state; null (or absent) while off. */
+  digest?: unknown;
 }
 
 type Db = Pick<Pool, 'query'>;
 
 const COLUMNS = `host, project_id, mr_iid, task_key, assignment_id, canonical_path, mr_url,
   source_branch, target_branch, opened_run_id, status, draft, pipeline_status, user_notes_count,
-  watch_text, status_ts, status_sha256, updated_at`;
+  watch_text, status_ts, status_sha256, updated_at, digest`;
 
 interface Raw {
   host: string;
@@ -56,6 +58,7 @@ interface Raw {
   status_ts: string | null;
   status_sha256: string | null;
   updated_at: Date;
+  digest: unknown;
 }
 
 function row(raw: Raw): MergeRequestRow {
@@ -78,6 +81,7 @@ function row(raw: Raw): MergeRequestRow {
     statusTs: raw.status_ts,
     statusSha256: raw.status_sha256,
     updatedAt: raw.updated_at,
+    digest: raw.digest ?? null,
   };
 }
 
@@ -223,4 +227,46 @@ export async function saveShown(
      WHERE host=$1 AND project_id=$2 AND mr_iid=$3`,
     [...key(mr), ts, sha256],
   );
+}
+
+/**
+ * `CODING_MR_DIGESTS=on`: replaces the digest state (null: off) while it is
+ * still `expected` (null: off). False when another write changed it first.
+ */
+export async function saveDigest(
+  db: Db,
+  mr: MergeRequestKey,
+  expected: unknown,
+  next: unknown,
+): Promise<boolean> {
+  const found = await db.query(
+    `UPDATE native_agents.merge_requests SET digest=$5::jsonb
+     WHERE host=$1 AND project_id=$2 AND mr_iid=$3 AND digest IS NOT DISTINCT FROM $4::jsonb`,
+    [
+      ...key(mr),
+      expected === null ? null : JSON.stringify(expected),
+      next === null ? null : JSON.stringify(next),
+    ],
+  );
+  return found.rowCount === 1;
+}
+
+/** `CODING_MR_DIGESTS=on`: up to `limit` rows with digests on. */
+export async function digestMergeRequests(db: Db, limit: number): Promise<MergeRequestRow[]> {
+  const found = await db.query<Raw>(
+    `SELECT ${COLUMNS} FROM native_agents.merge_requests
+     WHERE digest IS NOT NULL ORDER BY host, project_id, mr_iid LIMIT $1`,
+    [limit],
+  );
+  return found.rows.map(row);
+}
+
+/** The task merge requests of a thread. */
+export async function threadMergeRequests(db: Db, taskKey: string): Promise<MergeRequestRow[]> {
+  const found = await db.query<Raw>(
+    `SELECT ${COLUMNS} FROM native_agents.merge_requests
+     WHERE task_key=$1 ORDER BY host, project_id, mr_iid`,
+    [taskKey],
+  );
+  return found.rows.map(row);
 }

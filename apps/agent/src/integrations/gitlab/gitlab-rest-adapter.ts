@@ -1896,7 +1896,7 @@ const MAX_NOTE_BODY = 1_000_000;
 function discussionNote(note: unknown, unbounded = false): unknown {
   if (note === null || typeof note !== 'object' || Array.isArray(note)) return note;
   const entry = note as Record<string, unknown>;
-  const out = pick(entry, ['id', 'system', 'resolvable', 'resolved', 'created_at']);
+  const out = pick(entry, ['id', 'system', 'resolvable', 'resolved', 'created_at', 'updated_at']);
   if (typeof entry.body === 'string') {
     const { text, truncated } = truncateText(
       entry.body,

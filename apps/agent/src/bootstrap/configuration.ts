@@ -69,6 +69,11 @@ export type CodingConfiguration =
        * task merge request starts a run that changes it and replies there.
        */
       mrMentions: boolean;
+      /**
+       * `CODING_MR_DIGESTS=on`: the requester can opt in to digests of new
+       * comments on a task merge request, posted in the thread.
+       */
+      mrDigests: boolean;
     };
 
 export interface AgentConfiguration {
@@ -133,6 +138,9 @@ export function codingConfiguration(
   const mrMentions = choice(env, 'CODING_MR_MENTIONS', ['off', 'on'] as const, 'off');
   if (mrMentions === 'on' && mrStatus !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_MENTIONS=on requires CODING_MR_STATUS=on');
+  const mrDigests = choice(env, 'CODING_MR_DIGESTS', ['off', 'on'] as const, 'off');
+  if (mrDigests === 'on' && mrStatus !== 'on')
+    throw new RuntimeConfigurationError('CODING_MR_DIGESTS=on requires CODING_MR_STATUS=on');
   const mrReviewers = reviewers(env);
   if (mrReviewers.length > 0 && mrDraft !== 'on')
     throw new RuntimeConfigurationError('CODING_MR_REVIEWERS requires CODING_MR_DRAFT=on');
@@ -162,6 +170,7 @@ export function codingConfiguration(
     review: review === 'advise',
     mrStatus: mrStatus === 'on',
     mrMentions: mrMentions === 'on',
+    mrDigests: mrDigests === 'on',
   };
 }
 
