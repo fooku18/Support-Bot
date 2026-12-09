@@ -151,6 +151,8 @@ import {
   unsentMentionRuns,
 } from '../infrastructure/storage/gitlab-mentions.js';
 import { readMergeRequest } from '../infrastructure/storage/merge-requests.js';
+import { GitlabNotSentError } from '../domain/publication/publish-project.js';
+import type { MentionRefusal } from '../integrations/gitlab/gitlab-operations.js';
 import {
   FOLLOWUP_GRACE_MS,
   FOLLOWUP_PENDING_MAX,
@@ -2895,97 +2897,104 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     return presentMentionRun({
       runId: r.run_id,
       present: () => delivery.present(r.run_id, actor, owner, mentionSender(r, mention)),
-      // The same claim as the run's answer: one reply per run. It withholds
-      // a retained answer, so the thread's later mentions don't wait on it.
-      claim: () =>
-        claimMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId, true),
       refuse: async (refusal) => {
-        const mentions = ciWatch?.mentions;
-        if (!mentions) throw new Error('mentions are off');
-        const tracked = await readMergeRequest(options.pool, mention).catch(() => null);
-        const current =
-          tracked?.status === 'open' &&
-          tracked.taskKey === r.task_key &&
-          tracked.assignmentId === mention.assignmentId;
-        // The run pushed to this merge request already: the refusal names
-        // its commit, through the guarded reply of an open task merge
-        // request. The run's answer stays withheld.
-        const body =
-          current &&
-          mentionRefusalReply(
-            refusal,
-            r.run_id,
-            tracked.mrUrl,
-            await publicationReceipts(r).catch(() => []),
-          );
-        const noteId = await mentions.replyToRun(
-          r.task_key,
-          mention,
-          body ? { body } : { refusal },
-        );
-        options.log.info(
-          `native mention reply run_id=${r.run_id} note=${noteId} refusal=${refusal}`,
-        );
-        await settleMention(options.pool, r.run_id, 'failed');
-        if (current) await mentionReplied(r, mention, tracked);
+        await mentionReply(r, mention, { refusal });
       },
       log: options.log,
     });
   }
-  /**
-   * A mention run's answer and notices: one reply in the comment's GitLab
-   * discussion per run (`gitlab-reply:<note>`, claimed before the send, so
-   * an uncertain send is never repeated), only while the merge request is
-   * still this thread's open task merge request of the same assignment. A
-   * reply that never went to the runtime, or that the runtime refused before
-   * its POST, gives the claim back: the answer (or the cancellation or
-   * interruption notice) is sent again by the next pass,
-   * `MENTION_REPLY_ATTEMPTS` times, and a final refusal or the last attempt
-   * ends in the fixed refusal.
-   */
+  /** A mention run's answer and notices: its GitLab reply (`mentionReply`). */
   function mentionSender(r: IdentityRow, mention: GitlabMention): NativeAgentSender {
-    return async (value) => {
-      const mentions = ciWatch?.mentions;
-      if (!mentions) throw new Error('mentions are off');
-      if (!(await claimMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId)))
-        throw new Error('this run replied on GitLab already');
-      const tracked = await readMergeRequest(options.pool, mention);
-      if (
-        !tracked ||
-        tracked.status !== 'open' ||
-        tracked.taskKey !== r.task_key ||
-        tracked.assignmentId !== mention.assignmentId
-      )
-        throw new Error("the merge request is no longer this thread's open task merge request");
-      // Its checkout held unpublished Slack work: the fixed refusal, whatever the run said.
-      const unavailable = !!(
-        await options.pool.query(
-          'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
-          [r.run_id, MENTION_UNAVAILABLE],
-        )
-      ).rowCount;
-      const noteId = await sendMentionReply({
-        runId: r.run_id,
-        send: () =>
-          mentions.replyToRun(
-            r.task_key,
-            mention,
-            unavailable ? { refusal: 'unavailable' } : { body: gitlabReplyText(value.text) },
-          ),
-        release: () =>
-          releaseMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId),
-        log: options.log,
-      });
-      options.log.info(
-        `native mention reply run_id=${r.run_id} note=${noteId}${unavailable ? ' refusal=unavailable' : ''}`,
-      );
-      await settleMention(options.pool, r.run_id, unavailable ? 'failed' : 'done').catch(
-        (error: unknown) =>
-          options.log.warn(`gitlab mention not settled run_id=${r.run_id} reason=${reason(error)}`),
-      );
-      await mentionReplied(r, mention, tracked);
-      return { ts: `gitlab-note:${noteId}` };
-    };
+    return async (value) => ({
+      ts: `gitlab-note:${await mentionReply(r, mention, { text: value.text })}`,
+    });
+  }
+  /**
+   * Every GitLab reply of a mention run, through `sendMentionReply`: one per
+   * run (`gitlab-reply:<note>`), taken after every read and check,
+   * immediately before the dispatch. An answer or notice goes only while
+   * the merge request is still this thread's open task merge request of the
+   * same assignment (otherwise its fixed refusal follows at once); a checkout
+   * that held unpublished Slack work turns it into the `unavailable`
+   * refusal, whatever the run said. The fixed refusal (`refusal`) names the
+   * run's commit on such a merge request, and its claim withholds a retained
+   * answer, so the thread's later mentions don't wait on it. A reply that
+   * never reached GitLab gives the claim back: a later pass sends it again,
+   * `MENTION_REPLY_ATTEMPTS` times; an answer's or notice's last attempt
+   * ends in the fixed refusal, the refusal's in nothing more.
+   */
+  async function mentionReply(
+    r: IdentityRow,
+    mention: GitlabMention,
+    reply: { text: string } | { refusal: MentionRefusal },
+  ): Promise<number> {
+    const refusal = 'refusal' in reply;
+    const claim = () =>
+      claimMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId, refusal);
+    // What the prepared reply is: the merge request it may name, while it is
+    // still this thread's open task merge request, and its refusal, if any.
+    const prepared: { current?: MergeRequestRow; refused?: MentionRefusal } = {};
+    const noteId = await sendMentionReply({
+      runId: r.run_id,
+      prepare: async () => {
+        const mentions = ciWatch?.mentions;
+        if (!mentions) throw new Error('mentions are off');
+        const tracked = await readMergeRequest(options.pool, mention);
+        const current =
+          tracked?.status === 'open' &&
+          tracked.taskKey === r.task_key &&
+          tracked.assignmentId === mention.assignmentId
+            ? tracked
+            : undefined;
+        let body: { body: string } | { refusal: MentionRefusal };
+        if ('text' in reply) {
+          if (!current)
+            throw new GitlabNotSentError(
+              "the merge request is no longer this thread's open task merge request",
+              true,
+            );
+          // Its checkout held unpublished Slack work: the fixed refusal.
+          const unavailable = !!(
+            await options.pool.query(
+              'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+              [r.run_id, MENTION_UNAVAILABLE],
+            )
+          ).rowCount;
+          body = unavailable ? { refusal: 'unavailable' } : { body: gitlabReplyText(reply.text) };
+          prepared.refused = unavailable ? 'unavailable' : undefined;
+        } else {
+          // The run pushed to this merge request already: the refusal names
+          // its commit, through the guarded reply of an open task merge
+          // request. The run's answer stays withheld.
+          const text =
+            current &&
+            mentionRefusalReply(
+              reply.refusal,
+              r.run_id,
+              current.mrUrl,
+              await publicationReceipts(r),
+            );
+          body = text ? { body: text } : { refusal: reply.refusal };
+          prepared.refused = reply.refusal;
+        }
+        prepared.current = current;
+        return () => mentions.replyToRun(r.task_key, mention, body);
+      },
+      claim,
+      release: () => releaseMentionReply(options.pool, r.run_id, mention.noteId, r.accepted.userId),
+      ...(refusal ? { close: claim } : {}),
+      log: options.log,
+    });
+    const { current, refused } = prepared;
+    options.log.info(
+      `native mention reply run_id=${r.run_id} note=${noteId}${refused ? ` refusal=${refused}` : ''}`,
+    );
+    await settleMention(options.pool, r.run_id, refused ? 'failed' : 'done').catch(
+      (error: unknown) =>
+        options.log.warn(`gitlab mention not settled run_id=${r.run_id} reason=${reason(error)}`),
+    );
+    if (current) await mentionReplied(r, mention, current);
+    return noteId;
   }
   /**
    * The merge request's status line once GitLab confirmed a mention run's
@@ -3022,8 +3031,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
   }
   /**
-   * The mention runs whose GitLab reply (answer, or cancellation or
-   * interruption notice) the runtime refused before its POST: each is
+   * The mention runs whose GitLab reply (answer, notice or fixed refusal)
+   * never reached GitLab, whichever run owns the thread now: each is
    * presented again (a guarded send, or the fixed refusal).
    */
   async function resendMentions() {

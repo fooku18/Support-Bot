@@ -141,15 +141,16 @@ export async function claimMentionReply(
 }
 
 /**
- * How often a mention run's answer is sent when the runtime refuses each
- * reply before its POST (a GitLab outage during its check). The last such
- * attempt ends in the fixed refusal.
+ * How often a mention run's reply is sent when none reaches GitLab (a failed
+ * read before it, or the runtime's refusal before its POST, for example a
+ * GitLab outage during its check). The last such attempt of an answer or
+ * notice ends in the fixed refusal.
  */
 export const MENTION_REPLY_ATTEMPTS = 10;
 
 /**
- * The runtime refused a mention run's reply before its POST, so nothing
- * reached GitLab: gives the reply claim back and records the attempt
+ * A mention run's reply failed before its dispatch, or the runtime refused
+ * it before its POST, so nothing reached GitLab: gives the reply claim back and records the attempt
  * (`gitlab-reply-unsent:<n>`) in one statement, through
  * `native_agents.release_mention_reply` (the runtime deletes no action row
  * itself), so a later send may take the claim. The attempt's number.
@@ -174,8 +175,8 @@ export const MENTION_NOTICES = ['notice:mention-cancel', 'notice:failure'] as co
 
 /**
  * Whether a mention run's recorded notice `action` (one of
- * `MENTION_NOTICES`) waits to be sent again: the runtime refused its GitLab
- * reply before its POST, which gave the reply claim back with an unsent
+ * `MENTION_NOTICES`) waits to be sent again: its GitLab reply never reached
+ * GitLab, which gave the reply claim back with an unsent
  * attempt (`gitlab-reply-unsent:<n>`), and nothing took the claim since.
  */
 export async function unsentMentionNotice(db: Db, runId: string, action: string): Promise<boolean> {
@@ -190,32 +191,24 @@ export async function unsentMentionNotice(db: Db, runId: string, action: string)
 }
 
 /**
- * The mention runs of their thread's current owner whose GitLab reply the
- * runtime refused before its POST, and which nothing took since: a retained
- * answer (of a run neither stopped nor noticed), or a cancellation or
- * interruption notice not acknowledged.
+ * The mention runs whose last GitLab reply (answer, notice or fixed refusal)
+ * never reached GitLab, and which nothing took since: an unsent attempt
+ * (`gitlab-reply-unsent:<n>`), no reply claim and no acknowledged notice.
+ * Whichever run owns the Slack thread now: the presentation's authority
+ * check turns a stale or unauthorized one into the fixed refusal.
  */
 export async function unsentMentionRuns(
   db: Db,
 ): Promise<Array<{ run_id: string; owner: string; actor: string }>> {
   const found = await db.query<{ run_id: string; owner: string; actor: string }>(
     `SELECT r.run_id, r.owner, r.accepted->>'userId' AS actor
-       FROM native_agents.tasks t
-       JOIN native_agents.requests r ON r.task_key=t.task_key AND r.owner=t.owner
-      WHERE r.accepted ? 'mention'
-        AND EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                    AND a.action LIKE 'gitlab-reply-unsent:%')
+       FROM native_agents.requests r
+      WHERE r.run_id IN (SELECT a.run_id FROM native_agents.actions a
+                          WHERE a.action LIKE 'gitlab-reply-unsent:%')
+        AND r.accepted ? 'mention'
         AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                        AND a.action LIKE 'gitlab-reply:%')
-        AND ((EXISTS (SELECT 1 FROM native_agents.deliveries d
-                       WHERE d.run_id=r.run_id AND d.outcome='retained')
-              AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                              AND a.action IN ('cancel','notice:failure','notice:cancel')))
-             OR EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                        AND a.action = ANY($1::text[])
-                        AND NOT EXISTS (SELECT 1 FROM native_agents.actions k
-                                        WHERE k.run_id=r.run_id AND k.action='ack:' || a.action)))`,
-    [MENTION_NOTICES],
+                        AND (a.action LIKE 'gitlab-reply:%' OR a.action = ANY($1::text[])))`,
+    [MENTION_NOTICES.map((notice) => `ack:${notice}`)],
   );
   return found.rows;
 }

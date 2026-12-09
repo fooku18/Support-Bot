@@ -1032,7 +1032,7 @@ describe('the GitLab mention pass', () => {
 
 describe("a mention run's presentation", () => {
   const log = { info: () => {}, warn: () => {}, error: () => {} } as never;
-  function run(present: () => Promise<unknown>, claimed = true, refuseFails = false) {
+  function run(present: () => Promise<unknown>, refuseFails: Error | null = null) {
     const events: string[] = [];
     const done = presentMentionRun({
       runId: RUN,
@@ -1040,13 +1040,9 @@ describe("a mention run's presentation", () => {
         events.push('present');
         return present();
       },
-      claim: async () => {
-        events.push('claim');
-        return claimed;
-      },
       refuse: async (refusal) => {
         events.push(`refuse:${refusal}`);
-        if (refuseFails) throw new Error('GitLab is unavailable');
+        if (refuseFails) throw refuseFails;
       },
       log,
     });
@@ -1065,40 +1061,33 @@ describe("a mention run's presentation", () => {
       throw new CoordinatorError(409, 'input_source_unavailable');
     });
     await failed.done;
-    expect(failed.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+    expect(failed.events).toEqual(['present', 'refuse:unavailable']);
     // The requester lost the thread: the authority refusal.
     for (const error of [new AuthorityDenied(), new CoordinatorError(409, 'origin_revoked')]) {
       const denied = run(async () => {
         throw error;
       });
       await denied.done;
-      expect(denied.events).toEqual(['present', 'claim', 'refuse:authority']);
+      expect(denied.events).toEqual(['present', 'refuse:authority']);
     }
     // Any other failure: unavailable.
     const other = run(async () => {
       throw new Error('connection reset');
     });
     await other.done;
-    expect(other.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+    expect(other.events).toEqual(['present', 'refuse:unavailable']);
   });
 
   it('answers the comment once with the fixed refusal when the answer was withheld', async () => {
     // The requester's authorization ended after the answer was retained.
-    for (const reason of ['authorization_revoked', 'origin_revoked']) {
+    for (const reason of ['authorization_revoked', 'origin_revoked', 'stale_owner']) {
       const withheld = run(async () => ({ outcome: 'withheld', reason }));
       await withheld.done;
-      expect(withheld.events, reason).toEqual(['present', 'claim', 'refuse:authority']);
+      expect(withheld.events, reason).toEqual(['present', 'refuse:authority']);
     }
     const other = run(async () => ({ outcome: 'withheld', operationId: 'op', reason: 'x_gone' }));
     await other.done;
-    expect(other.events).toEqual(['present', 'claim', 'refuse:unavailable']);
-    // Only once: a reply claimed already sends nothing more.
-    const claimed = run(
-      async () => ({ outcome: 'withheld', reason: 'authorization_revoked' }),
-      false,
-    );
-    await claimed.done;
-    expect(claimed.events).toEqual(['present', 'claim']);
+    expect(other.events).toEqual(['present', 'refuse:unavailable']);
   });
 
   it('keeps an answer the runtime did not send for a later pass, and ends its last attempt in the fixed refusal', async () => {
@@ -1109,57 +1098,76 @@ describe("a mention run's presentation", () => {
     expect(retried.events).toEqual(['present']);
     const last = run(async () => ({ outcome: 'unsent', final: true, reason: 'HTTP 503' }));
     await last.done;
-    expect(last.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+    expect(last.events).toEqual(['present', 'refuse:unavailable']);
   });
 
-  it('sends no second reply after the run replied (or tried), and never throws', async () => {
-    const replied = run(async () => {
-      throw new Error('this run replied on GitLab already');
-    }, false);
-    await replied.done;
-    expect(replied.events).toEqual(['present', 'claim']);
-    const unsent = run(
-      async () => {
+  it('never throws when the refusal is not sent, or the run replied already', async () => {
+    for (const failure of [
+      new Error('this run replied on GitLab already'),
+      new AnswerNotSent('the reply was not sent: readiness timed out (attempt 1 of 10)', false),
+    ]) {
+      const unsent = run(async () => {
         throw new Error('connection reset');
-      },
-      true,
-      true,
-    );
-    await expect(unsent.done).resolves.toBeUndefined();
-    expect(unsent.events).toEqual(['present', 'claim', 'refuse:unavailable']);
+      }, failure);
+      await expect(unsent.done).resolves.toBeUndefined();
+      expect(unsent.events).toEqual(['present', 'refuse:unavailable']);
+    }
   });
 });
 
 describe("a mention run's reply", () => {
   const log = { info: () => {}, warn: () => {}, error: () => {} } as never;
-  function reply(error: Error | null, attempt: number | Error = 1) {
+  function reply(
+    error: Error | null,
+    attempt: number | Error = 1,
+    w: { prepare?: Error; claimed?: boolean | Error; close?: boolean } = {},
+  ) {
     const events: string[] = [];
     const sent = sendMentionReply({
       runId: RUN,
-      send: async () => {
-        events.push('send');
-        if (error) throw error;
-        return 1234;
+      prepare: async () => {
+        events.push('prepare');
+        if (w.prepare) throw w.prepare;
+        return async () => {
+          events.push('send');
+          if (error) throw error;
+          return 1234;
+        };
+      },
+      claim: async () => {
+        events.push('claim');
+        if (w.claimed instanceof Error) throw w.claimed;
+        return w.claimed ?? true;
       },
       release: async () => {
         events.push('release');
         if (attempt instanceof Error) throw attempt;
         return attempt;
       },
+      ...(w.close
+        ? {
+            close: async () => {
+              events.push('close');
+            },
+          }
+        : {}),
       log,
     });
     return { events, sent };
   }
 
   it('gives the claim back when the runtime refused the reply before its POST, for a bounded number of attempts', async () => {
-    expect(await reply(null).sent).toBe(1234);
+    const ok = reply(null);
+    expect(await ok.sent).toBe(1234);
+    // Every read and check first; the claim immediately before the dispatch.
+    expect(ok.events).toEqual(['prepare', 'claim', 'send']);
     // A GitLab 503 during the tracked merge request's check: nothing was sent.
     const refused = new GitlabNotSentError('merge request reply not sent: GitLab is unavailable');
     const first = reply(refused);
     const thrown = await first.sent.catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(AnswerNotSent);
     expect(thrown).toMatchObject({ final: false });
-    expect(first.events).toEqual(['send', 'release']);
+    expect(first.events).toEqual(['prepare', 'claim', 'send', 'release']);
     // The last attempt, and a final refusal, end in the fallback.
     await expect(reply(refused, MENTION_REPLY_ATTEMPTS).sent).rejects.toMatchObject({
       name: 'AnswerNotSent',
@@ -1168,6 +1176,37 @@ describe("a mention run's reply", () => {
     await expect(
       reply(new GitlabNotSentError('merge request reply not sent: it is merged', true)).sent,
     ).rejects.toMatchObject({ name: 'AnswerNotSent', final: true });
+  });
+
+  it('gives the claim back when a read or check before the dispatch fails, and never sends', async () => {
+    // A database read failed: nothing went to the runtime, so the attempt
+    // is counted and the claim is free for the next pass.
+    const read = reply(null, 1, { prepare: new Error('connection reset') });
+    await expect(read.sent).rejects.toMatchObject({ name: 'AnswerNotSent', final: false });
+    expect(read.events).toEqual(['prepare', 'claim', 'release']);
+    // A check that will never pass is final: the fallback follows at once.
+    const stale = reply(null, 1, {
+      prepare: new GitlabNotSentError('the merge request is no longer open', true),
+    });
+    await expect(stale.sent).rejects.toMatchObject({ name: 'AnswerNotSent', final: true });
+    // A claim another send holds: nothing is sent or given back.
+    const taken = reply(null, 1, { claimed: false });
+    await expect(taken.sent).rejects.toThrow('this run replied on GitLab already');
+    expect(taken.events).toEqual(['prepare', 'claim']);
+    // A claim that could not be taken: nothing went out, nothing is counted.
+    const unclaimed = reply(null, 1, { claimed: new Error('connection reset') });
+    await expect(unclaimed.sent).rejects.toMatchObject({ name: 'AnswerNotSent', final: false });
+    expect(unclaimed.events).toEqual(['prepare', 'claim']);
+  });
+
+  it('closes a reply without a fallback at its last attempt, so no later pass sends it', async () => {
+    const refused = new GitlabNotSentError('merge request reply not sent: GitLab is unavailable');
+    const early = reply(refused, 1, { close: true });
+    await expect(early.sent).rejects.toMatchObject({ final: false });
+    expect(early.events).toEqual(['prepare', 'claim', 'send', 'release']);
+    const last = reply(refused, MENTION_REPLY_ATTEMPTS, { close: true });
+    await expect(last.sent).rejects.toMatchObject({ final: true });
+    expect(last.events).toEqual(['prepare', 'claim', 'send', 'release', 'close']);
   });
 
   it('counts a reply that failed before it went to the CLI runtime as not sent', async () => {
@@ -1196,7 +1235,9 @@ describe("a mention run's reply", () => {
       });
       const sent = sendMentionReply({
         runId: RUN,
-        send: () => mentions.replyToRun(TASK_KEY, mention, { refusal: 'unavailable' }),
+        prepare: async () => () =>
+          mentions.replyToRun(TASK_KEY, mention, { refusal: 'unavailable' }),
+        claim: async () => true,
         release: async () => 1,
         log,
       });
@@ -1216,10 +1257,10 @@ describe("a mention run's reply", () => {
     const uncertain = reply(new Error('GitLab answered no ID for the reply'));
     const thrown = await uncertain.sent.catch((error: unknown) => error);
     expect(thrown).not.toBeInstanceOf(AnswerNotSent);
-    expect(uncertain.events).toEqual(['send']);
+    expect(uncertain.events).toEqual(['prepare', 'claim', 'send']);
     const refused = new GitlabNotSentError('merge request reply not sent: GitLab is unavailable');
     const kept = reply(refused, new Error('connection reset'));
     await expect(kept.sent).rejects.toBe(refused);
-    expect(kept.events).toEqual(['send', 'release']);
+    expect(kept.events).toEqual(['prepare', 'claim', 'send', 'release']);
   });
 });

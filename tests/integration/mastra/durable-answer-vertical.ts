@@ -3943,6 +3943,34 @@ try {
         );
         assert.deepEqual(await waiting(), []);
         assert.equal(await unsent(), false);
+        // A mention run whose withheld answer's refusal never left, in a
+        // thread a later Slack run owns now: still sent again (its
+        // presentation turns the stale owner into the fixed refusal).
+        const staleRun = randomUUID();
+        const staleOwner = randomUUID();
+        await pool.query('INSERT INTO native_agents.tasks(task_key,owner) VALUES($1,$2)', [
+          'mention-stale-' + staleRun,
+          randomUUID(),
+        ]);
+        await pool.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+           VALUES($1,$2,$3,$4,$5,'synthetic')`,
+          [
+            staleRun,
+            'mention-stale-' + staleRun,
+            'gitlab-mention:' + staleRun,
+            staleOwner,
+            JSON.stringify({ userId: 'UREQ', mention: { noteId: 108 } }),
+          ],
+        );
+        const stale = async () =>
+          (await unsentMentionRuns(pool)).filter((found) => found.run_id === staleRun);
+        assert.equal(await claimMentionReply(pool, staleRun, 108, 'UREQ', true), true);
+        assert.deepEqual(await stale(), []);
+        assert.equal(await releaseMentionReply(pool, staleRun, 108, 'UREQ'), 1);
+        assert.deepEqual(await stale(), [{ run_id: staleRun, owner: staleOwner, actor: 'UREQ' }]);
+        assert.equal(await claimMentionReply(pool, staleRun, 108, 'UREQ', true), true);
+        assert.deepEqual(await stale(), []);
         // The Slack run above is no mention run: never sent again by the pass.
         assert.deepEqual(
           (await unsentMentionRuns(pool)).filter((found) => found.run_id === runId),

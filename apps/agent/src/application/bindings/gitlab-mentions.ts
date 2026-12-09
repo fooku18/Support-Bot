@@ -119,8 +119,8 @@ export interface GitlabMentionHooks {
   /** Whether the process stops taking work (closing, or fenced for a drain). */
   halted(): boolean;
   /**
-   * Presents again the retained answers of mention runs whose GitLab reply
-   * the runtime refused before its POST. Never throws.
+   * Presents again the mention runs whose GitLab reply never reached GitLab
+   * (`unsentMentionRuns`). Never throws.
    */
   resend(): Promise<void>;
 }
@@ -191,16 +191,15 @@ export function mentionRefusalFor(error: unknown): 'authority' | 'unavailable' {
  * notice could not be presented, for example because the requester lost
  * the thread) or whose answer delivery withheld (the requester's authority
  * ended after the answer was retained) still answers the comment once, with
- * the fixed refusal: its To-Do is done, so nothing else would. An answer or
- * notice whose reply never reached GitLab (refused before its POST, or
- * before it went to the runtime) is sent again by a later pass, and its last
- * attempt ends in the fixed refusal. `claim` takes the run's one GitLab
- * reply (false: it replied, or tried, already). Never throws.
+ * the fixed refusal: its To-Do is done, so nothing else would. A reply
+ * (answer, notice or the refusal) that never reached GitLab is sent again by
+ * a later pass (`sendMentionReply`); the last attempt of an answer or notice
+ * ends in the fixed refusal. `refuse` sends the refusal through
+ * `sendMentionReply`. Never throws.
  */
 export async function presentMentionRun(steps: {
   runId: string;
   present(): Promise<unknown>;
-  claim(): Promise<boolean>;
   refuse(refusal: 'authority' | 'unavailable'): Promise<void>;
   log: StageLogger;
 }): Promise<void> {
@@ -212,9 +211,8 @@ export async function presentMentionRun(steps: {
       final?: unknown;
     } | null;
     const reason = typeof presented?.reason === 'string' ? presented.reason : 'unknown';
-    // The runtime refused the reply before its POST: the answer is retained
-    // again, and a later pass sends it, until the last attempt ends in the
-    // fixed refusal.
+    // The reply never reached GitLab: the answer is retained again, and a
+    // later pass sends it, until the last attempt ends in the fixed refusal.
     if (presented?.outcome === 'unsent') {
       if (presented.final !== true) return;
       steps.log.warn(`native mention run answer not sent run_id=${steps.runId} reason=${reason}`);
@@ -233,7 +231,7 @@ export async function presentMentionRun(steps: {
     refusal = mentionRefusalFor(error);
   }
   try {
-    if (await steps.claim()) await steps.refuse(refusal);
+    await steps.refuse(refusal);
   } catch (failure) {
     steps.log.warn(
       `native mention refusal unconfirmed run_id=${steps.runId} reason=${message(failure)}`,
@@ -242,21 +240,50 @@ export async function presentMentionRun(steps: {
 }
 
 /**
- * A mention run's reply through `send` (its note ID). One the runtime
- * refused before its POST reached nothing on GitLab: `release` gives the
- * reply claim back and records the attempt (its number), and the send
- * throws `AnswerNotSent`, final when the refusal is or at the last of
- * `MENTION_REPLY_ATTEMPTS`. A claim that can't be given back stays taken:
- * the refusal is thrown as it came, an uncertain send.
+ * Every GitLab reply of a mention run (its answer, its cancellation or
+ * interruption notice, the fixed refusal): its note ID. `prepare` does every
+ * read and check and returns the dispatch; `claim` takes the run's one reply
+ * (`gitlab-reply:<note>`) only then, immediately before the dispatch to the
+ * runtime, so an uncertain send is never repeated (false: it replied, or
+ * tried, already). A failure before the dispatch (a read, a check, the configuration, or the
+ * runtime's refusal before its POST, `GitlabNotSentError`) reached nothing
+ * on GitLab: `release` gives the claim back and records the attempt (its
+ * number), and the reply throws `AnswerNotSent`, final when the failure is
+ * or at the last of `MENTION_REPLY_ATTEMPTS`. A reply without a fallback
+ * (the fixed refusal) passes `close`: its final attempt takes the claim for
+ * good, so no later pass sends it. A failure that may have reached GitLab,
+ * or a claim that can't be given back, keeps the claim: it is thrown as it
+ * came, an uncertain send.
  */
 export async function sendMentionReply(steps: {
   runId: string;
-  send(): Promise<number>;
+  prepare(): Promise<() => Promise<number>>;
+  claim(): Promise<boolean>;
   release(): Promise<number>;
+  close?(): Promise<unknown>;
   log: StageLogger;
 }): Promise<number> {
+  let dispatch: (() => Promise<number>) | undefined;
+  let failure: unknown;
   try {
-    return await steps.send();
+    dispatch = await steps.prepare();
+  } catch (error) {
+    failure = error;
+  }
+  let claimed: boolean;
+  try {
+    claimed = await steps.claim();
+  } catch (error) {
+    // Nothing went to the runtime; the claim's attempt can't be counted.
+    throw new AnswerNotSent(`the reply was not claimed: ${message(error)}`, false);
+  }
+  if (!claimed) throw new Error('this run replied on GitLab already');
+  try {
+    if (!dispatch)
+      throw failure instanceof GitlabNotSentError
+        ? failure
+        : new GitlabNotSentError(`the reply was not sent: ${message(failure)}`);
+    return await dispatch();
   } catch (error) {
     if (!(error instanceof GitlabNotSentError)) throw error;
     let attempt: number;
@@ -268,9 +295,18 @@ export async function sendMentionReply(steps: {
       );
       throw error;
     }
+    const final = error.final || attempt >= MENTION_REPLY_ATTEMPTS;
+    if (final && steps.close)
+      await steps
+        .close()
+        .catch((failure: unknown) =>
+          steps.log.warn(
+            `gitlab mention reply not closed run_id=${steps.runId} reason=${message(failure)}`,
+          ),
+        );
     throw new AnswerNotSent(
       `${error.message} (attempt ${attempt} of ${MENTION_REPLY_ATTEMPTS})`,
-      error.final || attempt >= MENTION_REPLY_ATTEMPTS,
+      final,
     );
   }
 }

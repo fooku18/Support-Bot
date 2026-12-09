@@ -25,9 +25,9 @@ import {
 
 /**
  * A sender's definite "nothing was sent": the request never left (a GitLab
- * reply the runtime refused before its POST). The answer goes back to
- * `retained` for a later guarded send; `final`: no later send will do, so
- * the presentation ends in its fallback.
+ * reply that failed before its dispatch, or that the runtime refused before
+ * its POST). The answer goes back to `retained` for a later guarded send;
+ * `final`: no later send will do, so the presentation ends in its fallback.
  */
 export class AnswerNotSent extends Error {
   constructor(
@@ -376,9 +376,9 @@ export function createNativeAgentDelivery(
               'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
               [runId, action, actor, digest(text)],
             );
-            // A mention run's notice is its GitLab reply: one the runtime
-            // refused before its POST gave its reply claim back, so it is
-            // sent again (the claim keeps it to one send at a time).
+            // A mention run's notice is its GitLab reply: one that never
+            // reached GitLab gave its reply claim back, so it is sent again
+            // (the claim keeps it to one send at a time).
             if (!admitted.rowCount && !(await mentionNoticeUnsent(r, action)))
               return { duplicate: true, notice: action };
             if (action === 'notice:failure')

@@ -1557,20 +1557,33 @@ this helper` to colleagues is no request to the bot. The comment must hold
   line starting with `/`, and at most 8 000 characters, with "Pushed
   <commit link>." for a confirmed publication kept whole and the answer cut
   first, also when the run stopped at its length limit. A
-  reply whose answer is lost is never sent again. A reply that never went
-  to the tool runtime (the agent's check of the runtime's readiness failed
-  or timed out) or that the runtime refused before its POST (its check of
-  the open task merge request failed, a GitLab 503 for example) reached
-  nothing on GitLab: it gives the run's reply claim back
-  (`native_agents.release_mention_reply`, migration `0010`, which also
-  counts the attempt) and its answer is retained again, so the thread's
-  later mentions wait instead of getting the refusal, and the next mention
-  pass (or a restart) sends it once more through the same checks. A
-  stopped or interrupted run's notice (below) is sent again the same way,
-  with its publication lines. The tenth such
-  attempt, or a refusal that no retry changes (the merge request closed or
-  merged), ends in the fixed unavailable refusal. Slack only sees the
-  status message: "A GitLab comment by @user asked for a change; working on
+  reply whose answer is lost is never sent again. Every reply of a mention
+  run (its answer, its notices below, the fixed refusal) goes through one
+  send: it reads and checks first (the tracked merge request, the
+  unpublished-changes marker, the run's publication receipts for a
+  refusal), and takes the run's one reply claim (`gitlab-reply:<note>`)
+  only immediately before it dispatches the reply to the tool runtime. A
+  reply that failed before that dispatch (a database read, the mention
+  configuration) or that never left the runtime (the agent's check of the
+  runtime's readiness failed or timed out, or the runtime refused it
+  before its POST: its check of the open task merge request failed, a
+  GitLab 503 for example) reached nothing on GitLab: it gives the run's
+  reply claim back (`native_agents.release_mention_reply`, migration
+  `0010`, which also counts the attempt as `gitlab-reply-unsent:<n>`). An
+  answer is retained again, so the thread's later mentions wait instead of
+  getting the refusal. The next mention pass (or a restart) sends each
+  such reply once more through the same checks: it picks the mention runs
+  by their unsent attempt, no reply claim and no acknowledged notice,
+  whichever run owns the Slack thread by then (the presentation's
+  authority check turns a run whose thread a later Slack run took into the
+  fixed refusal). A stopped or interrupted run's notice (below) is sent
+  again the same way, with its publication lines, and so is the fixed
+  refusal, with its commit link. The tenth such attempt of an answer or
+  notice, or a refusal that no retry changes (the merge request closed or
+  merged), ends in the fixed unavailable refusal; the refusal's own last
+  attempt keeps its claim, so nothing is sent after it. A reply that may
+  have reached GitLab keeps its claim and is never sent twice. Slack only
+  sees the status message: "A GitLab comment by @user asked for a change; working on
   it.", then the pipeline watch's lines, or "Replied to a GitLab comment by
   @user." when nothing was pushed. Whatever the run presents, a failure
   too, goes to that reply; the Slack thread gets no answer of its own. A run
