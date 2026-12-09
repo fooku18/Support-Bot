@@ -157,7 +157,8 @@ export class MergeRequestDigests {
    * After the status pass or the pipeline watch read an open merge request
    * with digests on: when
    * its comment count or `updated_at` changed since the last read of its
-   * discussions, reads them and saves what is new. Throws when they can't be
+   * discussions, reads them and saves what is new. A single discussion past
+   * the runtime's answer bound is left out. Throws when the others can't be
    * read whole; the cursor stays, so the next read tries again.
    */
   async observe(
@@ -177,6 +178,7 @@ export class MergeRequestDigests {
       );
     const own = await this.own(row, call);
     const discussions: Discussion[] = [];
+    let tooLarge = 0;
     for (let page = 0; ; page++) {
       if (page >= DISCUSSION_PAGES)
         throw new Error(`more than ${DISCUSSION_PAGES} discussion pages`);
@@ -185,7 +187,9 @@ export class MergeRequestDigests {
         row.projectId,
         row.mrIid,
         page * DISCUSSION_PAGE,
+        true,
       );
+      tooLarge += read.skipped;
       let cut = read.cut;
       for (const entry of read.discussions) {
         if ((entry as { notes_truncated?: unknown } | null)?.notes_truncated === true) cut = true;
@@ -195,6 +199,8 @@ export class MergeRequestDigests {
       if (cut) throw new Error('the discussions were cut off');
       if (read.end) break;
     }
+    if (tooLarge > 0)
+      this.options.log.warn(`mr digest discussions too large ${named(row)} skipped=${tooLarge}`);
     const handled = this.options.mentions ? await mentionNoteIds(db, row) : new Set<number>();
     const now = this.now();
     await this.change(db, row, (current) =>
@@ -203,6 +209,7 @@ export class MergeRequestDigests {
             now,
             ownUserId: own.id,
             mr,
+            partial: tooLarge > 0,
             mention: (note) =>
               this.options.mentions &&
               (handled.has(note.id) || mentionsUser(note.body, own.username)),

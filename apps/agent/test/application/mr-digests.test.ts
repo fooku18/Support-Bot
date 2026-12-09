@@ -65,7 +65,7 @@ vi.mock('../../src/infrastructure/storage/gitlab-mentions.js', async (original) 
 const { MergeRequestStatus, MR_STATUS_READ_MS } =
   await import('../../src/application/bindings/mr-status.js');
 const { MergeRequestDigests } = await import('../../src/application/bindings/mr-digests.js');
-const { normalizeGitlabOutput } =
+const { GitlabAnswerTooLarge, normalizeGitlabOutput } =
   await import('../../src/integrations/gitlab/gitlab-rest-adapter.js');
 type Gitlab = import('../../src/application/bindings/task-completion.js').AssignedGitlab;
 
@@ -83,6 +83,8 @@ let notices: Array<{ key: string; text: string }>;
 let noticeFails: boolean;
 let assignment: GitlabAssignmentState;
 let cut: boolean;
+/** The ID of a discussion whose answer passes the runtime's bound, also alone. */
+let tooLarge: string | undefined;
 let warnings: string[];
 
 const row = (): MergeRequestRow => table.get(`${HOST}|42|7`)!;
@@ -119,6 +121,7 @@ beforeEach(() => {
   noticeFails = false;
   assignment = 'ready';
   cut = false;
+  tooLarge = undefined;
   warnings = [];
   mentionNotes = new Set();
   interleave = undefined;
@@ -128,12 +131,21 @@ const gitlab: Gitlab = async (assignment, host, operation) => {
   expect(assignment).toEqual({ teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' });
   expect(host).toBe(HOST);
   calls.push(operation.kind);
+  const page =
+    operation.kind === 'get_merge_request_discussions'
+      ? discussions.slice(
+          (operation.page - 1) * operation.per_page,
+          operation.page * operation.per_page,
+        )
+      : [];
+  if (page.some((entry) => (entry as { id: string }).id === tooLarge))
+    throw new GitlabAnswerTooLarge();
   const data =
     operation.kind === 'get_merge_request'
       ? { iid: 7, project_id: 42, ...mr }
       : operation.kind === 'get_current_user'
         ? { id: 99, username: 'taskbot' }
-        : discussions;
+        : page;
   // Through the real normalization: only the fields it keeps reach the digest.
   const result = normalizeGitlabOutput({
     operation: operation.kind,
@@ -291,6 +303,68 @@ describe('the discussion reads of the status pass', () => {
     await statusPass(service);
     expect(state()!.seen).toBeNull();
     expect(warnings).toEqual([expect.stringContaining('mr digest unread mr=42!7')]);
+  });
+
+  it('leaves out a discussion too large to read and goes on with the others', async () => {
+    const service = digests();
+    await service.watch(db, [row()]);
+    clock += MIN;
+    comment(note(1, 'first'), note(2, 'grows'), ...[3, 4, 5, 6, 7].map((n) => note(n, 'more')));
+    await statusPass(service);
+    const all = [1, 2, 3, 4, 5, 6, 7];
+    expect(state()!.pending.map((held) => held.noteId)).toEqual(all);
+    tooLarge = 'd1';
+    // Past the first page too.
+    const later = Array.from({ length: 15 }, (_, n) => n + 8);
+    comment(...later.map((n) => note(n, 'later')));
+    await statusPass(service);
+    // The waiting comment of the discussion left out stays.
+    expect(state()!.pending.map((held) => held.noteId)).toEqual([...all, ...later]);
+    expect(warnings).toEqual([
+      expect.stringContaining('mr digest discussions too large mr=42!7 skipped=1'),
+    ]);
+    // The read counts: nothing is read again until the comments change.
+    calls = [];
+    await statusPass(service);
+    expect(calls).toEqual(['get_merge_request']);
+    clock += 5 * MIN;
+    await digestPass(service);
+    expect(notices).toHaveLength(1);
+  });
+
+  it('never queues or sends an internal note', async () => {
+    const service = digests();
+    await service.watch(db, [row()]);
+    clock += MIN;
+    comment(
+      note(1, 'hidden text', { internal: true, confidential: true }),
+      note(2, 'public text', { internal: false, confidential: false }),
+    );
+    await statusPass(service);
+    expect(state()!.pending.map((held) => held.noteId)).toEqual([2]);
+    clock += 5 * MIN;
+    await digestPass(service);
+    expect(notices).toEqual([
+      expect.objectContaining({ text: expect.stringContaining('public text') }),
+    ]);
+    expect(notices[0]!.text).not.toContain('hidden');
+  });
+
+  it('drops a waiting comment that became a mention or was deleted', async () => {
+    const service = digests(true);
+    await service.watch(db, [row()]);
+    clock += MIN;
+    comment(note(1, 'plain'), note(2, 'deleted later'), note(3, 'stays'));
+    await statusPass(service);
+    expect(state()!.pending).toHaveLength(3);
+    discussions = [
+      { id: 'd0', notes: [note(1, '@taskbot rename it')] },
+      { id: 'd2', notes: [note(3, 'stays')] },
+    ];
+    mr = { ...mr, user_notes_count: 2, updated_at: at(clock) };
+    await statusPass(service);
+    expect(state()!.pending).toMatchObject([{ noteId: 3, body: 'stays' }]);
+    expect(state()!.pending).toHaveLength(1);
   });
 
   it('keeps a concurrent renewal', async () => {

@@ -73,6 +73,9 @@ export interface DiscussionNote {
   id: number;
   body: string;
   system: boolean;
+  /** Not for everyone who sees the merge request; GitLab sends both names with every note. */
+  internal?: boolean;
+  confidential?: boolean;
   author: { id: number; username: string };
   created_at?: string;
   updated_at?: string;
@@ -163,11 +166,14 @@ function place({ position }: DiscussionNote): Pick<PendingNote, 'path' | 'line'>
 
 /**
  * The state after a read of the merge request's discussions. Skipped: system
- * notes, the token user's own (`ownUserId`), the ones a mention handles
- * (`mention`), and notes of a discussion already resolved when they are first
- * seen. An edit counts only when its body changed; a discussion resolved
- * before and unresolved now was reopened and counts as new, with its last
- * comment. On the first read, only notes created after the opt-in are new.
+ * notes, internal ones, the token user's own (`ownUserId`), the ones a mention
+ * handles (`mention`), and notes of a discussion already resolved when they
+ * are first seen. A pending comment takes its current text, and goes when it
+ * was deleted or is one to skip now; with `partial` (a discussion was left
+ * out of the read) the ones of a discussion not read stay as they are. An
+ * edit counts only when its body changed; a discussion resolved before and
+ * unresolved now was reopened and counts as new, with its last comment that
+ * is not skipped. Notes created before the opt-in are never new.
  */
 export function observe(
   state: MrDigestState,
@@ -177,12 +183,27 @@ export function observe(
     ownUserId: number;
     mention(note: DiscussionNote): boolean;
     mr: { notes: number | null; updatedAt: string | null };
+    partial: boolean;
   },
 ): MrDigestState {
   const { now } = context;
+  const skipped = (note: DiscussionNote) =>
+    note.system ||
+    note.internal === true ||
+    note.confidential === true ||
+    note.author.id === context.ownUserId ||
+    context.mention(note);
+  const readIds = new Set(discussions.map((discussion) => discussion.id));
+  const readNotes = new Map(
+    discussions.flatMap((discussion) => discussion.notes.map((note) => [note.id, note] as const)),
+  );
   const notes = { ...state.notes };
   const resolved = new Set(state.resolved);
-  const pending = [...state.pending];
+  const pending = state.pending.flatMap((held) => {
+    const note = readNotes.get(held.noteId);
+    if (note) return skipped(note) ? [] : [{ ...held, body: note.body }];
+    return context.partial && !readIds.has(held.discussionId) ? [held] : [];
+  });
   let more = state.more;
   let maxNoteId = state.maxNoteId;
   const optedInMs = Date.parse(state.optedInAt);
@@ -197,8 +218,6 @@ export function observe(
   for (const discussion of discussions) {
     const isResolved = resolvedNow(discussion);
     const human = discussion.notes.filter((note) => !note.system);
-    const skipped = (note: DiscussionNote) =>
-      note.author.id === context.ownUserId || context.mention(note);
     for (const note of human) {
       const known = notes[String(note.id)];
       const bodyHash = hash(note.body);
@@ -208,9 +227,9 @@ export function observe(
         notes[String(note.id)] = [updated, bodyHash];
         maxNoteId = Math.max(maxNoteId, note.id);
         const created = Date.parse(note.created_at ?? '');
-        // The first read: notes created before the opt-in are not new.
-        const fresh = state.seen !== null || !(created <= optedInMs);
-        if (!fresh || isResolved || skipped(note)) continue;
+        // Also after the first read: it may have left out a discussion.
+        const old = created <= optedInMs;
+        if (old || isResolved || skipped(note)) continue;
         add({
           noteId: note.id,
           discussionId: discussion.id,

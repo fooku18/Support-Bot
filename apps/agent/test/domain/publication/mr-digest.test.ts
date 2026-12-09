@@ -47,11 +47,13 @@ const read = (
   discussions: Discussion[],
   now = T0 + 10 * MIN,
   mention: (note: DiscussionNote) => boolean = () => false,
+  partial = false,
 ) =>
   observe(state, discussions, {
     now,
     ownUserId: OWN,
     mention,
+    partial,
     mr: { notes: discussions.length, updatedAt: at(now) },
   });
 const ids = (state: MrDigestState) => state.pending.map((entry) => `${entry.noteId}:${entry.kind}`);
@@ -87,6 +89,57 @@ describe('what a read adds', () => {
     );
     expect(ids(state)).toEqual(['5:new']);
     expect(state.resolved).toEqual(['resolved']);
+  });
+
+  it.each(['internal', 'confidential'] as const)('never takes a note marked %s', (flag) => {
+    const hidden = (body: string, resolved: boolean) =>
+      note(3, body, { [flag]: true, resolvable: true, resolved });
+    const open = (body: string, resolved = false) => [
+      discussion('a', note(2, 'public', { resolvable: true, resolved }), hidden(body, resolved)),
+      discussion('b', note(4, 'also hidden', { [flag]: true, resolvable: true, resolved })),
+    ];
+    const first = read(optedIn(T0), open('hidden'));
+    expect(ids(first)).toEqual(['2:new']);
+    // Nor its edit, nor as the last comment of a reopened discussion.
+    const sent = digestSent(first, first.pending, T0 + 11 * MIN);
+    const edited = read(sent, open('hidden, edited'));
+    expect(ids(edited)).toEqual([]);
+    const reopened = read(read(edited, open('hidden, edited', true)), open('hidden, edited'));
+    expect(reopened.pending).toMatchObject([{ noteId: 2, kind: 'reopened', body: 'public' }]);
+    expect(reopened.pending).toHaveLength(1);
+  });
+
+  it('drops a pending comment that was deleted or is one to skip now', () => {
+    const first = read(optedIn(T0), [
+      discussion('a', note(2, 'deleted'), note(3, 'stays')),
+      discussion('b', note(4, 'deleted with its discussion')),
+      discussion('c', note(5, 'made internal')),
+      discussion('d', note(6, 'made a mention')),
+    ]);
+    expect(first.pending).toHaveLength(5);
+    const now = [
+      discussion('a', note(3, 'stays')),
+      discussion('c', note(5, 'made internal', { internal: true })),
+      discussion('d', note(6, '@bot fix it')),
+    ];
+    const mention = (entry: DiscussionNote) => entry.body.includes('@bot');
+    expect(ids(read(first, now, undefined, mention))).toEqual(['3:new']);
+    // A discussion left out of the read keeps its comments; one that was read does not.
+    expect(ids(read(first, now, undefined, mention, true))).toEqual(['3:new', '4:new']);
+  });
+
+  it('shows the current text of a pending comment, also once its discussion is resolved', () => {
+    const first = read(optedIn(T0), [discussion('a', note(2, 'text'))]);
+    const resolved = read(first, [
+      discussion('a', note(2, 'redacted', { resolvable: true, resolved: true })),
+    ]);
+    expect(resolved.pending).toEqual([{ ...first.pending[0]!, body: 'redacted' }]);
+  });
+
+  it('takes no comment from before the opt-in out of a discussion left out of the first read', () => {
+    const first = read(optedIn(T0), [], undefined, undefined, true);
+    const before = note(1, 'old', { created_at: at(T0 - MIN), updated_at: at(T0 - MIN) });
+    expect(ids(read(first, [discussion('a', before, note(2, 'new'))]))).toEqual(['2:new']);
   });
 
   it('counts an edit only when the text changed', () => {

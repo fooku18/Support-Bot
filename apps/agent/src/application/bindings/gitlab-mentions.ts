@@ -319,16 +319,17 @@ export async function sendMentionReply(steps: {
  * `offset` (a multiple of that size), read through `call` (a trusted
  * `get_merge_request_discussions`: whole notes). A page past the runtime's
  * answer bound is read again as pages of the next size; a single discussion
- * past it throws. `end`: GitLab has no discussion after these; `cut`: the
- * answer was cut off.
+ * past it throws, or with `skipTooLarge` is left out and counted in `skipped`.
+ * `end`: GitLab has no discussion after these; `cut`: the answer was cut off.
  */
 export async function readDiscussionPage(
   call: (args: Record<string, unknown>) => Promise<GitlabNormalizedResult>,
   projectId: number,
   mrIid: number,
   offset: number,
+  skipTooLarge = false,
   level = 0,
-): Promise<{ discussions: unknown[]; cut: boolean; end: boolean }> {
+): Promise<{ discussions: unknown[]; cut: boolean; end: boolean; skipped: number }> {
   const size = DISCUSSION_PAGE_SIZES[level]!;
   let result: GitlabNormalizedResult;
   try {
@@ -341,22 +342,25 @@ export async function readDiscussionPage(
   } catch (error) {
     if (!(error instanceof GitlabAnswerTooLarge)) throw error;
     const smaller = DISCUSSION_PAGE_SIZES[level + 1];
-    if (smaller === undefined)
+    if (smaller === undefined) {
+      if (skipTooLarge) return { discussions: [], cut: false, end: false, skipped: 1 };
       throw new Error('a discussion passes the answer bound; the comment stays pending', {
         cause: error,
       });
-    const page = { discussions: [] as unknown[], cut: false, end: false };
+    }
+    const page = { discussions: [] as unknown[], cut: false, end: false, skipped: 0 };
     for (let part = offset; part < offset + size && !page.end; part += smaller) {
-      const read = await readDiscussionPage(call, projectId, mrIid, part, level + 1);
+      const read = await readDiscussionPage(call, projectId, mrIid, part, skipTooLarge, level + 1);
       page.discussions.push(...read.discussions);
       page.cut ||= read.cut;
       page.end = read.end;
+      page.skipped += read.skipped;
     }
     return page;
   }
   const data = ok(result, 'the discussions could not be read');
   const discussions = Array.isArray(data) ? (data as unknown[]) : [];
-  return { discussions, cut: result.truncated, end: discussions.length < size };
+  return { discussions, cut: result.truncated, end: discussions.length < size, skipped: 0 };
 }
 
 export class GitlabMentions {

@@ -1682,17 +1682,27 @@ the thread, in batches. No model reads them.
   controller read `get_merge_request_discussions` of
   [GitLab mentions](#gitlab-mentions)) only when its comment count
   (`user_notes_count`) or `updated_at` changed. The state holds the highest
-  note ID, and per note its `updated_at` and body hash. On the first read
-  only comments after the opt-in are new. A read that was cut off changes
-  nothing and is tried again. While a pipeline watch runs, the status pass
-  leaves the merge request to it, and the watch's own read of the merge
+  note ID, and per note its `updated_at` and body hash. Comments from before
+  the opt-in are never new. A read that was cut off changes nothing and is
+  tried again. A single discussion past the runtime's answer bound
+  (200 000 bytes) is left out: its new comments are not in a digest, the other
+  discussions are read as usual, and the agent logs
+  `mr digest discussions too large`. While a pipeline watch runs, the status
+  pass leaves the merge request to it, and the watch's own read of the merge
   request (each pass) gives the count and `updated_at` instead. Both wait
   while a run of the thread is active.
 - **What counts.** New comments, edits whose text changed, and a resolved
-  discussion that is open again (with its last comment). Not: system notes,
-  the token user's own comments, with `CODING_MR_MENTIONS=on` the comments
-  that mention the bot or that the mention pass recorded, and comments of a
-  discussion that was already resolved when the agent first saw them.
+  discussion that is open again (with its last comment that counts). Not:
+  system notes, internal notes (GitLab's `internal` or `confidential`, which
+  it sends with every note), the token user's own comments, with
+  `CODING_MR_MENTIONS=on` the comments that mention the bot or that the
+  mention pass recorded, and comments of a discussion that was already
+  resolved when the agent first saw them. Each
+  read also updates the comments waiting for a digest: they take their current
+  text, and one that was deleted, became internal or now mentions the bot
+  (with `CODING_MR_MENTIONS=on`) is dropped. While a discussion is left out,
+  waiting comments whose discussion is not in the read stay as they are. A
+  change after the last read before a digest is not in that digest.
 - **When it sends.** A digest goes once no new comment came for 3 minutes,
   at the latest 15 minutes after its first one, at most 10 per merge request
   and UTC day. One pass takes up to 50 merge requests with digests on, and the
