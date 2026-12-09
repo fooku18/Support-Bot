@@ -54,6 +54,9 @@ describe('Opsgenie operations', () => {
     expect(
       validateOpsgenieOperation('routing', { target: 'x', at: '2026-12-08t22:00:00z' }, NOW),
     ).toEqual({ kind: 'routing', target: 'x', at: '2026-12-08T22:00:00.000Z' });
+    expect(
+      validateOpsgenieOperation('routing', { target: 'x', at: '2027-03-08T12:00:00Z' }, NOW),
+    ).toEqual({ kind: 'routing', target: 'x', at: '2027-03-08T12:00:00.000Z' });
     expect(validateOpsgenieOperation('alertStatus', { alert: ALERT_TINY }, NOW)).toEqual({
       kind: 'alertStatus',
       alert: ALERT_TINY,
@@ -67,7 +70,7 @@ describe('Opsgenie operations', () => {
       ['routing', { target: 'x', at: 'tonight' }],
       ['routing', { target: 'x', at: '2026-12-08T22:00:00' }],
       ['routing', { target: 'x', at: '2026-12-07T12:00:00Z' }],
-      ['routing', { target: 'x', at: '2026-12-23T12:00:00Z' }],
+      ['routing', { target: 'x', at: '2027-03-08T12:00:01Z' }],
       ['routing', { target: 'x', at: '2026-02-30T12:00:00Z' }],
       ['alertStatus', { alert: '1', target: 'x' }],
       ['alertStatus', { alert: 'a b' }],

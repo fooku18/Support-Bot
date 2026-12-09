@@ -11,7 +11,7 @@ export const OPSGENIE_CONTRACT_VERSION = 'opsgenie-read-v1';
 export type OpsgenieOperation = 'routing' | 'alertStatus';
 export const MAX_OPSGENIE_TARGET_CHARS = 200;
 export const MAX_OPSGENIE_ALERT_CHARS = 1_000;
-export const OPSGENIE_ON_CALL_DAYS = 14;
+export const OPSGENIE_ON_CALL_DAYS = 90;
 const PAST_TOLERANCE_MS = 60_000;
 
 export type ValidatedOpsgenieArgs =
