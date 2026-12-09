@@ -208,6 +208,12 @@ export interface CiWatchHooks {
     inputs: Partial<MergeRequestInputs>,
   ): Promise<boolean>;
   /**
+   * `CODING_MR_DIGESTS=on`: the comment count and GitLab's `updated_at` of
+   * the watch's open task merge request, from the read of this pass: the
+   * status pass leaves the merge request to the watch.
+   */
+  comments?(watch: CiWatch, mr: { notes: number | null; updatedAt: string | null }): Promise<void>;
+  /**
    * `CODING_MR_STATUS=on`: the recovery confirmed a publication and its task
    * merge request, as GitLab showed it. It records the merge request before
    * the pending record goes; a failure throws, and the recovery tries again.
@@ -1392,6 +1398,19 @@ export class CiWatchPoller {
       if (error instanceof WatchEnd && error.draft === undefined)
         throw new WatchEnd(error.key, error.text, error.watch, draft);
       throw error;
+    } finally {
+      // Also when the watch ends or a later read failed: the comments wait for neither.
+      if (hooks.comments && seen.status === 'open')
+        await hooks
+          .comments(stored, {
+            notes: seen.userNotesCount ?? null,
+            updatedAt: typeof current.updated_at === 'string' ? current.updated_at : null,
+          })
+          .catch((error: unknown) =>
+            this.options.log.warn(
+              `mr digest unread mr=${stored.projectId}!${stored.mrIid} reason=${message(error)}`,
+            ),
+          );
     }
   }
 

@@ -1054,6 +1054,39 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(started()).toBe(2);
   });
 
+  it('sends a digest command past a pending plan, which stays pending; without the mark it is feedback', async () => {
+    const { send, calls, postMessage, responses } = await setup();
+    const thread = (digestCommand: boolean) =>
+      responses.set('/agents/thread', () =>
+        Response.json({
+          runId: 'synthetic-run',
+          owner: 'owner',
+          autoReplies: false,
+          requester: true,
+          requesterId: 'U1',
+          question: 'tool-plan',
+          questionTool: 'propose_plan',
+          // The agent marks it only with CODING_MR_DIGESTS=on.
+          ...(digestCommand ? { digestCommand } : {}),
+        }),
+      );
+    responses.set('/agents/start', () => Response.json({ reply: 'fixed answer' }));
+    const count = (path: string) => calls.filter((c) => c.path === path).length;
+    thread(true);
+    await send('<@UBOT> watch !7', { thread_ts: '1792940000.000001' });
+    expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      text: '<@UBOT> watch !7',
+      installationId: 'UBOT',
+    });
+    expect([count('/agents/start'), count('/agents/resume')]).toEqual([1, 0]);
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: 'fixed answer', thread_ts: '1792940000.000001' }),
+    );
+    thread(false);
+    await send('<@UBOT> watch !7', { thread_ts: '1792940000.000001' });
+    expect([count('/agents/start'), count('/agents/resume')]).toEqual([1, 1]);
+  });
+
   it('starts a request for `@bot Confirm plan` while an ordinary ask_user question waits (off/answer mode)', async () => {
     // The answer-only service names no question tool: the pending question is
     // `ask_user`'s, which an explicit mention never answered.

@@ -251,12 +251,17 @@ export async function saveDigest(
   return found.rowCount === 1;
 }
 
-/** `CODING_MR_DIGESTS=on`: up to `limit` rows with digests on. */
-export async function digestMergeRequests(db: Db, limit: number): Promise<MergeRequestRow[]> {
+/** `CODING_MR_DIGESTS=on`: up to `limit` rows with digests on, in key order after `after`. */
+export async function digestMergeRequests(
+  db: Db,
+  limit: number,
+  after: MergeRequestKey | null,
+): Promise<MergeRequestRow[]> {
   const found = await db.query<Raw>(
     `SELECT ${COLUMNS} FROM native_agents.merge_requests
-     WHERE digest IS NOT NULL ORDER BY host, project_id, mr_iid LIMIT $1`,
-    [limit],
+     WHERE digest IS NOT NULL${after ? ' AND (host, project_id, mr_iid) > ($2, $3, $4)' : ''}
+     ORDER BY host, project_id, mr_iid LIMIT $1`,
+    [limit, ...(after ? key(after) : [])],
   );
   return found.rows.map(row);
 }

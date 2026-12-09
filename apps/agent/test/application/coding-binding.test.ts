@@ -141,7 +141,7 @@ beforeEach(() => {
   unreadyAfter = null;
 });
 
-function config(assigned: boolean) {
+function config(assigned: boolean, ready = true, host = 'gitlab.example.com') {
   return deriveCoordinatorConfig(
     compileDocument(1, {
       installations: [
@@ -160,7 +160,7 @@ function config(assigned: boolean) {
           teamId: 'TTEAM',
           kind: 'gitlab',
           label: 'GitLab',
-          host: 'gitlab.example.com',
+          host,
           settings: {},
           hasCredential: true,
           credentialVersion: 1,
@@ -170,7 +170,7 @@ function config(assigned: boolean) {
       toolStatuses: [
         {
           instanceId: INSTANCE,
-          state: 'ready',
+          state: ready ? 'ready' : 'error',
           detail: '',
           toolsCount: null,
           credentialVersion: 1,
@@ -329,14 +329,36 @@ it('binds comment digests only with publication, status messages and their own s
     }).watch;
   const on = watch({ publish: true, mrStatus: true, mrDigests: true });
   expect(on?.digests).toBeDefined();
-  expect(on?.holds).toBeDefined();
+  expect(on?.assignment).toBeDefined();
   expect(on?.mentions).toBeUndefined();
   const off = watch({ publish: true, mrStatus: true });
   expect(off?.status).toBeDefined();
   expect(off).not.toHaveProperty('digests');
-  expect(off).not.toHaveProperty('holds');
+  expect(off).not.toHaveProperty('assignment');
   expect(watch({ publish: true, mrDigests: true })).not.toHaveProperty('digests');
   expect(watch({ mrStatus: true, mrDigests: true })).toBeUndefined();
+});
+
+it.each([
+  ['ready', config(true)],
+  ['unready', config(true, false)],
+  ['lost', config(false)],
+  ['lost', config(true, true, 'other.example.com')],
+] as const)("tells a digest its channel's GitLab assignment: %s", async (state, current) => {
+  const { watch } = nativeCoding({
+    configuration: async () => current,
+    storageDir: os.tmpdir(),
+    workspaceTtlDays: 7,
+    adminUrl: base,
+    adminToken: 'x',
+    url: base,
+    token: 'x',
+    sandbox: {} as never,
+    publish: true,
+    mrStatus: true,
+    mrDigests: true,
+  });
+  expect(await watch!.assignment!('TTEAM', 'CCHAN', INSTANCE, 'gitlab.example.com')).toBe(state);
 });
 
 describe('the task-completion sweep of the binding', () => {

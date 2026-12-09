@@ -24,6 +24,7 @@ import {
 } from '../../../apps/agent/src/application/bindings/mr-status.js';
 import {
   clearShownHash,
+  digestMergeRequests,
   readMergeRequest,
   recordMergeRequest,
   reopenMergeRequest,
@@ -4105,7 +4106,7 @@ try {
         notices.push(`${key.split(':').at(-1)} ${text}`);
       },
       halted: () => false,
-      holds: async () => true,
+      assignment: async () => 'ready' as const,
     };
     const current = async () => {
       const found = await readMergeRequest(pool, mr);
@@ -4139,6 +4140,11 @@ try {
         );
         // A write on a state that changed meanwhile is refused.
         assert.equal(await saveDigest(pool, mr, null, null), false);
+        // The digest pass goes on after the last row it took.
+        const after = async (mrIid: number) =>
+          (await digestMergeRequests(pool, 50, { ...mr, mrIid })).map((found) => found.mrIid);
+        assert.deepEqual(await after(26), [27]);
+        assert.deepEqual(await after(27), []);
         await digests.pass(hooks);
         assert.deepEqual(notices, [], 'not quiet yet');
         return { runId: result.runId };

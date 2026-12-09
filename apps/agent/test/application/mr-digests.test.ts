@@ -10,6 +10,7 @@ import type {
   MergeRequestKey,
   MergeRequestRow,
 } from '../../src/infrastructure/storage/merge-requests.js';
+import type { GitlabAssignmentState } from '../../src/application/bindings/mr-digests.js';
 import type { MrDigestState } from '../../src/domain/publication/mr-digest.js';
 
 const table = new Map<string, MergeRequestRow>();
@@ -41,9 +42,10 @@ vi.mock('../../src/infrastructure/storage/merge-requests.js', () => ({
   clearShownHash: async () => undefined,
   recordMergeRequest: async () => undefined,
   reopenMergeRequest: async () => undefined,
-  digestMergeRequests: async (_db: unknown, limit: number) =>
+  digestMergeRequests: async (_db: unknown, limit: number, after: MergeRequestKey | null) =>
     [...table.values()]
-      .filter((row) => row.digest != null)
+      .filter((row) => row.digest != null && (!after || row.mrIid > after.mrIid))
+      .sort((a, b) => a.mrIid - b.mrIid)
       .slice(0, limit)
       .map((row) => ({ ...row })),
   saveDigest: async (_db: unknown, mr: MergeRequestKey, expected: unknown, next: unknown) => {
@@ -79,7 +81,7 @@ let discussions: unknown[];
 let calls: string[];
 let notices: Array<{ key: string; text: string }>;
 let noticeFails: boolean;
-let held: boolean;
+let assignment: GitlabAssignmentState;
 let cut: boolean;
 let warnings: string[];
 
@@ -115,7 +117,7 @@ beforeEach(() => {
   calls = [];
   notices = [];
   noticeFails = false;
-  held = true;
+  assignment = 'ready';
   cut = false;
   warnings = [];
   mentionNotes = new Set();
@@ -170,7 +172,7 @@ const statusPass = async (held?: InstanceType<typeof MergeRequestDigests>) => {
   }).pass({ db, show: async () => '1.1', notice, watched: () => false, halted: () => false });
 };
 const digestPass = (service: InstanceType<typeof MergeRequestDigests>) =>
-  service.pass({ db, notice, halted: () => false, holds: async () => held });
+  service.pass({ db, notice, halted: () => false, assignment: async () => assignment });
 
 const note = (noteId: number, body: string, extra: object = {}) => ({
   id: noteId,
@@ -369,7 +371,11 @@ describe('the digest pass', () => {
     ['merged', () => void (row().status = 'merged'), 'it was merged'],
     ['closed', () => void (row().status = 'closed'), 'it was closed'],
     ['expired', () => void (clock += 7 * 24 * 60 * MIN), 'no digest for 7 days'],
-    ['unassigned', () => void (held = false), 'this channel no longer has its GitLab assignment'],
+    [
+      'unassigned',
+      () => void (assignment = 'lost'),
+      'this channel no longer has its GitLab assignment',
+    ],
   ])('ends with one fixed note: %s', async (_reason, change, why) => {
     const service = digests();
     await pending(service);
@@ -385,6 +391,39 @@ describe('the digest pass', () => {
     expect(state()).toBeNull();
   });
 
+  it('waits with its comments while the assigned instance is not ready', async () => {
+    const service = digests();
+    await pending(service);
+    clock += 5 * MIN;
+    assignment = 'unready';
+    const before = json(state());
+    await digestPass(service);
+    expect(notices).toEqual([]);
+    expect(state()).toEqual(before);
+    assignment = 'ready';
+    await digestPass(service);
+    expect(notices).toEqual([expect.objectContaining({ text: expect.stringMatching(/^New /) })]);
+  });
+
+  it('gives every row its turn past the bound of one pass', async () => {
+    const service = digests();
+    await pending(service);
+    const first = row();
+    // 51 rows with a due digest: one more than a pass takes.
+    for (let mrIid = 8; mrIid < 58; mrIid++)
+      table.set(`${HOST}|42|${mrIid}`, { ...first, mrIid, digest: json(first.digest) });
+    clock += 5 * MIN;
+    const sent = () => new Set(notices.map(({ key }) => Number(key.split(':')[3])));
+    await digestPass(service);
+    expect(sent().size).toBe(50);
+    await digestPass(service);
+    expect(sent().size).toBe(51);
+    // Then from the first row again.
+    first.status = 'merged';
+    await digestPass(service);
+    expect(notices.at(-1)!.key).toMatch(/:42:7:.*:end$/);
+  });
+
   it('keeps digests while the assignment can not be checked', async () => {
     const service = digests();
     await service.watch(db, [row()]);
@@ -392,7 +431,7 @@ describe('the digest pass', () => {
       db,
       notice,
       halted: () => false,
-      holds: async () => {
+      assignment: async () => {
         throw new Error('configuration unavailable');
       },
     });
@@ -411,7 +450,7 @@ describe('the digest pass', () => {
     const service = digests();
     await pending(service);
     clock += 5 * MIN;
-    await service.pass({ db, notice, halted: () => true, holds: async () => true });
+    await service.pass({ db, notice, halted: () => true, assignment: async () => 'ready' });
     expect(notices).toEqual([]);
   });
 });

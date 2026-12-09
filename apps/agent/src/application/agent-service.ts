@@ -124,7 +124,7 @@ import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { sameModelConversation } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
 import type { MergeRequestStatusHooks } from './bindings/mr-status.js';
-import type { MergeRequestDigestHooks } from './bindings/mr-digests.js';
+import type { MergeRequestDigestHooks, MergeRequestDigests } from './bindings/mr-digests.js';
 import { parseMrDigestCommand } from '../contracts/mr-digest-command.js';
 import { DIGEST_REPLIES } from '../domain/publication/mr-digest.js';
 import type { MergeRequestKey, MergeRequestRow } from '../infrastructure/storage/merge-requests.js';
@@ -1451,6 +1451,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(stop?.open ? { stoppedRunId: stop.run_id } : {}),
       question: posted?.toolCallId,
       ...(posted?.tool ? { questionTool: posted.tool } : {}),
+      // A digest command is no answer to a pending plan: it goes to `digestCommand`.
+      ...(ciWatch?.digests &&
+      typeof identity.text === 'string' &&
+      parseMrDigestCommand(identity.text, identity.installationId)
+        ? { digestCommand: true }
+        : {}),
     };
   }
   /**
@@ -2755,6 +2761,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               ciWatch.status!.record(options.pool, buildTaskKey(thread), mr),
           }
         : {}),
+      ...(ciWatch?.digests
+        ? {
+            comments: async (watch: CiWatch, mr: Parameters<MergeRequestDigests['observe']>[2]) => {
+              const row = await readMergeRequest(options.pool, watch);
+              if (row?.digest != null) await ciWatch.digests!.observe(options.pool, row, mr);
+            },
+          }
+        : {}),
       ended: (workspaceId) => {
         ciWatch?.recheck(workspaceId);
         sandboxRuntime?.provider?.watchEnded?.(workspaceId);
@@ -2798,12 +2812,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       db,
       notice,
       halted,
-      holds: async (row) => {
-        const thread = parseTaskKey(row.taskKey);
-        const holds = ciWatch?.holds;
-        return (
-          !!thread && !!holds && holds(thread.teamId, thread.channelId, row.assignmentId, row.host)
-        );
+      assignment: async (row) => {
+        const { teamId, channelId } = taskIdentity(row.taskKey);
+        return ciWatch!.assignment!(teamId, channelId, row.assignmentId, row.host);
       },
     };
   }
@@ -2896,6 +2907,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       await digests.stop(options.pool, own);
       return answer(DIGEST_REPLIES.stopped, 'stopped');
     }
+    // An IID is a project's own: the thread may hold the same one of two projects.
+    if (own.length > 1)
+      return answer(
+        DIGEST_REPLIES.ambiguous(
+          command.mrIid,
+          own.map((row) => row.mrUrl),
+        ),
+        'ambiguous',
+      );
     await digests.watch(options.pool, own);
     return answer(DIGEST_REPLIES.watching(command.mrIid), 'watching');
   }

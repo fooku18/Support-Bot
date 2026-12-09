@@ -151,10 +151,14 @@ function when(value: string | undefined, now: number): string {
   return iso(Number.isFinite(ms) ? Math.min(ms, now) : now);
 }
 
-function place(note: DiscussionNote): Pick<PendingNote, 'path' | 'line'> {
-  const path = note.position?.new_path || note.position?.old_path;
-  const line = note.position?.new_line ?? note.position?.old_line;
-  return { ...(path ? { path } : {}), ...(positive(line) ? { line } : {}) };
+/** A diff comment's path and line, both of the same side: a removed line has only the old one. */
+function place({ position }: DiscussionNote): Pick<PendingNote, 'path' | 'line'> {
+  const [path, line] = positive(position?.new_line)
+    ? [position.new_path, position.new_line]
+    : positive(position?.old_line)
+      ? [position.old_path, position.old_line]
+      : [position?.new_path || position?.old_path];
+  return path ? { path, ...(line ? { line } : {}) } : {};
 }
 
 /**
@@ -376,6 +380,8 @@ export const DIGEST_REPLIES = {
     `Comment digests are on for task merge request !${mrIid}: new GitLab comments come to this thread in batches. Mention me with \`stop watching\` to end them.`,
   stopped: 'Your comment digests in this thread are off.',
   noMergeRequest: (mrIid: number) => `This thread has no open task merge request !${mrIid}.`,
+  ambiguous: (mrIid: number, mrUrls: string[]) =>
+    `This thread has more than one open task merge request !${mrIid}: ${mrUrls.map(literal).join(', ')}. I can't tell which one you mean, so comment digests were not changed.`,
   noneOn: 'No task merge request in this thread has comment digests on.',
   notRequester: 'Only the person who asked for this task can turn comment digests on or off.',
 } as const;

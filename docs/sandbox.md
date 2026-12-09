@@ -1670,9 +1670,12 @@ the thread, in batches. No model reads them.
   `@<bot> stop watching` ends the requester's digests in the thread. The
   requester is the one of the run that opened the merge request. The agent answers with a
   fixed text in the thread (also a refusal: no such merge request in this
-  thread, not the requester, nothing to stop) and starts no run. A reply
-  while a plan waits for its confirmation goes to that plan, as before. With
-  the switch off the phrase is an ordinary request.
+  thread, not the requester, nothing to stop, or a number that two of the
+  requester's open merge requests in different projects share, with their
+  links) and starts no run. While a plan waits for its confirmation, the
+  exact phrase is still a digest command and the plan keeps waiting; any
+  other reply goes to the plan. With the switch off the phrase is an ordinary
+  request, or feedback to a waiting plan.
 - **What it reads.** The state is `merge_requests.digest` (migration `0011`;
   null is off). The status pass reads a merge request with digests on as
   before, at most once every 10 minutes, and reads its discussions (the
@@ -1681,8 +1684,10 @@ the thread, in batches. No model reads them.
   (`user_notes_count`) or `updated_at` changed. The state holds the highest
   note ID, and per note its `updated_at` and body hash. On the first read
   only comments after the opt-in are new. A read that was cut off changes
-  nothing and is tried again. Like the status pass, it waits while a pipeline
-  watch or a run of the thread is active.
+  nothing and is tried again. While a pipeline watch runs, the status pass
+  leaves the merge request to it, and the watch's own read of the merge
+  request (each pass) gives the count and `updated_at` instead. Both wait
+  while a run of the thread is active.
 - **What counts.** New comments, edits whose text changed, and a resolved
   discussion that is open again (with its last comment). Not: system notes,
   the token user's own comments, with `CODING_MR_MENTIONS=on` the comments
@@ -1690,7 +1695,8 @@ the thread, in batches. No model reads them.
   discussion that was already resolved when the agent first saw them.
 - **When it sends.** A digest goes once no new comment came for 3 minutes,
   at the latest 15 minutes after its first one, at most 10 per merge request
-  and UTC day. The digest pass after the status and mention passes sends it
+  and UTC day. One pass takes up to 50 merge requests with digests on, and the
+  next pass goes on after them. The digest pass after the status and mention passes sends it
   as one thread message: grouped by discussion, with the file and line of a
   diff comment and a link to the comment, at most 20 comments (the rest are
   counted, as are those past 10 000 characters of text), each on one line of
@@ -1700,8 +1706,10 @@ the thread, in batches. No model reads them.
   twice.
 - **When it ends.** `stop watching`, a merge, a close, 7 days without a
   digest (counted from the opt-in, or a repeated `watch`, or the last
-  digest), or when the channel no longer holds the GitLab instance that
-  opened the merge request. Except for `stop watching`, one fixed note in the
+  digest), or when the channel's settings no longer assign the GitLab instance
+  that opened the merge request, on the same host. While that instance is
+  assigned but not ready (an outage, for example), the digest waits and keeps
+  its comments. Except for `stop watching`, one fixed note in the
   thread says that the digests stopped and why. Comments still waiting then
   are dropped.
 

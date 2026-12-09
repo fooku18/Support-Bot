@@ -173,6 +173,22 @@ describe('what a read adds', () => {
     expect(state.pending).toMatchObject([{ path: 'src/a.ts', line: 4, at: at(T0 + MIN) }]);
   });
 
+  it.each([
+    ['an added line', { new_line: 4 }, { path: 'src/new.ts', line: 4 }],
+    ['a removed line', { old_line: 9 }, { path: 'src/old.ts', line: 9 }],
+    ['an unchanged line', { new_line: 4, old_line: 9 }, { path: 'src/new.ts', line: 4 }],
+    ['the whole file', {}, { path: 'src/new.ts' }],
+  ])('takes path and line of a renamed file from one side: %s', (_case, lines, place) => {
+    const position = { old_path: 'src/old.ts', new_path: 'src/new.ts', ...lines };
+    const state = read(
+      optedIn(T0),
+      [discussion('a', note(2, 'here', { created_at: at(T0 + MIN), position }))],
+      T0 + MIN,
+    );
+    const { path, line } = state.pending[0]!;
+    expect({ path, line }).toEqual({ line: undefined, ...place });
+  });
+
   it('reads the discussions again only when the count or the time changed', () => {
     const state = optedIn(T0);
     const mr = { notes: 3, updatedAt: at(T0) };

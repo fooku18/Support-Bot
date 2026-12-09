@@ -3,12 +3,14 @@
  * from its thread (`@<bot> watch !<iid>`, `@<bot> stop watching`).
  *
  * The status pass reads a merge request with digests on as before, at most
- * once per `MR_STATUS_READ_MS`; only when its comment count or `updated_at`
- * changed does it read the discussions too (`observe`). After the status
+ * once per `MR_STATUS_READ_MS`, and a pipeline watch reads its own on each
+ * pass; only when the comment count or `updated_at` changed are the
+ * discussions read too (`observe`). After the status
  * pass, the digest pass sends each due digest as one message in the thread
  * (a thread notice, once per digest) and ends the digests of a merge request
  * that was merged or closed, that had no digest for `DIGEST_TTL_MS`, or whose
- * channel no longer holds its GitLab assignment, with one fixed note. It
+ * channel lost its GitLab assignment, with one fixed note. While the
+ * assigned instance is only not ready, the digest waits. The pass
  * reads nothing from GitLab and calls no model.
  */
 import type { Pool } from 'pg';
@@ -46,12 +48,15 @@ import type { AssignedGitlab } from './task-completion.js';
 /** Rows with digests on that one digest pass settles. */
 const DIGEST_ROWS_PER_PASS = 50;
 
+/** A channel's GitLab assignment: `unready` is still assigned, `lost` is not. */
+export type GitlabAssignmentState = 'ready' | 'unready' | 'lost';
+
 export interface MergeRequestDigestHooks extends Pick<
   MergeRequestStatusHooks,
   'db' | 'notice' | 'halted'
 > {
-  /** Whether the row's channel still holds the GitLab assignment that opened it. */
-  holds(row: MergeRequestRow): Promise<boolean>;
+  /** The GitLab assignment that opened the row's merge request, in its channel now. */
+  assignment(row: MergeRequestRow): Promise<GitlabAssignmentState>;
 }
 
 type Db = Pick<Pool, 'query'>;
@@ -94,6 +99,8 @@ export class MergeRequestDigests {
   private readonly now: () => number;
   /** The token's own user per instance (`GET /user`), read once. */
   private readonly ownUser = new Map<string, { id: number; username: string }>();
+  /** The last row the digest pass took; the next pass starts after it. */
+  private passed: MergeRequestKey | null = null;
 
   constructor(
     private readonly options: {
@@ -147,7 +154,8 @@ export class MergeRequestDigests {
   }
 
   /**
-   * After the status pass read an open merge request with digests on: when
+   * After the status pass or the pipeline watch read an open merge request
+   * with digests on: when
    * its comment count or `updated_at` changed since the last read of its
    * discussions, reads them and saves what is new. Throws when they can't be
    * read whole; the cursor stays, so the next read tries again.
@@ -203,23 +211,29 @@ export class MergeRequestDigests {
     );
   }
 
-  /** One pass over the rows with digests on: due digests and ends. Never throws. */
+  /**
+   * One pass over the next rows with digests on, in key order after the last
+   * pass's and from the start again after the last row, so every row gets its
+   * turn: due digests and ends. Never throws.
+   */
   async pass(hooks: MergeRequestDigestHooks): Promise<void> {
     let rows: MergeRequestRow[];
     try {
-      rows = await digestMergeRequests(hooks.db, DIGEST_ROWS_PER_PASS);
+      rows = await digestMergeRequests(hooks.db, DIGEST_ROWS_PER_PASS, this.passed);
     } catch (error) {
       this.options.log.warn(`mr digest pass skipped reason=${message(error)}`);
       return;
     }
     for (const row of rows) {
       if (hooks.halted()) return;
+      this.passed = row;
       try {
         await this.settle(row, hooks);
       } catch (error) {
         this.options.log.warn(`mr digest kept ${named(row)} reason=${message(error)}`);
       }
     }
+    if (rows.length < DIGEST_ROWS_PER_PASS) this.passed = null;
   }
 
   private async settle(row: MergeRequestRow, hooks: MergeRequestDigestHooks): Promise<void> {
@@ -230,7 +244,13 @@ export class MergeRequestDigests {
       return;
     }
     const now = this.now();
-    const end = digestEnd(state, row, now) ?? ((await hooks.holds(row)) ? null : 'unassigned');
+    let end: Parameters<typeof digestEndedText>[1] | null = digestEnd(state, row, now);
+    if (end === null) {
+      const assignment = await hooks.assignment(row);
+      // Not ready (an outage, say): the state and its comments wait.
+      if (assignment === 'unready') return;
+      if (assignment === 'lost') end = 'unassigned';
+    }
     // Each message is a thread notice, once per key: a send that surely did
     // not reach the adapter throws, and the next pass sends it again.
     if (end !== null) {

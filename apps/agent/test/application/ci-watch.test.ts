@@ -4334,6 +4334,43 @@ describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => 
     expect(ended).toBe(1);
   });
 
+  it("gives each read's comment count and time to the digests, without another read", async () => {
+    const p = poller();
+    const seen: unknown[] = [];
+    let fails = false;
+    const digestHooks = (): CiWatchHooks => ({
+      ...statusHooks(),
+      comments: async (watch, read) => {
+        expect(watch).toMatchObject({ host: 'gitlab.example.com', projectId: PROJECT, mrIid: IID });
+        seen.push(read);
+        if (fails) throw new Error('the discussions were cut off');
+      },
+    });
+    const updatedAt = '2026-12-09T10:00:00Z';
+    Object.assign(mr, { user_notes_count: 2, updated_at: updatedAt });
+    publish(p, A);
+    pipeline(100, A, 'running');
+    await p.pass(statusHooks());
+    const without = [...reads];
+    reads.length = 0;
+    await p.pass(digestHooks());
+    expect(reads).toEqual(without);
+    expect(seen).toEqual([{ notes: 2, updatedAt }]);
+    // A failure there is logged; the watch goes on, also to its end.
+    fails = true;
+    Object.assign(mr, { user_notes_count: 3 });
+    pipelines[0]!.status = 'canceled';
+    await p.pass(digestHooks());
+    expect(seen.at(-1)).toEqual({ notes: 3, updatedAt });
+    expect(lines.some((line) => line.includes('mr digest unread'))).toBe(true);
+    expect(watchNow()).toBeNull();
+    // A merged one has no digest any more.
+    publish(p, A);
+    mr = { ...mr, state: 'merged' };
+    await p.pass(digestHooks());
+    expect(seen).toHaveLength(2);
+  });
+
   it('still posts an end where a person must act, and shows it in the message too', async () => {
     const p = poller(0);
     publish(p, A);

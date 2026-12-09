@@ -7,6 +7,7 @@
  */
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
+import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 import type { MergeRequestDigestHooks } from '../../src/application/bindings/mr-digests.js';
 import { DIGEST_REPLIES } from '../../src/domain/publication/mr-digest.js';
 import type { MergeRequestRow } from '../../src/infrastructure/storage/merge-requests.js';
@@ -44,15 +45,17 @@ const rowOf = (mrIid: number, extra: object = {}) => ({
 });
 
 function setup(rows: object[], switchOn = true, opener = request.userId) {
+  const pollerPass = vi.fn(async (_hooks: CiWatchHooks) => {});
   const digests = {
+    observe: vi.fn(async () => {}),
     watch: vi.fn(async () => {}),
     stop: vi.fn(async () => {}),
     pass: vi.fn(async (_hooks: MergeRequestDigestHooks) => {}),
   };
-  const holds = vi.fn(async () => true);
+  const assignment = vi.fn(async () => 'unready' as const);
   const watch: NonNullable<CodingBinding['watch']> = {
     poller: {
-      pass: async () => {},
+      pass: pollerPass,
       reads: () => false,
       watched: () => false,
       published: () => null,
@@ -61,7 +64,7 @@ function setup(rows: object[], switchOn = true, opener = request.userId) {
     recheck() {},
     assigned: async () => true,
     status: { pass: async () => {} } as never,
-    ...(switchOn ? { digests: digests as never, holds } : {}),
+    ...(switchOn ? { digests: digests as never, assignment } : {}),
   };
   const actions: string[] = [];
   const sent: string[] = [];
@@ -78,6 +81,13 @@ function setup(rows: object[], switchOn = true, opener = request.userId) {
             rows: rows.map((row) => ({ ...row, task_key: values[0] })),
             rowCount: rows.length,
           };
+        if (sql.includes('FROM native_agents.merge_requests') && sql.includes('WHERE host=$1'))
+          return {
+            rows: rows.filter((row) => 'mr_iid' in row && row.mr_iid === values[2]),
+            rowCount: 1,
+          };
+        if (sql.startsWith('SELECT 1 FROM native_agents.deliveries'))
+          return { rows: [{}], rowCount: 1 };
         if (sql.startsWith('SELECT accepted FROM native_agents.requests'))
           return {
             rows: [{ accepted: { ...request, userId: values[0] === RUN ? opener : 'UOTHER' } }],
@@ -97,7 +107,7 @@ function setup(rows: object[], switchOn = true, opener = request.userId) {
       },
     },
   );
-  return { s, digests, holds, sent, actions };
+  return { s, digests, assignment, pollerPass, sent, actions };
 }
 
 const admitted = (s: ReturnType<typeof setup>['s']) =>
@@ -151,6 +161,62 @@ it.each([
   await s.service.close();
 });
 
+it('refuses a number two projects of the thread share, with both links, and changes nothing', async () => {
+  const url = 'https://gitlab.example.com/group/api/-/merge_requests/7';
+  const other = { project_id: '43', canonical_path: 'group/api', mr_url: url };
+  const { s, digests } = setup([rowOf(7), rowOf(7, other)]);
+  const result = await s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' });
+  expect(result).toEqual({ reply: DIGEST_REPLIES.ambiguous(7, [rowOf(7).mr_url, url]) });
+  expect(result!.reply).toContain(`${rowOf(7).mr_url}, ${url}`);
+  expect(digests.watch).not.toHaveBeenCalled();
+  await s.service.close();
+  // Another requester's merge request is not the one meant.
+  const theirs = { ...other, opened_run_id: '00000000-0000-4000-8000-000000000002' };
+  const one = setup([rowOf(7), rowOf(7, theirs)]);
+  expect(await one.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' })).toEqual({
+    reply: DIGEST_REPLIES.watching(7),
+  });
+  await one.s.service.close();
+});
+
+it('names a digest command in the thread state, only with the switch on', async () => {
+  const state = async (text: string, switchOn = true) => {
+    const { s } = setup([], switchOn);
+    const found = await s.service.thread({ ...reply, text });
+    await s.service.close();
+    return found;
+  };
+  expect(await state('<@UBOT> watch !7')).toMatchObject({ digestCommand: true });
+  expect(await state('<@UBOT> stop watching')).toMatchObject({ digestCommand: true });
+  expect(await state('<@UBOT> watch !7 and use yarn')).not.toHaveProperty('digestCommand');
+  expect(await state('<@UBOT> watch !7', false)).not.toHaveProperty('digestCommand');
+});
+
+it.each([true, false])('gives the pipeline watch’s read to the digests: switch %s', async (on) => {
+  vi.useFakeTimers();
+  const { s, digests, pollerPass } = setup([rowOf(7, { digest: { v: 1 } }), rowOf(8)], on);
+  s.sandbox.pass.mockImplementation(async (after?: (ready: unknown) => Promise<void>) => {
+    await after?.({ kind: 'fake' });
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  const { comments } = pollerPass.mock.calls[0]![0];
+  if (!on) expect(comments).toBeUndefined();
+  else {
+    const read = { notes: 3, updatedAt: '2026-12-09T10:00:00Z' };
+    const watch = { host: 'gitlab.example.com', projectId: 42 };
+    await comments!({ ...watch, mrIid: 7 } as never, read);
+    // No digests on, and no record.
+    await comments!({ ...watch, mrIid: 8 } as never, read);
+    await comments!({ ...watch, mrIid: 9 } as never, read);
+    expect(digests.observe).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ mrIid: 7 }),
+      read,
+    );
+  }
+  await s.service.close();
+});
+
 it('leaves the digests of another requester in the same thread on', async () => {
   const other = { opened_run_id: '00000000-0000-4000-8000-000000000002', digest: { v: 1 } };
   const { s, digests } = setup([rowOf(7, { digest: { v: 1 } }), rowOf(8, other)]);
@@ -198,7 +264,7 @@ it('refuses a command whose author lost the channel, as a request', async () => 
 
 it('runs the digest pass each sweep; its messages are claimed thread notices', async () => {
   vi.useFakeTimers();
-  const { s, digests, holds, sent, actions } = setup([]);
+  const { s, digests, assignment, sent, actions } = setup([]);
   s.sandbox.pass.mockImplementation(async (after?: (ready: unknown) => Promise<void>) => {
     await after?.({ kind: 'fake' });
   });
@@ -214,7 +280,7 @@ it('runs the digest pass each sweep; its messages are claimed thread notices', a
   await hooks.notice(mr, 'mr-digest:1', 'digest text');
   expect(sent).toEqual(['digest text']);
   expect(actions[0]).toMatch(/^notice:mr-status:/);
-  expect(await hooks.holds(mr)).toBe(true);
-  expect(holds).toHaveBeenCalledWith('T1', 'C1', 'ti_1', 'gitlab.example.com');
+  expect(await hooks.assignment(mr)).toBe('unready');
+  expect(assignment).toHaveBeenCalledWith('T1', 'C1', 'ti_1', 'gitlab.example.com');
   await s.service.close();
 });
