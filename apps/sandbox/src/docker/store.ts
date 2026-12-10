@@ -4,12 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { RequestError } from '../errors.js';
 import type { Layout, PreviousStop } from '../layout.js';
 import { errorMessage, type Logger } from '../log.js';
-import {
-  SENTINEL_CONTAINER,
-  type DockerCheckResult,
-  type DockerCleanupMode,
-  type DockerResetStatus,
-} from '../protocol.js';
+import type { DockerCheckResult, DockerCleanupMode, DockerResetStatus } from '../protocol.js';
 import { cliOutput, DockerCli } from './cli.js';
 import { Dockerd, isNetworkError } from './dockerd.js';
 import { checkStore, classifyFailure, DockerUnavailableError, listImages } from './integrity.js';
@@ -101,6 +96,7 @@ export class DockerStore implements DockerSupervisor {
   private readonly sentinel: Sentinel;
   private readonly cli: DockerCli;
   private stopping = false;
+  private cleaning = false;
   private listening = false;
   /** A reset is between its record and its fresh dockerd. */
   private resetting = false;
@@ -137,6 +133,7 @@ export class DockerStore implements DockerSupervisor {
       cli,
       tar: options.sentinelTar,
       initializedMarker: layout.dockerInitialized,
+      identityFile: path.join(layout.state, 'sentinel-id'),
       reconnectMs: options.eventsReconnectMs,
       restoreBackoffMs: options.sentinelBackoffMs,
       log,
@@ -425,8 +422,19 @@ export class DockerStore implements DockerSupervisor {
     });
   }
 
-  /** Static lifecycle cleanup through the real CLI, protected config and local socket. */
+  /**
+   * Static lifecycle cleanup through the real CLI, protected config and local
+   * socket. Containers are matched by ID, never by name: a workload that took
+   * the sentinel's name is stopped or removed like any other. The sentinel's
+   * repair pauses, the daemon's own sentinel goes too (a suspend removes it
+   * after the stop) and a fresh one replaces it, so no container a workload
+   * could have touched survives as the sentinel. Returns the number of
+   * workload containers stopped or removed; commands are refused meanwhile.
+   */
   async cleanup(mode: DockerCleanupMode): Promise<number> {
+    const refusal = this.commandRefusal();
+    if (refusal !== null) throw refusal;
+    this.cleaning = true;
     const deadline = Date.now() + 180_000;
     const run = async (args: string[], listing = false): Promise<string> => {
       const timeoutMs = deadline - Date.now();
@@ -444,24 +452,33 @@ export class DockerStore implements DockerSupervisor {
         );
       return result.stdout;
     };
-    const reset = mode === 'reset';
-    const listing = await run(
-      ['ps', ...(reset ? ['--all'] : []), '--no-trunc', '--format', '{{.ID}} {{.Names}}'],
-      true,
-    );
-    const ids: string[] = [];
-    for (const line of listing.trim().split('\n').filter(Boolean)) {
-      const [, id, names] = /^([0-9a-f]{64}) (\S+)$/.exec(line) ?? [];
-      if (!id || !names)
+    const list = async (all: boolean): Promise<string[]> => {
+      const ids = (await run(['ps', ...(all ? ['--all'] : []), '--quiet', '--no-trunc'], true))
+        .split('\n')
+        .filter(Boolean);
+      if (ids.some((id) => !/^[0-9a-f]{64}$/.test(id)))
         throw new RequestError(503, 'docker-cleanup', 'Docker returned an invalid container list');
-      if (!names.split(',').includes(SENTINEL_CONTAINER)) ids.push(id);
+      return ids;
+    };
+    const reset = mode === 'reset';
+    try {
+      await this.sentinel.pause();
+      const ids = await list(reset);
+      const containers = ids.filter((id) => !this.sentinel.owns(id)).length;
+      if (ids.length > 0) await run(reset ? ['rm', '--force', ...ids] : ['stop', ...ids]);
+      await this.sentinel.discard(reset ? [] : await list(true));
+      if (reset) {
+        await run(['volume', 'prune', '--all', '--force']);
+        await run(['network', 'prune', '--force']);
+      }
+      if ((await list(reset)).length > 0)
+        throw new RequestError(503, 'docker-cleanup', 'containers remain after cleanup');
+      await this.ensureSentinel();
+      return containers;
+    } finally {
+      this.cleaning = false;
+      if (!this.stopping) this.sentinel.watch();
     }
-    if (ids.length > 0) await run(reset ? ['rm', '--force', ...ids] : ['stop', ...ids]);
-    if (reset) {
-      await run(['volume', 'prune', '--all', '--force']);
-      await run(['network', 'prune', '--force']);
-    }
-    return ids.length;
   }
 
   /**
@@ -542,6 +559,8 @@ export class DockerStore implements DockerSupervisor {
 
   commandRefusal(): RequestError | null {
     if (this.stopping) return new RequestError(503, 'stopping', 'the sandbox is stopping');
+    if (this.cleaning)
+      return new RequestError(503, 'docker-cleanup-running', 'container cleanup is running');
     const phase = this.record?.phase ?? null;
     if (this.resetting || (phase !== null && phase !== 'deleteFailed')) {
       return new RequestError(

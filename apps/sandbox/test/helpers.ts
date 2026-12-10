@@ -161,6 +161,7 @@ export function harness(scenario = 'ok'): Harness {
     sentinelTar,
     JSON.stringify({ id: SENTINEL_ID, tags: [SENTINEL_IMAGE], labels: { [SENTINEL_LABEL]: '1' } }),
   );
+  fs.writeFileSync(`${sentinelTar}.id`, `${SENTINEL_ID}\n`);
   // A fake ffmpeg: records its arguments, copies its input to its output
   // (the last argument); fails while `<record>/ffmpeg-fails` exists.
   const ffmpeg = path.join(root, 'ffmpeg');

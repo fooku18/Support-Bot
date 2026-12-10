@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { errorMessage, type Logger } from '../log.js';
-import { SENTINEL_CONTAINER, SENTINEL_IMAGE, SENTINEL_LABEL } from '../protocol.js';
+import { SENTINEL_CONTAINER, SENTINEL_IMAGE } from '../protocol.js';
 import { cliOutput, type DockerCli } from './cli.js';
 
 /** Events that may have cost the sentinel its container or its image. */
@@ -17,7 +17,7 @@ const CONNECTED_MS = 5_000;
 interface DockerEvent {
   Type?: string;
   Action?: string;
-  Actor?: { Attributes?: Record<string, string> };
+  Actor?: { ID?: string };
 }
 
 /**
@@ -31,6 +31,7 @@ interface DockerEvent {
  */
 export class Sentinel {
   private watching = false;
+  private containerId: string | null = null;
   /** Restores that failed in a row; the backoff grows with them. */
   private failures = 0;
   /** No restore runs before this time (after a failure). */
@@ -49,6 +50,8 @@ export class Sentinel {
       tar: string;
       /** `docker-initialized`, written once the sentinel image is in the store. */
       initializedMarker: string;
+      /** Daemon-owned record of the container it created. */
+      identityFile: string;
       /** First wait before `docker events` is run again. */
       reconnectMs: number;
       /**
@@ -60,78 +63,91 @@ export class Sentinel {
     },
   ) {
     this.reconnectMs = deps.reconnectMs;
-  }
-
-  /** Whether the store lists the sentinel image with its label. */
-  async imagePresent(): Promise<boolean> {
-    const result = await this.deps.cli.run([
-      'image',
-      'inspect',
-      '--format',
-      '{{json .Config.Labels}}',
-      SENTINEL_IMAGE,
-    ]);
-    if (result.code !== 0) return false;
-    try {
-      const labels = JSON.parse(result.stdout.trim()) as Record<string, string> | null;
-      return labels !== null && SENTINEL_LABEL in labels;
-    } catch {
-      return false;
+    if (fs.existsSync(deps.identityFile)) {
+      const id = fs.readFileSync(deps.identityFile, 'utf8').trim();
+      if (/^[a-f0-9]{64}$/.test(id)) this.containerId = id;
     }
   }
 
-  /**
-   * Loads the image if it is missing, then writes `docker-initialized`, then
-   * makes sure the container runs. A container that exists but won't start
-   * (`RWLayer … is unexpectedly nil` after a damaged store) is removed with
-   * `docker rm -f` and created again. Throws when the sentinel can't be had.
-   */
+  owns(id: string): boolean {
+    return id === this.containerId;
+  }
+
+  /** Remove only the container we created, even if it was renamed. */
+  async discard(listed: string[]): Promise<void> {
+    if (this.containerId !== null && listed.includes(this.containerId)) {
+      const removed = await this.deps.cli.run(['rm', '--force', this.containerId]);
+      if (removed.code !== 0) throw new Error(`sentinel removal failed: ${cliOutput(removed)}`);
+    }
+    this.containerId = null;
+    fs.rmSync(this.deps.identityFile, { force: true });
+  }
+
+  /** Keep the shipped image and a daemon-created container in the store. */
   async ensure(): Promise<void> {
     const { cli, log } = this.deps;
-    if (!(await this.imagePresent())) {
+    const ids = fs.readFileSync(`${this.deps.tar}.id`, 'utf8').trim().split('\n');
+    if (ids.some((id) => !/^sha256:[a-f0-9]{64}$/.test(id)))
+      throw new Error('invalid shipped sentinel image ID');
+    const tagged = async () => {
+      const result = await cli.run(['image', 'inspect', '--format', '{{.Id}}', SENTINEL_IMAGE]);
+      const id = result.stdout.trim();
+      return result.code === 0 && ids.includes(id) ? id : null;
+    };
+    let image = await tagged();
+    if (image === null) {
       const load = await cli.run(['load', '--quiet', '--input', this.deps.tar]);
       if (load.code !== 0) throw new Error(`sentinel load failed: ${cliOutput(load)}`);
-      if (!(await this.imagePresent())) {
-        throw new Error(`${this.deps.tar} has no ${SENTINEL_IMAGE} labelled ${SENTINEL_LABEL}`);
-      }
+      image = await tagged();
+      if (image === null) throw new Error('loaded sentinel does not match the shipped image ID');
       log('sentinel-loaded', { image: SENTINEL_IMAGE });
     }
     if (!fs.existsSync(this.deps.initializedMarker)) {
       fs.writeFileSync(this.deps.initializedMarker, `${new Date().toISOString()}\n`);
       log('docker-initialized', {});
     }
-    const inspect = await cli.run([
-      'container',
-      'inspect',
-      '--format',
-      '{{.State.Status}}',
-      SENTINEL_CONTAINER,
-    ]);
-    const status = inspect.code === 0 ? inspect.stdout.trim() : null;
-    // Restarting and paused containers exist and keep the image; dockerd handles them.
-    if (status === 'running' || status === 'restarting' || status === 'paused') return;
-    if (status !== null) {
-      const start = await cli.run(['start', SENTINEL_CONTAINER]);
-      if (start.code === 0) {
-        log('sentinel-started', { was: status });
-        return;
-      }
-      log('sentinel-start-failed', { was: status, error: cliOutput(start) });
-      await cli.run(['rm', '--force', SENTINEL_CONTAINER]);
+    const listed = await cli.run(['ps', '--all', '--no-trunc', '--format', '{{.ID}} {{.Names}}']);
+    if (listed.code !== 0) throw new Error(`sentinel listing failed: ${cliOutput(listed)}`);
+    const rows = listed.stdout
+      .trim()
+      .split('\n')
+      .map((row) => row.split(' '));
+    const oldId = this.containerId;
+    if (oldId !== null && rows.some(([id]) => id === oldId)) {
+      const inspect = await cli.run([
+        'container',
+        'inspect',
+        '--format',
+        '{{.State.Status}}',
+        oldId,
+      ]);
+      if (inspect.code === 0 && inspect.stdout.trim() === 'running') return;
+      // Never start an existing stopped container. Construct a fresh one.
+      await this.discard([oldId]);
     }
+    // The preferred name is for diagnostics only. Keep a conflicting workload
+    // (including its name and files) on suspend, and let Docker name the sentinel.
+    const name = rows.some(([id, name]) => name === SENTINEL_CONTAINER && id !== oldId);
     const created = await cli.run([
-      'run',
-      '--detach',
-      '--name',
-      SENTINEL_CONTAINER,
+      'create',
+      ...(name ? [] : ['--name', SENTINEL_CONTAINER]),
+      '--pull',
+      'never',
       '--restart',
       'unless-stopped',
       '--network',
       'none',
-      SENTINEL_IMAGE,
+      '--read-only',
+      image,
     ]);
-    if (created.code !== 0) throw new Error(`sentinel container failed: ${cliOutput(created)}`);
-    log('sentinel-created', { container: SENTINEL_CONTAINER });
+    const id = created.stdout.trim();
+    if (created.code !== 0 || !/^[a-f0-9]{64}$/.test(id))
+      throw new Error(`sentinel creation failed: ${cliOutput(created)}`);
+    this.containerId = id;
+    fs.writeFileSync(this.deps.identityFile, `${id}\n`, { mode: 0o600 });
+    const started = await cli.run(['start', id]);
+    if (started.code !== 0) throw new Error(`sentinel start failed: ${cliOutput(started)}`);
+    log('sentinel-created', { container: id });
   }
 
   /** Watches `docker events` until `pause`; reconnects whenever the stream ends. */
@@ -165,10 +181,11 @@ export class Sentinel {
     this.events = child;
     child.on('error', () => undefined);
     readline.createInterface({ input: child.stdout! }).on('line', (line) => {
-      if (this.relevant(line)) this.schedule();
+      if (this.events === child && this.relevant(line)) this.schedule();
     });
     child.on('exit', (code) => {
-      if (this.events === child) this.events = null;
+      if (this.events !== child) return;
+      this.events = null;
       if (!this.watching) return;
       if (Date.now() - started >= CONNECTED_MS) this.reconnectMs = this.deps.reconnectMs;
       this.deps.log('docker-events-ended', { exitCode: code, retryMs: this.reconnectMs });
@@ -190,10 +207,7 @@ export class Sentinel {
       return false;
     }
     if (event.Type === 'container') {
-      return (
-        event.Actor?.Attributes?.name === SENTINEL_CONTAINER &&
-        CONTAINER_ACTIONS.has(event.Action ?? '')
-      );
+      return event.Actor?.ID === this.containerId && CONTAINER_ACTIONS.has(event.Action ?? '');
     }
     return event.Type === 'image' && IMAGE_ACTIONS.has(event.Action ?? '');
   }
