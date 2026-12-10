@@ -302,19 +302,57 @@ const ENTITIES: Record<string, string> = {
   '&#39;': "'",
   '&nbsp;': ' ',
 };
-function markupToText(value: string): string {
-  return value
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
-    .split(/<!\[CDATA\[([\s\S]*?)\]\]>/)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part
-            .replace(/<[^>]*>/g, ' ')
-            .replace(/&(?:amp|lt|gt|quot|apos|#39|nbsp);/g, (entity) => ENTITIES[entity] ?? entity),
-    )
-    .join('');
+function markupToText(value: string, max = Infinity): { text: string; truncated: boolean } {
+  let text = '';
+  let truncated = false;
+  const append = (start: number, end: number, source = value): void => {
+    const room = max - text.length;
+    truncated = end - start > room;
+    text += source.slice(start, Math.min(end, start + room));
+  };
+  let special = /[<&]/g;
+  const entity = /&(?:amp|lt|gt|quot|apos|#39|nbsp);/y;
+  const scriptEnd = /<\/script>/gi;
+  const styleEnd = /<\/style>/gi;
+  // Move past every range we scan. The upstream byte cap bounds the full scan
+  // even when most of the input is markup and emits no text.
+  let pos = 0;
+  while (pos < value.length && !truncated) {
+    special.lastIndex = pos;
+    const start = special.exec(value)?.index ?? value.length;
+    append(pos, start);
+    if (truncated || start === value.length) break;
+    pos = start + 1;
+    if (value[start] === '&') {
+      entity.lastIndex = start;
+      const match = entity.exec(value);
+      if (match) {
+        append(0, 1, ENTITIES[match[0]]!);
+        pos = entity.lastIndex;
+      } else append(start, pos);
+    } else if (value.startsWith('<![CDATA[', start)) {
+      const content = start + '<![CDATA['.length;
+      const end = value.indexOf(']]>', content);
+      append(content, end === -1 ? value.length : end);
+      pos = end === -1 ? value.length : end + 3;
+    } else {
+      const end = value.indexOf('>', pos);
+      if (end === -1) {
+        // No later tag can close either. Keep this text and only decode entities.
+        special = /&/g;
+        append(start, pos);
+        continue;
+      }
+      pos = end + 1;
+      const raw = /^<(script|style)\b/i.exec(value.slice(start, start + 8))?.[1];
+      if (raw) {
+        const close = raw.toLowerCase() === 'script' ? scriptEnd : styleEnd;
+        close.lastIndex = pos;
+        pos = close.test(value) ? close.lastIndex : value.length;
+      } else append(0, 1, ' ');
+    }
+  }
+  return { text, truncated };
 }
 function adfInlineText(node: Record<string, unknown>): string | null {
   const attrs = record(node.attrs);
@@ -351,13 +389,18 @@ export function extractAtlassianText(
     if (text.length + part.length > max) truncated = true;
     text += part.slice(0, Math.max(0, max - text.length));
   };
-  const walk = (node: unknown, depth: number): void => {
+  const walk = (node: unknown, depth: number, plain = false): void => {
     if (++visited > 20_000 || depth > 32 || text.length >= max) {
       truncated = true;
       return;
     }
     if (typeof node === 'string') {
-      add(markupToText(node));
+      if (plain) add(node);
+      else {
+        const converted = markupToText(node, max - text.length);
+        add(converted.text);
+        truncated ||= converted.truncated;
+      }
       return;
     }
     if (typeof node === 'number' || typeof node === 'boolean') {
@@ -378,7 +421,7 @@ export function extractAtlassianText(
     if (!obj) return;
     const inline = adfInlineText(obj);
     if (inline !== null) add(inline);
-    else if (typeof obj.text === 'string') walk(obj.text, depth + 1);
+    else if (typeof obj.text === 'string') walk(obj.text, depth + 1, obj.type === 'text');
     else if (obj.content !== undefined) walk(obj.content, depth + 1);
     else if (obj.storage !== undefined) walk(obj.storage, depth + 1);
     else if (obj.value !== undefined) walk(obj.value, depth + 1);
@@ -398,7 +441,7 @@ export function extractAtlassianText(
 export function plainExcerpt(value: unknown, max = 300): string {
   if (typeof value !== 'string') return '';
   return markupToText(value.replace(/@@@(?:end)?hl@@@/g, ''))
-    .replace(/\s+/g, ' ')
+    .text.replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
 }
