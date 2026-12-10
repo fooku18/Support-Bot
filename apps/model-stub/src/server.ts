@@ -92,16 +92,17 @@ export async function startStub(options: StubOptions): Promise<StubHandle> {
           .end(JSON.stringify({ input_tokens: tokens(raw) }));
         return;
       }
-      count += 1;
-      const outcome = respond(body);
-      log({ event: 'request', n: count, model, directives: outcome.directives });
+      const n = ++count;
+      const gone = new AbortController();
+      res.once('close', () => gone.abort());
+      const outcome = await respond(body, gone.signal);
+      if (gone.signal.aborted) return;
+      log({ event: 'request', n, model, directives: outcome.directives });
       if (outcome.holdSeconds > 0) {
-        const gone = new AbortController();
-        res.on('close', () => gone.abort());
         await sleep(outcome.holdSeconds * 1000, gone.signal);
         if (gone.signal.aborted) return;
       }
-      const id = `msg_stub_${digest(`${count}:${raw}`)}`;
+      const id = `msg_stub_${digest(`${n}:${raw}`)}`;
       const [part] = outcome.content;
       const usage = {
         input_tokens: tokens(raw),

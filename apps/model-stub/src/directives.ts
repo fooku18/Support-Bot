@@ -1,5 +1,6 @@
 /**
- * Directive interpreter of the model stub. Pure: no I/O, no clock, no state.
+ * Directive interpreter of the model stub. Caller supplied regexes run in a
+ * worker so they cannot block the HTTP event loop.
  *
  * The reply depends only on the request. Directives are read from the last
  * text block that carries a directive in the latest user message that carries
@@ -32,6 +33,7 @@
 
 import { mcpResultMarker } from './mcp.js';
 import { createHash } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 
 export const MAX_HOLD_SECONDS = 120;
 /** Upper bound of the combined text, above Slack's markdown block limit (12000). */
@@ -40,6 +42,48 @@ export const MAX_LONG_CHARACTERS = MAX_REPLY_CHARACTERS;
 const MAX_PATTERN_LENGTH = 200;
 const MAX_MATCHES = 20;
 const MAX_ECHO = 300;
+const MATCH_BUDGET_MS = 1000;
+// The stub runs in a small container. Do not queue regex work or allow worker
+// creation to grow with the number of HTTP requests.
+let matcherBusy = false;
+
+async function matchPattern(
+  source: string,
+  corpus: string,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<string[] | 'invalid' | 'timeout' | 'busy' | 'aborted'> {
+  if (signal?.aborted) return 'aborted';
+  if (performance.now() >= deadline) return 'timeout';
+  if (matcherBusy) return 'busy';
+  matcherBusy = true;
+  try {
+    const worker = new Worker(new URL('./match-worker.mjs', import.meta.url), {
+      workerData: { source, corpus, maxMatches: MAX_MATCHES, maxEcho: MAX_ECHO },
+      execArgv: [],
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: (() => void) | undefined;
+    try {
+      return await new Promise<string[] | 'invalid' | 'timeout' | 'aborted'>((resolve, reject) => {
+        abort = () => resolve('aborted');
+        signal?.addEventListener('abort', abort, { once: true });
+        timer = setTimeout(() => resolve('timeout'), deadline - performance.now());
+        worker.once('message', (result: string[] | 'invalid') =>
+          resolve(performance.now() >= deadline ? 'timeout' : result),
+        );
+        worker.on('error', reject);
+        worker.once('exit', () => reject(new Error('stub regex worker exited without a result')));
+      });
+    } finally {
+      clearTimeout(timer);
+      if (abort) signal?.removeEventListener('abort', abort);
+      await worker.terminate();
+    }
+  } finally {
+    matcherBusy = false;
+  }
+}
 
 /** The fixed synthetic credential accepted by the Messages stub. */
 export const STUB_KEY = 'stub-key-2';
@@ -170,7 +214,7 @@ function text(lines: string[], holdSeconds: number, directives: string[]): Outco
 }
 
 /** The reply for one Messages API request. */
-export function respond(request: MessagesRequest): Outcome {
+export async function respond(request: MessagesRequest, signal?: AbortSignal): Promise<Outcome> {
   const messages = (Array.isArray(request.messages) ? request.messages : []) as Message[];
   const tools = (Array.isArray(request.tools) ? request.tools : []) as ToolDefinition[];
   // The directive message: the latest user message that carries text.
@@ -233,6 +277,7 @@ export function respond(request: MessagesRequest): Outcome {
   };
   const tooLong = () =>
     text([`STUB_ERROR reply exceeds ${MAX_REPLY_CHARACTERS} characters`], 0, names);
+  let matchDeadline: number | undefined;
   if (directives.filter((d) => d.name === 'ASK').length > 1)
     return text(['STUB_ERROR one STUB_ASK per message'], 0, names);
   for (const d of directives) {
@@ -302,20 +347,19 @@ export function respond(request: MessagesRequest): Outcome {
     if (d.name === 'RECALL' || d.name === 'SYSTEM') {
       if (!d.argument || d.argument.length > MAX_PATTERN_LENGTH)
         return text([`STUB_ERROR STUB_${d.name} needs a short pattern`], holdSeconds, names);
-      let pattern: RegExp;
-      try {
-        pattern = new RegExp(d.argument, 'g');
-      } catch {
+      matchDeadline ??= performance.now() + MATCH_BUDGET_MS;
+      const seen = await matchPattern(
+        d.argument,
+        d.name === 'RECALL' ? corpus : systemText(request.system),
+        matchDeadline,
+        signal,
+      );
+      if (seen === 'invalid')
         return text([`STUB_ERROR STUB_${d.name} pattern is invalid`], holdSeconds, names);
-      }
-      const seen: string[] = [];
-      for (const m of (d.name === 'RECALL' ? corpus : systemText(request.system)).matchAll(
-        pattern,
-      )) {
-        const value = m[0].slice(0, MAX_ECHO);
-        if (value && !seen.includes(value)) seen.push(value);
-        if (seen.length >= MAX_MATCHES) break;
-      }
+      if (seen === 'timeout')
+        return text([`STUB_ERROR STUB_${d.name} pattern timed out`], 0, names);
+      if (seen === 'busy') return text([`STUB_ERROR STUB_${d.name} matcher is busy`], 0, names);
+      if (seen === 'aborted') return text([], 0, names);
       if (!append(seen.length ? `STUB_${d.name} ${seen.join('; ')}` : 'STUB_NONE'))
         return tooLong();
     }
