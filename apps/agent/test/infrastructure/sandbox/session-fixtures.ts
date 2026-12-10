@@ -1,9 +1,10 @@
 /**
  * A sandbox session over the real daemon (`apps/sandbox` in process, with
  * its harness's fake dockerd) and the fake provider: a project cloned from
- * a local Git remote into the thread's mirror. `resume` restarts the daemon
- * on the same workspace (a resumed pod on its claim); `replaceClaim` starts
- * a fresh one (a new claim).
+ * a local Git remote into the thread's mirror. The daemon starts on the
+ * first acquire, so a test that never starts the sandbox spawns no fakes.
+ * `resume` restarts the daemon on the same workspace (a resumed pod on its
+ * claim); `replaceClaim` starts a fresh one (a new claim).
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -58,15 +59,29 @@ export async function sessionFixture(
   const paths = workspacePaths(storageDir, WORKSPACE_ID);
   let h = harness();
   if (options.images) h.damage((engine) => engine.images.push(...options.images!));
-  let daemon: Daemon = await h.start();
+  let daemon: Daemon | null = null;
   const harnesses = [h];
-  const endpoint = () => `http://127.0.0.1:${daemon.port}/`;
+  const endpoint = () => `http://127.0.0.1:${daemon!.port}/`;
   const provider = new FakeSandboxProvider({
-    endpoint: endpoint(),
+    endpoint: '',
     token: TOKEN,
     health: { protocol: 5, version: '0.1.0', revision: 'rev-test' },
     workspace: 'live',
   });
+  const start = async () => {
+    daemon = await h.start();
+    provider.daemon = { ...provider.daemon, endpoint: endpoint() };
+  };
+  let started: Promise<void> | null = null;
+  const running = async () => {
+    await (started ??= start());
+    return daemon!;
+  };
+  const acquire = provider.acquire.bind(provider);
+  provider.acquire = async (workspaceId, signal) => {
+    await running();
+    return acquire(workspaceId, signal);
+  };
   const warnings: string[] = [];
   const log = {
     ...createStageLogger('sandbox-session-test'),
@@ -121,26 +136,21 @@ export async function sessionFixture(
      */
     async suspend(meanwhile?: () => void) {
       await provider.suspend(WORKSPACE_ID);
-      await daemon.shutdown();
+      await (await running()).shutdown();
       meanwhile?.();
-      daemon = await h.start();
-      provider.daemon = { ...provider.daemon, endpoint: endpoint() };
+      await start();
     },
     /** The daemon dies (the pod is lost); `resume` brings it back on the same claim. */
     async kill() {
-      await daemon.shutdown();
+      await (await running()).shutdown();
     },
-    async resume() {
-      daemon = await h.start();
-      provider.daemon = { ...provider.daemon, endpoint: endpoint() };
-    },
+    resume: start,
     /** A new claim: an empty workspace. */
     async replaceClaim() {
-      await daemon.shutdown();
+      await (await running()).shutdown();
       h = harness();
       harnesses.push(h);
-      daemon = await h.start();
-      provider.daemon = { ...provider.daemon, endpoint: endpoint() };
+      await start();
     },
   };
 }
