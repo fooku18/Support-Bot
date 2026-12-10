@@ -57,6 +57,19 @@ const DOCKER_IMAGE =
 const PULL_POLICY =
   /^Using effective pull policy of \[(?:always|never|if-not-present)(?: (?:always|never|if-not-present))*\] for container \S+$/;
 
+function pytestFailure(line: string) {
+  const prefix = 'FAILED ';
+  if (!line.startsWith(prefix)) return;
+  // Find the message first so colon separators never compete for a match.
+  const delimiter = line.indexOf(' - ', prefix.length);
+  if (delimiter === -1) return;
+  const id = line.slice(prefix.length, delimiter);
+  const separator = id.indexOf('::', 1);
+  if (separator === -1 || separator + 2 >= id.length || /\s/.test(id)) return;
+  const message = line.slice(delimiter + 3);
+  if (/^\S.*$/.test(message)) return { id, message };
+}
+
 function diagnostics(text: string) {
   if (/\[redacted\]|\[masked\]|\[filtered\]/i.test(text)) return;
   if (/^\d{4}-[^\n]*Z (?:\d{2}[OE][ +])?\[section step_script\]/m.test(text))
@@ -148,11 +161,11 @@ function diagnostics(text: string) {
     const file =
       /^([\w./-]+\.[\w-]+):(\d+(?::\d+)?):\s*(\S.*)$/.exec(line) ??
       /^([\w./-]+\.[\w-]+)\((\d+,\d+)\):\s*(\S.*)$/.exec(line);
-    const test = /^FAILED ([^\s]+::[^\s]+) - (\S.*)$/.exec(line);
+    const test = pytestFailure(line);
     if (!file && !test) return;
-    const message = file ? file[3]! : test![2]!;
+    const message = file ? file[3]! : test!.message;
     if (test || FILE_FAILURE.test(message)) hasFailure = true;
-    const key = JSON.stringify([file ? file[1] : test![1], message]);
+    const key = JSON.stringify([file ? file[1] : test!.id, message]);
     if (items.has(key)) return;
     items.set(key, file ? file[2]!.replace(',', ':') : '');
   }
