@@ -48,6 +48,7 @@ import { SANDBOX_LIST_MAX_DEPTH } from '../../../../sandbox/src/protocol.js';
 import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxSession } from '../../infrastructure/sandbox/session.js';
 import { MAX_READ_BYTES, readToolConfig } from './coding.js';
+import { workspaceGrepHooks } from './workspace-grep.js';
 
 /** The Mastra workspace tools the sandbox offers on the working copy. */
 export const SANDBOX_WORKSPACE_TOOLS = [
@@ -455,14 +456,14 @@ export function createSandboxWorkspace(
       ...Object.fromEntries(tools.map((name) => [name, { enabled: true }])),
       ...readToolConfig((name) => tools.includes(name)),
       writeLockTimeoutMs: WRITE_LOCK_TIMEOUT_MS,
-      hooks: {
+      hooks: workspaceGrepHooks(filesystem, {
         beforeToolCall: () => options.authorize(),
         afterToolCall: async () => {
           const slugs = filesystem.takeDirty();
           if (slugs.length > 0) await session.syncMirror(slugs, { singleWalk: true });
           await options.authorize();
         },
-      },
+      }),
     },
   });
   return { workspace, filesystem };

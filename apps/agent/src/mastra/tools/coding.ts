@@ -21,12 +21,13 @@ import {
 } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import type { CodingContext } from '../../application/bindings/coding.js';
+import { GREP_OUTPUT_TOKENS, WORKSPACE_GREP, workspaceGrepHooks } from './workspace-grep.js';
 
 /** Read tools of the Mastra Workspace that explore offers. */
 export const EXPLORE_WORKSPACE_TOOLS = [
   'mastra_workspace_read_file',
   'mastra_workspace_list_files',
-  'mastra_workspace_grep',
+  WORKSPACE_GREP,
   'mastra_workspace_file_stat',
 ] as const;
 
@@ -35,7 +36,7 @@ export const MAX_READ_BYTES = 2 * 1024 * 1024;
 
 const READ_TOOL_LIMITS = {
   mastra_workspace_read_file: { mediaTypes: false, maxOutputTokens: 12_000 },
-  mastra_workspace_grep: { maxOutputTokens: 6_000 },
+  [WORKSPACE_GREP]: { maxOutputTokens: GREP_OUTPUT_TOKENS },
   mastra_workspace_list_files: { maxOutputTokens: 3_000 },
 } as const;
 
@@ -61,7 +62,10 @@ export function readOnlyWorkspace(
       enabled: false,
       ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
       ...readToolConfig(() => true),
-      ...(authorize ? { hooks: { beforeToolCall: authorize, afterToolCall: authorize } } : {}),
+      hooks: workspaceGrepHooks(filesystem, {
+        beforeToolCall: authorize,
+        afterToolCall: authorize,
+      }),
     },
   });
 }

@@ -1768,6 +1768,10 @@ describe('the independent review (CODING_REVIEW=advise)', () => {
     const { t, model } = await reviewed([
       { tool: 'mastra_workspace_read_file', input: { path: `${SLUG}/src/util.js` } },
       {
+        tool: 'mastra_workspace_grep',
+        input: { pattern: 'FIXED', path: `${SLUG}/src/util.js`, caseSensitive: false },
+      },
+      {
         tool: 'report_review',
         input: {
           summary: 'Small change.',
@@ -1790,6 +1794,9 @@ describe('the independent review (CODING_REVIEW=advise)', () => {
     expect(first).toContain('## How I verified');
     expect(first).not.toContain('Changes util.js.');
     expect(JSON.stringify(model.requests[1]!.messages)).toContain('export const fixed = true;');
+    expect(JSON.stringify(model.requests[2]!.messages)).toContain(
+      `${SLUG}/src/util.js:1:14: export const fixed = true;`,
+    );
     const description = t.gl.mrs[0]!.description;
     const lintRow = description.match(/^\| CI job `lint` \| passed \| [a-f0-9]{12} \|$/m)?.[0];
     expect(lintRow).toBeDefined();

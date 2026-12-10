@@ -8,11 +8,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createWorkspaceTools } from '@mastra/core/workspace';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
+  BoundedFilesystem,
   createExploreBinding,
   EXPLORE_WORKSPACE_TOOLS,
   MAX_READ_BYTES,
+  readOnlyWorkspace,
 } from '../../src/mastra/tools/coding.js';
 import { createStageLogger } from '../../src/infrastructure/logger.js';
 import { nativeInstructions } from '../../src/application/instructions.js';
@@ -248,6 +250,41 @@ it('refuses to load a file above the read limit, in read_file and grep', async (
     await tools.mastra_workspace_grep!.execute({ pattern: 'needle' }, {}),
   );
   expect(grep).toContain('0 matches');
+});
+
+it('ends a grep that exceeds its deadline and rechecks authorization', async () => {
+  const filesystem = new BoundedFilesystem({ basePath: root, contained: true, allowedPaths: [] });
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let releaseRead!: () => void;
+  const resumeRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  const readdir = filesystem.readdir.bind(filesystem);
+  const listing = vi.spyOn(filesystem, 'readdir').mockImplementation(async (...args) => {
+    markStarted();
+    await resumeRead;
+    return readdir(...args);
+  });
+  const authorize = vi.fn(async () => {});
+  const workspace = readOnlyWorkspace('grep-deadline', filesystem, authorize);
+  const tools = (await createWorkspaceTools(workspace)) as Record<string, Executable>;
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const search = tools.mastra_workspace_grep!.execute({ pattern: 'example' }, {});
+    const timedOut = expect(search).rejects.toThrow('Workspace search timed out');
+    await started;
+    await vi.advanceTimersByTimeAsync(10_000);
+    await timedOut;
+    expect(authorize).toHaveBeenCalledTimes(2);
+  } finally {
+    releaseRead();
+    listing.mockRestore();
+    vi.useRealTimers();
+  }
 });
 
 it('names the explore tools in the instructions only in explore mode', () => {
