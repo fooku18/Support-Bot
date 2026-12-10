@@ -66,7 +66,7 @@ describe('sentinel', () => {
     expect(h.cli('stop', SENTINEL_CONTAINER).code).toBe(0);
     expect(sentinelRunning(h)).toBe(false);
     await eventually(() => sentinelRunning(h));
-    await eventually(() => h.events().includes('sentinel-started'));
+    await eventually(() => h.events().filter((event) => event === 'sentinel-created').length === 2);
   });
 
   it('a removed sentinel is restored within seconds', async () => {
@@ -132,28 +132,17 @@ describe('sentinel', () => {
     expect(failed()[before]).toMatchObject({ attempt: 1, retryMs: 100 });
   });
 
-  it('a sentinel container that will not start is removed with docker rm -f and recreated', async () => {
+  it('replaces a stopped sentinel without restarting its old container', async () => {
     const h = harness();
-    const daemon = await h.start();
-    // While running: the container breaks (RWLayer … is unexpectedly nil).
-    h.cli('x-break', SENTINEL_CONTAINER);
-    await eventually(() => sentinelRunning(h));
-    expect(h.engine().containers.filter((c) => c.name === SENTINEL_CONTAINER)).toHaveLength(1);
-    expect(h.lines.find((line) => line.event === 'sentinel-start-failed')?.error).toMatch(
-      /RWLayer .* is unexpectedly nil/,
-    );
-    await daemon.shutdown();
-
-    // At a start: the stored container is broken.
-    h.damage((engine) => {
-      for (const container of engine.containers) container.broken = true;
-    });
     await h.start();
-    expect(sentinelRunning(h)).toBe(true);
-    const calls = h.cliCalls().filter((call) => call.start === 2);
-    expect(calls.map((call) => call.args.slice(0, 2).join(' '))).toEqual(
-      expect.arrayContaining(['start support-agent-sentinel', 'rm --force']),
-    );
+    const old = h.engine().containers.find((c) => c.name === SENTINEL_CONTAINER)!;
+    h.cli('x-break', old.id);
+    await eventually(() => sentinelRunning(h));
+    const current = h.engine().containers.find((c) => c.name === SENTINEL_CONTAINER);
+    expect(current?.id).not.toBe(old.id);
+    expect(
+      h.cliCalls().filter(({ args }) => args[0] === 'start' && args[1] === old.id),
+    ).toHaveLength(1);
   });
 
   it("never shows the fake engine's store half written while it changes", async () => {

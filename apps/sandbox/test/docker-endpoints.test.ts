@@ -80,7 +80,9 @@ describe('POST /v1/docker/check', () => {
     const daemon = await h.start();
     expect(await check(daemon)).toEqual({ ok: true, reason: null });
     // Every listed image was created and removed by ID; the sentinel saved.
-    const creates = h.cliCalls().filter((entry) => entry.args[0] === 'create');
+    const creates = h
+      .cliCalls()
+      .filter((entry) => entry.args[0] === 'create' && entry.args.includes('--entrypoint'));
     expect(creates.map((entry) => entry.args.at(-1)).sort()).toEqual(
       [APP.id, h.engine().images.find((i) => i.tags.includes(SENTINEL_IMAGE))?.id].sort(),
     );

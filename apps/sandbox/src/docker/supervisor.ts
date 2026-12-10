@@ -44,7 +44,7 @@ export interface DockerSupervisor {
   report(): DockerReport;
   /** Why no command may start now (a 503), or null when one may. */
   commandRefusal(): RequestError | null;
-  /** Stops or removes the nested containers, preserving the sentinel. */
+  /** Stops or removes every container by ID, then replaces the sentinel. */
   cleanup(mode: DockerCleanupMode): Promise<number>;
   /** `POST /v1/docker/check`. */
   check(): Promise<DockerCheckResult>;

@@ -1,8 +1,8 @@
 /**
  * `node dist/native/sandbox-reset.mjs`, run inside the agent container of
  * the Compose test instance: empties the `static` sandbox
- * (`StaticSandboxProvider.reset`: every process, every container but the
- * sentinel, unused named volumes and networks, every checkout, every
+ * (`StaticSandboxProvider.reset`: every process and workload container,
+ * replaces the sentinel and removes unused named volumes and networks, every checkout, every
  * provided git dependency, the media and the stored Compose overrides;
  * images and the build cache stay).
  * The live runner runs it before each sandbox scenario, so a scenario never

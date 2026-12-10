@@ -26,8 +26,7 @@
 // `vanish` (removed by a concurrent prune between the list and the create),
 // `enospc`, `mount` (a read-only file system), `content` (save fails: a blob
 // is missing). A container with `broken: true` won't start (RWLayer is nil).
-// While `<record>/run-error` exists, `run` creates a container that won't
-// start and fails with the file's text (a sentinel that keeps failing).
+// While `<record>/run-error` exists, start fails with the file's text.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -216,15 +215,6 @@ function create(rest, start) {
     userStopped: false,
   };
   state.containers.push(container);
-  const runError = path.join(recordDir, 'run-error');
-  if (start && fs.existsSync(runError)) {
-    container.running = false;
-    container.broken = true;
-    save();
-    emit('container', 'create', { id: container.id, name: container.name });
-    emit('container', 'die', { id: container.id, name: container.name });
-    return result(125, '', fs.readFileSync(runError, 'utf8'));
-  }
   save();
   emit('container', 'create', { id: container.id, name: container.name });
   if (start) emit('container', 'start', { id: container.id, name: container.name });
@@ -333,6 +323,8 @@ function exec(argv) {
   if (cmd === 'start') {
     const container = findContainer(rest[0]);
     if (container === undefined) return result(1, '', `Error: No such container: ${rest[0]}`);
+    const runError = path.join(recordDir, 'run-error');
+    if (fs.existsSync(runError)) return result(1, '', fs.readFileSync(runError, 'utf8'));
     if (container.broken) {
       return result(
         1,
@@ -349,9 +341,10 @@ function exec(argv) {
   if (cmd === 'ps') {
     const all = rest.includes('-a') || rest.includes('--all');
     const format = rest[rest.indexOf('--format') + 1];
+    const listed = state.containers.filter((c) => all || c.running);
+    if (rest.includes('--quiet')) return result(0, listed.map((c) => `${c.id}\n`).join(''));
     if (format !== '{{.ID}} {{.Names}}')
       return result(2, '', `fake docker: unsupported: ps ${rest.join(' ')}`);
-    const listed = state.containers.filter((c) => all || c.running);
     return result(
       0,
       listed.map((c) => `${c.id} ${c.name ?? `anon-${c.id.slice(0, 8)}`}\n`).join(''),

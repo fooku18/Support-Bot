@@ -1,7 +1,7 @@
 /**
  * The `static` provider's lifecycle against the real daemon in process (its
  * fake dockerd and Docker CLI): suspend stops every process and every
- * container but the sentinel and keeps the volume, so the next acquire
+ * workload container, replaces the sentinel and keeps the volume, so the next acquire
  * resumes with the checkout as it was; close and the live runner's reset
  * also remove those containers, unused volumes and networks, every
  * checkout, every provided git dependency with its URL rewrites, the media
@@ -13,7 +13,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SENTINEL_CONTAINER } from '../../../../sandbox/src/protocol.js';
-import { call, cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
+import {
+  call,
+  cleanupHarnesses,
+  harness,
+  SENTINEL_ID,
+  TOKEN,
+} from '../../../../sandbox/test/helpers.js';
 import { runSandboxReset } from '../../../src/bootstrap/sandbox-reset.js';
 import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../../src/infrastructure/sandbox/provider.js';
@@ -28,8 +34,9 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-async function fixture() {
+async function fixture(seed?: (h: ReturnType<typeof harness>) => void) {
   const h = harness();
+  seed?.(h);
   const daemon = await h.start();
   const url = `http://127.0.0.1:${daemon.port}/`;
   const logs: string[] = [];
@@ -95,6 +102,43 @@ describe('static provider lifecycle', () => {
     expect((await f.provider.acquire(WS1)).resumed).toBe(true);
   });
 
+  it('cleans up workloads with the sentinel name and only restores the shipped image', async () => {
+    const workload = 'a1'.repeat(32);
+    const image = `sha256:${'b2'.repeat(32)}`;
+    const f = await fixture((h) => {
+      h.damage((engine) => {
+        engine.images.push({
+          id: image,
+          tags: ['support-agent/sentinel:1'],
+          labels: { 'support-agent/sentinel': '1' },
+        });
+        engine.containers.push({
+          id: workload,
+          name: SENTINEL_CONTAINER,
+          image,
+          restart: 'unless-stopped',
+          running: true,
+          userStopped: false,
+        });
+      });
+    });
+    const original = f.h.engine().containers.find((c) => c.image === SENTINEL_ID)!.id;
+    expect(f.h.engine().containers.find((c) => c.id === workload)?.running).toBe(true);
+    await f.provider.suspend(WS1);
+    expect(f.h.engine().containers.find((c) => c.id === workload)).toMatchObject({
+      name: SENTINEL_CONTAINER,
+      running: false,
+    });
+    expect(f.h.engine().containers.some((c) => c.id === original)).toBe(false);
+    expect(f.h.engine().containers.filter((c) => c.running)).toEqual([
+      expect.objectContaining({ image: SENTINEL_ID }),
+    ]);
+    await f.provider.reset();
+    expect(f.h.engine().containers).toEqual([
+      expect.objectContaining({ name: SENTINEL_CONTAINER, image: SENTINEL_ID, running: true }),
+    ]);
+  });
+
   it('reset (and close) empties the sandbox: processes, containers, volumes, networks, checkouts', async () => {
     const f = await fixture();
     await f.provider.acquire(WS1);
@@ -136,21 +180,40 @@ describe('static provider lifecycle', () => {
     ).toBe(401);
     await f.provider.suspend(WS1);
     expect((await f.provider.reset()).containers).toBe(1);
-    const lifecycleCalls = fs
+    const cliCalls = fs
       .readFileSync(path.join(f.h.record, 'cli-args.log'), 'utf8')
       .trim()
       .split('\n')
       .map(
         (line) => JSON.parse(line) as { args: string[]; socketPath: string; dockerConfig: string },
-      )
-      .filter(({ args }) => ['ps', 'stop', 'rm', 'volume', 'network'].includes(args[0] ?? ''));
+      );
+    // The cleanup's own listings (`ps --quiet`), its stop/rm/prunes, and the
+    // sentinel's creates (`--read-only`): the sentinel's repair may list too,
+    // but never with `--quiet`.
+    const lifecycleCalls = cliCalls.filter(
+      ({ args }) =>
+        (args[0] === 'ps' && args.includes('--quiet')) ||
+        ['stop', 'rm', 'volume', 'network'].includes(args[0] ?? '') ||
+        (args[0] === 'create' && args.includes('--read-only')),
+    );
     expect(lifecycleCalls.map(({ args }) => args[0])).toEqual([
+      // The daemon's start creates the sentinel.
+      'create',
+      // Suspend: list running, stop them all, list all, remove the old
+      // sentinel by ID, verify nothing runs, create a fresh sentinel.
       'ps',
       'stop',
       'ps',
       'rm',
+      'ps',
+      'create',
+      // Reset: list all, remove them all, prune, verify none is left, a fresh sentinel.
+      'ps',
+      'rm',
       'volume',
       'network',
+      'ps',
+      'create',
     ]);
     for (const invocation of lifecycleCalls) {
       expect(invocation).toMatchObject({

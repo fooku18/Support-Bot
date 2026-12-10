@@ -39,6 +39,12 @@ function checks(h: Harness): Array<Record<string, unknown>> {
 const calls = (h: Harness, start: number, verb: string) =>
   h.cliCalls().filter((entry) => entry.start === start && entry.args[0] === verb);
 
+/** The integrity check's no-op creates (the sentinel's own create has no `--entrypoint`). */
+const isCheckCreate = (entry: { args: string[] }) =>
+  entry.args[0] === 'create' && entry.args.includes('--entrypoint');
+const checkCreates = (h: Harness, start: number) =>
+  h.cliCalls().filter((entry) => entry.start === start && isCheckCreate(entry));
+
 const suspectMarker = (h: Harness) => path.join(h.workspace, '.sandbox', 'store-suspect');
 
 async function report(h: Harness): Promise<WorkspaceReport> {
@@ -75,7 +81,7 @@ describe('integrity check at start', () => {
     const daemon = await h.start();
     expect(h.starts()).toHaveLength(1);
     expect(checks(h)).toEqual([]);
-    expect(calls(h, 1, 'create')).toEqual([]);
+    expect(checkCreates(h, 1)).toEqual([]);
     expect(h.events()).not.toContain('docker-store-suspect');
     const body = (await call(daemon, 'GET', '/v1/workspace')).body as WorkspaceReport;
     expect(body).toMatchObject({ dockerStoreSuspect: false, dockerStateReset: false });
@@ -92,12 +98,12 @@ describe('integrity check at start', () => {
     h.unclean();
     await h.start();
     const second = h.cliCalls().filter((entry) => entry.start === 2);
-    const lastCreate = second.findLastIndex((entry) => entry.args[0] === 'create');
+    const lastCreate = second.findLastIndex(isCheckCreate);
     const load = second.findIndex((entry) => entry.args[0] === 'load');
     expect(lastCreate).toBeGreaterThan(-1);
     expect(lastCreate).toBeLessThan(load);
     // Every listed image by ID, with an explicit no-op command, removed again.
-    expect(calls(h, 2, 'create').map((entry) => entry.args)).toEqual(
+    expect(checkCreates(h, 2).map((entry) => entry.args)).toEqual(
       [APP, DB].map((image) => [
         'create',
         '--pull',
@@ -121,14 +127,14 @@ describe('integrity check at start', () => {
     h.unclean();
     await h.start();
     expect(calls(h, 2, 'save').map((entry) => entry.args)).toEqual([['save', SENTINEL_IMAGE]]);
-    expect(calls(h, 2, 'create').map((entry) => entry.args.at(-1))).toEqual([SENTINEL_ID]);
+    expect(checkCreates(h, 2).map((entry) => entry.args.at(-1))).toEqual([SENTINEL_ID]);
   });
 
   it('after a clean stop the check is skipped', async () => {
     const h = harness();
     await initializedRoot(h, [{ ...APP, fault: 'snapshot' }]);
     await h.start();
-    expect(calls(h, 2, 'create')).toEqual([]);
+    expect(checkCreates(h, 2)).toEqual([]);
     expect(checks(h)).toEqual([]);
   });
 
@@ -154,7 +160,7 @@ describe('integrity check at start', () => {
     h.unclean();
     const body = await report(h);
     expect(checks(h)).toEqual([expect.objectContaining({ ok: true })]);
-    expect(calls(h, 2, 'create').map((entry) => entry.args.at(-1))).toEqual([DB.id, SENTINEL_ID]);
+    expect(checkCreates(h, 2).map((entry) => entry.args.at(-1))).toEqual([DB.id, SENTINEL_ID]);
     // A store that lost only some images is left to the positive-evidence check.
     expect(body.dockerStoreSuspect).toBe(false);
   });
@@ -164,7 +170,7 @@ describe('integrity check at start', () => {
     await initializedRoot(h, [{ ...APP, fault: 'flaky' }]);
     h.unclean();
     await h.start();
-    expect(calls(h, 2, 'create')).toHaveLength(3);
+    expect(checkCreates(h, 2)).toHaveLength(3);
     expect(checks(h)).toEqual([expect.objectContaining({ ok: true })]);
   });
 
@@ -209,7 +215,7 @@ describe('integrity check at start', () => {
     const body = await report(h);
     expect(checks(h)).toEqual([expect.objectContaining({ ok: false, reason: 'ENOSPC' })]);
     // One attempt: a full volume needs no second look, and the check ends there.
-    expect(calls(h, 2, 'create').map((entry) => entry.args.at(-1))).toEqual([APP.id]);
+    expect(checkCreates(h, 2).map((entry) => entry.args.at(-1))).toEqual([APP.id]);
     expect(body.dockerStateReset).toBe(false);
     expect(fs.readFileSync(volume, 'utf8')).toBe('dependencies');
   });

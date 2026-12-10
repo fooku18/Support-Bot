@@ -325,7 +325,7 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*; \
     ls -d /ms-playwright/chromium_headless_shell-*; \
     if ls -d /ms-playwright/chromium-* /ms-playwright/firefox* /ms-playwright/webkit* 2>/dev/null; then exit 1; fi
-COPY --from=sandbox-sentinel /sentinel.tar /usr/local/share/sandbox/sentinel.tar
+COPY --from=sandbox-sentinel /sentinel.tar /sentinel.tar.id /usr/local/share/sandbox/
 COPY --from=sandbox-build /build/apps/sandbox/dist/main.js ./apps/sandbox/dist/main.js
 COPY --chmod=755 deploy/sandbox/entrypoint.sh /usr/local/bin/sandbox-entrypoint
 # /tmp stays a plain directory: a template may mount the claim's .tmp (which

@@ -7,7 +7,8 @@
  * Every workspace shares the one sandbox, so the lifecycle acts on all of it:
  * - **suspend** stops every process and keeps the volume, as a deleted pod
  *   on a kept claim does: the daemon's commands (`DELETE /v1/processes`) and
- *   every container but the sentinel (`docker stop`). Files, images, named
+ *   every workload container (`POST /v1/docker/cleanup/suspend`; the daemon
+ *   matches containers by ID and replaces its sentinel). Files, images, named
  *   volumes, the checkouts and the stored Compose overrides stay, so the
  *   next acquire's digest compare skips the upload. That acquire reports
  *   `resumed` for every workspace that held the sandbox before the suspend.
@@ -139,7 +140,7 @@ export class StaticSandboxProvider implements SandboxProvider {
     return [];
   }
 
-  /** Stops every process and every container but the sentinel; the volume stays. */
+  /** Stops every process and every workload container; the volume stays. */
   async suspend(workspaceId: string): Promise<void> {
     const daemon = this.client();
     const processes = await daemon.stopAllProcesses();

@@ -286,11 +286,18 @@ only) or **closed** (neither):
 The `static` provider (one fixed daemon for the Compose test instance and
 T3) has no pod or claim, and every thread shares its one sandbox:
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c993bb1702914681c150d04e9d6b7195e26ec3c3c78a66a93d124a835a414b59 -->
+
 - **Suspend** (after a cancel; there is no idle sweep) stops every process
-  (`DELETE /v1/processes`) and every container but the sentinel, and keeps
-  the volume. Files, images, named volumes, checkouts and the stored Compose
-  overrides stay, so the next acquire resumes and its digest compare
-  uploads nothing.
+  (`DELETE /v1/processes`) and every workload container (`POST
+/v1/docker/cleanup/suspend`), replaces the sentinel, and keeps the volume.
+  Files, images, named volumes, checkouts and the stored Compose overrides
+  stay, so the next acquire resumes and its digest compare uploads nothing.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 - **Close** (and `sandbox-reset.mjs`, which the live runner runs before each
   sandbox scenario) also removes those containers, unused named volumes and
   networks, every checkout (`DELETE /v1/checkouts/<slug>`), every provided
