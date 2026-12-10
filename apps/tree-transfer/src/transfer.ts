@@ -874,10 +874,14 @@ export async function decodeTreeStream(
   expectedRoot?: string,
 ): Promise<DecodeResult> {
   const decoder = new StreamDecoder(destDir, policy, expectedRoot);
-  for await (const chunk of input) {
-    decoder.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+  try {
+    for await (const chunk of input) {
+      decoder.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+    }
+    return decoder.finish();
+  } finally {
+    decoder.dispose();
   }
-  return decoder.finish();
 }
 
 /**
@@ -1017,7 +1021,10 @@ class StreamDecoder {
         if (actual !== file.sha256) {
           throw new TransferError(`content hash mismatch for ${file.path.slice(0, 80)}`);
         }
-        this.closeFile(file);
+        if (file.mode === '100755' && this.writeFd !== null) {
+          fs.fchmodSync(this.writeFd, 0o755);
+        }
+        this.dispose();
         this.fileIndex += 1;
         this.fileBytesRead = 0;
         this.fileHash = createHash('sha256');
@@ -1038,12 +1045,10 @@ class StreamDecoder {
     }
   }
 
-  private closeFile(file: TreeFileEntry): void {
-    if (this.writeFd !== null) {
-      if (file.mode === '100755') fs.fchmodSync(this.writeFd, 0o755);
-      fs.closeSync(this.writeFd);
-      this.writeFd = null;
-    }
+  dispose(): void {
+    const fd = this.writeFd;
+    this.writeFd = null;
+    if (fd !== null) fs.closeSync(fd);
   }
 
   finish(): DecodeResult {
