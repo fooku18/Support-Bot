@@ -703,6 +703,24 @@ describe('admin app', () => {
     expect((await store.mcp.detail('T0TEAM1', id)).server.allowed).toHaveLength(1000);
   });
 
+  it('closes a request with an unparseable target and keeps serving other requests', async () => {
+    const parse = URL.parse;
+    const parseTarget = vi
+      .spyOn(URL, 'parse')
+      .mockImplementation((input, base) =>
+        input === '/invalid-target' ? null : parse(input, base),
+      );
+    try {
+      const response = await fetch(`${base}/invalid-target`);
+      expect(response.status).toBe(400);
+      expect(response.headers.get('connection')).toBe('close');
+      expect(await response.json()).toEqual({ error: 'invalid request target' });
+      expect((await fetch(`${base}/healthz`)).status).toBe(200);
+    } finally {
+      parseTarget.mockRestore();
+    }
+  });
+
   it('requires HTTPS through the proxy for everything but health and internal routes', async () => {
     expect((await fetch(`${base}/healthz`)).status).toBe(200);
     expect((await fetch(`${base}/login`)).status).toBe(403);

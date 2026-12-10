@@ -30,7 +30,11 @@ async function main(): Promise<void> {
     publicUrl: config.publicUrl,
     resolveSession: app.resolveSession,
   });
-  server.on('upgrade', (req, socket, head) => void sockets.handleUpgrade(req, socket, head));
+  server.on('upgrade', (req, socket, head) => {
+    void sockets.handleUpgrade(req, socket, head).catch(() => {
+      socket.destroy();
+    });
+  });
   // Logout, password change and disable close that admin's sockets at once.
   store.onSessionsRevoked = (scope) => {
     if (scope.sessionId !== undefined) sockets.revokeSession(scope.sessionId);

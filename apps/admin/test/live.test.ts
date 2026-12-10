@@ -8,7 +8,7 @@
 
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { isLiveTopic, LiveFeed, LiveSockets, type LiveOptions } from '../src/live.js';
 
@@ -106,6 +106,24 @@ const open = async (url: string, headers?: Record<string, string>) => {
 };
 
 describe('live socket upgrade', () => {
+  it('rejects an unparseable target before resolving the session', async () => {
+    const resolveSession = vi.fn(() => ({ id: 's-alice', adminId: 1 }));
+    const { url } = await serve({ resolveSession });
+    const parse = URL.parse;
+    const parseTarget = vi
+      .spyOn(URL, 'parse')
+      .mockImplementation((input, base) =>
+        input === '/invalid-target' ? null : parse(input, base),
+      );
+    try {
+      expect(await connect(url, undefined, '/invalid-target')).toEqual({ status: 400 });
+      expect(resolveSession).not.toHaveBeenCalled();
+      expect(await (await open(url)).next('hello')).toMatchObject({ type: 'hello' });
+    } finally {
+      parseTarget.mockRestore();
+    }
+  });
+
   it('refuses wrong paths, missing HTTPS, foreign origins and missing sessions', async () => {
     const { url } = await serve();
     const base = { origin: ORIGIN, 'x-forwarded-proto': 'https', cookie: 'sid=alice' };

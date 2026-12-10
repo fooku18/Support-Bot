@@ -142,8 +142,9 @@ export class LiveSockets {
   /** `server.on('upgrade', ...)`: authenticates, then hands the socket to ws. */
   async handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     socket.on('error', () => socket.destroy());
-    const path = new URL(req.url ?? '/', 'http://admin.internal').pathname;
-    if (path !== LIVE_PATH) return refuse(socket, 404, 'Not Found');
+    const url = URL.parse(req.url ?? '/', 'http://admin.internal');
+    if (url === null) return refuse(socket, 400, 'Bad Request');
+    if (url.pathname !== LIVE_PATH) return refuse(socket, 404, 'Not Found');
     if (this.closed) return refuse(socket, 503, 'Service Unavailable');
     if (this.origin === null) return refuse(socket, 403, 'Forbidden');
     if (req.headers['x-forwarded-proto'] !== 'https') return refuse(socket, 403, 'Forbidden');
