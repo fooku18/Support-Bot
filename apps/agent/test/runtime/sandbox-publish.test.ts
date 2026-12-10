@@ -37,7 +37,7 @@ afterEach(async () => {
 });
 
 describe('the publish tool', () => {
-  it('is registered only with CODING_PUBLISH=on, after the sandbox tools', async () => {
+  it('is registered only with CODING_PUBLISH=on, after the sandbox tools, whatever the plan state', async () => {
     const t = await publishFixture();
     expect(Object.keys(t.binding().tools)).toEqual([
       ...SANDBOX_TOOLS,
@@ -47,6 +47,9 @@ describe('the publish tool', () => {
     ]);
     await t.nextRun({ fixOf: SLUG });
     expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS, 'publish']);
+    await t.nextRun({ publication: undefined });
+    expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
+    t.confirm();
     await t.nextRun({ publication: undefined });
     expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
   });

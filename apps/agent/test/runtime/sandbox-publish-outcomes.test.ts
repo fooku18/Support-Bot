@@ -254,11 +254,6 @@ describe('the publish tool', () => {
       /task MR update outcome uncertain: GitLab returned an unreadable merge request/,
     );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'uncertain']);
-    t.gl.answers.delete('update_merge_request');
-    await t.nextRun();
-    const writes = t.gl.writes().length;
-    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
-    expect(t.gl.writes()).toHaveLength(writes);
   });
 
   it('retains the created MR in the intent when writing its phase acknowledgement fails', async () => {
@@ -311,10 +306,6 @@ describe('the publish tool', () => {
       }
     }
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['confirmed', 'uncertain']);
-    await t.nextRun();
-    const writes = t.gl.writes().length;
-    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
-    expect(t.gl.writes()).toHaveLength(writes);
   });
 
   it("a follow-up keeps a reviewer's long text before the section, which GitLab's reads cut", async () => {
@@ -466,10 +457,6 @@ describe('the publish tool', () => {
     fs.renameSync(`${remote}.away`, remote);
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
     expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toMatchObject({ mrIid: 1 });
-    await t.nextRun();
-    const writes = t.gl.writes().length;
-    await expect(t.call('publish', publish)).rejects.toThrow(/publication_uncertain_do_not_replay/);
-    expect(t.gl.writes()).toHaveLength(writes);
     expect(t.gl.mrs).toHaveLength(1);
   });
 

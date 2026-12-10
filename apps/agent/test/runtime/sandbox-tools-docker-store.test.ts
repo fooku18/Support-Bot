@@ -138,53 +138,37 @@ describe('a broken Docker store', () => {
     }
   });
 
-  const NO_VERDICT: Record<string, (res: http.ServerResponse) => void> = {
-    'an NDJSON stream that ends without a result': (res) => {
-      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
-      res.end('{}\n');
-    },
-    'a gateway’s 502 without the daemon’s error body': (res) => {
-      res.writeHead(502, { 'content-type': 'text/plain' });
-      res.end('upstream connect error or disconnect/reset before headers');
-    },
-    'a malformed final line': (res) => {
-      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
-      res.end('{}\n{"result":{"ok":fal\n');
-    },
-    'the daemon’s refusal while it stops (not a refusal of the check)': (res) => {
+  it('the daemon’s refusal while it stops (not a refusal of the check) during the store check keeps it pending: the step fails, and after the reacquire the check runs before any command', async () => {
+    const t = await confirmedRun();
+    await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
+    await badCheckAnswer((res) => {
       res.writeHead(503, { 'content-type': 'application/json' });
       res.end('{"error":{"code":"stopping","message":"the sandbox is stopping"}}');
-    },
-  };
-  for (const [what, answer] of Object.entries(NO_VERDICT))
-    it(`${what} during the store check keeps it pending: the step fails, and after the reacquire the check runs before any command`, async () => {
-      const t = await confirmedRun();
-      await t.text('exec', { command: `echo '${SIGNATURE}'; exit 1` });
-      await badCheckAnswer(answer);
-      const acquires = t.acquires();
-      await expect(t.call('exec', { command: 'touch ran-unchecked' })).rejects.toThrow(
-        /^Docker's store check, owed after a failed command, got no answer from the sandbox's daemon \(sandbox daemon .*\)\. It runs first at the next sandbox step/,
-      );
-      expect(checks(t)).toBe(0);
-      expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
-      const mark = t.harness().lines.length;
-      const next = await t.text('exec', { command: 'echo next' });
-      expect(t.acquires()).toBe(acquires + 1);
-      expect(checks(t)).toBe(1);
-      expect(resets(t)).toBe(1);
-      expect(next).toMatch(/^Docker's content store was broken/);
-      const order = t
-        .harness()
-        .lines.slice(mark)
-        .filter(
-          (line) =>
-            (line.event === 'docker-check' && line.at === 'request') ||
-            line.event === 'process-started',
-        )
-        .map((line) => line.event);
-      expect(order[0]).toBe('docker-check');
-      expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
     });
+    const acquires = t.acquires();
+    await expect(t.call('exec', { command: 'touch ran-unchecked' })).rejects.toThrow(
+      /^Docker's store check, owed after a failed command, got no answer from the sandbox's daemon \(sandbox daemon .*\)\. It runs first at the next sandbox step/,
+    );
+    expect(checks(t)).toBe(0);
+    expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
+    const mark = t.harness().lines.length;
+    const next = await t.text('exec', { command: 'echo next' });
+    expect(t.acquires()).toBe(acquires + 1);
+    expect(checks(t)).toBe(1);
+    expect(resets(t)).toBe(1);
+    expect(next).toMatch(/^Docker's content store was broken/);
+    const order = t
+      .harness()
+      .lines.slice(mark)
+      .filter(
+        (line) =>
+          (line.event === 'docker-check' && line.at === 'request') ||
+          line.event === 'process-started',
+      )
+      .map((line) => line.event);
+    expect(order[0]).toBe('docker-check');
+    expect(fs.existsSync(path.join(t.sandboxDir(), 'ran-unchecked'))).toBe(false);
+  });
 
   it('the daemon’s explicit refusal of the check (docker-unavailable) answers it: reported once, not checked again', async () => {
     const t = await confirmedRun();

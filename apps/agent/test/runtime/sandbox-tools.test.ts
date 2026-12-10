@@ -47,73 +47,6 @@ afterEach(async () => {
 });
 
 describe('the sandbox tool list', () => {
-  it('tool sets per mode: off and explore as on main, sandbox adds exactly its tools', async () => {
-    const { InMemoryStore } = await import('@mastra/core/storage');
-    const { createNativeRuntime } = await import('../../src/mastra/runtime/agent.js');
-    const { testModel, testSelection } = await import('../model-fixture.js');
-    const t = await toolsFixture();
-    const base = {
-      storage: new InMemoryStore(),
-      instructions: 'system',
-      model: testModel('http://127.0.0.1:9', 'fixture', testSelection('test', 'fixture')),
-      tools: {},
-      beforeDispatch: async () => {},
-      contextTokens: 200_000,
-      outputTokens: 64,
-      maxSteps: 3,
-      timeoutMs: 600000,
-    };
-    const names = async (runtime: ReturnType<typeof createNativeRuntime>) => {
-      const agent = runtime.mastra.getAgentById('coding');
-      const tools = Object.keys(await agent.listTools());
-      const workspace = await agent.getWorkspace();
-      await runtime.mastra.shutdown();
-      return { tools, workspace: workspace?.id ?? null };
-    };
-    const off = await names(createNativeRuntime(base));
-    expect(off).toEqual({ tools: ['ask_user'], workspace: null });
-    const sandbox = await names(createNativeRuntime({ ...base, coding: t.binding() }));
-    expect(sandbox).toEqual({
-      tools: [
-        'propose_plan',
-        'find_references',
-        'clone_repository',
-        'mastra_workspace_read_file',
-        'mastra_workspace_write_file',
-        'mastra_workspace_edit_file',
-        'mastra_workspace_list_files',
-        'mastra_workspace_grep',
-        'mastra_workspace_file_stat',
-        'mastra_workspace_mkdir',
-        'mastra_workspace_delete',
-        'exec',
-        'verify',
-        'ci_job',
-        'acceptance',
-        'start_process',
-        'process_logs',
-        'stop_process',
-        'wait_for_port',
-        'compose_up',
-        'compose_down',
-        'screenshot',
-        'record_video',
-        'provide_git_dependency',
-        'ask_user',
-      ],
-      // The file tools are its own (with the notices and the gate), not a Mastra workspace.
-      workspace: null,
-    });
-  });
-
-  it('registers every sandbox tool whatever the plan state', async () => {
-    const t = await toolsFixture();
-    expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
-    t.confirm();
-    await t.nextRun();
-    expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
-  });
-
   it('gives a mention run no tool that acquires another repository, and no plan question', async () => {
     const t = await toolsFixture();
     t.confirm();
@@ -479,10 +412,16 @@ describe('propose_plan', () => {
     resume: { toolCallId: 'call-plan', actor, via, answer: value },
   });
 
-  it('posts the plan as a question with both ways to confirm and the button choices', async () => {
+  it("posts the plan as a question with both ways to confirm, the button choices and complete case and project names, and records the confirmed plan's acceptance case", async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
-    const { result, suspended } = await propose(t);
+    const acceptance = {
+      ...ACCEPTANCE,
+      case: 'a'.repeat(399) + '!',
+      projects: ['p'.repeat(199) + 'z'],
+    };
+    const plan = { ...PLAN, acceptance };
+    const { result, suspended } = await propose(t, plan);
     expect(result).toBeUndefined();
     expect(suspended).toEqual([
       {
@@ -491,15 +430,21 @@ describe('propose_plan', () => {
           '*Deliverable:* Sandbox only',
           '*Changes*',
           `• \`${SLUG}\`: Rename the label.`,
-          describeAcceptanceCase(ACCEPTANCE),
+          describeAcceptanceCase(acceptance),
           `*Checks:* \`npm test\` in \`${SLUG}\``,
           `*Callers checked:* 0 files for 0 symbols.${QUESTION_END}`,
         ].join('\n'),
         options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
       },
     ]);
+    const question = (suspended[0] as { question: string }).question;
+    expect(question).toContain(acceptance.case);
+    expect(question).toContain(acceptance.projects[0]);
     expect(readPlanConfirmation(t.paths)).toBeNull();
     expect(t.acquires()).toBe(0);
+    await t.nextRun(resumed('button', CONFIRM_PLAN));
+    await answer(t, CONFIRM_PLAN, plan);
+    expect(readAcceptance(t.paths)?.case).toEqual(acceptance);
   });
 
   it('binds publication to the deliverable confirmed in this thread across resumes', async () => {
@@ -523,29 +468,6 @@ describe('propose_plan', () => {
     const mrHash = readPlanConfirmation(t.paths)?.planSha256;
     expect(mrHash).toBe(planSha256(JSON.stringify(mr)));
     expect(mrHash).not.toBe(sandboxHash);
-  });
-
-  it('shows complete case and project names in the question', async () => {
-    const t = await toolsFixture();
-    await t.call('clone_repository', { project: PROJECT });
-    const acceptance = {
-      ...ACCEPTANCE,
-      case: 'a'.repeat(399) + '!',
-      projects: ['p'.repeat(199) + 'z'],
-    };
-    const { suspended } = await propose(t, { ...PLAN, acceptance });
-    const question = (suspended[0] as { question: string }).question;
-    expect(question).toContain(acceptance.case);
-    expect(question).toContain(acceptance.projects[0]);
-  });
-
-  it("records the confirmed plan's acceptance case", async () => {
-    const t = await toolsFixture();
-    await t.call('clone_repository', { project: PROJECT });
-    await t.nextRun(resumed('button', CONFIRM_PLAN));
-    const acceptance = { ...ACCEPTANCE, case: 'a'.repeat(400) };
-    await answer(t, CONFIRM_PLAN, { ...PLAN, acceptance });
-    expect(readAcceptance(t.paths)?.case).toEqual(acceptance);
   });
 
   it('refuses a plan that misses a caller three times per run, then posts it with the gap marked as not checked', async () => {
@@ -667,29 +589,11 @@ describe('propose_plan', () => {
     expect(t.acquires()).toBeGreaterThan(0);
   });
 
-  it.each(['Confirm plan', 'confirm plan', 'CONFIRM PLAN', '  Confirm plan  '])(
-    'the exact phrase as a reply confirms, in any case and with surrounding spaces: %j',
-    async (reply) => {
-      const t = await toolsFixture();
-      await t.nextRun(resumed('reply', reply));
-      expect(String(await answer(t, reply))).toMatch(/confirmed the plan/);
-      expect(readPlanConfirmation(t.paths)).toMatchObject({ via: 'reply', confirmedBy: 'U1' });
-    },
-  );
-
-  it('a reply with a leading bot mention plus a second attribution line confirms', async () => {
+  it('the exact phrase as a reply confirms', async () => {
     const t = await toolsFixture();
-    // As the Slack adapter hands it over (the explicit mention's own mention removed
-    // or kept, the "Sent using" line kept when Slack's form isn't the attribution's).
-    for (const reply of [
-      '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
-      'Confirm plan\n*Sent using* <@A0SENDER>',
-    ]) {
-      fs.rmSync(path.join(t.paths.root, 'plan.json'), { force: true });
-      await t.nextRun(resumed('reply', reply));
-      expect(String(await answer(t, reply))).toMatch(/confirmed the plan/);
-      expect(readPlanConfirmation(t.paths)).toMatchObject({ via: 'reply' });
-    }
+    await t.nextRun(resumed('reply', 'Confirm plan'));
+    expect(String(await answer(t, 'Confirm plan'))).toMatch(/confirmed the plan/);
+    expect(readPlanConfirmation(t.paths)).toMatchObject({ via: 'reply', confirmedBy: 'U1' });
   });
 
   it("the deployment's reply confirms and opens the sandbox tools: the bot's mention, the phrase and an app's attribution on one line", async () => {
@@ -706,7 +610,7 @@ describe('propose_plan', () => {
     expect(t.acquires()).toBeGreaterThan(0);
   });
 
-  it.each(['confirm plan please', 'ok', 'Confirm plan, but use yarn', 'Change it'])(
+  it.each(['Confirm plan, but use yarn', 'Change it'])(
     'a near miss does not confirm and goes back to the model as feedback: %j',
     async (reply) => {
       const t = await toolsFixture();

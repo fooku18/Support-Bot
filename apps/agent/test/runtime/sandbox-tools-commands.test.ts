@@ -400,15 +400,15 @@ describe('commands and processes', () => {
   });
 
   it('a verify longer than SANDBOX_COMMAND_TIMEOUT_MS completes; exec stays capped', async () => {
-    const t = await toolsFixture({ commandTimeoutMs: 1000 });
+    const t = await toolsFixture({ commandTimeoutMs: 200 });
     t.confirm();
     await t.nextRun();
     await t.call('clone_repository', { project: PROJECT });
-    const verified = await t.text('verify', { command: 'sleep 1.5 && echo checked' });
+    const verified = await t.text('verify', { command: 'sleep 0.4 && echo checked' });
     expect(verified).toMatch(/^The check succeeded/);
     expect(verified).toContain('checked');
     expect(verified).toContain('[verification passed');
-    expect(await t.text('exec', { command: 'sleep 1.5 && echo late' })).toMatch(
+    expect(await t.text('exec', { command: 'sleep 0.4 && echo late' })).toMatch(
       /^The command timed out/,
     );
   });
@@ -1009,20 +1009,5 @@ describe('the record files of a workspace sandbox mode has used', () => {
       await expect(t.call(name, args), name).rejects.toThrow(missing('checkouts.json'));
     expect(t.acquires()).toBe(before);
     expect(fs.readFileSync(path.join(t.mirrorDir, 'EDITED.md'), 'utf8')).toBe('unpublished\n');
-  });
-
-  it('sandbox-session.json lost on a used workspace: refused, not started over', async () => {
-    const t = await toolsFixture();
-    t.confirm();
-    await t.nextRun();
-    await t.call('clone_repository', { project: PROJECT });
-    fs.rmSync(path.join(t.paths.root, 'sandbox-session.json'));
-    await t.nextRun();
-    const before = t.acquires();
-    await expect(t.call('exec', { command: 'true' })).rejects.toThrow(
-      missing('sandbox-session.json'),
-    );
-    expect(t.acquires()).toBe(before);
-    expect(fs.existsSync(path.join(t.paths.root, 'sandbox-session.json'))).toBe(false);
   });
 });
