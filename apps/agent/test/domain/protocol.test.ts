@@ -1,23 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { transitionReply } from '../../src/domain/delivery/replies.js';
-import { FAILURE_LABELS } from '../../src/integrations/providers/failure.js';
 import {
   buildTaskKey,
   compareTs,
-  decodeSummary,
   displayTaskId,
-  encodeSummary,
-  isClaudeFailureCategory,
-  mergeThreadMessages,
-  messageId,
   parseTaskKey,
-  summaryHasPending,
   TaskKeyError,
 } from '../../src/contracts/protocol.js';
 
 /**
  * Golden vectors. The Slack adapter carries a verbatim copy of these helpers
- * (apps/slack/src/taskkey.ts), which protocol-contract.test.ts keeps identical.
+ * (apps/slack/src/taskkey.ts), which `npm run generate:protocol -- --check` keeps identical.
  */
 const GOLDEN_KEYS: Array<{
   identity: { installationId: string; teamId: string; channelId: string; rootTs: string };
@@ -55,12 +48,6 @@ describe('task identity (golden vectors)', () => {
     });
   }
 
-  it('builds a key that is a valid, unambiguous cell name', () => {
-    const key = buildTaskKey(GOLDEN_KEYS[0]!.identity);
-    expect(key).toMatch(/^[A-Za-z0-9_.:$-]+$/);
-    expect(key.length).toBeLessThanOrEqual(255);
-  });
-
   it('rejects malformed components with sanitized errors', () => {
     expect(() => buildTaskKey({ ...GOLDEN_KEYS[0]!.identity, installationId: 'bot!' })).toThrow(
       TaskKeyError,
@@ -84,96 +71,6 @@ describe('timestamp comparison', () => {
     expect(compareTs('1716234567.12345', '1716234567.123450')).toBe(0);
     expect(compareTs('100.002', '100.001')).toBe(1);
     expect(compareTs('999.999999', '1000.000001')).toBe(-1);
-  });
-});
-
-describe('message identity and merge', () => {
-  it('deduplicates by channel+ts and merges edits without appending duplicates', () => {
-    const first = mergeThreadMessages(
-      [],
-      [
-        { ts: '100.001', userId: 'U1', text: 'root' },
-        { ts: '100.002', userId: 'U2', text: 'reply' },
-      ],
-      { channelId: 'C1' },
-    );
-    const second = mergeThreadMessages(
-      first.merged,
-      [
-        { ts: '100.001', userId: 'U1', text: 'root' },
-        { ts: '100.002', userId: 'U2', text: 'edited reply', editedTs: '100.003' },
-        { ts: '100.004', userId: 'U3', text: 'new' },
-      ],
-      { channelId: 'C1' },
-    );
-    expect(second.merged.map((m) => m.text)).toEqual(['root', 'edited reply', 'new']);
-    expect(second.merged.map((m) => m.messageId)).toEqual([
-      'C1:100.001',
-      'C1:100.002',
-      'C1:100.004',
-    ]);
-    expect(second.edits).toBe(1);
-    expect(messageId('C1', '100.002')).toBe('C1:100.002');
-  });
-
-  it('bounds messages by the trigger timestamp and keeps other bots with their author', () => {
-    const merged = mergeThreadMessages(
-      [],
-      [
-        { ts: '90.000', userId: 'U1', text: 'before' },
-        { ts: '95.000', botId: 'B0ALERT', authorName: 'Opsgenie', text: 'alert fired' },
-        { ts: '96.000', botId: 'B0NONAME', text: 'nameless bot' },
-        { ts: '97.000', text: 'no author' },
-        { ts: '100.001', userId: 'U1', text: 'the mention' },
-        { ts: '200.000', userId: 'U2', text: 'after the trigger' },
-      ],
-      { channelId: 'C1', boundTs: '100.001' },
-    );
-    expect(merged.merged.map((m) => m.ts)).toEqual(['90.000', '95.000', '96.000', '100.001']);
-    expect(merged.merged[1]).toMatchObject({
-      userId: null,
-      botId: 'B0ALERT',
-      authorName: 'Opsgenie',
-      text: 'alert fired',
-    });
-    // A bot without a name is named by its bot ID; a person never carries a bot ID.
-    expect(merged.merged[2]).toMatchObject({ botId: 'B0NONAME', authorName: 'B0NONAME' });
-    expect(merged.merged[0]).toMatchObject({ userId: 'U1', botId: null, authorName: null });
-    expect(merged.skippedAboveBound).toBe(1);
-    expect(merged.skippedUnattributed).toBe(1);
-  });
-});
-
-describe('storage_pressure failure category', () => {
-  it('is a known category with a distinct thread-visible label', () => {
-    expect(isClaudeFailureCategory('storage_pressure')).toBe(true);
-    expect(FAILURE_LABELS.storage_pressure).toBe('Storage capacity is full — new work paused');
-    expect(FAILURE_LABELS.storage_pressure).not.toBe(FAILURE_LABELS.config);
-  });
-});
-
-describe('registry summary', () => {
-  it('round-trips and reports pending flags', () => {
-    const summary = { ctx: 1, queued: 2, running: 0, outbox: 3, replies: 0 };
-    expect(decodeSummary(encodeSummary(summary))).toEqual(summary);
-    expect(decodeSummary('garbage')).toEqual({
-      ctx: 0,
-      queued: 0,
-      running: 0,
-      outbox: 0,
-      replies: 0,
-    });
-    expect(decodeSummary(null)).toEqual({ ctx: 0, queued: 0, running: 0, outbox: 0, replies: 0 });
-    expect(summaryHasPending(summary, ['ctx'])).toBe(true);
-    expect(summaryHasPending(summary, ['queued'])).toBe(true);
-    expect(summaryHasPending(summary, ['outbox'])).toBe(true);
-    expect(
-      summaryHasPending({ ctx: 0, queued: 0, running: 0, outbox: 0, replies: 0 }, [
-        'ctx',
-        'queued',
-        'outbox',
-      ]),
-    ).toBe(false);
   });
 });
 

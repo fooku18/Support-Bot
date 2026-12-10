@@ -1,52 +1,5 @@
 /** Fixed application-owned Slack reply rendering. */
-import { type AgentProgressStage, type AgentToolCategory } from '../../contracts/protocol.js';
 import type { ModelEffort } from '../../contracts/model-catalog.js';
-
-/**
- * Marks a run message as still in progress. Terminal texts replace the whole
- * message, so the marker disappears with the final answer, failure, or
- * cancellation.
- */
-export const PROGRESS_MARKER = '⏳';
-
-/** Fixed server-side rendering for a safe stage (no provider text). */
-export function renderProgressText(
-  stage: AgentProgressStage,
-  toolCategory?: AgentToolCategory | null,
-): string {
-  return `${PROGRESS_MARKER} ${progressStageLabel(stage, toolCategory)}`;
-}
-
-/** The stage label without the progress marker. */
-export function progressStageLabel(
-  stage: AgentProgressStage,
-  _toolCategory?: AgentToolCategory | null,
-): string {
-  switch (stage) {
-    case 'starting':
-      return 'Starting…';
-    case 'model_working':
-      return 'Reviewing the request…';
-    case 'inspecting':
-      return 'Inspecting files…';
-    case 'editing':
-      return 'Editing files…';
-    case 'calling_service':
-      return 'Contacting configured services…';
-    case 'verifying':
-      return 'Running verification…';
-    case 'repairing':
-      return 'Addressing verification results…';
-    case 'publishing':
-      return 'Preparing the merge request…';
-    case 'retrying':
-      return 'Retrying the model service…';
-    case 'recovering':
-      return 'Recovering interrupted work…';
-    case 'paused_soft_limit':
-      return 'Paused at a run limit…';
-  }
-}
 
 const EFFORT_WORDS: Record<ModelEffort, string> = {
   low: 'Low',
