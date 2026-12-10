@@ -331,6 +331,51 @@ services:
     expect(header).toContain('#   ... and 10 more');
     expect(header.split('\n').length).toBeLessThan(150);
   });
+
+  it('rejects whole ranges in every syntax when they exceed the remaining capacity', () => {
+    const content = `
+services:
+  app:
+    ports:
+      - "1000-1999"
+      - "3000-3024:2000-2024"
+      - { target: "2000-2024", published: "3000-3024" }
+    expose: ["2000-2024", "2000-2023"]
+`;
+    const { report } = generate([{ path: 'compose.yaml', content }]);
+    const app = report.services[0]!;
+    expect(app.listens).toHaveLength(1024);
+    expect(app.listens.at(-1)).toEqual({ port: 2023, protocol: 'tcp', sources: ['expose'] });
+    expect(app.moved).toEqual([]);
+    expect(report.unanalysed.map(({ reason }) => reason)).toEqual([
+      'ports "3000-3024:2000-2024" would exceed 1024 ports for one service',
+      'ports {"target":"2000-2024","published":"3000-3024"} would exceed 1024 ports for one service',
+      'expose "2000-2024" would exceed 1024 ports for one service',
+    ]);
+  });
+
+  it('shares the work limit across ports and expose, including duplicate ranges', () => {
+    const content = `
+services:
+  app:
+    ports: [${Array<string>(6).fill('"1000-1511"').join(', ')}]
+    expose: ["1000-1511", "2000-2511", "3000"]
+    environment:
+      PORT: 8080
+`;
+    const { report } = generate([{ path: 'compose.yaml', content }]);
+    const app = report.services[0]!;
+    expect(app.listens).toHaveLength(513);
+    expect(app.listens[0]).toEqual({ port: 1000, protocol: 'tcp', sources: ['ports', 'expose'] });
+    expect(app.listens.at(-1)).toEqual({ port: 8080, protocol: 'tcp', sources: ['env:PORT'] });
+    expect(report.unanalysed).toEqual([
+      {
+        service: 'app',
+        reason:
+          'port analysis work limit reached; remaining ports and expose entries were not analysed',
+      },
+    ]);
+  });
 });
 
 describe('compose override: environment', () => {

@@ -54,6 +54,8 @@ export const MAX_COMPOSE_FILE_BYTES = 512 * 1024;
 export const MAX_COMPOSE_SERVICES = 64;
 /** Ports per service; a range beyond it is reported, not expanded. */
 const MAX_SERVICE_PORTS = 1024;
+/** Charge one unit per declaration and per port visited, even for duplicates. */
+const MAX_SERVICE_PORT_WORK = 4 * MAX_SERVICE_PORTS;
 /** Lines per list in the YAML header; the report has all of them. */
 const MAX_HEADER_LINES = 40;
 /** Anchors make sense in compose files; a billion-laughs file does not. */
@@ -646,29 +648,46 @@ function analyseService(
 
   const note = (reason: string) => unanalysed.push({ service: name, reason });
   const ports = new Map<string, ListenPort>();
-  /** Adds the ports unless they would exceed the per-service bound. */
-  const addPorts = (
-    targets: readonly number[],
+  const addPort = (port: number, protocol: PortProtocol, source: string) => {
+    const key = `${port}/${protocol}`;
+    const entry = ports.get(key) ?? { port, protocol, sources: [] };
+    if (!entry.sources.includes(source)) entry.sources.push(source);
+    ports.set(key, entry);
+  };
+  const withinPortLimit = (count: number, source: string, spec: unknown) => {
+    if (ports.size + count <= MAX_SERVICE_PORTS) return true;
+    note(`${source} ${show(spec)} would exceed ${MAX_SERVICE_PORTS} ports for one service`);
+    return false;
+  };
+  let remainingPortWork = MAX_SERVICE_PORT_WORK;
+  const spendPortWork = (count: number) => {
+    if (remainingPortWork < 0) return false;
+    if (count > remainingPortWork) {
+      remainingPortWork = -1;
+      note(
+        'port analysis work limit reached; remaining ports and expose entries were not analysed',
+      );
+      return false;
+    }
+    remainingPortWork -= count;
+    return true;
+  };
+  const addRange = (
+    { start, end }: PortRange,
     protocol: PortProtocol,
     source: string,
     spec: unknown,
   ) => {
-    if (ports.size + targets.length > MAX_SERVICE_PORTS) {
-      note(`${source} ${show(spec)} would exceed ${MAX_SERVICE_PORTS} ports for one service`);
-      return false;
-    }
-    for (const port of targets) {
-      const key = `${port}/${protocol}`;
-      const entry = ports.get(key) ?? { port, protocol, sources: [] };
-      if (!entry.sources.includes(source)) entry.sources.push(source);
-      ports.set(key, entry);
-    }
+    const count = end - start + 1;
+    if (!withinPortLimit(count, source, spec) || !spendPortWork(count)) return false;
+    for (let port = start; port <= end; port++) addPort(port, protocol, source);
     return true;
   };
   const moved: MovedPort[] = [];
 
   if (Array.isArray(service.ports))
     for (const spec of service.ports) {
+      if (!spendPortWork(1)) break;
       const parsed = parsePortSpec(spec);
       if (parsed === null) {
         note(`port spec ${show(spec)} could not be read`);
@@ -678,21 +697,22 @@ function analyseService(
         note(`port spec ${show(spec)} has a target that depends on variables`);
         continue;
       }
-      if (!addPorts(parsed.targets, parsed.protocol, 'ports', spec)) continue;
+      if (!addRange(parsed.targets, parsed.protocol, 'ports', spec)) continue;
       if (parsed.published !== null && parsed.published !== parsed.targetText)
         moved.push({
           published: parsed.published,
-          port: parsed.targets[0]!,
+          port: parsed.targets.start,
           protocol: parsed.protocol,
         });
     }
   if (Array.isArray(service.expose))
     for (const spec of service.expose) {
+      if (!spendPortWork(1)) break;
       const text = asText(spec);
       const { body, protocol } = splitProtocol(text ?? '');
       const targets = text === null ? null : parsePortRange(body);
       if (targets === null) note(`expose entry ${show(spec)} could not be read`);
-      else addPorts(targets, protocol, 'expose', spec);
+      else addRange(targets, protocol, 'expose', spec);
     }
   const environment = record(service.environment);
   for (const variable of LISTEN_PORT_VARIABLES) {
@@ -700,12 +720,13 @@ function analyseService(
     const port = parsePortNumber(environment[variable]);
     if (port === null)
       note(`environment ${variable}=${show(environment[variable])} is not a literal port`);
-    else addPorts([port], 'tcp', `env:${variable}`, environment[variable]);
+    else if (withinPortLimit(1, `env:${variable}`, environment[variable]))
+      addPort(port, 'tcp', `env:${variable}`);
   }
   if (ports.size === 0 && service.build === undefined) {
     const image = imageName(service.image);
     const defaults = image === null ? undefined : IMAGE_DEFAULT_PORTS[image];
-    if (defaults) addPorts(defaults, 'tcp', `image:${image}`, service.image);
+    if (defaults) for (const port of defaults) addPort(port, 'tcp', `image:${image}`);
   }
 
   return {
@@ -756,16 +777,21 @@ function parsePortNumber(value: unknown): number | null {
   return port >= 1 && port <= 65535 ? port : null;
 }
 
-function parsePortRange(text: string): number[] | null {
+interface PortRange {
+  start: number;
+  end: number;
+}
+
+function parsePortRange(text: string): PortRange | null {
   const range = /^(\d{1,5})-(\d{1,5})$/.exec(text.trim());
   if (range) {
     const start = parsePortNumber(range[1]);
     const end = parsePortNumber(range[2]);
     if (start === null || end === null || end < start) return null;
-    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+    return { start, end };
   }
   const port = parsePortNumber(text);
-  return port === null ? null : [port];
+  return port === null ? null : { start: port, end: port };
 }
 
 function splitProtocol(text: string): { body: string; protocol: PortProtocol } {
@@ -802,7 +828,7 @@ interface ParsedPort {
   published: string | null;
   targetText: string;
   /** `null` when the target depends on a variable without a default. */
-  targets: number[] | null;
+  targets: PortRange | null;
   protocol: PortProtocol;
 }
 
