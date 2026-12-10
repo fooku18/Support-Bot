@@ -5,6 +5,7 @@
  * the clone's base (`baseRepository`).
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { buildTreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -218,6 +219,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       taskBranch: branch,
     });
     expect(baseCommit).toBe(remote.seedCommit);
+    expect(fs.readFileSync(path.join(checkout, 'README.md'), 'utf8')).toBe('# test\n');
     // Agent edit: modify a file in the checkout (the verified change).
     fs.writeFileSync(path.join(checkout, 'greet.js'), 'module.exports = (n) => `Hello, ${n}!`;\n');
     const treeFiles = snapshotOf(checkout, ['README.md', 'greet.js']);
@@ -252,6 +254,28 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     expect(await lsRemoteHead(remote.transportUrl, 'main', 'synthetic-token')).toBe(
       remote.seedCommit,
     );
+  });
+
+  it.each([
+    ['maxFiles', 1, 'tree entry limit'],
+    ['maxFileBytes', 6, 'per-file limit'],
+    ['maxTotalBytes', 30, 'expanded tree limit'],
+  ] as const)('refuses a checkout over %s before writing files', async (limit, value, reason) => {
+    const checkout = path.join(work, 'checkout');
+    const previous = SANDBOX_TREE_POLICY[limit];
+    SANDBOX_TREE_POLICY[limit] = value;
+    try {
+      await expect(
+        cloneApprovedProject({
+          ...options,
+          checkoutDir: checkout,
+          taskBranch: 'support-agent/abcdef1234567890',
+        }),
+      ).rejects.toThrow(reason);
+      expect(fs.readdirSync(checkout)).toEqual(['.git']);
+    } finally {
+      SANDBOX_TREE_POLICY[limit] = previous;
+    }
   });
 
   it('streams a base tree whose listing is larger than the Git output bound', async () => {
