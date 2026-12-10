@@ -44,10 +44,13 @@ import {
   type WriteOptions,
 } from '@mastra/core/workspace';
 import type { ListEntry } from '../../../../sandbox/src/protocol.js';
-import { SANDBOX_LIST_MAX_DEPTH } from '../../../../sandbox/src/protocol.js';
+import {
+  SANDBOX_GREP_MAX_CONTEXT_LINES,
+  SANDBOX_LIST_MAX_DEPTH,
+} from '../../../../sandbox/src/protocol.js';
 import { DaemonError } from '../../infrastructure/sandbox/daemon-client.js';
 import type { SandboxSession } from '../../infrastructure/sandbox/session.js';
-import { MAX_READ_BYTES, readToolConfig } from './coding.js';
+import { beforeWorkspaceToolCall, MAX_READ_BYTES, readToolConfig } from './coding.js';
 
 /** The Mastra workspace tools the sandbox offers on the working copy. */
 export const SANDBOX_WORKSPACE_TOOLS = [
@@ -369,7 +372,7 @@ export class SandboxFilesystem extends MastraFilesystem {
               ...(options.maxTotalMatches !== undefined
                 ? { maxTotalMatches: options.maxTotalMatches }
                 : {}),
-              contextLines: Math.min(options.contextLines ?? 0, 20),
+              contextLines: Math.min(options.contextLines ?? 0, SANDBOX_GREP_MAX_CONTEXT_LINES),
               skipDirectoryNames: ['node_modules'],
             },
             signal,
@@ -456,7 +459,7 @@ export function createSandboxWorkspace(
       ...readToolConfig((name) => tools.includes(name)),
       writeLockTimeoutMs: WRITE_LOCK_TIMEOUT_MS,
       hooks: {
-        beforeToolCall: () => options.authorize(),
+        beforeToolCall: beforeWorkspaceToolCall(() => options.authorize()),
         afterToolCall: async () => {
           const slugs = filesystem.takeDirty();
           if (slugs.length > 0) await session.syncMirror(slugs, { singleWalk: true });

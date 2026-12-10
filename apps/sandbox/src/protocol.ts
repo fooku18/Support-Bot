@@ -439,6 +439,8 @@ export const SANDBOX_GREP_MAX_FILES = 20_000;
 export const SANDBOX_GREP_MAX_FILE_BYTES = 4 * 1024 ** 2;
 /** Longest grep pattern (UTF-16 units). */
 export const SANDBOX_GREP_MAX_PATTERN = 1000;
+/** Maximum context lines on each side of a grep match. */
+export const SANDBOX_GREP_MAX_CONTEXT_LINES = 20;
 /** Media type of a file body (`PUT /v1/files/content`) and of a read's answer. */
 export const FILE_MEDIA_TYPE = 'application/octet-stream';
 /** Header of a read's answer: the file's `mtimeMs`. */

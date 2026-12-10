@@ -250,6 +250,14 @@ it('refuses to load a file above the read limit, in read_file and grep', async (
   expect(grep).toContain('0 matches');
 });
 
+it('limits context on the generated explore grep tool', async () => {
+  const { explore } = await binding();
+  const tools = (await createWorkspaceTools(explore.workspace)) as Record<string, Executable>;
+  await expect(
+    tools.mastra_workspace_grep!.execute({ pattern: 'needle', contextLines: 21 }, {}),
+  ).resolves.toMatch(/^Error: grep supports at most 20 context lines/);
+});
+
 it('names the explore tools in the instructions only in explore mode', () => {
   const limits = { maxSteps: 40, timeoutMs: 600000 };
   const off = nativeInstructions(limits);

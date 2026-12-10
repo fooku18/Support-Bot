@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { LLMStepResult } from '@mastra/core/agent';
 import { createTool } from '@mastra/core/tools';
-import { LocalFilesystem, Workspace } from '@mastra/core/workspace';
+import { LocalFilesystem, Workspace, type WorkspaceToolHookContext } from '@mastra/core/workspace';
 import path from 'node:path';
 import type { ToolsInput } from '@mastra/core/agent';
 import { z } from 'zod';
+import { SANDBOX_GREP_MAX_CONTEXT_LINES } from '../../../../sandbox/src/protocol.js';
 import { CheckoutManager, withCheckoutsLock } from '../../domain/publication/checkouts.js';
 import {
   workspacePaths,
@@ -48,6 +49,22 @@ export function readToolConfig(enabled: (name: string) => boolean) {
   );
 }
 
+/** Bound Mastra's synchronous grep formatter before either search path can run. */
+export function beforeWorkspaceToolCall(authorize?: () => Promise<void>) {
+  return async ({ workspaceToolName, input }: WorkspaceToolHookContext) => {
+    await authorize?.();
+    if (workspaceToolName !== 'mastra_workspace_grep') return;
+    const lines = (input as { contextLines?: unknown } | null | undefined)?.contextLines;
+    // Mastra floors this value before calculating the context window.
+    if (typeof lines === 'number' && Math.floor(lines) > SANDBOX_GREP_MAX_CONTEXT_LINES) {
+      return {
+        proceed: false as const,
+        output: `Error: grep supports at most ${SANDBOX_GREP_MAX_CONTEXT_LINES} context lines on each side of a match.`,
+      };
+    }
+  };
+}
+
 /** A workspace with only the read tools: no writes, commands, LSP, exports or browser. */
 export function readOnlyWorkspace(
   id: string,
@@ -61,7 +78,7 @@ export function readOnlyWorkspace(
       enabled: false,
       ...Object.fromEntries(EXPLORE_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
       ...readToolConfig(() => true),
-      ...(authorize ? { hooks: { beforeToolCall: authorize, afterToolCall: authorize } } : {}),
+      hooks: { beforeToolCall: beforeWorkspaceToolCall(authorize), afterToolCall: authorize },
     },
   });
 }
