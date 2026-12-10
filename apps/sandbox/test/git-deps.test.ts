@@ -292,6 +292,43 @@ describe('git dependencies', () => {
     const out = await enough.run(['ls-files', '--others', '-z'], { cwd: repo });
     expect(out.toString('utf8').split('\0').filter(Boolean)).toHaveLength(50);
   });
+
+  it('overrides local hooks and implicit maintenance only in daemon Git', async () => {
+    const h = harness();
+    git(h.root, 'init', '--quiet');
+    const maintenance = gitRunner(null, { path: GIT_ENV.PATH, home: h.root });
+    const options = { cwd: h.root };
+    for (const [key, local, safe] of [
+      ['core.fsmonitor', '/example/monitor', 'false'],
+      ['core.hooksPath', '/example/hooks', '/dev/null'],
+      ['maintenance.auto', 'true', 'false'],
+    ] as const) {
+      git(h.root, 'config', '--local', key, local);
+      const effective = await maintenance.run(['config', '--get', key], options);
+      expect(effective.toString().trim()).toBe(safe);
+      expect(git(h.root, 'config', '--get', key).trim()).toBe(local);
+    }
+  });
+
+  it('times out and kills descendants holding Git output pipes open after Git exits', async () => {
+    const h = harness();
+    fs.writeFileSync(path.join(h.root, 'git'), '#!/bin/sh\nsleep 5 &\necho "$!" > child-pid\n', {
+      mode: 0o755,
+    });
+    const maintenance = gitRunner(null, {
+      path: `${h.root}:${GIT_ENV.PATH}`,
+      home: h.root,
+      timeoutMs: 500,
+    });
+    await expect(maintenance.run(['ls-files'], { cwd: h.root })).rejects.toThrow(
+      'git ls-files timed out after 500 ms',
+    );
+    const pid = fs.readFileSync(path.join(h.root, 'child-pid'), 'utf8').trim();
+    const status = `/proc/${pid}/status`;
+    await vi.waitFor(() => {
+      if (fs.existsSync(status)) expect(fs.readFileSync(status, 'utf8')).toMatch(/^State:\s+Z/m);
+    });
+  });
 });
 
 describe('git dependencies whose intermediate directory a command swaps for a link', () => {
