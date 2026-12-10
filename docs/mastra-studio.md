@@ -22,12 +22,21 @@ npm run studio -- start --instance-dir /absolute/test-instance --state-dir /abso
   --public-origin https://mastra-studio.example.test --traefik-network traefik-public
 ```
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b0180f9822cdf38cfbebca6a05aaf0e9d85980beedc1fd7167aad5514edb3a52 -->
+
 Use the actual hostname assigned to your environment. The launcher registers a
 host-specific Traefik route on its `web` entrypoint; the upstream gateway must
 provide HTTPS. Mastra advertises that public HTTPS address while its container
 still listens on the local Studio port. Only that exact origin and the two
 loopback origins are allowed. The chosen route is retained with the Studio state
 for subsequent starts; stop Studio before changing it.
+
+Studio rejects HTTP request bodies larger than 4.5 MiB with status 413 before
+Mastra parses them. The limit also applies to chunked uploads.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Studio uses the fixed test identity and has no separate user login. Expose it
 only behind the development environment's access-controlled gateway, not as an

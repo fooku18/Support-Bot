@@ -2,6 +2,11 @@ import { outputBudget } from './output-budget.js';
 import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { createStudioDiagnostics } from '../mastra/studio-observability.js';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { getRequestListener } from '@hono/node-server';
+import { createHonoServer } from '@mastra/deployer/server';
 import { Mastra } from '@mastra/core/mastra';
 import type { Middleware } from '@mastra/core/server';
 import type { NativeAgentOptions } from './agent-options.js';
@@ -65,6 +70,81 @@ export function studioAddress(port: number, publicOrigin?: string) {
     studioPort: Number(url.port || 443),
     origins: [...origins, url.origin],
   };
+}
+
+// Preserve Mastra's default API limit, but enforce it before its context parser.
+const studioBodyLimit = 4718592;
+
+export async function listenForStudio(mastra: Mastra) {
+  const config = mastra.getServer();
+  process.env.MASTRA_STUDIO_PATH ??= fileURLToPath(
+    new URL('./dist/studio', import.meta.resolve('mastra/package.json')),
+  );
+  const app = (await createHonoServer(mastra, { studio: true, isDev: true, tools: {} })) as Awaited<
+    ReturnType<typeof createHonoServer>
+  > & { injectWebSocket?: (server: Server) => void };
+  const listener = getRequestListener(async (request, bindings) => {
+    const tooLarge = () => {
+      const headers = new Headers({ Connection: 'close', Vary: 'Origin' });
+      const origin = request.headers.get('origin');
+      const cors = config?.cors;
+      if (origin && cors && Array.isArray(cors.origin) && cors.origin.includes(origin)) {
+        headers.set('Access-Control-Allow-Origin', origin);
+        headers.set('Access-Control-Allow-Credentials', 'true');
+      }
+      return Response.json({ error: 'Request body too large' }, { status: 413, headers });
+    };
+    if (Number(request.headers.get('content-length')) > studioBodyLimit) return tooLarge();
+    if (!request.body) return app.fetch(request, bindings);
+
+    let size = 0;
+    let buffer = new Uint8Array(0);
+    const reader = request.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const nextSize = size + value.byteLength;
+        if (nextSize > studioBodyLimit) {
+          // Node closes the connection after writing the 413. Do not wait for EOF.
+          void reader.cancel().catch(() => {});
+          return tooLarge();
+        }
+        if (nextSize > buffer.length) {
+          const grown = new Uint8Array(
+            Math.min(studioBodyLimit, Math.max(nextSize, buffer.length * 2)),
+          );
+          grown.set(buffer);
+          buffer = grown;
+        }
+        buffer.set(value, size);
+        size = nextSize;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const headers = new Headers(request.headers);
+    headers.delete('transfer-encoding');
+    headers.set('content-length', String(size));
+    // Mastra takes its own clones for context and route parsing; all of them
+    // now share the same bounded source instead of teeing the incoming stream.
+    return app.fetch(
+      new Request(request.url, {
+        method: request.method,
+        headers,
+        body: buffer.subarray(0, size),
+        signal: request.signal,
+      }),
+      bindings,
+    );
+  });
+  const server = createServer(listener);
+  app.injectWebSocket?.(server);
+  await mastra.startWorkers();
+  server.listen(config?.port ?? 4111, config?.host);
+  await once(server, 'listening');
+  return server;
 }
 
 /** Studio is a local test ingress, not a Slack receiver. Browser context never
@@ -324,6 +404,7 @@ export async function createNativeStudio(options: {
       host: '0.0.0.0',
       ...address,
       port: options.port,
+      bodySizeLimit: studioBodyLimit,
       handleShutdownSignals: false,
       onError: (error, c) => {
         console.error(
