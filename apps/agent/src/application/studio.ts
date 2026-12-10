@@ -335,6 +335,7 @@ export async function createNativeStudio(options: {
       ? nativeCodeModeTools(reads, () => guard('codeMode'))
       : undefined;
   const modelBinding = service.bindModel(model, identity);
+  const outputTokens = outputBudget(service.limits, 'answer', modelBinding.selection).outputTokens;
   const agent = createNativeAgent({
     storage: service.storage,
     model: modelBinding,
@@ -355,7 +356,8 @@ export async function createNativeStudio(options: {
       'This is a local Studio test session. Do not post or upload to Slack.',
     ].join('\n\n'),
     ...service.limits,
-    outputTokens: outputBudget(service.limits, 'answer', modelBinding.selection).outputTokens,
+    outputTokens,
+    resolveOutputTokens: () => outputTokens,
     contextTokens: modelBinding.selection.contextTokens,
   });
   const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : [])]))}`;
@@ -365,21 +367,28 @@ export async function createNativeStudio(options: {
     c.get('requestContext').set('mastra__resourceId', resourceId);
     const origin = c.req.header('origin');
     if (origin && !origins.includes(origin)) return c.json({ error: 'studio_origin_refused' }, 403);
+    const agentPost = c.req.method === 'POST' && c.req.path.startsWith(agentRoute);
+    const contentType = c.req.header('content-type') ?? '';
+    // Mastra also parses multipart bodies, which this JSON policy cannot inspect.
+    if (c.req.method === 'POST' && contentType.includes('multipart/form-data'))
+      return c.json({ error: 'studio_multipart_refused' }, 415);
+    if (agentPost) {
+      // Mastra merges query parameters into agent options before dispatch.
+      // Agent options must come only from the JSON body checked below.
+      if (new URL(c.req.url).searchParams.size)
+        return c.json({ error: 'test_configuration_is_fixed' }, 403);
+      if (c.req.raw.body && contentType.split(';', 1)[0]?.trim() !== 'application/json')
+        return c.json({ error: 'studio_requires_json' }, 415);
+    }
     let body: unknown = {};
-    if (c.req.method === 'POST') {
-      const contentType = c.req.header('content-type') ?? '';
-      // Mastra also parses multipart bodies, which this JSON policy cannot inspect.
-      if (contentType.includes('multipart/form-data'))
-        return c.json({ error: 'studio_multipart_refused' }, 415);
-      if (contentType.includes('application/json')) {
-        try {
-          body = await c.req.raw.clone().json();
-        } catch {
-          return c.json({ error: 'invalid_json' }, 400);
-        }
+    if (c.req.method === 'POST' && contentType.includes('application/json')) {
+      try {
+        body = await c.req.raw.clone().json();
+      } catch {
+        return c.json({ error: 'invalid_json' }, 400);
       }
     }
-    const defaults = c.req.path.startsWith(agentRoute) ? await agent.getDefaultOptions() : {};
+    const defaults = agentPost ? await agent.getDefaultOptions() : {};
     if (!studioRequestAllowed(c.req.method, c.req.path, body, defaults))
       return c.json({ error: 'test_configuration_is_fixed' }, 403);
     try {
