@@ -256,7 +256,6 @@ font-weight:500;white-space:nowrap;text-decoration:none}
 .seg a:hover{color:var(--text)}
 .seg a[aria-current=page]{background:var(--surface);color:var(--text);box-shadow:var(--shadow-sm)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 16px}
-.toolbar p{margin:0}
 label.check{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
 .section-h{display:flex;align-items:center;gap:8px;margin:28px 0 10px}
 .section-h h2{flex:1}

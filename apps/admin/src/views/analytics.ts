@@ -1,6 +1,5 @@
 import {
   analyticsQuery,
-  P90_MIN_SAMPLES,
   type AnalyticsChannelInfo,
   type AnalyticsFilter,
   type AnalyticsTab,
@@ -51,9 +50,10 @@ function usd(value: number): string {
 }
 
 function duration(ms: number): string {
-  if (ms < 1_000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1_000)} s`;
+  if (ms < 999.5) return `${Math.round(ms)} ms`;
+  if (ms < 59_950) return `${(ms / 1_000).toFixed(1)} s`;
+  const seconds = Math.round(ms / 1_000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
 }
 
 function plural(value: number, one: string, many = `${one}s`): string {
@@ -363,7 +363,7 @@ function overviewTab(data: AnalyticsPageData): Raw {
         count(totals.threads),
         totals.threads === 0
           ? 'No thread in this range'
-          : `${(totals.runs / totals.threads).toFixed(1)} runs per thread`,
+          : `${(totals.runsInThreads / totals.threads).toFixed(1)} runs per thread`,
       )}
       ${stat('admins', 'Requesters', count(totals.requesters), 'People and bots')}
       ${stat(
@@ -507,7 +507,7 @@ function modelsTable(view: AnalyticsView): Raw {
                           class="sub"
                           >${
                             row.callTime.p90 === null
-                              ? `90% value from ${P90_MIN_SAMPLES} calls`
+                              ? plural(row.callTime.count, 'call')
                               : `90% under ${duration(row.callTime.p90)}`
                           }</span
                         ></span

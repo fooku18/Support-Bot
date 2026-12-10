@@ -287,6 +287,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect((await loadAnalytics(peer, analyticsFilter({ includeTests: true }))).totals).toEqual({
         runs: 7,
         threads: 5,
+        runsInThreads: 6,
         requesters: 4,
         calls: 10,
         notCompleted: 2,

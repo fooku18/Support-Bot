@@ -31,6 +31,7 @@ describe('analytics queries', () => {
     expect(view.totals).toEqual({
       runs: 0,
       threads: 0,
+      runsInThreads: 0,
       requesters: 0,
       calls: 0,
       notCompleted: 0,
@@ -87,6 +88,7 @@ describe('analytics queries', () => {
     expect(all.totals).toEqual({
       runs: 7,
       threads: 5,
+      runsInThreads: 6,
       requesters: 4,
       calls: 10,
       notCompleted: 2,
@@ -120,6 +122,7 @@ describe('analytics queries', () => {
     expect(view.totals).toEqual({
       runs: 4,
       threads: 3,
+      runsInThreads: 4,
       requesters: 2,
       calls: 7,
       notCompleted: 2,

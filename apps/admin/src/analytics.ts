@@ -1,9 +1,9 @@
 import { CostInputError, parseCostRange, type CostRange } from './costs.js';
 
-export const ANALYTICS_TABS = ['overview', 'models'] as const;
+const ANALYTICS_TABS = ['overview', 'models'] as const;
 export type AnalyticsTab = (typeof ANALYTICS_TABS)[number];
 
-export const P90_MIN_SAMPLES = 20;
+const P90_MIN_SAMPLES = 20;
 const SERIES_MODELS = 3;
 const TOP_THREADS = 10;
 const CHANNEL_REF = /^(T[A-Z0-9]{1,31})\/([CGD][A-Z0-9]{1,31})$/;
@@ -91,6 +91,7 @@ export interface AnalyticsView {
   totals: {
     runs: number;
     threads: number;
+    runsInThreads: number;
     requesters: number;
     calls: number;
     notCompleted: number;
@@ -240,6 +241,7 @@ export function buildAnalytics(
     return entry;
   };
   const runCosts: number[] = [];
+  let runsInThreads = 0;
   for (const run of rows.runs) {
     runsPerDay.set(run.firstDay, (runsPerDay.get(run.firstDay) ?? 0) + 1);
     const channel = channelEntry(run);
@@ -250,6 +252,7 @@ export function buildAnalytics(
       channel.costs.push(cost);
     }
     if (run.rootTs === null) continue;
+    runsInThreads += 1;
     const key = `${channelKey(run)}/${run.rootTs}`;
     if (!threadKeys.has(key)) channel.threads += 1;
     threadKeys.add(key);
@@ -306,7 +309,21 @@ export function buildAnalytics(
     list.push(row.durationMs);
     times.set(modelKey(row), list);
   }
-  const models = rows.models
+  const modelRows = new Map(rows.models.map((row) => [modelKey(row), row]));
+  for (const { route, model, connection } of rows.steps) {
+    const key = modelKey({ route, model, connection });
+    if (modelRows.has(key)) continue;
+    modelRows.set(key, {
+      route,
+      model,
+      connection,
+      calls: 0,
+      notCompleted: 0,
+      runs: 0,
+      outputTokens: 0,
+    });
+  }
+  const models = [...modelRows.values()]
     .map((row): AnalyticsModel => {
       const cost = priced(byModel.get(modelKey(row)));
       return {
@@ -353,6 +370,7 @@ export function buildAnalytics(
     totals: {
       runs: rows.runs.length,
       threads: threadKeys.size,
+      runsInThreads,
       requesters: rows.requesters,
       calls: sum((row) => row.calls),
       notCompleted: sum((row) => row.notCompleted),

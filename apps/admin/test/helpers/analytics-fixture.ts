@@ -170,6 +170,7 @@ export function expectedAnalytics(): AnalyticsView {
     totals: {
       runs: 6,
       threads: 4,
+      runsInThreads: 5,
       requesters: 3,
       calls: 9,
       notCompleted: 2,

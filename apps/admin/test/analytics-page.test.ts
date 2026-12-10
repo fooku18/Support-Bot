@@ -98,7 +98,7 @@ describe('analytics page', () => {
       expect(body).toContain(tile);
     }
     expect(body).toContain('2026-11-01 to 2026-11-03 (UTC)');
-    expect(body).toContain('1.5 runs per thread');
+    expect(body).toContain('1.3 runs per thread');
     expect(body).toContain('People and bots');
     expect(body).toContain('22.2% not completed, retries included');
     expect(body).toContain('<div class="stat-s">6 of 7 steps priced</div>');
@@ -170,7 +170,7 @@ describe('analytics page', () => {
     expect(body).toContain('$0.75<span class="sub">2 of 3 steps priced</span>');
     expect(body).toContain('$0.469');
     expect(body).toContain('400 ms');
-    expect(body).toContain('400 ms<span class="sub" >90% value from 20 calls</span');
+    expect(body).toContain('400 ms<span class="sub" >3 calls</span');
     expect(body).toContain('33.3%');
 
     expect(body).toContain('<title>2026-11-02: model-one $0.125, model-two $0.25</title>');
@@ -221,12 +221,45 @@ describe('analytics page', () => {
     const models = render(view, 'models');
     expect(models).toContain('90% under $18.10');
     expect(models).toContain('10.5 s<span class="sub" >90% under 18.1 s</span');
-    expect(models).not.toContain('90% value from 20 calls');
+    expect(models).not.toContain('>20 calls</span');
+    expect(models).toContain('anthropic/model-b');
     expect(models).toContain('<span><i class="sw s-other"></i>Other</span>');
     expect(models).toContain('<rect class="s-other"');
     expect(models).toContain('anthropic/model-&lt;b&gt;');
     expect(models).not.toContain('model-<b>');
     expect(models).toContain('#&lt;i&gt;alerts&lt;/i&gt;');
     expect(render(view, 'overview')).not.toContain('<i>alerts</i>');
+  });
+
+  it('lists a model that has priced steps but no call in the range, and rounds call times', () => {
+    const model = { route: 'anthropic', model: 'model-one', connection: 'anthropic' };
+    const key = { teamId: TEAM, channelId: ALERTS };
+    const view = buildAnalytics(
+      {
+        ...emptyRows(),
+        models: [{ ...model, calls: 1, notCompleted: 0, runs: 1, outputTokens: 5 }],
+        steps: [
+          {
+            ...key,
+            ...model,
+            model: 'model-two',
+            day: '2026-11-01',
+            steps: 2,
+            pricedSteps: 2,
+            usd: 3,
+          },
+        ],
+        callTimes: [{ ...model, durationMs: 119_600 }],
+      },
+      analyticsFilter(),
+      CHANNELS,
+    );
+    expect(view.models.map((row) => [row.model, row.calls, row.cost.usd])).toEqual([
+      ['model-one', 1, null],
+      ['model-two', 0, 3],
+    ]);
+    const models = render(view, 'models');
+    expect(models).toContain('2 min 0 s<span class="sub" >1 call</span');
+    expect(models).not.toContain('1 min 60 s');
   });
 });

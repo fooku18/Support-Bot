@@ -297,7 +297,7 @@ export interface CostAggregate {
   outputTokens: number;
 }
 
-export interface CostRow extends CostAggregate {
+interface CostRow extends CostAggregate {
   /** Group key in API names (e.g. `{ teamId, channelId }`). */
   key: Record<string, string | number | null>;
   label: string;
