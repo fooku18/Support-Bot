@@ -2,6 +2,7 @@ import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Mastra } from '@mastra/core/mastra';
 import { createTool } from '@mastra/core/tools';
+import { RequestContext } from '@mastra/core/request-context';
 import { z } from 'zod';
 import { testModel, testSelection } from '../model-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -41,7 +42,10 @@ describe('fixed test Studio ingress', () => {
           channelTools: [],
         }),
         {
-          modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+          modelPolicy: {
+            defaultKey: 'test',
+            models: [{ ...testSelection('test', 'synthetic'), maxOutputTokens: 32 }],
+          },
           admission: { global: 2, perThread: 1 },
           execution: { maxInferenceInvocations: 3 },
         },
@@ -81,31 +85,58 @@ describe('fixed test Studio ingress', () => {
             credentials: true,
           },
         });
-        const middleware = studio.mastra.getServer()?.middleware;
-        if (typeof middleware !== 'function') throw new Error('Studio middleware missing');
-        const form = new FormData();
-        const request = new Request('http://localhost:4111/api/agents/coding/stream', {
-          method: 'POST',
-          body: form,
-        });
-        const next = vi.fn();
-        const response = await middleware(
-          {
-            get: () => new Map(),
-            req: {
-              method: request.method,
-              path: new URL(request.url).pathname,
-              header: (name: string) => request.headers.get(name),
-              raw: request,
-            },
-            json: (body: unknown, status: number) => Response.json(body, { status }),
-          } as unknown as Parameters<typeof middleware>[0],
-          next,
-        );
-        expect(response?.status).toBe(415);
-        expect(next).not.toHaveBeenCalled();
         expect(Object.keys(studio.mastra.listAgents())).toEqual(['coding']);
         expect(factory).toHaveBeenCalledOnce();
+        expect(factory.mock.calls[0]![0].resolveOutputTokens?.()).toBe(32);
+        const middleware = studio.mastra.getServer()?.middleware;
+        if (typeof middleware !== 'function') throw new Error('Expected Studio middleware');
+        const check = async (path: string, init: RequestInit) => {
+          const url = new URL(path, 'http://localhost:4111');
+          const raw = new Request(url, { method: 'POST', ...init });
+          const context = new RequestContext();
+          const next = vi.fn(async () => {});
+          const response = await middleware(
+            {
+              req: {
+                raw,
+                method: raw.method,
+                path: url.pathname,
+                url: raw.url,
+                header: (name: string) => raw.headers.get(name),
+              },
+              get: () => context,
+              json: (body: unknown, status: number) => Response.json(body, { status }),
+            } as unknown as Parameters<typeof middleware>[0],
+            next,
+          );
+          return { status: response?.status, forwarded: next.mock.calls.length === 1 };
+        };
+        const stream = '/api/agents/coding/stream';
+        const json = {
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ messages: ['hello'], modelSettings: { maxOutputTokens: 32 } }),
+        };
+        expect(await check(stream, json)).toEqual({ status: undefined, forwarded: true });
+        expect(await check(`${stream}?format=mastra`, json)).toEqual({
+          status: 403,
+          forwarded: false,
+        });
+        const form = new FormData();
+        form.set('messages', '["hello"]');
+        expect(await check(stream, { body: form })).toEqual({ status: 415, forwarded: false });
+        expect(await check('/api/workflows/run', { body: form })).toEqual({
+          status: 415,
+          forwarded: false,
+        });
+        expect(await check(stream, { body: 'hello' })).toEqual({ status: 415, forwarded: false });
+        expect(await check('/api/agents/coding/runs/run/abort', {})).toEqual({
+          status: undefined,
+          forwarded: true,
+        });
+        expect(await check('/api/observability/traces/query?page=0', json)).toEqual({
+          status: undefined,
+          forwarded: true,
+        });
         const beforeDispatch = factory.mock.calls[0]![0].beforeDispatch as (
           ...args: unknown[]
         ) => Promise<void>;
