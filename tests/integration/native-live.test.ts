@@ -1925,7 +1925,11 @@ it('matches canonical bold bullets with Slack-preserved paragraph breaks only by
 /** A synthetic Slack thread, app and settings service for the stub-only steps. */
 function fakeWorld(
   options: {
-    answer?: (text: string, world: ReturnType<typeof fakeWorld>, memory: string[]) => string | null;
+    answer?: (
+      text: string,
+      world: ReturnType<typeof fakeWorld>,
+      memory: string[],
+    ) => string | null | Promise<string | null>;
     long?: (text: string) => string | null;
     answerEdits?: boolean;
     /** A held run's status line shows only after this many thread reads (admission first). */
@@ -2063,7 +2067,8 @@ function fakeWorld(
       }
       const prompt = text.replace('<@UAPP> ', '');
       const remembered = memory.get(root) ?? [];
-      const full = options.long?.(prompt) ?? options.answer?.(prompt, world, remembered) ?? prompt;
+      const full =
+        options.long?.(prompt) ?? (await options.answer?.(prompt, world, remembered)) ?? prompt;
       memory.set(root, [...remembered, prompt, full]);
       const op = `op-${++seq}`,
         reply = `${seq}.9`;
@@ -2125,8 +2130,8 @@ function fakeWorld(
   return world;
 }
 /** The model stub's reply to the prompt after the thread's earlier turns. */
-function stubReply(prompt: string, world: ReturnType<typeof fakeWorld>, memory: string[]) {
-  const outcome = respond({
+async function stubReply(prompt: string, world: ReturnType<typeof fakeWorld>, memory: string[]) {
+  const outcome = await respond({
     model: world.models[world.effective()],
     system: world.settings.prompt ?? '',
     messages: [...memory, prompt].map((text, i) => ({
@@ -2401,7 +2406,7 @@ describe('stub-suite steps', () => {
     });
     // A failure after a change still restores; the run reports the failure.
     const failing = fakeWorld({
-      answer: (p, w, m) => stubReply(p, w, m).replace('deep-2', 'wrong'),
+      answer: async (p, w, m) => (await stubReply(p, w, m)).replace('deep-2', 'wrong'),
     });
     const failed: { attempts: unknown[]; channelSettings?: Record<string, unknown> } = {
       attempts: [],

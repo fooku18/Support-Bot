@@ -43,6 +43,15 @@ every message except the directive text itself: earlier turns, attachments,
 tool calls and tool results. `STUB_RECALL` never searches the system prompt;
 `STUB_SYSTEM` searches only the system prompt (shows the channel's prompt).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d50a9b0fb6c99ebbe6064482a0601038c5b6fe32ebeb09c4a435ad11362ac432 -->
+
+The regex directives share a one second budget per request. If matching times
+out, or another request is using the matcher, the stub replies with `STUB_ERROR`.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 `STUB_ASK` needs `ask_user` in the request's `tools`; without it the stub
 answers `STUB_ASK_ERROR`, never a guessed call. The stub calls no other tool:
 tool paths are tested in the T3 `tools` suite. The stub logs request counts, model IDs and

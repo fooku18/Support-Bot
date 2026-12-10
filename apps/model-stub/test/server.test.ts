@@ -1,5 +1,26 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startStub, type StubHandle } from '../src/server.js';
+
+const workerTest = vi.hoisted(() => ({ started: () => {}, exited: false }));
+vi.mock('node:worker_threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:worker_threads')>();
+  return {
+    ...actual,
+    Worker: class extends actual.Worker {
+      constructor(url: URL, options: import('node:worker_threads').WorkerOptions) {
+        // Exercise cancellation of a real worker without using a costly regex.
+        const stall = options.workerData.source === 'test-stalled-worker';
+        super(stall ? 'setInterval(() => {}, 1000)' : url, { ...options, eval: stall });
+        if (stall) {
+          this.once('exit', () => {
+            workerTest.exited = true;
+          });
+          workerTest.started();
+        }
+      }
+    },
+  };
+});
 
 let stub: StubHandle | undefined;
 const logs: Record<string, unknown>[] = [];
@@ -142,6 +163,31 @@ describe('model stub server', () => {
     const r = await post(url, request('STUB_HOLD 5'));
     expect(await r.text()).toContain('STUB_HELD 5');
     expect(held).toEqual([5000]);
+  });
+
+  it('serves other requests while matching and admits new matches after a timeout', async () => {
+    const url = await start();
+    const started = new Promise<void>((resolve) => {
+      workerTest.started = resolve;
+    });
+    const slow = post(url, request('STUB_RECALL test-stalled-worker', { stream: false }));
+    await started;
+    expect((await fetch(`${url}/healthz`)).status).toBe(200);
+    const concurrent = await post(
+      url,
+      request('STUB_SYSTEM ready', { system: 'ready', stream: false }),
+    );
+    expect(await concurrent.json()).toMatchObject({
+      content: [{ type: 'text', text: 'STUB_ERROR STUB_SYSTEM matcher is busy' }],
+    });
+    expect(await (await slow).json()).toMatchObject({
+      content: [{ type: 'text', text: 'STUB_ERROR STUB_RECALL pattern timed out' }],
+    });
+    expect(workerTest.exited).toBe(true);
+    const next = await post(url, request('STUB_SYSTEM ready', { system: 'ready', stream: false }));
+    expect(await next.json()).toMatchObject({
+      content: [{ type: 'text', text: 'STUB_SYSTEM ready' }],
+    });
   });
 
   it('refuses malformed bodies and unknown routes', async () => {
