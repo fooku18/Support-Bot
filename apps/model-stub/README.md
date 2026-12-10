@@ -25,8 +25,19 @@ acceptance of model or tool behavior.
 | `STUB_SILENT`            | A final reply without content; a `STUB_ASK` before it still asks first     |
 | none                     | `STUB_OK <request digest>`                                                 |
 
-Each directive is one line; a message may combine several, for example
-`STUB_ASK` with `STUB_RECALL` to recall a fact from an earlier turn.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:df0619830f846849effd67204f26c205c686ba1ed7632eb393562b713a96b524 -->
+
+Put each directive on its own line. You can combine directives, such as
+`STUB_ASK` and `STUB_RECALL` to recall a fact from an earlier turn.
+
+Combined text replies are limited to 20,000 characters, including newlines
+between directives. A reply that would exceed the limit returns `STUB_ERROR`
+without partial text or a hold delay.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 `<pattern>` is a JavaScript regular expression. The rest of the request is
 every message except the directive text itself: earlier turns, attachments,
 tool calls and tool results. `STUB_RECALL` never searches the system prompt;

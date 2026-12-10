@@ -102,9 +102,11 @@ export async function startStub(options: StubOptions): Promise<StubHandle> {
         if (gone.signal.aborted) return;
       }
       const id = `msg_stub_${digest(`${count}:${raw}`)}`;
+      const [part] = outcome.content;
       const usage = {
         input_tokens: tokens(raw),
-        output_tokens: tokens(JSON.stringify(outcome.content)),
+        // Estimate generated text directly from its UTF-8 bytes, without JSON escaping.
+        output_tokens: tokens(part?.type === 'text' ? part.text : JSON.stringify(outcome.content)),
       };
       if (body.stream !== true) {
         res.writeHead(200, { 'content-type': 'application/json' }).end(

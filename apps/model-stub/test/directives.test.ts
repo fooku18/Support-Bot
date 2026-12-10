@@ -173,6 +173,18 @@ describe('respond', () => {
       );
   });
 
+  it('limits combined reply text, counting the newline between directives', () => {
+    const reply = (prompt: string) => respond({ messages: [user(prompt)] });
+    const first = longText(16000);
+    expect(replyText(reply('STUB_LONG 16000\nSTUB_LONG 3999'))).toBe(`${first}\n${longText(3999)}`);
+    expect(replyText(reply('STUB_LONG 16000\nSTUB_LONG 4000'))).toBe(
+      'STUB_ERROR reply exceeds 20000 characters',
+    );
+    const mixed = reply('STUB_HOLD 1\nSTUB_LONG 19990');
+    expect(replyText(mixed)).toBe('STUB_ERROR reply exceeds 20000 characters');
+    expect(mixed.holdSeconds).toBe(0);
+  });
+
   it('names the request model and searches only the system prompt with STUB_SYSTEM', () => {
     const request = {
       model: 'claude-fixture-2',
