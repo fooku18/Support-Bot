@@ -188,6 +188,24 @@ describe('Cloudflare readiness', () => {
 });
 
 describe('Cloudflare provider calls', () => {
+  it('refuses to list accounts before fetch while allowing the configured account', async () => {
+    const { provider: p, api } = provider({ accountId: ACCOUNT_ID });
+    expect(await p.refresh()).toMatchObject({ ready: true });
+    const before = api.seen.length;
+    const bounds = { timeoutMs: 1_000, maxOutputBytes: 10_000 };
+
+    expect(await p.call('get', { path: '/accounts' }, bounds)).toMatchObject({
+      status: 'not_run',
+      refused: expect.stringMatching(/listing accounts is not allowed/),
+    });
+    expect(api.seen).toHaveLength(before);
+
+    expect(await p.call('get', { path: `/accounts/${ACCOUNT_ID}` }, bounds)).toMatchObject({
+      status: 'completed',
+    });
+    expect(api.seen.at(-1)!.url.pathname).toBe(`/client/v4/accounts/${ACCOUNT_ID}`);
+  });
+
   it('re-validates against the snapshot and returns bounded results', async () => {
     const { provider: p, api } = provider({ zones: ['cloud.example.com'] });
     expect(
