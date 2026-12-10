@@ -4219,6 +4219,27 @@ describe('comparison with the recorded target commit', () => {
     expect(reports[0]?.key).toContain('blocked-by-target');
   });
 
+  it.each([
+    ['test_app.py::TestApp::test_a[case::one]', ' - assert a - b == c', true],
+    ['test_app.py::test_a', '', false],
+    ['test_app.py::', ' - assertion failed', false],
+    ['test_app.py::test a', ' - assertion failed', false],
+  ] as const)(
+    'checks pytest diagnostic fields for %s and suffix %j',
+    async (id, suffix, matches) => {
+      const p = poller();
+      const summary = `$ pytest -q\n=== short test summary info ===\nFAILED ${id}${suffix}\n1 failed in 0.02s`;
+      setup(p, summary);
+      jobs.set(80, [lintFailure(800, summary)]);
+      await p.pass(hooks);
+      if (matches) expect(reports[0]?.key).toContain('blocked-by-target');
+      else
+        expect(admissions[0]?.prompt).toContain(
+          'inconclusive (incomplete or unrecognized failure evidence)',
+        );
+    },
+  );
+
   it('keeps a failed downstream trigger inconclusive even when ordinary jobs have matching traces', async () => {
     const p = poller();
     setup(p);
