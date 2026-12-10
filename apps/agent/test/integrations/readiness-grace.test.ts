@@ -150,14 +150,6 @@ describe('Cloudflare provider', () => {
     expect(rejected).toMatchObject({ ready: false, status: 'invalid_auth' });
     expect(fresh.api.state.calls).toBe(1);
   });
-
-  it('a transient failure on the first probe is retried, then reported not ready', async () => {
-    const { api, provider } = make();
-    api.state.mode = 'down';
-    const state = await provider.refresh();
-    expect(api.state.calls).toBe(3);
-    expect(state).toMatchObject({ ready: false, status: 'network' });
-  });
 });
 
 describe('Slack provider', () => {

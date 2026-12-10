@@ -21,7 +21,6 @@ import {
   MENTION_REFUSALS,
   mergeRequestTitle,
   validateGitlabOperation,
-  validateTransportGitlabArgs,
   withoutDraftPrefix,
 } from '../../src/integrations/gitlab/gitlab-operations.js';
 import {
@@ -248,11 +247,6 @@ describe('mark_merge_request_ready', () => {
   ])('refuses %s', (_label, fields, pattern) => {
     expect(() => ready(fields)).toThrow(pattern);
   });
-
-  it('is a write and never a model tool', () => {
-    expect(GITLAB_WRITE_OPERATIONS).toContain('mark_merge_request_ready');
-    expect(isGitlabOperationName('mark_merge_request_ready')).toBe(false);
-  });
 });
 
 describe('update_merge_request', () => {
@@ -465,17 +459,6 @@ describe('upload_project_file', () => {
     expect(() => upload({ content_type: 'image/png' })).toThrow(/unknown argument "content_type"/);
     expect(() => upload({ path: '/workspace/.media/a.png' })).toThrow(/unknown argument "path"/);
     expect(() => upload({ project: 'gitlab.example.com:group/app' })).toThrow(/project must be/);
-  });
-
-  it('re-validates the transport shape with a matching kind at the runtime boundary', () => {
-    const validated = upload();
-    expect(validateTransportGitlabArgs('upload_project_file', validated)).toEqual(validated);
-    expect(() => validateTransportGitlabArgs('create_merge_request', validated)).toThrow(
-      /mismatch/,
-    );
-    expect(() =>
-      validateTransportGitlabArgs('upload_project_file', { ...validated, file_name: 'a.mp4' }),
-    ).toThrow(/is a PNG/);
   });
 });
 

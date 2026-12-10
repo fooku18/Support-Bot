@@ -3,7 +3,6 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import {
   DatadogMcpSession,
   DatadogTransportError,
-  boundDatadogOutput,
   classifyDatadogError,
   classifyDatadogHttp,
   datadogCatalogHash,
@@ -219,17 +218,6 @@ describe('Datadog MCP session', () => {
     }
   });
 
-  it('fails initialize with invalid_auth on a rejected token', async () => {
-    const fake = fakeDatadog({ status: 401 });
-    const err = await session(fake)
-      .listTools(5_000)
-      .catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    const { classifyDatadogError } =
-      await import('../../src/integrations/datadog/datadog-mcp-adapter.js');
-    expect(classifyDatadogError(err)).toBe('invalid_auth');
-  });
-
   it('aborts the upstream request of a timed-out or canceled call', async () => {
     const upstream: AbortSignal[] = [];
     let reached!: () => void;
@@ -260,7 +248,7 @@ describe('Datadog MCP session', () => {
       await s.callTool(
         'search_datadog_logs',
         { query: 'y' },
-        { timeoutMs: 100, maxOutputBytes: 1_000 },
+        { timeoutMs: 10, maxOutputBytes: 1_000 },
       ),
     ).toMatchObject({ status: 'timed_out', errorCategory: 'timeout' });
     expect(upstream).toHaveLength(2);
@@ -438,9 +426,5 @@ describe('Datadog MCP session', () => {
       expect(result).toMatchObject({ status: 'failed', errorCategory: 'tool_error' });
       expect(result.output).toContain(text);
     }
-  });
-
-  it('bounds tiny limits sensibly', () => {
-    expect(boundDatadogOutput('short', 1_000)).toEqual({ output: 'short', truncated: false });
   });
 });

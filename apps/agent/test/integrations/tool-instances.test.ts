@@ -376,21 +376,6 @@ describe('fetchToolSecret', () => {
     expect(admin.seen[0]!.headers.has('x-support-agent-secret-token')).toBe(false);
   });
 
-  it('sends the secret token only on secret reads when one is set', async () => {
-    const admin = fakeAdmin(() =>
-      Response.json({
-        id: GITLAB.id,
-        credential: 'glpat-synthetic-secret',
-        credentialVersion: 3,
-        teamId: 'T0TEAM1',
-        kind: 'gitlab',
-      }),
-    );
-    const secretToken = 's'.repeat(40);
-    await fetchToolSecret({ ...endpoint(admin.fetchImpl), secretToken }, GITLAB.id);
-    expect(admin.seen[0]!.headers.get('x-support-agent-secret-token')).toBe(secretToken);
-  });
-
   it('never follows a redirect with its tokens', async () => {
     const http = await import('node:http');
     const seen: string[] = [];
@@ -429,7 +414,7 @@ describe('fetchToolSecret', () => {
     }
   });
 
-  it('sends the coding token only when one is set', async () => {
+  it('sends the secret and coding tokens only when they are set', async () => {
     const admin = fakeAdmin(() =>
       Response.json({
         id: GITLAB.id,
@@ -440,7 +425,14 @@ describe('fetchToolSecret', () => {
       }),
     );
     await fetchToolSecret(endpoint(admin.fetchImpl), GITLAB.id);
-    await fetchToolSecret({ ...endpoint(admin.fetchImpl), codingToken: 'c'.repeat(40) }, GITLAB.id);
+    await fetchToolSecret(
+      { ...endpoint(admin.fetchImpl), secretToken: 's'.repeat(40), codingToken: 'c'.repeat(40) },
+      GITLAB.id,
+    );
+    expect(admin.seen.map((r) => r.headers.get('x-support-agent-secret-token'))).toEqual([
+      null,
+      's'.repeat(40),
+    ]);
     expect(admin.seen.map((r) => r.headers.get('x-support-agent-coding-token'))).toEqual([
       null,
       'c'.repeat(40),

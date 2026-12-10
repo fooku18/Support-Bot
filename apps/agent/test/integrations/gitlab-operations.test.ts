@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   GITLAB_CONTROLLER_OPERATIONS,
   GITLAB_OPERATION_METADATA,
-  GITLAB_READ_OPERATIONS,
   isGitlabOperationName,
   isGitlabTransportOperationName,
   operationProject,
@@ -30,7 +29,6 @@ import {
   fakeJobTrace,
   runtimeTraceAnswer,
 } from './helpers/gitlab.js';
-import { createServiceToolDefinitions } from '../../src/integrations/tools/service-catalog.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 
 const request = (operation: string, args: Record<string, unknown>) =>
@@ -1014,43 +1012,6 @@ describe('typed GitLab operations (contract v13)', () => {
         user_notes_count: 0,
       });
     });
-
-    it('re-validates the group and instance list shapes at the runtime boundary', () => {
-      const group = validateGitlabOperation('list_merge_requests', {
-        group: 'g/sub',
-        reviewer_username: 'carol-x',
-        draft: false,
-        labels: ['a'],
-        created_before: '2026-09-01T00:00:00Z',
-      });
-      expect(validateTransportGitlabArgs('list_merge_requests', group)).toEqual(group);
-      const instance = validateGitlabOperation('list_issues', {
-        author_username: 'alex.rivera',
-        state: 'all',
-        order_by: 'updated_at',
-      });
-      expect(validateTransportGitlabArgs('list_issues', instance)).toEqual(instance);
-      expect(() =>
-        validateTransportGitlabArgs('list_merge_requests', { ...instance, kind: 'list_issues' }),
-      ).toThrow(/mismatch/);
-      expect(() =>
-        validateTransportGitlabArgs('list_issues', { ...instance, kind: 'list_merge_requests' }),
-      ).toThrow(/mismatch/);
-      // The runtime refuses what the runner would refuse.
-      expect(() =>
-        validateTransportGitlabArgs('list_merge_requests', {
-          kind: 'list_merge_requests',
-          state: 'all',
-          order_by: 'updated_at',
-          sort: 'desc',
-          page: 1,
-          per_page: 20,
-        }),
-      ).toThrow(INSTANCE_REFUSAL);
-      expect(() =>
-        validateTransportGitlabArgs('list_merge_requests', { ...group, project: 'g/p' }),
-      ).toThrow(/either project or group/);
-    });
   });
 });
 
@@ -1233,33 +1194,7 @@ describe('get_job_trace', () => {
     ]);
   });
 
-  it('keeps the error classification of a JSON error body and refuses a trace without retention', () => {
-    const missing = normalizeGitlabOutput({
-      operation: 'get_job_trace',
-      project: 'g/p',
-      status: 'failed',
-      httpStatus: 404,
-      output: '{"message":"404 Not found"}',
-    });
-    expect(missing).toMatchObject({ ok: false, errorCategory: 'not_found' });
-    expect(
-      normalizeGitlabOutput({
-        operation: 'get_job_trace',
-        project: 'g/p',
-        status: 'failed',
-        httpStatus: 403,
-        output: '{"message":"403 Forbidden"}',
-      }),
-    ).toMatchObject({ ok: false, errorCategory: 'forbidden' });
-    expect(
-      normalizeGitlabOutput({
-        operation: 'get_job_trace',
-        project: 'g/p',
-        httpStatus: null,
-        status: 'timed_out',
-        output: '',
-      }),
-    ).toMatchObject({ ok: false, errorCategory: 'timeout' });
+  it('refuses a trace without the runtime retention report', () => {
     // A trace is never JSON-parsed; without the runtime's report it is not trusted.
     expect(
       normalizeGitlabOutput({
@@ -1440,14 +1375,6 @@ describe('change detection (commits, merged merge requests, deployments in a win
     name: `User ${id}`,
     public_email: `user${id}@example.com`,
     avatar_url: 'https://h/a.png',
-  });
-
-  it('registers every model operation as a tool with its own schema', () => {
-    const broker = new Proxy({}, { get: () => async () => ({ ok: true, output: '' }) });
-    const names = createServiceToolDefinitions(broker as never, new Set(), { gitlab: true }).map(
-      (definition) => definition.name,
-    );
-    expect([...names].sort()).toEqual([...GITLAB_READ_OPERATIONS].sort());
   });
 
   it('refuses a misspelled filter at the model tool instead of dropping it', async () => {

@@ -90,6 +90,11 @@ describe('Slack transport', () => {
     expect(classifySlackError('users_not_found')).toBe('not_found');
     expect(classifySlackError('ratelimited')).toBe('rate_limit');
     expect(classifySlackError('fatal_error')).toBe('upstream_error');
+    expect(classifySlackError('invalid_action_token')).toBe('action_token_invalid');
+    expect(classifySlackError('action_token_expired')).toBe('action_token_invalid');
+    expect(classifySlackError('expired_action_token')).toBe('action_token_invalid');
+    expect(classifySlackError('not_allowed_token_type')).toBe('forbidden_scope');
+    expect(classifySlackError('feature_not_enabled')).toBe('forbidden_scope');
     const send = (options: Parameters<typeof fakeSlack>[0]) =>
       sendSlackRequest('users.info', { verb: 'GET', params: { user: 'U1' } }, BOT_TOKEN, {
         timeoutMs: 5_000,

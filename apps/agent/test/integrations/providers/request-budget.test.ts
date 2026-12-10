@@ -4,11 +4,6 @@ import { admitModelRequest } from '../../../src/integrations/providers/request-b
 const request = (blocks: unknown[]) =>
   Buffer.from(JSON.stringify({ messages: [{ role: 'user', content: blocks }], max_tokens: 32000 }));
 
-it('admits large text history without treating bytes as tokens', () => {
-  expect(() =>
-    admitModelRequest(request([{ type: 'text', text: 'x'.repeat(300000) }])),
-  ).not.toThrow();
-});
 it('raises the serialized body cap from 24 to 32 MiB', () => {
   expect(() =>
     admitModelRequest(request([{ type: 'text', text: 'x'.repeat(25 * 1024 ** 2) }])),

@@ -266,7 +266,11 @@ describe('adapter client', () => {
   it('propagates cancellation instead of reporting a failed read', async () => {
     const abort = new AbortController();
     abort.abort(new Error('cancelled'));
-    const { client } = await adapter(() => ({ body: JSON.stringify(READ) }));
+    const client = {
+      linked: async () => {
+        throw new Error('fetch aborted');
+      },
+    } as unknown as NativeMessageClient;
     await expect(
       readSlackMessage(client, identity, { permalink: PERMALINK }, abort.signal),
     ).rejects.toThrow('cancelled');

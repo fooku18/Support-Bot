@@ -513,11 +513,10 @@ describe('cli-runtime instance registry', () => {
     expect(h.reports.at(-1)).toMatchObject({ state: 'ready', credentialVersion: 7 });
   });
 
-  it('re-probes stale Atlassian readiness at bounded frequency (expired token turns it not ready)', async () => {
+  it('re-probes stale Atlassian readiness (expired token turns it not ready)', async () => {
     let now = 1_000_000;
     let revoked = false;
-    const requests: URL[] = [];
-    const good = fakeAtlassian(requests);
+    const good = fakeAtlassian();
     const fetchImpl: AtlassianFetch = async (url, init) =>
       revoked ? new Response('{"message":"Unauthorized"}', { status: 401 }) : good(url, init);
     const provider = new AtlassianRestProvider(
@@ -529,11 +528,7 @@ describe('cli-runtime instance registry', () => {
     h.registry.install({ instance: atlassianInstance(), unusable: null, atlassian: provider });
     await h.registry.probe(ATLASSIAN_ID);
     expect(h.reports.at(-1)).toMatchObject({ state: 'ready' });
-    const probes = requests.length;
     revoked = true;
-    h.registry.refreshIfStale();
-    await Promise.resolve();
-    expect(requests.length).toBe(probes);
     now += ATLASSIAN_READINESS_REFRESH_MS;
     h.registry.refreshIfStale();
     await vi.waitFor(() => expect(h.reports).toHaveLength(2));

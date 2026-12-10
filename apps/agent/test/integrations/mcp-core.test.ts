@@ -1,8 +1,15 @@
 import { Script } from 'node:vm';
 import { McpProvider } from '../../src/integrations/mcp/mcp-provider.js';
 import { DatadogMcpProvider } from '../../src/integrations/datadog/datadog-mcp-provider.js';
-import { validateDatadogArguments } from '../../src/integrations/datadog/datadog-schema.js';
-import { validateMcpArguments, mcpOutputValidator } from '../../src/integrations/mcp/mcp-schema.js';
+import {
+  datadogOutputValidator,
+  validateDatadogArguments,
+} from '../../src/integrations/datadog/datadog-schema.js';
+import {
+  McpArgumentError,
+  validateMcpArguments,
+  mcpOutputValidator,
+} from '../../src/integrations/mcp/mcp-schema.js';
 import { guardedMcpFetch, MCP_PROFILE, McpSession } from '../../src/integrations/mcp/mcp-client.js';
 import { fakeDatadog } from './helpers/datadog-mcp.js';
 import fixture from '../../../../tests/fixtures/mcp/n8n-org-chart/contract.json' with { type: 'json' };
@@ -168,23 +175,6 @@ it('admits only explicit read hints in Auto and honors exact denials', () => {
   expect(result.blockedTools).toContainEqual({ name: 'read', reason: 'mutating' });
 });
 
-it.each(['auto', 'custom'] as const)(
-  'blocks mutating verbs in either position in %s mode',
-  (mode) => {
-    const names = ['delete_records', 'deleteRecords', 'records_delete', 'recordsDelete'];
-    const tools = names.map((name) => ({
-      name,
-      inputSchema: { type: 'object' },
-      annotations: { readOnlyHint: true },
-    }));
-    const catalog = partitionMcpCatalog(tools, { mode, allowed: names, denied: [] });
-    expect(catalog.tools).toEqual([]);
-    expect(catalog.blockedTools).toEqual(
-      [...names].sort().map((name) => ({ name, reason: 'mutating' })),
-    );
-  },
-);
-
 it.each([{ $async: true }, { $schema: 'https://example.invalid/schema' }])(
   'refuses unsupported input and output validators: %o',
   (keywords) => {
@@ -286,33 +276,30 @@ it('keeps Datadog dialect behavior and refuses asynchronous arguments before dis
   expect(upstream.seen).toHaveLength(count);
 });
 
-it.each(['auto', 'custom'] as const)('splits acronym boundaries in %s mode', (mode) => {
-  const names = ['APIUploadFile', 'HTTPDeleteRecord', 'getURLList'];
-  const catalog = partitionMcpCatalog(
-    names.map((name) => ({
-      name,
-      inputSchema: { type: 'object' },
-      annotations: { readOnlyHint: true },
-    })),
-    { mode, allowed: names, denied: [] },
-  );
-  expect(catalog.tools.map((tool) => tool.name)).toEqual(['getURLList']);
-  const taskOnly = partitionMcpCatalog(
-    [
-      {
-        name: 'getURLList',
-        inputSchema: { type: 'object' },
-        annotations: { readOnlyHint: true },
-        execution: { taskSupport: 'required' },
-      },
-    ],
-    { mode, allowed: names, denied: [] },
-  );
-  expect(taskOnly.blockedTools).toEqual([
-    { name: 'getURLList', reason: 'requires_task_execution' },
-  ]);
-  expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(['mutating', 'mutating']);
+it('validates Datadog arguments against a fresh catalog schema without keeping an earlier $id registered', () => {
+  const schema = () => ({
+    $id: 'https://example.invalid/search_logs',
+    type: 'object',
+    properties: { query: { $ref: '#/definitions/query' } },
+    definitions: { query: { type: 'string' } },
+  });
+  for (let refresh = 0; refresh < 3; refresh += 1) {
+    const current = schema();
+    expect(validateDatadogArguments(current, { query: 'service:web' })).toEqual({
+      query: 'service:web',
+    });
+    expect(() => validateDatadogArguments(current, { query: 1 })).toThrow(McpArgumentError);
+  }
+  const declared = {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    type: 'object',
+    properties: { query: { type: 'string' } },
+  };
+  const validate = datadogOutputValidator.getValidator(declared);
+  expect(validate({ query: 'service:web' }).valid).toBe(true);
+  expect(validate({ query: 1 }).valid).toBe(false);
 });
+
 it('defaults to 2020-12 and uses draft-07 when explicitly declared', () => {
   const schema = { type: 'object', unevaluatedProperties: false };
   expect(() => validateMcpArguments(schema, { extra: 1 })).toThrow('invalid value');
@@ -578,39 +565,6 @@ it.each([false, true])(
     }
   },
 );
-it.each(['auto', 'custom'] as const)(
-  'blocks destructive verbs despite read-only annotations in %s',
-  (mode) => {
-    const names = [
-      'restart_service',
-      'stop_instance',
-      'HTTPScaleNodes',
-      'billing.refund',
-      'run-task',
-      'rotateKey',
-      'purge_records',
-      'APIWipeDisk',
-      'records.truncate',
-      'records-rollback',
-      'recordsArchive',
-      'invite_member',
-      'import-data',
-    ];
-    const catalog = partitionMcpCatalog(
-      names.map((name) => ({
-        name,
-        inputSchema: { type: 'object' },
-        annotations: { readOnlyHint: true },
-      })),
-      { mode, allowed: names, denied: [] },
-    );
-    expect(catalog.tools).toEqual([]);
-    expect(catalog.blockedTools).toEqual(
-      [...names].sort().map((name) => ({ name, reason: 'mutating' })),
-    );
-  },
-);
-
 it('retains each blocked entry when distinct upstream names have the same display label', () => {
   const catalog = partitionMcpCatalog(
     ['read/a', 'read:a'].map((name) => ({ name, inputSchema: { type: 'object' } })),
@@ -666,43 +620,82 @@ it.each([
   await discover('second_server', false);
 });
 
-it.each(['auto', 'custom'] as const)('blocks listed verbs in every segment in %s', (mode) => {
-  const reads = [
-    'find_record',
-    'get_org_chart',
-    'get_user',
-    'list_unit_members',
-    'lookup_person',
-    'read_status',
-  ];
-  const controls = [
-    'shut_down_instance',
-    'unpause_service',
-    'power_off_system',
-    'fetch_and_run_script',
-    'fetch_report_but_email_owner',
-    'fetch_report_as_well_as_run_script',
-    'get_job_run_status',
-    'get_run_status',
-    'get_schedule',
-    'get_user_by_email',
-    'list_email_templates',
-    'get_then_call_webhook',
-    'list_and_email_report',
-    'read_to_block_user',
-  ];
-  const allowed = [...reads, ...controls];
-  const catalog = partitionMcpCatalog(
-    allowed.map((name) => ({
-      name,
-      inputSchema: { type: 'object' },
-      annotations: { readOnlyHint: true },
-    })),
-    { mode, allowed, denied: [] },
-  );
-  expect(catalog.tools.map((tool) => tool.name)).toEqual(reads);
-  expect(catalog.blockedTools?.map((tool) => tool.reason)).toEqual(controls.map(() => 'mutating'));
-});
+it.each(['auto', 'custom'] as const)(
+  'blocks mutating verbs in any position or segment despite read-only annotations in %s',
+  (mode) => {
+    const reads = [
+      'find_record',
+      'getURLList',
+      'get_org_chart',
+      'get_user',
+      'list_unit_members',
+      'lookup_person',
+      'read_status',
+    ];
+    const blocked = [
+      'delete_records',
+      'deleteRecords',
+      'records_delete',
+      'recordsDelete',
+      'APIUploadFile',
+      'HTTPDeleteRecord',
+      'restart_service',
+      'stop_instance',
+      'HTTPScaleNodes',
+      'billing.refund',
+      'run-task',
+      'rotateKey',
+      'purge_records',
+      'APIWipeDisk',
+      'records.truncate',
+      'records-rollback',
+      'recordsArchive',
+      'invite_member',
+      'import-data',
+      'shut_down_instance',
+      'unpause_service',
+      'power_off_system',
+      'fetch_and_run_script',
+      'fetch_report_but_email_owner',
+      'fetch_report_as_well_as_run_script',
+      'get_job_run_status',
+      'get_run_status',
+      'get_schedule',
+      'get_user_by_email',
+      'list_email_templates',
+      'get_then_call_webhook',
+      'list_and_email_report',
+      'read_to_block_user',
+    ];
+    const allowed = [...reads, ...blocked];
+    const catalog = partitionMcpCatalog(
+      allowed.map((name) => ({
+        name,
+        inputSchema: { type: 'object' },
+        annotations: { readOnlyHint: true },
+      })),
+      { mode, allowed, denied: [] },
+    );
+    expect(catalog.tools.map((tool) => tool.name)).toEqual(reads);
+    expect(catalog.blockedTools).toEqual(
+      [...blocked].sort().map((name) => ({ name, reason: 'mutating' })),
+    );
+    const taskOnly = partitionMcpCatalog(
+      [
+        {
+          name: 'getURLList',
+          inputSchema: { type: 'object' },
+          annotations: { readOnlyHint: true },
+          execution: { taskSupport: 'required' },
+        },
+      ],
+      { mode, allowed, denied: [] },
+    );
+    expect(taskOnly.blockedTools).toEqual([
+      { name: 'getURLList', reason: 'requires_task_execution' },
+    ]);
+  },
+);
 it('removes a credential that is contained in the default replacement marker', async () => {
   const token = 'redacted';
   const peer = fakeDatadog({

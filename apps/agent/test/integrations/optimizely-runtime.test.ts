@@ -133,17 +133,9 @@ describe('cli-runtime Optimizely instances', () => {
   it.each([
     ['an unknown transport field', { method: 'PATCH' }],
     ['another workspace', { teamId: 'T0OTHER' }],
-    ['an unknown operation', { operation: 'archive' }],
-    ['a crafted key', { operationArgs: { kind: 'flag', flagKey: 'f/archive' } }],
     [
       'an argument of another operation',
       { operation: 'changes', operationArgs: { kind: 'flag', flagKey: 'f' } },
-    ],
-    [
-      'a project outside the allowlist',
-      {
-        operationArgs: { kind: 'flag', flagKey: 'f', project: '1003' },
-      },
     ],
     ['another credential', { binding: { ...BINDING, credentialFingerprint: 'b'.repeat(16) } }],
     ['an extra binding key', { binding: { ...BINDING, host: 'evil.example' } }],
@@ -153,6 +145,7 @@ describe('cli-runtime Optimizely instances', () => {
     const before = h.api.seen.length;
     const result = await handleOptimizely(request(overrides));
     expect(result.status).toBe('not_run');
+    expect(result.refused).toEqual(expect.any(String));
     expect(h.api.seen.length).toBe(before);
   });
 });

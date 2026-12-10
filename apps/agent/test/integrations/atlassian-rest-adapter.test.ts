@@ -532,18 +532,7 @@ describe('normalizers', () => {
     });
   });
 
-  it('marks a Confluence page body cut at the text bound', () => {
-    const storage = `<p>${'Intro paragraph. '.repeat(4000)}</p><p>Rollback: run deploy --rollback</p>`;
-    const result = normalize(
-      validateAtlassianOperation('getConfluencePage', { pageId: '42' }),
-      ok({ id: '42', title: 'Runbook', status: 'current', body: { storage: { value: storage } } }),
-      SITE,
-    );
-    expect(result.truncated).toBe(true);
-    expect(parse(result.output).body).toMatch(/Intro paragraph\.[^]*\[…truncated\]$/);
-  });
-
-  it('keeps as much multibyte page text as fits the byte bound', () => {
+  it('keeps as much multibyte page text as fits the byte bound and marks the cut', () => {
     const storage = `<p>${'é'.repeat(48000)}</p>`;
     const result = normalize(
       validateAtlassianOperation('getConfluencePage', { pageId: '42' }),
@@ -553,6 +542,7 @@ describe('normalizers', () => {
     expect(result.truncated).toBe(true);
     expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(48000);
     expect(parse(result.output).body.length).toBeGreaterThan(23000);
+    expect(parse(result.output).body).toMatch(/é \[…truncated\]$/);
   });
 
   it('keeps code macro bodies (CDATA) of page storage, including ">"', () => {

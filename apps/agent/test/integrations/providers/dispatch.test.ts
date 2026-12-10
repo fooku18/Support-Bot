@@ -206,15 +206,16 @@ it('sends a stateless Responses request and renders a URL annotation from the pr
   );
 });
 
+const { privateKey: VERTEX_PRIVATE_KEY } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+
 function writeVertexFixture(directory: string) {
   const file = join(directory, 'vertex');
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   writeFileSync(
     file,
     JSON.stringify({
       type: 'service_account',
       client_email: 'fixture@test-project.iam.gserviceaccount.com',
-      private_key: privateKey.export({ format: 'pem', type: 'pkcs8' }),
+      private_key: VERTEX_PRIVATE_KEY.export({ format: 'pem', type: 'pkcs8' }),
       private_key_id: 'a'.repeat(40),
       token_uri: 'https://oauth2.googleapis.com/token',
     }),
