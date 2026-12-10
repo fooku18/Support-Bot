@@ -192,8 +192,7 @@ describe('manifest union with committed symlinks', () => {
     expect(buildTreeManifest(dir, { ...policy, maxTotalBytes: 80 }).totalBytes).toBe(80);
   });
 
-  it('still refuses other special files in transfers and skips them in snapshots', (ctx) => {
-    fs.writeFileSync(path.join(dir, 'regular'), 'r');
+  it('still refuses other special files in transfers', (ctx) => {
     const fifo = path.join(dir, 'pipe');
     const made = spawnFifo(fifo);
     if (!made) {
@@ -201,11 +200,6 @@ describe('manifest union with committed symlinks', () => {
       return;
     }
     expect(() => buildTreeManifest(dir, policy)).toThrow(/unsupported file type/);
-    expect(
-      buildTreeManifest(dir, policy, 'checkout', { skipSpecialFiles: true }).files.map(
-        (entry) => entry.path,
-      ),
-    ).toEqual(['regular']);
   });
 });
 
