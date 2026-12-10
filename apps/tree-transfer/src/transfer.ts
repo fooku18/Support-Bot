@@ -231,23 +231,49 @@ export function assertTreeLinks(
   }
 }
 
-/** A manifest as a tree: its entries plus their implied directories. */
-export function manifestTreeLookup(entries: readonly TreeManifestEntry[]): TreeLookup {
-  const nodes = new Map<string, TreeNode>();
-  for (const entry of entries) {
-    const parts = entry.path.split('/');
-    for (let i = 1; i < parts.length; i += 1) {
-      const dir = parts.slice(0, i).join('/');
-      if (!nodes.has(dir)) nodes.set(dir, DIR);
+// Appending a slash makes descendants contiguous immediately after their
+// ancestor, even when another path sorts between the bare path and its
+// descendants (e.g. "a", "a-b", "a/b"). Keep one key per leaf.
+function indexManifestPaths(entries: readonly TreeManifestEntry[]) {
+  return entries
+    .map((entry) => ({ key: `${entry.path}/`, entry }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+type ManifestPathIndex = ReturnType<typeof indexManifestPaths>;
+
+function lookupManifestPath(index: ManifestPathIndex): TreeLookup {
+  return (components) => {
+    if (components.length === 0) return DIR;
+    const key = `${components.join('/')}/`;
+    let lo = 0;
+    let hi = index.length;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (index[mid]!.key < key) lo = mid + 1;
+      else hi = mid;
     }
-  }
-  for (const entry of entries)
-    nodes.set(
-      entry.path,
-      entry.kind === 'symlink' ? { type: 'symlink', target: entry.target } : FILE,
-    );
-  return (components) =>
-    components.length === 0 ? DIR : (nodes.get(components.join('/')) ?? null);
+    const found = index[lo];
+    if (found === undefined || !found.key.startsWith(key)) return null;
+    if (found.key !== key) return DIR;
+    const entry = found.entry;
+    return entry.kind === 'symlink' ? { type: 'symlink', target: entry.target } : FILE;
+  };
+}
+
+/** A manifest as a tree: its entries plus directories inferred on demand. */
+export function manifestTreeLookup(entries: readonly TreeManifestEntry[]): TreeLookup {
+  return lookupManifestPath(indexManifestPaths(entries));
+}
+
+function assertManifestLinks(files: readonly TreeManifestEntry[], index?: ManifestPathIndex): void {
+  const links = files.filter((entry) => entry.kind === 'symlink');
+  if (links.length === 0) return;
+  const lookup = index === undefined ? manifestTreeLookup(files) : lookupManifestPath(index);
+  assertTreeLinks(
+    lookup,
+    links.map((entry) => entry.path),
+  );
 }
 
 /**
@@ -418,10 +444,7 @@ function finishManifest(
   totalBytes: number,
 ): TreeManifest {
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  assertTreeLinks(
-    manifestTreeLookup(files),
-    files.filter((entry) => entry.kind === 'symlink').map((entry) => entry.path),
-  );
+  assertManifestLinks(files);
   return { version: TREE_TRANSFER_VERSION, root: rootLabel, files, totalBytes };
 }
 
@@ -749,14 +772,18 @@ export function validateTreeManifest(
       sha256: candidate.sha256,
     };
   });
-  assertNoLeafAncestors(
-    files.map((entry) => entry.path),
-    'manifest entries',
-  );
-  assertTreeLinks(
-    manifestTreeLookup(files),
-    files.filter((entry) => entry.kind === 'symlink').map((entry) => entry.path),
-  );
+  const index = indexManifestPaths(files);
+  // The first descendant, if any, immediately follows the leaf in the index.
+  // Check without slicing and hashing each implied directory prefix.
+  for (let i = 1; i < index.length; i += 1) {
+    const ancestor = index[i - 1]!;
+    const child = index[i]!;
+    if (child.key.startsWith(ancestor.key))
+      throw new TransferError(
+        `conflicting manifest entries: ${shown(ancestor.entry.path)} and ${shown(child.entry.path)}`,
+      );
+  }
+  assertManifestLinks(files, index);
   if (typeof manifest.totalBytes !== 'number' || manifest.totalBytes !== totalBytes) {
     throw new TransferError('manifest totalBytes does not match its entries');
   }
