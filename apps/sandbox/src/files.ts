@@ -40,6 +40,9 @@ export class Dir {
   }
 
   child(name: string): string {
+    if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\0')) {
+      throw new Error('expected a single child name');
+    }
     return `${this.proc}/${name}`;
   }
 

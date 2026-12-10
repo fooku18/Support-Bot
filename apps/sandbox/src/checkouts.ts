@@ -29,7 +29,7 @@ import {
   realChildDir,
   removeEntry,
 } from './files.js';
-import { writeChunk, type Git } from './git.js';
+import { GitError, writeChunk, type Git } from './git.js';
 import { ownPath, type RunAs } from './identity.js';
 import { reservedName, type Layout } from './layout.js';
 import type { Logger } from './log.js';
@@ -663,7 +663,14 @@ export class Checkouts {
     const paths = new Set<string>();
     for (const entryPath of out.toString('utf8').split('\0')) {
       // A trailing slash is a nested repository, which is never transferred.
-      if (entryPath !== '' && !entryPath.endsWith('/')) paths.add(entryPath);
+      if (entryPath === '' || entryPath.endsWith('/')) continue;
+      // The command account owns the index. Validate its names before any daemon path lookup.
+      try {
+        paths.add(validateRelativePath(entryPath));
+      } catch (err) {
+        if (!(err instanceof TransferError)) throw err;
+        throw new GitError(`invalid checkout path from git: ${err.message}`);
+      }
     }
     return [...paths];
   }

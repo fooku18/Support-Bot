@@ -7,6 +7,11 @@ import {
   manifestDigest,
   validateWorkChanges,
 } from '../../tree-transfer/src/transfer.js';
+import { Checkouts } from '../src/checkouts.js';
+import { DigestCache } from '../src/digest-cache.js';
+import { EntryReader } from '../src/entries.js';
+import { Dir } from '../src/files.js';
+import { workspaceLayout } from '../src/layout.js';
 import {
   SANDBOX_CHANGE_BOUNDS,
   SANDBOX_TREE_POLICY,
@@ -130,6 +135,45 @@ describe('checkout uploads', () => {
     expect(fs.existsSync(path.join(checkout, 'node_modules/pkg/index.js'))).toBe(true);
     const report = await workspace(daemon);
     expect(report.checkouts.demo?.digest).toBe(result.digest);
+  });
+
+  it('rejects invalid Git paths before inspecting or replacing checkout files', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    const layout = workspaceLayout(h.workspace);
+    const stat = vi.spyOn(EntryReader.prototype, 'stat');
+    const run = vi.fn(async () => Buffer.from('docs/readme.md\0docs//invalid.txt\0'));
+    const feed = vi.fn(async () => Buffer.alloc(0));
+    const checkouts = new Checkouts({
+      layout,
+      runAs: null,
+      git: { run, feed },
+      cache: DigestCache.load(layout.digestCache),
+      log: () => undefined,
+    });
+    const { bytes } = await encodeTree(source(h.root, 'v2', { 'new.txt': 'new' }));
+
+    await expect(
+      checkouts.upload(
+        'demo',
+        (async function* () {
+          yield bytes;
+        })(),
+      ),
+    ).rejects.toThrow('invalid checkout path from git');
+    await expect(checkouts.digest('demo')).rejects.toThrow('invalid checkout path from git');
+    await expect(checkouts.changes('demo')).rejects.toThrow('invalid checkout path from git');
+    expect(stat).not.toHaveBeenCalled();
+    expect(feed).not.toHaveBeenCalled();
+  });
+
+  it('only accepts a single child name when building a descriptor path', () => {
+    const dir = new Dir(123, '');
+    for (const name of ['', '.', '..', '/absolute', 'two/parts', 'with\0nul']) {
+      expect(() => dir.child(name)).toThrow('expected a single child name');
+    }
+    expect(dir.child('file.txt')).toBe('/proc/self/fd/123/file.txt');
   });
 
   it('refuses traversal, reserved names and links as checkout names', async () => {
