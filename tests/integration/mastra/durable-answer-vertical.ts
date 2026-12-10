@@ -5,7 +5,9 @@ import { testModel, testSelection } from '../../../apps/agent/test/model-fixture
 /** Application suite of tests/integration/run-native.mjs.
  * Synthetic HTTP only, real PG, native Agent/durable execution/Memory, domain
  * policy and Slack sender. The driver runs each phase of this bundle in a new
- * Node process. Every phase uses distinct retained principals/tasks; no reset. */
+ * Node process; a phase that reads an earlier one's files or rows runs after it
+ * on the same database and folder, others side by side on their own copies.
+ * Every phase uses distinct retained principals/tasks; no reset. */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -98,7 +100,7 @@ const pool = new Pool({
   port: Number(process.env.NATIVE_TEST_PG_PORT ?? 5432),
   password: process.env.NATIVE_TEST_PG_PASSWORD,
   user: 'native_answer',
-  database: 'native_answer',
+  database: process.env.NATIVE_TEST_PG_DATABASE ?? 'native_answer',
   max: 8,
 });
 const store = nativeStore(pool);
