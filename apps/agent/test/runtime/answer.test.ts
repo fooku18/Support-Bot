@@ -1,6 +1,6 @@
 import { testModel, testSelection } from '../model-fixture.js';
 import http from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStore } from '@mastra/core/storage';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
@@ -64,8 +64,9 @@ describe('answer@2 native durable execution', () => {
       'fixture-token',
       selection,
     );
+    const storage = new InMemoryStore();
     const runtime = createNativeRuntime({
-      storage: new InMemoryStore(),
+      storage,
       instructions,
       model,
       ...(studioRunIds
@@ -88,6 +89,7 @@ describe('answer@2 native durable execution', () => {
     });
     return {
       ...runtime,
+      storage,
       requests,
       revoke: () => {
         authorized = false;
@@ -107,6 +109,57 @@ describe('answer@2 native durable execution', () => {
     expect(JSON.stringify(fixtureRuntime.requests)).not.toContain(first.runId);
     expect(JSON.stringify(fixtureRuntime.requests)).not.toContain(second.runId);
     await fixtureRuntime.mastra.shutdown();
+  });
+
+  it('refuses remote attachments already in Studio history before fetching them', async () => {
+    const f = await fixture(1024, 'trusted instructions', []);
+    const memory = await f.storage.getStore('memory');
+    const now = new Date();
+    await memory!.saveThread({
+      thread: {
+        id: 'studio-thread',
+        resourceId: 'studio-resource',
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    await memory!.saveMessages({
+      messages: [
+        {
+          id: 'old-message',
+          role: 'user',
+          createdAt: now,
+          resourceId: 'studio-resource',
+          threadId: 'studio-thread',
+          content: {
+            format: 2,
+            parts: [
+              {
+                type: 'file',
+                mimeType: 'application/pdf',
+                data: 'https://example.com/attachment.pdf',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    try {
+      const out = await runNativeSegment(
+        await f.agent.stream('Follow up', {
+          memory: { thread: 'studio-thread', resource: 'studio-resource' },
+        }),
+      );
+      expect(out.failure).toBe('processor_rejected');
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(f.requests).toHaveLength(0);
+    } finally {
+      fetchSpy.mockRestore();
+      await f.mastra.shutdown();
+    }
   });
 
   it('uses native durable wrapper with top-level clarification, no code/write tools', async () => {

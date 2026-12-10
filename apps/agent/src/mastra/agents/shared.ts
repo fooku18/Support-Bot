@@ -11,6 +11,7 @@ import { createAnswerModel } from '../runtime/model.js';
 import { DEFAULT_LENGTH_RETRIES } from '../../application/output-budget.js';
 import { lengthGuard } from '../length-guard.js';
 import { stepEstimates } from '../step-estimates.js';
+import { hasRemoteStudioAttachment } from '../studio-attachments.js';
 import { currentTime } from '../../integrations/slack/message-client.js';
 
 export interface NativeAgentConfiguration {
@@ -160,7 +161,15 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   const forRun = options.modelForRun;
   const attributionProcessor: InputProcessor = {
     id: 'studio-model-attribution',
-    processInputStep({ runId, providerOptions, abort, requestContext }) {
+    processInputStep({ runId, providerOptions, abort, requestContext, messageList }) {
+      // The prompt preview converts retained messages without downloading assets.
+      // Check it before Mastra prepares the model prompt, including on resume.
+      if (
+        hasRemoteStudioAttachment(
+          messageList.get.all.aiV5.prompt().filter((message) => message.role === 'user'),
+        )
+      )
+        abort('Remote Studio attachments are not supported');
       // Mastra 1.86's durable processor bridge omits its runId argument.
       // Its execution claim is server-owned, refreshed on resume and never
       // serialized into the durable request context.

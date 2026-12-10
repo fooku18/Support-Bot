@@ -1,6 +1,7 @@
 import { outputBudget } from './output-budget.js';
 import { providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { createStudioDiagnostics } from '../mastra/studio-observability.js';
+import { hasRemoteStudioAttachment } from '../mastra/studio-attachments.js';
 import { createHash } from 'node:crypto';
 import { Mastra } from '@mastra/core/mastra';
 import type { Middleware } from '@mastra/core/server';
@@ -113,6 +114,7 @@ export function studioRequestAllowed(
   ]);
   if (Object.keys(body).some((k) => !allowed.has(k))) return false;
   const b = body as Record<string, unknown>;
+  if (hasRemoteStudioAttachment(b.messages) || hasRemoteStudioAttachment(b.message)) return false;
   const approval = route.endsWith('/send-tool-approval');
   if (approval && typeof b.approved !== 'boolean') return false;
   if (!approval && ('approved' in b || 'streamOptions' in b)) return false;
@@ -284,11 +286,17 @@ export async function createNativeStudio(options: {
     const origin = c.req.header('origin');
     if (origin && !origins.includes(origin)) return c.json({ error: 'studio_origin_refused' }, 403);
     let body: unknown = {};
-    if (c.req.method === 'POST' && c.req.header('content-type')?.includes('application/json')) {
-      try {
-        body = await c.req.raw.clone().json();
-      } catch {
-        return c.json({ error: 'invalid_json' }, 400);
+    if (c.req.method === 'POST') {
+      const contentType = c.req.header('content-type') ?? '';
+      // Mastra also parses multipart bodies, which this JSON policy cannot inspect.
+      if (contentType.includes('multipart/form-data'))
+        return c.json({ error: 'studio_multipart_refused' }, 415);
+      if (contentType.includes('application/json')) {
+        try {
+          body = await c.req.raw.clone().json();
+        } catch {
+          return c.json({ error: 'invalid_json' }, 400);
+        }
       }
     }
     const defaults = c.req.path.startsWith(agentRoute) ? await agent.getDefaultOptions() : {};
