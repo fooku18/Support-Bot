@@ -1,8 +1,7 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { sameVersion, type DigestCache } from './digest-cache.js';
-import { absentError } from './files.js';
+import { absentError, errorCode, openChildDir, type Dir } from './files.js';
 
 /**
  * Opens a regular file for reading: never through a link at the last
@@ -61,7 +60,8 @@ type Attempt = Observation | null;
 
 /**
  * Reads the transferable paths of one checkout directory for one walk.
- * Every observation is consistent or refused: a file is read through one
+ * Each attempt resolves the path below the pinned checkout and uses the
+ * same pinned parent to inspect and read the entry. A file is read through one
  * descriptor whose inode is the one its lstat found and whose stat is the
  * same before and after the read (at most its size plus one byte is read,
  * so a growing file is noticed at its first extra byte); a path whose type
@@ -70,11 +70,8 @@ type Attempt = Observation | null;
  * parent's) says it does not exist, or a parent is no real directory.
  */
 export class EntryReader {
-  /** Whether each parent directory is a real directory, per walk. */
-  private readonly realDirs = new Map<string, boolean>();
-
   constructor(
-    private readonly dir: string,
+    private readonly root: Dir,
     private readonly cache: { store: DigestCache; prefix: string } | null,
   ) {}
 
@@ -88,31 +85,48 @@ export class EntryReader {
     }
   }
 
-  /**
-   * The lstat of a transferable path whose parents are all real directories
-   * (never through a link), when it is a regular file or a link; null when
-   * it is gone or something else. A path (or parent) that exists but can't
-   * be inspected throws `UnreadablePath`.
-   */
-  stat(entryPath: string): fs.BigIntStats | null {
-    const parts = entryPath.split('/');
-    for (let i = 1; i < parts.length; i += 1) {
-      const parent = parts.slice(0, i).join('/');
-      let real = this.realDirs.get(parent);
-      if (real === undefined) {
-        real = this.lstat(path.join(this.dir, parent), entryPath)?.isDirectory() === true;
-        this.realDirs.set(parent, real);
+  /** Pins each parent in turn. Only the last descriptor is kept for the observation. */
+  private openParent(parts: string[], entryPath: string): Dir | null {
+    let parent = this.root;
+    try {
+      for (const part of parts) {
+        const next = openChildDir(parent, part);
+        if (parent !== this.root) parent.close();
+        parent = next;
       }
-      if (!real) return null;
+      return parent;
+    } catch (err) {
+      if (parent !== this.root) parent.close();
+      if (absentError(err) || errorCode(err) === 'ELOOP') return null;
+      throw new UnreadablePath(entryPath, err);
     }
-    const stat = this.lstat(path.join(this.dir, entryPath), entryPath);
-    return stat !== null && (stat.isFile() || stat.isSymbolicLink()) ? stat : null;
   }
 
-  /** Forgets the parents of `entryPath`, so the next inspection looks at them again. */
-  private forgetParents(entryPath: string): void {
+  /** Git supplies relative paths; descriptor lookups must use single, literal names. */
+  private split(entryPath: string): { parts: string[]; name: string } {
     const parts = entryPath.split('/');
-    for (let i = 1; i < parts.length; i += 1) this.realDirs.delete(parts.slice(0, i).join('/'));
+    if (parts.some((part) => part === '' || part === '.' || part === '..')) {
+      throw new UnreadablePath(entryPath, 'invalid path component');
+    }
+    const name = parts.pop() ?? entryPath;
+    return { parts, name };
+  }
+
+  /** Stats a file or link without following links in its parents. */
+  stat(entryPath: string): fs.BigIntStats | null {
+    const { parts, name } = this.split(entryPath);
+    const parent = this.openParent(parts, entryPath);
+    if (parent === null) return null;
+    try {
+      return this.transferableStat(parent.child(name), entryPath);
+    } finally {
+      if (parent !== this.root) parent.close();
+    }
+  }
+
+  private transferableStat(full: string, entryPath: string): fs.BigIntStats | null {
+    const stat = this.lstat(full, entryPath);
+    return stat !== null && (stat.isFile() || stat.isSymbolicLink()) ? stat : null;
   }
 
   /**
@@ -122,23 +136,30 @@ export class EntryReader {
    * (`TooLarge`).
    */
   async observe(entryPath: string, ceiling?: number): Promise<Observation | null> {
+    const { parts, name } = this.split(entryPath);
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-      if (attempt > 0) this.forgetParents(entryPath);
-      const stat = this.stat(entryPath);
-      if (stat === null) return null;
-      const result = stat.isSymbolicLink()
-        ? this.readLink(entryPath)
-        : await this.readFile(entryPath, stat, ceiling);
-      if (result !== null) return result;
+      const parent = this.openParent(parts, entryPath);
+      if (parent === null) return null;
+      try {
+        const full = parent.child(name);
+        const stat = this.transferableStat(full, entryPath);
+        if (stat === null) return null;
+        const result = stat.isSymbolicLink()
+          ? this.readLink(full, entryPath)
+          : await this.readFile(full, entryPath, stat, ceiling);
+        if (result !== null) return result;
+      } finally {
+        if (parent !== this.root) parent.close();
+      }
     }
     throw new UnreadablePath(entryPath, 'changed while reading');
   }
 
-  private readLink(entryPath: string): Attempt {
+  private readLink(full: string, entryPath: string): Attempt {
     try {
       return {
         kind: 'symlink',
-        target: fs.readlinkSync(path.join(this.dir, entryPath), { encoding: 'buffer' }),
+        target: fs.readlinkSync(full, { encoding: 'buffer' }),
       };
     } catch (err) {
       if (raceError(err)) return null;
@@ -147,6 +168,7 @@ export class EntryReader {
   }
 
   private async readFile(
+    full: string,
     entryPath: string,
     stat: fs.BigIntStats,
     ceiling: number | undefined,
@@ -167,7 +189,7 @@ export class EntryReader {
     const startedMs = Date.now();
     let handle: fs.promises.FileHandle;
     try {
-      handle = await fs.promises.open(path.join(this.dir, entryPath), READ_FLAGS);
+      handle = await fs.promises.open(full, READ_FLAGS);
     } catch (err) {
       if (raceError(err)) return null;
       throw new UnreadablePath(entryPath, err);
