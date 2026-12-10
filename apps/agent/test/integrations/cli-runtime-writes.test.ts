@@ -277,6 +277,40 @@ describe('CODING_PUBLISH in the CLI runtime', () => {
   });
 });
 
+describe('merge request description writes', () => {
+  it('refuses a slash line on creation without making an upstream call', async () => {
+    const seen = runtime(true);
+    const create = writes[0]!;
+    const answer = await handleGitlab({
+      ...create,
+      operationArgs: { ...create.operationArgs, description: 'Notes\r\n/example' },
+    });
+    expect(answer).toMatchObject({
+      status: 'not_run',
+      refused: expect.stringContaining('lines starting with a slash'),
+    });
+    expect(seen).toEqual([]);
+  });
+
+  it.each([
+    ['replacement section', SECTION.replace('New section.', '/example'), ''],
+    ['preserved text', SECTION, 'Notes\r\n \r/exAmple\r\n\r\n'],
+  ])('refuses a slash line in the %s of an update', async (_source, botSection, before) => {
+    const seen = runtime(true, () => Response.json(taskMr({}, before)));
+    const update = writes[1]!;
+    expect(
+      await handleGitlab({
+        ...update,
+        operationArgs: { ...update.operationArgs, bot_section: botSection },
+      }),
+    ).toMatchObject({
+      status: 'not_run',
+      refused: 'GitLab request not sent: description contains a line starting with a slash',
+    });
+    expect(seen.map((request) => request.method)).toEqual(['GET']);
+  });
+});
+
 describe("an update of the agent's section", () => {
   const update = writes[1]!;
   const unreadable = 'merge request update not sent: its description could not be read whole';
@@ -296,7 +330,7 @@ describe("an update of the agent's section", () => {
   });
 
   it('takes a section a person saved with CRLF line endings; their text keeps its bytes', async () => {
-    const before = 'Reviewer notes.\r\nSecond line.\r\n\r\n';
+    const before = 'Reviewer notes.\r\nSecond line: `/example`.\r\n\r\n';
     const crlf = taskMr({}, before);
     const seen = runtime(true, () =>
       Response.json({ ...crlf, description: crlf.description.replace(/(?<!\r)\n/g, '\r\n') }),
@@ -733,6 +767,16 @@ describe("marking the task's draft merge request ready", () => {
     expect(JSON.parse(seen[2]!.body as string).description).toBe(
       `Intro.\n${BOT_START}\nPipeline: 42 failed on ${SHA.slice(0, 12)}. An authorized person accepted the failures proven on the target branch. Marked ready.\n[task:${TASK}]\n${BOT_END}\nOutro.`,
     );
+  });
+
+  it('refuses a readiness write that would resend a slash line', async () => {
+    const section = `${BOT_START}\n## How I verified\n\n${PIPELINE_RUNNING_LINE}\n[task:${TASK}]\n${BOT_END}`;
+    const seen = runtime(true, () => draftMr({ description: `/example\n\n${section}` }));
+    expect(await handleGitlab(markReady({ reviewers: [] }))).toMatchObject({
+      status: 'not_run',
+      refused: 'GitLab request not sent: description contains a line starting with a slash',
+    });
+    expect(seen.map((request) => request.method)).toEqual(['GET']);
   });
 
   it("replaces the section's running pipeline line, and keeps a person's text", async () => {

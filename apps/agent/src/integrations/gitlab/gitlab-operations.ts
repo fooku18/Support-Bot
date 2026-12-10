@@ -204,6 +204,11 @@ export type MentionRefusal = keyof typeof MENTION_REFUSALS;
 const DISCUSSION_ID = /^[0-9a-f]{40}$/;
 /** A line GitLab would run as a quick action (`/merge`, `/approve`): a slash at its start. */
 export const QUICK_ACTION_LINE = /^[ \t]*\//m;
+
+/** GitLab removes carriage returns before scanning a description for quick actions. */
+export function hasDescriptionQuickAction(description: string): boolean {
+  return QUICK_ACTION_LINE.test(description.replaceAll('\r', ''));
+}
 /** The forms of `@` GitLab's rendered text shows as one: the sign and its HTML entities. */
 const AT_SIGN = /@|&(?:#0*64|#[xX]0*40|commat);/g;
 /**
@@ -1413,6 +1418,10 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
         MAX_DESCRIPTION_LENGTH,
         false,
       );
+      if (description !== undefined && hasDescriptionQuickAction(description))
+        throw new GitlabOperationError(
+          'create_merge_request: description must not contain lines starting with a slash',
+        );
       // The agent's markers appear only as its one section, never inside other text.
       if (
         description !== undefined &&
