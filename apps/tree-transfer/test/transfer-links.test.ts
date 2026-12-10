@@ -211,7 +211,7 @@ describe('manifest validation', () => {
   it('refuses leaf-ancestor conflicts in any order, allows a -> b with b/x', () => {
     for (const files of [
       [file('a'), file('a/x')],
-      [file('a/x'), file('a')],
+      [file('a/x'), file('a-b'), file('a')],
       [link('b', 'a'), file('a/x')],
       [file('a/x/y'), link('b', 'a/x')],
     ]) {
@@ -219,8 +219,12 @@ describe('manifest validation', () => {
         /conflicting manifest entries/,
       );
     }
-    const allowed = validateTreeManifest(manifestOf([link('b', 'a'), file('b/x')]), policy);
-    expect(allowed.files.map((entry) => entry.path)).toEqual(['a', 'b/x']);
+    const allowed = validateTreeManifest(
+      manifestOf([file('b/x'), file('b-other'), link('b', 'a')]),
+      policy,
+    );
+    // Validation must preserve the input order used to decode the file bodies.
+    expect(allowed.files.map((entry) => entry.path)).toEqual(['b/x', 'b-other', 'a']);
   });
 
   it('refuses duplicates, untyped entries and inconsistent link entries', () => {
@@ -265,6 +269,21 @@ describe('resolveTreeLink', () => {
     file('deep/er/f'),
     link('../../../x', 'deep/er/out'),
   ]);
+
+  it('infers directories at component boundaries and preserves exact leaf types', () => {
+    const lookup = manifestTreeLookup([
+      file('pkg-other'),
+      file('pkg/deep/readme'),
+      link('pkg', 'a'),
+    ]);
+    expect(lookup([])).toEqual({ type: 'dir' });
+    expect(lookup(['pkg'])).toEqual({ type: 'dir' });
+    expect(lookup(['pkg', 'deep'])).toEqual({ type: 'dir' });
+    expect(lookup(['pkg', 'deep', 'readme'])).toEqual({ type: 'file' });
+    expect(lookup(['a'])).toEqual({ type: 'symlink', target: 'pkg' });
+    expect(lookup(['pk'])).toBeNull();
+    expect(lookup(['pkg', 'missing'])).toBeNull();
+  });
 
   it('expands component by component without normalizing first', () => {
     expect(resolveTreeLink(tree, 'docs/link/readme')).toEqual({
