@@ -51,9 +51,9 @@ async function proxy(
   return { port: (p.server.address() as net.AddressInfo).port, proxy: p, lines };
 }
 
-function connect(port: number): Promise<net.Socket> {
+function connect(port: number, allowHalfOpen = false): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: '127.0.0.1', port });
+    const socket = net.connect({ host: '127.0.0.1', port, allowHalfOpen });
     socket.once('connect', () => resolve(socket));
     socket.once('error', reject);
   });
@@ -97,6 +97,22 @@ describe('parseTarget', () => {
 });
 
 describe('CONNECT proxy', () => {
+  it('flushes a malformed authority response and closes the server socket', async () => {
+    const { port, proxy: p } = await proxy();
+    const serverSocketClosed = new Promise<void>((resolve, reject) => {
+      p.server.once('connect', (req) => closed(req.socket).then(resolve, reject));
+    });
+    const client = await connect(port, true);
+    cleanup.push(() => {
+      client.destroy();
+    });
+    client.write('CONNECT slack.com HTTP/1.1\r\n\r\n');
+    expect(await read(client)).toBe(
+      'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+    );
+    await serverSocketClosed;
+  });
+
   it('refuses a gateway DNS answer containing a metadata address before opening a tunnel', async () => {
     const { port } = await proxy({
       env: {
@@ -516,10 +532,16 @@ describe('CONNECT proxy, sandbox mode', () => {
         return ['93.184.216.34'];
       },
     });
-    const client = await connect(port);
+    const serverSocketClosed = new Promise<void>((resolve, reject) => {
+      p.server.once('connect', (req) => closed(req.socket).then(resolve, reject));
+    });
+    const client = await connect(port, true);
+    cleanup.push(() => {
+      client.destroy();
+    });
     client.write('CONNECT Blocked.Example.org:443 HTTP/1.1\r\n\r\n');
     const response = await read(client);
-    await closed(client);
+    await serverSocketClosed;
     const body =
       'egress denied: blocked.example.org:443: the host is not on the sandbox egress allowlist\n';
     expect(response).toBe(
