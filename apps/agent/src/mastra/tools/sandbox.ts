@@ -191,6 +191,7 @@ import {
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import { BoundedFilesystem, readOnlyWorkspace, readToolConfig } from './coding.js';
+import { isolateWorkspaceGrep } from './workspace-grep.js';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { reviewCounts, reviewSection, runReview, type ReviewOutcome } from '../agents/reviewer.js';
 import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-workspace.js';
@@ -977,7 +978,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       enabled: false,
       ...Object.fromEntries(SANDBOX_WORKSPACE_TOOLS.map((name) => [name, { enabled: true }])),
       ...readToolConfig(() => true),
-      hooks,
+      hooks: isolateWorkspaceGrep(mirrorFilesystem, hooks),
     },
   });
   // Its tools also give every workspace tool its name, description and schema.

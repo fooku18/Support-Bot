@@ -12,6 +12,7 @@ import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { checkoutDigest } from '../../src/domain/publication/checkouts.js';
 import { MAX_READ_BYTES } from '../../src/mastra/tools/coding.js';
+import { runWorkspaceGrep } from '../../src/mastra/tools/workspace-grep.js';
 import {
   createSandboxWorkspace,
   SANDBOX_WORKSPACE_TOOLS,
@@ -92,6 +93,56 @@ describe('the sandbox workspace tools', () => {
     await expect(w.call('read_file', { path: `${SLUG}/.git/config` })).rejects.toThrow(
       /git control data/,
     );
+  });
+
+  it('keeps single-file and native fallback matching outside the agent', async () => {
+    const w = await workspaceFixture();
+    const native = vi
+      .spyOn(w.filesystem, 'grep')
+      .mockRejectedValue(new Error('search unavailable'));
+    const pattern = 'console[.]log';
+    const exec = RegExp.prototype.exec;
+    const matchesOnAgent: string[] = [];
+    const observe = vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function (
+      this: RegExp,
+      input: string,
+    ) {
+      if (this.source === pattern) matchesOnAgent.push(input);
+      return exec.call(this, input);
+    });
+    try {
+      const file = `${SLUG}/src/index.js`;
+      expect(await w.call('grep', { pattern, path: file })).toContain(
+        `${file}:1:1: console.log(1);`,
+      );
+      expect(native).not.toHaveBeenCalled();
+      expect(await w.call('grep', { pattern, path: `${SLUG}/src` })).toContain(
+        `${file}:1:1: console.log(1);`,
+      );
+      expect(native).toHaveBeenCalledOnce();
+      expect(matchesOnAgent).toEqual([]);
+    } finally {
+      observe.mockRestore();
+    }
+  });
+
+  it('bounds the worker lifetime if a filesystem operation stalls', async () => {
+    const w = await workspaceFixture();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    vi.spyOn(w.filesystem, 'readFile').mockImplementation(() => {
+      notifyStarted();
+      return new Promise(() => {});
+    });
+    const result = expect(
+      runWorkspaceGrep(w.filesystem, { pattern: 'readme' }, undefined, 100),
+    ).rejects.toThrow('Workspace grep timed out');
+    await Promise.race([started, result]);
+    await vi.advanceTimersByTimeAsync(100);
+    await result;
   });
 
   it('mirrors every write, edit, mkdir and delete after the tool call', async () => {
