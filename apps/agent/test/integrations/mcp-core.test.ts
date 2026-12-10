@@ -1,6 +1,9 @@
 import { McpProvider } from '../../src/integrations/mcp/mcp-provider.js';
 import { DatadogMcpProvider } from '../../src/integrations/datadog/datadog-mcp-provider.js';
-import { validateDatadogArguments } from '../../src/integrations/datadog/datadog-schema.js';
+import {
+  datadogOutputValidator,
+  validateDatadogArguments,
+} from '../../src/integrations/datadog/datadog-schema.js';
 import { validateMcpArguments, mcpOutputValidator } from '../../src/integrations/mcp/mcp-schema.js';
 import { MCP_PROFILE, McpSession } from '../../src/integrations/mcp/mcp-client.js';
 import { fakeDatadog } from './helpers/datadog-mcp.js';
@@ -111,6 +114,32 @@ it.each([{ $async: true }, { $schema: 'https://example.invalid/schema' }])(
     expect(mcpOutputValidator.getValidator(schema)({})).toMatchObject({ valid: false });
   },
 );
+it.each([
+  { properties: { value: { type: 'string', pattern: '^value$' } } },
+  { patternProperties: { '^key_': { type: 'string' } } },
+  { patternProperties: { '^key_': true }, additionalProperties: false },
+])('refuses tools requiring pattern evaluation: %o', (keywords) => {
+  for (const dialect of [{}, { $schema: 'http://json-schema.org/draft-07/schema#' }]) {
+    const schema = {
+      ...dialect,
+      type: 'object',
+      definitions: { nested: keywords },
+      properties: { nested: { $ref: '#/definitions/nested' } },
+    };
+    const inputSchema = { type: 'object' };
+    const catalog = partitionMcpCatalog([{ name: 'read', inputSchema, outputSchema: schema }], {
+      mode: 'custom',
+      allowed: ['read'],
+      denied: [],
+    });
+    expect(catalog.tools).toEqual([]);
+    expect(catalog.blockedTools).toEqual([{ name: 'read', reason: 'invalid_schema' }]);
+    expect(mcpOutputValidator.getValidator(schema)({ nested: {} }).valid).toBe(false);
+    expect(datadogOutputValidator.getValidator(schema)({ nested: {} }).valid).toBe(false);
+    expect(() => validateMcpArguments(schema, { nested: {} })).toThrow('cannot be compiled');
+  }
+});
+
 it('applies 2020-12 evaluation and admits the recorded n8n schemas in Custom', () => {
   const schema = {
     type: 'object',

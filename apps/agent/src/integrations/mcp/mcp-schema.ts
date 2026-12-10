@@ -25,9 +25,24 @@ export function canonicalJson(value: unknown): unknown {
   );
 }
 
-const options = { strict: false, allErrors: false, validateFormats: false, validateSchema: false };
-function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
+// Ajv uses this factory for schema patterns, including property name matching.
+// Refuse the validator at compile time: native matches can block request timers.
+const rejectSchemaPattern = Object.assign(
+  () => {
+    throw new Error('MCP schema regular expressions are not supported');
+  },
+  { code: 'rejectSchemaPattern' },
+);
+const options = {
+  strict: false,
+  allErrors: false,
+  validateFormats: false,
+  validateSchema: false,
+};
+function schemaCache(Validator: typeof Ajv | typeof Ajv2020, checkSyntax = true) {
   const compiled = new Map<string, ValidateFunction | null>();
+  // Only Ajv's built-in meta-schema is compiled here. The remote schema is data.
+  const syntaxValidator = checkSyntax ? new Validator(options) : null;
   return (key: string) => {
     const cached = compiled.get(key);
     if (cached !== undefined) return cached;
@@ -35,7 +50,6 @@ function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
     const schema = JSON.parse(key) as Record<string, unknown>;
     let validator: ValidateFunction | null = null;
     try {
-      const ajv = createAjv();
       // Validate against the selected dialect, including nested schema positions.
       const validKeywords = ['$id', '$schema', '$ref'].every(
         (key) => !(key in schema) || typeof schema[key] === 'string',
@@ -43,7 +57,8 @@ function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
       // The selected Ajv instance supplies its canonical meta-schema URI.
       const syntax = { ...schema };
       delete syntax.$schema;
-      if (!checkSyntax || (validKeywords && ajv.validateSchema(syntax))) {
+      if (!syntaxValidator || (validKeywords && syntaxValidator.validateSchema(syntax))) {
+        const ajv = new Validator({ ...options, code: { regExp: rejectSchemaPattern } });
         const candidate = ajv.compile(schema);
         if (!('$async' in candidate)) validator = candidate;
       }
@@ -55,9 +70,9 @@ function schemaCache(createAjv: () => Ajv | Ajv2020, checkSyntax = true) {
   };
 }
 
-const legacy = schemaCache(() => new Ajv(options), false);
-const draft07 = schemaCache(() => new Ajv(options));
-const draft2020 = schemaCache(() => new Ajv2020(options));
+const legacy = schemaCache(Ajv, false);
+const draft07 = schemaCache(Ajv);
+const draft2020 = schemaCache(Ajv2020);
 function cacheFor(schema: object, legacyDraft07: boolean) {
   const dialect = '$schema' in schema ? schema.$schema : undefined;
   if (legacyDraft07) return legacy;
