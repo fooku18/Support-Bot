@@ -296,12 +296,13 @@ describe('settings migrations', () => {
   });
 });
 
-it('opens and edits a legacy workspace whose repeated prompt exceeds one MiB', async () => {
+it('opens a legacy workspace for repair without publishing an oversized configuration', async () => {
   const target = file();
+  const legacyPrompt = '界'.repeat(4000);
   preRunnerStore(
     target,
     `INSERT INTO installations(team_id,status,updated_at) VALUES ('T1','whitelisted',1);
-    INSERT INTO prompt_assignments VALUES ('T1','','${'界'.repeat(4000)}',1);` +
+    INSERT INTO prompt_assignments VALUES ('T1','','${legacyPrompt}',1);` +
       Array.from(
         { length: 100 },
         (_, i) =>
@@ -311,12 +312,14 @@ it('opens and edits a legacy workspace whose repeated prompt exceeds one MiB', a
   const store = await AdminStore.open({ path: target }, KEY);
   try {
     expect(await store.mcp.enabled()).toBe(false);
-    expect(Buffer.byteLength(JSON.stringify(await store.currentDocument()))).toBeGreaterThan(
-      2 ** 20,
-    );
-    const doc = await store.setWorkspacePrompt('test', 'T1', '文'.repeat(4000));
+    expect(await store.promptAssignment('T1', null)).toBe(legacyPrompt);
+    const fallback = await store.currentDocument();
+    expect(fallback).toMatchObject({ installations: [], toolAssignments: [] });
+    const doc = await store.setWorkspacePrompt('test', 'T1', 'Shorter instructions');
     expect(doc.toolAssignments).toHaveLength(100);
     expect(doc.toolAssignments.every((c) => !Object.hasOwn(c, 'mcpServers'))).toBe(true);
+    expect(doc.version).toBe(fallback!.version + 1);
+    expect(Buffer.byteLength(JSON.stringify(doc))).toBeLessThanOrEqual(2 ** 20);
   } finally {
     await store.close();
   }

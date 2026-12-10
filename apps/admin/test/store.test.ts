@@ -87,6 +87,52 @@ describe('admin store channel settings', () => {
   const fingerprint = async (store: AdminStore): Promise<string> =>
     (await store.channelSettings('T0TEAM1', 'C0CHAN1')).fingerprint;
 
+  it('keeps the last loadable document when a prompt save exceeds the byte limit without MCP', async () => {
+    const store = await AdminStore.open({ path: ':memory:' }, KEY);
+    try {
+      await configure(store);
+      const channelCount = 100;
+      for (let i = 1; i < channelCount; i++)
+        await store.run(
+          'INSERT INTO channels (team_id, channel_id, enabled, updated_at) VALUES (?, ?, 1, 0)',
+          'T0TEAM1',
+          `CX${i}`,
+        );
+      const limit = 1024 * 1024;
+      const base = await store.setWorkspacePrompt('test', 'T0TEAM1', 'a');
+      const workspaceBytes =
+        1 + Math.floor((limit - Buffer.byteLength(JSON.stringify(base)) - 1000) / channelCount);
+      const workspacePrompt =
+        '界'.repeat(Math.floor(workspaceBytes / 3)) + 'a'.repeat(workspaceBytes % 3);
+      const nearLimit = await store.setWorkspacePrompt('test', 'T0TEAM1', workspacePrompt);
+      expect(nearLimit.toolAssignments.every((channel) => channel.mcpServers === undefined)).toBe(
+        true,
+      );
+
+      const save = async (prompt: string) =>
+        store.setChannelSettings(
+          'test',
+          'T0TEAM1',
+          'C0CHAN1',
+          await fingerprint(store),
+          { prompt },
+          null,
+        );
+      // Replacing JSON null with a quoted string frees two bytes for its contents.
+      const fittingPrompt = 'a'.repeat(limit - Buffer.byteLength(JSON.stringify(nearLimit)) + 2);
+      const { document } = await save(fittingPrompt);
+      expect(Buffer.byteLength(JSON.stringify(document))).toBe(limit);
+      const audit = await store.listAudit(10);
+
+      await expect(save('é' + fittingPrompt.slice(1))).rejects.toThrow('1048576 bytes');
+      expect(await store.promptAssignment('T0TEAM1', 'C0CHAN1')).toBe(fittingPrompt);
+      expect(await store.currentDocument()).toEqual(document);
+      expect(await store.listAudit(10)).toEqual(audit);
+    } finally {
+      await store.close();
+    }
+  });
+
   it('saves other settings while the stored model key is no longer in the catalog', async () => {
     const store = await AdminStore.open({ path: ':memory:' }, KEY);
     await configure(store);
