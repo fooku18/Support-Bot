@@ -71,8 +71,8 @@ export function mcpPeer(url: string, bytes: string) {
   mcpFixture.calls.push(server.slug);
   return { status: 'completed', output: 'FACT_' + server.slug };
 }
-export function mcpReply(body: any) {
-  if (mcpFixture.mode === 'l2') return respond(body).content;
+export async function mcpReply(body: any) {
+  if (mcpFixture.mode === 'l2') return (await respond(body)).content;
   const names = body.tools.map((t: any) => t.name);
   const step = mcpFixture.step++;
   const tool = (name: string, input: unknown) => {

@@ -492,7 +492,7 @@ const peer = http.createServer(async (req, res) => {
     content = [{ type: 'tool_use', id: 'length-step-' + gatewayCalls, name: tool, input }];
     reason = next === 'length' ? 'max_tokens' : 'tool_use';
   } else if (phase.startsWith('mcp')) {
-    content = mcpReply(body);
+    content = await mcpReply(body);
     reason = content.some((part: any) => part.type === 'tool_use') ? 'tool_use' : 'end_turn';
   } else if (phase.startsWith('discovery')) {
     content = discoveryReply(body);
