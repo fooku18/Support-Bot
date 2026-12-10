@@ -116,8 +116,8 @@ function onlyKeys(value: Record<string, unknown>, allowed: readonly string[], to
 /**
  * Validates a `cloudflare_get` request: one path under `/zones`,
  * `/accounts` or a token verify endpoint, and bounded query parameters.
- * With a scope, a zone ID must be one of the instance's zones and an
- * account ID must be the instance's account.
+ * With a scope, a zone ID must be one of the instance's zones. Account
+ * resource paths must include the instance's account ID.
  */
 export function validateCloudflareGet(
   input: unknown,
@@ -159,7 +159,11 @@ export function validateCloudflareGet(
         throw new CloudflareRequestError(
           'this channel exposes zone-level Cloudflare data only (no account is configured)',
         );
-      if (id !== undefined && id !== scope.accountId)
+      if (id === undefined)
+        throw new CloudflareRequestError(
+          'listing accounts is not allowed: use /accounts/{account_id} for the account this channel exposes',
+        );
+      if (id !== scope.accountId)
         throw new CloudflareRequestError('account ID is not the account this channel exposes');
     }
   }
