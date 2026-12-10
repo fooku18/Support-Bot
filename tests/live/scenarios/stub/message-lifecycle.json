@@ -8,7 +8,7 @@
     },
     {
       "edit": { "step": 0, "prompt": "STUB_REPLY lifecycle-edited-answer" },
-      "settleSeconds": 20,
+      "settleSeconds": 10,
       "excludes": ["lifecycle-edited-answer"]
     },
     {
@@ -18,7 +18,7 @@
     },
     {
       "delete": { "step": 2 },
-      "settleSeconds": 45,
+      "settleSeconds": 30,
       "excludes": ["lifecycle-held-answer"]
     },
     {
@@ -33,7 +33,7 @@
     {
       "prompt": "STUB_HOLD 10\nSTUB_REPLY lifecycle-after-root-deleted",
       "refused": true,
-      "settleSeconds": 30,
+      "settleSeconds": 20,
       "excludes": ["lifecycle-after-root-deleted"]
     }
   ],

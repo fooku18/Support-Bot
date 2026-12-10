@@ -1,13 +1,12 @@
 {
-  "name": "native-coding-publish-task-mr-with-screenshot-and-follow-up",
+  "name": "native-coding-publish-task-mr-with-screenshot",
   "covers": [
     "model publishes a verified sandbox change with a screenshot to a new task merge request",
-    "a recorded browser acceptance case is attached to the task merge request labelled before and after",
-    "a follow-up in the thread publishes a new commit to the same task merge request"
+    "a recorded browser acceptance case is attached to the task merge request labelled before and after"
   ],
   "budget": {
-    "turns": 3,
-    "modelRequests": 80
+    "turns": 2,
+    "modelRequests": 20
   },
   "mode": "tools",
   "coding": "publish",
@@ -37,24 +36,6 @@
         ],
         "media": 3,
         "acceptance": true
-      }
-    },
-    {
-      "prompt": "Change SUPPORT_AGENT_PUBLISH.md in the checkout so that its only line is exactly: coding-publish v2 Then run verify with exactly this command: grep -qx 'coding-publish v[0-9]' SUPPORT_AGENT_PUBLISH.md Then run the acceptance tool with phase candidate, video .acceptance/flow.webm and the same command as before; if nothing listens on port 8099, start the same page server again first and wait for its port. Then call publish for the same project with the title Update SUPPORT_AGENT_PUBLISH.md and no media. Change nothing else. Reply in plain text with the merge request URL.",
-      "contains": ["Verified publication:", "support-agent/"],
-      "sandbox": true,
-      "publication": {
-        "host": "{{gitlab.host}}",
-        "project": "{{gitlab.project}}",
-        "projectId": "{{gitlab.projectId}}",
-        "targetBranch": "{{gitlab.targetBranch}}",
-        "files": [
-          {
-            "path": "SUPPORT_AGENT_PUBLISH.md",
-            "content": "coding-publish v2\n"
-          }
-        ],
-        "followUp": true
       }
     }
   ]

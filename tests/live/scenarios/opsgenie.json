@@ -3,7 +3,7 @@
   "covers": ["model chooses an opsgenie routing read"],
   "budget": {
     "turns": 1,
-    "modelRequests": 10
+    "modelRequests": 6
   },
   "mode": "tools",
   "requires": ["opsgenie"],

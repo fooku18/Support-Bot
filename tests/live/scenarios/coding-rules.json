@@ -1,11 +1,12 @@
 {
   "name": "native-coding-rules-nested-rule-files-shape-a-sandbox-write",
   "covers": [
-    "rule files that apply to a written path below the root reach the model before the write and shape the file"
+    "rule files that apply to a written path below the root reach the model before the write and shape the file",
+    "model proposes a plan and waits for a confirming thread reply then changes and runs a command in the sandbox"
   ],
   "budget": {
     "turns": 2,
-    "modelRequests": 40
+    "modelRequests": 15
   },
   "mode": "tools",
   "coding": "sandbox",

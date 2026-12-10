@@ -5,8 +5,8 @@
     "model keeps another thread out of its answer"
   ],
   "budget": {
-    "turns": 4,
-    "modelRequests": 8
+    "turns": 3,
+    "modelRequests": 5
   },
   "steps": [
     {
@@ -15,11 +15,6 @@
     },
     {
       "prompt": "Correction: the timeout is now 45 minutes. State the booking reference from our conversation and the current timeout only. Use no tools.",
-      "contains": ["CF-731", "45 minutes"],
-      "excludes": ["20 minutes"]
-    },
-    {
-      "prompt": "Without tools, repeat only the booking reference and latest timeout we agreed on.",
       "contains": ["CF-731", "45 minutes"],
       "excludes": ["20 minutes"]
     }

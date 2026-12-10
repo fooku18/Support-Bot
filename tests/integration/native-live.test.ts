@@ -4188,7 +4188,7 @@ describe('step correlation and the idle wait', () => {
 
 describe('sandbox scenarios', () => {
   const scenario = () =>
-    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-sandbox.json', 'utf8'));
+    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-rules.json', 'utf8'));
   const id = (n: number) => String(n).repeat(64);
 
   it('validates the plan-callers scenario: one plan question that names the checked callers', () => {
@@ -4328,6 +4328,24 @@ describe('publish scenarios', () => {
   const scenario = () =>
     JSON.parse(fs.readFileSync('tests/live/scenarios/coding-publish.json', 'utf8'));
   const resolved = () => resolveScenarioFixtures(scenario(), LIVE_PROJECT_ENV);
+  const withFollowUp = () => {
+    const value = resolved();
+    const first = value.steps[1].publication;
+    value.budget.turns = 3;
+    value.steps.push({
+      prompt: 'Change the file to coding-publish v2 and publish it again.',
+      contains: ['Verified publication:'],
+      sandbox: true,
+      publication: {
+        ...first,
+        files: [{ path: 'SUPPORT_AGENT_PUBLISH.md', content: 'coding-publish v2\n' }],
+        media: undefined,
+        acceptance: undefined,
+        followUp: true,
+      },
+    });
+    return JSON.parse(JSON.stringify(value));
+  };
   const workspace = '0123456789abcdef'.repeat(4);
   const branch = `support-agent/${workspace.slice(0, 16)}`;
   const commit = (n: number) => String(n).repeat(40);
@@ -4411,7 +4429,7 @@ describe('publish scenarios', () => {
       publication: { project: 'group/project', projectId: 42, media: 3, acceptance: true },
     });
     expect(value.steps[1].publication.followUp).toBeUndefined();
-    expect(value.steps[2]).toMatchObject({ sandbox: true, publication: { followUp: true } });
+    expect(() => validateScenario(withFollowUp())).not.toThrow();
     // The read-back needs the channel's GitLab instance.
     expect(neededTools(scenario())).toEqual(['gitlab']);
     expect(neededTools({ steps: [{ publication: {} }] })).toEqual(['gitlab']);
@@ -4444,7 +4462,7 @@ describe('publish scenarios', () => {
 
   it('refuses every malformed publication fixture', () => {
     const variant = (change: (steps: Step[]) => void) => {
-      const value = resolved();
+      const value = withFollowUp();
       change(value.steps);
       return () => validateScenario(value);
     };
@@ -6332,9 +6350,30 @@ it('accepts a planning route scenario only with an alternate planning model in s
 });
 
 it('accepts a coding route scenario only with an alternate coding model in sandbox mode', () => {
-  const scenario = JSON.parse(
-    fs.readFileSync(path.resolve('tests/live/scenarios/coding-handoff.json'), 'utf8'),
-  );
+  const scenario = {
+    name: 'coding route',
+    covers: ['a code change request goes to the coding model before the plan'],
+    budget: { turns: 2, modelRequests: 15 },
+    mode: 'tools',
+    coding: 'sandbox',
+    codingModel: 'alternate',
+    requires: ['gitlab'],
+    steps: [
+      {
+        prompt: 'Add SUPPORT_AGENT_CHECK.md to the project, then run a command.',
+        contains: ['Confirm plan', 'Acceptance case:'],
+        question: true,
+        route: true,
+      },
+      {
+        prompt: 'Confirm plan',
+        mention: false,
+        resume: true,
+        contains: ['SUPPORT_AGENT_CHECK.md'],
+        sandbox: true,
+      },
+    ],
+  };
   expect(() => validateScenario(scenario)).not.toThrow();
   // A plan handoff after the confirmation stays a valid step too.
   const handoff = {

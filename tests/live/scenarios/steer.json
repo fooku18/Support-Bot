@@ -3,7 +3,7 @@
   "covers": ["a requester correction reaches the run that is still working"],
   "budget": {
     "turns": 3,
-    "modelRequests": 10
+    "modelRequests": 8
   },
   "steps": [
     {

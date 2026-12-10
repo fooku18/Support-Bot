@@ -12,7 +12,12 @@
       ],
       "excludes": ["STUB_TRUNCATED_PAYLOAD"]
     },
-    { "prompt": "Please do that again for me.", "mention": false, "refused": true },
+    {
+      "prompt": "Please do that again for me.",
+      "mention": false,
+      "refused": true,
+      "settleSeconds": 10
+    },
     {
       "prompt": "STUB_SYSTEM This turn is read-only",
       "contains": ["STUB_SYSTEM This turn is read-only"]

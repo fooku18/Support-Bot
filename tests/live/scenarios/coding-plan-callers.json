@@ -5,7 +5,7 @@
   ],
   "budget": {
     "turns": 1,
-    "modelRequests": 40
+    "modelRequests": 10
   },
   "mode": "tools",
   "coding": "sandbox",

@@ -7,7 +7,7 @@
   ],
   "budget": {
     "turns": 3,
-    "modelRequests": 20
+    "modelRequests": 17
   },
   "mode": "tools",
   "requires": ["gitlab"],

@@ -3,16 +3,16 @@
   "covers": ["model schedules a follow-up that runs later in the same thread"],
   "budget": {
     "turns": 2,
-    "modelRequests": 10
+    "modelRequests": 6
   },
   "steps": [
     {
-      "prompt": "Use no tools except your follow-up scheduling. Schedule a follow-up three minutes from now with this instruction: compute 17 times 3 and reply exactly FOLLOWUP_RESULT=<the number>. Then confirm with FOLLOWUP_SCHEDULED and the scheduled time.",
+      "prompt": "Use no tools except your follow-up scheduling. Schedule a follow-up two minutes from now with this instruction: compute 17 times 3 and reply exactly FOLLOWUP_RESULT=<the number>. Then confirm with FOLLOWUP_SCHEDULED and the scheduled time.",
       "contains": ["FOLLOWUP_SCHEDULED"],
       "excludes": ["FOLLOWUP_RESULT=51"],
       "followup": {
         "contains": ["FOLLOWUP_RESULT=51"],
-        "timeoutSeconds": 420
+        "timeoutSeconds": 300
       }
     }
   ],
