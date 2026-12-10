@@ -127,10 +127,17 @@ describe('golden tree (pinned by 79f4c4a)', () => {
   it('decodes the stream back into the same tree, however it is chunked', async () => {
     const chunks = await encode(buildTreeManifest(src, GOLDEN_POLICY), src);
     const wire = Buffer.concat(chunks);
-    const byteWise = [...wire].map((byte) => Buffer.from([byte]));
-    for (const [index, split] of [chunks, [wire], byteWise].entries()) {
+    async function* byteWise() {
+      const backing = new Uint8Array(3);
+      const view = backing.subarray(1, 2);
+      for (const byte of wire) {
+        view[0] = byte;
+        yield view;
+      }
+    }
+    for (const [index, split] of [replay(chunks), replay([wire]), byteWise()].entries()) {
       const target = path.join(dest, String(index));
-      const decoded = await decodeTreeStream(replay(split), target, GOLDEN_POLICY, 'checkout');
+      const decoded = await decodeTreeStream(split, target, GOLDEN_POLICY, 'checkout');
       expect(manifestDigest(decoded.manifest)).toBe(GOLDEN_DIGEST);
       expect(decoded.bytesReceived).toBe(597);
       expect(manifestDigest(buildTreeManifest(target, GOLDEN_POLICY))).toBe(GOLDEN_DIGEST);
@@ -144,6 +151,33 @@ describe('golden tree (pinned by 79f4c4a)', () => {
       expect(fs.readlinkSync(path.join(target, 'docs/lib'))).toBe('../src/lib');
       expect(fs.readlinkSync(path.join(target, 'docs/future'))).toBe('../generated/report.txt');
       expect(fs.existsSync(path.join(target, '.git'))).toBe(false);
+    }
+  });
+
+  it('accepts a manifest at the byte limit with the delimiter in the next chunk', async () => {
+    const manifest = buildTreeManifest(src, GOLDEN_POLICY);
+    const chunks = await encode(manifest, src);
+    const header = chunks[0] as Buffer;
+    const limit = 64 * 1024 * 1024;
+    const padded = Buffer.alloc(limit, 0x20);
+    header.copy(padded, 0, 0, header.length - 1);
+    const decoded = await decodeTreeStream(
+      replay([padded, Buffer.from('\n'), ...chunks.slice(1)]),
+      dest,
+      GOLDEN_POLICY,
+      'checkout',
+    );
+    expect(manifestDigest(decoded.manifest)).toBe(GOLDEN_DIGEST);
+  });
+
+  it('rejects a manifest over the byte limit with or without a delimiter', async () => {
+    const limit = 64 * 1024 * 1024;
+    const header = Buffer.alloc(limit + 2, 0x20);
+    header[header.length - 1] = 0x0a;
+    for (const chunk of [header, header.subarray(0, -1)]) {
+      await expect(decodeTreeStream(replay([chunk]), dest, GOLDEN_POLICY)).rejects.toThrow(
+        'manifest line exceeds the bound',
+      );
     }
   });
 
