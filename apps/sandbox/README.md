@@ -262,15 +262,23 @@ meanwhile is `refused`, never changed. `expectedMtimeMs` (whole
 milliseconds, as `FileInfo.mtimeMs`) refuses a changed file with `stale`.
 An append writes the old content plus the new one the same way.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b665f99a043253d342a6ff9cdbca55134e7f1b4e4577e3bd79977ad9ec45631a -->
+
 _Bounds_ (`protocol.ts`): a read and a write (an append's result too) at
 most 16 MiB (`too-large`, 413; a body is refused as soon as it exceeds it);
 a `list` at most 20,000 entries (413; list less deep); a recursive copy at
-most 20,000 entries and 1 GiB, measured before anything is written; a grep
+most 20,000 entries, 1 GiB and 64 levels below the source root. These copy
+limits are checked before and during copying, and copying stops if the
+client disconnects. Files already copied stay in place. A grep
 reads at most 20,000 files, skips files over 4 MiB or with a NUL byte in the
 first 8 KiB, and answers at most 1000 matches (`incomplete` says why it
 stopped early: `matches`, `files`, `time`). Content travels raw
 (`application/octet-stream`), so the API is binary-safe; everything else is
 JSON. Remove, copy and grep may take long and answer NDJSON.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 _Grep_ runs the request's JavaScript regular expression (as Mastra's grep
 tool does: the first match per line, `column` a UTF-16 index) in a worker

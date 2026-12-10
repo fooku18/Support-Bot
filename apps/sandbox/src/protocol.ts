@@ -428,9 +428,11 @@ export const SANDBOX_FILE_MAX_BYTES = 16 * 1024 ** 2;
 export const SANDBOX_LIST_MAX_ENTRIES = 20_000;
 /** Deepest `list` (`depth`). */
 export const SANDBOX_LIST_MAX_DEPTH = 64;
-/** Entries and bytes one recursive copy may create (checked before it writes). */
+/** Entries and bytes one recursive copy may create (checked before and during copying). */
 export const SANDBOX_COPY_MAX_ENTRIES = 20_000;
 export const SANDBOX_COPY_MAX_BYTES = 1024 ** 3;
+/** Deepest directory copied, relative to the source root. */
+export const SANDBOX_COPY_MAX_DEPTH = 64;
 /** Matches one grep answers at most (`maxTotalMatches` is clamped to it). */
 export const SANDBOX_GREP_MAX_MATCHES = 1000;
 /** Files one grep reads at most. */
@@ -542,8 +544,8 @@ export interface RemoveRequest {
 /**
  * `POST /v1/files/copy` (NDJSON, result `{}`): a file, or with `recursive` a
  * directory (links inside it are copied as links, each file atomically),
- * within `SANDBOX_COPY_MAX_ENTRIES` and `SANDBOX_COPY_MAX_BYTES` (checked
- * before anything is written). Missing parents of `to` are created.
+ * within the copy entry, byte and depth limits (checked before and during
+ * copying). Missing parents of `to` are created.
  * `overwrite` (default true) false: an existing target file is `exists`;
  * inside a directory copy, existing files are then kept.
  */

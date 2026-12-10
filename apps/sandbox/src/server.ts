@@ -227,10 +227,18 @@ export function fileRoutes(deps: {
           overwrite: 'boolean?',
           recursive: 'boolean?',
         });
-        await ndjson(res, interval, log, async () => {
-          await files.copy(request);
-          return {};
-        });
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        res.once('close', abort);
+        try {
+          if (res.destroyed) return;
+          await ndjson(res, interval, log, async () => {
+            await files.copy(request, controller.signal);
+            return {};
+          });
+        } finally {
+          res.off('close', abort);
+        }
       },
     },
     {

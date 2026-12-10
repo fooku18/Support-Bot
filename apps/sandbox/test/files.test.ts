@@ -6,6 +6,8 @@ import { nodeResetFs, type ResetFs } from '../src/docker/reset.js';
 import {
   FILE_MEDIA_TYPE,
   FILE_MTIME_HEADER,
+  SANDBOX_COPY_MAX_BYTES,
+  SANDBOX_COPY_MAX_DEPTH,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_LIST_MAX_ENTRIES,
   type FileInfo,
@@ -593,6 +595,36 @@ describe('the file API: directories', () => {
     expect(errorCode(await copy({ from: 'demo/dir', to: 'demo/dir/in', recursive: true }))).toBe(
       'invalid-path',
     );
+  });
+
+  it('rejects trees past the copy depth limit before creating the destination', async () => {
+    const { daemon, checkout } = await withCheckout({ 'dir/keep.txt': 'keep' });
+    const deepest = path.join(checkout, 'dir', ...Array<string>(SANDBOX_COPY_MAX_DEPTH).fill('d'));
+    fs.mkdirSync(deepest, { recursive: true });
+    fs.writeFileSync(path.join(deepest, 'leaf.txt'), 'leaf');
+    const copy = (to: string) => post(daemon, 'copy', { from: 'demo/dir', to, recursive: true });
+    expect(finalLine(await copy('demo/allowed'))).toEqual({ result: {} });
+    expect(
+      fs.readFileSync(path.join(deepest.replace('/dir/', '/allowed/'), 'leaf.txt'), 'utf8'),
+    ).toBe('leaf');
+
+    fs.mkdirSync(path.join(deepest, 'too-deep'));
+    expect(errorCode(await copy('demo/rejected'))).toBe('too-large');
+    expect(fs.existsSync(path.join(checkout, 'rejected'))).toBe(false);
+  });
+
+  it('checks the combined size of a tree before creating the destination', async () => {
+    const { daemon, checkout } = await withCheckout({ 'dir/a': '', 'dir/b': '' });
+    // Sparse files: exercise the logical byte limit without writing large fixtures.
+    fs.truncateSync(path.join(checkout, 'dir/a'), SANDBOX_COPY_MAX_BYTES / 2);
+    fs.truncateSync(path.join(checkout, 'dir/b'), SANDBOX_COPY_MAX_BYTES / 2 + 1);
+    const reply = await post(daemon, 'copy', {
+      from: 'demo/dir',
+      to: 'demo/rejected',
+      recursive: true,
+    });
+    expect(errorCode(reply)).toBe('too-large');
+    expect(fs.existsSync(path.join(checkout, 'rejected'))).toBe(false);
   });
 });
 
