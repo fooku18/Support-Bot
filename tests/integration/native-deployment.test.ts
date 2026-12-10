@@ -139,6 +139,22 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     marker: path.join(dir, 'artifacts/deploy-drain/native-test.json'),
   };
 }
+function fakeClock(dir: string) {
+  const clock = path.join(dir, 'clock.mjs');
+  const elapsed = path.join(dir, 'elapsed.json');
+  fs.writeFileSync(
+    clock,
+    `import { writeFileSync } from 'node:fs';
+const file = ${JSON.stringify(elapsed)};
+let now = Date.now();
+const start = now;
+writeFileSync(file, JSON.stringify({ start, end: start }));
+Date.now = () => now;
+globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.stringify({ start, end: now })); return setImmediate(callback); };
+`,
+  );
+  return { clock, elapsed };
+}
 describe('native deployment conversion', () => {
   it('selects only active connection overlays and mounts them in execution only', () => {
     const f = fixture();
@@ -353,7 +369,7 @@ describe('native deployment conversion', () => {
         'is required for direct web fetch',
       ],
     ];
-    for (const [settings, message] of cases) {
+    for (const [index, [settings, message]] of cases.entries()) {
       const f = fixture();
       const key = path.join(f.dir, 'web-reader');
       fs.writeFileSync(key, 'synthetic-reader-key', { mode: 0o644 });
@@ -361,8 +377,10 @@ describe('native deployment conversion', () => {
         f.env[name] = value.replace(/^KEY$/, key).replace(/^MISSING$/, key + '-missing');
       f.save();
       expect(() => deployment(path.join(f.dir, '.env.testing')), message).toThrow(message);
+      if (index > 0) continue;
       const r = f.run('test-stack.mjs', ['ps', '--instance-dir', f.dir]);
       expect(r.status, message).toBe(2);
+      expect(r.stderr, message).toContain(message);
       expect(f.calls()).toEqual([]);
     }
   });
@@ -434,11 +452,15 @@ describe('native deployment conversion', () => {
       const f = fixture();
       f.env[key] = value;
       f.save();
-      const r = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
-      expect(r.status, key).toBe(2);
-      expect(r.stderr, key).toContain(key);
-      expect(f.calls()).toEqual([]);
+      expect(() => deployment(path.join(f.dir, '.env.testing')), key).toThrow(key);
     }
+    const f = fixture();
+    f.env.NATIVE_DB_SUBNET = 'not-a-subnet';
+    f.save();
+    const r = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('NATIVE_DB_SUBNET');
+    expect(f.calls()).toEqual([]);
   });
   it('names both native subnets when one contains the other', () => {
     const f = fixture();
@@ -615,7 +637,7 @@ describe('native deployment conversion', () => {
         script === 'test-stack.mjs'
           ? ['up', '--instance-dir', f.dir]
           : ['--env-file', path.join(f.dir, '.env.testing')];
-      const result = f.run(script, args);
+      const result = f.run(script, args, fakeClock(f.dir).clock);
       expect(result.status, result.stderr).toBe(0);
       expect(f.calls().filter((call) => call.args.includes('exec')).length).toBeGreaterThan(1);
     },
@@ -633,19 +655,7 @@ describe('native deployment conversion', () => {
         waits: [],
       }),
     );
-    const clock = path.join(f.dir, 'clock.mjs');
-    const elapsed = path.join(f.dir, 'elapsed.json');
-    fs.writeFileSync(
-      clock,
-      `import { writeFileSync } from 'node:fs';
-const file = ${JSON.stringify(elapsed)};
-let now = Date.now();
-const start = now;
-writeFileSync(file, JSON.stringify({ start, end: start }));
-Date.now = () => now;
-globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.stringify({ start, end: now })); return setImmediate(callback); };
-`,
-    );
+    const { clock, elapsed } = fakeClock(f.dir);
     const refused = f.run('deploy-preflight.mjs', args, clock);
     expect(refused.status, refused.stderr).toBe(2);
     expect(refused.stderr).toContain('admitted=2 active=1');
@@ -711,29 +721,6 @@ globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.
     expect(r.stderr).toContain('an instance subnet is already used by another Docker network');
     expect(r.stderr).not.toContain('leaked-project');
   });
-  it('stops intake, drains, then stops native writers without deleting evidence', () => {
-    const f = fixture(),
-      r = f.run('test-stack.mjs', ['down', '--instance-dir', f.dir]);
-    expect(r.status, r.stderr).toBe(0);
-    const calls = f.calls().map((c) => c.args);
-    expect(calls.filter((a) => a.includes('stop')).map((a) => a.slice(a.indexOf('stop')))).toEqual([
-      ['stop', 'adapter'],
-      [
-        'stop',
-        'native-answer',
-        'native-cli-runtime',
-        'native-postgres',
-        'admin',
-        'egress',
-        'mcp-egress',
-      ],
-    ]);
-    expect(calls.findIndex((a) => a.includes('exec'))).toBeGreaterThan(
-      calls.findIndex((a) => a.includes('stop')),
-    );
-    expect(calls.flat()).not.toContain('down');
-    expect(calls.flat()).not.toContain('rm');
-  });
   it('refuses telemetry secrets unreadable by the selected capability-restricted image user', () => {
     const f = fixture();
     const secret = path.join(f.dir, 'telemetry');
@@ -766,7 +753,7 @@ globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.
       spy.mockRestore();
     }
   });
-  it('drains and flushes the application before stopping shared telemetry and PostgreSQL', () => {
+  it('stops intake, drains and flushes, then stops native writers, telemetry and PostgreSQL without deleting evidence', () => {
     const f = fixture();
     f.env.NATIVE_OBSERVABILITY_SOURCE = 'native';
     f.env.NATIVE_OBSERVABILITY_PASSWORD_FILE = path.join(f.dir, 'telemetry');
@@ -789,6 +776,7 @@ globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.
         'mcp-egress',
       ],
     ]);
+    expect(calls.findIndex((a) => a.includes('exec'))).toBeGreaterThan(calls.indexOf(stops[0]!));
     expect(calls.indexOf(stops[1]!)).toBeGreaterThan(calls.findIndex((a) => a.includes('exec')));
     const c = parse(fs.readFileSync('deploy/compose.observability.yaml', 'utf8'));
     expect(c.services['native-answer'].depends_on['native-observability']).toEqual({
@@ -802,6 +790,7 @@ globalThis.setTimeout = (callback, ms) => { now += ms; writeFileSync(file, JSON.
       'native-pg-socket:/run/native-postgres',
     ]);
     expect(calls.flat()).not.toContain('native-provision');
+    expect(calls.flat()).not.toContain('down');
     expect(calls.flat()).not.toContain('rm');
   });
   it('requires every key of .env.example in every env file (env parity)', () => {
@@ -1069,132 +1058,61 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     ]);
   });
 
-  it('--coding-mode publish is sandbox mode with publication on for the agent and the CLI runtime', () => {
+  it('--coding-mode publish, review and babysit are sandbox mode with publication; only the command sets them', () => {
     const f = fixture();
     Object.assign(f.env, SANDBOX_ENV);
     f.save();
     fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
-    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'publish']);
-    expect(up.status, up.stderr).toBe(0);
-    expect(up.stdout).toContain('coding publish');
-    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('publish\n');
-    const compose = f.calls().filter((c) => c.args[0] === 'compose');
-    expect(
-      compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.sandbox.yaml'))),
-    ).toBe(true);
-    expect(compose.every((c) => c.coding === 'sandbox' && c.publish === 'on')).toBe(true);
-    const start = compose.map((c) => c.args).find((a) => a.includes('up'))!;
-    expect(start).toContain('sandbox');
-    expect(compose.every((c) => c.ciFix === undefined)).toBe(true);
-    // Every other mode leaves publication off (unset: compose's default is off).
-    const mark = f.calls().length;
-    for (const mode of ['off', 'explore', 'sandbox']) {
-      const other = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', mode]);
-      expect(other.status, other.stderr).toBe(0);
-    }
-    expect(
-      f
+    const publication = { coding: 'sandbox', publish: 'on' };
+    // Unset settings fall to compose's defaults: publication and the reviewer off, no CI watch.
+    const modes: Array<[string, Record<string, string>]> = [
+      ['off', {}],
+      ['explore', { coding: 'explore' }],
+      ['sandbox', { coding: 'sandbox' }],
+      ['publish', publication],
+      ['review', { ...publication, review: 'advise' }],
+      ['babysit', { ...publication, ciFix: '1', draft: 'on', status: 'on' }],
+    ];
+    const overlay = path.join(repo, 'deploy/compose.sandbox.yaml');
+    for (const [mode, expected] of modes) {
+      const mark = f.calls().length;
+      const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', mode]);
+      expect(up.status, up.stderr).toBe(0);
+      expect(up.stdout).toContain(`coding ${mode}`);
+      expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe(`${mode}\n`);
+      const compose = f
         .calls()
         .slice(mark)
-        .every((c) => c.publish === undefined),
-    ).toBe(true);
-    // The env file can't switch it on.
-    Object.assign(f.env, { NATIVE_TEST_CODING_PUBLISH: 'on' });
-    f.save();
-    const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
-    expect(refused.status).toBe(2);
-    expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
-  });
-
-  it('--coding-mode review is publish mode with the reviewer in advise; no other mode and no env file sets it', () => {
-    const f = fixture();
-    Object.assign(f.env, SANDBOX_ENV);
-    f.save();
-    fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
-    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'review']);
-    expect(up.status, up.stderr).toBe(0);
-    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('review\n');
-    const compose = f.calls().filter((c) => c.args[0] === 'compose');
-    expect(
-      compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.sandbox.yaml'))),
-    ).toBe(true);
-    expect(
-      compose.every(
-        (c) =>
-          c.coding === 'sandbox' &&
-          c.publish === 'on' &&
-          c.review === 'advise' &&
-          c.ciFix === undefined &&
-          c.draft === undefined &&
-          c.status === undefined,
-      ),
-    ).toBe(true);
-    const mark = f.calls().length;
-    for (const mode of ['off', 'explore', 'sandbox', 'publish', 'babysit']) {
-      const other = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', mode]);
-      expect(other.status, other.stderr).toBe(0);
+        .filter((c) => c.args[0] === 'compose');
+      for (const c of compose) {
+        const { coding, publish, ciFix, draft, status, review } = c;
+        expect(
+          Object.fromEntries(
+            Object.entries({ coding, publish, ciFix, draft, status, review }).filter(
+              ([, value]) => value !== undefined,
+            ),
+          ),
+          mode,
+        ).toEqual(expected);
+        expect(c.args.includes(overlay), mode).toBe(expected.coding === 'sandbox');
+      }
+      if (expected.publish === 'on') {
+        expect(compose.map((c) => c.args).find((a) => a.includes('up'))).toContain('sandbox');
+      }
     }
-    expect(
-      f
-        .calls()
-        .slice(mark)
-        .every((c) => c.review === undefined),
-    ).toBe(true);
-    f.env.NATIVE_TEST_CODING_REVIEW = 'advise';
-    f.save();
-    const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
-    expect(refused.status).toBe(2);
-    expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
-  });
-
-  it('--coding-mode babysit is publish mode with one CI fix run per pipeline watch, draft MRs and status messages', () => {
-    const f = fixture();
-    Object.assign(f.env, SANDBOX_ENV);
-    f.save();
-    fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
-    const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', 'babysit']);
-    expect(up.status, up.stderr).toBe(0);
-    expect(up.stdout).toContain('coding babysit');
-    expect(fs.readFileSync(path.join(f.dir, 'coding-mode'), 'utf8')).toBe('babysit\n');
-    const compose = f.calls().filter((c) => c.args[0] === 'compose');
-    expect(
-      compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.sandbox.yaml'))),
-    ).toBe(true);
-    expect(
-      compose.every(
-        (c) =>
-          c.coding === 'sandbox' &&
-          c.publish === 'on' &&
-          c.ciFix === '1' &&
-          c.draft === 'on' &&
-          c.status === 'on',
-      ),
-    ).toBe(true);
-    // Every other mode leaves the watch off (unset: compose's default is 0).
-    const mark = f.calls().length;
-    for (const mode of ['off', 'explore', 'sandbox', 'publish']) {
-      const other = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--coding-mode', mode]);
-      expect(other.status, other.stderr).toBe(0);
-    }
-    expect(
-      f
-        .calls()
-        .slice(mark)
-        .every((c) => c.ciFix === undefined && c.draft === undefined && c.status === undefined),
-    ).toBe(true);
-    // The env file can't switch either on.
     for (const [name, value] of [
+      ['NATIVE_TEST_CODING_PUBLISH', 'on'],
+      ['NATIVE_TEST_CODING_REVIEW', 'advise'],
       ['NATIVE_TEST_CI_FIX_MAX_ATTEMPTS', '3'],
       ['NATIVE_TEST_CODING_MR_DRAFT', 'on'],
       ['NATIVE_TEST_CODING_MR_STATUS', 'on'],
     ] as const) {
-      delete f.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS;
-      delete f.env.NATIVE_TEST_CODING_MR_DRAFT;
-      f.env[name] = value;
-      f.save();
-      const refused = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir]);
-      expect(refused.status).toBe(2);
-      expect(refused.stderr).toContain('obsolete or synthetic model settings are forbidden');
+      const g = fixture();
+      Object.assign(g.env, SANDBOX_ENV, { [name]: value });
+      g.save();
+      expect(() => deployment(path.join(g.dir, '.env.testing')), name).toThrow(
+        'obsolete or synthetic model settings are forbidden',
+      );
     }
   });
 

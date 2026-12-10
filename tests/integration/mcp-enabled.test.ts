@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { createApp } from '../../apps/admin/src/app.js';
 import { AdminStore } from '../../apps/admin/src/store.js';
 import { SlackApi } from '../../apps/admin/src/slack.js';
@@ -33,6 +33,73 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const certDir = mkdtempSync(join(tmpdir(), 'mcp-enabled-'));
+const certs = {
+  key: join(certDir, 'key'),
+  cert: join(certDir, 'cert'),
+  leafKey: join(certDir, 'leaf.key'),
+  leafCert: join(certDir, 'leaf.crt'),
+};
+const ecKey = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
+beforeAll(() => {
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      ...ecKey,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=fixture.example',
+      '-addext',
+      'subjectAltName=DNS:fixture.example',
+      '-keyout',
+      certs.key,
+      '-out',
+      certs.cert,
+    ],
+    { stdio: 'ignore' },
+  );
+  // Sign a leaf with a fixture-only issuer, then send just the leaf.
+  const csr = join(certDir, 'leaf.csr');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-new',
+      ...ecKey,
+      '-subj',
+      '/CN=fixture.example',
+      '-keyout',
+      certs.leafKey,
+      '-out',
+      csr,
+    ],
+    { stdio: 'ignore' },
+  );
+  execFileSync(
+    'openssl',
+    [
+      'x509',
+      '-req',
+      '-in',
+      csr,
+      '-CA',
+      certs.cert,
+      '-CAkey',
+      certs.key,
+      '-CAcreateserial',
+      '-days',
+      '1',
+      '-out',
+      certs.leafCert,
+    ],
+    { stdio: 'ignore' },
+  );
+});
+afterAll(() => rmSync(certDir, { recursive: true }));
+
 const discoveryModes = [
   'direct',
   'connect',
@@ -57,75 +124,11 @@ it.each(discoveryModes)(
     const bearer = collision ? 'requires_task_execution' : 'synthetic-upstream-credential',
       internalToken = 'synthetic-admin-internal-token-for-test',
       secretToken = 'synthetic-release-secret';
-    const dir = mkdtempSync(join(tmpdir(), 'mcp-enabled-'));
-    const key = join(dir, 'key'),
-      cert = join(dir, 'cert');
-    execFileSync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-days',
-        '1',
-        '-subj',
-        '/CN=fixture.example',
-        '-addext',
-        'subjectAltName=DNS:fixture.example',
-        '-keyout',
-        key,
-        '-out',
-        cert,
-      ],
-      { stdio: 'ignore' },
-    );
-    const ca = readFileSync(cert);
-    let peerKey = key,
-      peerCert = cert;
-    if (mode === 'connect-incomplete-chain') {
-      // Sign a leaf with a fixture-only issuer, then send just the leaf.
-      peerKey = join(dir, 'leaf.key');
-      peerCert = join(dir, 'leaf.crt');
-      const csr = join(dir, 'leaf.csr');
-      execFileSync(
-        'openssl',
-        [
-          'req',
-          '-new',
-          '-newkey',
-          'rsa:2048',
-          '-nodes',
-          '-subj',
-          '/CN=fixture.example',
-          '-keyout',
-          peerKey,
-          '-out',
-          csr,
-        ],
-        { stdio: 'ignore' },
-      );
-      execFileSync(
-        'openssl',
-        [
-          'x509',
-          '-req',
-          '-in',
-          csr,
-          '-CA',
-          cert,
-          '-CAkey',
-          key,
-          '-CAcreateserial',
-          '-days',
-          '1',
-          '-out',
-          peerCert,
-        ],
-        { stdio: 'ignore' },
-      );
-    }
+    const ca = readFileSync(certs.cert);
+    const [peerKey, peerCert] =
+      mode === 'connect-incomplete-chain'
+        ? [certs.leafKey, certs.leafCert]
+        : [certs.key, certs.cert];
     const tool = { name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } };
     const taskTool = { ...tool, name: 'read_job', execution: { taskSupport: 'required' } };
     const duringCall = mode.startsWith('direct-retire-');
@@ -438,7 +441,6 @@ it.each(discoveryModes)(
       await close(peer);
       await close(admin);
       await db.close();
-      rmSync(dir, { recursive: true });
     }
   },
 );

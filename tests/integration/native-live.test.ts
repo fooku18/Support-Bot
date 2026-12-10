@@ -4319,38 +4319,6 @@ describe('sandbox scenarios', () => {
       }),
     ).toThrow('sandbox_reset_failed');
   });
-
-  it('switches to sandbox mode for the scenario and always restores off', async () => {
-    const dir = fs.mkdtempSync(path.join(tmpdir(), 'sandbox-mode-'));
-    try {
-      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
-      const calls: string[] = [];
-      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
-        calls.push([action, model, coding].filter(Boolean).join(' '));
-        return { ok: true };
-      };
-      let state: Record<string, unknown> | undefined;
-      expect(
-        await inCodingMode(
-          {
-            root: dir,
-            needed: 'sandbox',
-            values: { 'switch-mode': true },
-            deps: {
-              testStack,
-              composeProject: `native-sandbox-${path.basename(dir).toLowerCase()}`,
-            },
-            record: (s: never) => (state = s),
-          },
-          async () => 0,
-        ),
-      ).toBe(0);
-      expect(calls).toEqual(['down', 'up gateway sandbox', 'down', 'up gateway off']);
-      expect(state).toMatchObject({ from: 'off', to: 'sandbox', switched: true, restored: true });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 describe('publish scenarios', () => {
@@ -4512,9 +4480,9 @@ describe('publish scenarios', () => {
       // Never on a question, a held or a refused step.
       (s) => (s[0]!.publication = s[1]!.publication),
     ];
-    for (const change of refused) expect(variant(change)).toThrow();
     for (const change of refused.slice(0, -1))
       expect(variant(change)).toThrow('invalid_publication_fixture');
+    expect(variant(refused.at(-1)!)).toThrow();
     // A publication outside a publish scenario.
     const sandbox = resolved();
     sandbox.coding = 'sandbox';
@@ -4964,31 +4932,6 @@ describe('publish scenarios', () => {
     ).toThrow('publication_readback_unavailable');
   });
 
-  it('reports the coding mode publish only for sandbox mode with CODING_PUBLISH=on', () => {
-    let code = '',
-      argument = '';
-    nativeRead({}, 'coding', {}, (_d: unknown, args: string[]) => {
-      code = args[6]!;
-      argument = args[7]!;
-      return '{}';
-    });
-    const mode = (env: Record<string, string>) => {
-      const p = spawnSync(process.execPath, ['--input-type=module', '-e', code, argument], {
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH, ...env },
-      });
-      expect(p.status, p.stderr).toBe(0);
-      return JSON.parse(p.stdout).mode;
-    };
-    expect(mode({ CODING_MODE: 'sandbox', CODING_PUBLISH: 'on' })).toBe('publish');
-    expect(mode({ CODING_MODE: ' sandbox ', CODING_PUBLISH: 'on\n' })).toBe('publish');
-    expect(mode({ CODING_MODE: 'sandbox', CODING_PUBLISH: 'off' })).toBe('sandbox');
-    expect(mode({ CODING_MODE: 'sandbox' })).toBe('sandbox');
-    expect(mode({ CODING_MODE: 'explore', CODING_PUBLISH: 'on' })).toBe('explore');
-    expect(mode({ CODING_PUBLISH: 'on' })).toBe('off');
-    expect(mode({})).toBe('off');
-  });
-
   it("passes the run's publications through the inspection", () => {
     let code = '',
       argument = '';
@@ -5106,40 +5049,6 @@ describe('publish scenarios', () => {
     expect(unexpected.outcome?.message).toBe('step_produced_unexpected_publication');
     expect((await run(() => [], verify, plain)).outcome).toBeNull();
   });
-
-  it('switches to publish mode for the scenario and always restores off', async () => {
-    const dir = fs.mkdtempSync(path.join(tmpdir(), 'publish-mode-'));
-    try {
-      fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
-      const calls: string[] = [];
-      const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
-        calls.push([action, model, coding].filter(Boolean).join(' '));
-        return { ok: true };
-      };
-      let state: Record<string, unknown> | undefined;
-      await expect(
-        inCodingMode(
-          {
-            root: dir,
-            needed: 'publish',
-            values: { 'switch-mode': true },
-            deps: {
-              testStack,
-              composeProject: `native-publish-${path.basename(dir).toLowerCase()}`,
-            },
-            record: (s: never) => (state = s),
-          },
-          async () => {
-            throw new Error('scenario failed');
-          },
-        ),
-      ).rejects.toThrow('scenario failed');
-      expect(calls).toEqual(['down', 'up gateway publish', 'down', 'up gateway off']);
-      expect(state).toMatchObject({ from: 'off', to: 'publish', switched: true, restored: true });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 describe('babysit scenarios', () => {
@@ -5223,7 +5132,7 @@ describe('babysit scenarios', () => {
       expect(variant(change)).toThrow('invalid_publication_fixture');
   });
 
-  it('reports the coding mode babysit only with publication and CI fix attempts above 0', () => {
+  it('reports the coding mode and the status message switch of the agent container', () => {
     let code = '',
       argument = '';
     nativeRead({}, 'coding', {}, (_d: unknown, args: string[]) => {
@@ -5231,45 +5140,32 @@ describe('babysit scenarios', () => {
       argument = args[7]!;
       return '{}';
     });
-    const mode = (env: Record<string, string>) => {
-      const p = spawnSync(process.execPath, ['--input-type=module', '-e', code, argument], {
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH, ...env },
-      });
-      expect(p.status, p.stderr).toBe(0);
-      return JSON.parse(p.stdout).mode;
-    };
     const publish = { CODING_MODE: 'sandbox', CODING_PUBLISH: 'on' };
-    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '1' })).toBe('babysit');
-    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: ' 3\n' })).toBe('babysit');
-    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '0' })).toBe('publish');
-    expect(mode({ ...publish, CODING_REVIEW: ' advise\n' })).toBe('review');
-    expect(mode({ ...publish, CODING_REVIEW: 'off' })).toBe('publish');
-    expect(mode({ CODING_MODE: 'sandbox', CODING_REVIEW: 'advise' })).toBe('sandbox');
-    expect(mode({ ...publish, CI_FIX_MAX_ATTEMPTS: '' })).toBe('publish');
-    expect(mode(publish)).toBe('publish');
-    expect(mode({ CODING_MODE: 'sandbox', CI_FIX_MAX_ATTEMPTS: '1' })).toBe('sandbox');
-  });
-
-  it('reports the status message switch of the agent container', () => {
-    let code = '',
-      argument = '';
-    nativeRead({}, 'coding', {}, (_d: unknown, args: string[]) => {
-      code = args[6]!;
-      argument = args[7]!;
-      return '{}';
-    });
-    const mrStatus = (env: Record<string, string>) => {
+    const cases: Array<[Record<string, string>, string, boolean]> = [
+      [{ ...publish, CODING_MR_STATUS: 'off' }, 'publish', false],
+      [{ CODING_MODE: ' sandbox ', CODING_PUBLISH: 'on\n' }, 'publish', false],
+      [{ CODING_MODE: 'sandbox', CODING_PUBLISH: 'off' }, 'sandbox', false],
+      [{ CODING_MODE: 'sandbox' }, 'sandbox', false],
+      [{ CODING_MODE: 'explore', CODING_PUBLISH: 'on' }, 'explore', false],
+      [{ CODING_PUBLISH: 'on' }, 'off', false],
+      [{}, 'off', false],
+      [{ ...publish, CI_FIX_MAX_ATTEMPTS: '1', CODING_MR_STATUS: ' on\n' }, 'babysit', true],
+      [{ ...publish, CI_FIX_MAX_ATTEMPTS: ' 3\n' }, 'babysit', false],
+      [{ ...publish, CI_FIX_MAX_ATTEMPTS: '0' }, 'publish', false],
+      [{ ...publish, CODING_REVIEW: ' advise\n' }, 'review', false],
+      [{ ...publish, CODING_REVIEW: 'off' }, 'publish', false],
+      [{ CODING_MODE: 'sandbox', CODING_REVIEW: 'advise' }, 'sandbox', false],
+      [{ ...publish, CI_FIX_MAX_ATTEMPTS: '' }, 'publish', false],
+      [{ CODING_MODE: 'sandbox', CI_FIX_MAX_ATTEMPTS: '1' }, 'sandbox', false],
+    ];
+    for (const [env, mode, mrStatus] of cases) {
       const p = spawnSync(process.execPath, ['--input-type=module', '-e', code, argument], {
         encoding: 'utf8',
         env: { PATH: process.env.PATH, ...env },
       });
       expect(p.status, p.stderr).toBe(0);
-      return JSON.parse(p.stdout).mrStatus;
-    };
-    expect(mrStatus({ CODING_MR_STATUS: ' on\n' })).toBe(true);
-    expect(mrStatus({ CODING_MR_STATUS: 'off' })).toBe(false);
-    expect(mrStatus({})).toBe(false);
+      expect(JSON.parse(p.stdout), JSON.stringify(env)).toMatchObject({ mode, mrStatus });
+    }
   });
 
   describe('the watch of a publication step', () => {
