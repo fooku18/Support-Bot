@@ -1032,8 +1032,8 @@ async function telemetrySuite() {
       spawnSync('docker', ['exec', maintenance, 'test', '-f', '/tmp/telemetry-ready']).status === 0
     )
       break;
-    if (attempt > 60) throw new Error('telemetry maintenance readiness timed out');
-    await new Promise((r) => setTimeout(r, 500));
+    if (attempt > 300) throw new Error('telemetry maintenance readiness timed out');
+    await new Promise((r) => setTimeout(r, 100));
   }
   fixture('qualify');
   const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
