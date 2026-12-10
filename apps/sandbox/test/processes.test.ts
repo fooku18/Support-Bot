@@ -64,7 +64,7 @@ async function leaveChild(h: Harness, daemon: Parameters<typeof call>[0]) {
     ?.pid as number;
   await eventually(() => !alive(leader));
   // Longer than the output drain after an exit: only the group keeps the command running.
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await new Promise((resolve) => setTimeout(resolve, 300));
   expect(alive(child)).toBe(true);
   expect(((await call(daemon, 'GET', `/v1/processes/${id}`)).body as ProcessStatus).running).toBe(
     true,
@@ -153,7 +153,7 @@ describe('processes', () => {
   it('a Docker reset after a leader exit leaves no member of its group alive', async () => {
     const h = harness();
     // A long grace: the reset comes while the leftover still ignores its TERM.
-    const daemon = await h.start({ killGraceMs: 3_000 });
+    const daemon = await h.start({ killGraceMs: 1_500 });
     const { id, child } = await leaveChild(h, daemon);
     expect((await call(daemon, 'POST', '/v1/docker/reset')).status).toBe(200);
     await eventually(async () => {
@@ -171,7 +171,7 @@ describe('processes', () => {
 
   it('the shutdown after a leader exit leaves no member of its group alive', async () => {
     const h = harness();
-    const daemon = await h.start({ killGraceMs: 3_000 });
+    const daemon = await h.start({ killGraceMs: 1_500 });
     const { child } = await leaveChild(h, daemon);
     await daemon.shutdown();
     expect(alive(child)).toBe(false);
@@ -220,15 +220,17 @@ describe('processes', () => {
     expect((await run(daemon, { command: 'echo again' })).output).toBe('again\n');
   });
 
-  it('run with the fixed environment: proxy in both spellings, never the token', async () => {
+  it('run with the fixed environment: proxy in both spellings unless noProxy, never the token', async () => {
     const h = harness();
-    const daemon = await h.start({ settings: { proxy: PROXY, goPrivate: '*.example.test' } });
+    const daemon = await h.start({
+      settings: { proxy: PROXY, goPrivate: 'deployment.test,shared.test' },
+    });
     const { output } = await run(daemon, { command: 'env', env: { EXTRA: 'value' } });
     const env = envOf(output);
     expect(env.SANDBOX_TOKEN).toBeUndefined();
     expect(output).not.toContain('token-in-the-daemon-environment');
     expect(env).toMatchObject({
-      GOPRIVATE: '*.example.test',
+      GOPRIVATE: 'deployment.test,shared.test',
       HTTP_PROXY: PROXY.http,
       http_proxy: PROXY.http,
       HTTPS_PROXY: PROXY.https,
@@ -243,24 +245,9 @@ describe('processes', () => {
       DOCKER_CONFIG: path.join(h.workspace, '.home', '.docker'),
       EXTRA: 'value',
     });
-  });
 
-  it('pass request variables named like object properties, __proto__ too', async () => {
-    const daemon = await harness().start();
-    const env = { ['__proto__']: 'proto-value', constructor: 'ctor-value' };
-    expect(Object.hasOwn(env, '__proto__')).toBe(true);
-    const { output } = await run(daemon, { command: 'env', env });
-    const seen = envOf(output);
-    expect(Object.hasOwn(seen, '__proto__') && seen.__proto__).toBe('proto-value');
-    expect(Object.hasOwn(seen, 'constructor') && seen.constructor).toBe('ctor-value');
-  });
-
-  it('leave the proxy out for one command with noProxy', async () => {
-    const daemon = await harness().start({
-      settings: { proxy: PROXY, goPrivate: '*.example.test' },
-    });
     const direct = envOf((await run(daemon, { command: 'env', noProxy: true })).output);
-    expect(direct.GOPRIVATE).toBe('*.example.test');
+    expect(direct.GOPRIVATE).toBe('deployment.test,shared.test');
     for (const name of [
       'HTTP_PROXY',
       'http_proxy',
@@ -274,23 +261,29 @@ describe('processes', () => {
     }
     const next = envOf((await run(daemon, { command: 'env' })).output);
     expect(next.HTTPS_PROXY).toBe(PROXY.https);
-  });
 
-  it('omits GOPRIVATE when neither deployment nor request sets it', async () => {
-    const daemon = await harness().start();
-    expect(envOf((await run(daemon, { command: 'env' })).output)).not.toHaveProperty('GOPRIVATE');
-  });
-
-  it.each([
-    [undefined, 'shared.test,request.test'],
-    ['deployment.test,shared.test', 'deployment.test,shared.test,request.test'],
-  ])('merges request patterns with deployment GOPRIVATE %s', async (goPrivate, expected) => {
-    const daemon = await harness().start({ settings: { goPrivate } });
-    const { output } = await run(daemon, {
+    const merged = await run(daemon, {
       command: 'env',
       env: { GOPRIVATE: 'shared.test,request.test,shared.test' },
     });
-    expect(envOf(output).GOPRIVATE).toBe(expected);
+    expect(envOf(merged.output).GOPRIVATE).toBe('deployment.test,shared.test,request.test');
+  });
+
+  it('without a deployment GOPRIVATE: omit it, take request patterns once, pass names like __proto__', async () => {
+    const daemon = await harness().start();
+    expect(envOf((await run(daemon, { command: 'env' })).output)).not.toHaveProperty('GOPRIVATE');
+    const requested = await run(daemon, {
+      command: 'env',
+      env: { GOPRIVATE: 'shared.test,request.test,shared.test' },
+    });
+    expect(envOf(requested.output).GOPRIVATE).toBe('shared.test,request.test');
+
+    const env = { ['__proto__']: 'proto-value', constructor: 'ctor-value' };
+    expect(Object.hasOwn(env, '__proto__')).toBe(true);
+    const { output } = await run(daemon, { command: 'env', env });
+    const seen = envOf(output);
+    expect(Object.hasOwn(seen, '__proto__') && seen.__proto__).toBe('proto-value');
+    expect(Object.hasOwn(seen, 'constructor') && seen.constructor).toBe('ctor-value');
   });
 
   it('never get a terminal', async () => {

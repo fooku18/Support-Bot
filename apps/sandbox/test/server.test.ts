@@ -4,15 +4,22 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { installShutdown } from '../src/daemon.js';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { installShutdown, type Daemon } from '../src/daemon.js';
 import { commandIdentity } from '../src/identity.js';
 import { SANDBOX_PROTOCOL } from '../src/protocol.js';
 import { SettingsError, loadSettings } from '../src/settings.js';
 import packageJson from '../package.json' with { type: 'json' };
-import { TOKEN, call, cleanupHarnesses, finalLine, harness, ndjsonLines, run } from './helpers.js';
-
-afterEach(cleanupHarnesses);
+import {
+  TOKEN,
+  call,
+  cleanupHarnesses,
+  finalLine,
+  harness,
+  ndjsonLines,
+  run,
+  slowBrowser,
+} from './helpers.js';
 
 function rawRequest(
   port: number,
@@ -67,8 +74,13 @@ describe('settings', () => {
 });
 
 describe('server', () => {
+  let daemon: Daemon;
+  beforeAll(async () => {
+    daemon = await harness().start();
+  });
+  afterAll(cleanupHarnesses);
+
   it('authenticates every endpoint, health included', async () => {
-    const daemon = await harness().start();
     for (const route of ['/v1/health', '/v1/workspace', '/v1/nothing']) {
       expect((await call(daemon, 'GET', route, { token: null })).status).toBe(401);
       expect((await call(daemon, 'GET', route, { token: `${TOKEN}x` })).status).toBe(401);
@@ -82,7 +94,6 @@ describe('server', () => {
   });
 
   it('reports protocol, version and revision', async () => {
-    const daemon = await harness().start();
     const reply = await call(daemon, 'GET', '/v1/health');
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({
@@ -93,7 +104,6 @@ describe('server', () => {
   });
 
   it('ignores sidecar headers', async () => {
-    const daemon = await harness().start();
     const reply = await rawRequest(daemon.port, {
       path: '/v1/health',
       headers: {
@@ -107,14 +117,12 @@ describe('server', () => {
   });
 
   it('keeps idle connections 310 s, above the headers timeout of Envoy reuse', async () => {
-    const daemon = await harness().start();
     expect(daemon.server.keepAliveTimeout).toBe(310_000);
     expect(daemon.server.headersTimeout).toBeGreaterThan(310_000);
     expect(daemon.server.requestTimeout).toBe(0);
   });
 
   it('survives connections that reset, also in the middle of a request', async () => {
-    const daemon = await harness().start();
     for (const prefix of ['', 'PUT /v1/checkouts/a/tree HTTP/1.1\r\nHost: x\r\n']) {
       await new Promise<void>((resolve) => {
         const socket = net.connect({ host: '127.0.0.1', port: daemon.port }, () => {
@@ -141,8 +149,8 @@ describe('server', () => {
   });
 
   it('streams NDJSON keep-alives while a long call works, then one final line', async () => {
-    const daemon = await harness().start();
-    const reply = await call(daemon, 'POST', '/v1/screenshot', {
+    const slow = await harness().start({ browser: () => slowBrowser });
+    const reply = await call(slow, 'POST', '/v1/screenshot', {
       json: { url: 'http://localhost:3000/' },
     });
     expect(reply.status).toBe(200);
@@ -156,12 +164,11 @@ describe('server', () => {
         name: expect.stringMatching(/^screenshot-\d{8}T\d{6}Z-[0-9a-f]{8}\.png$/),
       },
     });
-    const refused = await call(daemon, 'POST', '/v1/screenshot', { json: { url: 'file:///etc' } });
+    const refused = await call(slow, 'POST', '/v1/screenshot', { json: { url: 'file:///etc' } });
     expect(refused.status).toBe(400);
   });
 
   it('answers whether a local port accepts connections', async () => {
-    const daemon = await harness().start();
     const server = net.createServer();
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as net.AddressInfo).port;
@@ -173,6 +180,8 @@ describe('server', () => {
 });
 
 describe('start and stop', () => {
+  afterEach(cleanupHarnesses);
+
   it('listens only after dockerd answers', async () => {
     const h = harness('slow');
     const daemon = await h.start();
