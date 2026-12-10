@@ -80,6 +80,29 @@ describe('fixed test Studio ingress', () => {
             credentials: true,
           },
         });
+        const middleware = studio.mastra.getServer()?.middleware;
+        if (typeof middleware !== 'function') throw new Error('Studio middleware missing');
+        const form = new FormData();
+        const request = new Request('http://localhost:4111/api/agents/coding/stream', {
+          method: 'POST',
+          body: form,
+        });
+        const next = vi.fn();
+        const response = await middleware(
+          {
+            get: () => new Map(),
+            req: {
+              method: request.method,
+              path: new URL(request.url).pathname,
+              header: (name: string) => request.headers.get(name),
+              raw: request,
+            },
+            json: (body: unknown, status: number) => Response.json(body, { status }),
+          } as unknown as Parameters<typeof middleware>[0],
+          next,
+        );
+        expect(response?.status).toBe(415);
+        expect(next).not.toHaveBeenCalled();
         expect(Object.keys(studio.mastra.listAgents())).toEqual(['coding']);
         expect(factory).toHaveBeenCalledOnce();
         const beforeDispatch = factory.mock.calls[0]![0].beforeDispatch as (
@@ -239,6 +262,52 @@ describe('fixed test Studio ingress', () => {
           memory: { thread: 'studio-thread', resource: 'studio' },
         }),
       ).toBe(true);
+  });
+  it('refuses remote attachments across the Studio message formats', () => {
+    const url = 'https://example.com/attachment';
+    const file = { type: 'file', mediaType: 'application/pdf', url };
+    for (const [route, body] of [
+      ['stream/ui', { messages: [{ role: 'user', parts: [file] }] }],
+      ['stream', { messages: [{ role: 'user', content: [{ type: 'image', image: url }] }] }],
+      [
+        'stream-until-idle',
+        {
+          messages: [
+            {
+              role: 'user',
+              content: [{ type: 'file', data: { type: 'url', url }, mediaType: 'application/pdf' }],
+            },
+          ],
+        },
+      ],
+      [
+        'stream',
+        { messages: [{ role: 'user', content: '', experimental_attachments: [{ url }] }] },
+      ],
+      [
+        'send-message',
+        { message: { contents: [{ type: 'file', data: url, mediaType: 'application/pdf' }] } },
+      ],
+      [
+        'send-tool-approval',
+        { approved: true, streamOptions: { messages: [{ role: 'user', parts: [file] }] } },
+      ],
+    ] as const) {
+      expect(studioRequestAllowed('POST', `/api/agents/coding/${route}`, body)).toBe(false);
+    }
+    expect(
+      studioRequestAllowed('POST', '/api/agents/coding/stream/ui', {
+        messages: [
+          {
+            role: 'user',
+            parts: [
+              { type: 'text', text: url },
+              { ...file, url: 'data:application/pdf;base64,JVBERg==' },
+            ],
+          },
+        ],
+      }),
+    ).toBe(true);
   });
   it('refuses agent configuration, replay, direct tool execution and destructive memory edits', () => {
     for (const route of [

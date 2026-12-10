@@ -235,4 +235,11 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** No gateway scenario exercises the Studio browser flow. Record manual evidence for that flow and use the Slack test app for Slack transport evidence.
 
 - **Observable success.** The message gets an answer in Studio and the trace shows the run's timing and outcome.
-- **Boundaries.** Studio has its own conversation state. Slack reactions, attachments, thread participation, and delivery require the Slack test app. After configuration changes, restart Studio and use a fresh chat. [Shared configuration](mastra-studio.md#what-is-shared) · [Slack boundary](mastra-studio.md#differences-from-slack)
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2b1f56f9f1c725c5d46d985d86e7f7b8d0fc31efc43bce7a5bebc920a0313a50 -->
+
+- **Boundaries.** Studio has its own conversation state and accepts inline attachments in JSON. It refuses attachments by remote URL. Slack reactions, attachments, thread participation, and delivery require the Slack test app. After configuration changes, restart Studio and use a fresh chat. [Shared configuration](mastra-studio.md#what-is-shared) · [Slack boundary](mastra-studio.md#differences-from-slack)
+
+<!-- /coderabbit-ai-generated:v1 -->
