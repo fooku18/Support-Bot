@@ -761,6 +761,8 @@ export function validateTreeManifest(
 
 // --- Stream ----------------------------------------------------------------
 
+const MAX_MANIFEST_LINE_BYTES = 64 * 1024 * 1024;
+
 /**
  * Encodes a tree as a framed stream (manifest line, raw bodies of the
  * regular files in manifest order, completion line). Reads happen through
@@ -772,7 +774,11 @@ export async function* encodeTreeStream(
   manifest: TreeManifest,
   rootDir: string,
 ): AsyncGenerator<Uint8Array> {
-  yield Buffer.from(`${canonicalManifestJson(manifest)}\n`, 'utf8');
+  const line = canonicalManifestJson(manifest);
+  if (Buffer.byteLength(line, 'utf8') > MAX_MANIFEST_LINE_BYTES) {
+    throw new TransferError('manifest line exceeds the bound');
+  }
+  yield Buffer.from(`${line}\n`, 'utf8');
   const buffer = Buffer.alloc(1024 * 1024);
   let runningTotal = 0;
   for (const entry of manifest.files) {
@@ -820,8 +826,6 @@ export async function* encodeTreeStream(
   yield Buffer.from('{"complete":true}\n', 'utf8');
 }
 
-const MAX_MANIFEST_LINE_BYTES = 64 * 1024 * 1024;
-
 export interface DecodeResult {
   manifest: TreeManifest;
   /** Body bytes received (all regular files, on success). */
@@ -844,7 +848,7 @@ export async function decodeTreeStream(
 ): Promise<DecodeResult> {
   const decoder = new StreamDecoder(destDir, policy, expectedRoot);
   for await (const chunk of input) {
-    decoder.push(Buffer.from(chunk));
+    decoder.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
   }
   return decoder.finish();
 }
@@ -883,6 +887,8 @@ const NOFOLLOW_WRITE =
 
 class StreamDecoder {
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  private manifestBuffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  private manifestBytes = 0;
   private manifest: TreeManifest | null = null;
   private regular: TreeFileEntry[] = [];
   private fileIndex = 0;
@@ -900,36 +906,55 @@ class StreamDecoder {
 
   push(chunk: Buffer): void {
     if (this.complete) throw new TransferError('bytes after the completion frame');
+    if (this.manifest === null) {
+      const remaining = MAX_MANIFEST_LINE_BYTES - this.manifestBytes;
+      // Look only at new bytes, including the byte where the delimiter may still fit.
+      const newline = chunk.subarray(0, remaining + 1).indexOf(0x0a);
+      const length = newline < 0 ? chunk.length : newline;
+      if (length > remaining) throw new TransferError('manifest line exceeds the bound');
+
+      let line = chunk.subarray(0, length);
+      if (newline < 0 || this.manifestBytes > 0) {
+        const size = this.manifestBytes + length;
+        if (size > this.manifestBuffer.length) {
+          // Grow geometrically to keep total copying linear and avoid retaining
+          // one Buffer per fragment (or borrowing the caller's reusable memory).
+          const capacity = Math.min(
+            MAX_MANIFEST_LINE_BYTES,
+            Math.max(size, 2 * this.manifestBuffer.length),
+          );
+          const grown = Buffer.allocUnsafe(capacity);
+          this.manifestBuffer.copy(grown, 0, 0, this.manifestBytes);
+          this.manifestBuffer = grown;
+        }
+        line.copy(this.manifestBuffer, this.manifestBytes);
+        this.manifestBytes = size;
+        if (newline < 0) return;
+        line = this.manifestBuffer.subarray(0, size);
+        this.manifestBuffer = Buffer.alloc(0);
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line.toString('utf8'));
+      } catch {
+        throw new TransferError('manifest line is not valid JSON');
+      }
+      this.manifest = validateTreeManifest(parsed, this.policy, this.expectedRoot);
+      this.regular = this.manifest.files.filter(
+        (entry): entry is TreeFileEntry => entry.kind === 'file',
+      );
+      chunk = chunk.subarray(newline + 1);
+    }
     this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     for (;;) {
-      if (this.manifest === null) {
-        const newline = this.buffer.indexOf(0x0a);
-        if (newline < 0) {
-          if (this.buffer.length > MAX_MANIFEST_LINE_BYTES) {
-            throw new TransferError('manifest line exceeds the bound');
-          }
-          return;
-        }
-        const line = this.buffer.subarray(0, newline);
-        this.buffer = this.buffer.subarray(newline + 1);
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line.toString('utf8'));
-        } catch {
-          throw new TransferError('manifest line is not valid JSON');
-        }
-        this.manifest = validateTreeManifest(parsed, this.policy, this.expectedRoot);
-        this.regular = this.manifest.files.filter(
-          (entry): entry is TreeFileEntry => entry.kind === 'file',
-        );
-        continue;
-      }
       if (this.fileIndex >= this.regular.length) {
         // Only the completion frame may remain.
         const newline = this.buffer.indexOf(0x0a);
         if (newline < 0) {
           if (this.buffer.length > 128)
             throw new TransferError('unexpected trailing bytes after file bodies');
+          this.buffer = Buffer.from(this.buffer);
           return;
         }
         const line = this.buffer.subarray(0, newline).toString('utf8');
