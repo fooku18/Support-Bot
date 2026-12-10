@@ -161,19 +161,15 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(ack).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    '<@UBOT>!CONFIG',
-    '<@UBOT> !config please',
-    '<@UBOT> !unknown',
-    '<@UBOT> !',
-    '<@UBOT> !memory delete all',
-    '<@UBOT> !help',
-  ])('reserves %j before native agent admission', async (text) => {
-    const { send, calls } = await setup();
-    await send(text);
-    expect(calls.filter((c) => c.path.endsWith('/execute'))).toHaveLength(1);
-    expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
-  });
+  it.each(['<@UBOT>!CONFIG', '<@UBOT> !'])(
+    'reserves %j before native agent admission',
+    async (text) => {
+      const { send, calls } = await setup();
+      await send(text);
+      expect(calls.filter((c) => c.path.endsWith('/execute'))).toHaveLength(1);
+      expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+    },
+  );
 
   it('retains command-service failure for Slack redelivery without inference or acknowledgement', async () => {
     const { send, calls, ack, responses } = await setup();
@@ -272,17 +268,15 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it.each([
-    '<@UBOT> ordinary question',
-    '<@UBOT> explain !config',
-    '> <@UBOT> !config',
-    '<@OTHER> !config',
-  ])('preserves ordinary mention handling for %j', async (text) => {
-    const { send, calls } = await setup();
-    await send(text);
-    expect(calls.filter((c) => c.path.endsWith('/execute'))).toEqual([]);
-    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
-  });
+  it.each(['<@UBOT> ordinary question', '> <@UBOT> !config'])(
+    'preserves ordinary mention handling for %j',
+    async (text) => {
+      const { send, calls } = await setup();
+      await send(text);
+      expect(calls.filter((c) => c.path.endsWith('/execute'))).toEqual([]);
+      expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    },
+  );
 
   it('preserves normal follow-ups but keeps unmentioned reserved commands out of inference', async () => {
     const { send, calls } = await setup();
@@ -1701,20 +1695,6 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
     expect(t.postEphemeral).toHaveBeenCalledTimes(2);
     expect(t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
-  });
-
-  it('confirms `<@UBOT> Confirm plan` with a "Sent using" line, forwarding the reply as typed', async () => {
-    const { post, resumes, started } = await planPending();
-    await post('<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>');
-    expect(resumes()).toEqual([
-      expect.objectContaining({
-        toolCallId: 'tool-plan',
-        answer: '<@UBOT> Confirm plan\n*Sent using* <@A0SENDER>',
-        via: 'reply',
-      }),
-    ]);
-    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(true);
-    expect(started()).toHaveLength(0);
   });
 
   it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {

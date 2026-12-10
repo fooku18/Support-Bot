@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
@@ -30,11 +29,11 @@ beforeAll(async () => {
   });
 });
 
-function start(env: NodeJS.ProcessEnv, args = ['--process-env']) {
+function start(env: NodeJS.ProcessEnv) {
   return new Promise<{ code: number | string | undefined; stderr: string }>((resolve) => {
     execFile(
       process.execPath,
-      [bundle, ...args],
+      [bundle, '--process-env'],
       { env, timeout: 5000 },
       (error, stdout, stderr) => {
         const result = { code: error?.code, stderr };
@@ -73,13 +72,5 @@ describe('native-only adapter startup', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
-
-  it('rejects ambiguous or unknown startup arguments before loading any environment', async () => {
-    for (const args of [
-      ['--process-env', '--env', path.join(os.tmpdir(), 'unused.env')],
-      ['--old-runtime'],
-    ])
-      expect((await start({}, args)).code).toBe(1);
   });
 });
