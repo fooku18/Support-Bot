@@ -155,6 +155,18 @@ export class CompileError extends Error {
   }
 }
 
+export class CompiledDocumentSizeError extends CompileError {
+  constructor(maxBytes: number) {
+    super(`the complete compiled document exceeds ${maxBytes} bytes`);
+  }
+}
+
+// The agent's admin-sync reader caps the full UTF-8 response at one MiB.
+export function assertCompiledDocumentSize(json: string): void {
+  const maxBytes = 1024 * 1024;
+  if (Buffer.byteLength(json) > maxBytes) throw new CompiledDocumentSizeError(maxBytes);
+}
+
 // Limits of parseAuthorizationPolicy in the agent: exceeding them would produce
 // a document the agent refuses, so the mutation is rejected here instead.
 export const MAX_STATUS_DETAIL_CHARS = 200;
@@ -477,8 +489,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
         })),
       })),
     };
-    if (Buffer.byteLength(JSON.stringify(largest)) > 1024 * 1024)
-      throw new CompileError('the complete compiled document exceeds 1048576 bytes');
+    assertCompiledDocumentSize(JSON.stringify(largest));
   }
   return candidate;
 }

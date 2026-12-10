@@ -5,7 +5,9 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
 import { awaitSettingsMigrations, migrateSettings } from './migrations.js';
 import {
+  CompiledDocumentSizeError,
   MAX_STATUS_DETAIL_CHARS,
+  assertCompiledDocumentSize,
   compileDocument,
   contentHash,
   type ChannelRow,
@@ -189,17 +191,41 @@ export class AdminStore {
       if (database.backend === 'sqlite') await migrateSettings(database);
       else await awaitSettingsMigrations(database, options.schemaWaitMs ?? 0);
       await store.transaction(async () => {
-        if ((await store.currentDocument()) === null) {
-          // An unconfigured service denies requests until an operator pairs a workspace.
-          await store.mutate('system', 'config.initialize', 'config', {}, () => undefined);
-        } else if ((await store.compileCandidate()).changed) {
-          await store.mutate(
-            'system',
-            'config.recompile',
-            'config',
-            { reason: 'startup' },
-            () => undefined,
-          );
+        const current = await store.currentDocument();
+        try {
+          if (current === null) {
+            // An unconfigured service denies requests until an operator pairs a workspace.
+            await store.mutate('system', 'config.initialize', 'config', {}, () => undefined);
+          } else if ((await store.compileCandidate()).changed) {
+            await store.mutate(
+              'system',
+              'config.recompile',
+              'config',
+              { reason: 'startup' },
+              () => undefined,
+            );
+          } else {
+            assertCompiledDocumentSize(JSON.stringify(current));
+          }
+        } catch (error) {
+          if (!(error instanceof CompiledDocumentSizeError)) throw error;
+          // Deny requests while keeping the settings service available for repair.
+          const fallback = compileDocument((current?.version ?? 0) + 1, {
+            installations: [],
+            channels: [],
+          });
+          const hash = contentHash(fallback);
+          if (current === null || contentHash(current) !== hash) {
+            await store.persistDocument('system', fallback, hash);
+            await store.audit(
+              'system',
+              'config.sizeFallback',
+              'config',
+              { reason: 'document-size' },
+              fallback.version,
+            );
+          }
+          console.warn(`settings startup: ${error.message}; reduce the settings size to publish`);
         }
       });
       return store;
@@ -328,18 +354,28 @@ export class AdminStore {
   private async recompile(actor: string): Promise<CompiledDocument> {
     const { current, candidate, hash, changed } = await this.compileCandidate();
     if (!changed && current !== null) return current;
+    await this.persistDocument(actor, candidate, hash);
+    return candidate;
+  }
+
+  private async persistDocument(
+    actor: string,
+    candidate: CompiledDocument,
+    hash: string,
+  ): Promise<void> {
+    const compiledJson = JSON.stringify(candidate);
+    assertCompiledDocumentSize(compiledJson);
     await this.run(
       `INSERT INTO config_versions (version, compiled_json, hash, content_hash, created_at, actor, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       candidate.version,
-      JSON.stringify(candidate),
+      compiledJson,
       candidate.hash,
       hash,
       Date.now(),
       actor,
       Date.now(),
     );
-    return candidate;
   }
 
   async currentDocument(): Promise<CompiledDocument | null> {
