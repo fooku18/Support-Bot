@@ -1,8 +1,8 @@
 /**
- * Cost ledger in the admin store and the Costs view
+ * Cost ledger in the admin store and the costs view
  *: idempotent inserts,
  * aggregates by every grouping, UTC day boundaries, retention pruning,
- * the basis rule, batch validation, ranges, names, CSV and the page.
+ * the basis rule, batch validation, ranges, names and CSV.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,13 +10,13 @@ import {
   buildCostsView,
   CostInputError,
   costsCsv,
+  isCostGroup,
   MAX_COST_ROWS,
   parseCostBatch,
   parseCostRange,
   type CostRequestRow,
 } from '../src/costs.js';
 import { AdminStore } from '../src/store.js';
-import { costsPage } from '../src/views/pages.js';
 
 const NOW = Date.UTC(2026, 9, 15, 12, 0, 0);
 const DAY_MS = 86_400_000;
@@ -334,15 +334,11 @@ describe('costs view', () => {
       pricedSteps: 1,
     });
     expect(view.ledger).toMatchObject({ requestRows: 3, retentionDays: 400 });
+  });
 
-    const requesters = await buildCostsView(
-      store,
-      { from: '2026-10-15', to: '2026-10-15' },
-      'requester',
-      400,
-      NOW,
-    );
-    expect(requesters.rows.map((row) => row.label).sort()).toEqual(['U0ALICE', 'U0BOB']);
+  it('has no per-requester grouping', () => {
+    expect(isCostGroup('requester')).toBe(false);
+    expect(['day', 'channel', 'mode', 'model', 'route'].every(isCostGroup)).toBe(true);
   });
 
   it('exports CSV with key columns, unknown as empty, and defused formula text', async () => {
@@ -359,42 +355,5 @@ describe('costs view', () => {
     );
     expect(lines).toHaveLength(2);
     expect(lines[1]).toBe('T0TEAM1,C0OTHER,C0OTHER,2,1,0,1,200,20,0.000735,1,2');
-    const people = costsCsv(
-      await buildCostsView(store, { from: '2026-10-15', to: '2026-10-15' }, 'requester', 400, NOW),
-    );
-    expect(people).toContain(`T0TEAM1,U0BOB,U0BOB,1,1,0,0,100,10,0.000735,1,2`);
-  });
-
-  it('renders the page with escaped names, the basis, presets and ledger health', async () => {
-    const view = await buildCostsView(
-      store,
-      { from: '2026-10-01', to: '2026-10-15' },
-      'channel',
-      400,
-      NOW,
-    );
-    const body = costsPage({ adminName: 'alice', csrf: 'csrf-token' }, view);
-    expect(body).toContain('<title>Costs - Support Agent settings</title>');
-    expect(body).toMatch(/<a\s+href="\/costs"\s+aria-current="page"/);
-    expect(body).toContain('#&lt;script&gt;general&lt;/script&gt;');
-    expect(body).not.toContain('<script>general');
-    expect(body).toContain('Team &lt;One&gt; · T0TEAM1/C0GENERAL');
-    expect(body).toContain('Day (UTC)');
-    expect(body).toContain('$0.000735');
-    expect(body.replace(/\s+/g, ' ')).toContain('1 of 2 steps priced');
-    expect(body).toContain('Unavailable');
-    expect(body).toContain('/costs.csv?from=2026-10-01&amp;to=2026-10-15&amp;group=day');
-    expect(body).toContain('/costs?from=2026-10-01&amp;to=2026-10-15&amp;group=requester');
-    expect(body.replace(/\s+/g, ' ')).toContain(
-      '· 3 request rows since 2026-10-14 · instance test · kept 400 days.',
-    );
-    expect(body).not.toContain('cache read');
-    // The only scripts are the served enhancements, never inline code.
-    expect(body).not.toMatch(/<script(?! src="\/assets\/admin\.js">)/);
-    const empty = costsPage(
-      { adminName: 'alice', csrf: 'csrf-token' },
-      await buildCostsView(store, { from: '2026-01-01', to: '2026-01-02' }, 'route', 400, NOW),
-    );
-    expect(empty).toContain('No model attempts in this range.');
   });
 });

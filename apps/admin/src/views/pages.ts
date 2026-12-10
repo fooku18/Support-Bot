@@ -2,18 +2,10 @@
 
 import { MODEL_EFFORTS } from '../generated/model-catalog.js';
 import { isLegacyWebSearch, LEGACY_WEB_SEARCH_DETAIL, type CompiledDocument } from '../compile.js';
-import {
-  costPresets,
-  utcDay,
-  type CostAggregate,
-  type CostGroup,
-  type CostRow,
-  type CostsView,
-} from '../costs.js';
+import { utcDay, type CostAggregate, type CostsView } from '../costs.js';
 import type { Listing, SlackChannel } from '../slack.js';
 import type {
   AdminUser,
-  AnswerFeedback,
   AuditEntry,
   Channel,
   ChannelTool,
@@ -46,7 +38,6 @@ import {
   lamp,
   page,
   postButton,
-  raw,
   sparkline,
   time,
   type IconName,
@@ -395,6 +386,8 @@ export function channelsPage(
         answers every member of a channel once it is invited there and the channel is enabled. Tools
         are configured per workspace on
         <a href="/workspaces/${installation.teamId}/tools">Tools</a> and assigned per channel.
+        <a href="/analytics">Analytics</a> leave out channels marked as test channels unless asked
+        to include them.
       </p>
       <div class="list">
         ${
@@ -1359,100 +1352,14 @@ export function configPage(
   );
 }
 
-// -- Costs ----------------------------------------------------------------------
+// -- Ledger figures ---------------------------------------------------------------
 
-const COST_BREAKDOWNS: Array<[Exclude<CostGroup, 'day'>, string]> = [
-  ['channel', 'Channel'],
-  ['requester', 'Requester'],
-  ['mode', 'Mode'],
-  ['model', 'Model'],
-  ['route', 'Provider route'],
-];
-
-function costsHref(
-  view: Pick<CostsView, 'from' | 'to'>,
-  group: CostGroup,
-  path = '/costs',
-): string {
-  return `${path}?${new URLSearchParams({ from: view.from, to: view.to, group }).toString()}`;
-}
-
-function grouped(value: number): string {
+export function grouped(value: number): string {
   return value.toLocaleString('en-US');
 }
 
-const spendFormat = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 6,
-});
-
-function costTable(rows: CostRow[], title: string): Raw {
-  const most = Math.max(1, ...rows.map((row) => row.requests));
-  return html`<div class="table">
-    <table>
-      <thead>
-        <tr>
-          <th>${title}</th>
-          <th class="num">Attempts</th>
-          <th class="num">Completed</th>
-          <th class="num">Failed</th>
-          <th class="num">Interrupted</th>
-          <th class="num">Input tokens</th>
-          <th class="num">Output tokens</th>
-          <th class="num">Agent model estimate (USD)</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${
-          rows.length === 0
-            ? html`<tr>
-                <td class="empty" colspan="8">No model attempts in this range.</td>
-              </tr>`
-            : rows.map(
-                (row) =>
-                  html`<tr>
-                    <td>
-                      <span
-                        >${row.label}${
-                          row.detail ? html`<span class="sub id">${row.detail}</span>` : ''
-                        }</span
-                      >
-                    </td>
-                    <td class="num" data-label="Attempts">
-                      <span
-                        >${grouped(row.requests)}<span class="bar" aria-hidden="true"
-                          ><i style="width:${Math.round((row.requests / most) * 100)}%"></i></span
-                      ></span>
-                    </td>
-                    <td class="num" data-label="Completed">${grouped(row.completedRequests)}</td>
-                    <td class="num" data-label="Failed">${grouped(row.failedRequests)}</td>
-                    <td class="num" data-label="Interrupted">
-                      ${grouped(row.interruptedRequests)}
-                    </td>
-                    <td class="num" data-label="Input tokens">${grouped(row.inputTokens)}</td>
-                    <td class="num" data-label="Output tokens">${grouped(row.outputTokens)}</td>
-                    <td class="num" data-label="Agent model estimate (USD)">
-                      ${row.stepUsd === null ? 'Unavailable' : spendFormat.format(row.stepUsd)}
-                      ${
-                        row.steps > 0 && row.pricedSteps < row.steps
-                          ? html`<span class="sub"
-                              >${grouped(row.pricedSteps)} of ${grouped(row.steps)} steps
-                              priced</span
-                            >`
-                          : ''
-                      }
-                    </td>
-                  </tr>`,
-              )
-        }
-      </tbody>
-    </table>
-  </div>`;
-}
-
 /** Every UTC day of a range, oldest first, or null when it is too long to chart. */
-function rangeDays(from: string, to: string, limit = 92): string[] | null {
+export function rangeDays(from: string, to: string, limit = 92): string[] | null {
   const start = Date.parse(`${from}T00:00:00Z`);
   const end = Date.parse(`${to}T00:00:00Z`);
   const days = Math.round((end - start) / DAY_MS) + 1;
@@ -1460,84 +1367,7 @@ function rangeDays(from: string, to: string, limit = 92): string[] | null {
   return Array.from({ length: days }, (_, index) => utcDay(start + index * DAY_MS));
 }
 
-/** Attempts per day as stacked bars (completed, failed, interrupted); inline SVG. */
-function attemptsChart(view: CostsView): Raw {
-  const days = rangeDays(view.from, view.to);
-  if (days === null) {
-    return html`<p class="muted small">Choose a range of 92 days or less to see the chart.</p>`;
-  }
-  const byDay = new Map(view.days.map((row) => [row.label, row]));
-  const most = Math.max(1, ...view.days.map((row) => row.requests));
-  // Bars stretch to the plot; labels stay HTML so they keep their size.
-  const width = days.length * 10;
-  const height = 100;
-  const bar = 7;
-  const labelEvery = Math.ceil(days.length / 8);
-  return html`<div class="chart">
-      <div class="chart-plot">
-        ${[1, 0.5, 0].map(
-          (share) =>
-            html`<span class="chart-y" style="top:${(1 - share) * 100}%"
-              >${Math.round(share * most)}</span
-            >`,
-        )}
-        <svg
-          viewBox="0 0 ${width} ${height}"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="Attempts per day, ${view.from} to ${view.to}"
-        >
-          ${[0, 50, 100].map(
-            (y) => html`<line class="grid" x1="0" x2="${width}" y1="${y}" y2="${y}" />`,
-          )}
-          ${days.map((day, index) => {
-            const row = byDay.get(day);
-            const x = index * 10 + (10 - bar) / 2;
-            let y = height;
-            const segments = (
-              [
-                ['completed', row?.completedRequests ?? 0],
-                ['failed', row?.failedRequests ?? 0],
-                ['interrupted', row?.interruptedRequests ?? 0],
-              ] as const
-            ).map(([kind, value]) => {
-              const h = (value / most) * height;
-              y -= h;
-              return h <= 0
-                ? html``
-                : html`<rect
-                    class="s-${kind}"
-                    x="${x}"
-                    y="${y.toFixed(2)}"
-                    width="${bar}"
-                    height="${h.toFixed(2)}"
-                  />`;
-            });
-            return html`<g class="day">
-              <title>
-                ${day}: ${row?.requests ?? 0} attempts (${row?.completedRequests ?? 0} completed,
-                ${row?.failedRequests ?? 0} failed, ${row?.interruptedRequests ?? 0} interrupted)
-              </title>
-              <rect x="${index * 10}" y="0" width="10" height="${height}" fill="transparent" />
-              ${segments}
-            </g>`;
-          })}
-        </svg>
-      </div>
-      <div class="chart-x" aria-hidden="true">
-        ${days.map(
-          (day, index) => html`<span>${index % labelEvery === 0 ? day.slice(5) : ''}</span>`,
-        )}
-      </div>
-    </div>
-    <div class="legend">
-      <span><i class="sw sw-completed"></i>Completed</span
-      ><span><i class="sw sw-failed"></i>Failed</span
-      ><span><i class="sw sw-interrupted"></i>Interrupted</span>
-    </div>`;
-}
-
-function percent(part: number, whole: number): string {
+export function percent(part: number, whole: number): string {
   return whole === 0 ? '—' : `${((part / whole) * 100).toFixed(1)}%`;
 }
 
@@ -1549,163 +1379,6 @@ function outcomeBar(totals: CostAggregate): Raw {
     ><i style="width:${share(totals.failedRequests)};background:var(--err)"></i
     ><i style="width:${share(totals.interruptedRequests)};background:var(--warn)"></i>
   </div>`;
-}
-
-function feedbackTable(rows: AnswerFeedback[]): Raw {
-  return html`<div class="table">
-    <table>
-      <thead>
-        <tr>
-          <th>Answer</th>
-          <th class="num">Helpful</th>
-          <th class="num">Not helpful</th>
-          <th>Last vote</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${
-          rows.length === 0
-            ? html`<tr>
-                <td class="empty" colspan="4">No votes yet.</td>
-              </tr>`
-            : rows.map(
-                (row) =>
-                  html`<tr>
-                    <td>
-                      <span
-                        >${row.channelId} · ${row.answerTs}<span class="sub id"
-                          >run ${row.runId}</span
-                        ></span
-                      >
-                    </td>
-                    <td class="num" data-label="Helpful">${grouped(row.up)}</td>
-                    <td class="num" data-label="Not helpful">${grouped(row.down)}</td>
-                    <td data-label="Last vote">${time(row.lastAt)}</td>
-                  </tr>`,
-              )
-        }
-      </tbody>
-    </table>
-  </div>`;
-}
-
-export function costsPage(
-  context: PageContext,
-  view: CostsView,
-  live?: LiveRegion,
-  feedback: AnswerFeedback[] = [],
-): string {
-  const totals = view.totals;
-  const ledger = view.ledger;
-  const presets = costPresets(view.generatedAt);
-  return page(
-    'Costs',
-    context,
-    html`<form class="toolbar" method="get" action="/costs">
-        <nav class="seg" aria-label="Range">
-          ${presets.map(
-            (preset) =>
-              html`<a
-                href="${costsHref(preset.range, view.group)}"
-                ${
-                  preset.range.from === view.from && preset.range.to === view.to
-                    ? raw('aria-current="page"')
-                    : ''
-                }
-                >${preset.label}</a
-              >`,
-          )}
-        </nav>
-        <label class="field"
-          ><span class="sr">From</span
-          ><input type="date" name="from" value="${view.from}" aria-label="From"
-        /></label>
-        <label class="field"
-          ><span class="sr">To</span
-          ><input type="date" name="to" value="${view.to}" aria-label="To"
-        /></label>
-        <input type="hidden" name="group" value="${view.group}" />
-        <button type="submit" class="quiet">Show</button>
-        <p class="actions">
-          <a class="button ghost" href="${costsHref(view, 'day', '/costs.csv')}"
-            >${icon('download')}Daily CSV</a
-          >
-          ${
-            view.group === 'day'
-              ? ''
-              : html`<a class="button ghost" href="${costsHref(view, view.group, '/costs.csv')}"
-                  >${icon('download')}Breakdown CSV</a
-                >`
-          }
-        </p>
-      </form>
-      <div class="stats">
-        <div class="stat">
-          <div class="stat-l">${icon('activity')}Attempts</div>
-          <div class="stat-v">${count(totals.requests)}</div>
-          <div class="stat-s">${view.from} to ${view.to}</div>
-        </div>
-        <div class="stat">
-          <div class="stat-l">${icon('check')}Completed</div>
-          <div class="stat-v">${percent(totals.completedRequests, totals.requests)}</div>
-          <div class="stat-s">
-            ${totals.completedRequests} completed, ${totals.failedRequests} failed,
-            ${totals.interruptedRequests} interrupted
-          </div>
-          ${outcomeBar(totals)}
-        </div>
-        <div class="stat">
-          <div class="stat-l">${icon('zap')}Input tokens</div>
-          <div class="stat-v">${count(totals.inputTokens)}</div>
-        </div>
-        <div class="stat">
-          <div class="stat-l">${icon('zap')}Output tokens</div>
-          <div class="stat-v">${count(totals.outputTokens)}</div>
-        </div>
-      </div>
-      <section class="card">
-        <div class="card-h">
-          <h2>${icon('costs')}Attempts per day</h2>
-          <p>Provider inference attempts and reported token usage by UTC day.</p>
-        </div>
-        <div class="card-b">${attemptsChart(view)}</div>
-      </section>
-      <div class="section-h"><h2>${icon('costs')}Per day</h2></div>
-      ${costTable(view.days, 'Day (UTC)')}
-      <div class="section-h"><h2>${icon('costs')}Breakdown</h2></div>
-      <nav class="tabs" aria-label="Breakdown">
-        ${COST_BREAKDOWNS.map(
-          ([group, label]) =>
-            html`<a
-              href="${costsHref(view, group)}"
-              ${group === view.group ? raw('aria-current="page"') : ''}
-              >${label}</a
-            >`,
-        )}
-      </nav>
-      ${costTable(view.rows, COST_BREAKDOWNS.find(([group]) => group === view.group)?.[1] ?? 'Day')}
-      <div class="section-h"><h2>${icon('check')}Answer feedback</h2></div>
-      ${feedbackTable(feedback)}
-      <p class="muted small">
-        Ledger:
-        ${
-          ledger.lastReceivedAt === null
-            ? 'no rows received yet'
-            : html`last row received ${time(ledger.lastReceivedAt)}`
-        }
-        · ${ledger.requestRows} request
-        rows${ledger.firstDay === null ? '' : ` since ${ledger.firstDay}`} · instance
-        ${ledger.instances.length === 0 ? '—' : ledger.instances.join(', ')} · kept
-        ${ledger.retentionDays} days.
-      </p>`,
-    {
-      section: 'costs',
-      sub: 'Estimated token cost of agent model steps by UTC day. Excludes unpriced steps, the reply decider and model-backed tools.',
-      ...(live === undefined
-        ? {}
-        : { liveNotice: { topics: ['costs'], ...live, text: 'New cost data arrived.' } }),
-    },
-  );
 }
 
 // -- Overview ---------------------------------------------------------------------
@@ -1794,12 +1467,12 @@ export function overviewPage(context: PageContext, view: OverviewView): string {
     'Overview',
     context,
     html`<div class="stats">
-        <a class="stat" href="/costs">
+        <a class="stat" href="/analytics">
           <div class="stat-l">${icon('activity')}Attempts</div>
           <div class="stat-v">${count(totals.requests)}</div>
           ${sparkline(series, `Attempts per day: ${series.join(', ')}`)}
         </a>
-        <a class="stat" href="/costs">
+        <a class="stat" href="/analytics">
           <div class="stat-l">${icon('check')}Completed</div>
           <div class="stat-v">${percent(totals.completedRequests, totals.requests)}</div>
           <div class="stat-s">
@@ -1808,7 +1481,7 @@ export function overviewPage(context: PageContext, view: OverviewView): string {
           </div>
           ${outcomeBar(totals)}
         </a>
-        <a class="stat" href="/costs">
+        <a class="stat" href="/analytics">
           <div class="stat-l">${icon('zap')}Input tokens</div>
           <div class="stat-v">${count(totals.inputTokens)}</div>
           <div class="stat-s">${count(totals.outputTokens)} out</div>

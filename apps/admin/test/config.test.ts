@@ -123,9 +123,10 @@ describe('optional Mastra Studio navigation', () => {
       );
       expect(body).not.toContain('Mastra Studio');
       expect(body).not.toContain('href="/threads"');
-      for (const path of ['/workspaces', '/config', '/costs', '/admins', '/tokens', '/audit']) {
+      for (const path of ['/workspaces', '/config', '/analytics', '/admins', '/tokens', '/audit']) {
         expect(body).toContain(`href="${path}"`);
       }
+      expect(body).not.toContain('href="/costs"');
     }
   });
 

@@ -107,7 +107,7 @@ describe('live notice versions of signed-in pages', () => {
     };
   };
 
-  it('stamps the costs page with the version its data was read at', async () => {
+  it('stamps the analytics page with the version its data was read at', async () => {
     const ledgerStatus = store.costLedgerStatus.bind(store);
     let raced = false;
     store.costLedgerStatus = async () => {
@@ -118,8 +118,8 @@ describe('live notice versions of signed-in pages', () => {
       }
       return ledgerStatus();
     };
-    const { page, versions } = await renderedVersions('/costs');
-    expect(page).toContain('No model attempts in this range.');
+    const { page, versions } = await renderedVersions('/analytics');
+    expect(page).toContain('No model calls in this range.');
     expect(versions.costs).toBeLessThan(feed.version('costs'));
   });
 

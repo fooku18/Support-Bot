@@ -142,6 +142,16 @@ export function parseAnalyticsQuery(
   };
 }
 
+export function analyticsQuery(filter: AnalyticsFilter, tab: AnalyticsTab): string {
+  const query = new URLSearchParams({ from: filter.from, to: filter.to });
+  if (filter.channel !== null) {
+    query.set('channel', `${filter.channel.teamId}/${filter.channel.channelId}`);
+  }
+  if (filter.includeTests) query.set('tests', '1');
+  if (tab !== 'overview') query.set('tab', tab);
+  return query.toString();
+}
+
 function quantile(sorted: number[], share: number): number {
   const position = (sorted.length - 1) * share;
   const below = Math.floor(position);

@@ -74,6 +74,7 @@ const LIGHT = `color-scheme:light;
 --border:#e7e7ec;--border-strong:#d5d5dd;--text:#1b1b20;--text-2:#5b5b66;--text-3:#7a7a85;
 --accent:#5b57e0;--accent-hover:#4c48d0;--accent-soft:rgb(91 87 224/.1);--accent-text:#4a46c8;--on-accent:#fff;
 --ok:#1a8f4e;--warn:#a86400;--err:#d0393b;--idle:#8a8a94;
+--s1:#5b57e0;--s2:#f47230;--s3:#00b894;--s-other:#8a8a94;
 --shadow-sm:0 1px 2px rgb(16 16 24/.06);--shadow-lg:0 12px 40px rgb(16 16 24/.16),0 2px 6px rgb(16 16 24/.06);
 --backdrop:rgb(18 18 26/.32);`;
 const DARK = `color-scheme:dark;
@@ -81,6 +82,7 @@ const DARK = `color-scheme:dark;
 --border:#25252d;--border-strong:#33333d;--text:#ececf1;--text-2:#a3a3ae;--text-3:#7c7c87;
 --accent:#7d79f2;--accent-hover:#8f8bf7;--accent-soft:rgb(125 121 242/.15);--accent-text:#aaa7ff;--on-accent:#fff;
 --ok:#3fbf75;--warn:#e3a33b;--err:#f06464;--idle:#7c7c86;
+--s1:#7d79f2;--s2:#e76624;--s3:#00a888;--s-other:#7c7c86;
 --shadow-sm:0 1px 2px rgb(0 0 0/.4);--shadow-lg:0 16px 48px rgb(0 0 0/.55),0 2px 8px rgb(0 0 0/.4);
 --backdrop:rgb(0 0 0/.55);`;
 
@@ -255,6 +257,7 @@ font-weight:500;white-space:nowrap;text-decoration:none}
 .seg a[aria-current=page]{background:var(--surface);color:var(--text);box-shadow:var(--shadow-sm)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 16px}
 .toolbar p{margin:0}
+label.check{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
 .section-h{display:flex;align-items:center;gap:8px;margin:28px 0 10px}
 .section-h h2{flex:1}
 
@@ -367,12 +370,15 @@ font:12px/1.6 var(--mono);overflow:auto;white-space:pre;color:var(--text)}
 .chart-y{position:absolute;left:-36px;width:30px;transform:translateY(-50%);text-align:right;font-size:11px;color:var(--text-3)}
 .chart-x{display:flex;margin:6px 0 0 36px;font-size:11px;color:var(--text-3)}
 .chart-x span{flex:1 1 0;min-width:0;text-align:center;white-space:nowrap}
-.chart .s-completed{fill:var(--accent)}.chart .s-failed{fill:var(--err)}.chart .s-interrupted{fill:var(--warn)}
-.chart g.day:hover rect{opacity:.8}
+.chart-cols{position:absolute;inset:0;display:flex}
+.chart-col{position:relative;flex:1 1 0;min-width:0}
+.chart-plot .chart-col svg{position:absolute;top:0;left:50%;width:min(24px,70%);transform:translateX(-50%)}
+.chart-col svg:hover rect{opacity:.8}
+.s1{fill:var(--s1);background:var(--s1)}.s2{fill:var(--s2);background:var(--s2)}.s3{fill:var(--s3);background:var(--s3)}
+.s-other{fill:var(--s-other);background:var(--s-other)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--text-2);margin-top:10px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .sw{width:10px;height:10px;border-radius:3px;flex:none}
-.sw-completed{background:var(--accent)}.sw-failed{background:var(--err)}.sw-interrupted{background:var(--warn)}
 .bar{position:relative;display:inline-block;width:64px;height:6px;border-radius:3px;background:var(--surface-2);overflow:hidden;
 vertical-align:middle;margin-left:8px}
 .bar>i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
@@ -476,6 +482,7 @@ textarea{min-height:160px;font-size:13px}
 .row:has(>.row-pick){flex-wrap:wrap}
 .menu-item{min-height:36px;font-size:13px}
 .stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.stats.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .stat{padding:14px}
 .fields{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end}
 .fields>button{justify-self:start;align-self:end}
@@ -523,7 +530,7 @@ const ICONS = {
     '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9"/>',
   workspaces:
     '<path d="m12 2 9 5-9 5-9-5 9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
-  costs:
+  analytics:
     '<path d="M3 3v18h18"/><path d="M7 16v-4"/><path d="M11 16V8"/><path d="M15 16v-6"/><path d="M19 16V5"/>',
   admins:
     '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -587,11 +594,11 @@ export function icon(name: IconName): Raw {
 }
 
 export type Section =
-  'overview' | 'workspaces' | 'costs' | 'admins' | 'tokens' | 'audit' | 'config';
+  'overview' | 'workspaces' | 'analytics' | 'admins' | 'tokens' | 'audit' | 'config';
 
 const ORGANIZATION: Array<[Section, string, string]> = [
   ['workspaces', '/workspaces', 'Workspaces'],
-  ['costs', '/costs', 'Costs'],
+  ['analytics', '/analytics', 'Analytics'],
   ['audit', '/audit', 'Audit log'],
 ];
 const ADMINISTRATION: Array<[Section, string, string]> = [
@@ -813,7 +820,8 @@ function tabbar(context: PageContext, options: PageOptions): Raw {
   return html`<nav class="tabbar" aria-label="Sections">
     ${tab('overview', '/', 'Overview', 'overview')}
     ${tab('workspaces', '/workspaces', 'Workspaces', 'workspaces')}
-    ${tab('costs', '/costs', 'Costs', 'costs')} ${tab('audit', '/audit', 'Audit', 'audit')}
+    ${tab('analytics', '/analytics', 'Analytics', 'analytics')}
+    ${tab('audit', '/audit', 'Audit', 'audit')}
     <details data-menu>
       <summary ${more ? raw('aria-current="page"') : ''}>${icon('more')}More</summary>
       <div class="sheet" role="group" aria-label="More">
