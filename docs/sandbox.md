@@ -1222,8 +1222,12 @@ the request or plan, the agent asks with `ask_user` before publishing. For a
 legacy watch with unknown requirements it must also ask before changing a
 file the publication touched. The run fixes the cause, verifies again (every check of the
 checkout, at the new tree) and publishes to the same merge request, which
-starts the next round. `publish` in a fix run takes only the watched
-checkout. A run is a fix run by its event ID, so it stays one after it
+starts the next round. A fix run can only access and publish the watched
+checkout. It refuses a workspace with other checkouts or provided Git dependencies,
+which shell commands could otherwise read. It cannot acquire repositories, use
+assigned service reads, or hand off to another coding run, and starts with its
+own model conversation. If another repository is needed, the requester can start
+a separate request. A run is a fix run by its event ID, so it stays one after it
 waited on a question or the agent restarted. A busy thread (an active run,
 a question waiting, also one whose notice isn't posted yet, an answer not
 yet presented, a full agent) is tried again on the next pass, after the

@@ -539,7 +539,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const mention = r.accepted.mention;
     // A mention's publication, and a CI fix run continuing its watch, keep a
     // ready merge request ready.
-    const fixOf = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
+    const fixOf = fixRunSlug(r.accepted.eventId);
+    const repairing = fixOf !== null;
     const keepReady =
       !!mention ||
       (fixOf !== null &&
@@ -550,8 +551,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // receipts and each tool's pinned instance still apply immediately.
     let admitted = false;
     let recordCorrection: ((text: string) => void) | undefined;
-    const binding = await options.services(r.accepted, signal.signal, searchRun(r, input));
-    for (const { tool, reason } of binding.unavailable)
+    const binding = repairing
+      ? undefined
+      : await options.services(r.accepted, signal.signal, searchRun(r, input));
+    for (const { tool, reason } of binding?.unavailable ?? [])
       options.log.warn(`native tool left out run_id=${r.run_id} tool=${tool} reason=${reason}`);
     // Bind only exact current instance/version. A later replacement is revocation,
     // not permission to reuse the old scoped client's credentials.
@@ -605,13 +608,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await publicationReceipts({ ...r, run_id: stop.runId }),
         )
       : [];
-    const assignedReads = () => ({
-      ...createReadServiceTools({ ...binding, authorize: guard }),
+    const assignedReads = (services: NonNullable<typeof binding>) => ({
+      ...createReadServiceTools({ ...services, authorize: guard }),
       ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
     });
-    const reads: ReturnType<typeof assignedReads> = mention
-      ? ({} as ReturnType<typeof assignedReads>)
-      : assignedReads();
+    const reads: ReturnType<typeof assignedReads> =
+      !binding || mention ? ({} as ReturnType<typeof assignedReads>) : assignedReads(binding);
     const codeMode =
       Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
         ? nativeCodeModeTools(reads, () => guard('codeMode'))
@@ -654,9 +656,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
         if (sandbox) {
           const codingDestination =
-            !mention && r.accepted.phase !== 'coding' && otherModel('coding');
+            !mention && !repairing && r.accepted.phase !== 'coding' && otherModel('coding');
           const planningDestination =
-            !mention && (r.accepted.phase ?? 'answer') === 'answer' && otherModel('planning');
+            !mention &&
+            !repairing &&
+            (r.accepted.phase ?? 'answer') === 'answer' &&
+            otherModel('planning');
           const runSeq = await sequence(r);
           const binding = await createSandboxBinding({
             planCancelled: (record) => planCancelled(options.pool, r.task_key, record),
@@ -752,13 +757,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 }
               : {}),
             ...(keepReady ? { keepReady: true as const } : {}),
+            ...(fixOf !== null ? { fixOf } : {}),
             // A confirmed publication starts the pipeline watch.
             ...(ciWatch
               ? {
-                  // A fix run (its event ID, durable) publishes only its checkout.
-                  ...(fixRunSlug(r.accepted.eventId) !== null
-                    ? { fixOf: fixRunSlug(r.accepted.eventId)! }
-                    : {}),
                   watch: {
                     begin: (
                       slug: string,
@@ -821,7 +823,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           cancelledPlan = binding.cancelledPlan;
           coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
-        } else
+        } else if (!repairing)
           coding = await createExploreBinding({
             ...codingContext,
             workspaceId: digest(r.task_key),
@@ -905,16 +907,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       },
       ...(mention
         ? { questions: false as const, toolSearch: false as const }
-        : providerSearchEnabled(cfg, r.accepted)
-          ? { webSearch: { authorize: () => guard('webSearch') } }
-          : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
-            // under the run's coding authority; web fetch stays an assigned read.
-            coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
-            ? { webSearch: { authorize: () => guard('gitlab') } }
-            : {}),
+        : repairing
+          ? { toolSearch: false as const }
+          : providerSearchEnabled(cfg, r.accepted)
+            ? { webSearch: { authorize: () => guard('webSearch') } }
+            : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
+              // under the run's coding authority; web fetch stays an assigned read.
+              coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
+              ? { webSearch: { authorize: () => guard('gitlab') } }
+              : {}),
       instructions,
       tools: reads,
-      unavailableTools: mention ? [] : binding.unavailable.map((u) => u.tool),
+      unavailableTools: mention ? [] : (binding?.unavailable ?? []).map((u) => u.tool),
       direct: {
         ...(followupSend &&
         !mention &&
@@ -965,7 +969,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           JSON.stringify(
             mention
               ? [NATIVE_INPUT_VERSION, r.task_key, 'gitlab-mention', r.accepted.eventId]
-              : [NATIVE_INPUT_VERSION, r.task_key, conversation.epoch],
+              : repairing
+                ? [NATIVE_INPUT_VERSION, r.task_key, 'ci-repair', r.accepted.eventId]
+                : [NATIVE_INPUT_VERSION, r.task_key, conversation.epoch],
           ),
         ),
         resource: digest(JSON.stringify([r.accepted.teamId, r.accepted.installationId])),
@@ -1021,9 +1027,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       logger.info('native.segment.started', { runId: r.run_id });
       // A mention inside a thread is often about what the thread already says.
       // The model gets each thread message once per conversation, as untrusted data.
-      // A mention run reads no Slack message or file: its reply is on GitLab.
+      // Mentions reply on GitLab. CI repairs get the watch's requester snapshot.
       const thread: Awaited<ReturnType<typeof threadContext>> =
-        'prompt' in input && !mention
+        'prompt' in input && !mention && !repairing
           ? await threadContext(r, conversation, input.prompt, signal.signal)
           : { seen: false, request: 'prompt' in input ? input.prompt : '' };
       if ('prompt' in input && thread.request !== input.prompt) await guard();
@@ -1580,8 +1586,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           cfg,
         )
       );
-    const slug = ciWatch ? fixRunSlug(r.accepted.eventId) : null;
+    const slug = fixRunSlug(r.accepted.eventId);
     if (slug === null) return true;
+    if (!ciWatch) return false;
     const dir = options.coding?.storageDir;
     if (dir) {
       const workspaceId = digest(r.task_key);
@@ -1589,7 +1596,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (watch && readStops(dir, workspaceId).outstanding.some((stop) => stopsWatch(stop, watch)))
         return false;
     }
-    return ciWatch!.assigned(digest(r.task_key), slug, cfg);
+    return ciWatch.assigned(digest(r.task_key), slug, cfg);
   }
   /**
    * A pipeline watch ended while its fix run, the thread's current owner,
@@ -1835,12 +1842,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     // Hold the segment lock before changing ownership. A busy refusal must
     // leave the current request usable and the new event eligible for retry.
-    r.mcp_pins =
-      (await options.mcp?.accept(
-        admissionConfig,
-        safe,
-        AbortSignal.timeout(options.limits.timeoutMs),
-      )) ?? [];
+    r.mcp_pins = fixRunSlug(safe.eventId)
+      ? []
+      : ((await options.mcp?.accept(
+          admissionConfig,
+          safe,
+          AbortSignal.timeout(options.limits.timeoutMs),
+        )) ?? []);
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
     let inserted;
