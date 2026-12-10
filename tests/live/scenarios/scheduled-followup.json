@@ -3,7 +3,7 @@
   "covers": ["model schedules a follow-up that runs later in the same thread"],
   "budget": {
     "turns": 2,
-    "modelRequests": 10
+    "modelRequests": 6
   },
   "steps": [
     {
@@ -12,7 +12,7 @@
       "excludes": ["FOLLOWUP_RESULT=51"],
       "followup": {
         "contains": ["FOLLOWUP_RESULT=51"],
-        "timeoutSeconds": 420
+        "timeoutSeconds": 360
       }
     }
   ],

@@ -338,7 +338,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       const waiting = AdminStore.open({ connectionString: fixtureUrl(runtimeUrl) }, key, {
         schemaWaitMs: 15_000,
       });
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
       expect(await provisionSettingsDatabase(fixtureUrl(ownerUrl))).toEqual(migrationIds);
       await owner.query(runtimeGrants);
       store = await waiting;

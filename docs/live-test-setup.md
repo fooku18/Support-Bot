@@ -518,10 +518,10 @@ The discovery scenario expects the target branch to be the project’s default b
 `coding-explore.json` clones the same project with the instance's GitLab
 credential, so the token needs `read_repository` (or `api`) as well as
 `read_api`; without it the clone fails and the scenario fails.
-`coding-sandbox.json` clones it too, uploads it to the coding sandbox and
-runs `printf coding-sandbox | sha256sum && git status --short` there after
-the plan is confirmed; it also needs [the coding sandbox](#the-coding-sandbox).
-Nothing it changes leaves the sandbox: `CODING_PUBLISH` stays off.
+`coding-rules.json`, `coding-plan-callers.json` and `coding-planning.json`
+clone it too and upload it to the coding sandbox; they also need
+[the coding sandbox](#the-coding-sandbox). Nothing they change leaves the
+sandbox: `CODING_PUBLISH` stays off.
 `coding-publish.json` publishes to this project; see
 [coding publish](#coding-publish).
 
@@ -544,7 +544,7 @@ list, recreate the stack with `test:stack:down` and `test:stack:up`.
 
 ## The coding sandbox
 
-Opt-in, for `coding-sandbox.json`, `coding-rules.json`, `coding-plan-callers.json`,
+Opt-in, for `coding-rules.json`, `coding-plan-callers.json`, `coding-planning.json`,
 `coding-publish.json`, `coding-babysit.json` and `coding-review.json` (T5) and only on a test instance.
 `test:stack:up --coding-mode sandbox` (or `publish`, `babysit` or `review`) adds
 `deploy/compose.sandbox.yaml`:
@@ -610,10 +610,9 @@ exception](live-test-rules.md#what-tests-may-do). In one
 thread the agent clones the live-test project, proposes a plan, and after a
 plain `Confirm plan` reply writes `SUPPORT_AGENT_PUBLISH.md`, verifies it,
 screenshots a small page it serves in the sandbox and publishes the change
-with the screenshot to its task merge request. A follow-up in the thread
-changes the file and publishes a second commit to the same merge request.
+with the screenshot to its task merge request.
 
-Prerequisites, besides those of `coding-sandbox.json`:
+Prerequisites, besides those of `coding-rules.json` without its fixture files:
 
 - **The project.** `.env.e2e`'s `E2E_GITLAB_HOST`, `E2E_GITLAB_PROJECT`,
   `E2E_GITLAB_PROJECT_ID` and `E2E_GITLAB_TARGET_BRANCH` name the one

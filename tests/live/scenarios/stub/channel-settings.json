@@ -10,7 +10,7 @@
       "prompt": "STUB_HOLD 10\nSTUB_REPLY settings-disabled-answer",
       "channelSettings": { "enabled": false },
       "refused": true,
-      "settleSeconds": 30,
+      "settleSeconds": 20,
       "excludes": ["settings-disabled-answer"]
     },
     {

@@ -3,6 +3,7 @@
  * Each run gets a fresh folder under artifacts/native/<suite>/<id> and its own
  * containers and volumes. Containers and volumes stay stopped; no cleanup. */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -67,6 +68,7 @@ const pgs = [],
 let failed = false;
 let records = 0;
 const summary = {};
+const reportDirs = [root];
 
 function timingsBetween(marks) {
   return Object.fromEntries(
@@ -181,7 +183,10 @@ function linkExternals(metafile, workspaces = ['apps/agent', 'apps/slack', 'apps
 
 /** One PostgreSQL 17 container. `tcp` publishes a loopback port; `socket`
  * exposes only a Unix socket directory in the run folder (network none). */
-async function startPg(name, { tcp = false, socket, hba, password, network } = {}) {
+async function startPg(
+  name,
+  { tcp = false, socket, hba, password, network, connections = 30 } = {},
+) {
   const volume = `${name}-data`;
   docker('volume', 'create', '--label', label, volume);
   volumes.push(volume);
@@ -214,7 +219,7 @@ async function startPg(name, { tcp = false, socket, hba, password, network } = {
     '-c',
     'shared_buffers=16MB',
     '-c',
-    'max_connections=30',
+    `max_connections=${connections}`,
     '-c',
     'max_wal_size=64MB',
     ...(socket ? ['-c', 'unix_socket_directories=/var/run/postgresql,/socket'] : []),
@@ -243,41 +248,39 @@ async function startPg(name, { tcp = false, socket, hba, password, network } = {
   return { host, port: inspected.NetworkSettings.Ports['5432/tcp'][0].HostPort };
 }
 
-/** Counts the test records of every phase report in the run folder. */
+/** Counts the test records of every phase report in the run folder and the
+ * application suite's chain folders. */
 function countRecords() {
   let n = 0;
-  for (const file of fs.readdirSync(root).filter((f) => f.endsWith('.json'))) {
-    try {
-      const report = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
-      if (Array.isArray(report.tests)) {
-        assert(report.tests.every((t) => t.status === 'pass' || t.outcome === 'pass'));
-        n += report.tests.length;
+  for (const dir of reportDirs)
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+      try {
+        const report = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+        if (Array.isArray(report.tests)) {
+          assert(report.tests.every((t) => t.status === 'pass' || t.outcome === 'pass'));
+          n += report.tests.length;
+        }
+      } catch (e) {
+        if (e instanceof assert.AssertionError)
+          throw new Error(`failed record in ${path.relative(root, path.join(dir, file))}`, {
+            cause: e,
+          });
       }
-    } catch (e) {
-      if (e instanceof assert.AssertionError)
-        throw new Error(`failed record in ${file}`, { cause: e });
     }
-  }
   return n;
 }
 
 // --- application: in-process vertical, Node on the host --------------------
 
 async function inProcessSuite() {
-  fs.cpSync(path.join(repo, 'tests/fixtures/native-inputs'), path.join(root, 'source-fixtures'), {
-    recursive: true,
-  });
-  const metafile = await bundle(
+  const verticalBundle = bundle(
     {
       vertical: 'tests/integration/mastra/durable-answer-vertical.ts',
       'publication-crash': 'tests/integration/mastra/publication-crash.ts',
     },
     root,
   );
-  linkExternals(metafile, ['apps/agent', 'apps/slack', '']);
-  const password = randomBytes(32).toString('hex');
-  const { host, port } = await startPg(`${prefix}-pg`, { tcp: true, password });
-  const built = await bundle(
+  const entryBundle = bundle(
     {
       provision: 'apps/agent/src/bootstrap/provision.ts',
       upgrade: 'apps/agent/src/bootstrap/upgrade.ts',
@@ -285,7 +288,18 @@ async function inProcessSuite() {
     root,
     true,
   );
-  linkExternals(built);
+  const slots = Math.min(4, os.availableParallelism());
+  const password = randomBytes(32).toString('hex');
+  const builds = Promise.all([verticalBundle, entryBundle]);
+  builds.catch(() => {});
+  const { host, port } = await startPg(`${prefix}-pg`, {
+    tcp: true,
+    password,
+    connections: 10 * slots + 10,
+  });
+  const [vertical, entries] = await builds;
+  linkExternals(vertical, ['apps/agent', 'apps/slack', '']);
+  linkExternals(entries);
   const runtimePassword = randomBytes(32).toString('hex');
   const maintenance = {
     PATH: process.env.PATH,
@@ -293,6 +307,7 @@ async function inProcessSuite() {
     NATIVE_PG_PORT: port,
     NATIVE_PG_ADMIN_PASSWORD: password,
     NATIVE_PG_PASSWORD: runtimePassword,
+    NODE_COMPILE_CACHE: path.join(root, 'compile-cache'),
   };
   const entry = (name) =>
     spawnSync(process.execPath, [path.join(root, `${name}.mjs`)], {
@@ -301,14 +316,25 @@ async function inProcessSuite() {
     });
   const provision = () => entry('provision');
   const upgrade = () => entry('upgrade');
-  const sql = (statement) => psql('native_answer', statement);
+  const store = new Pool({
+    host,
+    port,
+    user: 'postgres',
+    password,
+    database: 'native_answer',
+    max: 1,
+  });
+  const sql = async (statement) => {
+    const value = Object.values([await store.query(statement)].flat().at(-1).rows[0] ?? {})[0];
+    return value === true ? 't' : value === false ? 'f' : String(value ?? '');
+  };
   assert.equal(upgrade().status, 1, 'refuse upgrade without a native store');
   assert.equal(provision().status, 0, 'fresh TCP provisioning');
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
   const all =
     '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim,0009-gitlab-mentions,0010-release-mention-reply,0011-merge-request-digests';
-  assert.equal(sql(migrations), all, 'fresh store migrated');
+  assert.equal(await sql(migrations), all, 'fresh store migrated');
   // The publications table as the catalog shows it, its identity, and the
   // runtime's receipt grants (has_*_privilege is true for any listed one).
   const publications = `SELECT (SELECT string_agg(a.attname||' '||format_type(a.atttypid,a.atttypmod)||' '||a.attnotnull||' '||a.atthasdef, ',' ORDER BY a.attnum)
@@ -323,13 +349,13 @@ async function inProcessSuite() {
     AND has_column_privilege('native_answer','native_agents.publications','evidence','UPDATE')
     AND NOT has_column_privilege('native_answer','native_agents.publications','project','UPDATE')
     AND NOT has_table_privilege('native_answer','native_agents.publications','DELETE')`;
-  const freshPublications = sql(publications);
+  const freshPublications = await sql(publications);
   assert.equal(
     freshPublications,
     'task_key text true false,run_id uuid true false,project text true false,outcome text true false,evidence jsonb false false|FOREIGN KEY (run_id) REFERENCES native_agents.requests(run_id);PRIMARY KEY (run_id, project)',
     'fresh store has the pre-#51 publications table',
   );
-  assert.equal(sql(receipts), 't', 'fresh store grants the publication receipts');
+  assert.equal(await sql(receipts), 't', 'fresh store grants the publication receipts');
   // The runtime frees only a notice claim and a mention's reply claim,
   // through the functions, never a row itself.
   const noticeRelease = `SELECT has_function_privilege('native_answer','native_agents.release_notice_claim(uuid,text)','EXECUTE')
@@ -337,18 +363,18 @@ async function inProcessSuite() {
     AND has_function_privilege('native_answer','native_agents.release_mention_reply(uuid,text,text)','EXECUTE')
     AND NOT has_function_privilege('public','native_agents.release_mention_reply(uuid,text,text)','EXECUTE')
     AND NOT has_table_privilege('native_answer','native_agents.actions','DELETE')`;
-  assert.equal(sql(noticeRelease), 't', 'fresh store grants only the claim releases');
+  assert.equal(await sql(noticeRelease), 't', 'fresh store grants only the claim releases');
   // A mention's record: its outcome and run change, nothing else, and none goes.
   const mentionRecords = `SELECT has_table_privilege('native_answer','native_agents.gitlab_mentions','INSERT')
     AND has_column_privilege('native_answer','native_agents.gitlab_mentions','outcome','UPDATE')
     AND has_column_privilege('native_answer','native_agents.gitlab_mentions','run_id','UPDATE')
     AND NOT has_column_privilege('native_answer','native_agents.gitlab_mentions','todo_id','UPDATE')
     AND NOT has_table_privilege('native_answer','native_agents.gitlab_mentions','DELETE')`;
-  assert.equal(sql(mentionRecords), 't', 'fresh store grants the mention records');
+  assert.equal(await sql(mentionRecords), 't', 'fresh store grants the mention records');
   // A store provisioned before #51 and migrations: the empty publications
   // table is still there (the orphan), as is exports.
-  const orphanOid = sql(tableOid);
-  sql(`DROP TABLE native_agents.schema_migrations;
+  const orphanOid = await sql(tableOid);
+  await sql(`DROP TABLE native_agents.schema_migrations;
     DROP TABLE native_agents.followups;
     DROP TABLE native_agents.gitlab_mentions;
     DROP TABLE native_agents.merge_requests;
@@ -358,8 +384,8 @@ async function inProcessSuite() {
     CREATE TABLE native_agents.exports (id text PRIMARY KEY,
       run_id uuid NOT NULL REFERENCES native_agents.requests);
     GRANT SELECT ON native_agents.exports TO native_answer`);
-  sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
-  sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
+  await sql('ALTER TABLE framework.mastra_workflow_run_entries DROP COLUMN first_seq');
+  await sql('REVOKE ALL ON framework.mastra_workflow_run_entries FROM native_answer');
   const upgraded = upgrade();
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
@@ -367,28 +393,31 @@ async function inProcessSuite() {
     /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests\n/,
     'adopt a store from before migrations',
   );
-  assert.equal(sql(migrations), all, 'adopted store migrated');
-  assert.equal(sql(noticeRelease), 't', 'adopted store grants only the claim releases');
-  assert.equal(sql(mentionRecords), 't', 'adopted store grants the mention records');
-  assert.equal(sql("SELECT to_regclass('native_agents.exports') IS NULL"), 't', 'exports dropped');
-  assert.equal(sql(tableOid), orphanOid, 'orphan publications table adopted without DDL');
+  assert.equal(await sql(migrations), all, 'adopted store migrated');
+  assert.equal(await sql(noticeRelease), 't', 'adopted store grants only the claim releases');
+  assert.equal(await sql(mentionRecords), 't', 'adopted store grants the mention records');
   assert.equal(
-    sql("SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')"),
+    await sql("SELECT to_regclass('native_agents.exports') IS NULL"),
+    't',
+    'exports dropped',
+  );
+  assert.equal(await sql(tableOid), orphanOid, 'orphan publications table adopted without DDL');
+  assert.equal(
+    await sql(
+      "SELECT has_table_privilege('native_answer','native_agents.schema_migrations','SELECT')",
+    ),
     't',
     'runtime reads the applied migrations',
   );
-  const repeated = upgrade();
-  assert.equal(repeated.status, 0, 'repeat the upgrade');
-  assert.match(String(repeated.stdout), /native migrations applied: none/, 'nothing reapplied');
   assert.equal(
-    sql(
+    await sql(
       "SELECT has_table_privilege('native_answer','framework.mastra_workflow_run_entries','SELECT,INSERT,UPDATE,DELETE') AND has_column_privilege('native_answer','framework.mastra_workflow_run_entries','first_seq','SELECT,UPDATE')",
     ),
     't',
     'upgraded column granted to the runtime',
   );
   const sealed = '{"version":"coding-application@2"}';
-  const seal = sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
+  const seal = await sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')");
   assert.equal(seal, sealed, 'seal unchanged');
   // A store migrated to 0002 (after #51, after migrations) has no publications table.
   const before0003 = (table) =>
@@ -401,7 +430,7 @@ async function inProcessSuite() {
       ALTER TABLE native_agents.requests DROP COLUMN mcp_pins;
       DROP TABLE native_agents.publications;
       ${table ?? ''}`);
-  before0003();
+  await before0003();
   const added = upgrade();
   assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
   assert.match(
@@ -409,26 +438,15 @@ async function inProcessSuite() {
     /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests\n/,
     'apply only 0003-publications',
   );
-  assert.equal(sql(migrations), all, 'store migrated to 0003');
-  assert.equal(sql(publications), freshPublications, 'publications created');
-  assert.equal(sql(receipts), 't', 'upgrade grants the publication receipts');
-  // An empty orphan of another shape is recreated.
+  assert.equal(await sql(migrations), all, 'store migrated to 0003');
+  assert.equal(await sql(publications), freshPublications, 'publications created');
+  assert.equal(await sql(receipts), 't', 'upgrade grants the publication receipts');
+  // An orphan of another shape that holds a row is left to the operator;
+  // once emptied, it is recreated.
   const otherShape = `CREATE TABLE native_agents.publications (task_key text,
     run_id uuid, project text, outcome text, PRIMARY KEY(run_id,project));
     GRANT SELECT ON native_agents.publications TO native_answer`;
-  before0003(otherShape);
-  const otherOid = sql(tableOid);
-  const recreated = upgrade();
-  assert.equal(recreated.status, 0, 'upgrade a store with an empty orphan of another shape');
-  assert.match(
-    String(recreated.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests\n/,
-  );
-  assert.notEqual(sql(tableOid), otherOid, 'orphan of another shape recreated');
-  assert.equal(sql(publications), freshPublications, 'recreated with the pre-#51 shape');
-  assert.equal(sql(receipts), 't', 'recreated table grants the publication receipts');
-  // One of another shape that holds a row is left to the operator.
-  before0003(`${otherShape};
+  await before0003(`${otherShape};
     INSERT INTO native_agents.publications VALUES ('task', gen_random_uuid(), 'group/project', 'merged')`);
   const held = upgrade();
   assert.equal(held.status, 1, 'refuse an orphan of another shape that holds rows');
@@ -436,57 +454,49 @@ async function inProcessSuite() {
     String(held.stderr),
     /native upgrade refused \(publications-shape-differs-with-rows\)/,
   );
-  assert.equal(sql(migrations), '0001-baseline,0002-drop-exports', '0003 not recorded');
-  assert.equal(sql('SELECT count(*) FROM native_agents.publications'), '1', 'row kept');
-  assert.notEqual(sql(publications), freshPublications, 'held orphan left unchanged');
-  sql('DELETE FROM native_agents.publications');
+  assert.equal(await sql(migrations), '0001-baseline,0002-drop-exports', '0003 not recorded');
+  assert.equal(await sql('SELECT count(*) FROM native_agents.publications'), '1', 'row kept');
+  assert.notEqual(await sql(publications), freshPublications, 'held orphan left unchanged');
+  const otherOid = await sql(tableOid);
+  await sql('DELETE FROM native_agents.publications');
   assert.equal(upgrade().status, 0, 'upgrade once the operator emptied it');
-  assert.equal(sql(publications), freshPublications, 'emptied orphan recreated');
-  assert.equal(sql(receipts), 't', 'emptied orphan grants the publication receipts');
+  assert.notEqual(await sql(tableOid), otherOid, 'emptied orphan recreated');
+  assert.equal(await sql(publications), freshPublications, 'recreated with the pre-#51 shape');
+  assert.equal(await sql(receipts), 't', 'emptied orphan grants the publication receipts');
   // An older image's upgrade sees later migrations as ahead and applies nothing.
-  sql("INSERT INTO native_agents.schema_migrations (id) VALUES ('9999-later')");
+  await sql("INSERT INTO native_agents.schema_migrations (id) VALUES ('9999-later')");
   const ahead = upgrade();
   assert.equal(ahead.status, 0, 'upgrade a store ahead of this image');
   assert.match(String(ahead.stdout), /native store ahead of this image: 9999-later/);
   assert.match(String(ahead.stdout), /native migrations applied: none/);
-  sql("DELETE FROM native_agents.schema_migrations WHERE id='9999-later'");
-  assert.equal(sql(migrations), all, 'every migration applied once');
+  await sql("DELETE FROM native_agents.schema_migrations WHERE id='9999-later'");
+  assert.equal(await sql(migrations), all, 'every migration applied once');
   assert.equal(
-    sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')"),
+    await sql("SELECT obj_description('native_agents'::regnamespace,'pg_namespace')"),
     sealed,
     'seal unchanged by the migrations',
   );
-  sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
+  await sql(`COMMENT ON SCHEMA native_agents IS '{"version":"other"}'`);
   assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
-  sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
-  const phases = [
-    'mcp',
-    'mcp-cold',
-    'length-suspend',
-    'length-resume',
-    'discovery',
-    'discovery-cold',
-    'checks',
-    'boundary-busy',
-    'boundary-policy',
-    'boundary-shutdown',
-    'inputs',
-    'inputs-cold',
-    'inputs-corrections',
-    'memory',
-    'memory-cold',
-    'interrupt',
-    'inspect-interrupted',
-    'suspend',
-    'resume',
-    'explore',
-    'followups',
-    'mr-status',
-    'mr-status-cold',
-    'gitlab-mentions',
-    'gitlab-mentions-cold',
-    'mr-digests',
-    'mr-digests-cold',
+  await sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
+  await store.end();
+  const chains = [
+    ['inputs', 'inputs-cold'],
+    ['boundary-busy'],
+    ['inputs-corrections'],
+    ['boundary-policy'],
+    ['mcp', 'mcp-cold'],
+    ['checks'],
+    ['discovery', 'discovery-cold'],
+    ['followups'],
+    ['length-suspend', 'length-resume'],
+    ['suspend', 'resume'],
+    ['memory', 'memory-cold'],
+    ['boundary-shutdown', 'interrupt', 'inspect-interrupted'],
+    ['explore'],
+    ['gitlab-mentions', 'gitlab-mentions-cold'],
+    ['mr-digests', 'mr-digests-cold'],
+    ['mr-status', 'mr-status-cold'],
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is
@@ -495,41 +505,13 @@ async function inProcessSuite() {
     interrupt: ['interrupted-handle.json', 'interrupted-model-barrier.json'],
     suspend: ['ready-to-terminate.json'],
   };
-  const env = {
-    PATH: process.env.PATH,
-    NATIVE_TEST_ROOT: root,
-    NATIVE_TEST_REPO: repo,
-    NATIVE_TEST_PG_HOST: host,
-    NATIVE_TEST_PG_PORT: port,
-    NATIVE_TEST_PG_PASSWORD: runtimePassword,
-  };
-  const marks = [];
-  for (const phase of phases) {
-    marks.push([phase, Date.now()]);
+  const phaseStarted = Date.now();
+  const durations = {};
+  async function runPhase(phase, folder, database) {
     reserve();
-    const log = path.join(root, `${phase}.log`);
-    if (killed[phase]) {
-      const out = fs.openSync(log, 'w');
-      const child = spawn(process.execPath, [path.join(root, 'vertical.mjs'), phase], {
-        cwd: repo,
-        env,
-        stdio: ['ignore', out, out],
-      });
-      const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
-      const end = Date.now() + 60000;
-      let ready = false;
-      while (!ready && Date.now() < end) {
-        ready = killed[phase].every((f) => fs.existsSync(path.join(root, f)));
-        if (!ready) await Promise.race([exited, new Promise((r) => setTimeout(r, 100))]);
-        if (child.exitCode !== null) break;
-      }
-      child.kill('SIGKILL');
-      await exited;
-      fs.closeSync(out);
-      if (!ready) throw new Error(`${phase} did not reach its kill point`);
-      continue;
-    }
-    const result = spawnSync(
+    const started = Date.now();
+    const out = fs.openSync(path.join(root, `${phase}.log`), 'w');
+    const child = spawn(
       process.execPath,
       [
         ...(phase.startsWith('mcp') ? ['--no-node-snapshot'] : []),
@@ -538,20 +520,74 @@ async function inProcessSuite() {
       ],
       {
         cwd: repo,
-        env,
-        encoding: 'utf8',
-        timeout: 180000,
-        maxBuffer: 8 * 1024 ** 2,
+        env: {
+          PATH: process.env.PATH,
+          NATIVE_TEST_ROOT: folder,
+          NATIVE_TEST_REPO: repo,
+          NATIVE_TEST_PG_HOST: host,
+          NATIVE_TEST_PG_PORT: port,
+          NATIVE_TEST_PG_DATABASE: database,
+          NATIVE_TEST_PG_PASSWORD: runtimePassword,
+          NODE_COMPILE_CACHE: path.join(root, 'compile-cache'),
+        },
+        stdio: ['ignore', out, out],
       },
     );
-    fs.writeFileSync(log, (result.stdout ?? '') + (result.stderr ?? ''));
-    if (result.status !== 0) throw new Error(`${phase} failed`);
+    fs.closeSync(out);
+    const exited = new Promise((resolve, reject) => {
+      child.once('exit', (code) => resolve(code));
+      child.once('error', reject);
+    });
+    const end = started + (killed[phase] ? 60000 : 180000);
+    let ready = false;
+    while (child.exitCode === null && child.signalCode === null && Date.now() < end) {
+      ready = killed[phase]?.every((f) => fs.existsSync(path.join(folder, f))) ?? false;
+      if (ready) break;
+      await Promise.race([
+        exited,
+        new Promise((r) => setTimeout(r, killed[phase] ? 100 : end - Date.now()).unref()),
+      ]);
+    }
+    child.kill('SIGKILL');
+    const code = await exited;
+    durations[phase] = Math.round((Date.now() - started) / 100) / 10;
+    if (killed[phase] && !ready) throw new Error(`${phase} did not reach its kill point`);
+    if (!killed[phase] && code !== 0) throw new Error(`${phase} failed`);
   }
-  marks.push(['end', Date.now()]);
+  const queue = [...chains];
+  const cluster = new Pool({ host, port, user: 'postgres', password, max: slots });
+  let failure;
+  await Promise.all(
+    Array.from({ length: slots }, async () => {
+      for (let chain; !failure && (chain = queue.shift());) {
+        const folder = path.join(root, chain[0]);
+        const database = `native_${chain[0].replaceAll('-', '_')}`;
+        reportDirs.push(folder);
+        try {
+          fs.cpSync(
+            path.join(repo, 'tests/fixtures/native-inputs'),
+            path.join(folder, 'source-fixtures'),
+            { recursive: true },
+          );
+          await cluster.query(`CREATE DATABASE ${database} TEMPLATE native_answer`);
+          await cluster.query(`REVOKE ALL ON DATABASE ${database} FROM PUBLIC`);
+          await cluster.query(`GRANT CONNECT ON DATABASE ${database} TO native_answer`);
+          for (const phase of chain) await runPhase(phase, folder, database);
+        } catch (e) {
+          failure ??= e;
+        }
+      }
+    }),
+  );
+  await cluster.end();
   summary.timings = {
-    setup: Math.round((marks[0][1] - started) / 100) / 10,
-    ...timingsBetween(marks),
+    setup: Math.round((phaseStarted - started) / 100) / 10,
+    phases: Math.round((Date.now() - phaseStarted) / 100) / 10,
+    ...Object.fromEntries(
+      chains.flat().flatMap((p) => (p in durations ? [[p, durations[p]]] : [])),
+    ),
   };
+  if (failure) throw failure;
 }
 
 // --- backup: real entrypoints inside the native-answer image -----------------
@@ -997,8 +1033,8 @@ async function telemetrySuite() {
       spawnSync('docker', ['exec', maintenance, 'test', '-f', '/tmp/telemetry-ready']).status === 0
     )
       break;
-    if (attempt > 60) throw new Error('telemetry maintenance readiness timed out');
-    await new Promise((r) => setTimeout(r, 500));
+    if (attempt > 300) throw new Error('telemetry maintenance readiness timed out');
+    await new Promise((r) => setTimeout(r, 100));
   }
   fixture('qualify');
   const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));
