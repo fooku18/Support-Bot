@@ -90,6 +90,7 @@ async function stop(child: any) {
   if (child.exitCode === null) child.kill('SIGTERM');
   return child.done;
 }
+const adapterToken = 'a'.repeat(32);
 const secret = 'synthetic-service-token';
 if (phase === 'provision') {
   const child = await launch(
@@ -220,6 +221,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (path === '/internal/installations/TASSEMBLED/token') {
+    assert.equal(req.headers.authorization, `Bearer ${secret}`);
+    assert.equal(req.headers['x-support-agent-adapter-token'], adapterToken);
     json({ teamId: 'TASSEMBLED', botToken: 'xoxb-synthetic-local-only' });
     return;
   }
@@ -523,7 +526,12 @@ async function delivered(e: any) {
   return waitFor(async () => posts.find((p) => p.thread_ts === (e.thread_ts ?? e.ts)));
 }
 try {
-  await launch(`${root}/adapter/index.mjs`, baseEnv, 'adapter', ['--process-env']);
+  await launch(
+    `${root}/adapter/index.mjs`,
+    { ...baseEnv, ADMIN_ADAPTER_TOKEN: adapterToken },
+    'adapter',
+    ['--process-env'],
+  );
   await waitFor(async () => {
     const r = await fetch(`http://127.0.0.1:${adapterPort}/native-authority/ready`, {
       headers: { authorization: `Bearer ${secret}` },

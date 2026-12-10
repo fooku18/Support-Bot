@@ -13,6 +13,7 @@ import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
 import { fakeOidc } from './helpers/fake-oidc.js';
 
+const ADAPTER = 'a'.repeat(32);
 const INTERNAL = 'internal-token-internal-token-internal-token';
 const BOT_TOKEN = 'xoxb-fake-team-token';
 
@@ -114,6 +115,7 @@ describe('admin app', () => {
       uiLoginRequired: true,
       oidc: null,
       internalToken: INTERNAL,
+      adapterToken: ADAPTER,
       secretToken: null,
       codingSecretToken: null,
       storeKey: Buffer.alloc(32, 1),
@@ -1029,11 +1031,30 @@ describe('admin app', () => {
       },
     ]);
     expect(JSON.stringify(document)).not.toContain(BOT_TOKEN);
-    const headers = { authorization: `Bearer ${INTERNAL}` };
-    const token = (await (
-      await fetch(`${base}/internal/installations/T0TEAM1/token`, { headers })
-    ).json()) as { botToken: string };
-    expect(token.botToken).toBe(BOT_TOKEN);
+    config.secretToken = 's'.repeat(32);
+    config.codingSecretToken = 'c'.repeat(32);
+    const authorization = `Bearer ${INTERNAL}`;
+    const route = `${base}/internal/installations/T0TEAM1/token`;
+    for (const extra of [
+      {},
+      { 'x-support-agent-adapter-token': 'wrong' },
+      { 'x-support-agent-adapter-token': INTERNAL },
+      {
+        'x-support-agent-caller': 'runner',
+        'x-support-agent-coding-token': config.codingSecretToken,
+      },
+      { 'x-support-agent-secret-token': config.secretToken },
+    ] as Record<string, string>[]) {
+      const refused = await fetch(route, { headers: { authorization, ...extra } });
+      expect(refused.status).toBe(403);
+      expect(await refused.text()).not.toContain(BOT_TOKEN);
+    }
+    const adapterHeader = { 'x-support-agent-adapter-token': ADAPTER };
+    expect((await fetch(route, { headers: adapterHeader })).status).toBe(401);
+    const headers = { authorization, ...adapterHeader };
+    const released = await fetch(route, { headers });
+    expect(released.status).toBe(200);
+    expect(await released.json()).toEqual({ teamId: 'T0TEAM1', botToken: BOT_TOKEN });
     expect((await fetch(`${base}/internal/installations/T0OTHER/token`, { headers })).status).toBe(
       404,
     );
@@ -1045,9 +1066,14 @@ describe('admin app', () => {
       bot_token_enc: string;
     };
     expect(stored.bot_token_enc).not.toContain(BOT_TOKEN);
-    const audit = (await (await api('/audit')).json()) as { entries: Array<{ action: string }> };
-    expect(audit.entries.map((entry) => entry.action)).toEqual(
-      expect.arrayContaining(['installation.paired', 'installation.token.read']),
+    const audit = (await (await api('/audit')).json()) as {
+      entries: Array<{ action: string; actor: string }>;
+    };
+    expect(audit.entries.filter((entry) => entry.action === 'installation.token.read')).toEqual([
+      expect.objectContaining({ actor: 'adapter' }),
+    ]);
+    expect(audit.entries).toEqual(
+      expect.arrayContaining([expect.objectContaining({ action: 'installation.paired' })]),
     );
   });
 
@@ -2534,6 +2560,7 @@ describe('admin app', () => {
             uiLoginRequired: true,
             oidc: null,
             internalToken: INTERNAL,
+            adapterToken: ADAPTER,
             secretToken: null,
             codingSecretToken: null,
             storeKey: Buffer.alloc(32, 1),

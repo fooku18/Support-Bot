@@ -189,6 +189,7 @@ it.each(discoveryModes)(
         uiLoginRequired: true,
         oidc: null,
         internalToken,
+        adapterToken: 'a'.repeat(32),
         secretToken,
         codingSecretToken: null,
         storeKey: Buffer.alloc(32, 7),

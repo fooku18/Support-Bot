@@ -3,6 +3,10 @@
 The native application uses the settings service as its external settings
 authority. For new production deployments, use [PostgreSQL](#postgresql).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ea974d76fca9a060df48ea20be818fc804895d9d22895c8af42e3f017a1a8b66 -->
+
 ## Compose deployment
 
 `deploy/compose.yaml` runs the settings service as `admin` next to the
@@ -15,6 +19,14 @@ store and needs no reconfiguration, provided `ADMIN_STORE_KEY` and
 `ADMIN_SESSION_KEY` stay the same. Back up the store with the
 [admin snapshot script](../deploy/docker/admin-backup.sh).
 
+Generate a separate random `ADMIN_ADAPTER_TOKEN` of at least 32 characters.
+Supply the same value to settings and the Slack adapter only. The
+installation token endpoint requires both this credential and
+`ADMIN_INTERNAL_TOKEN`, even when tool credential isolation is off. Configure
+the credential before updating and roll both services together.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 ## Kubernetes credential configuration
 
 The settings container reads its startup credentials from environment
@@ -25,6 +37,10 @@ Keep Secret values out of Helm values, ConfigMaps and Git. Limit access
 with RBAC and enable encryption of Kubernetes Secrets at rest.
 [Kubernetes Secret guidance](https://kubernetes.io/docs/concepts/security/secrets-good-practices/)
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:95c48802c031f57f8a5191bc9aff73b254d84cb94d30784e907a8826cca3c5fd -->
+
 | Key                         | Containers that need it                        | Purpose                                                                                                    |
 | --------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `ADMIN_STORE_KEY`           | Settings                                       | 32-byte key as 64 hex characters for encrypted tool credentials and Slack installation tokens              |
@@ -33,9 +49,12 @@ with RBAC and enable encryption of Kubernetes Secrets at rest.
 | `SLACK_CLIENT_SECRET`       | Settings                                       | Slack installation OAuth secret                                                                            |
 | `ADMIN_OIDC_CLIENT_SECRET`  | Settings                                       | Optional. OpenID Connect client secret for [single sign-on](application-settings.md#sign-in)               |
 | `ADMIN_INTERNAL_TOKEN`      | Settings, agent, Slack adapter and CLI runtime | Authenticates calls to the private settings API                                                            |
+| `ADMIN_ADAPTER_TOKEN`       | Settings and Slack adapter only                | Separate credential required to read Slack installation tokens                                             |
 | `ADMIN_SECRET_TOKEN`        | Settings and CLI runtime only                  | Optional. When set, tool credential reads also need it, so the agent and adapter cannot read them          |
 | `ADMIN_CODING_SECRET_TOKEN` | Settings and agent                             | Optional. With `ADMIN_SECRET_TOKEN` set, lets the agent read GitLab credentials (no other kind) for coding |
 | `SLACK_APP_TOKEN`           | Slack adapter                                  | Socket Mode app token                                                                                      |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 For example, this entry belongs in the settings container's `env` list.
 It references a key in an existing Secret.

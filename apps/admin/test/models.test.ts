@@ -41,6 +41,7 @@ describe('parseModelKeys', () => {
     const env: Record<string, string> = {
       ADMIN_PUBLIC_URL: 'https://admin.example.test',
       ADMIN_INTERNAL_TOKEN: 'i'.repeat(32),
+      ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
       ADMIN_STORE_KEY: 'a'.repeat(64),
       ADMIN_SESSION_KEY: 'b'.repeat(64),
       SLACK_CLIENT_ID: 'client',

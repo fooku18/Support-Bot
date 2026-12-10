@@ -17,6 +17,7 @@ import {
 import type { StageLogger } from '../src/logger.js';
 import { handleEnvelope } from '../src/receiver.js';
 
+const ADAPTER_TOKEN = 'a'.repeat(32);
 const ADMIN_TOKEN = 'admin-internal-test-token';
 const TOKEN_A = 'xoxb-team-a-secret-token';
 const TOKEN_B = 'xoxb-team-b-secret-token';
@@ -117,6 +118,10 @@ function fakeAdmin() {
       }
       const token = /^\/internal\/installations\/([A-Z0-9]+)\/token$/.exec(req.url ?? '');
       if (req.method === 'GET' && token !== null) {
+        if (req.headers['x-support-agent-adapter-token'] !== ADAPTER_TOKEN) {
+          res.writeHead(403).end();
+          return;
+        }
         const teamId = token[1] as string;
         state.tokenRequests.push(teamId);
         const listed = state.teams.some((team) => team.teamId === teamId);
@@ -227,6 +232,7 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     const joined = allLogs.join('\n');
     expect(joined).not.toContain('xoxb-');
     expect(joined).not.toContain(ADMIN_TOKEN);
+    expect(joined).not.toContain(ADAPTER_TOKEN);
     await adminServer?.close();
     await slackServer?.close();
   });
@@ -243,6 +249,7 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     const created = new InstallationRegistry({
       adminUrl: adminServer.url,
       adminToken: ADMIN_TOKEN,
+      adapterToken: ADAPTER_TOKEN,
       pollIntervalMs: 60_000,
       slackApiUrl: `${slackServer.url}/api/`,
       log,

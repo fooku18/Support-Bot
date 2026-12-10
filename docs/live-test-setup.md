@@ -232,6 +232,10 @@ part of testing.
 Generate the internal tokens and keys with `openssl rand -hex 32`. Use a
 separate value for each.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:51192c40cca4a22a6529c01a8166978c3fe95198192958051a58b2a895e12d9f -->
+
 | Key                                                                                 | Value                                                                                     |
 | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | `COMPOSE_PROJECT_NAME`                                                              | e.g. `support-agent-test`; lowercase, distinct from any other instance                    |
@@ -247,6 +251,7 @@ separate value for each.
 | `NATIVE_VERTEX_CREDENTIALS_FILE`, `NATIVE_VERTEX_PROJECT`, `NATIVE_VERTEX_LOCATION` | Test service-account JSON, project and location such as `global` when Vertex is active    |
 | `NATIVE_ANTHROPIC_BASE_URL`                                                         | Optional Anthropic-compatible gateway URL; empty calls `api.anthropic.com`                |
 | `SUPPORT_AGENT_SERVICE_TOKEN`, `ADMIN_INTERNAL_TOKEN`, `CLI_RUNTIME_TOKEN`          | Random tokens                                                                             |
+| `ADMIN_ADAPTER_TOKEN`                                                               | Separate random token, at least 32 characters                                             |
 | `SLACK_APP_TOKEN`                                                                   | Test app's `xapp-…` token                                                                 |
 | `SLACK_SOCKET_MODE`                                                                 | Empty or `on`; `off` only for a Studio-only instance that shares a test app (below)       |
 | `MODEL_CATALOG`                                                                     | One JSON array, e.g. `[{"key":"sonnet","route":"anthropic","model":"claude-sonnet-5-5"}]` |
@@ -260,6 +265,8 @@ separate value for each.
 | `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY_FILE`                           | Empty, or the Gemini page reader for `web_fetch` (below); not with the web runtime        |
 | `NATIVE_WEB_FETCH_BASE_URL`                                                         | Empty calls the Gemini API; or a Gemini-compatible gateway's HTTPS base URL on port 443   |
 | `NATIVE_OBSERVABILITY_SOURCE`, `NATIVE_OBSERVABILITY_PASSWORD_FILE`                 | Empty, or see [shared telemetry](native-answer.md#shared-telemetry)                       |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 `web_fetch` needs one page transport, either the Gemini page reader or an
 isolated web runtime, never both.

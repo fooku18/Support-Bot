@@ -13,6 +13,8 @@ export interface AdminConfig {
   oidc: OidcConfig | null;
   /** Bearer credential for /internal/* (the agent and the adapter). */
   internalToken: string;
+  /** Additional credential for installation token reads, held by the Slack adapter. */
+  adapterToken: string;
   /** Second credential for tool secret reads, held only by the cli-runtime; null keeps the internal token alone. */
   secretToken: string | null;
   /** ADMIN_CODING_SECRET_TOKEN: lets the agent (caller runner) read GitLab credentials for coding. */
@@ -165,6 +167,13 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     }
     return Buffer.from(raw, 'hex');
   };
+  const adapterToken = value('ADMIN_ADAPTER_TOKEN');
+  if (adapterToken.length > 0 && adapterToken.length < 32)
+    problems.push('- ADMIN_ADAPTER_TOKEN: must have at least 32 characters');
+  if (adapterToken && [internalToken, secretToken, codingSecretToken].includes(adapterToken))
+    problems.push(
+      '- ADMIN_ADAPTER_TOKEN: must differ from ADMIN_INTERNAL_TOKEN, ADMIN_SECRET_TOKEN and ADMIN_CODING_SECRET_TOKEN',
+    );
   const storeKey = hexKey('ADMIN_STORE_KEY');
   const sessionKey = hexKey('ADMIN_SESSION_KEY');
   const slackClientId = value('SLACK_CLIENT_ID');
@@ -261,6 +270,7 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     uiLoginRequired: uiLogin !== 'false',
     oidc,
     internalToken,
+    adapterToken,
     secretToken,
     codingSecretToken,
     storeKey,

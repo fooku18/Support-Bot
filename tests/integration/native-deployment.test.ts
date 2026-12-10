@@ -36,6 +36,7 @@ function fixture() {
     NATIVE_DB_SUBNET: '172.30.12.0/24',
     SUPPORT_AGENT_SERVICE_TOKEN: 'synthetic-service',
     ADMIN_INTERNAL_TOKEN: 'synthetic-admin',
+    ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
     CLI_RUNTIME_TOKEN: 'synthetic-tool',
     SLACK_APP_TOKEN: 'synthetic-slack',
     MODEL_CATALOG: JSON.stringify([{ key: 'small', route: 'anthropic', model: 'model' }]),
@@ -201,6 +202,15 @@ describe('native deployment conversion', () => {
       expect(base.services[service].environment.NATIVE_ANTHROPIC_BASE_URL).toBe(
         '${NATIVE_ANTHROPIC_BASE_URL:-}',
       );
+  });
+
+  it('shares the installation token credential only between settings and the Slack adapter', () => {
+    const { services } = parse(fs.readFileSync('deploy/compose.yaml', 'utf8'));
+    const consumers = Object.entries<{ environment?: Record<string, string> }>(services)
+      .filter(([, service]) => Object.hasOwn(service.environment ?? {}, 'ADMIN_ADAPTER_TOKEN'))
+      .map(([name]) => name)
+      .sort();
+    expect(consumers).toEqual(['adapter', 'admin']);
   });
 
   it('requires complete isolated fetch transport configuration and selects its private overlay', () => {
