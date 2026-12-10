@@ -29,7 +29,7 @@ import {
   realChildDir,
   removeEntry,
 } from './files.js';
-import { writeChunk, type Git } from './git.js';
+import { GitError, writeChunk, type Git } from './git.js';
 import { ownPath, type RunAs } from './identity.js';
 import { reservedName, type Layout } from './layout.js';
 import type { Logger } from './log.js';
@@ -478,7 +478,11 @@ export class Checkouts {
     const parent = await git
       .run(['rev-parse', '--quiet', '--verify', `${UPLOAD_REF}^{commit}`], { cwd })
       .then((out) => out.toString('utf8').trim())
-      .catch(() => '');
+      .catch((err: unknown) => {
+        // A deadline or other Git failure doesn't mean this is the first upload.
+        if (err instanceof GitError && err.exitCode === 1) return '';
+        throw err;
+      });
     const message = `sandbox upload ${digest}\n`;
     await git.feed(['fast-import', '--quiet'], { cwd }, async (stdin: Writable) => {
       const when = Math.floor(Date.now() / 1000);

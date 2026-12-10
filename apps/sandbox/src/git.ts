@@ -7,9 +7,13 @@ import { spawnIdentity, type RunAs } from './identity.js';
  * the upload bound is a few MiB); git is stopped beyond it, not buffered.
  */
 const MAX_STDOUT_BYTES = 64 * 1024 ** 2;
+const GIT_TIMEOUT_MS = 60_000;
 
 export class GitError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly exitCode: number | null = null,
+  ) {
     super(message);
     this.name = 'GitError';
   }
@@ -55,39 +59,80 @@ export function writeChunk(stdin: Writable, chunk: Buffer | string): Promise<voi
  */
 export function gitRunner(
   runAs: RunAs,
-  base: { path: string; home: string; maxStdoutBytes?: number },
+  base: { path: string; home: string; maxStdoutBytes?: number; timeoutMs?: number },
 ): Git {
   const maxStdout = base.maxStdoutBytes ?? MAX_STDOUT_BYTES;
+  const timeoutMs = base.timeoutMs ?? GIT_TIMEOUT_MS;
   const start = (
     args: readonly string[],
     options: GitOptions,
     write: (stdin: Writable) => Promise<void>,
   ): Promise<Buffer> =>
     new Promise((resolve, reject) => {
-      const child = spawn('git', [...args], {
-        cwd: options.cwd,
-        env: {
-          PATH: base.path,
-          HOME: base.home,
-          LANG: 'C.UTF-8',
-          GIT_CONFIG_NOSYSTEM: '1',
-          GIT_CONFIG_GLOBAL: '/dev/null',
-          GIT_TERMINAL_PROMPT: '0',
-          ...options.env,
+      // Local config is writable by commands. Keep ordinary hooks, the separate
+      // fsmonitor hook and implicit maintenance out of daemon Git operations.
+      const child = spawn(
+        'git',
+        [
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'maintenance.auto=false',
+          ...args,
+        ],
+        {
+          cwd: options.cwd,
+          env: {
+            PATH: base.path,
+            HOME: base.home,
+            LANG: 'C.UTF-8',
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_TERMINAL_PROMPT: '0',
+            ...options.env,
+          },
+          detached: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          ...spawnIdentity(runAs),
         },
-        stdio: ['pipe', 'pipe', 'pipe'],
-        ...spawnIdentity(runAs),
-      });
+      );
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       let outBytes = 0;
       let errBytes = 0;
       let writeError: unknown = null;
       let overflow = false;
+      let finished = false;
+      const killGroup = () => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch {
+          // The group may already have exited.
+        }
+      };
+      const timer = setTimeout(() => {
+        finished = true;
+        killGroup();
+        // A descendant can keep a pipe open after Git exits. Don't make the
+        // checkout lock depend on the child emitting 'close' after the deadline.
+        child.stdin.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        reject(new GitError(`git ${args[0] ?? ''} timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      const finish = () => {
+        if (finished) return false;
+        finished = true;
+        clearTimeout(timer);
+        return true;
+      };
       child.stdout.on('data', (chunk: Buffer) => {
         outBytes += chunk.length;
         if (outBytes <= maxStdout) return void out.push(chunk);
-        if (!overflow) child.kill('SIGKILL');
+        if (!overflow) killGroup();
         overflow = true;
       });
       child.stderr.on('data', (chunk: Buffer) => {
@@ -95,22 +140,27 @@ export function gitRunner(
         errBytes += chunk.length;
       });
       child.stdin.on('error', () => undefined);
-      child.on('error', (error) => reject(new GitError(`git could not start: ${error.message}`)));
-      write(child.stdin).then(
-        () => child.stdin.end(),
-        (error: unknown) => {
-          writeError = error;
-          child.kill('SIGKILL');
-        },
-      );
+      child.on('error', (error) => {
+        if (finish()) reject(new GitError(`git could not start: ${error.message}`));
+      });
+      Promise.resolve()
+        .then(() => write(child.stdin))
+        .then(
+          () => child.stdin.end(),
+          (error: unknown) => {
+            writeError = error;
+            if (!finished) killGroup();
+          },
+        );
       child.on('close', (code) => {
+        if (!finish()) return;
         if (overflow) {
           return reject(new GitError(`git ${args[0] ?? ''} wrote more than ${maxStdout} bytes`));
         }
         if (code === 0 && writeError === null) return resolve(Buffer.concat(out));
         const message = Buffer.concat(err).toString('utf8').trim().slice(0, 2000);
         if (writeError !== null && message === '') return reject(writeError);
-        reject(new GitError(`git ${args[0] ?? ''} failed: ${message || `exit ${code}`}`));
+        reject(new GitError(`git ${args[0] ?? ''} failed: ${message || `exit ${code}`}`, code));
       });
     });
   return {
