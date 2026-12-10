@@ -7,8 +7,9 @@
  */
 
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { Socket, type AddressInfo } from 'node:net';
+import { PassThrough } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { isLiveTopic, LiveFeed, LiveSockets, type LiveOptions } from '../src/live.js';
 
@@ -106,6 +107,25 @@ const open = async (url: string, headers?: Record<string, string>) => {
 };
 
 describe('live socket upgrade', () => {
+  it('refuses an unparseable target before resolving a session', async () => {
+    const resolveSession = vi.fn(() => null);
+    const { sockets } = await serve({ resolveSession });
+    const req = new http.IncomingMessage(new Socket());
+    req.url = '/live';
+    req.headers = { origin: ORIGIN, 'x-forwarded-proto': 'https' };
+    const socket = new PassThrough();
+    const write = vi.spyOn(socket, 'write');
+    const parse = vi.spyOn(URL, 'parse').mockReturnValueOnce(null);
+    try {
+      await sockets.handleUpgrade(req, socket, Buffer.alloc(0));
+    } finally {
+      parse.mockRestore();
+    }
+    expect(write).toHaveBeenCalledWith(expect.stringMatching(/^HTTP\/1\.1 400 Bad Request\r\n/));
+    expect(socket.destroyed).toBe(true);
+    expect(resolveSession).not.toHaveBeenCalled();
+  });
+
   it('refuses wrong paths, missing HTTPS, foreign origins and missing sessions', async () => {
     const { url } = await serve();
     const base = { origin: ORIGIN, 'x-forwarded-proto': 'https', cookie: 'sid=alice' };
