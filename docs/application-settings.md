@@ -113,15 +113,15 @@ of the address (`from`, `to`, `channel=<workspace ID>/<channel ID>`, `tests=1`,
 `tab=models`) and apply to every figure except the answer feedback table, the
 CSV links and the ledger line. All days are UTC.
 
-| Figure         | Meaning                                                                                                                                             |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Run            | One request the agent worked on in Slack. It counts once, on the day of its first model call in the range. Studio chats do not count.               |
-| Thread         | A Slack thread with at least one run in the range.                                                                                                  |
-| Requester      | A person or bot that started a run.                                                                                                                 |
-| Model call     | One call to a model, retries included. A call that failed or was interrupted is "not completed".                                                    |
-| Estimated cost | The sum of the priced agent model steps. Where a step has no price, the figure says how many steps were priced.                                     |
-| Cost per run   | The median over runs whose every step in the range is priced. The page says how many runs were left out because a step has no price or none exists. |
-| Active day     | A UTC day with at least one model call of the channel.                                                                                              |
+| Figure         | Meaning                                                                                                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run            | One run of the agent in Slack: usually one message it took on, but it also starts runs itself (a handoff, a follow-up). It counts once, on the day of its first model call in the range. Studio chats do not count. |
+| Thread         | A Slack thread with at least one run in the range.                                                                                                                                                                  |
+| Requester      | The person or bot a run is attributed to; a run the agent starts itself keeps the requester of the request it continues.                                                                                            |
+| Model call     | One call to a model, retries included. A call that failed or was interrupted is "not completed".                                                                                                                    |
+| Estimated cost | The sum of the priced agent model steps. Where a step has no price, the figure says how many steps were priced.                                                                                                     |
+| Cost per run   | The median over runs whose every step in the range is priced. The page says how many runs were left out because a step has no price or none exists.                                                                 |
+| Active day     | A UTC day with at least one model call of the channel.                                                                                                                                                              |
 
 A value that 90% of the samples stay under is shown only from 20 samples.
 
@@ -142,7 +142,8 @@ To keep a channel used for trials out of the figures, mark it on
 leaves test channels out unless **Include test channels** is on or the channel
 itself is chosen. The mark is available for a saved channel, is written to the
 audit log, changes no configuration version and stays when the channel is
-disabled and enabled again.
+disabled and enabled again. Removing the saved channel removes the mark; its
+earlier runs then count again until the channel is saved and marked once more.
 
 `GET /api/costs` and `/costs.csv` return the ledger grouped by `day`, `channel`,
 `mode`, `model` or `route` for a date range. They ignore the channel and test
