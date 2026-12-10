@@ -122,3 +122,60 @@ it('admits only current public hosts and expires the last successful list during
     upstream.close();
   }
 });
+
+it('limits connections by normalized destination and releases capacity on close', async () => {
+  const upstream = net.createServer();
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const policy = mcpDestinationPolicy({});
+  const { server } = mcpConnectServer(
+    parseCidr('127.0.0.0/8')!,
+    { require: () => {} },
+    {
+      ...policy,
+      resolve: (host) => policy.resolve(host, async () => [{ address: '1.1.1.1', family: 4 }]),
+    },
+    () => {},
+    async () => {
+      const socket = net.connect((upstream.address() as net.AddressInfo).port, '127.0.0.1');
+      await once(socket, 'connect');
+      return socket;
+    },
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const clients: net.Socket[] = [];
+  const proxySockets: net.Socket[] = [];
+  server.on('connection', (socket) => proxySockets.push(socket));
+  const connect = (hostname: string) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1',
+        port: (server.address() as net.AddressInfo).port,
+        method: 'CONNECT',
+        path: hostname + ':443',
+      });
+      req.once('error', reject);
+      req.once('connect', (res, socket) => {
+        clients.push(socket);
+        resolve(res.statusCode);
+      });
+      req.end();
+    });
+  try {
+    expect(await connect('one.example')).toBe(200);
+    expect(await Promise.all(Array.from({ length: 15 }, () => connect('one.example')))).toEqual(
+      Array(15).fill(200),
+    );
+    expect(await connect('ONE.example.')).toBe(503);
+    expect(await connect('other.example')).toBe(200);
+    const closed = once(proxySockets[0]!, 'close');
+    clients[0]!.destroy();
+    await closed;
+    expect(await connect('one.example')).toBe(200);
+  } finally {
+    clients.forEach((socket) => socket.destroy());
+    server.close();
+    upstream.close();
+  }
+});
