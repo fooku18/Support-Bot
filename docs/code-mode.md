@@ -26,8 +26,18 @@ Limits per run, in
 | Memory | 64 MiB | `RangeError: Array buffer allocation failed`, or the isolate is disposed: "disposed … due to memory limit" |
 | Stack  | V8     | `RangeError: Maximum call stack size exceeded`, e.g. on recursion                                          |
 
-A script may make at most 50 read calls; further calls are refused. A result
-with logs above 48 000 bytes is refused as `OutputLimitError`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b0010b7f65f4cd7f04b07c9232415f17dae41a9980c2a265c82ab2af9531255f -->
+
+A script may make at most 50 read calls; further calls are refused. The
+isolate captures up to 256 console entries and 48 000 UTF-8 bytes per run.
+An empty entry costs one byte. If either limit is exceeded, capture stops and
+a completed run returns `OutputLimitError`. The same error applies when the
+serialized result and logs together exceed 48 000 bytes. Logs cross with the
+result, so a timed-out or disposed isolate does not return partial logs.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Each `external_*` call resolves to `{ ok: true, data }` with the parsed JSON
 of a successful read, or to `{ ok, output }` with the text of a non-JSON

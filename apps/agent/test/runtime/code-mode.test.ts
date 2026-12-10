@@ -292,4 +292,33 @@ describe('Code Mode in isolated-vm', () => {
       error: { name: 'TimeoutError', message: 'Code Mode execution timed out after 300ms' },
     });
   });
+
+  it('enforces console quotas in the isolate and resets them for each run', async () => {
+    const f = setup({ ...CODE_MODE_LIMITS, maxLogBytes: 6, maxLogLines: 2 });
+    expect(await f.run(`console.info('é😀'); return 'ok';`)).toMatchObject({
+      success: true,
+      result: 'ok',
+      logs: ['é😀'],
+    });
+    for (const log of [
+      `console.error('é😀!');`,
+      `console.log(); console.info(); console.warn();`,
+    ]) {
+      const result = await f.run(`
+        ${log}
+        let attempted = false;
+        console.log({ toJSON() { attempted = true; return 'unexpected'; } });
+        if (attempted) await external_get_project({ project: 'g/p' });
+        return 'ok';
+      `);
+      expect(result).toMatchObject({ success: false, error: { name: 'OutputLimitError' } });
+      expect(result.logs).toBeUndefined();
+    }
+    expect(f.calls).toEqual([]);
+    expect(await f.run(`console.log('again'); return 'ok';`)).toMatchObject({
+      success: true,
+      result: 'ok',
+      logs: ['again'],
+    });
+  });
 });
