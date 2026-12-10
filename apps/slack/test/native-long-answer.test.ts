@@ -117,6 +117,7 @@ async function setup(
     NATIVE_APPLICATION_URL: 'http://application',
     ADMIN_URL: 'http://admin',
     ADMIN_INTERNAL_TOKEN: 'synthetic-admin',
+    ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
     SLACK_APP_TOKEN: 'synthetic-app',
     NATIVE_ADAPTER_PORT: '0',
     NATIVE_BIND_HOST: '127.0.0.1',

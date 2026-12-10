@@ -160,6 +160,7 @@ async function setup(
     NATIVE_APPLICATION_URL: 'http://application',
     ADMIN_URL: 'http://admin',
     ADMIN_INTERNAL_TOKEN: 'synthetic-admin',
+    ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
     SLACK_APP_TOKEN: 'synthetic-app',
     NATIVE_ADAPTER_PORT: '0',
     NATIVE_BIND_HOST: '127.0.0.1',
@@ -204,6 +205,25 @@ async function setup(
     historyReads,
   };
 }
+
+it('checks Studio sender authority without fetching a source thread or returning a credential', async () => {
+  const originChannel = { ...open };
+  const { post, identity, originReads } = await setup({
+    originChannel,
+    trustedBotSenders: [{ teamId: 'T1', botId: 'BOPS', channelIds: ['C1'] }],
+  });
+  const route = '/native-authority/studio';
+  const sender = { ...identity, userId: 'BOPS' };
+  expect((await post(route, sender, 'wrong')).status).toBe(401);
+  const allowed = await post(route, sender);
+  expect(allowed.status).toBe(200);
+  expect(await allowed.json()).toEqual({ ok: true });
+  expect((await post(route, { ...sender, userId: 'BOTHER' })).status).toBe(503);
+  expect((await post(route, { ...sender, installationId: 'UOLD' })).status).toBe(503);
+  originChannel.is_ext_shared = true;
+  expect((await post(route, sender)).status).toBe(503);
+  expect(originReads).toEqual([]);
+});
 
 describe('linked message reads', () => {
   it('returns the attachments of every earlier message, the first message first, then newest', async () => {

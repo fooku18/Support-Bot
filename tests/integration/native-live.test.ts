@@ -399,6 +399,7 @@ function fixture() {
     NATIVE_DB_SUBNET: '172.30.12.0/24',
     SUPPORT_AGENT_SERVICE_TOKEN: 'synthetic-service',
     ADMIN_INTERNAL_TOKEN: 'synthetic-admin',
+    ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
     CLI_RUNTIME_TOKEN: 'synthetic-cli',
     SLACK_APP_TOKEN: 'synthetic-app',
     MODEL_CATALOG: JSON.stringify([

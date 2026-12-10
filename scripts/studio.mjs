@@ -433,7 +433,6 @@ try {
           }
         : {}),
       EGRESS_PROXY_URL: 'http://egress-tools:3128',
-      STUDIO_SLACK_PROXY_URL: 'http://egress:3128',
       MODEL_CATALOG: d.env.MODEL_CATALOG,
       MODEL_DEFAULT_KEY: d.env.MODEL_DEFAULT_KEY,
       ...(d.overrides.NATIVE_MODEL_STUB === '1' ? { NATIVE_MODEL_STUB: '1' } : {}),

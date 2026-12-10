@@ -236,6 +236,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   const installations = new InstallationRegistry({
     adminUrl: privateUrl(required(env, 'ADMIN_URL')),
     adminToken: required(env, 'ADMIN_INTERNAL_TOKEN'),
+    adapterToken: required(env, 'ADMIN_ADAPTER_TOKEN'),
     pollIntervalMs: 2000,
     slackApiUrl: env.SLACK_API_URL,
     boundedReadRetries: true,
@@ -568,6 +569,17 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // any more. Any other run's check passes it as before.
         const mention = typeof body?.mention === 'object' && body.mention !== null;
         if ((await authority(body, true, mention)).deleted && mention) throw new AuthorityDenied();
+        result = { ok: true };
+      } else if (req.url === '/native-authority/studio') {
+        // Studio has a local conversation and no Slack source message.
+        if (typeof body.userId !== 'string' || !/^B[A-Z0-9]+$/.test(body.userId))
+          throw new Error('test sender refused');
+        await installations.syncOnce();
+        const installation = resolve(body);
+        await assertPrivateWorkspaceChannel(installation.slack, body.channelId);
+        if (!(await isChannelMember(installation, body.channelId, body.userId)))
+          throw new Error('test membership revoked');
+        if (resolve(body) !== installation) throw new Error('installation replaced');
         result = { ok: true };
       } else if (req.url === '/native-authority/request-text') {
         const { source } = await authority(body);

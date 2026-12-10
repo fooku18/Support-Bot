@@ -694,6 +694,9 @@ export function createApp(deps: AppDeps): AdminApp {
     }
     const token = /^\/internal\/installations\/([A-Z0-9]+)\/token$/.exec(req.path);
     if (req.method === 'GET' && token !== null) {
+      const adapterToken = req.headers['x-support-agent-adapter-token'];
+      if (typeof adapterToken !== 'string' || !safeEqual(adapterToken, config.adapterToken))
+        throw new HttpError(403, 'adapter credential required');
       const teamId = token[1] as string;
       const botToken = await store.transaction(async () => {
         const token = TEAM_ID.test(teamId) ? await store.botToken(teamId) : null;

@@ -249,7 +249,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 <!-- coderabbit-ai-generated-section:v1:70055c4c6d87fb18c2f84ef2865d7f91a733fee0865f13745a06352bfd7ffebf -->
 
-- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/studio.test.ts` checks allowed chat and observability operations, the HTTP body limit, and delivery of the stock UI assets. T3 `npm run test:native:integration -- --suite telemetry --image-tag "$support_agent_test_image_tag"` checks telemetry storage and Studio reads. Set `support_agent_test_image_tag` to the tag of the local `native-answer` image built from the checkout. The browser flow is manual. [Studio tests](../apps/agent/test/application/studio.test.ts) · [T3 image setup](testing.md#t3) · [Manual trace steps](mastra-studio.md#metrics-traces-and-logs)
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/studio.test.ts` checks allowed chat and observability operations, the HTTP body limit, and delivery of the stock UI assets. The [Slack adapter tests](../apps/slack/test/native-message-reads.test.ts) check Studio sender authority, including refusal for shared channels and sender or installation changes. T3 `npm run test:native:integration -- --suite telemetry --image-tag "$support_agent_test_image_tag"` checks telemetry storage and Studio reads. Set `support_agent_test_image_tag` to the tag of the local `native-answer` image built from the checkout. The browser flow is manual. [Studio tests](../apps/agent/test/application/studio.test.ts) · [T3 image setup](testing.md#t3) · [Manual trace steps](mastra-studio.md#metrics-traces-and-logs)
 
   **Live acceptance.** No gateway scenario exercises the Studio browser flow. Record manual evidence for that flow and use the Slack test app for Slack transport evidence.
 
@@ -261,6 +261,6 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 <!-- coderabbit-ai-generated-section:v1:2b1f56f9f1c725c5d46d985d86e7f7b8d0fc31efc43bce7a5bebc920a0313a50 -->
 
-- **Boundaries.** Studio has its own conversation state and accepts inline attachments in JSON. It refuses attachments by remote URL. Slack reactions, attachments, thread participation, and delivery require the Slack test app. After configuration changes, restart Studio and use a fresh chat. [Shared configuration](mastra-studio.md#what-is-shared) · [Slack boundary](mastra-studio.md#differences-from-slack)
+- **Boundaries.** Studio has its own conversation state and accepts inline attachments in JSON. It refuses attachments by remote URL. The Slack adapter checks sender access and keeps the installation credential. Slack reactions, attachments, thread participation, and delivery require the Slack test app. After configuration changes, restart Studio and use a fresh chat. [Shared configuration](mastra-studio.md#what-is-shared) · [Slack boundary](mastra-studio.md#differences-from-slack)
 
 <!-- /coderabbit-ai-generated:v1 -->

@@ -61,6 +61,7 @@ describe('native-only adapter startup', () => {
         SERVICE_TOKEN: 'synthetic-legacy-token',
         ADMIN_URL: url,
         ADMIN_INTERNAL_TOKEN: 'synthetic-admin-token',
+        ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
         SLACK_APP_TOKEN: 'xapp-synthetic',
         SLACK_API_URL: `${url}/api/`,
       });

@@ -50,6 +50,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
   const settings: Record<string, string> = {
     ADMIN_PUBLIC_URL: 'https://admin.example.test',
     ADMIN_INTERNAL_TOKEN: 'synthetic-internal-token'.repeat(2),
+    ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
     ADMIN_STORE_KEY: key.toString('hex'),
     ADMIN_SESSION_KEY: randomBytes(32).toString('hex'),
     ADMIN_STUDIO_URL: 'https://studio.example.test',

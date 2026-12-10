@@ -171,6 +171,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     'NATIVE_MCP_ADMIN_SUBNET',
     'SUPPORT_AGENT_SERVICE_TOKEN',
     'ADMIN_INTERNAL_TOKEN',
+    'ADMIN_ADAPTER_TOKEN',
     'CLI_RUNTIME_TOKEN',
     'GITLAB_HOSTS',
     'ADMIN_PUBLIC_URL',

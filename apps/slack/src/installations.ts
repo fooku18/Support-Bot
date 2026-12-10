@@ -42,6 +42,7 @@ export interface InstallationRegistryOptions {
   adminUrl: string;
   /** Bearer credential for the admin service's internal API. */
   adminToken: string;
+  adapterToken: string;
   pollIntervalMs: number;
   log: StageLogger;
   /** Test-only fake Slack Web API base URL (synthetic qualification only). */
@@ -95,6 +96,7 @@ export class InstallationRegistry implements InstallationLookup {
   private etag: string | undefined;
   private version: number | undefined;
   private lastSyncAt: number | undefined;
+  private syncInFlight: Promise<void> | undefined;
   private failing = false;
   private timer: NodeJS.Timeout | undefined;
   private stopped = true;
@@ -193,7 +195,14 @@ export class InstallationRegistry implements InstallationLookup {
    * setups (token fetch, auth.test) run in the background so a slow Slack
    * call never delays removals; `settled()` awaits them.
    */
-  async syncOnce(): Promise<void> {
+  syncOnce(): Promise<void> {
+    // A request for a fresh authority check can overlap the periodic poll.
+    return (this.syncInFlight ??= this.syncDocument().finally(() => {
+      this.syncInFlight = undefined;
+    }));
+  }
+
+  private async syncDocument(): Promise<void> {
     const headers: Record<string, string> = {};
     if (this.etag !== undefined) headers['if-none-match'] = this.etag;
     const response = await this.adminFetch('/internal/config', { headers });
@@ -353,7 +362,10 @@ export class InstallationRegistry implements InstallationLookup {
   }
 
   private async fetchToken(teamId: string): Promise<string> {
-    const response = await this.adminFetch(`/internal/installations/${teamId}/token`, {});
+    const response = await this.adminFetch(`/internal/installations/${teamId}/token`, {
+      headers: { 'x-support-agent-adapter-token': this.options.adapterToken },
+      redirect: 'error',
+    });
     if (response.status !== 200) {
       throw new InstallationSetupError(`bot token request answered HTTP ${response.status}`);
     }
@@ -375,12 +387,18 @@ export class InstallationRegistry implements InstallationLookup {
 
   private async adminFetch(
     path: string,
-    init: { method?: string; headers?: Record<string, string>; body?: string },
+    init: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      redirect?: RequestInit['redirect'];
+    },
   ): Promise<Response> {
     return await fetch(`${this.options.adminUrl}${path}`, {
       method: init.method ?? 'GET',
       headers: { ...init.headers, authorization: `Bearer ${this.options.adminToken}` },
       body: init.body,
+      redirect: init.redirect,
       signal: AbortSignal.timeout(this.options.requestTimeoutMs ?? 10_000),
     });
   }

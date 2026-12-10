@@ -172,7 +172,7 @@ YAML
 run --entrypoint sh "$image" -ec '
   export ADMIN_DB=/tmp/settings.sqlite ADMIN_PUBLIC_URL=https://admin.invalid
   export ADMIN_STORE_KEY=$(printf "%064d" 1) ADMIN_SESSION_KEY=$(printf "%064d" 2)
-  export ADMIN_INTERNAL_TOKEN=$(printf "%032d" 3)
+  export ADMIN_INTERNAL_TOKEN=$(printf "%032d" 3) ADMIN_ADAPTER_TOKEN=$(printf "%032d" 4)
   export SLACK_CLIENT_ID=fixture SLACK_CLIENT_SECRET=fixture
   support-agent admin &
   child=$!

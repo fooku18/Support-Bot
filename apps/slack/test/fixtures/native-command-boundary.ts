@@ -12,6 +12,7 @@ import { SlackApi } from '../../../admin/src/slack.js';
 
 const root = process.env.COMMAND_BOUNDARY_ROOT!;
 const entrypoint = process.env.COMMAND_BOUNDARY_ADAPTER!;
+const adapterToken = 'a'.repeat(32);
 const internal = 'synthetic-command-boundary-internal';
 const database = { path: path.join(root, 'admin.sqlite') };
 const store = await AdminStore.open(database, Buffer.alloc(32, 1));
@@ -192,6 +193,7 @@ try {
   const config = {
     publicUrl: 'https://admin.example.test',
     internalToken: internal,
+    adapterToken,
     secretToken: null,
     codingSecretToken: null,
     storeKey: Buffer.alloc(32, 1),
@@ -235,6 +237,7 @@ try {
       NATIVE_APPLICATION_URL: application,
       ADMIN_URL: admin,
       ADMIN_INTERNAL_TOKEN: internal,
+      ADMIN_ADAPTER_TOKEN: adapterToken,
       SLACK_APP_TOKEN: 'xapp-synthetic-only',
       SLACK_API_URL: `${slackUrl}/api/`,
       NATIVE_ADAPTER_PORT: '0',

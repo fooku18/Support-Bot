@@ -5,6 +5,7 @@ import { html, page } from '../src/views/html.js';
 const settings: Record<string, string> = {
   ADMIN_PUBLIC_URL: 'https://admin.example.test',
   ADMIN_INTERNAL_TOKEN: 'i'.repeat(32),
+  ADMIN_ADAPTER_TOKEN: 'a'.repeat(32),
   ADMIN_STORE_KEY: 'a'.repeat(64),
   ADMIN_SESSION_KEY: 'b'.repeat(64),
   SLACK_CLIENT_ID: 'synthetic-client',
@@ -82,6 +83,28 @@ describe('secret read token', () => {
     expect(() => load('short')).toThrow(/ADMIN_SECRET_TOKEN/);
     expect(() => load('placeholder')).toThrow(/ADMIN_SECRET_TOKEN/);
     expect(() => load('i'.repeat(32))).toThrow(/differ from ADMIN_INTERNAL_TOKEN/);
+  });
+});
+
+describe('adapter credential', () => {
+  it('requires a separate token for installation reads', () => {
+    const load = (adapter: string | undefined) => {
+      const env: Record<string, string | undefined> = {
+        ...settings,
+        ADMIN_ADAPTER_TOKEN: adapter,
+        ADMIN_SECRET_TOKEN: 's'.repeat(32),
+        ADMIN_CODING_SECRET_TOKEN: 'c'.repeat(32),
+      };
+      return loadConfig((name) => env[name]);
+    };
+    expect(load(` ${'a'.repeat(32)} `).adapterToken).toBe('a'.repeat(32));
+    for (const invalid of [
+      undefined,
+      'short',
+      'placeholder',
+      ...['i', 's', 'c'].map((c) => c.repeat(32)),
+    ])
+      expect(() => load(invalid)).toThrow(/ADMIN_ADAPTER_TOKEN/);
   });
 });
 
