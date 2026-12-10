@@ -18,7 +18,7 @@
  * inputs and prints the results as JSON. A quicker check: copy the 79f4c4a
  * file over `src/transfer.ts`; this test still passes.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -231,6 +231,26 @@ describe('golden refusals', () => {
   };
 
   const file = { kind: 'file', mode: '100644', size: 1, sha256: sha('x') };
+
+  it('closes the staging file if applying executable permissions fails', async () => {
+    const wire = crafted([{ ...file, mode: '100755', path: 'run.sh' }], ['x']);
+    const failure = new Error('cannot set executable permissions');
+    const chmod = vi.spyOn(fs, 'fchmodSync').mockImplementationOnce(() => {
+      throw failure;
+    });
+    const close = vi.spyOn(fs, 'closeSync');
+    try {
+      await expect(decodeTreeStream(replay([wire]), dest, GOLDEN_POLICY, 'checkout')).rejects.toBe(
+        failure,
+      );
+      expect(chmod).toHaveBeenCalledTimes(1);
+      expect(close.mock.calls).toEqual([[chmod.mock.calls[0]?.[0]]]);
+    } finally {
+      close.mockRestore();
+      chmod.mockRestore();
+    }
+  });
+
   const link = (entryPath: string, target: string) => ({
     kind: 'symlink',
     path: entryPath,
