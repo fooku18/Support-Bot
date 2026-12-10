@@ -21,6 +21,7 @@
 
 import {
   GITLAB_LOCKED_WRITES,
+  hasDescriptionQuickAction,
   isDraftMergeRequest,
   isGitlabWriteOperation,
   mergeRequestTitle,
@@ -1020,7 +1021,15 @@ export async function sendGitlabRequest(
       httpStatus: null,
       output: '',
       truncated: false,
-      error: 'GitLab request not sent: its time ran out first',
+      error: 'GitLab request not sent: the call ran out of time',
+      unsent: true,
+    };
+  // Check the complete outgoing description, including any content preserved
+  // from a GitLab read. GitLab can apply quick actions as the token's user.
+  const description = request.body?.kind === 'json' ? request.body.value.description : undefined;
+  if (typeof description === 'string' && hasDescriptionQuickAction(description))
+    return {
+      ...failed(null, 'GitLab request not sent: description contains a line starting with a slash'),
       unsent: true,
     };
   const payload = request.body === null ? null : requestBody(request.body);

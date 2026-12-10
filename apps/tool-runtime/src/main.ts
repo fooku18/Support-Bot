@@ -940,7 +940,7 @@ export async function handleGitlab(
   } catch {
     return refuse('GitLab request refused: outside the pinned API surface');
   }
-  if (outcome.unsent === true) return refuse('GitLab request not sent: the call ran out of time');
+  if (outcome.unsent === true) return refuse(outcome.error ?? 'GitLab request not sent');
   if (outcome.textMeta !== undefined)
     return { ...outcome, output: redactTraceOutput(outcome.output) };
   // A repository file arrives base64-encoded: decode it before redaction,
