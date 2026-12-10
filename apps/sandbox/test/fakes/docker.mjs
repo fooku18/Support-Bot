@@ -11,7 +11,10 @@ import path from 'node:path';
 
 const [defaultSocket, recordDir, ...args] = process.argv.slice(2);
 const socketPath = process.env.DOCKER_HOST?.replace('unix://', '') || defaultSocket;
-fs.appendFileSync(path.join(recordDir, 'cli-args.log'), `${JSON.stringify({ args })}\n`);
+fs.appendFileSync(
+  path.join(recordDir, 'cli-args.log'),
+  `${JSON.stringify({ args, socketPath, dockerConfig: process.env.DOCKER_CONFIG })}\n`,
+);
 
 const request = http.request({ socketPath, path: '/cli', method: 'POST' }, (res) => {
   if (args[0] === 'events') {

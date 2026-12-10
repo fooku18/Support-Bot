@@ -9,6 +9,7 @@
  * `DELETE /v1/compose-overrides` (additive: an older agent never calls
  * them). Protocol 3 reserves the acceptance scratch directory and adds media import.
  * Protocol 4 adds the tree digest of the walk to a complete `changes` answer.
+ * Protocol 5 moves static lifecycle Docker cleanup into the daemon.
  * The agent and sandbox images are built from the same commit; the agent
  * refuses a daemon with another protocol (the pod is deleted).
  *
@@ -17,7 +18,7 @@
  * `x-envoy-*` are ignored. No request is silent for 30 s or more: long work
  * is start-then-poll (`POST` returns an id at once, `GET` polls), and a
  * synchronous call that may take longer (a tree upload, a checkout's
- * changes, a git bundle, a screenshot, a video, a Docker check, a file
+ * changes, a git bundle, a screenshot, a video, a Docker check or cleanup, a file
  * removal, copy or grep) answers 200 at once with an NDJSON body: `{}`
  * keep-alive lines at most 15 s apart, then exactly one final line,
  * `{"result": …}` or `{"error": {"code", "message"}}`. Errors of plain JSON
@@ -27,7 +28,10 @@
 import type { TransferPolicy, WorkChangeBounds } from '../../tree-transfer/src/transfer.js';
 
 /** Integer the agent and the daemon must agree on; a mismatch deletes the pod. */
-export const SANDBOX_PROTOCOL = 4;
+export const SANDBOX_PROTOCOL = 5;
+
+/** `POST /v1/docker/cleanup/<mode>`: the static provider's Docker lifecycle. */
+export type DockerCleanupMode = 'suspend' | 'reset';
 /** The daemon listens here, only after dockerd is ready. */
 export const SANDBOX_PORT = 8080;
 /** Media type of a checkout upload (`PUT /v1/checkouts/<slug>/tree`). */

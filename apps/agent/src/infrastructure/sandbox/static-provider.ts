@@ -21,7 +21,7 @@
  * - Retention never closes it: one old thread must not wipe the sandbox of
  *   the thread that runs now. There is no idle sweep; a cancel suspends.
  */
-import { SANDBOX_PROTOCOL, SENTINEL_CONTAINER } from '../../../../sandbox/src/protocol.js';
+import { SANDBOX_PROTOCOL } from '../../../../sandbox/src/protocol.js';
 import type { StageLogger } from '../logger.js';
 import { systemClock, type Clock } from './clock.js';
 import {
@@ -52,32 +52,6 @@ export interface StaticResetReport {
   media: number;
   composeOverrides: number;
 }
-
-/** Bound of the Docker commands of a suspend or a reset. */
-const DOCKER_COMMAND_TIMEOUT_MS = 180_000;
-
-/** IDs of every container but the sentinel (`-a`: also the stopped ones). */
-const otherContainers = (all: boolean) =>
-  `docker ps ${all ? '-a ' : ''}--no-trunc --format '{{.ID}} {{.Names}}' | awk '$2 != "${SENTINEL_CONTAINER}" { print $1 }'`;
-
-/** Counts the IDs in `$ids`; prints `containers=<n>` last. */
-const COUNT = 'n=0; for id in $ids; do n=$((n + 1)); done';
-
-/** The suspend's Docker part: every container but the sentinel stops; nothing is removed. */
-export const STATIC_SUSPEND_SCRIPT = `set -euo pipefail
-ids=$(${otherContainers(false)})
-${COUNT}
-if [ "$n" -gt 0 ]; then docker stop $ids > /dev/null; fi
-echo "containers=$n"`;
-
-/** The close's Docker part: those containers go, then unused named volumes and networks. */
-export const STATIC_RESET_SCRIPT = `set -euo pipefail
-ids=$(${otherContainers(true)})
-${COUNT}
-if [ "$n" -gt 0 ]; then docker rm --force $ids > /dev/null; fi
-docker volume prune --all --force > /dev/null
-docker network prune --force > /dev/null
-echo "containers=$n"`;
 
 export class StaticSandboxProvider implements SandboxProvider {
   readonly kind = 'static' as const;
@@ -165,23 +139,11 @@ export class StaticSandboxProvider implements SandboxProvider {
     return [];
   }
 
-  /** Runs a fixed script in the sandbox; its last line is `containers=<n>`. */
-  private async docker(daemon: DaemonClient, script: string, what: string): Promise<number> {
-    const result = await daemon.exec({ command: script, timeoutMs: DOCKER_COMMAND_TIMEOUT_MS });
-    const count = /containers=(\d+)\s*$/.exec(result.output);
-    if (result.exitCode !== 0 || count === null)
-      throw new SandboxError(
-        'unavailable',
-        `the static sandbox's ${what} failed: ${result.timedOut ? 'timed out' : `exit ${result.exitCode ?? result.signal}`}: ${result.output.trim().slice(-300)}`,
-      );
-    return Number(count[1]);
-  }
-
   /** Stops every process and every container but the sentinel; the volume stays. */
   async suspend(workspaceId: string): Promise<void> {
     const daemon = this.client();
     const processes = await daemon.stopAllProcesses();
-    const containers = await this.docker(daemon, STATIC_SUSPEND_SCRIPT, 'suspend');
+    const containers = await daemon.dockerCleanup('suspend');
     for (const holder of [...this.holders, workspaceId]) this.suspended.add(holder);
     this.holders.clear();
     this.options.log.info(
@@ -206,7 +168,7 @@ export class StaticSandboxProvider implements SandboxProvider {
     await this.ready(signal);
     const daemon = this.client();
     const processes = await daemon.stopAllProcesses();
-    const containers = await this.docker(daemon, STATIC_RESET_SCRIPT, 'reset');
+    const containers = await daemon.dockerCleanup('reset', signal);
     let checkouts = 0;
     for (const slug of Object.keys((await daemon.workspace(signal)).checkouts))
       if (await daemon.removeCheckout(slug, signal)) checkouts += 1;

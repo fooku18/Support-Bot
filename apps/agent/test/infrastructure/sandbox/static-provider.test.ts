@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SENTINEL_CONTAINER } from '../../../../sandbox/src/protocol.js';
-import { cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
+import { call, cleanupHarnesses, harness, TOKEN } from '../../../../sandbox/test/helpers.js';
 import { runSandboxReset } from '../../../src/bootstrap/sandbox-reset.js';
 import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import type { SandboxProvider } from '../../../src/infrastructure/sandbox/provider.js';
@@ -51,7 +51,7 @@ async function fixture() {
   expect(h.cli('run', '--detach', '--name', 'app', 'app:1').code).toBe(0);
   const containers = () =>
     Object.fromEntries(h.engine().containers.map((c) => [c.name ?? c.id, c.running]));
-  return { h, provider, client, logs, processId, uploaded, containers };
+  return { h, daemon, provider, client, logs, processId, uploaded, containers };
 }
 
 describe('static provider lifecycle', () => {
@@ -60,7 +60,7 @@ describe('static provider lifecycle', () => {
     await provider.reconcile();
     const first = await provider.acquire(WS1);
     expect(await new DaemonClient(first.endpoint, first.token).health()).toMatchObject({
-      protocol: 4,
+      protocol: 5,
     });
     expect(first).toMatchObject({ resumed: false, adopted: false, podName: null, claimUid: null });
     await provider.suspend(WS1);
@@ -122,6 +122,58 @@ describe('static provider lifecycle', () => {
     );
     // Images stay as a cache.
     expect(f.h.engine().images.some((image) => image.tags.includes('app:1'))).toBe(true);
+  });
+
+  it('uses the daemon Docker configuration and socket for every lifecycle command', async () => {
+    const f = await fixture();
+    const config = await f.client.exec({
+      command: `printf '%s' '{"currentContext":"task-selected"}' > "$DOCKER_CONFIG/config.json"`,
+      timeoutMs: 5_000,
+    });
+    expect(config.exitCode).toBe(0);
+    expect(
+      (await call(f.daemon, 'POST', '/v1/docker/cleanup/reset', { token: 'wrong' })).status,
+    ).toBe(401);
+    await f.provider.suspend(WS1);
+    expect((await f.provider.reset()).containers).toBe(1);
+    const lifecycleCalls = fs
+      .readFileSync(path.join(f.h.record, 'cli-args.log'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(
+        (line) => JSON.parse(line) as { args: string[]; socketPath: string; dockerConfig: string },
+      )
+      .filter(({ args }) => ['ps', 'stop', 'rm', 'volume', 'network'].includes(args[0] ?? ''));
+    expect(lifecycleCalls.map(({ args }) => args[0])).toEqual([
+      'ps',
+      'stop',
+      'ps',
+      'rm',
+      'volume',
+      'network',
+    ]);
+    for (const invocation of lifecycleCalls) {
+      expect(invocation).toMatchObject({
+        socketPath: path.join(f.h.root, 'docker.sock'),
+        dockerConfig: path.join(f.h.workspace, '.sandbox', 'docker-cli'),
+      });
+    }
+  });
+
+  it('propagates a cleanup failure without reporting a suspend', async () => {
+    const f = await fixture();
+    const binary = path.join(f.h.root, 'real-docker');
+    fs.renameSync(binary, `${binary}.disabled`);
+    try {
+      await expect(f.provider.suspend(WS1)).rejects.toMatchObject({
+        code: 'docker-cleanup',
+        message: expect.stringContaining('docker ps failed'),
+      });
+      expect(f.containers()).toEqual({ [SENTINEL_CONTAINER]: true, app: true });
+      expect(f.logs).toEqual([]);
+    } finally {
+      fs.renameSync(`${binary}.disabled`, binary);
+    }
   });
 
   it("reset removes the provided git dependencies and the media: the next scenario can't clone an earlier one's dependency", async () => {

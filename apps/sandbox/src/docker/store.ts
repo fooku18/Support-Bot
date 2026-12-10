@@ -4,8 +4,13 @@ import { randomBytes } from 'node:crypto';
 import { RequestError } from '../errors.js';
 import type { Layout, PreviousStop } from '../layout.js';
 import { errorMessage, type Logger } from '../log.js';
-import type { DockerCheckResult, DockerResetStatus } from '../protocol.js';
-import { DockerCli } from './cli.js';
+import {
+  SENTINEL_CONTAINER,
+  type DockerCheckResult,
+  type DockerCleanupMode,
+  type DockerResetStatus,
+} from '../protocol.js';
+import { cliOutput, DockerCli } from './cli.js';
 import { Dockerd, isNetworkError } from './dockerd.js';
 import { checkStore, classifyFailure, DockerUnavailableError, listImages } from './integrity.js';
 import {
@@ -418,6 +423,45 @@ export class DockerStore implements DockerSupervisor {
     this.deletion = previous.then(work).catch((err: unknown) => {
       this.options.log('docker-aside-delete-error', { error: errorMessage(err) });
     });
+  }
+
+  /** Static lifecycle cleanup through the real CLI, protected config and local socket. */
+  async cleanup(mode: DockerCleanupMode): Promise<number> {
+    const deadline = Date.now() + 180_000;
+    const run = async (args: string[], listing = false): Promise<string> => {
+      const timeoutMs = deadline - Date.now();
+      if (timeoutMs <= 0) throw new RequestError(503, 'docker-cleanup', 'Docker cleanup timed out');
+      const result = await this.cli.run(args, {
+        timeoutMs,
+        discardStdout: !listing,
+        requireCompleteStdout: listing,
+      });
+      if (result.code !== 0)
+        throw new RequestError(
+          503,
+          'docker-cleanup',
+          `docker ${args[0]} failed: ${cliOutput(result)}`,
+        );
+      return result.stdout;
+    };
+    const reset = mode === 'reset';
+    const listing = await run(
+      ['ps', ...(reset ? ['--all'] : []), '--no-trunc', '--format', '{{.ID}} {{.Names}}'],
+      true,
+    );
+    const ids: string[] = [];
+    for (const line of listing.trim().split('\n').filter(Boolean)) {
+      const [, id, names] = /^([0-9a-f]{64}) (\S+)$/.exec(line) ?? [];
+      if (!id || !names)
+        throw new RequestError(503, 'docker-cleanup', 'Docker returned an invalid container list');
+      if (!names.split(',').includes(SENTINEL_CONTAINER)) ids.push(id);
+    }
+    if (ids.length > 0) await run(reset ? ['rm', '--force', ...ids] : ['stop', ...ids]);
+    if (reset) {
+      await run(['volume', 'prune', '--all', '--force']);
+      await run(['network', 'prune', '--force']);
+    }
+    return ids.length;
   }
 
   /**
