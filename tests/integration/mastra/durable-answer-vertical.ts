@@ -1335,6 +1335,53 @@ try {
       );
       return inputAnswer(a, 'Attachment facts: DATA_FACT_UNICODE.');
     });
+    await check('file-admission-remains-task-bounded-across-model-changes', async () => {
+      const first = await attach('text/plain', '260100', Buffer.from('DATA_FACT_FIRST'));
+      await adapter.result(wireArgs(first.handle));
+      for (let i = 1; i < NATIVE_INPUT_COUNT; i++) {
+        const next = await attach(
+          'text/plain',
+          `2601${String(i).padStart(2, '0')}`,
+          Buffer.from(`DATA_FACT_${i}`),
+          first.input.rootTs,
+        );
+        const result = (await adapter.result(wireArgs(next.handle))) as any;
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert(result.text.includes(`DATA_FACT_${i}`));
+      }
+      const refused = async (suffix: string, fact: string) => {
+        const calls = gatewayCalls;
+        const downloads = downloadCount;
+        const excess = await attach('text/plain', suffix, Buffer.from(fact), first.input.rootTs);
+        await service.result(excess.handle.runId, 'UOWNER', excess.handle.owner).catch(() => {});
+        assert.equal(gatewayCalls, calls);
+        assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
+        assert(!downloadedIds.includes(excess.file.id), 'over-limit bytes must not download');
+        const rejected = await pool.query(
+          'SELECT input_receipts FROM native_agents.requests WHERE run_id=$1',
+          [excess.handle.runId],
+        );
+        assert.deepEqual(rejected.rows[0]?.input_receipts, []);
+      };
+      await refused('260149', 'DATA_FACT_TOO_MANY');
+      channelModel = 'alt';
+      try {
+        await refused('260150', 'DATA_FACT_EXCESS');
+        await assert.rejects(adapter.result(wireArgs(first.handle)));
+        const followup = await service.start({
+          ...first.input,
+          eventId: first.input.eventId + '-no-file',
+          text: 'Answer without another attachment.',
+          canonicalText: 'Answer without another attachment.',
+        });
+        const answer = (await adapter.result(wireArgs(followup))) as any;
+        assert.match(answer.text, /starts a fresh model conversation/);
+        assert.equal(((await adapter.deliver(wireArgs(followup))) as any).outcome, 'delivered');
+        return { boundedAcrossModelConversations: true };
+      } finally {
+        channelModel = null;
+      }
+    });
   } else if (phase === 'inputs') {
     await check('native-input-private-http-authentication', async () => {
       const response = await fetch(`http://127.0.0.1:${port}/native-inputs/acquire`, {
@@ -1583,38 +1630,6 @@ try {
       );
       return { handle, reacquired: false };
     });
-    await check('input-thread-count-bound-before-over-limit-download', async () => {
-      const start = downloadCount;
-      let thread: string | undefined;
-      for (let i = 0; i < NATIVE_INPUT_COUNT; i++) {
-        const a = await attach(
-          'text/plain',
-          `23000${i}`,
-          Buffer.from(`DATA_FACT_THREAD_${i}`),
-          thread,
-        );
-        thread ??= a.input.rootTs;
-        const result = (await adapter.result(wireArgs(a.handle))) as any;
-        assert.equal(result.uncertain, false, JSON.stringify(result));
-        assert(result.text.includes(`DATA_FACT_THREAD_${i}`));
-      }
-      const calls = gatewayCalls,
-        downloads = downloadCount;
-      const fifth = await attach('text/plain', '230010', Buffer.from('DATA_FACT_TOO_MANY'), thread);
-      await adapter.result(wireArgs(fifth.handle)).catch(() => {});
-      assert.equal(gatewayCalls, calls);
-      assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
-      assert(!downloadedIds.includes(fifth.file.id), 'over-limit bytes must not download');
-      assert.equal(
-        (
-          await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
-            fifth.handle.runId,
-          ])
-        ).rows[0].input_receipts.length,
-        0,
-      );
-      return { calls, thread, downloads: downloadCount - start };
-    });
     for (const [index, mime, bytes] of [
       [0, 'text/plain', Buffer.from([255, 254, 0, 65])],
       [1, 'image/png', Buffer.from('not-a-png')],
@@ -1744,52 +1759,6 @@ try {
       assert.equal(gatewayCalls, before);
       inputBytes.set(a.file.id, a.data);
       return { before, unchanged: true };
-    });
-    await check('file-admission-remains-task-bounded-across-model-changes', async () => {
-      const first = await attach('text/plain', '260100', Buffer.from('DATA_FACT_FIRST'));
-      await adapter.result(wireArgs(first.handle));
-      for (let i = 1; i < NATIVE_INPUT_COUNT; i++) {
-        const next = await attach(
-          'text/plain',
-          `2601${String(i).padStart(2, '0')}`,
-          Buffer.from(`DATA_FACT_${i}`),
-          first.input.rootTs,
-        );
-        await adapter.result(wireArgs(next.handle));
-      }
-      channelModel = 'alt';
-      try {
-        const calls = gatewayCalls;
-        const downloads = downloadCount;
-        const excess = await attach(
-          'text/plain',
-          '260150',
-          Buffer.from('DATA_FACT_EXCESS'),
-          first.input.rootTs,
-        );
-        await service.result(excess.handle.runId, 'UOWNER', excess.handle.owner).catch(() => {});
-        assert.equal(gatewayCalls, calls);
-        assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
-        assert(!downloadedIds.includes(excess.file.id), 'over-limit bytes must not download');
-        const rejected = await pool.query(
-          'SELECT input_receipts FROM native_agents.requests WHERE run_id=$1',
-          [excess.handle.runId],
-        );
-        assert.deepEqual(rejected.rows[0]?.input_receipts, []);
-        await assert.rejects(adapter.result(wireArgs(first.handle)));
-        const followup = await service.start({
-          ...first.input,
-          eventId: first.input.eventId + '-no-file',
-          text: 'Answer without another attachment.',
-          canonicalText: 'Answer without another attachment.',
-        });
-        const answer = (await adapter.result(wireArgs(followup))) as any;
-        assert.match(answer.text, /starts a fresh model conversation/);
-        assert.equal(((await adapter.deliver(wireArgs(followup))) as any).outcome, 'delivered');
-        return { boundedAcrossModelConversations: true };
-      } finally {
-        channelModel = null;
-      }
     });
     await check('input-source-revoked-during-send-stays-uncertain-and-never-reposts', async () => {
       const a = await attach('text/plain', '260001', Buffer.from('DATA_FACT_LATE_ACK'));
@@ -2103,7 +2072,7 @@ try {
       const deadline = Date.now() + 60_000;
       while (answers().length === 0) {
         assert(Date.now() < deadline, 'follow-up never fired');
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       assert.equal(answers().length, 1);
@@ -4118,7 +4087,7 @@ try {
         truncated: false,
         warnings: [],
       }) as never;
-    const created = new Date(Date.now() + 1000).toISOString();
+    const created = new Date(Date.now() + 60_000).toISOString();
     const digestsAt = (now: () => number) =>
       new MergeRequestDigests({
         gitlab: async (_assignment, _host, operation) =>
