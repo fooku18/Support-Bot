@@ -11,103 +11,13 @@
 /**
  * Version of the agent's service contract (dto.ts plus the types in this
  * file). The Slack adapter vendors it into `src/generated/protocol.ts` via
- * `npm run generate:protocol`; the contract test fails when the generated
+ * `npm run generate:protocol`; its `--check` mode fails when the generated
  * mirrors drift. Bump together with any incompatible DTO change and
  * regenerate.
  *
  * @public
  */
 export const PROTOCOL_VERSION = 30;
-
-/**
- * Provider-neutral agent progress vocabulary (typed-agent-events plan).
- * Closed enums only — never arbitrary provider strings, model prose, tool
- * arguments, paths, or error text. The agent renders these into fixed Slack text.
- */
-export const AGENT_PROGRESS_STAGES = [
-  'starting',
-  'model_working',
-  'inspecting',
-  'editing',
-  'calling_service',
-  'verifying',
-  'repairing',
-  'publishing',
-  'retrying',
-  'recovering',
-  'paused_soft_limit',
-] as const;
-
-export type AgentProgressStage = (typeof AGENT_PROGRESS_STAGES)[number];
-
-export const AGENT_TOOL_CATEGORIES = [
-  'files_read',
-  'files_write',
-  'local_command',
-  'gitlab',
-  'atlassian',
-  'datadog',
-  'cloudflare',
-  'slack',
-  'web',
-  'other_approved',
-] as const;
-
-export type AgentToolCategory = (typeof AGENT_TOOL_CATEGORIES)[number];
-
-export function isAgentProgressStage(value: unknown): value is AgentProgressStage {
-  return typeof value === 'string' && (AGENT_PROGRESS_STAGES as readonly string[]).includes(value);
-}
-
-export function isAgentToolCategory(value: unknown): value is AgentToolCategory {
-  return typeof value === 'string' && (AGENT_TOOL_CATEGORIES as readonly string[]).includes(value);
-}
-
-/**
- * Marks a run message as still in progress. Terminal texts replace the whole
- * message, so the marker disappears with the final answer, failure, or
- * cancellation.
- */
-export const PROGRESS_MARKER = '⏳';
-
-/** The stage label without the progress marker. */
-export function progressStageLabel(
-  stage: AgentProgressStage,
-  _toolCategory?: AgentToolCategory | null,
-): string {
-  switch (stage) {
-    case 'starting':
-      return 'Starting…';
-    case 'model_working':
-      return 'Reviewing the request…';
-    case 'inspecting':
-      return 'Inspecting files…';
-    case 'editing':
-      return 'Editing files…';
-    case 'calling_service':
-      return 'Contacting configured services…';
-    case 'verifying':
-      return 'Running verification…';
-    case 'repairing':
-      return 'Addressing verification results…';
-    case 'publishing':
-      return 'Preparing the merge request…';
-    case 'retrying':
-      return 'Retrying the model service…';
-    case 'recovering':
-      return 'Recovering interrupted work…';
-    case 'paused_soft_limit':
-      return 'Paused at a run limit…';
-  }
-}
-
-/** Fixed server-side rendering for a safe stage (no provider text). */
-export function renderProgressText(
-  stage: AgentProgressStage,
-  toolCategory?: AgentToolCategory | null,
-): string {
-  return `${PROGRESS_MARKER} ${progressStageLabel(stage, toolCategory)}`;
-}
 
 /**
  * Slack message metadata the adapter attaches to every delivered message
@@ -209,25 +119,6 @@ export function parseDeliveryMetadata(metadata: unknown): DeliveryMetadata | nul
  * not at all, so it checks the same bound before the resume.
  */
 export const MAX_RESUME_ANSWER_CHARS = 10_000;
-
-/**
- * The registry summary a task cell publishes: pending-work counters that let
- * pollers discover work after any restart without scanning every cell.
- */
-export interface TaskSummary {
-  /** Runs awaiting context acquisition. */
-  ctx: number;
-  /** Runs queued for execution. */
-  queued: number;
-  /** Runs currently claimed by a runner. */
-  running: number;
-  /** Outbox operations pending delivery (pending, delivering, or uncertain). */
-  outbox: number;
-  /** Thread replies waiting for intent classification. */
-  replies: number;
-}
-
-export type PendingFlag = 'ctx' | 'queued' | 'outbox';
 
 /**
  * Short, actionable Claude failure categories for Slack/outbox and inspection.

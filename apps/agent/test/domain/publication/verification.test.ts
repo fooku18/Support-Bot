@@ -97,7 +97,6 @@ describe('commands and verification records', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'checkouts-verify-'));
     remotes = {
       'example-group/test': makeRemote(root, 'test', { hello: 'amber-falcon-3102\n' }),
-      'example-group/test2': makeRemote(root, 'test2', { hello: 'cobalt-heron-4417\n' }),
     };
     paths = workspacePaths(path.join(root, 'store'), WORKSPACE_ID);
     fs.mkdirSync(paths.checkouts, { recursive: true });
@@ -177,6 +176,7 @@ describe('commands and verification records', () => {
   });
 
   it('keeps failed replacements and unrelated project checks required', async () => {
+    remotes['example-group/test2'] = makeRemote(root, 'test2', { hello: 'cobalt-heron-4417\n' });
     const checkouts = manager();
     await checkouts.clone('example-group/test');
     await checkouts.clone('example-group/test2');

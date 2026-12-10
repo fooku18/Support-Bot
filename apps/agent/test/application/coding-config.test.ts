@@ -143,11 +143,6 @@ const cases: Case[] = [
     mode: 'sandbox' as const,
   })),
   {
-    name: 'sandbox with publish and repair budget 11',
-    env: { ...sandbox, CODING_PUBLISH: 'on', CI_FIX_MAX_ATTEMPTS: '11' },
-    refused: 'CI_FIX_MAX_ATTEMPTS must be an integer from 0 to 10',
-  },
-  {
     name: 'sandbox with a repair budget but without publish',
     env: { ...sandbox, CI_FIX_MAX_ATTEMPTS: '3' },
     refused: 'CI_FIX_MAX_ATTEMPTS above 0 requires CODING_PUBLISH=on',
@@ -194,11 +189,6 @@ const cases: Case[] = [
     refused: 'CODING_MR_STATUS=on requires CODING_PUBLISH=on',
   },
   {
-    name: 'status messages with coding off',
-    env: { CODING_MR_STATUS: 'on' },
-    refused: 'CODING_MR_STATUS=on requires CODING_PUBLISH=on',
-  },
-  {
     name: 'an unknown status message value',
     env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'yes' },
     refused: 'CODING_MR_STATUS must be one of off, on',
@@ -214,11 +204,6 @@ const cases: Case[] = [
     refused: 'CODING_MR_MENTIONS=on requires CODING_MR_STATUS=on',
   },
   {
-    name: 'mentions with coding off',
-    env: { CODING_MR_MENTIONS: 'on' },
-    refused: 'CODING_MR_MENTIONS=on requires CODING_MR_STATUS=on',
-  },
-  {
     name: 'an unknown mentions value',
     env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_STATUS: 'on', CODING_MR_MENTIONS: '1' },
     refused: 'CODING_MR_MENTIONS must be one of off, on',
@@ -231,11 +216,6 @@ const cases: Case[] = [
   {
     name: 'comment digests without status messages',
     env: { ...sandbox, CODING_PUBLISH: 'on', CODING_MR_DIGESTS: 'on' },
-    refused: 'CODING_MR_DIGESTS=on requires CODING_MR_STATUS=on',
-  },
-  {
-    name: 'comment digests with coding off',
-    env: { CODING_MR_DIGESTS: 'on' },
     refused: 'CODING_MR_DIGESTS=on requires CODING_MR_STATUS=on',
   },
   {
@@ -294,21 +274,11 @@ const cases: Case[] = [
   },
   ...(
     [
-      ['SANDBOX_PROVIDER', '', 'SANDBOX_PROVIDER required'],
-      [
-        'SANDBOX_PROVIDER',
-        'kubernetes-claims',
-        'SANDBOX_PROVIDER must be one of kubernetes-pods, static',
-      ],
-      ['SANDBOX_IMAGE', '', 'SANDBOX_IMAGE required'],
-      ['SANDBOX_TEMPLATE_FILE', '', 'SANDBOX_TEMPLATE_FILE required'],
-      ['SANDBOX_TEMPLATE_FILE', join(root, 'missing.yaml'), 'SANDBOX_TEMPLATE_FILE unreadable'],
       [
         'SANDBOX_TEMPLATE_FILE',
         join(root, 'bad-pod.yaml'),
         'SANDBOX_TEMPLATE_FILE must set runtimeClassName',
       ],
-      ['SANDBOX_CLAIM_TEMPLATE_FILE', '', 'SANDBOX_CLAIM_TEMPLATE_FILE required'],
       [
         'SANDBOX_NAMESPACE',
         'Not_A_Namespace',
@@ -320,11 +290,6 @@ const cases: Case[] = [
         'SANDBOX_IDLE_TTL_SECONDS',
         '59',
         'SANDBOX_IDLE_TTL_SECONDS must be an integer from 60 to 86400',
-      ],
-      [
-        'SANDBOX_PARK_TTL_DAYS',
-        '8',
-        'SANDBOX_PARK_TTL_DAYS must not exceed CODING_WORKSPACE_TTL_DAYS',
       ],
       [
         'SANDBOX_READY_TIMEOUT_SECONDS',

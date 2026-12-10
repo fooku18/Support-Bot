@@ -18,7 +18,7 @@ import {
 } from '../../src/application/studio.js';
 
 describe('fixed test Studio ingress', () => {
-  it.each([undefined, 'https://studio.example.test'])(
+  it.each(['https://studio.example.test'])(
     'keeps authority and exact origins with public origin %s',
     async (publicOrigin) => {
       const require = createRequire(new URL('../../package.json', import.meta.url));
@@ -73,14 +73,11 @@ describe('fixed test Studio ingress', () => {
       try {
         expect(studio.mastra.getServer()).toMatchObject({
           host: '0.0.0.0',
-          studioHost: publicOrigin ? 'studio.example.test' : 'localhost',
-          ...(publicOrigin ? { studioProtocol: 'https', studioPort: 443 } : {}),
+          studioHost: 'studio.example.test',
+          studioProtocol: 'https',
+          studioPort: 443,
           cors: {
-            origin: [
-              'http://localhost:4111',
-              'http://127.0.0.1:4111',
-              ...(publicOrigin ? [publicOrigin] : []),
-            ],
+            origin: ['http://localhost:4111', 'http://127.0.0.1:4111', publicOrigin],
             credentials: true,
           },
         });
@@ -229,6 +226,10 @@ describe('fixed test Studio ingress', () => {
     ]) {
       expect(() => studioAddress(4111, origin)).toThrow();
     }
+    expect(studioAddress(4111)).toEqual({
+      studioHost: 'localhost',
+      origins: ['http://localhost:4111', 'http://127.0.0.1:4111'],
+    });
     expect(studioAddress(4111, 'https://studio.example.test:8443/')).toMatchObject({
       studioProtocol: 'https',
       studioPort: 8443,

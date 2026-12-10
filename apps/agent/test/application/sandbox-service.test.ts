@@ -81,11 +81,11 @@ it('admits a resume (the plan confirmation) only for the run’s requester and o
   await service.close();
 });
 
-it('runs the sandbox lifecycle’s sweep every minute until the service closes', async () => {
+it('runs the sandbox lifecycle’s sweep every minute until the service closes, without publication no task-completion sweep', async () => {
   vi.useFakeTimers();
   const { service, sandbox } = setup();
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(sandbox.pass).toHaveBeenCalledOnce();
+  expect(sandbox.pass).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(sandbox.pass).toHaveBeenCalledTimes(2);
   await service.close();
@@ -110,14 +110,6 @@ it('with publication, each pass hands the task-completion sweep the ready provid
   expect(ready).toBe(provider);
   // No run is registered for the thread.
   expect(active(workspaceId)).toBe(false);
-  await service.close();
-});
-
-it('without publication, the pass gets no task-completion sweep', async () => {
-  vi.useFakeTimers();
-  const { service, sandbox } = setup();
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(sandbox.pass).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
   await service.close();
 });
 
@@ -159,11 +151,11 @@ function watchOf(workspaceThread = request): CiWatch {
 }
 
 /** A coding binding with a pipeline watch whose pass hands its hooks to the test. */
-function withWatch(watched = true) {
+function withWatch() {
   const order: string[] = [];
   let hooks: CiWatchHooks | undefined;
   const poller = {
-    watched: vi.fn(() => watched),
+    watched: vi.fn(() => true),
     reads: vi.fn(() => true),
     published: vi.fn(() => null),
     pass: vi.fn(async (given: CiWatchHooks) => {
@@ -255,17 +247,7 @@ it('with a pipeline watch, each pass runs the watch first, then the task-complet
   hooks.ended(s.workspaceId);
   expect(watch.recheck).toHaveBeenCalledExactlyOnceWith(s.workspaceId);
   // The watch never suspends: its records keep the sandbox hot.
-  expect(Object.keys(hooks).sort()).toEqual([
-    'admitFix',
-    'busy',
-    'ended',
-    'exclusive',
-    'fixRun',
-    'receipt',
-    'report',
-    'stopped',
-    'uncertain',
-  ]);
+  expect(hooks).not.toHaveProperty('suspend');
   await s.service.close();
 });
 
@@ -1447,28 +1429,25 @@ it("a fix run needs the agent's own delivery to the thread (C)", async () => {
   await s.service.close();
 });
 
-it('when a run of a watched thread ends, the sandbox stays hot for the pipeline', async () => {
-  for (const watched of [true, false]) {
-    const watch = withWatch(watched);
-    const s = setup(watch.binding, {
-      query: (sql) =>
-        sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
-        sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'")
-          ? { rows: [], rowCount: 0 }
-          : null,
-    });
-    // The run ends early (its services are unavailable); its end is what counts here.
-    const started = await s.service.start({ ...request, eventId: `EvWatch${watched}` });
-    expect(started).toMatchObject({ runId: expect.any(String) });
-    await s.service.close();
-    expect(s.client.query).toHaveBeenCalledWith(
-      'SELECT pg_advisory_unlock(hashtextextended($1,1152))',
-      [buildTaskKey(request)],
-    );
-    // Nothing suspends it: the idle sweep keeps a watched sandbox hot.
-    expect(s.sandbox.afterCancel).not.toHaveBeenCalled();
-    expect(watch.poller.watched).not.toHaveBeenCalled();
-  }
+it('when a run of a thread with a pipeline watch ends, nothing suspends its sandbox', async () => {
+  const watch = withWatch();
+  const s = setup(watch.binding, {
+    query: (sql) =>
+      sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2') ||
+      sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'")
+        ? { rows: [], rowCount: 0 }
+        : null,
+  });
+  // The run ends early (its services are unavailable); its end is what counts here.
+  const started = await s.service.start({ ...request, eventId: 'EvWatch' });
+  expect(started).toMatchObject({ runId: expect.any(String) });
+  await s.service.close();
+  expect(s.client.query).toHaveBeenCalledWith(
+    'SELECT pg_advisory_unlock(hashtextextended($1,1152))',
+    [buildTaskKey(request)],
+  );
+  // Nothing suspends it: the idle sweep keeps a watched sandbox hot.
+  expect(s.sandbox.afterCancel).not.toHaveBeenCalled();
 });
 
 /**

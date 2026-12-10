@@ -290,14 +290,12 @@ export function fsTreeLookup(root: string): TreeLookup {
 function entryAction(
   entry: fs.Dirent,
   childRelative: string,
-  options: { skipSpecialFiles?: boolean },
 ): 'skip' | 'directory' | 'file' | 'symlink' {
   // Git control data is excluded from transfers entirely.
   if (entry.isDirectory() && entry.name.toLowerCase() === '.git') return 'skip';
   if (entry.isSymbolicLink()) return 'symlink';
   if (entry.isDirectory()) return 'directory';
   if (!entry.isFile()) {
-    if (options.skipSpecialFiles === true) return 'skip';
     throw new TransferError(
       `unsupported file type in transferred trees: ${childRelative.slice(0, 80)}`,
     );
@@ -429,16 +427,14 @@ function finishManifest(
  * Builds a manifest for a directory tree with a streaming hash pass (bounded
  * buffers; file contents are never held in memory). `.git` is skipped, links
  * are recorded with their targets (lstat/readlink, never followed) and
- * resolved against the tree, other special files are rejected (or, with
- * `skipSpecialFiles`, left out: change detection only), and every policy
- * bound is enforced. Throws TransferError when the tree cannot be
+ * resolved against the tree, other special files are rejected, and every
+ * policy bound is enforced. Throws TransferError when the tree cannot be
  * represented, including when an entry changes type during the walk.
  */
 export function buildTreeManifest(
   rootDir: string,
   policy: TransferPolicy,
   rootLabel = 'checkout',
-  options: { skipSpecialFiles?: boolean } = {},
 ): TreeManifest {
   const files: TreeManifestEntry[] = [];
   let totalBytes = 0;
@@ -453,7 +449,7 @@ export function buildTreeManifest(
     }
     for (const entry of entries) {
       const childRelative = relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
-      const action = entryAction(entry, childRelative, options);
+      const action = entryAction(entry, childRelative);
       if (action === 'skip') continue;
       if (action === 'directory') {
         walk(childRelative);
@@ -519,7 +515,7 @@ export async function buildTreeManifestAsync(
   rootDir: string,
   policy: TransferPolicy,
   rootLabel = 'checkout',
-  options: { skipSpecialFiles?: boolean; hashes?: FileHashCache } = {},
+  options: { hashes?: FileHashCache } = {},
 ): Promise<TreeManifest> {
   const files: TreeManifestEntry[] = [];
   let totalBytes = 0;
@@ -536,7 +532,7 @@ export async function buildTreeManifestAsync(
     }
     for (const entry of entries) {
       const childRelative = relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
-      const action = entryAction(entry, childRelative, options);
+      const action = entryAction(entry, childRelative);
       if (action === 'skip') continue;
       if (action === 'directory') {
         await walk(childRelative);

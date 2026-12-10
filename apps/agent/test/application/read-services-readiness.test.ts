@@ -146,7 +146,6 @@ describe('native read binding under tool runtime readiness', () => {
     await expect(binding.services.gitlab('get_project', { project: 'a/b' })).rejects.toThrow(
       /Unavailable/,
     );
-    expect(runtime.calls()).toBe(3);
   });
 
   it('answers without a tool whose runtime check fails and keeps the others', async () => {

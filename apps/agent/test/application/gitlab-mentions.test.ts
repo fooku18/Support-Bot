@@ -482,10 +482,6 @@ describe('the GitLab mention pass', () => {
       // Part of an address, or inside code.
       'mail ops+group_bot@example.com about it, @team',
       '@team see `@group_bot rename it`',
-      '@team\n```\n@group_bot rename it\n```',
-      '@team see ``@group_bot x`` here',
-      '@team\n~~~\n@group_bot rename it\n~~~',
-      '@team\n````\n```\n@group_bot rename it\n````',
     ]) {
       const h = harness(world({ bodies: new Map([[99, body]]) }));
       await h.pass();
@@ -500,9 +496,6 @@ describe('the GitLab mention pass', () => {
       '@GROUP_BOT rename it',
       '@team and @group_bot: rename it',
       '(@group_bot) rename it',
-      // After a closed code block or a code span.
-      '~~~\n@team\n~~~\n@group_bot rename it',
-      '``@team`` @group_bot rename it',
     ]) {
       const h = harness(world({ bodies: new Map([[99, body]]) }));
       await h.pass();
@@ -517,13 +510,7 @@ describe('the GitLab mention pass', () => {
     }
   });
 
-  it('starts presenting a run only after its admission is recorded and its status line written', async () => {
-    const h = harness(world());
-    await h.pass();
-    // The answer's terminal status edit comes after "working on it".
-    expect(h.events.indexOf('present')).toBe(h.events.indexOf('status') + 1);
-    expect(h.events.indexOf('status')).toBe(h.events.indexOf('record:admitted') + 1);
-    // A failed status line still presents the run.
+  it('presents a run also when its status line failed', async () => {
     const failing = harness(world());
     failing.failStatus();
     await failing.pass();

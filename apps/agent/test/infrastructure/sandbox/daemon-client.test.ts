@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTreeManifest, manifestDigest } from '../../../../tree-transfer/src/transfer.js';
 import {
+  SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
   SANDBOX_PROTOCOL,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_GIT_BUNDLE_MAX_BYTES,
@@ -101,7 +102,7 @@ describe('against the daemon', () => {
     const started = await harness().start(); // keep-alive lines every 50 ms
     const client = new DaemonClient(`http://127.0.0.1:${started.port}/`, TOKEN, {
       pollMs: 50,
-      idleMs: 300,
+      idleMs: 200,
     });
     await client.uploadTree('demo', tree({ 'README.md': 'check\n' }));
     const edit = await client.exec({
@@ -110,12 +111,12 @@ describe('against the daemon', () => {
       timeoutMs: 10_000,
     });
     expect(edit.exitCode).toBe(0);
-    // The walk and the content read each wait 700 ms on the edited file: no byte of a
-    // plain JSON answer would come within the 300 ms idle bound.
+    // The walk and the content read each wait 400 ms on the edited file: no byte of a
+    // plain JSON answer would come within the 200 ms idle bound.
     const open = fs.promises.open;
     vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
       if (String(target).endsWith(`${path.sep}demo${path.sep}README.md`)) {
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        await new Promise((resolve) => setTimeout(resolve, 400));
       }
       return open(target, ...rest);
     }) as typeof fs.promises.open);
@@ -191,7 +192,7 @@ describe('against the daemon', () => {
     expect(await client.waitForPort(1, 200)).toBe(false);
   });
 
-  it('takes a screenshot over NDJSON past keep-alive lines and fetches its media copy', async () => {
+  it('takes a screenshot over NDJSON and fetches its media copy', async () => {
     const client = await daemon();
     const shot = await client.screenshot({ url: 'http://127.0.0.1:1/' });
     expect(Buffer.from(shot.pngB64, 'base64').toString()).toBe('png of http://127.0.0.1:1/');
@@ -324,7 +325,7 @@ describe('the file API through the client', () => {
     });
   });
 
-  it('maps refusals to the protocol codes, NDJSON ones too, and bounds a write before sending', async () => {
+  it('maps refusals to the protocol codes, NDJSON ones too, and bounds a write and an override before sending', async () => {
     const client = await checkout();
     const codes = async (call: Promise<unknown>) =>
       call.then(
@@ -332,29 +333,19 @@ describe('the file API through the client', () => {
         (error: DaemonError) => [error.status, error.code],
       );
     expect(await codes(client.readFile('demo/../x'))).toEqual([400, 'invalid-path']);
-    expect(await codes(client.readFile('.sandbox/checkouts/demo'))).toEqual([403, 'refused']);
-    expect(await codes(client.readFile('demo/.git/config'))).toEqual([403, 'refused']);
     expect(await codes(client.readFile('demo/src'))).toEqual([409, 'is-a-directory']);
-    expect(await codes(client.listFiles('demo/README.md'))).toEqual([409, 'not-a-directory']);
-    expect(await codes(client.writeFile('demo/README.md', 'x', { overwrite: false }))).toEqual([
-      409,
-      'exists',
-    ]);
     expect(await codes(client.remove({ path: 'demo/src', directory: true }))).toEqual([
       200,
       'not-empty',
     ]);
-    expect(await codes(client.copy({ from: 'demo/nope', to: 'demo/x' }))).toEqual([
-      200,
-      'no-such-path',
-    ]);
-    expect(await codes(client.grep({ pattern: '(', path: 'demo' }))).toEqual([
-      400,
-      'invalid-pattern',
-    ]);
     const request = vi.spyOn(http, 'request');
     expect(
       await codes(client.writeFile('demo/big.bin', Buffer.alloc(SANDBOX_FILE_MAX_BYTES + 1))),
+    ).toEqual([413, 'too-large']);
+    expect(
+      await codes(
+        client.storeComposeOverride('demo', 'x'.repeat(SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES + 1)),
+      ),
     ).toEqual([413, 'too-large']);
     expect(request).not.toHaveBeenCalled();
   });

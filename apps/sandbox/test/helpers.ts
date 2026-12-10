@@ -106,15 +106,13 @@ export async function cleanupHarnesses(): Promise<void> {
 /**
  * A browser without Chromium: the screenshot is the bytes `png of <url>`; a
  * recording writes `webm of <url>` (a URL containing `huge` records one byte
- * more than a video may have) after 300 ms.
+ * more than a video may have).
  */
 export const fakeBrowser: Browser = {
   async screenshot(job) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
     return { png: Buffer.from(`png of ${job.url}`), consoleErrors: [] };
   },
   async record(job, dir) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
     const webm = path.join(dir, 'page.webm');
     fs.writeFileSync(
       webm,
@@ -125,6 +123,18 @@ export const fakeBrowser: Browser = {
     // A page under `/slow` took 7 s to load; any other 1.25 s.
     const loadMs = job.url.includes('/slow') ? 7000 : 1250;
     return { webm, loadMs, consoleErrors: ['an error'] };
+  },
+};
+
+/** The fake browser taking 300 ms per screenshot and recording, long enough for keep-alive lines. */
+export const slowBrowser: Browser = {
+  async screenshot(job) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return fakeBrowser.screenshot(job);
+  },
+  async record(job, dir) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return fakeBrowser.record(job, dir);
   },
 };
 

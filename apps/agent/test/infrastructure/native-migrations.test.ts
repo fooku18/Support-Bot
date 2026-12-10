@@ -44,33 +44,15 @@ describe('native migrations', () => {
   });
 
   it('reports 0003-publications pending on a store migrated to 0002', async () => {
-    expect(await pendingNativeMigrations(storeWith(names.slice(0, 2)).pool)).toEqual([
-      '0003-publications',
-      '0004-mcp-run-pins',
-      '0005-followups',
-      '0006-recurring-followups',
-      '0007-merge-requests',
-      '0008-release-notice-claim',
-      '0009-gitlab-mentions',
-      '0010-release-mention-reply',
-      '0011-merge-request-digests',
-    ]);
+    expect(await pendingNativeMigrations(storeWith(names.slice(0, 2)).pool)).toEqual(
+      names.slice(2),
+    );
   });
 
   it('lets an image that predates 0003-publications run on a store that has it', () => {
     expect(migrationStatus('native', names.slice(0, 2), names)).toEqual({
       pending: [],
-      ahead: [
-        '0003-publications',
-        '0004-mcp-run-pins',
-        '0005-followups',
-        '0006-recurring-followups',
-        '0007-merge-requests',
-        '0008-release-notice-claim',
-        '0009-gitlab-mentions',
-        '0010-release-mention-reply',
-        '0011-merge-request-digests',
-      ],
+      ahead: names.slice(2),
     });
   });
 

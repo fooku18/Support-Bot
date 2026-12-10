@@ -157,7 +157,8 @@ describe('CONNECT proxy', () => {
     client.write('CONNECT example.com:443 HTTP/1.1\r\n\r\n');
     expect(await read(client)).toMatch(/^HTTP\/1\.1 403 Forbidden\r\n/);
     await closed(client);
-    expect(p.stats().denied.frontend).toBe(1);
+    expect(p.stats().denied).toEqual({ frontend: 1, tools: 0, web: 0, unknown: 0 });
+    expect('clients' in p.stats()).toBe(false);
     expect(lines.find((l) => l.event === 'denied')).toMatchObject({
       reason: 'host',
       host: 'example.com',
@@ -728,12 +729,6 @@ describe('CONNECT proxy, sandbox mode', () => {
     expect((await open('10.0.0.1')).answer).toMatch(/^HTTP\/1\.1 502 /);
     expect(p.stats().active).toEqual({ sandbox: 0 });
     expect(p.stats().clients).toEqual({});
-  });
-
-  it('leaves the subnet mode metrics at their four sources', async () => {
-    const { proxy: p } = await proxy();
-    expect(p.stats().denied).toEqual({ frontend: 0, tools: 0, web: 0, unknown: 0 });
-    expect('clients' in p.stats()).toBe(false);
   });
 });
 

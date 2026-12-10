@@ -20,7 +20,5 @@ export default defineConfig({
     env: { DOCKER_HOST: 'tcp://127.0.0.1:9' },
     testTimeout: 30000,
     hookTimeout: 30000,
-    fileParallelism: false,
-    maxWorkers: 1,
   },
 });

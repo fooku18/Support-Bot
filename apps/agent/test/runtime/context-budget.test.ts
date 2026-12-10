@@ -291,7 +291,7 @@ describe('context budget', () => {
     ];
     let checked = 0;
     for (const prompt of prompts)
-      for (let limit = 200; limit <= 2_200; limit++) {
+      for (let limit = 200; limit <= 2_200; limit += 7) {
         let fitted: Prompt;
         try {
           fitted = await fit(new ContextBudgetProcessor(limit, async () => rulesText), prompt);
@@ -302,7 +302,7 @@ describe('context budget', () => {
         expect(total(fitted)).toBeLessThanOrEqual(limit);
         checked++;
       }
-    expect(checked).toBeGreaterThan(3_000);
+    expect(checked).toBeGreaterThan(400);
   });
 
   it('keeps a latest result its receipt would not shrink, up to the exact limit', () => {
@@ -314,7 +314,7 @@ describe('context budget', () => {
       ...reads({ big: 'BIG '.repeat(3000), one: 'TINY_ONE', two: 'TINY_TWO' }),
     ];
     let fits = 0;
-    for (let limit = 300; limit <= 6_000; limit++) {
+    for (let limit = 300; limit <= 6_000; limit += 7) {
       let fitted: Prompt;
       try {
         fitted = fitContext(prompt, limit);

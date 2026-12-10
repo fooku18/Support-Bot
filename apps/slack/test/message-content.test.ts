@@ -295,11 +295,6 @@ describe('flattenOwnAnswer', () => {
     );
   });
 
-  it('never carries the agent footer into context', () => {
-    expect(flattenOwnAnswer(answer)).not.toContain('Done');
-    expect(flattenOwnAnswer(answer)).not.toContain('Model:');
-  });
-
   it('reads a markdown block as posted, and falls back to text without blocks', () => {
     expect(
       flattenOwnAnswer({

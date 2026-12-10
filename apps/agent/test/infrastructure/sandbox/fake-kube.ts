@@ -96,7 +96,13 @@ export class FakeKube {
   readonly pods = new Map<string, FakePod>();
   readonly claims = new Map<string, FakeClaim>();
   readonly events: Json[] = [];
-  readonly requests: { method: string; path: string; body?: Json; contentType?: string }[] = [];
+  readonly requests: {
+    method: string;
+    path: string;
+    query: string;
+    body?: Json;
+    contentType?: string;
+  }[] = [];
   readonly tokens: string[] = [];
   /** Scripts for the next created pods, in order; then `defaultScript`. */
   readonly podScripts: PodScript[] = [];
@@ -403,6 +409,7 @@ export class FakeKube {
       this.requests.push({
         method,
         path: url.pathname,
+        query: url.search,
         body,
         contentType: req.headers['content-type'],
       });

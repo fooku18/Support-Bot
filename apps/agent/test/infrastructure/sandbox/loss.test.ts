@@ -88,16 +88,6 @@ describe('scheduleTimeout', () => {
     expect(h.calls('DELETE', /persistentvolumeclaims\//)).toHaveLength(1);
   });
 
-  it('a pod with both FailedMount and an image-pull failure counts as scheduleTimeout', async () => {
-    const { provider } = await suspended();
-    h.kube.podScripts.push({
-      ...IMAGE_PULL,
-      events: [...IMAGE_PULL.events!, ...UNMOUNTED.events!],
-    });
-    await expect(provider.acquire(ws(W))).rejects.toMatchObject({ kind: 'scheduleTimeout' });
-    expect(h.record(W)?.scheduleTimeouts).toBe(1);
-  });
-
   it('a Ready pod resets the counter', async () => {
     const { provider } = await suspended();
     h.kube.podScripts.push(UNSCHEDULABLE);

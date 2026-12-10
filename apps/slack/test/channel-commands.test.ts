@@ -217,7 +217,7 @@ describe('private Configure and deterministic routing', () => {
     expect(request).not.toHaveBeenCalled();
   });
   it('regression: a Slack refusal of the form is reported truthfully and logged by code', async () => {
-    const { request, installation, webClient } = setup();
+    const { installation, webClient } = setup();
     const warn = vi.fn();
     const handler = new ChannelCommandHandler(
       new CommandClient('http://unused', 'synthetic'),
@@ -227,7 +227,6 @@ describe('private Configure and deterministic routing', () => {
     vi.spyOn((handler as unknown as { client: CommandClient }).client, 'request').mockResolvedValue(
       draft,
     );
-    void request;
     webClient.views.open.mockRejectedValue(
       Object.assign(new Error('An API error occurred: invalid_arguments'), {
         code: 'slack_webapi_platform_error',

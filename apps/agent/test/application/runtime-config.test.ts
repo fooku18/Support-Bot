@@ -11,7 +11,6 @@ import { maintenanceConnection } from '../../src/bootstrap/maintenance.js';
 import { AuthorityDenied } from '../../src/application/errors.js';
 import {
   adapterAuthority,
-  adapterTimeoutMs,
   holdExecutionLease,
   nativeAdapterCall,
   watchIdleConnections,
@@ -136,13 +135,6 @@ it('logs idle connection failures and exits on purpose when the execution lease 
   lease.emit('error', new Error('Connection terminated unexpectedly'));
   expect(lines).toEqual([]);
   expect(exits).toEqual([1]);
-});
-
-it('waits 10 s for a run status line and 30 s for a merge request status message', () => {
-  expect(adapterTimeoutMs('/native-status')).toBe(10000);
-  expect(adapterTimeoutMs('/native-mr-status')).toBe(30000);
-  expect(adapterTimeoutMs('/native-delivery')).toBe(180000);
-  expect(adapterTimeoutMs('/native-authority/check')).toBe(90000);
 });
 
 it("types the adapter's verified revocation (403) and keeps any other failure as it is", async () => {

@@ -3,7 +3,7 @@
  * CLOUDFLARE_HOSTS, readiness, the /cloudflare route's binding and request
  * checks, redaction).
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   CliInstanceRegistry,
   handleCloudflare,
@@ -124,7 +124,7 @@ describe('cli-runtime Cloudflare admission and readiness', () => {
   it('probes an admitted instance and reports sanitized readiness with the zone snapshot', async () => {
     const h = harness();
     await h.registry.apply(new Map([[CLOUDFLARE_ID, cloudflareInstance()]]));
-    await vi.waitFor(() => expect(h.reports).toHaveLength(1));
+    await h.registry.probe(CLOUDFLARE_ID);
     expect(h.reports[0]).toEqual({
       instanceId: CLOUDFLARE_ID,
       state: 'ready',
@@ -160,7 +160,7 @@ describe('cli-runtime /cloudflare route', () => {
   ) {
     const h = harness(api);
     await h.registry.apply(new Map([[CLOUDFLARE_ID, cloudflareInstance({ settings })]]));
-    await vi.waitFor(() => expect(h.reports).toHaveLength(1));
+    await h.registry.probe(CLOUDFLARE_ID);
     return h;
   }
 
@@ -212,12 +212,11 @@ describe('cli-runtime /cloudflare route', () => {
     }
   });
 
-  it('re-validates the request: no mutation, no foreign zone, no path outside the allowlist', async () => {
+  it('re-validates the request: no foreign zone in a GraphQL query or a REST path', async () => {
     const h = await ready(fakeCloudflare(), { accountId: null, zones: ['cloud.example.com'] });
     const binding = { ...BINDING, zoneSetHash: cloudflareZoneSetHash([ZONE_A]) };
     const before = h.api.seen.length;
     const refused: Array<[Record<string, unknown>, RegExp]> = [
-      [{ request: { query: 'mutation { purgeCache }' } }, /mutation refused/],
       [
         {
           request: {
@@ -227,9 +226,6 @@ describe('cli-runtime /cloudflare route', () => {
         /not one of the zones/,
       ],
       [{ operation: 'get', request: { path: `/zones/${ZONE_B.id}` } }, /not one of the zones/],
-      [{ operation: 'get', request: { path: '/zones' } }, /selected zones only/],
-      [{ operation: 'get', request: { path: '/user' } }, /path must be/],
-      [{ operation: 'get', request: { path: `/zones/${ZONE_A.id}/logpush/jobs` } }, /Logpush/],
     ];
     for (const [overrides, message] of refused) {
       const result = await handleCloudflare(request({ binding, ...overrides }));

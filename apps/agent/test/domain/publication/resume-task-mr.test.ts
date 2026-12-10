@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { buildCandidateManifestAsync } from '../../../src/domain/publication/candidate-manifest.js';
 import {
-  MentionUnavailable,
   resumeTaskMergeRequest,
   type MentionRefusalReason,
 } from '../../../src/domain/publication/publish-project.js';
@@ -147,7 +146,6 @@ describe("a mention run's checkout", () => {
     fs.writeFileSync(path.join(dir, 'greet.js'), 'published');
     fs.writeFileSync(path.join(dir, 'extra.txt'), 'a new file');
     await expect(resume()).rejects.toEqual(refused('unpublished_changes'));
-    await expect(resume()).rejects.toBeInstanceOf(MentionUnavailable);
     expect(rehydrate).not.toHaveBeenCalled();
     expect(intent()).toEqual(before);
     expect(fs.readFileSync(path.join(dir, 'extra.txt'), 'utf8')).toBe('a new file');

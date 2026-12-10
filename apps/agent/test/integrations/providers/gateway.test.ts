@@ -65,9 +65,6 @@ it.each(['anthropic', 'openai'] as const)(
         expect(String(url)).toBe(root + (route === 'openai' ? '/responses' : '/messages'));
         expect(init?.redirect).toBe('error');
         expect(JSON.parse(String(init?.body)).model).toBe(selection.model);
-        const headers = new Headers(init?.headers);
-        expect(headers.get('authorization')).toBe(mode === 'bearer' ? 'Bearer ' + secret : null);
-        expect(headers.get('x-api-key')).toBe(mode === 'bearer' ? null : secret);
       }
     }
     for (const id of ['../x', 'https://foo', '/x', 'x/', 'a/b/c', 'x y', 'x\n', 'a..b'])

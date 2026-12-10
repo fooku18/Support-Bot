@@ -27,22 +27,19 @@ it('refuses a chart delivery would not show', async () => {
   expect(JSON.stringify(result)).toContain('a pie has one series of positive values');
 });
 
-it('holds the limits in the input schema', () => {
-  const parsed = chartSpec.safeParse({
+it('holds the limits and the delivery rules in the input schema', () => {
+  const limit = chartSpec.safeParse({
     type: 'line',
     title: 'x'.repeat(51),
     categories: ['a'],
     series: [{ name: 's', values: [1] }],
   });
-  expect(parsed.success).toBe(false);
-});
-
-it('holds the delivery rules in the input schema', () => {
-  const parsed = chartSpec.safeParse({
+  expect(limit.success).toBe(false);
+  const rule = chartSpec.safeParse({
     type: 'bar',
     title: 'Short series',
     categories: ['a', 'b'],
     series: [{ name: 's', values: [1] }],
   });
-  expect(parsed.success).toBe(false);
+  expect(rule.success).toBe(false);
 });

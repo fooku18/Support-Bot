@@ -54,13 +54,9 @@ async function workspaceFixture() {
 }
 
 describe('the sandbox workspace tools', () => {
-  it('offers exactly the file tools on the working copy', async () => {
-    const { tools } = await workspaceFixture();
-    expect(Object.keys(tools).sort()).toEqual([...SANDBOX_WORKSPACE_TOOLS].sort());
-  });
-
-  it('reads, stats, lists and greps the sandbox, within the read bound', async () => {
+  it('offers exactly the file tools, and reads, stats, lists and greps the sandbox, within the read bound', async () => {
     const w = await workspaceFixture();
+    expect(Object.keys(w.tools).sort()).toEqual([...SANDBOX_WORKSPACE_TOOLS].sort());
     // Only the sandbox has this file (git-ignored): the tools act on the working copy.
     fs.mkdirSync(path.join(w.sandboxDir(), 'node_modules', 'dep'), { recursive: true });
     fs.writeFileSync(path.join(w.sandboxDir(), '.env'), 'ONLY_IN_THE_SANDBOX=1\n');

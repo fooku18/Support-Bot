@@ -250,44 +250,6 @@ it('says why a run with a GitLab assignment gets no coding tools, and stays quie
   }
 });
 
-it('sandbox mode without a ready assignment: no coding context, zero sandbox acquire and zero mutating calls', async () => {
-  const calls: string[] = [];
-  const provider = new Proxy(
-    {},
-    {
-      get: (_target, name) => async () => {
-        calls.push(String(name));
-      },
-    },
-  );
-  const sandbox = new SandboxRuntime({
-    provider: () => provider as never,
-    commandTimeoutMs: 600_000,
-    log: { info() {}, warn() {}, error() {} },
-  });
-  const coding = nativeCoding({
-    codingToken: CODING_TOKEN,
-    configuration: async () => config(false),
-    storageDir: '/var/lib/support-agent/coding',
-    workspaceTtlDays: 7,
-    adminUrl: base,
-    adminToken: 'fixture-admin-token',
-    url: base,
-    token: 'fixture-cli-token',
-    sandbox,
-  });
-  expect(coding).toMatchObject({ mode: 'sandbox', version: 'sandbox-4' });
-  const context = await coding.prepare({
-    identity,
-    signal: new AbortController().signal,
-    authorize: async () => {},
-  });
-  // The service builds the sandbox tools only from a context: none, so no step can run.
-  expect(context).toBeUndefined();
-  expect(calls).toEqual([]);
-  expect(secretReads).toBe(0);
-});
-
 it('stops when the run loses its authorization', async () => {
   let allowed = true;
   const context = await prepare(true, async () => {

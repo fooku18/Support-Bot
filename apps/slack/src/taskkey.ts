@@ -118,8 +118,3 @@ function splitTs(ts: string): [string, string] {
   }
   return [ts.slice(0, dot), ts.slice(dot + 1)];
 }
-
-/** Stable per-message identity: the channel plus the message timestamp. */
-export function messageId(channelId: string, ts: string): string {
-  return `${channelId}:${ts}`;
-}

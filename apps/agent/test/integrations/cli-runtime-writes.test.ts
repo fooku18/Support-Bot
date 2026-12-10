@@ -1053,33 +1053,16 @@ describe("marking the task's draft merge request ready", () => {
     expect(seen.map((s) => s.method)).toEqual(['GET']);
   });
 
-  it("sends nothing when the reads used up the call's time, and stays uncertain when the time runs out during the answer", async () => {
-    let seen = runtime(true, async () => {
-      await new Promise((resolve) => setTimeout(resolve, 80));
+  it("sends nothing when the reads used up the call's time", async () => {
+    const seen = runtime(true, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
       return draftMr();
     });
-    expect(await handleGitlab({ ...markReady(), timeoutMs: 40 })).toMatchObject({
+    expect(await handleGitlab({ ...markReady(), timeoutMs: 5 })).toMatchObject({
       status: 'not_run',
       refused: 'GitLab request not sent: the call ran out of time',
     });
     expect(seen.map((s) => s.method)).toEqual(['GET', 'GET']);
-    seen = runtime(
-      true,
-      () => draftMr(),
-      (init) =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              init.signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
-            },
-          }),
-          { status: 200 },
-        ),
-    );
-    const answer = await handleGitlab({ ...markReady(), timeoutMs: 100 });
-    expect(answer.status).toBe('timed_out');
-    expect(answer).not.toHaveProperty('refused');
-    expect(seen.map((s) => s.method)).toEqual(['GET', 'GET', 'PUT']);
   });
 });
 

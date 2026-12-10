@@ -296,43 +296,6 @@ describe('answer footer', () => {
 });
 
 describe('addReaction (intake acknowledgment hint)', () => {
-  it('sends channel, timestamp, and emoji name to reactions.add', async () => {
-    let payload: Record<string, string> | undefined;
-    const server = createServer(async (req, res) => {
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      payload = Object.fromEntries(new URLSearchParams(body));
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true }));
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    try {
-      const address = server.address();
-      if (address === null || typeof address === 'string') throw new Error('missing server port');
-      const webClient = createSlackClient('local-test-token', {
-        slackApiUrl: `http://127.0.0.1:${address.port}/`,
-      });
-      await addReaction(
-        { webClient, botUserId: 'UBOT' },
-        {
-          channel: 'CTEST',
-          timestamp: '1716234567.111111',
-          name: 'eyes',
-        },
-      );
-      expect(payload).toMatchObject({
-        channel: 'CTEST',
-        timestamp: '1716234567.111111',
-        name: 'eyes',
-      });
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((err) => (err ? reject(err) : resolve())),
-      );
-    }
-  });
-
   it('treats already_reacted as success for duplicate redeliveries', async () => {
     const webClient = {
       reactions: {

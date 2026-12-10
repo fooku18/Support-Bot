@@ -8,38 +8,49 @@ import { mcpConnectServer } from '../../../egress/src/mcp-connect.js';
 import { defaultDialer } from '../../../egress/src/proxy.js';
 import { parseCidr } from '../../../egress/src/net.js';
 import tls from 'node:tls';
-import { expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { mcpTransport } from '../../../tool-runtime/src/mcp-transport.js';
 import { mcpDestinationPolicy } from '../../../egress/src/mcp-destination.js';
 import { guardedMcpFetch } from '../../src/integrations/mcp/mcp-client.js';
 
+let dir: string, key: string, cert: string;
+
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'mcp-tls-'));
+  key = join(dir, 'key.pem');
+  cert = join(dir, 'cert.pem');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'ec',
+      '-pkeyopt',
+      'ec_paramgen_curve:prime256v1',
+      '-nodes',
+      '-days',
+      '1',
+      '-subj',
+      '/CN=fixture.example',
+      '-addext',
+      'subjectAltName=DNS:fixture.example',
+      '-keyout',
+      key,
+      '-out',
+      cert,
+    ],
+    { stdio: 'ignore' },
+  );
+});
+
+afterAll(() => {
+  rmSync(dir, { recursive: true });
+});
+
 it.each(['direct', 'proxy', 'untrusted-proxy'])(
   '%s transport verifies the original TLS identity, refuses redirects and rechecks DNS on reconnect',
   async (mode) => {
-    const dir = mkdtempSync(join(tmpdir(), 'mcp-tls-'));
-    const key = join(dir, 'key.pem'),
-      cert = join(dir, 'cert.pem');
-    execFileSync(
-      'openssl',
-      [
-        'req',
-        '-x509',
-        '-newkey',
-        'rsa:2048',
-        '-nodes',
-        '-days',
-        '1',
-        '-subj',
-        '/CN=fixture.example',
-        '-addext',
-        'subjectAltName=DNS:fixture.example',
-        '-keyout',
-        key,
-        '-out',
-        cert,
-      ],
-      { stdio: 'ignore' },
-    );
     const ca = readFileSync(cert);
     let requests = 0;
     let reply: number | 'reset' = 302;
@@ -152,7 +163,6 @@ it.each(['direct', 'proxy', 'untrusted-proxy'])(
       await transport.close();
       if (proxy.server.listening) await new Promise<void>((ok) => proxy.server.close(() => ok()));
       await new Promise<void>((ok) => server.close(() => ok()));
-      rmSync(dir, { recursive: true });
     }
   },
 );

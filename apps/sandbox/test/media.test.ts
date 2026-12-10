@@ -18,6 +18,7 @@ import {
   finalLine,
   harness,
   ndjsonLines,
+  slowBrowser,
   TOKEN,
   upload,
 } from './helpers.js';
@@ -128,7 +129,7 @@ describe('POST /v1/video', () => {
 
   it('records, converts to H.264 MP4 and keeps it in the media directory', async () => {
     const h = harness();
-    const daemon = await h.start();
+    const daemon = await h.start({ browser: () => slowBrowser });
     const reply = await video(daemon, { url: 'http://localhost:3000/', seconds: 2, width: 641 });
     expect(reply.status).toBe(200);
     // Keep-alives while it records (300 ms in the fake; the interval is 50 ms).

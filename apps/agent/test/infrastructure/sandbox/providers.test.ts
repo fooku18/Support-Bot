@@ -1,7 +1,6 @@
 /**
- * The provider contract every implementation keeps (fake, static and
- * kubernetes-pods), the static provider's own behaviour, and the factory
- * that builds a provider from validated settings.
+ * The static provider's own behaviour, and the factory that builds a
+ * provider from validated settings.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,12 +9,8 @@ import {
   createSandboxProvider,
   pipelineWatched,
 } from '../../../src/bootstrap/sandbox-configuration.js';
-import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import { KubernetesPodsProvider } from '../../../src/infrastructure/sandbox/kubernetes-pods.js';
-import type { SandboxProvider } from '../../../src/infrastructure/sandbox/provider.js';
 import { StaticSandboxProvider } from '../../../src/infrastructure/sandbox/static-provider.js';
-import { SETTLED } from './fake-daemon.js';
-import { FakeSandboxProvider } from './fake-provider.js';
 import { NAMESPACE, SA_TOKEN } from './fake-kube.js';
 import { harness, LIMITS, OWNER, TEMPLATES, ws, type Harness } from './harness.js';
 
@@ -36,53 +31,6 @@ const staticProvider = (readyTimeoutSeconds = 30) =>
     clock: h.clock,
     pollMs: 1000,
   });
-
-const providers: [string, () => SandboxProvider][] = [
-  [
-    'fake',
-    () =>
-      new FakeSandboxProvider({
-        endpoint: h.daemon.url('static'),
-        token: 'static-token',
-        health: { protocol: 5, version: '0.1.0', revision: 'rev-a' },
-        workspace: SETTLED,
-      }),
-  ],
-  // The static provider's lifecycle needs the real daemon: static-provider.test.ts.
-  ['kubernetes-pods', () => h.provider()],
-];
-
-describe.each(providers)('provider contract: %s', (_name, make) => {
-  it('acquire hands out a daemon that answers with the handle’s token; suspend, resume and close', async () => {
-    const provider = make();
-    await provider.reconcile();
-    const first = await provider.acquire(ws(1));
-    expect(await new DaemonClient(first.endpoint, first.token).health()).toMatchObject({
-      protocol: 5,
-    });
-    expect(first.workspace.digestsPending).toBe(false);
-    await provider.suspend(ws(1));
-    const second = await provider.acquire(ws(1));
-    expect(second.token).toBe(first.token);
-    expect(second.claimUid).toBe(first.claimUid);
-    await provider.close(ws(1));
-    await provider.sweep();
-  });
-});
-
-describe('fake provider', () => {
-  it('tracks the lifecycle states and injects failures', async () => {
-    const provider = providers[0]![1]() as FakeSandboxProvider;
-    expect((await provider.acquire(ws(1))).resumed).toBe(false);
-    expect((await provider.acquire(ws(1))).adopted).toBe(true);
-    await provider.suspend(ws(1));
-    expect((await provider.acquire(ws(1))).resumed).toBe(true);
-    provider.failNextAcquire('busy');
-    await expect(provider.acquire(ws(2))).rejects.toMatchObject({ kind: 'busy' });
-    await provider.close(ws(1));
-    expect(provider.states.get(ws(1))).toBe('closed');
-  });
-});
 
 describe('static provider', () => {
   it('waits for the daemon’s start work and reports no Kubernetes objects', async () => {

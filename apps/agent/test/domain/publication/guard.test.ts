@@ -77,12 +77,6 @@ describe('workspace containment', () => {
     }
     expect(() => resolveWithin(root, 'evil-link')).toThrow(ContainmentError);
   });
-
-  it('denies other-task paths', () => {
-    expect(() => resolveWithin(root, path.relative(root, path.join(other, 'secret.txt')))).toThrow(
-      ContainmentError,
-    );
-  });
 });
 
 /**

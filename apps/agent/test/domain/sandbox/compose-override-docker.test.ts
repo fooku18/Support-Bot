@@ -5,7 +5,7 @@
  * variables set and unset. The override is stored outside the fixture's
  * directory, as the daemon stores it outside the checkout, and relative
  * paths still resolve against the first compose file's directory. `config` needs only the Compose CLI plugin, no
- * daemon; without the plugin the suite is skipped and says why.
+ * daemon; without the plugin, or on Windows, the suite is skipped and says why.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -32,7 +32,7 @@ function composeVersion(): string | null {
   }
 }
 
-const version = composeVersion();
+const version = process.platform === 'win32' ? null : composeVersion();
 const hasJq = spawnSync('jq', ['--version'], { stdio: 'ignore' }).status === 0;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'compose-override-'));
 afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -106,10 +106,10 @@ const FIXTURE_FILES: Record<string, string[]> = {
 };
 
 describe.skipIf(version === null)(
-  `generated override with docker compose ${version ?? '(skipped: `docker compose version` failed)'}`,
+  `generated override with docker compose ${version ?? (process.platform === 'win32' ? '(skipped on Windows)' : '(skipped: `docker compose version` failed)')}`,
   () => {
     for (const [name, files] of Object.entries(FIXTURE_FILES))
-      for (const proxy of [PROXY, null])
+      for (const proxy of name === 'build' ? [PROXY, null] : [PROXY])
         it(`${name}, proxy ${proxy ? 'set' : 'unset'}: host network, no ports, extra hosts, environment`, () => {
           const { result, merged } = mergedConfig(name, files, proxy);
           const report = Object.fromEntries(result.report.services.map((s) => [s.name, s]));

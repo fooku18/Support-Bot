@@ -57,7 +57,7 @@ describe('commands in the sandbox', () => {
     await session.cloneRecord(PROJECT);
     // The check also reformats a tracked file: the record binds to the tree after it.
     const verified = await session.verify({
-      command: 'sleep 1.5 && printf "readme, formatted\\n" > README.md && echo checked',
+      command: 'sleep 0.5 && printf "readme, formatted\\n" > README.md && echo checked',
       deadlineAt: Date.now() + 30_000,
     });
     expect(verified.ok).toBe(true);

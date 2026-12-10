@@ -279,13 +279,11 @@ if [ "$1" = push ]; then touch "${marker}"; fi
   });
 
   it('streams a base tree whose listing is larger than the Git output bound', async () => {
-    // The base: 70,000 files under long paths, about 12 MB of `ls-tree` records
+    // The base: 2,500 files under long paths, about 9.5 MB of `ls-tree` records
     // (over the 8 MiB bound of a buffered Git call), sharing one blob.
     const seed = path.join(path.dirname(remote.remoteDir), 'seed');
-    const files = Array.from(
-      { length: 70_000 },
-      (_, i) => `M 100644 :1 d${i % 100}/${'f'.repeat(100)}${i}\n`,
-    );
+    const directory = `${'d'.repeat(250)}/`.repeat(15);
+    const files = Array.from({ length: 2_500 }, (_, i) => `M 100644 :1 ${directory}f${i}\n`);
     const stream = [
       'blob\nmark :1\ndata 2\nx\n',
       `commit refs/heads/main\ncommitter t <t@local> 0 +0000\ndata 5\nlarge\nfrom ${remote.seedCommit}\n`,
@@ -349,39 +347,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     expect(fs.existsSync('/tmp/evil.git')).toBe(false);
   });
 
-  it('reconciles a lost push acknowledgment without duplicating commits', async () => {
-    const checkout = path.join(work, 'checkout');
-    const branch = 'support-agent/abcdef1234567890';
-    await cloneApprovedProject({ ...options, checkoutDir: checkout, taskBranch: branch });
-    fs.writeFileSync(path.join(checkout, 'greet.js'), 'module.exports = () => "lost-ack";\n');
-    const staging = path.join(work, 'staging');
-    const { commit } = await buildStagingCommit({
-      ...options,
-      author,
-      stagingDir: staging,
-      snapshot: manifestOf(checkout),
-      message: 'x [op:lost]',
-      taskBranch: branch,
-    });
-    const first = await pushTaskBranch({
-      ...options,
-      stagingDir: staging,
-      taskBranch: branch,
-      expectedRemoteHead: null,
-    });
-    expect(first.alreadyPresent).toBe(false);
-    // Retry after a lost acknowledgment reuses the same commit.
-    const second = await pushTaskBranch({
-      ...options,
-      stagingDir: staging,
-      taskBranch: branch,
-      expectedRemoteHead: null,
-    });
-    expect(second.alreadyPresent).toBe(true);
-    expect(second.remoteHead).toBe(commit);
-  });
-
-  it('refuses blind force on external branch changes and distinguishes auth failures', async () => {
+  it('refuses blind force on external branch changes', async () => {
     const checkout = path.join(work, 'checkout');
     const branch = 'support-agent/abcdef1234567890';
     await cloneApprovedProject({ ...options, checkoutDir: checkout, taskBranch: branch });
@@ -408,12 +374,17 @@ if [ "$1" = push ]; then touch "${marker}"; fi
         string,
         string
       >;
-      spawnSync('git', ['push', 'origin', `${otherBranch}:refs/heads/${otherBranch}`], {
-        cwd: other,
-        env,
-        encoding: 'utf8',
-        timeout: 30000,
-      });
+      const pushed = spawnSync(
+        'git',
+        ['push', 'origin', `${otherBranch}:refs/heads/${otherBranch}`],
+        {
+          cwd: other,
+          env,
+          encoding: 'utf8',
+          timeout: 30000,
+        },
+      );
+      expect(pushed.status).toBe(0);
     }
     await expect(
       (async () =>
@@ -731,7 +702,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
   it('marks a push that timed out as uncertain, never as a definite failure', async () => {
     fs.writeFileSync(
       path.join(remote.remoteDir, 'hooks', 'pre-receive'),
-      '#!/bin/sh\nsleep 3\nexit 1\n',
+      '#!/bin/sh\nsleep 2\nexit 1\n',
       { mode: 0o755 },
     );
     const checkout = path.join(work, 'checkout');

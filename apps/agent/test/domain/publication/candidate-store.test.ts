@@ -105,7 +105,7 @@ it('captures committed links as links and revalidates them before reuse', async 
     fs.symlinkSync('docs', path.join(saved.directory, 'GUIDE'));
     const fresh = await captureCandidate(root, checkout, manifest, policy, digest, SCOPE);
     expect(fs.readlinkSync(path.join(fresh.directory, 'GUIDE'))).toBe('docs/guide.md');
-    // A retained manifest with an escaping link is not reused either.
+    // The retained manifest records the link as a link.
     const store = path.join(root, 'verified-snapshots', SCOPE);
     const recorded = JSON.parse(fs.readFileSync(path.join(store, `${digest}.json`), 'utf8'));
     expect(recorded.files).toContainEqual(

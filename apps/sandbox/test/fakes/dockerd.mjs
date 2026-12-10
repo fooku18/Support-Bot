@@ -29,8 +29,9 @@
 // While `<record>/run-error` exists, `run` creates a container that won't
 // start and fails with the file's text (a sentinel that keeps failing).
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
+
+const http = process.getBuiltinModule('node:http');
 
 const [recordDir, scenario, ...args] = process.argv.slice(2);
 const arg = (name) => args[args.indexOf(name) + 1];

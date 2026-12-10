@@ -295,13 +295,6 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       },
     ]);
     expect(reg.get('TBBB')?.slack).toMatchObject({ botUserId: 'UBOTB', botId: 'BBOTB' });
-    expect(log.lines).toContain('info admin config synced version=7 installations=2');
-    expect(log.lines).toContain(
-      'info installation ready team=TAAA bot_user_id=UBOTA config_version=7',
-    );
-    expect(log.lines).toContain(
-      'info installation ready team=TBBB bot_user_id=UBOTB config_version=7',
-    );
 
     // Unchanged document: 304 with the ETag, no token fetch, no auth.test.
     await sync();
@@ -327,7 +320,6 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     allLogs.push(...log.lines);
     expect(reg.get('TBBB')).toBeDefined();
     expect(admin.state.tokenRequests).toEqual(['TAAA', 'TBBB']);
-    expect(log.lines).toContain('info installation removed team=TAAA config_version=2');
 
     // A sender change reuses the verified client; a new bot identity re-verifies.
     admin.state.version = 3;

@@ -212,8 +212,6 @@ it('names a digest command in the thread state, only with the switch on', async 
     return found;
   };
   expect(await state('<@UBOT> watch !7')).toMatchObject({ digestCommand: true });
-  expect(await state('<@UBOT> stop watching')).toMatchObject({ digestCommand: true });
-  expect(await state('<@UBOT> stop watching !7')).toMatchObject({ digestCommand: true });
   expect(await state('<@UBOT> watch !7 and use yarn')).not.toHaveProperty('digestCommand');
   expect(await state('<@UBOT> watch !7', false)).not.toHaveProperty('digestCommand');
 });
@@ -288,7 +286,6 @@ it('turns all of the requester’s digests of the thread off', async () => {
 it.each([
   ['with the switch off', false, { ...reply, text: '<@UBOT> watch !7' }],
   ['a new message, not a thread reply', true, { ...request, text: '<@UBOT> watch !7' }],
-  ['more than the phrase', true, { ...reply, text: '<@UBOT> watch !7 and fix the typo' }],
   ['a reply with files', true, { ...reply, text: '<@UBOT> watch !7', files: [{}] as never }],
 ])('leaves it an ordinary request: %s', async (_case, switchOn, input) => {
   const { s, digests } = setup([rowOf(7)], switchOn);

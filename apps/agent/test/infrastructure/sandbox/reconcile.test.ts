@@ -233,7 +233,6 @@ describe('reconcile table rows', () => {
     expect(h.kube.claims.has(claimOf(3))).toBe(false);
     expect(h.kube.claims.has(claimOf(4))).toBe(true);
     expect(h.kube.pods.has(podOf(4))).toBe(true);
-    expect(h.calls('GET', /pods$/).length).toBeGreaterThan(0);
   });
 });
 

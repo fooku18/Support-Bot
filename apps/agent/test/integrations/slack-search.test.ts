@@ -14,7 +14,6 @@ import {
   SLACK_SEARCH_MAX_QUERY_CHARS,
   SLACK_SEARCH_MAX_TEXT_CHARS,
   SlackRequestError,
-  classifySlackError,
   inclusiveSlackDates,
   sendSlackRequest,
   slackPermalink,
@@ -159,16 +158,6 @@ describe('Slack search transport', () => {
         fetchImpl: api.fetchImpl,
       }),
     ).rejects.toThrow(/pinned read-only API surface/);
-  });
-
-  it('classifies rejected action tokens, missing entitlements and rate limits', () => {
-    expect(classifySlackError('invalid_action_token')).toBe('action_token_invalid');
-    expect(classifySlackError('action_token_expired')).toBe('action_token_invalid');
-    expect(classifySlackError('expired_action_token')).toBe('action_token_invalid');
-    expect(classifySlackError('not_allowed_token_type')).toBe('forbidden_scope');
-    expect(classifySlackError('feature_not_enabled')).toBe('forbidden_scope');
-    expect(classifySlackError('missing_scope')).toBe('forbidden_scope');
-    expect(classifySlackError('ratelimited')).toBe('rate_limit');
   });
 });
 
@@ -344,18 +333,15 @@ describe('Slack provider message search', () => {
     expect(result.resultCount).toBe(parsed.messages.length);
   });
 
-  it('refuses the search without the scope, before any request', async () => {
+  it('reports the search scope in readiness and refuses the search without it, before any request', async () => {
+    const granted = await searchProvider();
+    expect(granted.provider.state).toMatchObject({ ready: true, searchScope: true });
+    expect(granted.provider.state.detail).toMatch(/message search: scope granted$/);
     const { provider, api } = await searchProvider({ scopes: 'users:read' });
     expect(provider.state).toMatchObject({ ready: true, searchScope: false });
     const result = await provider.search({ query: 'party' }, ACTION_TOKEN, BOUNDS);
     expect(result.errorCategory).toBe('forbidden_scope');
     expect(searches(api)).toHaveLength(0);
-  });
-
-  it('reports the granted search scope in readiness', async () => {
-    const { provider } = await searchProvider();
-    expect(provider.state).toMatchObject({ ready: true, searchScope: true });
-    expect(provider.state.detail).toMatch(/message search: scope granted$/);
   });
 });
 

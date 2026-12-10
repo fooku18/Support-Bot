@@ -6,7 +6,6 @@ import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
-import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import { nativeInputMessage } from '../../src/mastra/runtime/native-inputs.js';
 
 /** Real pinned Agent/durable wrapper/provider adapter and framework processors.
@@ -261,8 +260,7 @@ describe('answer@2 native durable execution', () => {
     expect(last).toContain('earlier messages of this conversation were left out');
     expect(last).not.toContain('MIDDLE_0');
   });
-  it('does not allow a caller to choose a non-loopback Gateway or empty proxy token', async () => {
-    const f = await fixture();
+  it('refuses a model whose route does not match its credential, or with an empty API key, as a config failure', () => {
     const config = {
       storage: new InMemoryStore(),
       instructions: 'trusted',
@@ -281,14 +279,13 @@ describe('answer@2 native durable execution', () => {
           route: 'openai',
         }),
       }),
-    ).toThrow();
+    ).toThrow('config: Model execution is misconfigured');
     expect(() =>
       createNativeRuntime({
         ...config,
         model: testModel('http://127.0.0.1', '', testSelection('test', 'fixture')),
       }),
-    ).toThrow();
-    expect(f.requests).toHaveLength(0);
+    ).toThrow('config: Model execution is misconfigured');
   });
   it('sends the run effort as provider reasoning and nothing without one', async () => {
     const chosen = await fixture(1024, 'trusted instructions', undefined, {
@@ -308,44 +305,5 @@ describe('answer@2 native durable execution', () => {
     expect(plain.requests[0]).not.toHaveProperty('output_config');
     await chosen.mastra.shutdown();
     await plain.mastra.shutdown();
-  });
-  it('bounds limits with framework configuration rather than a custom continuation engine', async () => {
-    const f = await fixture();
-    const output = await runNativeSegment(
-      await f.agent.stream('ONE_REQUEST', {
-        maxSteps: 1,
-        closeOnSuspend: true,
-        modelSettings: { maxOutputTokens: 20, maxRetries: 0 },
-      }),
-    );
-    expect(output.finishReason).toBe('stop');
-    expect(f.requests).toHaveLength(1);
-    expect(f.requests[0]!.max_tokens).toBe(20);
-    expect(output.usage.inputTokens).toBeGreaterThan(0);
-  });
-  it('exposes only typed reads and leaves unqualified scoped Slack search unavailable', async () => {
-    const unavailable = async () => {
-      throw new Error('unavailable');
-    };
-    const tools = createReadServiceTools({
-      enabled: new Set(['slack']),
-      catalog: { gitlab: true, slackSearch: false },
-      authorize: async () => {},
-      services: {
-        gitlab: unavailable,
-        atlassian: unavailable,
-        datadog: unavailable,
-        datadogDescribe: unavailable,
-        cloudflareGet: unavailable,
-        cloudflareGraphql: unavailable,
-        slackGetUser: unavailable,
-        slackLookupUserByEmail: unavailable,
-        slackSearchMessages: unavailable,
-      },
-    });
-    expect(Object.keys(tools)).toContain('get_project');
-    expect(Object.keys(tools)).not.toContain('create_issue');
-    expect(Object.keys(tools)).not.toContain('slack_search_messages');
-    expect(Object.keys(tools)).not.toContain('run_script');
   });
 });

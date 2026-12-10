@@ -9,14 +9,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runSandboxCheckCli, sandboxCheckSettings } from '../../src/bootstrap/sandbox-check.js';
-import { DEVELOP_FIXTURE } from '../../src/infrastructure/sandbox/develop-fixture.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { checkCluster, type CheckCluster } from '../infrastructure/sandbox/check-cluster.js';
 import {
   certificate,
   cleanupFixtures,
   egressProxy,
-  freePorts,
   httpsOrigin,
 } from '../infrastructure/sandbox/check-fixtures.js';
 import { POD_YAML, PVC_YAML } from '../infrastructure/sandbox/template-fixtures.js';
@@ -119,7 +117,6 @@ describe('settings', () => {
   it.each([
     [{ SANDBOX_PROVIDER: '' }, 'SANDBOX_PROVIDER required'],
     [{ SANDBOX_PROVIDER: 'static' }, 'sandbox-check needs SANDBOX_PROVIDER=kubernetes-pods'],
-    [{ SANDBOX_IMAGE: '' }, 'SANDBOX_IMAGE required'],
     [{ SANDBOX_CHECK_ALLOWED_URL: '' }, 'SANDBOX_CHECK_ALLOWED_URL required'],
     [{ SANDBOX_CHECK_ALLOWED_URL: 'http://allowed.example.com/' }, 'must be https://'],
     [
@@ -202,15 +199,6 @@ describe('the command', () => {
     },
   );
 
-  it('refuses --develop like the base level without a Kubernetes connection', async () => {
-    const { out, err, io: streams } = io();
-    expect(await runSandboxCheckCli(['--develop'], env, streams, { serviceAccountDir })).toBe(1);
-    expect(err).toEqual([
-      'sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset',
-    ]);
-    expect(JSON.parse(out.join('\n')).steps).toHaveLength(1);
-  });
-
   it('runs every step without CODING_MODE: report on stdout, progress on stderr, exit 0', async () => {
     const cert = certificate(['allowed.example.com']);
     const egress = await egressProxy({
@@ -265,50 +253,27 @@ describe('the command', () => {
     expect(cluster.kube.pods.size + cluster.kube.claims.size).toBe(0);
   });
 
-  it('runs the develop level with --develop: its steps between 6 and 6a', async () => {
-    const cert = certificate(['allowed.example.com']);
-    const egress = await egressProxy({
-      build: ['allowed.example.com'],
-      routes: { 'allowed.example.com': await httpsOrigin(cert, 200) },
-    });
-    cluster = await checkCluster({
-      proxy: egress,
-      ca: cert.file,
-      dns: {
-        'allowed.example.com': '10.255.255.1',
-        'denied.example.org': '10.255.255.2',
-        'metadata.example.org': '10.255.255.3',
-      },
-    });
-    // No dependency (npm ci offline) and ports free here; the steps are the develop tests'.
-    const [web, api] = await freePorts(2);
-    const lock = JSON.parse(DEVELOP_FIXTURE['package-lock.json']!);
-    lock.packages = { '': { name: lock.name, version: lock.version } };
-    const fixture = {
-      ...DEVELOP_FIXTURE,
-      'package.json': JSON.stringify({ name: lock.name, version: lock.version, private: true }),
-      'package-lock.json': JSON.stringify(lock),
-      'uses-dependency.cjs': "console.log('sandbox-check dependency ok');\n",
-      'compose.yaml': DEVELOP_FIXTURE['compose.yaml']!.replaceAll('24780', String(web)).replaceAll(
-        '24781',
-        String(api),
-      ),
-    };
+  it('runs the develop level with --develop: its steps between 6 and 6a; refused like the base level without a connection', async () => {
     const { out, err, io: streams } = io();
-    const code = await runSandboxCheckCli(['--develop'], env, streams, {
+    expect(await runSandboxCheckCli(['--develop'], env, streams, { serviceAccountDir })).toBe(1);
+    expect(err).toEqual([
+      'sandbox-check: refused: no Kubernetes connection: KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT unset',
+    ]);
+    expect(JSON.parse(out.join('\n')).steps).toHaveLength(1);
+    const failed = io();
+    const code = await runSandboxCheckCli(['--develop'], env, failed.io, {
       serviceAccountDir,
-      provider: (config) => cluster!.provider(config.owner),
-      options: {
-        connectTimeoutMs: 300,
-        answerTimeoutMs: 3000,
-        pollMs: 50,
-        watchMs: 20,
-        developFixture: fixture,
-        longCommandSeconds: 1,
-      },
+      provider: () => ({
+        acquire: async () => {
+          throw new Error('no capacity');
+        },
+        suspend: async () => undefined,
+        close: async () => undefined,
+        describe: async () => ({ pod: null, claim: null }),
+      }),
     });
-    expect(code, out.join('\n')).toBe(0);
-    const report = JSON.parse(out[0]!);
+    expect(code).toBe(1);
+    const report = JSON.parse(failed.out[0]!);
     expect(report.steps.map((s: { step: string }) => s.step)).toEqual([
       '1',
       '2',
@@ -330,10 +295,6 @@ describe('the command', () => {
       '6a',
       '7',
     ]);
-    expect(err[0]).toBe(`sandbox-check: owner ${report.owner}, develop level`);
-    // The optional settings are unset: registry (5) and the Compose service's call (d6) skip.
-    const steps: { step: string; status: string }[] = report.steps;
-    expect(steps.filter((s) => s.status === 'skipped').map((s) => s.step)).toEqual(['5', 'd6']);
-    expect(cluster.kube.pods.size + cluster.kube.claims.size).toBe(0);
+    expect(failed.err[0]).toBe(`sandbox-check: owner ${report.owner}, develop level`);
   });
 });
