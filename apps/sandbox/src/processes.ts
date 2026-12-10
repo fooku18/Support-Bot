@@ -141,6 +141,10 @@ class ManagedProcess {
   private finish(): void {
     if (!this.running) return;
     this.running = false;
+    // Freeze the retained output when the exit drain ends, even if a
+    // descendant outside the process group still holds a pipe open.
+    this.child.stdout?.destroy();
+    this.child.stderr?.destroy();
     for (const timer of [this.timeoutTimer, this.killTimer, this.groupTimer]) {
       if (timer !== null) clearTimeout(timer);
     }

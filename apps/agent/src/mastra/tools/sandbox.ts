@@ -371,6 +371,9 @@ const proposeInput = z.object({
 });
 /** Command output the model gets: the end of it. */
 const OUTPUT_TAIL_CHARS = 16_000;
+/** Allows draining the daemon's 4 MiB window in 256 KiB pages, including
+ * UTF-8 boundary adjustments and the final empty response. */
+const MAX_PROCESS_DRAIN_POLLS = 18;
 /** A screenshot larger than this is stored but not shown to the model. */
 const SCREENSHOT_MODEL_MAX_BYTES = 4 * 1024 ** 2;
 /** The YAML of the Compose override shown to the model. */
@@ -1056,11 +1059,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   const recordFor = (s: SandboxSession, project: unknown) => s.checkouts.resolve(project);
 
   /**
-   * A background process's new output: one page while it runs; once it has
-   * ended, every page up to the end (the daemon answers in bounded pages),
-   * so the content-store scan has seen all of a failed process's output
-   * before it decides. The scan runs page by page, so nothing is missed
-   * that scrolled out of what the model is shown.
+   * Read one page while running, or drain terminal output up to the poll limit.
+   * The signature scan sees every page read, including output omitted from the
+   * display. If the limit is reached, the next call resumes at the saved offset.
    */
   const pollProcess = async (s: SandboxSession, id: string) => {
     const known = processes.get(id) ?? {
@@ -1071,8 +1072,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     };
     processes.set(id, known);
     let output = '';
+    let totalChars = 0;
     let truncated = false;
-    for (;;) {
+    for (let polls = 1; ; polls += 1) {
       const status = await s.daemon((client, signal) =>
         client.processStatus(id, known.offset, signal),
       );
@@ -1080,13 +1082,19 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       const window = known.carry + status.output;
       known.signature ||= hasContentStoreSignature(window);
       known.carry = window.slice(-CONTENT_STORE_SIGNATURE_SPAN);
-      output += status.output;
+      totalChars += status.output.length;
+      output = (output + status.output).slice(-OUTPUT_TAIL_CHARS);
       truncated ||= status.outputTruncated;
-      if (status.running || status.output.length === 0) {
-        if (!status.running && status.exitCode !== 0 && known.signature && !known.reported) {
+      const drained = !status.running && status.output.length === 0;
+      if (status.running || drained || polls === MAX_PROCESS_DRAIN_POLLS) {
+        if (drained && status.exitCode !== 0 && known.signature && !known.reported) {
           known.reported = true;
           s.reportContentStoreSignature();
         }
+        if (totalChars > output.length)
+          output = `[… ${totalChars - output.length} earlier characters omitted]\n${output}`;
+        if (!status.running && !drained)
+          output += '\n[Output drain limit reached; call process_logs again to check for more.]';
         return { ...status, output, outputTruncated: truncated };
       }
     }
@@ -2309,7 +2317,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         sandboxed(async (s) => {
           const status = await pollProcess(s, args.id);
           const ended = status.running ? '' : await syncNote(s);
-          return `Process ${args.id} ${processState(status)}${status.outputTruncated ? ' (older output was dropped)' : ''}.\n${tail(status.output)}${ended}`;
+          return `Process ${args.id} ${processState(status)}${status.outputTruncated ? ' (older output was dropped)' : ''}.\n${status.output}${ended}`;
         }),
     }),
 
@@ -2352,7 +2360,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             if (args.process) {
               const status = await pollProcess(s, args.process);
               if (!status.running)
-                return `Port ${args.port} is not open, and process ${args.process} ${processState(status)}.\n${tail(status.output)}`;
+                return `Port ${args.port} is not open, and process ${args.process} ${processState(status)}.\n${status.output}`;
             }
             if (Date.now() + pollMs > deadline)
               return `Port ${args.port} did not open within ${args.timeoutSeconds} s.`;

@@ -2276,6 +2276,41 @@ describe('a broken Docker store', () => {
     expect(resets(t)).toBe(1);
   });
 
+  it('bounds a terminal drain and resumes at the last consumed offset', async () => {
+    const t = await confirmedRun();
+    const id = 'p-paged';
+    const page = 'x'.repeat(256 * 1024);
+    const lastOffset = 20 * page.length;
+    const poll = vi
+      .spyOn(DaemonClient.prototype, 'processStatus')
+      .mockImplementation(async (processId, offset = 0) => {
+        const output = offset < lastOffset ? page : offset === lastOffset ? 'final page' : '';
+        return {
+          id: processId,
+          running: false,
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          output,
+          nextOffset: offset + output.length,
+          outputTruncated: false,
+        };
+      });
+
+    const first = await t.text('process_logs', { id });
+    expect(first).toContain('Output drain limit reached');
+    expect(first).not.toContain('final page');
+    expect(first).toContain('x'.repeat(16_000));
+    expect(first).not.toContain('x'.repeat(16_001));
+    const next = poll.mock.lastCall![1]! + page.length;
+
+    poll.mockClear();
+    const second = await t.text('process_logs', { id });
+    expect(poll.mock.calls[0]?.slice(0, 2)).toEqual([id, next]);
+    expect(second).toContain('final page');
+    expect(second).not.toContain('Output drain limit reached');
+  });
+
   it('drains a failed background process: the signature on its second terminal page counts', async () => {
     const t = await confirmedRun();
     // More than one page (256 KiB) of output before the diagnostic.
