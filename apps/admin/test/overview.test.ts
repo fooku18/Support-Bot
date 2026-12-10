@@ -48,6 +48,7 @@ const channel = (channelId: string, patch: Partial<Channel> = {}): Channel => ({
   isPrivate: false,
   botMember: true,
   enabled: true,
+  isTest: false,
   ...patch,
 });
 

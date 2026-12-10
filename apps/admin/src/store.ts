@@ -20,6 +20,7 @@ import {
   type ToolStatusRow,
   type TrustedBotSender,
 } from './compile.js';
+import type { AnalyticsFilter, AnalyticsRows } from './analytics.js';
 import {
   COST_GROUPS,
   EMPTY_COST_SUMS,
@@ -74,6 +75,7 @@ export interface Channel extends ChannelRow {
   name: string;
   isPrivate: boolean;
   botMember: boolean;
+  isTest: boolean;
 }
 
 /** A stored tool instance; the credential itself is never part of it. */
@@ -594,6 +596,25 @@ export class AdminStore {
         },
       )
     ).document;
+  }
+
+  async setChannelTest(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    isTest: boolean,
+  ): Promise<void> {
+    await this.transaction(async () => {
+      const changed = await this.run(
+        'UPDATE channels SET is_test = ? WHERE team_id = ? AND channel_id = ?',
+        isTest ? 1 : 0,
+        teamId,
+        channelId,
+      );
+      if (!changed) throw new StoreError('unknown channel', 404);
+      await this.audit(actor, 'channel.test', `${teamId}/${channelId}`, { test: isTest });
+      this.notify(['costs']);
+    });
   }
 
   // -- tool instances (credentials are write-only) ----------------------------
@@ -1604,6 +1625,114 @@ export class AdminStore {
     return [...merged.values()];
   }
 
+  async analyticsRows(filter: AnalyticsFilter): Promise<AnalyticsRows> {
+    const where = (alias: string): string =>
+      [
+        `${alias}.mode = 'answer' AND ${alias}.day BETWEEN ? AND ?`,
+        ...(filter.channel !== null
+          ? [`${alias}.team_id = ? AND ${alias}.channel_id = ?`]
+          : filter.includeTests
+            ? []
+            : [
+                `NOT EXISTS (SELECT 1 FROM channels c WHERE c.team_id = ${alias}.team_id
+                   AND c.channel_id = ${alias}.channel_id AND c.is_test = 1)`,
+              ]),
+      ].join(' AND ');
+    const params = [
+      filter.from,
+      filter.to,
+      ...(filter.channel === null ? [] : [filter.channel.teamId, filter.channel.channelId]),
+    ];
+    const text = (value: unknown): string | null => (value == null ? null : String(value));
+    const channel = (row: Row) => ({ teamId: text(row.team_id), channelId: text(row.channel_id) });
+    const model = (row: Row) => ({
+      route: String(row.route),
+      model: String(row.model),
+      connection: String(row.connection),
+    });
+    const stepSums = (row: Row) => ({
+      steps: Number(row.steps),
+      pricedSteps: Number(row.priced_steps),
+      usd: Number(row.usd),
+    });
+    const STEP_SUMS = `COUNT(*) AS steps, COUNT(s.estimate_usd) AS priced_steps,
+      COALESCE(SUM(s.estimate_usd), 0) AS usd`;
+    const runs = await this.all(
+      `SELECT g.*, (SELECT MAX(r.root_ts) FROM provider_requests r WHERE r.run_id = g.run_id) AS root_ts
+       FROM (SELECT p.run_id, MIN(p.day) AS first_day, MIN(p.completed_at) AS first_at,
+               COUNT(*) AS calls, MIN(p.team_id) AS team_id, MIN(p.channel_id) AS channel_id
+             FROM provider_requests p WHERE ${where('p')} AND p.run_id IS NOT NULL
+             GROUP BY p.run_id) g`,
+      ...params,
+    );
+    const runSteps = await this.all(
+      `SELECT s.run_id, ${STEP_SUMS} FROM agent_step_estimates s WHERE ${where('s')}
+       GROUP BY s.run_id`,
+      ...params,
+    );
+    const models = await this.all(
+      `SELECT p.route, p.model, p.connection, COUNT(*) AS calls,
+         SUM(CASE WHEN p.outcome IN ('failed', 'interrupted') THEN 1 ELSE 0 END) AS not_completed,
+         COUNT(DISTINCT p.run_id) AS runs, COALESCE(SUM(p.output_tokens), 0) AS output_tokens
+       FROM provider_requests p WHERE ${where('p')} GROUP BY p.route, p.model, p.connection`,
+      ...params,
+    );
+    const channels = await this.all(
+      `SELECT p.team_id, p.channel_id, COUNT(DISTINCT p.day) AS active_days, MAX(p.day) AS last_day,
+         COUNT(DISTINCT p.requester_user_id) AS requesters
+       FROM provider_requests p WHERE ${where('p')} GROUP BY p.team_id, p.channel_id`,
+      ...params,
+    );
+    const requesters = await this.get(
+      `SELECT COUNT(*) AS n FROM (SELECT DISTINCT p.team_id, p.requester_user_id
+         FROM provider_requests p WHERE ${where('p')} AND p.requester_user_id IS NOT NULL) d`,
+      ...params,
+    );
+    const steps = await this.all(
+      `SELECT s.day, s.team_id, s.channel_id, s.route, s.model, s.connection, ${STEP_SUMS}
+       FROM agent_step_estimates s WHERE ${where('s')}
+       GROUP BY s.day, s.team_id, s.channel_id, s.route, s.model, s.connection`,
+      ...params,
+    );
+    const callTimes = await this.all(
+      `SELECT p.route, p.model, p.connection, p.duration_ms FROM provider_requests p
+       WHERE ${where('p')}`,
+      ...params,
+    );
+    return {
+      runs: runs.map((row) => ({
+        runId: String(row.run_id),
+        firstDay: String(row.first_day),
+        firstAt: Number(row.first_at),
+        calls: Number(row.calls),
+        ...channel(row),
+        rootTs: text(row.root_ts),
+      })),
+      runSteps: runSteps.map((row) => ({ runId: String(row.run_id), ...stepSums(row) })),
+      models: models.map((row) => ({
+        ...model(row),
+        calls: Number(row.calls),
+        notCompleted: Number(row.not_completed),
+        runs: Number(row.runs),
+        outputTokens: Number(row.output_tokens),
+      })),
+      channels: channels.map((row) => ({
+        ...channel(row),
+        activeDays: Number(row.active_days),
+        lastDay: String(row.last_day),
+        requesters: Number(row.requesters),
+      })),
+      requesters: Number(requesters?.n ?? 0),
+      steps: steps.map((row) => ({
+        day: String(row.day),
+        ...channel(row),
+        ...model(row),
+        ...stepSums(row),
+      })),
+      callTimes: callTimes.map((row) => ({ ...model(row), durationMs: Number(row.duration_ms) })),
+    };
+  }
+
   /** Deletes ledger rows of UTC days older than `retentionDays`; audited when it deleted any. */
   async pruneCosts(retentionDays: number, now = Date.now()): Promise<{ requests: number }> {
     return this.transaction(async () => {
@@ -1975,6 +2104,7 @@ function channelFromRow(row: Row): Channel {
     isPrivate: Number(row.is_private) === 1,
     enabled: Number(row.enabled) === 1,
     botMember: Number(row.bot_member) === 1,
+    isTest: Number(row.is_test) === 1,
   };
 }
 

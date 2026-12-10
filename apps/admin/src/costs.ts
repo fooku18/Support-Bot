@@ -213,7 +213,6 @@ export function parseCostBatch(
 export const COST_GROUPS = {
   day: ['day'],
   channel: ['team_id', 'channel_id'],
-  requester: ['team_id', 'requester_user_id'],
   mode: ['mode'],
   model: ['route', 'model', 'connection'],
   route: ['route', 'connection'],
@@ -298,7 +297,7 @@ export interface CostAggregate {
   outputTokens: number;
 }
 
-export interface CostRow extends CostAggregate {
+interface CostRow extends CostAggregate {
   /** Group key in API names (e.g. `{ teamId, channelId }`). */
   key: Record<string, string | number | null>;
   label: string;
@@ -331,7 +330,6 @@ const API_KEYS: Record<string, string> = {
   day: 'day',
   team_id: 'teamId',
   channel_id: 'channelId',
-  requester_user_id: 'requesterUserId',
   mode: 'mode',
   model: 'model',
   route: 'route',
@@ -395,11 +393,6 @@ async function label(
         detail: `${team !== undefined && team !== '' ? `${team} · ` : ''}${teamId}/${channelId}`,
       };
     }
-    case 'requester': {
-      const userId = typeof key.requester_user_id === 'string' ? key.requester_user_id : null;
-      if (teamId === null || userId === null) return { label: 'unknown', detail: null };
-      return { label: userId, detail: `${teamId}/${userId}` };
-    }
     case 'mode':
       return { label: String(key.mode), detail: null };
     case 'model':
@@ -421,7 +414,7 @@ async function rowsFor(source: CostSource, sums: CostSums[], group: CostGroup): 
   );
 }
 
-/** The page and `GET /api/costs`: daily rows, one breakdown, totals and ledger health. */
+/** The home page and `GET /api/costs`: daily rows, one breakdown, totals and ledger health. */
 export async function buildCostsView(
   source: CostSource,
   range: CostRange,

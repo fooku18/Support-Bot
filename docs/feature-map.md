@@ -221,6 +221,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The member lands on the overview with their email in the header, can change a channel's settings, and the audit log names `sso:<email>`.
 - **Boundaries.** A failed attempt shows only "Single sign-on failed"; the settings log line `single sign-on refused reason=<reason>` names the cause. Members never manage accounts, API tokens, tool connections or MCP servers. [Member rights](application-settings.md#sign-in)
 
+### See how much the bot is used and what it costs
+
+- **Ask.** How many requests did the bot handle last week, which channels use it, and what did the models cost? Why does a trial channel show up in the numbers?
+- **Variants.** All channels or one, a date range, test channels left out or included, a model or channel with unpriced steps, and an empty ledger.
+- **Entry point.** In Application Settings, open **Analytics**, set the range, the channel and **Include test channels**, then **Show**. **Cost and models** has the cost per day, the models and the most expensive threads. Mark a test channel on **Workspaces → workspace → Channels**.
+- **Source of truth.** [Analytics](application-settings.md#analytics).
+- **Prerequisites.** A session in the settings UI: a local account, a single sign-on member, or a guest where guests are allowed. The figures need ledger rows, which the agent posts while it works.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/analytics.test.ts test/analytics-page.test.ts` checks the counting rules against a hand-counted ledger and the rendered page. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "analytics"` covers the route, its filters, the removed costs page and the CSV exports; `-t "test channel"` covers the mark and its audit entry. T3 `settings` checks the same ledger on PostgreSQL. [Query tests](../apps/admin/test/analytics.test.ts) · [Page tests](../apps/admin/test/analytics-page.test.ts) · [PostgreSQL tests](../apps/admin/test/postgres.test.ts)
+
+  **Live acceptance.** No gateway scenario applies. Open the page on the test instance after a run and compare the channel's row with its Slack thread.
+
+- **Observable success.** Every tile, chart and table follows the filters, and a channel marked as a test channel leaves the default view and returns with the switch or when it is chosen.
+- **Boundaries.** Days are UTC. The cost is an estimate over priced agent model steps and names how many steps it covers. The ledger keeps rows only for its retention period. The tests check figures and markup, not the layout in a browser. [Figures](application-settings.md#analytics)
+
 ## Mastra Studio
 
 ### Try the agent and inspect a run

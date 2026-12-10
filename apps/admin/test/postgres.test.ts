@@ -2,10 +2,18 @@ import { verifyReviewedInventoryUpgrade } from './helpers/mcp-upgrade.js';
 import { verifyMcpRelations } from './helpers/mcp-relations.js';
 import pg from 'pg';
 import { expect, it } from 'vitest';
+import { loadAnalytics } from '../src/analytics.js';
 import { ChannelCommands } from '../src/channel-commands.js';
 import { provisionSettingsDatabase, SettingsDatabase } from '../src/database.js';
 import { baselineSchema, SETTINGS_MIGRATIONS } from '../src/migrations.js';
 import { AdminStore } from '../src/store.js';
+import {
+  analyticsFilter,
+  expectedAnalytics,
+  seedAnalytics,
+  TEAM,
+  TESTING,
+} from './helpers/analytics-fixture.js';
 
 const ownerUrl = process.env.ADMIN_TEST_POSTGRES_OWNER_URL;
 const runtimeUrl = process.env.ADMIN_TEST_POSTGRES_RUNTIME_URL;
@@ -273,6 +281,23 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(await peer.costSums(range, 'route')).toMatchObject([
         { key: { route: 'anthropic', connection: 'anthropic' }, requests: 1, steps: 1 },
       ]);
+
+      await seedAnalytics(store);
+      expect(await loadAnalytics(peer, analyticsFilter())).toEqual(expectedAnalytics());
+      expect((await loadAnalytics(peer, analyticsFilter({ includeTests: true }))).totals).toEqual({
+        runs: 7,
+        threads: 5,
+        runsInThreads: 6,
+        requesters: 4,
+        calls: 10,
+        notCompleted: 2,
+        outputTokens: 85,
+        cost: { steps: 8, pricedSteps: 7, usd: 4.625 },
+      });
+      const testChannel = { teamId: TEAM, channelId: TESTING };
+      expect(
+        (await loadAnalytics(peer, analyticsFilter({ channel: testChannel }))).channels,
+      ).toMatchObject([{ ...testChannel, isTest: true, runs: 1, cost: { usd: 2 } }]);
 
       await verifyMcpRelations(store);
       const finalDocument = await store.currentDocument();

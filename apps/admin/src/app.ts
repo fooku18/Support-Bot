@@ -36,6 +36,7 @@ import {
   verifyPassword,
   VISITOR_COOKIE,
 } from './auth.js';
+import { loadAnalytics, parseAnalyticsQuery } from './analytics.js';
 import { CompileError, toolReadiness, type TrustedBotSender } from './compile.js';
 import {
   buildCostsView,
@@ -48,7 +49,6 @@ import {
   parseCostRange,
   RUN_ID,
   utcDay,
-  type CostGroup,
   type CostsView,
 } from './costs.js';
 import type { AdminConfig } from './config.js';
@@ -73,6 +73,7 @@ import {
   ToolKindError,
   type ToolKind,
 } from './generated/tool-kinds.js';
+import { analyticsPage } from './views/analytics.js';
 import { currentStatus, mcpDetailPage, mcpList, toolChanges } from './views/mcp.js';
 import { workspaceOptions } from './views/pages.js';
 import { readinessMessage } from './mcp-readiness.js';
@@ -86,7 +87,6 @@ import {
   channelsPage,
   channelToolsPage,
   configPage,
-  costsPage,
   loginPage,
   messagePage,
   overviewPage,
@@ -1104,10 +1104,10 @@ export function createApp(deps: AppDeps): AdminApp {
     epoch: feed.epoch,
     versions: Object.fromEntries(topics.map((topic) => [topic, feed.version(topic)])),
   });
-  // -- Costs (read-only ledger view) ----------------------------------------------
+  // -- Cost ledger API and CSV (read-only) ------------------------------------------
 
-  const costsView = async (query: URLSearchParams, fallback: CostGroup): Promise<CostsView> => {
-    const group = query.get('group') ?? fallback;
+  const costsView = async (query: URLSearchParams): Promise<CostsView> => {
+    const group = query.get('group') ?? 'day';
     if (!isCostGroup(group)) {
       throw new HttpError(400, `group must be one of ${Object.keys(COST_GROUPS).join(', ')}`);
     }
@@ -1118,13 +1118,13 @@ export function createApp(deps: AppDeps): AdminApp {
   const costsData = async (req: Request, res: ServerResponse): Promise<void> => {
     if (req.method !== 'GET') throw new HttpError(405, 'method not allowed');
     if (req.path === '/api/costs') {
-      const view = await costsView(req.query, 'day');
+      const view = await costsView(req.query);
       const { days: _days, ...body } = view;
       void _days;
       json(res, 200, body);
       return;
     }
-    const view = await costsView(req.query, 'day');
+    const view = await costsView(req.query);
     send(res, 200, costsCsv(view), 'text/csv; charset=utf-8', {
       'content-disposition': `attachment; filename="costs-${view.group}-${view.from}-${view.to}.csv"`,
     });
@@ -1170,7 +1170,7 @@ export function createApp(deps: AppDeps): AdminApp {
     const pages: Array<[string, string]> = [
       ['Overview', '/'],
       ['Workspaces', '/workspaces'],
-      ['Costs', '/costs'],
+      ['Analytics', '/analytics'],
       ['Audit log', '/audit'],
       ['Accounts', '/admins'],
       ['API tokens', '/tokens'],
@@ -1569,6 +1569,18 @@ export function createApp(deps: AppDeps): AdminApp {
           back(channelsPath, 'ok', `Saved channel removed (config v${document.version}).`);
           return;
         }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'test') {
+          if (req.body.test !== 'true' && req.body.test !== 'false')
+            throw new HttpError(400, 'test must be true or false');
+          const isTest = req.body.test === 'true';
+          await store.setChannelTest(actor, teamId, channelId, isTest);
+          back(
+            channelsPath,
+            'ok',
+            isTest ? 'Channel marked as a test channel.' : 'Channel is no longer a test channel.',
+          );
+          return;
+        }
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
@@ -1648,15 +1660,25 @@ export function createApp(deps: AppDeps): AdminApp {
         return;
       }
     }
-    if (req.method === 'GET' && req.path === '/costs') {
+    if (req.method === 'GET' && req.path === '/analytics') {
       const live = liveRegion(['costs']);
+      const { filter, tab } = parseAnalyticsQuery(req.query);
       htmlPage(
         res,
-        costsPage(
+        analyticsPage(
           await pageContext(session),
-          await costsView(req.query, 'channel'),
+          {
+            view: await loadAnalytics(store, filter),
+            tab,
+            channels: await store.listChannels(),
+            feedback: await store.answerFeedback(),
+            ledger: {
+              ...(await store.costLedgerStatus()),
+              retentionDays: config.costRetentionDays,
+            },
+            now: Date.now(),
+          },
           live,
-          await store.answerFeedback(),
         ),
       );
       return;

@@ -10,13 +10,15 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0013-coding-model-assignments',
     '0014-planning-model-assignments',
     '0015-tool-instance-notes',
+    '0016-channel-test-flag',
   ];
   await db.transaction(async () => {
     await db.exec('DROP TABLE mcp_reviewed_inventory');
     await db.exec('DROP TABLE coding_model_assignments');
     await db.exec('DROP TABLE planning_model_assignments');
     await db.exec('ALTER TABLE tool_instances DROP COLUMN note');
-    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?,?,?)', name, ...later);
+    await db.exec('ALTER TABLE channels DROP COLUMN is_test');
+    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?)', name, ...later);
     await db.query("INSERT INTO installations(team_id,updated_at) VALUES ('TUPGRADE',1)");
     for (const id of ['populated', 'empty', 'failed', 'pending']) {
       await db.query(

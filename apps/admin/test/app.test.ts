@@ -747,6 +747,10 @@ describe('admin app', () => {
     for (const path of ['/api/installations', '/api/costs'])
       expect((await call(path, { headers })).status).toBe(401);
     expect((await call('/costs.csv', { headers })).status).toBe(200);
+    const analytics = await call('/analytics', { headers });
+    expect(analytics.status).toBe(200);
+    expect(await analytics.text()).toContain('<h1>Analytics</h1>');
+    expect((await call('/costs', { headers })).status).toBe(404);
     expect(
       (await call('/workspaces/T0TEAM1/tools', { method: 'POST', headers, body: { csrf } })).status,
     ).toBe(401);
@@ -909,6 +913,10 @@ describe('admin app', () => {
       expect(html).toContain('action="/logout"');
       const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
       expect(await sso.resolveSession(cookie)).toMatchObject({ adminId: null });
+      const analytics = await get('/analytics', cookie);
+      expect(analytics.status).toBe(200);
+      expect(await analytics.text()).toContain('<h1>Analytics</h1>');
+      expect((await get('/costs', cookie)).status).toBe(404);
       const post = (path: string, body: Record<string, string>) =>
         fetch(`${started.url}${path}`, {
           method: 'POST',
@@ -2753,7 +2761,7 @@ describe('admin app', () => {
     });
   });
 
-  describe('costs tab', () => {
+  describe('cost ledger and analytics', () => {
     const postCosts = (body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
       fetch(`${base}/internal/costs`, {
         method: 'POST',
@@ -2957,27 +2965,48 @@ describe('admin app', () => {
       expect(days.group).toBe('day');
       expect(days.rows).toHaveLength(1);
       expect((await api('/costs?group=everything')).status).toBe(400);
+      expect((await api('/costs?group=requester')).status).toBe(400);
+      for (const group of ['mode', 'model', 'route']) {
+        const grouped = (await (await api(`/costs?group=${group}`)).json()) as { rows: unknown[] };
+        expect(grouped.rows).toHaveLength(1);
+      }
       expect((await api('/costs?from=2026-10-15&to=2026-10-01')).status).toBe(400);
       expect((await api('/costs', 'POST', {})).status).toBe(405);
       const cookie = await signIn();
       expect((await call('/api/costs', { headers: { cookie } })).status).toBe(200);
     });
 
-    it('renders /costs for a session and exports CSV', async () => {
-      await postCosts({ requests: [requestRow()] });
-      expect((await call('/costs')).headers.get('location')).toBe('/login');
+    it('renders /analytics for a session where /costs was, and exports CSV', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await postCosts({ requests: [requestRow()], steps: [stepRow()] });
+      expect((await call('/analytics')).headers.get('location')).toBe('/login');
       expect((await call('/costs.csv')).status).toBe(401);
       const cookie = await signIn();
-      const page = await call('/costs?group=requester', { headers: { cookie } });
+      const page = await call('/analytics', { headers: { cookie } });
       expect(page.status).toBe(200);
       const body = await page.text();
-      expect(body).toContain('<h1>Costs</h1>');
-      expect(body).toMatch(/<a\s+href="\/costs"\s+aria-current="page"/);
-      expect(body).toContain('U0ALICE');
-      // the only script is the shared live client (new-data notice).
+      expect(body).toContain('<h1>Analytics</h1>');
+      expect(body).toMatch(/<a\s+href="\/analytics"\s+aria-current="page"/);
+      expect(body).not.toContain('href="/costs"');
+      expect(body).toContain('#general');
+      expect(body).not.toContain('U0ALICE');
       expect(page.headers.get('content-security-policy')).toContain("script-src 'self'");
       expect(body).toContain('data-live-topics="costs"');
-      expect(body).not.toMatch(/<script>/);
+      expect(body).not.toMatch(/<script(?! src="\/assets\/(?:admin|live)\.js")/);
+      expect((await call('/costs', { headers: { cookie } })).status).toBe(404);
+      expect((await call('/costs?group=channel', { headers: { cookie } })).status).toBe(404);
+      const home = await (await call('/', { headers: { cookie } })).text();
+      expect(home).toContain('<a class="stat" href="/analytics">');
+      expect(home).not.toContain('href="/costs"');
+
+      const models = await call('/analytics?tab=models', { headers: { cookie } });
+      expect(models.status).toBe(200);
+      const modelsBody = await models.text();
+      expect(modelsBody).toContain('Most expensive threads');
+      expect(modelsBody).toContain('anthropic/claude-5.5-sonnet');
+      expect(modelsBody).not.toMatch(/<script(?! src="\/assets\/(?:admin|live)\.js")/);
+
       const csv = await call('/costs.csv?group=day', { headers: { cookie } });
       expect(csv.status).toBe(200);
       expect(csv.headers.get('content-type')).toBe('text/csv; charset=utf-8');
@@ -2987,14 +3016,46 @@ describe('admin app', () => {
       const lines = (await csv.text()).trimEnd().split('\r\n');
       expect(lines[0]?.startsWith('day,label,requests,')).toBe(true);
       expect(lines).toHaveLength(2);
+      const byModel = await call('/costs.csv?group=model', { headers: { cookie } });
+      expect((await byModel.text()).startsWith('route,model,connection,label,requests,')).toBe(
+        true,
+      );
+      expect((await call('/costs.csv?group=requester', { headers: { cookie } })).status).toBe(400);
       const byToken = await call('/costs.csv', {
         headers: { authorization: `Bearer ${apiToken}` },
       });
       expect(byToken.status).toBe(200);
-      expect((await call('/costs?from=nope', { headers: { cookie } })).status).toBe(400);
+      for (const query of ['from=nope', 'tab=channels', 'channel=C0GENERAL']) {
+        expect((await call(`/analytics?${query}`, { headers: { cookie } })).status).toBe(400);
+      }
     });
 
-    it('stores one answer vote per user and shows the counts on /costs', async () => {
+    it('leaves a test channel out of /analytics unless it is included or chosen', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await postCosts({ requests: [requestRow()], steps: [stepRow()] });
+      await store.setChannelTest('test', 'T0TEAM1', 'C0GENERAL', true);
+      const cookie = await signIn();
+      const text = async (query: string): Promise<string> =>
+        (await (await call(`/analytics?${query}`, { headers: { cookie } })).text()).replace(
+          /\s+/g,
+          ' ',
+        );
+      for (const tab of ['overview', 'models']) {
+        expect(await text(`tab=${tab}`)).toContain('No model calls in this range.');
+        for (const query of ['tests=1', 'channel=T0TEAM1%2FC0GENERAL']) {
+          const body = await text(`tab=${tab}&${query}`);
+          expect(body).not.toContain('No model calls in this range.');
+          expect(body).toContain('<div class="stat-v">$0.0042</div>');
+        }
+      }
+      const included = await text('tests=1');
+      expect(included).toContain('<span class="badge">Test</span>');
+      expect(included).toMatch(/name="tests" value="1" checked/);
+      expect(included).toContain('channel=T0TEAM1%2FC0GENERAL&amp;tests=1');
+    });
+
+    it('stores one answer vote per user and shows the counts on /analytics', async () => {
       const runId = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
       const vote = (userId: string, value: string, extra: Record<string, unknown> = {}) =>
         fetch(`${base}/internal/channel-commands/feedback`, {
@@ -3036,7 +3097,11 @@ describe('admin app', () => {
           lastAt: expect.any(Number),
         },
       ]);
-      const body = await (await call('/costs', { headers: { cookie: await signIn() } })).text();
+      const body = await (
+        await call('/analytics?from=2026-01-01&to=2026-01-02&channel=T0TEAM1%2FC0OTHER', {
+          headers: { cookie: await signIn() },
+        })
+      ).text();
       expect(body).toContain('Answer feedback');
       expect(body).toContain(`run ${runId}`);
     });
@@ -3087,6 +3152,53 @@ describe('admin app', () => {
     it('links each channel to its tools page', async () => {
       const channels = await page('/workspaces/T0TEAM1/channels');
       expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
+    });
+
+    it('marks a saved channel as a test channel without touching the configuration', async () => {
+      const path = '/workspaces/T0TEAM1/channels';
+      slack.memberChannels.add('C0OTHER');
+      const listing = await page(path);
+      expect(listing).toContain(`action="${path}/C0GENERAL/test"`);
+      expect(listing).not.toContain(`action="${path}/C0OTHER/test"`);
+      expect(listing).not.toContain('<span class="badge">Test</span>');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
+      const before = (await store.currentDocument())!;
+      const mark = (channel: string, test: string, token = csrf) =>
+        form(`${path}/${channel}/test`, { csrf: token, test }, cookie);
+      expect((await mark('C0GENERAL', 'true', 'wrong')).status).toBe(403);
+      expect((await mark('C0GENERAL', 'yes')).status).toBe(400);
+      expect((await mark('C0OTHER', 'true')).status).toBe(404);
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
+      expect((await mark('C0GENERAL', 'true')).headers.get('location')).toBe(path);
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        isTest: true,
+        enabled: true,
+      });
+      const marked = await page(path);
+      expect(marked).toContain('Channel marked as a test channel.');
+      expect(marked).toContain('<span class="badge">Test</span>');
+      expect(marked).toContain('Unmark as test channel');
+      expect((await store.listAudit(1))[0]).toMatchObject({
+        actor: 'alice',
+        action: 'channel.test',
+        target: 'T0TEAM1/C0GENERAL',
+        detail: { test: true },
+        configVersion: null,
+      });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(true);
+      const version = (await store.currentDocument())!.version;
+      await mark('C0GENERAL', 'false');
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        isTest: false,
+        enabled: true,
+      });
+      expect((await store.currentDocument())!.version).toBe(version);
+      expect(version).toBe(before.version + 2);
+      await form(`${path}/C0GENERAL/delete`, { csrf }, cookie);
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
     });
 
     it('forgets an archived channel without contacting Slack and offers it unsaved on rediscovery', async () => {
@@ -3221,7 +3333,13 @@ describe('admin app', () => {
       const { items } = (await palette.json()) as {
         items: Array<{ group: string; label: string; sub: string; href: string }>;
       };
-      expect(items).toContainEqual({ group: 'Pages', label: 'Costs', sub: '', href: '/costs' });
+      expect(items).toContainEqual({
+        group: 'Pages',
+        label: 'Analytics',
+        sub: '',
+        href: '/analytics',
+      });
+      expect(items.some((item) => item.href === '/costs')).toBe(false);
       expect(items).toContainEqual({
         group: 'Workspaces',
         label: 'Team <One>',

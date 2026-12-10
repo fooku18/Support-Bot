@@ -73,6 +73,13 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     name: '0015-tool-instance-notes',
     up: (db) => db.exec('ALTER TABLE tool_instances ADD COLUMN note TEXT'),
   },
+  {
+    name: '0016-channel-test-flag',
+    up: (db) =>
+      db.exec(
+        `ALTER TABLE channels ADD COLUMN is_test ${db.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL DEFAULT 0`,
+      ),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {
