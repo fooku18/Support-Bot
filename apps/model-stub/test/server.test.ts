@@ -121,6 +121,19 @@ describe('model stub server', () => {
     expect(((await count.json()) as { input_tokens: number }).input_tokens).toBeGreaterThan(0);
   });
 
+  it('estimates text usage from UTF-8 bytes in JSON and SSE', async () => {
+    const url = await start();
+    const prompt = 'STUB_REPLY "café 🦊"';
+    const json = await post(url, request(prompt, { stream: false }));
+    expect(await json.json()).toMatchObject({ usage: { output_tokens: 3 } });
+    const stream = await post(url, request(prompt));
+    expect(
+      events(await stream.text()).find((e) => e.event === 'message_delta')?.data,
+    ).toMatchObject({
+      usage: { output_tokens: 3 },
+    });
+  });
+
   it('holds the reply before responding', async () => {
     const held: number[] = [];
     const url = await start(async (ms) => {

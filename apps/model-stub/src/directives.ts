@@ -34,8 +34,9 @@ import { mcpResultMarker } from './mcp.js';
 import { createHash } from 'node:crypto';
 
 export const MAX_HOLD_SECONDS = 120;
-/** Upper bound of STUB_LONG: above Slack's markdown block limit (12000). */
-export const MAX_LONG_CHARACTERS = 20000;
+/** Upper bound of the combined text, above Slack's markdown block limit (12000). */
+const MAX_REPLY_CHARACTERS = 20000;
+export const MAX_LONG_CHARACTERS = MAX_REPLY_CHARACTERS;
 const MAX_PATTERN_LENGTH = 200;
 const MAX_MATCHES = 20;
 const MAX_ECHO = 300;
@@ -218,6 +219,20 @@ export function respond(request: MessagesRequest): Outcome {
   if (!directives.length) return text([`STUB_OK ${digest(JSON.stringify(messages))}`], 0, names);
 
   const lines: string[] = [];
+  let replyCharacters = 0;
+  const reserveLine = (length: number): boolean => {
+    const next = replyCharacters + (lines.length ? 1 : 0) + length;
+    if (next > MAX_REPLY_CHARACTERS) return false;
+    replyCharacters = next;
+    return true;
+  };
+  const append = (line: string): boolean => {
+    if (!reserveLine(line.length)) return false;
+    lines.push(line);
+    return true;
+  };
+  const tooLong = () =>
+    text([`STUB_ERROR reply exceeds ${MAX_REPLY_CHARACTERS} characters`], 0, names);
   if (directives.filter((d) => d.name === 'ASK').length > 1)
     return text(['STUB_ERROR one STUB_ASK per message'], 0, names);
   for (const d of directives) {
@@ -226,7 +241,7 @@ export function respond(request: MessagesRequest): Outcome {
     if (!/^\d+(\.\d+)?$/.test(d.argument) || !Number.isFinite(seconds))
       return text(['STUB_ERROR STUB_HOLD needs seconds'], 0, names);
     holdSeconds = Math.min(MAX_HOLD_SECONDS, holdSeconds + seconds);
-    lines.push(`STUB_HELD ${Math.min(MAX_HOLD_SECONDS, seconds)}`);
+    if (!append(`STUB_HELD ${Math.min(MAX_HOLD_SECONDS, seconds)}`)) return tooLong();
   }
   for (const d of directives) {
     if (d.name === 'MCP') {
@@ -258,14 +273,14 @@ export function respond(request: MessagesRequest): Outcome {
       const result = resultOf('ask_user');
       if (result) {
         const answer = blockText(result).replace(/\s+/g, ' ').trim().slice(0, MAX_ECHO);
-        lines.push(`STUB_ASK_RESULT ${answer}`);
+        if (!append(`STUB_ASK_RESULT ${answer}`)) return tooLong();
         continue;
       }
       if (!tools.some((t) => t.name === 'ask_user'))
         return text(['STUB_ASK_ERROR no ask_user tool'], holdSeconds, names);
       return toolCall('ask_user', { question: d.argument.slice(0, MAX_ECHO) });
     }
-    if (d.name === 'REPLY') lines.push(d.argument.slice(0, 2000) || 'STUB_EMPTY');
+    if (d.name === 'REPLY' && !append(d.argument.slice(0, 2000) || 'STUB_EMPTY')) return tooLong();
     if (d.name === 'LONG') {
       const characters = Number(d.argument);
       if (!/^\d+$/.test(d.argument) || characters < 100 || characters > MAX_LONG_CHARACTERS)
@@ -274,12 +289,16 @@ export function respond(request: MessagesRequest): Outcome {
           holdSeconds,
           names,
         );
+      if (!reserveLine(characters)) return tooLong();
       lines.push(longText(characters));
     }
-    if (d.name === 'MODEL')
-      lines.push(
+    if (
+      d.name === 'MODEL' &&
+      !append(
         `STUB_MODEL ${typeof request.model === 'string' ? request.model.slice(0, MAX_ECHO) : 'none'}`,
-      );
+      )
+    )
+      return tooLong();
     if (d.name === 'RECALL' || d.name === 'SYSTEM') {
       if (!d.argument || d.argument.length > MAX_PATTERN_LENGTH)
         return text([`STUB_ERROR STUB_${d.name} needs a short pattern`], holdSeconds, names);
@@ -297,7 +316,8 @@ export function respond(request: MessagesRequest): Outcome {
         if (value && !seen.includes(value)) seen.push(value);
         if (seen.length >= MAX_MATCHES) break;
       }
-      lines.push(seen.length ? `STUB_${d.name} ${seen.join('; ')}` : 'STUB_NONE');
+      if (!append(seen.length ? `STUB_${d.name} ${seen.join('; ')}` : 'STUB_NONE'))
+        return tooLong();
     }
   }
   // The model's turn ended without an answer (staging 2026-12-04): no content.
