@@ -861,36 +861,54 @@ it("a fix run needs the watch's GitLab assignment in the channel, at admission a
   ).toBe(false);
   await s.service.close();
   // A fix run admitted before the assignment went never reaches its tools or
-  // the model; with the assignment in place, it does (the control).
-  for (const held of [false, true]) {
-    const w = withWatch();
-    w.assigned.mockResolvedValue(held);
-    // The thread's owner is the admitted fix run's (none before admission).
-    const admitted = () =>
-      (r.client.query.mock.calls as unknown as [string, unknown[]?][]).find(([sql]) =>
-        sql.includes('INSERT INTO native_agents.requests'),
-      )?.[1];
-    const r = setup(w.binding, {
-      query: (sql) =>
-        sql.startsWith('SELECT owner FROM native_agents.tasks')
-          ? admitted()
-            ? { rows: [{ owner: admitted()![3] }], rowCount: 1 }
-            : { rows: [], rowCount: 0 }
-          : sql.startsWith(
-                'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
-              ) ||
-              sql.startsWith(
-                "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
-              )
-            ? { rows: [], rowCount: 0 }
-            : null,
-    });
-    expect(await r.service.start({ ...request, eventId: 'ci-fix:group__app:100' })).toMatchObject({
-      runId: expect.any(String),
-    });
-    await r.service.close();
-    expect(w.assigned).toHaveBeenCalledWith(r.workspaceId, 'group__app', expect.anything());
-    expect(r.services).toHaveBeenCalledTimes(held ? 1 : 0);
+  // the model; with the assignment in place, it does (the control). A fix run
+  // binds no assigned service reads either way: only its watched checkout.
+  const sandboxBinding = vi
+    .spyOn(sandboxTools, 'createSandboxBinding')
+    .mockRejectedValue(new Error('end synthetic binding'));
+  try {
+    for (const held of [false, true]) {
+      sandboxBinding.mockClear();
+      const w = withWatch();
+      w.assigned.mockResolvedValue(held);
+      // The thread's owner is the admitted fix run's (none before admission).
+      const admitted = () =>
+        (r.client.query.mock.calls as unknown as [string, unknown[]?][]).find(([sql]) =>
+          sql.includes('INSERT INTO native_agents.requests'),
+        )?.[1];
+      const r = setup(
+        { ...w.binding, prepare: async () => ({}) as never },
+        {
+          storage: { getStore: async () => undefined },
+          query: (sql) =>
+            sql.startsWith('SELECT count(*)::int AS n FROM native_agents.requests')
+              ? { rows: [{ n: 1 }], rowCount: 1 }
+              : sql.startsWith('SELECT owner FROM native_agents.tasks')
+                ? admitted()
+                  ? { rows: [{ owner: admitted()![3] }], rowCount: 1 }
+                  : { rows: [], rowCount: 0 }
+                : sql.startsWith(
+                      'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+                    ) ||
+                    sql.startsWith(
+                      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+                    )
+                  ? { rows: [], rowCount: 0 }
+                  : null,
+        },
+      );
+      expect(await r.service.start({ ...request, eventId: 'ci-fix:group__app:100' })).toMatchObject(
+        {
+          runId: expect.any(String),
+        },
+      );
+      await r.service.close();
+      expect(w.assigned).toHaveBeenCalledWith(r.workspaceId, 'group__app', expect.anything());
+      expect(sandboxBinding).toHaveBeenCalledTimes(held ? 1 : 0);
+      expect(r.services).not.toHaveBeenCalled();
+    }
+  } finally {
+    sandboxBinding.mockRestore();
   }
 });
 
