@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@hono/node-server": "2.1.11",
+    "@mastra/deployer": "1.87.0",
     "@slack/web-api": "8.6.0",
     "@types/node": "26.6.11",
     "@types/pg": "8.23.1",

@@ -105,7 +105,7 @@ describe('native package ownership', () => {
     ).toEqual(['node_modules/@mastra/isolated-vm', 'node_modules/isolated-vm']);
   });
 
-  it('uses the deployed agent definition in the conventional Studio entrypoint', async () => {
+  it('uses the deployed agent definition in the Studio entrypoint', async () => {
     const meta = await graph(['apps/agent/src/mastra/index.ts']);
     expect(Object.keys(meta.inputs)).toContain('apps/agent/src/mastra/agents/coding.ts');
   });
@@ -291,25 +291,16 @@ describe('Studio workspace deployment', () => {
     expect(create.some((arg) => /native_(anthropic|openai|vertex)/.test(arg))).toBe(false);
   });
 
-  it('resolves the CLI dependencies at their locked identities', () => {
-    const cli = create[create.indexOf('--entrypoint') + 3]!;
-    const cwd = create[create.indexOf('-w') + 1]!;
-    const app = path.join(state, path.relative('/studio', cwd));
-    const entry = path.join(state, path.relative('/studio', cli));
+  it('launches the Studio entrypoint with dependencies at their locked identities', () => {
+    const runtime = create[create.indexOf('--entrypoint') + 3]!;
+    expect(runtime).toBe('/studio/apps/agent/src/mastra/runtime.mjs');
+    const entry = path.join(state, path.relative('/studio', runtime));
     const checks = [
-      ['mastra', path.join(app, 'src/mastra/runtime.mjs'), 'node_modules/mastra'],
-      ['posthog-node', entry, 'node_modules/posthog-node'],
-      ['@mastra/core', path.join(app, 'src/mastra/runtime.mjs'), 'node_modules/@mastra/core'],
-      [
-        '@ai-sdk/anthropic',
-        path.join(app, 'src/mastra/runtime.mjs'),
-        'node_modules/@ai-sdk/anthropic',
-      ],
-      [
-        '@hono/node-server',
-        path.join(state, 'node_modules/@mastra/deployer/dist/index.js'),
-        'node_modules/@hono/node-server',
-      ],
+      ['mastra/package.json', entry, 'node_modules/mastra'],
+      ['@mastra/core', entry, 'node_modules/@mastra/core'],
+      ['@ai-sdk/anthropic', entry, 'node_modules/@ai-sdk/anthropic'],
+      ['@hono/node-server', entry, 'node_modules/@hono/node-server'],
+      ['@mastra/deployer/server', entry, 'node_modules/@mastra/deployer'],
     ];
     const result = probe(`
       import fs from 'node:fs';
@@ -323,7 +314,7 @@ describe('Studio workspace deployment', () => {
           const manifest = path.join(dir, 'package.json');
           if (fs.existsSync(manifest)) {
             const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-            if (pkg.name === name) return { name, version: pkg.version, dir };
+            if (name === pkg.name || name.startsWith(pkg.name + "/")) return { name: pkg.name, version: pkg.version, dir };
           }
           dir = path.dirname(dir);
         }
@@ -332,8 +323,8 @@ describe('Studio workspace deployment', () => {
     `);
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(
-      checks.map(([name, , location]) => ({
-        name,
+      checks.map(([, , location]) => ({
+        name: locked[location!].name ?? location!.slice('node_modules/'.length),
         version: locked[location!].version,
         dir: path.join(state, location!),
       })),
@@ -382,7 +373,6 @@ describe('Studio workspace deployment', () => {
     expect(create).toContain(`${repo}/node_modules:/studio/node_modules:ro`);
     expect(create).toContain(`${repo}/apps/agent/node_modules:/studio/apps/agent/node_modules:ro`);
     expect(create[create.indexOf('-w') + 1]).toBe('/studio/apps/agent');
-    expect(create[create.indexOf('--root') + 1]).toBe('/studio/apps/agent');
     expect(JSON.parse(fs.readFileSync(path.join(state, 'package.json'), 'utf8'))).toEqual(
       read('package.json'),
     );

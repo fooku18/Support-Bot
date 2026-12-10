@@ -33,7 +33,7 @@
         "test/telemetry-postgres.ts",
         "test/infrastructure/sandbox/*.mjs"
       ],
-      "ignoreDependencies": ["@hono/node-server", "@slack/web-api", "mastra"]
+      "ignoreDependencies": ["@slack/web-api"]
     },
     "apps/egress": {
       "entry": ["src/index.ts", "src/mcp-egress.ts"]

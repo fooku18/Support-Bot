@@ -1,13 +1,12 @@
 import { studioStore } from '../infrastructure/storage/studio-store.js';
 import { startNativeAnswerProcess } from './application.js';
-import { createNativeStudio } from '../application/studio.js';
+import { createNativeStudio, listenForStudio } from '../application/studio.js';
 import { coordinatorAdminSnapshot } from '../application/configuration/config.js';
 import { InstallationRegistry } from '../../../slack/src/installations.js';
 import { createOutboundDispatcher } from '../../../slack/src/outbound.js';
 import { isChannelMember } from '../../../slack/src/membership.js';
 import { assertPrivateWorkspaceChannel } from '../../../slack/src/file-upload.js';
 import { createStageLogger } from '../../../slack/src/logger.js';
-import type { Mastra } from '@mastra/core/mastra';
 
 const env = process.env;
 if (env.NATIVE_STUDIO !== 'testing' || !env.STUDIO_TEAM_ID || !env.STUDIO_CHANNEL_ID)
@@ -15,7 +14,6 @@ if (env.NATIVE_STUDIO !== 'testing' || !env.STUDIO_TEAM_ID || !env.STUDIO_CHANNE
 const port = Number(env.STUDIO_PORT ?? 4111);
 if (!Number.isSafeInteger(port) || port < 1024 || port > 65535)
   throw new Error('invalid Studio port');
-let registered: Mastra | undefined;
 const registry = new InstallationRegistry({
   adminUrl: env.ADMIN_URL!,
   adminToken: env.ADMIN_INTERNAL_TOKEN!,
@@ -71,10 +69,26 @@ const application = await startNativeAnswerProcess(env, async (setup) => {
         throw new Error('test membership revoked');
     },
   });
-  registered = studio.mastra;
-  return { server: { close: studio.close } };
+  try {
+    const server = await listenForStudio(studio.mastra);
+    return {
+      server: {
+        async close() {
+          const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+          try {
+            await studio.close();
+          } finally {
+            server.closeAllConnections();
+            await closed;
+          }
+        },
+      },
+    };
+  } catch (error) {
+    await studio.close();
+    throw error;
+  }
 });
-export const mastra = registered!;
 let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT'] as const)
   process.on(signal, () => {

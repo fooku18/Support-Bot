@@ -147,12 +147,8 @@ try {
     // while conflicting application and nested CLI versions must stay local.
     const app = path.join(root, 'apps/agent');
     fs.mkdirSync(path.join(app, 'src/mastra'), { recursive: true });
-    // mastra dev writes .mastra and src/mastra/public; the container has the
-    // group, not DAC_OVERRIDE.
-    for (const dir of [app, path.join(app, 'src'), path.join(app, 'src/mastra')])
-      fs.chmodSync(dir, 0o770);
     // Native runtime factory imports are bundled from THIS checkout; packages
-    // resolve from the exact workspace lock, including the pinned Mastra CLI.
+    // resolve from the exact workspace lock, including the stock Studio assets.
     await build({
       entryPoints: [path.join(repo, 'apps/agent/src/mastra/index.ts')],
       outfile: path.join(app, 'src/mastra/runtime.mjs'),
@@ -166,14 +162,8 @@ try {
         js: "import { build } from 'esbuild'; import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
       },
     });
-    fs.writeFileSync(
-      path.join(app, 'src/mastra/index.ts'),
-      "export { mastra } from './runtime.mjs';\n",
-    );
     fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));
     fs.copyFileSync(path.join(repo, 'apps/agent/package.json'), path.join(app, 'package.json'));
-    fs.writeFileSync(path.join(root, 'empty.env'), '', { mode: 0o640 });
-    fs.chmodSync(path.join(root, 'empty.env'), 0o640);
     if (!state) {
       const id = randomUUID().slice(0, 8);
       state = {
@@ -538,14 +528,7 @@ try {
       '--entrypoint',
       'node',
       image,
-      '/studio/node_modules/mastra/dist/index.js',
-      'dev',
-      '--dir',
-      'src/mastra',
-      '--root',
-      '/studio/apps/agent',
-      '--env',
-      '/studio/empty.env',
+      '/studio/apps/agent/src/mastra/runtime.mjs',
     ]);
     // Compose names the instance's own networks <project>_<network>.
     docker(['network', 'connect', `${d.project}_frontend`, name]);

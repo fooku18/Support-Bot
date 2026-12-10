@@ -1,3 +1,6 @@
+import { request } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { Mastra } from '@mastra/core/mastra';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { testModel, testSelection } from '../model-fixture.js';
@@ -9,6 +12,7 @@ import { deriveCoordinatorConfig } from '../../src/application/configuration/con
 import * as runtime from '../../src/mastra/agents/coding.js';
 import {
   createNativeStudio,
+  listenForStudio,
   studioAddress,
   studioRequestAllowed,
 } from '../../src/application/studio.js';
@@ -498,5 +502,87 @@ it('passes the Studio session guard to its MCP tools and keeps the accepted pin'
     }
   } finally {
     factory.mockRestore();
+  }
+});
+
+it('bounds HTTP bodies before Mastra context parsing and serves the stock UI', async () => {
+  const limit = 4718592;
+  const origin = 'https://studio.example.test';
+  const observed = vi.fn();
+  const mastra = new Mastra({
+    server: {
+      host: '127.0.0.1',
+      port: 0,
+      cors: { origin: [origin], credentials: true },
+      middleware: async (c, next) => {
+        if (c.req.path !== '/api/test') return next();
+        const { value } = (await c.req.raw.clone().json()) as { value: string };
+        observed(c.get('requestContext').get('fixture'), Buffer.byteLength(value));
+        return c.json({ ok: true });
+      },
+    },
+  });
+  const server = await listenForStudio(mastra);
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (headers: Record<string, string>, chunks: Buffer[], end: boolean) =>
+    new Promise<{ status: number | undefined; origin: string | undefined }>((resolve, reject) => {
+      const req = request(
+        url + '/api/test',
+        { method: 'POST', headers: { 'content-type': 'application/json', origin, ...headers } },
+        (response) => {
+          resolve({
+            status: response.statusCode,
+            origin: response.headers['access-control-allow-origin'],
+          });
+          response.resume();
+        },
+      );
+      req.on('error', reject);
+      req.setTimeout(3000, () => req.destroy(new Error('Studio did not respond')));
+      req.flushHeaders();
+      for (const chunk of chunks) req.write(chunk);
+      if (end) req.end();
+    });
+  try {
+    const page = await fetch(url);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('<title>Mastra Studio</title>');
+    const asset = html.match(/src="(\.\/assets\/[^"]+\.js)"/)?.[1];
+    expect(asset).toBeDefined();
+    const script = await fetch(new URL(asset!, url));
+    expect(script.status).toBe(200);
+    await script.body?.cancel();
+
+    expect(await post({ 'content-length': String(limit + 1) }, [], false)).toEqual({
+      status: 413,
+      origin,
+    });
+    expect(
+      await post({ 'transfer-encoding': 'chunked' }, [Buffer.alloc(limit + 1)], false),
+    ).toEqual({
+      status: 413,
+      origin,
+    });
+    expect(observed).not.toHaveBeenCalled();
+
+    const prefix = Buffer.from('{"requestContext":{"fixture":"context"},"value":"');
+    const suffix = Buffer.from('"}');
+    const filler = Buffer.alloc(limit - prefix.length - suffix.length, 'a');
+    for (const headers of [
+      { 'content-length': String(limit) },
+      { 'transfer-encoding': 'chunked' },
+    ] as Record<string, string>[]) {
+      expect(await post(headers, [prefix, filler, suffix], true)).toMatchObject({ status: 200 });
+    }
+    expect(observed.mock.calls).toEqual([
+      ['context', filler.length],
+      ['context', filler.length],
+    ]);
+  } finally {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
+    await mastra.shutdown();
   }
 });

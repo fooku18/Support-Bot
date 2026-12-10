@@ -230,9 +230,16 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** Start Studio using the documented `npm run studio -- start` command, open **Support Agent**, send a prompt, then open **Observability → Traces**.
 - **Source of truth.** [Studio setup](mastra-studio.md) · [Metrics, traces and logs](mastra-studio.md#metrics-traces-and-logs).
 - **Prerequisites.** A running designated test stack and workspace dependencies. Studio takes its model, instructions, and tools from the test channel. A gateway-mode chat can spend model budget. Use the [Studio setup and status commands](mastra-studio.md) for the test instance.
-- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/studio.test.ts` checks allowed chat and observability operations. T3 `npm run test:native:integration -- --suite telemetry --image-tag "$support_agent_test_image_tag"` checks telemetry storage and Studio reads. Set `support_agent_test_image_tag` to the tag of the local `native-answer` image built from the checkout. The browser flow is manual. [Studio tests](../apps/agent/test/application/studio.test.ts) · [T3 image setup](testing.md#t3) · [Manual trace steps](mastra-studio.md#metrics-traces-and-logs)
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:70055c4c6d87fb18c2f84ef2865d7f91a733fee0865f13745a06352bfd7ffebf -->
+
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/studio.test.ts` checks allowed chat and observability operations, the HTTP body limit, and delivery of the stock UI assets. T3 `npm run test:native:integration -- --suite telemetry --image-tag "$support_agent_test_image_tag"` checks telemetry storage and Studio reads. Set `support_agent_test_image_tag` to the tag of the local `native-answer` image built from the checkout. The browser flow is manual. [Studio tests](../apps/agent/test/application/studio.test.ts) · [T3 image setup](testing.md#t3) · [Manual trace steps](mastra-studio.md#metrics-traces-and-logs)
 
   **Live acceptance.** No gateway scenario exercises the Studio browser flow. Record manual evidence for that flow and use the Slack test app for Slack transport evidence.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 - **Observable success.** The message gets an answer in Studio and the trace shows the run's timing and outcome.
 
