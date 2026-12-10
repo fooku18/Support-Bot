@@ -12,7 +12,29 @@ async function peer(handler: http.RequestListener) {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
+function fakeTimeouts() {
+  vi.useFakeTimers();
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+    return controller.signal;
+  });
+}
+const hang = (_url: unknown, init?: RequestInit) =>
+  new Promise<Response>((_resolve, reject) =>
+    init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason), { once: true }),
+  );
+const partialBody = () =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('partial'));
+      },
+    }),
+  );
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -157,11 +179,9 @@ it('refuses missing authentication or embedded URL credentials and aborts before
   expect(calls).toBe(0);
 });
 
-it('names a timeout and an HTTP error status of the admin service', async () => {
-  const statuses = [403];
+it('names an HTTP error status of the admin service', async () => {
   const adminUrl = await peer((_req, res) => {
-    const status = statuses.shift();
-    if (status) res.writeHead(status).end();
+    res.writeHead(403).end();
   });
   const sync = createAdminConfigSync({
     adminUrl,
@@ -174,18 +194,42 @@ it('names a timeout and an HTTP error status of the admin service', async () => 
     reason: 'response',
     code: 'HTTP_403',
   });
-  expect(await sync.refresh()).toEqual({
-    status: 'unavailable',
-    reason: 'timeout',
-    code: 'TIMEOUT',
-  });
 });
 
-it.each(['fetch', 'body', 'dropped body', '503'])('shares a retry after %s', async (failure) => {
+it('names a timeout of the admin service', async () => {
+  fakeTimeouts();
+  const sync = createAdminConfigSync({
+    adminUrl: 'http://admin',
+    adminToken: 'synthetic',
+    fetch: hang,
+    async applyDocument() {},
+    timeoutMs: 100,
+  });
+  const result = sync.refresh();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(await result).toEqual({ status: 'unavailable', reason: 'timeout', code: 'TIMEOUT' });
+});
+
+it('shares a retry after a body timeout', async () => {
+  fakeTimeouts();
+  let calls = 0;
+  const sync = createAdminConfigSync({
+    adminUrl: 'http://admin',
+    adminToken: 'synthetic',
+    fetch: async () => (++calls > 1 ? Response.json(document()) : partialBody()),
+    timeoutMs: 200,
+    async applyDocument() {},
+  });
+  const results = Promise.all([sync.refresh(), sync.refresh()]);
+  await vi.advanceTimersByTimeAsync(3000);
+  for (const result of await results) expect(result.status).toBe('applied');
+  expect(calls).toBe(2);
+});
+
+it.each(['fetch', 'dropped body', '503'])('shares a retry after %s', async (failure) => {
   let calls = 0;
   const adminUrl = await peer((req, res) => {
     if (++calls > 1) res.end(JSON.stringify(document()));
-    else if (failure === 'body') res.write('partial');
     else if (failure === 'dropped body') {
       res.write('partial');
       setTimeout(() => res.destroy(), 30);
@@ -254,14 +298,15 @@ it('exhausts three attempts with 200 ms and 400 ms backoffs', async () => {
 });
 
 it('classifies a body timeout separately from a malformed document', async () => {
-  const adminUrl = await peer((_req, res) => {
-    res.write('partial');
-  });
+  fakeTimeouts();
   const sync = createAdminConfigSync({
-    adminUrl,
+    adminUrl: 'http://admin',
     adminToken: 'synthetic',
+    fetch: async () => partialBody(),
     timeoutMs: 200,
     async applyDocument() {},
   });
-  expect(await sync.refresh()).toEqual({ status: 'unavailable', reason: 'body_timeout' });
+  const result = sync.refresh();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(await result).toEqual({ status: 'unavailable', reason: 'body_timeout' });
 });

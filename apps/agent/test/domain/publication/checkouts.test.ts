@@ -83,8 +83,8 @@ describe('multi-repository checkouts', () => {
     expect(fs.readFileSync(path.join(paths.checkouts, 'example-group__test2/hello'), 'utf8')).toBe(
       'cobalt-heron-4417\n',
     );
-    // Re-cloning is a no-op reporting the checkout.
-    const again = await checkouts.clone('example-group/test');
+    // Re-cloning is a no-op reporting the checkout, without validating the ref.
+    const again = await checkouts.clone('example-group/test', 'support-agent/x');
     expect(again.output).toMatch(/^already cloned/);
     expect(readCheckouts(paths)).toHaveLength(2);
     // Unknown or unreadable projects are explicit.
@@ -153,14 +153,6 @@ describe('multi-repository checkouts', () => {
     expect(readCheckouts(paths)[0]).toMatchObject({ baseBranch: 'main', defaultBranch: '' });
   });
 
-  it('returns an existing checkout on a re-clone without validating the ref', async () => {
-    const checkouts = manager();
-    await checkouts.clone('example-group/test');
-    const again = await checkouts.clone('example-group/test', 'support-agent/x');
-    expect(again.output).toMatch(/^already cloned/);
-    expect(readCheckouts(paths)).toHaveLength(1);
-  });
-
   it('keeps the token out of URLs, argv, the checkout and its records', async () => {
     await manager().clone('example-group/test');
     const dir = path.join(paths.checkouts, 'example-group__test');
@@ -187,31 +179,31 @@ describe('multi-repository checkouts', () => {
     expect(env.GIT_CONFIG_GLOBAL).toBe('/dev/null');
     expect(Object.values(trustedGitEnv(null))).not.toContain('http.extraHeader');
   });
+});
 
-  it('runs git packing on one thread', () => {
-    const env = trustedGitEnv(null);
-    const keys = Object.entries(env).filter(([key]) => key.startsWith('GIT_CONFIG_KEY_'));
-    const index = keys
-      .find(([, value]) => value === 'pack.threads')?.[0]
-      .slice('GIT_CONFIG_KEY_'.length);
-    expect(index).toBeDefined();
-    expect(env[`GIT_CONFIG_VALUE_${index}`]).toBe('1');
-  });
+it('runs git packing on one thread', () => {
+  const env = trustedGitEnv(null);
+  const keys = Object.entries(env).filter(([key]) => key.startsWith('GIT_CONFIG_KEY_'));
+  const index = keys
+    .find(([, value]) => value === 'pack.threads')?.[0]
+    .slice('GIT_CONFIG_KEY_'.length);
+  expect(index).toBeDefined();
+  expect(env[`GIT_CONFIG_VALUE_${index}`]).toBe('1');
+});
 
-  it('refuses a transport that does not match the pinned project', async () => {
-    const identity = identityFromProject(
-      'gitlab.example.com',
-      { id: 1, path_with_namespace: 'group/app' },
-      'main',
-      () => 'https://gitlab.example.com/other/app.git',
-    );
-    await expect(
-      cloneApprovedProject({
-        identity,
-        token: TOKEN,
-        checkoutDir: path.join(root, 'refused'),
-        taskBranch: TASK_BRANCH,
-      }),
-    ).rejects.toThrow('transport does not match the pinned project');
-  });
+it('refuses a transport that does not match the pinned project', async () => {
+  const identity = identityFromProject(
+    'gitlab.example.com',
+    { id: 1, path_with_namespace: 'group/app' },
+    'main',
+    () => 'https://gitlab.example.com/other/app.git',
+  );
+  await expect(
+    cloneApprovedProject({
+      identity,
+      token: TOKEN,
+      checkoutDir: path.join(os.tmpdir(), 'checkouts-refused'),
+      taskBranch: TASK_BRANCH,
+    }),
+  ).rejects.toThrow('transport does not match the pinned project');
 });

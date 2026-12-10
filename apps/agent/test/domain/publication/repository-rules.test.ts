@@ -114,18 +114,12 @@ describe('repository rules', () => {
     expect(await segment.forClone(record)).not.toContain('Repository rules updated');
   });
 
-  it('adds nothing but a note for a clone of another branch', async () => {
-    const { record, rules, realpath } = checkout({ 'AGENTS.md': 'ROOT' });
-    const other = { ...record, baseBranch: 'feature' };
-    const segment = rules([other]);
-    expect(await segment.forClone(other)).toContain('only from a clone of the default branch');
-    expect(await segment.forPath(`${SLUG}/src/a.ts`, realpath)).toBe('');
-    await segment.seed();
-    expect(segment.message(RULES_MESSAGE_CHARS)).toBeNull();
-  });
-
-  it('adds nothing for a checkout whose default branch GitLab did not name', async () => {
+  it('adds nothing but a note for a clone of another branch or of an unnamed default branch', async () => {
     const { record, rules, realpath } = checkout({ 'AGENTS.md': 'ROOT', 'web/AGENTS.md': 'WEB' });
+    const other = { ...record, baseBranch: 'feature' };
+    expect(await rules([other]).forClone(other)).toBe(
+      '\n\nRepository rules come only from a clone of the default branch (main); this clone is of feature.',
+    );
     const unknown = { ...record, defaultBranch: '' };
     const segment = rules([unknown]);
     expect(await segment.forClone(unknown)).toBe(

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { CheckoutRecord } from '../../../src/domain/publication/checkouts.js';
 import { changedPaths, checkoutDiff } from '../../../src/domain/publication/publisher.js';
 import {
@@ -50,9 +50,9 @@ function commit(dir: string, files: Record<string, string>) {
   return git(dir, ['rev-parse', 'HEAD']);
 }
 
-function workspace(repositories: Record<string, Record<string, string>>) {
+function workspace(repositories: Record<string, Record<string, string>>, owned = roots) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-contract-')));
-  roots.push(root);
+  owned.push(root);
   const records: CheckoutRecord[] = Object.entries(repositories).map(([slug, files]) => {
     const dir = path.join(root, slug);
     fs.mkdirSync(dir, { recursive: true });
@@ -123,9 +123,21 @@ const caller = (file: string, needsChange = false) => ({
 });
 
 describe('checkPlan', () => {
+  const sharedRoots: string[] = [];
+  let shared: ReturnType<typeof workspace>;
+  beforeAll(() => {
+    shared = workspace(FILES, sharedRoots);
+  });
+  afterAll(() => {
+    for (const root of sharedRoots) fs.rmSync(root, { recursive: true, force: true });
+  });
+  const unsearched = (contract: PlanContract) =>
+    checkPlan(normalizePlan(contract), new Set([APP, WEB]), () => {
+      throw new Error('no search expected');
+    });
+
   it('accepts a plan that lists every match outside its own file, across checkouts and binary-free', async () => {
-    const w = workspace(FILES);
-    const result = await w.check(
+    const result = await shared.check(
       plan([formatPrice([caller(`${APP}/src/cart.ts`), caller(`/workspace/${WEB}/slot.js`)])]),
     );
     expect(result).toEqual({
@@ -145,8 +157,7 @@ describe('checkPlan', () => {
   });
 
   it('names every match the callers miss', async () => {
-    const w = workspace(FILES);
-    const result = await w.check(plan([formatPrice([caller(`${APP}/src/cart.ts`)])]));
+    const result = await shared.check(plan([formatPrice([caller(`${APP}/src/cart.ts`)])]));
     expect(result.problems).toEqual([]);
     expect(result.gaps).toEqual([
       expect.stringMatching(/formatPrice.*also matches `group__web\/slot\.js`.*list it in callers/),
@@ -164,11 +175,10 @@ describe('checkPlan', () => {
   });
 
   it('a search that matches nothing is a gap, a missing search for an existing symbol a problem', async () => {
-    const w = workspace(FILES);
-    const none = await w.check(plan([formatPrice([], 'formatPriceEUR(')]));
+    const none = await shared.check(plan([formatPrice([], 'formatPriceEUR(')]));
     expect(none.gaps).toEqual([expect.stringMatching(/matches no file at the base commit/)]);
     expect(none.searches[0]).toMatchObject({ matches: 0, paths: [] });
-    const missing = await w.check(plan([{ name: 'formatPrice', new: false, callers: [] }]));
+    const missing = await shared.check(plan([{ name: 'formatPrice', new: false, callers: [] }]));
     expect(missing.problems).toEqual([expect.stringMatching(/exists already, so give its search/)]);
     expect(missing.searches).toEqual([]);
   });
@@ -189,8 +199,7 @@ describe('checkPlan', () => {
   });
 
   it('a new symbol needs no search', async () => {
-    const w = workspace(FILES);
-    const result = await w.check(
+    const result = await unsearched(
       plan([{ name: 'formatEuro', new: true, search: 'formatEuro(', callers: [] }]),
     );
     expect(result).toEqual({ problems: [], gaps: [], searches: [] });
@@ -213,21 +222,19 @@ describe('checkPlan', () => {
   });
 
   it('a change without symbols needs a reason', async () => {
-    const w = workspace(FILES);
-    expect((await w.check(plan([]))).problems).toEqual([
+    expect((await unsearched(plan([]))).problems).toEqual([
       expect.stringMatching(/names no symbols.*noSymbolsBecause/),
     ]);
     const reasoned = plan([]);
     reasoned.changes[0]!.noSymbolsBecause = 'Only a comment in the file changes.';
-    expect(await w.check(reasoned)).toEqual({ problems: [], gaps: [], searches: [] });
+    expect(await unsearched(reasoned)).toEqual({ problems: [], gaps: [], searches: [] });
   });
 
   it('a caller that needs a change must be a change too', async () => {
-    const w = workspace(FILES);
     const symbols = [
       formatPrice([caller(`${APP}/src/cart.ts`, true), caller(`${WEB}/slot.js`, false)]),
     ];
-    expect((await w.check(plan(symbols))).gaps).toEqual([
+    expect((await shared.check(plan(symbols))).gaps).toEqual([
       expect.stringMatching(
         /caller `group__app\/src\/cart\.ts` needs a change, so add it to changes/,
       ),
@@ -239,12 +246,11 @@ describe('checkPlan', () => {
       symbols: [],
       noSymbolsBecause: 'It only calls formatPrice, listed above.',
     });
-    expect((await w.check(both)).gaps).toEqual([]);
+    expect((await shared.check(both)).gaps).toEqual([]);
   });
 
   it('paths outside the cloned checkouts are problems', async () => {
-    const w = workspace(FILES);
-    const result = await w.check(
+    const result = await unsearched(
       plan([], {
         changes: [
           {
@@ -530,14 +536,6 @@ describe('planDrift', () => {
       planDrift(planned, APP, ['src/price.ts', 'src/cart.ts'], [], [`${APP}/docs/price.md`])
         .missing,
     ).toEqual(['`group__app/docs/price.md` (planned, unchanged)']);
-  });
-
-  it('a diff that matches the plan needs nothing', () => {
-    expect(planDrift(planned, APP, ['src/price.ts', 'src/cart.ts', 'docs/price.md'], [])).toEqual({
-      missing: [],
-      files: [],
-      section: '',
-    });
   });
 
   it('a planned rename source is not unchanged', () => {

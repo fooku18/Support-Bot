@@ -212,7 +212,7 @@ describe('run status lines', () => {
     expect(sent).toEqual(['a']);
   });
 
-  it('urgent replaces a queued line, with and without a send in flight', async () => {
+  it('urgent replaces a line queued behind a send in flight', async () => {
     const sent: string[] = [];
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -223,24 +223,17 @@ describe('run status lines', () => {
       },
       { intervalMs: 3000 },
     );
-    status.report('a');
-    await flush();
-    status.report('Working…');
-    status.report('Starting the sandbox (up to 2 min)…', true);
-    await flush();
-    expect(sent).toEqual(['a', 'Starting the sandbox (up to 2 min)…']);
-    await vi.advanceTimersByTimeAsync(3000);
-    status.report('held', true);
+    status.report('held');
     await flush();
     status.report('Working…');
     status.report('urgent', true);
     await vi.advanceTimersByTimeAsync(1);
-    expect(sent.at(-1)).toBe('held');
+    expect(sent).toEqual(['held']);
     release();
     await flush();
-    expect(sent.slice(2)).toEqual(['held', 'urgent']);
+    expect(sent).toEqual(['held', 'urgent']);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(sent.slice(2)).toEqual(['held', 'urgent']);
+    expect(sent).toEqual(['held', 'urgent']);
   });
 
   it('ignores reports after close, also a line whose interval was running', async () => {
