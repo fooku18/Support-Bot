@@ -4,12 +4,14 @@
  * is where invalid arguments are refused (in the broker before dispatch and
  * again in the runtime).
  */
+import { createContext, Script } from 'node:vm';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { Ajv, type ValidateFunction } from 'ajv';
 import type { jsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/types.js';
 
 const MAX_ARGUMENT_BYTES = 64_000;
 const MAX_COMPILED_SCHEMAS = 2_000;
+const VALIDATION_TIMEOUT_MS = 50;
 const UNCOMPILABLE = 'the pinned upstream schema cannot be compiled';
 
 export class McpArgumentError extends Error {}
@@ -99,6 +101,37 @@ function schemaError(validate: ValidateFunction, legacyDraft07: boolean): string
   return path ? `invalid value at /${path}` : 'invalid value at root';
 }
 
+// The VM watchdog interrupts V8 execution even inside a synchronous native
+// RegExp match. A JS timer or AbortSignal cannot interrupt a running validator.
+// Only this fixed invocation is evaluated as a script; the schema and value
+// stay in the shared Ajv validator and are never used as VM script source.
+const evaluation = new Script('evaluate()');
+const evaluationContext = createContext({ evaluate: undefined as (() => boolean) | undefined });
+
+function validationError(
+  validate: ValidateFunction,
+  input: unknown,
+  legacyDraft07: boolean,
+): string | null {
+  evaluationContext.evaluate = () => validate(input) === true;
+  try {
+    return evaluation.runInContext(evaluationContext, { timeout: VALIDATION_TIMEOUT_MS })
+      ? null
+      : schemaError(validate, legacyDraft07);
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT'
+    )
+      return 'schema validation exceeded its time limit';
+    throw error;
+  } finally {
+    evaluationContext.evaluate = undefined;
+  }
+}
+
 /** The MCP client's output-schema validator, sharing the content-keyed compile cache. */
 export function outputValidator(legacyDraft07 = false): jsonSchemaValidator {
   return {
@@ -109,12 +142,13 @@ export function outputValidator(legacyDraft07 = false): jsonSchemaValidator {
         const validate = cache?.(key);
         if (!validate)
           return { valid: false as const, data: undefined, errorMessage: UNCOMPILABLE };
-        if (validate(input))
+        const errorMessage = validationError(validate, input, legacyDraft07);
+        if (errorMessage === null)
           return { valid: true as const, data: input as T, errorMessage: undefined };
         return {
           valid: false as const,
           data: undefined,
-          errorMessage: schemaError(validate, legacyDraft07),
+          errorMessage,
         };
       };
     },
@@ -144,9 +178,8 @@ export function validateMcpArguments(
   if (!validate) throw new McpArgumentError(UNCOMPILABLE);
   // Validate a JSON copy: the upstream sees exactly what was checked.
   const copy = JSON.parse(JSON.stringify(input)) as Record<string, unknown>;
-  if (!validate(copy))
-    throw new McpArgumentError(
-      `arguments do not match the tool schema: ${schemaError(validate, legacyDraft07)}`,
-    );
+  const errorMessage = validationError(validate, copy, legacyDraft07);
+  if (errorMessage !== null)
+    throw new McpArgumentError(`arguments do not match the tool schema: ${errorMessage}`);
   return copy;
 }
