@@ -166,6 +166,32 @@ describe('live socket feed', () => {
     expect(new LiveFeed().epoch).not.toBe(new LiveFeed().epoch);
   });
 
+  it('rejects a non-object message and keeps serving other sockets', async () => {
+    const { url, feed } = await serve();
+    const client = await open(url);
+    const peer = await open(url);
+    client.ws.send(JSON.stringify([]));
+    expect((await client.closed).code).toBe(1008);
+    peer.ws.send(JSON.stringify({ type: 'ping' }));
+    expect(await peer.next('pong')).toMatchObject({ epoch: feed.epoch });
+  });
+
+  it('terminates only the affected socket if message handling fails', async () => {
+    class FailingFeed extends LiveFeed {
+      override version(): number {
+        throw new Error('synthetic feed failure');
+      }
+    }
+    const feed = new FailingFeed();
+    const { url } = await serve({ feed });
+    const client = await open(url);
+    const peer = await open(url);
+    client.ws.send(JSON.stringify({ type: 'subscribe', topics: ['config'] }));
+    expect((await client.closed).code).toBe(1006);
+    peer.ws.send(JSON.stringify({ type: 'ping' }));
+    expect(await peer.next('pong')).toMatchObject({ epoch: feed.epoch });
+  });
+
   it('closes on invalid topics, too many topics, binary or oversized frames', async () => {
     const { url } = await serve();
     const bad = await open(url);
