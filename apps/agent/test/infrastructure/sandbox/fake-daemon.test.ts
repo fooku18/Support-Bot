@@ -20,12 +20,12 @@ async function started() {
   return daemon;
 }
 
-describe('the fake daemon, protocol 4', () => {
+describe('the fake daemon, protocol 5', () => {
   it('serves the file API on a checkout the test creates', async () => {
     const fake = await started();
     const checkout = fake.addCheckout('pod-a', 'demo', { 'src/index.ts': 'export {};\n' });
     const client = new DaemonClient(fake.url('pod-a'), 'token-a');
-    expect((await client.health()).protocol).toBe(4);
+    expect((await client.health()).protocol).toBe(5);
     expect((await client.listFiles('')).map((entry) => entry.path)).toEqual(['demo']);
     await client.writeFile('demo/src/new.ts', 'export const x = 1;\n');
     expect(fs.readFileSync(path.join(checkout, 'src/new.ts'), 'utf8')).toBe(

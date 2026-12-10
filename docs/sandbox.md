@@ -25,8 +25,8 @@ request needs `Authorization: Bearer <SANDBOX_TOKEN>`, the health check too.
 The daemon listens only once `dockerd` is ready, so a `tcpSocket` readiness
 probe on 8080 means "ready for work".
 
-`GET /v1/health` answers `{protocol, version, revision}` (protocol 4: a
-complete `changes` answer carries the tree digest of its walk). The agent refuses a
+`GET /v1/health` answers `{protocol, version, revision}` (protocol 5 adds daemon-owned Docker
+cleanup for the static provider). The agent refuses a
 daemon whose `protocol` differs from its own (the pod is deleted and both
 values are reported) and logs a different `revision`. The wire contract is
 [`apps/sandbox/src/protocol.ts`](../apps/sandbox/src/protocol.ts); the

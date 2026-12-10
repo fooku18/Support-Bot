@@ -39,7 +39,10 @@ export class DockerCli {
   }
 
   /** Runs one call; `discardStdout` sends stdout to /dev/null (`docker save`). */
-  run(args: string[], options: { discardStdout?: boolean } = {}): Promise<CliResult> {
+  run(
+    args: string[],
+    options: { discardStdout?: boolean; requireCompleteStdout?: boolean; timeoutMs?: number } = {},
+  ): Promise<CliResult> {
     return new Promise((resolve) => {
       const child = spawn(this.options.binary, args, {
         env: this.env(),
@@ -47,11 +50,14 @@ export class DockerCli {
       });
       let stdout = '';
       let stderr = '';
+      let truncated = false;
+      const timeoutMs = options.timeoutMs ?? this.options.timeoutMs;
       // Stateful decoders: a character split across two chunks decodes as one.
       const out = new StringDecoder('utf8');
       const err = new StringDecoder('utf8');
       child.stdout?.on('data', (chunk: Buffer) => {
         if (stdout.length < MAX_STDOUT_BYTES) stdout += out.write(chunk);
+        else truncated = true;
       });
       child.stderr?.on('data', (chunk: Buffer) => {
         stderr = (stderr + err.write(chunk)).slice(-MAX_STDERR_BYTES);
@@ -62,9 +68,9 @@ export class DockerCli {
         stderr = (stderr + err.end()).slice(-MAX_STDERR_BYTES);
       };
       const timer = setTimeout(() => {
-        stderr += `\ndocker ${args[0] ?? ''} timed out after ${this.options.timeoutMs} ms`;
+        stderr += `\ndocker ${args[0] ?? ''} timed out after ${timeoutMs} ms`;
         child.kill('SIGKILL');
-      }, this.options.timeoutMs);
+      }, timeoutMs);
       child.on('error', (error) => {
         clearTimeout(timer);
         flush();
@@ -73,7 +79,13 @@ export class DockerCli {
       child.on('close', (code) => {
         clearTimeout(timer);
         flush();
-        resolve({ code, stdout, stderr });
+        if (truncated && options.requireCompleteStdout === true)
+          resolve({
+            code: null,
+            stdout: '',
+            stderr: 'Docker CLI output exceeded the capture limit',
+          });
+        else resolve({ code, stdout, stderr });
       });
     });
   }

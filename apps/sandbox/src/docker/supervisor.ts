@@ -1,6 +1,11 @@
 import type { RequestError } from '../errors.js';
 import type { PreviousStop } from '../layout.js';
-import type { DockerCheckResult, DockerResetStatus, WorkspaceReport } from '../protocol.js';
+import type {
+  DockerCheckResult,
+  DockerCleanupMode,
+  DockerResetStatus,
+  WorkspaceReport,
+} from '../protocol.js';
 
 /** The Docker fields of `GET /v1/workspace`. */
 export type DockerReport = Pick<
@@ -39,6 +44,8 @@ export interface DockerSupervisor {
   report(): DockerReport;
   /** Why no command may start now (a 503), or null when one may. */
   commandRefusal(): RequestError | null;
+  /** Stops or removes the nested containers, preserving the sentinel. */
+  cleanup(mode: DockerCleanupMode): Promise<number>;
   /** `POST /v1/docker/check`. */
   check(): Promise<DockerCheckResult>;
   /** `POST /v1/docker/reset`: `stopCommands` ends the running commands first. */

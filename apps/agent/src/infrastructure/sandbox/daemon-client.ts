@@ -1,6 +1,6 @@
 /**
  * The agent's client of a sandbox daemon (`apps/sandbox/src/protocol.ts`,
- * protocol 4): health and the workspace report (the providers), the tree
+ * protocol 5): health and the workspace report (the providers), the tree
  * upload, processes, ports, screenshots and changes (`sandbox-check`), and
  * the file API, videos, media, git dependencies, the Compose overrides and
  * the Docker store's check and reset (B2's remote workspace and tools). Every
@@ -41,6 +41,7 @@ import {
   type ComposeOverrideResult,
   type CopyRequest,
   type DockerCheckResult,
+  type DockerCleanupMode,
   type DockerResetStatus,
   type FileInfo,
   type GrepRequest,
@@ -621,6 +622,19 @@ export class DaemonClient {
       json: { path } satisfies MediaImportRequest,
       signal,
     });
+  }
+
+  /** Runs the daemon's fixed lifecycle cleanup on its own Docker socket. */
+  async dockerCleanup(mode: DockerCleanupMode, signal?: AbortSignal): Promise<number> {
+    const result = await this.ndjson<{ containers?: unknown }>({
+      method: 'POST',
+      path: `v1/docker/cleanup/${mode}`,
+      signal,
+    });
+    const count = result?.containers;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
+      throw new DaemonError('protocol', 200, 'sandbox daemon sent an invalid cleanup result');
+    return count;
   }
 
   /**

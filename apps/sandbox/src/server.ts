@@ -19,6 +19,7 @@ import {
   GIT_BUNDLE_MEDIA_TYPE,
   SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES,
   SANDBOX_FILE_MAX_BYTES,
+  type DockerCleanupMode,
   type HealthResponse,
   type PortStatus,
   type StopAllResult,
@@ -443,6 +444,17 @@ export function sandboxRoutes(deps: ServerDeps): Route[] {
     },
     ...mediaRoutes(deps),
     ...composeOverrideRoutes(deps),
+    {
+      method: 'POST',
+      pattern: /^\/v1\/docker\/cleanup\/(suspend|reset)$/,
+      handle: async ({ res, params }) => {
+        const refusal = deps.docker.commandRefusal();
+        if (refusal !== null) throw refusal;
+        await ndjson(res, interval, log, async () => ({
+          containers: await deps.docker.cleanup(params[0] as DockerCleanupMode),
+        }));
+      },
+    },
     {
       method: 'POST',
       pattern: /^\/v1\/docker\/check$/,
