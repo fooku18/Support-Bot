@@ -248,7 +248,7 @@ describe('Datadog MCP session', () => {
       await s.callTool(
         'search_datadog_logs',
         { query: 'y' },
-        { timeoutMs: 10, maxOutputBytes: 1_000 },
+        { timeoutMs: 40, maxOutputBytes: 1_000 },
       ),
     ).toMatchObject({ status: 'timed_out', errorCategory: 'timeout' });
     expect(upstream).toHaveLength(2);

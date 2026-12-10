@@ -702,7 +702,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
   it('marks a push that timed out as uncertain, never as a definite failure', async () => {
     fs.writeFileSync(
       path.join(remote.remoteDir, 'hooks', 'pre-receive'),
-      '#!/bin/sh\nsleep 1\nexit 1\n',
+      '#!/bin/sh\nsleep 2\nexit 1\n',
       { mode: 0o755 },
     );
     const checkout = path.join(work, 'checkout');

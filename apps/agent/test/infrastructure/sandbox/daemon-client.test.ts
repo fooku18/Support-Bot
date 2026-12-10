@@ -102,7 +102,7 @@ describe('against the daemon', () => {
     const started = await harness().start(); // keep-alive lines every 50 ms
     const client = new DaemonClient(`http://127.0.0.1:${started.port}/`, TOKEN, {
       pollMs: 50,
-      idleMs: 150,
+      idleMs: 200,
     });
     await client.uploadTree('demo', tree({ 'README.md': 'check\n' }));
     const edit = await client.exec({
@@ -111,12 +111,12 @@ describe('against the daemon', () => {
       timeoutMs: 10_000,
     });
     expect(edit.exitCode).toBe(0);
-    // The walk and the content read each wait 300 ms on the edited file: no byte of a
-    // plain JSON answer would come within the 150 ms idle bound.
+    // The walk and the content read each wait 400 ms on the edited file: no byte of a
+    // plain JSON answer would come within the 200 ms idle bound.
     const open = fs.promises.open;
     vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
       if (String(target).endsWith(`${path.sep}demo${path.sep}README.md`)) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await new Promise((resolve) => setTimeout(resolve, 400));
       }
       return open(target, ...rest);
     }) as typeof fs.promises.open);
@@ -192,7 +192,7 @@ describe('against the daemon', () => {
     expect(await client.waitForPort(1, 200)).toBe(false);
   });
 
-  it('takes a screenshot over NDJSON past keep-alive lines and fetches its media copy', async () => {
+  it('takes a screenshot over NDJSON and fetches its media copy', async () => {
     const client = await daemon();
     const shot = await client.screenshot({ url: 'http://127.0.0.1:1/' });
     expect(Buffer.from(shot.pngB64, 'base64').toString()).toBe('png of http://127.0.0.1:1/');
