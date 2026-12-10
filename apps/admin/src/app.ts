@@ -1865,7 +1865,11 @@ export function createApp(deps: AppDeps): AdminApp {
 
   const handler = (incoming: IncomingMessage, res: ServerResponse): void => {
     void (async () => {
-      const url = new URL(incoming.url ?? '/', 'http://admin.internal');
+      const url = URL.parse(incoming.url ?? '/', 'http://admin.internal');
+      if (url === null) {
+        json(res, 400, { error: 'invalid request target' }, { connection: 'close' });
+        return;
+      }
       let request: Request;
       try {
         request = {
@@ -1921,7 +1925,9 @@ export function createApp(deps: AppDeps): AdminApp {
           json(res, status, { error: message });
         }
       }
-    })();
+    })().catch(() => {
+      res.destroy();
+    });
   };
   return Object.assign(handler, {
     resolveSession: async (cookieHeader: string | undefined) => {
