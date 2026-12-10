@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseDocument, type Node } from 'yaml';
 import {
   ComposeOverrideError,
@@ -593,6 +593,42 @@ describe('compose override: refusals', () => {
       (_, i) => `  s${i}:\n    image: x`,
     ).join('\n');
     refuses(() => generate(one(`services:\n${services}\n`)), 'too-many-services', /65 services/);
+  });
+
+  it('budgets hostname copies including build proxy args before rendering', async () => {
+    // Use a small budget so a regression can be tested with an ordinary stack.
+    vi.resetModules();
+    vi.doMock('../../../../sandbox/src/protocol.js', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../../../../sandbox/src/protocol.js')>()),
+      SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES: 512,
+    }));
+    try {
+      const { generateComposeOverride: generateWithSmallBudget } =
+        await import('../../../src/domain/sandbox/compose-override.js');
+      const content = `services:
+  app:
+    image: nginx:1
+  db:
+    image: redis:7
+    networks:
+      default:
+        aliases: [cache]
+`;
+      const run = (text: string) => generateWithSmallBudget(one(text), { projectName: 'demo' });
+      expect(readOverride(run(content).yaml).services.app!.extra_hosts).toEqual([
+        'cache=127.0.0.1',
+        'db=127.0.0.1',
+      ]);
+      expect(() => run(content.replace('image: nginx:1', 'build: .'))).toThrow(
+        expect.objectContaining({
+          code: 'too-large',
+          message: expect.stringContaining('hostname expansion budget'),
+        }),
+      );
+    } finally {
+      vi.doUnmock('../../../../sandbox/src/protocol.js');
+      vi.resetModules();
+    }
   });
 
   it('refuses paths outside the checkout, the override itself and bad options', () => {

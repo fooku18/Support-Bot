@@ -48,6 +48,7 @@
  */
 import path from 'node:path';
 import { Document, parseDocument, Scalar, visit, type Node, type YAMLMap } from 'yaml';
+import { SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES } from '../../../../sandbox/src/protocol.js';
 
 export const MAX_COMPOSE_FILES = 8;
 export const MAX_COMPOSE_FILE_BYTES = 512 * 1024;
@@ -292,11 +293,7 @@ export function generateComposeOverride(
   const analyses = names.map((name) =>
     analyseService(name, services.get(name)!, enabledProfiles, unanalysed),
   );
-  const allNames = new Set<string>();
-  for (const analysis of analyses) {
-    for (const host of analysis.hostnames) allNames.add(host);
-    for (const alias of analysis.linkAliases) allNames.add(alias);
-  }
+  const allNames = budgetedHostnames(analyses, services);
 
   const cwd = path.posix.dirname(paths[0]!);
   const commands = (overrideFile: string): ComposeCommands => {
@@ -332,7 +329,7 @@ export function generateComposeOverride(
     const { override, changes } = buildServiceOverride(
       services.get(analysis.name)!,
       [...extraHosts].sort(),
-      [...allNames].sort(),
+      allNames,
     );
     overrides.set(analysis.name, override);
     reports.push({
@@ -595,6 +592,44 @@ interface ServiceAnalysis {
   hostnames: string[];
   /** `links` aliases this service uses. */
   linkAliases: Set<string>;
+}
+
+/** Bound hostname expansion before building any per-service lists or YAML nodes. */
+function budgetedHostnames(
+  analyses: readonly ServiceAnalysis[],
+  services: ReadonlyMap<string, Json>,
+): string[] {
+  const names = new Set<string>();
+  // Use the daemon's size limit as a work budget, with a minimum charge per
+  // entry to also bound list operations and YAML nodes for short names.
+  let remaining = SANDBOX_COMPOSE_OVERRIDE_MAX_BYTES;
+  const charge = (work: number) => {
+    remaining -= work;
+    if (remaining < 0)
+      throw new ComposeOverrideError(
+        'too-large',
+        'the compose files exceed the hostname expansion budget; reduce service names or aliases',
+      );
+  };
+  let proxyCopies = 0;
+  for (const { name } of analyses) {
+    const service = services.get(name)!;
+    proxyCopies += NO_PROXY_VARIABLES.length * (service.build === undefined ? 1 : 2);
+  }
+  const add = (host: string, hostCopies: number) => {
+    // Charge each peer visit even if the hostname is shared or Compose keeps
+    // a repository-provided extra_hosts entry. Allow for indentation and the IP.
+    charge(Math.max(32, host.length + 20) * hostCopies);
+    if (!names.has(host)) {
+      charge(Math.max(32, host.length + 1) * proxyCopies);
+      names.add(host);
+    }
+  };
+  for (const analysis of analyses) {
+    for (const host of analysis.hostnames) add(host, analyses.length - 1);
+    for (const alias of analysis.linkAliases) add(alias, 1);
+  }
+  return [...names].sort();
 }
 
 function analyseService(
