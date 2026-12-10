@@ -182,7 +182,13 @@ export class LiveSockets {
     ws.on('pong', () => {
       client.alive = true;
     });
-    ws.on('message', (data, isBinary) => this.receive(client, data, isBinary));
+    ws.on('message', (data, isBinary) => {
+      try {
+        this.receive(client, data, isBinary);
+      } catch {
+        ws.terminate();
+      }
+    });
     ws.on('close', () => this.clients.delete(client));
     ws.on('error', () => ws.terminate());
     this.send(client, {
@@ -200,6 +206,8 @@ export class LiveSockets {
     } catch {
       return client.ws.close(1007, 'invalid message');
     }
+    if (message === null || typeof message !== 'object' || Array.isArray(message))
+      return client.ws.close(1008, 'unknown message');
     const body = message as { type?: unknown; topics?: unknown };
     if (body.type === 'ping')
       return this.send(client, { type: 'pong', epoch: this.options.feed.epoch });
