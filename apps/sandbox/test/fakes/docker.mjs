@@ -6,8 +6,9 @@
 // Every call's arguments are appended to `<record>/cli-args.log`, so the
 // command shim can be checked.
 import fs from 'node:fs';
-import http from 'node:http';
 import path from 'node:path';
+
+const http = process.getBuiltinModule('node:http');
 
 const [defaultSocket, recordDir, ...args] = process.argv.slice(2);
 const socketPath = process.env.DOCKER_HOST?.replace('unix://', '') || defaultSocket;
