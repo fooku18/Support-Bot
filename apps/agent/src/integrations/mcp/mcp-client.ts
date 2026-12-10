@@ -6,7 +6,15 @@ import {
   StreamableHTTPClientTransport,
   StreamableHTTPError,
 } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { ErrorCode, McpError, ResultSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import type { AnySchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import type { RequestOptions } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import {
+  ErrorCode,
+  McpError,
+  ResultSchema,
+  ToolSchema,
+  type Request,
+} from '@modelcontextprotocol/sdk/types.js';
 import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
 
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
@@ -79,31 +87,78 @@ function errorText(err: unknown): string {
 
 export type McpFetch = (input: URL, init: RequestInit) => Promise<Response>;
 
-const callSignal = new AsyncLocalStorage<AbortSignal>();
+const MCP_RESPONSE_MAX_MS = 60_000;
+const requestSignal = new AsyncLocalStorage<AbortSignal>();
 
-function capBody(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
+class BoundedMcpClient extends Client {
+  override async request<T extends AnySchema>(
+    request: Request,
+    schema: T,
+    options?: RequestOptions,
+  ) {
+    // The SDK settles this promise for the matching JSON-RPC result or error,
+    // but its POST SSE reader continues until EOF. Release that request only.
+    const response = new AbortController();
+    const signal = options?.signal
+      ? AbortSignal.any([response.signal, options.signal])
+      : response.signal;
+    try {
+      return await requestSignal.run(signal, () => super.request(request, schema, options));
+    } finally {
+      response.abort();
+    }
+  }
+}
+
+function capBody(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  signal: AbortSignal,
+): ReadableStream<Uint8Array> {
   let total = 0;
+  let finished = false;
+  let onAbort: () => void;
   const reader = body.getReader();
+  const finish = () => {
+    finished = true;
+    signal.removeEventListener('abort', onAbort);
+  };
   return new ReadableStream<Uint8Array>({
+    start(controller) {
+      onAbort = () => {
+        finish();
+        controller.error(signal.reason);
+        void reader.cancel(signal.reason).catch(() => {});
+      };
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    },
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
+        if (finished) return;
         if (done) {
+          finish();
           controller.close();
           return;
         }
         total += value.byteLength;
         if (total > maxBytes) {
-          await reader.cancel().catch(() => {});
-          controller.error(new McpTransportError('output_limit'));
+          finish();
+          const error = new McpTransportError('output_limit');
+          controller.error(error);
+          void reader.cancel(error).catch(() => {});
           return;
         }
         controller.enqueue(value);
       } catch (err) {
+        if (finished) return;
+        finish();
         controller.error(err);
       }
     },
     cancel(reason) {
+      finish();
       return reader.cancel(reason);
     },
   });
@@ -113,7 +168,7 @@ function capBody(body: ReadableStream<Uint8Array>, maxBytes: number): ReadableSt
  * The only fetch the MCP transport may use: the endpoint's exact origin and
  * path, the bearer token attached here and nowhere else, no redirects, no
  * standing GET stream (answered locally with 405, which the transport
- * treats as "no server stream"), and a byte cap on every response body.
+ * treats as "no server stream"), and size and time limits on all responses.
  */
 export function guardedMcpFetch(
   endpoint: string,
@@ -154,15 +209,17 @@ export function guardedMcpFetch(
       throw new Error(`${options.label} request method outside the MCP transport`);
     const headers = new Headers(init.headers);
     headers.set('authorization', `Bearer ${token}`);
-    const call = callSignal.getStore();
-    const signal =
-      call && init.signal ? AbortSignal.any([init.signal, call]) : (call ?? init.signal);
+    const signals = [AbortSignal.timeout(MCP_RESPONSE_MAX_MS)];
+    if (init.signal) signals.push(init.signal);
+    const request = requestSignal.getStore();
+    if (request) signals.push(request);
+    const signal = AbortSignal.any(signals);
     let response: Response;
     try {
       response = await doFetch(url, { ...init, headers, signal, redirect: 'manual' });
     } catch (err) {
       if (err instanceof McpTransportError) throw err;
-      throw new McpTransportError(signal?.aborted ? 'timeout' : 'network');
+      throw new McpTransportError(signal.aborted ? 'timeout' : 'network');
     }
     if (response.status === 0 || response.type === 'opaqueredirect')
       throw new McpTransportError('redirect_refused');
@@ -177,7 +234,7 @@ export function guardedMcpFetch(
       throw new McpTransportError(category, response.status);
     }
     if (!response.body) return response;
-    return new Response(capBody(response.body, maxBytes), {
+    return new Response(capBody(response.body, maxBytes, signal), {
       status: response.status,
       statusText: response.statusText,
       headers: response.headers,
@@ -555,7 +612,7 @@ export class McpSession {
         maxRetries: 0,
       },
     });
-    const client = new Client(MCP_CLIENT_INFO, {
+    const client = new BoundedMcpClient(MCP_CLIENT_INFO, {
       capabilities: {},
       jsonSchemaValidator: this.options.profile.legacyOutputValidator ?? mcpOutputValidator,
     });
@@ -703,12 +760,10 @@ export class McpSession {
     const hint = (text: string) => this.redact(profile.permissionHint?.(this.redact(text)) ?? '');
     const attempt = async (): Promise<unknown> => {
       const client = await this.session(bounds.timeoutMs);
-      return callSignal.run(signal, () =>
-        client.callTool({ name, arguments: args }, undefined, {
-          timeout: bounds.timeoutMs,
-          signal,
-        }),
-      );
+      return client.callTool({ name, arguments: args }, undefined, {
+        timeout: bounds.timeoutMs,
+        signal,
+      });
     };
     let result: unknown;
     try {

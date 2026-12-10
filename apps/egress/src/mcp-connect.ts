@@ -4,6 +4,9 @@ import { cidrContains, type Cidr } from './net.js';
 import { defaultDialer, parseTarget } from './proxy.js';
 import { mcpDestinationPolicy } from './mcp-destination.js';
 
+// Leave capacity for other destinations even when multiple bindings share a hostname.
+const MAX_CONNECTIONS_PER_HOST = 16;
+
 /** The caller binds this listener to the private MCP interface only. TLS stays end to end. */
 export function mcpConnectServer(
   subnet: Cidr,
@@ -45,6 +48,19 @@ export function mcpConnectServer(
       if (!target || target.port !== 443) return refuse('HTTPS port 443 required');
       const host = policy.checkHost(target.host);
       hosts.require(host);
+      let active = 0;
+      for (const destination of tunnels.values()) {
+        if (destination === host) active++;
+      }
+      if (active >= MAX_CONNECTIONS_PER_HOST) {
+        log('MCP destination connection limit reached');
+        client.end(
+          'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n',
+        );
+        return;
+      }
+      // Reserve before DNS or dialing so concurrent CONNECTs count as well.
+      tunnels.set(client, host);
       const addresses = await policy.resolve(host);
       const deadline = Date.now() + 5000;
       for (const [i, address] of addresses.entries()) {
@@ -78,7 +94,6 @@ export function mcpConnectServer(
           serverIds,
         }),
       );
-      tunnels.set(client, host);
       upstream.on('error', () => client.destroy());
       upstream.once('close', () => client.destroy());
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n');

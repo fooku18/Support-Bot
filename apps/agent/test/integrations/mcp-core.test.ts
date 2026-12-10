@@ -2,18 +2,85 @@ import { McpProvider } from '../../src/integrations/mcp/mcp-provider.js';
 import { DatadogMcpProvider } from '../../src/integrations/datadog/datadog-mcp-provider.js';
 import { validateDatadogArguments } from '../../src/integrations/datadog/datadog-schema.js';
 import { validateMcpArguments, mcpOutputValidator } from '../../src/integrations/mcp/mcp-schema.js';
-import { MCP_PROFILE, McpSession } from '../../src/integrations/mcp/mcp-client.js';
+import { guardedMcpFetch, MCP_PROFILE, McpSession } from '../../src/integrations/mcp/mcp-client.js';
 import { fakeDatadog } from './helpers/datadog-mcp.js';
 import fixture from '../../../../tests/fixtures/mcp/n8n-org-chart/contract.json' with { type: 'json' };
 import { compareProbeTools } from '../../../../scripts/mcp-probe-diff.js';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { replayOrgChart } from '../../../../tests/integration/mastra/n8n-contract.js';
 import { mcpCatalogHash, partitionMcpCatalog } from '../../src/integrations/mcp/mcp-client.js';
 
 it('replays the recorded n8n SSE contract including session cleanup', async () => {
   expect(await replayOrgChart()).toMatchObject({ status: 'completed', calls: 1 });
 });
+it('releases each SSE body after the matching response while retaining the session', async () => {
+  const finished: string[] = [];
+  const started: [string, number][] = [];
+  const endpoint = new URL('https://fixture.example/mcp');
+  const peer = fakeDatadog({ tools: [{ name: 'get_info', inputSchema: { type: 'object' } }] });
+  const session = new McpSession({
+    endpoint: endpoint.href,
+    requestUrl: endpoint,
+    token: 'synthetic-test-token',
+    profile: MCP_PROFILE,
+    async fetchImpl(url, init) {
+      const method = JSON.parse(String(init.body)).method;
+      started.push([method, finished.length]);
+      const original = await peer.fetchImpl(url, init);
+      if (original.status !== 200) return original;
+      const message = await original.text();
+      const headers = new Headers(original.headers);
+      headers.set('content-type', 'text/event-stream');
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(`data: ${message}\n\n`));
+          },
+          cancel() {
+            finished.push(method);
+          },
+        }),
+        { headers },
+      );
+    },
+  });
+  try {
+    await session.listTools(1000, ['get_info']);
+    await session.listTools(1000, ['get_info']);
+    expect(started).toEqual([
+      ['initialize', 0],
+      ['notifications/initialized', 1],
+      ['tools/list', 1],
+      ['tools/list', 2],
+    ]);
+    expect(finished).toEqual(['initialize', 'tools/list', 'tools/list']);
+  } finally {
+    await session.reset();
+  }
+});
+
+it('releases a response body when its deadline expires after headers', async () => {
+  const url = 'https://fixture.example/mcp';
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+  const cancel = vi.fn();
+  const send = guardedMcpFetch(url, 'synthetic-test-token', {
+    label: 'fixture',
+    fetchImpl: async () => new Response(new ReadableStream({ cancel })),
+  });
+  try {
+    const response = await send(url, { method: 'POST' });
+    expect(timeout).toHaveBeenCalledWith(60_000);
+    const body = response.text();
+    deadline.abort(new DOMException('Deadline expired', 'TimeoutError'));
+    await expect(body).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
 it.each([
   [401, 'invalid_auth'],
   [404, 'session_lost'],
@@ -45,8 +112,7 @@ it('pins only served schemas and retains specific exclusion reasons', () => {
   );
 });
 
-it('refuses private endpoint syntax before attaching the credential', async () => {
-  const { guardedMcpFetch } = await import('../../src/integrations/mcp/mcp-client.js');
+it('refuses private endpoint syntax before attaching the credential', () => {
   for (const endpoint of [
     'https://intranet/mcp',
     'https://server.internal/mcp',
