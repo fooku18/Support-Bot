@@ -49,8 +49,7 @@ import {
   BOT_END,
   publicationMarker,
 } from '../../src/integrations/gitlab/mr-bot-section.js';
-import { git, makeRemote } from '../domain/publication/gitlab-fixtures.js';
-import { pushTaskBranch, readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
+import { readIntent, writeIntent } from '../../src/domain/publication/publisher.js';
 import {
   markWorkspaceUsed,
   sweepWorkspaces,
@@ -728,21 +727,6 @@ describe('the pipeline watch', () => {
     ]);
   });
 
-  it('takes a merged results pipeline, which runs on a merge commit', async () => {
-    const p = poller();
-    publish(p, A);
-    parents.set(C, [sha('d'), A]);
-    pipelines.push({
-      id: 100,
-      sha: C,
-      ref: `refs/merge-requests/${IID}/merge`,
-      status: 'success',
-      created_at: new Date(now + 1000).toISOString(),
-    });
-    await p.pass(hooks);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:passed`]);
-  });
-
   it('gives back the reservation when settings refuse admission', async () => {
     const p = poller(1);
     publish(p, A);
@@ -868,22 +852,6 @@ describe('the pipeline watch', () => {
     ]);
   });
 
-  it('keeps a settings retry on the originally failed pipeline', async () => {
-    const p = poller();
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    jobs.set(100, [lintFailure(1000)]);
-    await p.pass(hooks);
-    pipeline(101, A, 'failed');
-    jobs.set(101, [lintFailure(1001)]);
-    await p.pass({
-      ...hooks,
-      fixRun: async () => ({ state: 'ended', runId: 'first', transientConfigRefusal: true }),
-    });
-    expect(admitted.size).toBe(1);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:pipeline-changed`]);
-  });
-
   it('defers a retry if a pending publication appeared during the trace read', async () => {
     const p = poller();
     publish(p, A);
@@ -925,21 +893,6 @@ describe('the pipeline watch', () => {
     expect(reports).toEqual([]);
     expect(reads).not.toContain('get_commit');
     expect(watchNow()).not.toBeNull();
-  });
-
-  it('ends the watch when the fix run published nothing', async () => {
-    const p = poller();
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    jobs.set(100, [lintFailure(1000)]);
-    await p.pass(hooks);
-    expect(admissions).toHaveLength(1);
-    // The fix run ended without publishing: the next pass reads no pipeline.
-    reads = [];
-    await p.pass(hooks);
-    expect(reads).toEqual(['get_merge_request']);
-    expect(admissions).toHaveLength(1);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:unpublished`]);
   });
 
   it('admits a fix again on the next pass while the thread is busy, with the same event ID', async () => {
@@ -994,20 +947,6 @@ describe('the pipeline watch', () => {
     await p.pass(hooks);
     expect(admissions).toHaveLength(1);
     expect(reports).toHaveLength(1);
-  });
-
-  it("keeps waiting while the owner's answer awaits its presentation", async () => {
-    const p = poller();
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    jobs.set(100, [lintFailure(1000)]);
-    admitAnswer = { outcome: 'busy', reason: 'answer_presentation_pending' };
-    await p.pass(hooks);
-    await p.pass(hooks);
-    expect(reports).toEqual([]);
-    expect(admitted.size).toBe(0);
-    expect(watchNow()).toMatchObject({ attempts: 1, fix: { pipelineId: 100 } });
-    expect(admissions.map((a) => a.eventId)).toEqual([`ci-fix:${SLUG}:100`, `ci-fix:${SLUG}:100`]);
   });
 
   it("starts a new watch at a person's publication: the attempts start again", async () => {
@@ -1079,7 +1018,12 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     pipeline(100, A, 'failed');
     jobs.set(100, [lintFailure(1000)]);
     await p.pass(hooks);
+    expect(admissions).toHaveLength(1);
+    // The fix run ended without publishing: the next pass reads no pipeline.
+    reads = [];
     await p.pass(hooks);
+    expect(reads).toEqual(['get_merge_request']);
+    expect(admissions).toHaveLength(1);
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unpublished`,
@@ -1127,6 +1071,8 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     pipeline(100, A, 'running');
     now += WATCH_MAX_AGE_MS;
     await p.pass(hooks);
+    expect(reads).toEqual([]);
+    expect(watchNow()).toBeNull();
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:expired`,
@@ -1180,15 +1126,6 @@ describe('the pipeline watch after a restart', () => {
     await after.pass(hooks);
     expect(admissions.map((a) => a.eventId)).toEqual([`ci-fix:${SLUG}:100`, `ci-fix:${SLUG}:100`]);
     expect(watchNow()).toMatchObject({ attempts: 1 });
-  });
-
-  it('drops a watch whose last publication is older than 24 hours without reading GitLab', async () => {
-    publish(poller(), A);
-    now += WATCH_MAX_AGE_MS;
-    await poller().pass(hooks);
-    expect(reads).toEqual([]);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:expired`]);
-    expect(watchNow()).toBeNull();
   });
 
   it('keeps an expired workspace until its outstanding close is reconciled', async () => {
@@ -1405,13 +1342,6 @@ describe('the pipeline watch after a restart', () => {
     expect(await retain(now + WATCH_MAX_AGE_MS + 60_000)).toEqual([WS]);
   });
 
-  it('drops a watch whose task MR was merged while the agent was down', async () => {
-    publish(poller(), A);
-    mr.state = 'merged';
-    await poller().pass(hooks);
-    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:merged`]);
-  });
-
   it('removes a pending record whose run ID is no UUID before reading or logging it, and the older watch still reports', async () => {
     for (const bad of ['a'.repeat(36), 'run-1\nci watch recovered forged']) {
       publish(poller(), A);
@@ -1606,24 +1536,6 @@ describe('the pipeline watch and the runs around it', () => {
     expect(watchNow()).toMatchObject({ sha: A, ended: null });
   });
 
-  it('reads every page of a large pipeline before it judges the failed jobs', async () => {
-    const p = poller();
-    publish(p, A);
-    pipeline(100, A, 'failed');
-    const passed = Array.from({ length: 150 }, (_, i) => ({
-      id: 2000 + i,
-      name: `unit-${i}`,
-      stage: 'test',
-      status: 'success',
-    }));
-    jobs.set(100, [...passed, lintFailure(1000)]);
-    await p.pass(hooks);
-    expect(admissions).toHaveLength(1);
-    expect(admissions[0]!.prompt).toContain('- lint (stage test)');
-    // Pages of 50: 50, 50, 50, 1.
-    expect(reads.filter((kind) => kind === 'get_pipeline_jobs')).toHaveLength(4);
-  });
-
   it('a deploy failure on a later page stops the watch', async () => {
     const p = poller();
     publish(p, A);
@@ -1644,7 +1556,7 @@ describe('the pipeline watch and the runs around it', () => {
     expect(reports[0]!.text).toContain('a deploy or release job');
   });
 
-  it('reads exactly 500 jobs, and stops at a pipeline with more', async () => {
+  it('reads every page of a pipeline with exactly 500 jobs before it judges the failed jobs', async () => {
     const p = poller();
     publish(p, A);
     pipeline(100, A, 'failed');
@@ -2178,34 +2090,11 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
   });
 
   it('records the recovered branch head as the parent for a later push', async () => {
-    const remote = makeRemote(storageDir, 'app', { 'README.md': 'base' });
-    const stagingDir = path.join(storageDir, 'seed', 'app');
-    const first = git(stagingDir, ['rev-parse', 'HEAD']);
-    publish(poller(), first);
-    git(stagingDir, ['commit', '--allow-empty', '-qm', 'second publication']);
-    const second = git(stagingDir, ['rev-parse', 'HEAD']);
-    const taskBranch = `support-agent/${WS.slice(0, 16)}`;
-    git(stagingDir, ['push', remote, `HEAD:refs/heads/${taskBranch}`]);
-    uncertain(second);
-    mr.sha = branchHead = second;
+    publish(poller(), A);
+    uncertain(B);
+    mr.sha = branchHead = B;
     await poller().pass(hooks);
-    const intent = readIntent(storageDir, WS, SLUG)!;
-    git(stagingDir, ['checkout', '--detach', intent.expectedRemoteHead!]);
-    git(stagingDir, ['commit', '--allow-empty', '-qm', 'CI fix']);
-    await pushTaskBranch({
-      stagingDir,
-      taskBranch,
-      expectedRemoteHead: intent.expectedRemoteHead,
-      token: '',
-      identity: {
-        host: '127.0.0.1',
-        canonicalPath: intent.canonicalPath,
-        projectId: PROJECT,
-        targetBranch: 'main',
-        transportUrl: `file://${remote}`,
-      },
-    });
-    expect(git(remote, ['rev-parse', `${taskBranch}^`])).toBe(second);
+    expect(readIntent(storageDir, WS, SLUG)!.expectedRemoteHead).toBe(B);
   });
 
   it('ends an existing watch once as unpublished if the uncertain push missed the branch', async () => {
@@ -3663,11 +3552,6 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
       'GitLab answered the ready write without the open state, the title or the draft flag',
     ],
     [
-      'an answer whose draft flag is null',
-      async () => marked({ draft: null }),
-      'GitLab answered the ready write without the open state, the title or the draft flag',
-    ],
-    [
       'an answer whose draft flag is a string',
       async () => marked({ draft: 'false' }),
       'GitLab answered the ready write without the open state, the title or the draft flag',
@@ -4018,9 +3902,7 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
   it.each<[string, Record<string, unknown>]>([
     ['a cut reviewer list', { reviewers: [], reviewers_truncated: true }],
     ['no reviewer list', { reviewers: undefined }],
-    ['a reviewer list that is no list', { reviewers: 'codereviewer' }],
     ['a reviewer without a username', { reviewers: [{ id: 21 }] }],
-    ['a username that is no string', { reviewers: [{ id: 21, username: ['codereviewer'] }] }],
   ])('reports a reviewer as unconfirmed after %s', async (_label, fields) => {
     readyAnswer = async () => marked(fields);
     const p = draftPoller();

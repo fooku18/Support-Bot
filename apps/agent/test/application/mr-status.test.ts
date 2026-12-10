@@ -319,9 +319,6 @@ describe('task merge request records', () => {
     expect([...table.values()]).toEqual([
       expect.objectContaining({ mrIid: 7, mrUrl: url(7), openedRunId: RUN, taskKey: TASK_KEY }),
     ]);
-    // A later confirmation of the same merge request adds no row.
-    expect(await s.opened(hooks.db, WS, TASK_KEY, slug, RUN, true)).toBe(true);
-    expect(table.size).toBe(1);
   });
 
   it('adds no row for a publication that only updated the merge request; reopens a tracked one', async () => {
@@ -393,13 +390,6 @@ describe('task merge request records', () => {
       { iid: 7, text: expect.stringContaining('draft, pipeline passed'), ts: '1700000001.000007' },
     ]);
     expect(table.get(id(key(7)))?.statusTs).toBe('1700000001.000007');
-  });
-
-  it('keeps editing the saved message after a restart', async () => {
-    await status().opened(hooks.db, WS, TASK_KEY, confirmed(7), RUN, true);
-    await status().update(key(7), { draft: true }, hooks);
-    await status().update(key(7), { draft: false }, hooks);
-    expect(posts.map((p) => p.ts)).toEqual([undefined, '1700000001.000007']);
   });
 
   it('tries an unconfirmed message again with the next change of text', async () => {

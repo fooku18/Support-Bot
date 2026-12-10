@@ -342,7 +342,7 @@ function setup(kind: Kind) {
     recover: () => agent.recoverInterrupted(),
     /** The mention pass after the sandbox sweep: it sends unsent replies again. */
     pass: async () => {
-      await vi.waitFor(() => expect(sweep.after).toBeDefined());
+      await vi.waitFor(() => expect(sweep.after).toBeDefined(), { interval: 1 });
       await sweep.after!({});
     },
   };
@@ -359,44 +359,6 @@ function start(kind: Kind) {
   close = () => h.agent.close();
   return h;
 }
-
-it('reads the tracked merge request and the unavailable marker before it claims the reply, and gives a failed read back', async () => {
-  for (const read of ['merge_request', 'marker'] as const) {
-    const h = start('answer');
-    h.state.failing.add(read);
-    await h.recover();
-    // The runtime was never called: the claim is free with an attempt, and
-    // the answer is retained again, not uncertain.
-    expect(h.replyToRun, read).not.toHaveBeenCalled();
-    expect(h.claimed(), read).toBe(false);
-    expect(h.unsent(), read).toEqual(['gitlab-reply-unsent:1']);
-    expect(h.state.delivery, read).toBe('retained');
-    // The next pass sends the answer once.
-    await h.pass();
-    expect(h.replies, read).toEqual([ANSWER]);
-    expect(h.claimed(), read).toBe(true);
-    expect(h.state.delivery, read).toBe('delivered');
-    await h.agent.close();
-  }
-});
-
-it('sends the refusal for a withheld answer again, with its commit link, when the runtime did not send it', async () => {
-  const h = start('refusal');
-  // A later Slack run took the thread after the answer was retained; the
-  // runtime's readiness check timed out before the refusal's POST.
-  h.state.runtime.push('not_run');
-  await h.recover();
-  expect(h.state.delivery).toBe('withheld');
-  expect(h.replies).toEqual([]);
-  expect(h.claimed()).toBe(false);
-  expect(h.unsent()).toEqual(['gitlab-reply-unsent:1']);
-  // The next pass sends the refusal with the run's commit, once.
-  await h.pass();
-  expect(h.replies).toEqual([REFUSAL_WITH_COMMIT]);
-  expect(h.claimed()).toBe(true);
-  await h.pass();
-  expect(h.replies).toEqual([REFUSAL_WITH_COMMIT]);
-});
 
 it('sends an unsent reply again after a later Slack run took the thread, as the fixed refusal', async () => {
   const h = start('answer');
@@ -417,37 +379,54 @@ it('sends an unsent reply again after a later Slack run took the thread, as the 
 it.each(['answer', 'notice', 'refusal'] as const)(
   'gives the %s reply claim back with an attempt after any failure before the dispatch, and keeps it after one',
   async (kind) => {
-    const before: Array<{ name: string; arrange(h: ReturnType<typeof setup>): void }> = [
-      { name: 'merge request read', arrange: (h) => h.state.failing.add('merge_request') },
+    const before: Array<{
+      name: string;
+      arrange(h: ReturnType<typeof setup>): (() => void) | void;
+    }> = [
+      {
+        name: 'merge request read',
+        arrange: (h) => void h.state.failing.add('merge_request'),
+      },
       {
         name: kind === 'refusal' ? 'publication read' : 'unavailable marker read',
-        arrange: (h) => h.state.failing.add(kind === 'refusal' ? 'publications' : 'marker'),
+        arrange: (h) => void h.state.failing.add(kind === 'refusal' ? 'publications' : 'marker'),
       },
-      { name: 'runtime not_run', arrange: (h) => h.state.runtime.push('not_run') },
+      { name: 'runtime not_run', arrange: (h) => void h.state.runtime.push('not_run') },
       {
         name: 'mentions off',
         arrange: (h) => {
           const mentions = h.watch.mentions;
           h.watch.mentions = undefined;
           // Back on for the next pass.
-          setTimeout(() => {
+          return () => {
             h.watch.mentions = mentions;
-          }, 0);
+          };
         },
       },
     ];
     for (const failure of before) {
       const h = start(kind);
-      failure.arrange(h);
+      const restore = failure.arrange(h);
       await h.recover();
+      if (failure.name.endsWith(' read')) expect(h.replyToRun, failure.name).not.toHaveBeenCalled();
       expect(h.replies, failure.name).toEqual([]);
       expect(h.claimed(), failure.name).toBe(false);
       expect(h.unsent(), failure.name).toEqual(['gitlab-reply-unsent:1']);
       if (kind === 'answer') expect(h.state.delivery, failure.name).toBe('retained');
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (kind === 'refusal') expect(h.state.delivery, failure.name).toBe('withheld');
+      restore?.();
       await h.pass();
       expect(h.replies, failure.name).toHaveLength(1);
+      if (kind === 'answer') {
+        expect(h.replies, failure.name).toEqual([ANSWER]);
+        expect(h.state.delivery, failure.name).toBe('delivered');
+      }
       expect(h.claimed(), failure.name).toBe(true);
+      if (kind === 'refusal') {
+        expect(h.replies, failure.name).toEqual([REFUSAL_WITH_COMMIT]);
+        await h.pass();
+        expect(h.replies, failure.name).toEqual([REFUSAL_WITH_COMMIT]);
+      }
       await h.agent.close();
     }
     // Lost after the dispatch: it may have reached GitLab, so the claim

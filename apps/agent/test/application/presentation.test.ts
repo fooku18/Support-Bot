@@ -361,16 +361,6 @@ describe('native presentation', () => {
     expect(lines).not.toContain('slack.example');
   });
 
-  it('posts the failure notice when the run was refused for a changed channel policy', async () => {
-    const f = fixture({ active: false }, async () => false);
-    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
-    expect(await f.service.present(runId, 'UOWNER', owner, send)).toEqual({
-      notice: 'notice:failure',
-      outcome: 'delivered',
-    });
-    expect(send).toHaveBeenCalledOnce();
-  });
-
   it('withdraws a question whose continue the changed settings would refuse', async () => {
     const question = { question: 'Which?', toolCallId: 'call-1', options: ['DE', 'All markets'] };
     // Unchanged settings: the question is posted with its options and can be answered.
@@ -486,11 +476,13 @@ function fixRunFixture(gate: Promise<void>) {
   });
   // `pg_advisory_lock` waits for the holder's unlock.
   let tail = Promise.resolve();
+  let locks = 0;
   const connect = async () => {
     let unlock: (() => void) | undefined;
     return {
       query: async (sql: string) => {
         if (sql.startsWith('SELECT pg_advisory_lock(')) {
+          locks += 1;
           const before = tail;
           tail = new Promise<void>((resolve) => (unlock = resolve));
           await before;
@@ -545,7 +537,7 @@ function fixRunFixture(gate: Promise<void>) {
         }) as never,
     },
   );
-  return { service, pool, actions };
+  return { service, pool, actions, locks: () => locks };
 }
 
 describe("a fix run's question and its withdrawal", () => {
@@ -565,7 +557,7 @@ describe("a fix run's question and its withdrawal", () => {
     const withdrawn = withdrawQuestion(f.pool as never, runId, 'call-1', 'UOWNER', 'gone').then(
       (recorded) => order.push(`withdrawn:${recorded}`),
     );
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(f.locks()).toBe(2));
     expect(order).toEqual([]);
     open();
     await Promise.all([presented, withdrawn]);

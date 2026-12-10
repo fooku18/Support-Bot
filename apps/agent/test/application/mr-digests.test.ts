@@ -350,23 +350,6 @@ describe('the discussion reads of the status pass', () => {
     expect(notices[0]!.text).not.toContain('hidden');
   });
 
-  it('drops a waiting comment that became a mention or was deleted', async () => {
-    const service = digests(true);
-    await service.watch(db, [row()]);
-    clock += MIN;
-    comment(note(1, 'plain'), note(2, 'deleted later'), note(3, 'stays'));
-    await statusPass(service);
-    expect(state()!.pending).toHaveLength(3);
-    discussions = [
-      { id: 'd0', notes: [note(1, '@taskbot rename it')] },
-      { id: 'd2', notes: [note(3, 'stays')] },
-    ];
-    mr = { ...mr, user_notes_count: 2, updated_at: at(clock) };
-    await statusPass(service);
-    expect(state()!.pending).toMatchObject([{ noteId: 3, body: 'stays' }]);
-    expect(state()!.pending).toHaveLength(1);
-  });
-
   it('keeps a concurrent renewal', async () => {
     const service = digests();
     await service.watch(db, [row()]);

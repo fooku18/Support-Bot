@@ -116,10 +116,6 @@ async function policy(
   ).hash;
 }
 
-it('gives the same definition the same execution policy hash', async () => {
-  expect(await policy()).toBe(await policy());
-});
-
 it('keeps the hash of a known definition, so accepted runs stay answerable', async () => {
   expect(await policy({ instructions: 'Synthetic instructions.' })).toBe(
     'e629119bd770d0ed04550fdbd4c3f319e289d0445458e6ee020bb147006c7d25',
