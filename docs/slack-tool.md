@@ -89,14 +89,24 @@ starts a new conversation, which gets the thread again. If the thread cannot
 be read, the request runs without it, and the next request reads that range
 again, which can repeat a message the conversation already holds.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8b56af4edce986d216f678c0bf2928b7111069264e042be83cc97ba3ea25957d -->
+
 The attachments of those messages come along, except the bot's own: the
-first message's first, then the newest. The supported formats of
-[Slack inputs](slack-files.md) load until the conversation holds 6 files or
-6 MB, within a quarter of the model's context budget per request. Each is checked like an attached
-file when it loads, then stays in the conversation like the thread text, also
-if it is later deleted. The model gets the name of each attachment left out (a
-video, a PDF, an image over 2 MB, unreadable bytes, an author who may not use
-the bot, or anything past the limits) and says so when it matters.
+first message's first, then the newest. Supported [Slack inputs](slack-files.md)
+load until the conversation holds 6 files or 6 MB, within a quarter of the
+model's context budget per request. Files that reach the model are recorded
+and rechecked like files attached to the request. If a recorded file is
+deleted or loses authorization, access to the retained conversation and its
+results is refused. Older threads with an acquisition record that cannot
+establish which files were shown require a fresh thread.
+
+The model gets the name of each attachment left out (a video, a PDF, an image
+over 2 MB, unreadable bytes, an author who may not use the bot, or anything
+past the limits) and says so when it matters.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Message search
 

@@ -252,14 +252,18 @@ export function createNativeAgentStorage(pool: Pool) {
    * mention run sees no earlier run's Slack file).
    */
   async function inputReceipts(r: IdentityRow, ownRun = false): Promise<NativeInputReceipt[]> {
-    // Delivery can still expose legacy answers. Effect authorization checks
-    // every retained source. Admission keeps the original task-wide bound.
-    const rows = await pool.query<{ input_receipts: NativeInputReceipt[] }>(
-      ownRun
-        ? "SELECT input_receipts FROM native_agents.requests WHERE run_id=$1 AND input_receipts <> '[]'::jsonb"
-        : "SELECT input_receipts FROM native_agents.requests WHERE task_key=$1 AND input_receipts <> '[]'::jsonb",
+    // Older acquisition could expose thread files without recording them.
+    // An empty receipt array cannot distinguish that from an unreadable file.
+    const rows = await pool.query<{ input_receipts: NativeInputReceipt[]; legacy: boolean }>(
+      `SELECT r.input_receipts, a.run_id IS NOT NULL AS legacy
+       FROM native_agents.requests r
+       LEFT JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='input-acquire'
+       WHERE ${ownRun ? 'r.run_id' : 'r.task_key'}=$1
+         AND (a.run_id IS NOT NULL OR r.input_receipts <> '[]'::jsonb)`,
       [ownRun ? r.run_id : r.task_key],
     );
+    if (rows.rows.some((row) => row.legacy))
+      fail('input_provenance_unconfirmed_start_fresh_thread');
     const bySource = new Map<string, NativeInputReceipt>();
     for (const receipt of rows.rows.flatMap((row) => row.input_receipts)) {
       const key = `${receipt.file.id}:${receipt.file.sourceTs}`;

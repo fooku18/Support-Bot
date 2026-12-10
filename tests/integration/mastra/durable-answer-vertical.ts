@@ -1459,27 +1459,71 @@ try {
         rootTs: thread,
       };
       sourceAuthor = 'UOTHER';
-      let result: any;
       try {
-        result = await startAndWait(input);
+        const handle = await service.start(input);
+        const result = (await service.result(handle.runId, 'UOWNER', handle.owner)) as any;
+        const sha256 = createHash('sha256').update(data).digest('hex');
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert.equal(result.text, `Attachment facts: image/png:${sha256}.`);
+        const prompt = JSON.stringify(recorded.at(-1));
+        assert.match(prompt, /UOTHER/);
+        assert.match(prompt, /were not loaded[^]*excel-export[^]*could not be read/);
+        const row = (
+          await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
+            handle.runId,
+          ])
+        ).rows[0];
+        assert.deepEqual(row.input_receipts, [
+          {
+            identity: {
+              installationId: input.installationId,
+              teamId: input.teamId,
+              channelId: input.channelId,
+              rootTs: thread,
+              messageTs: reply,
+              userId: 'UOTHER',
+              authorBotId: null,
+            },
+            file: fileDescriptors([image], reply)[0],
+            sha256,
+          },
+        ]);
+
+        const delivered = (await adapter.deliver(wireArgs(handle))) as any;
+        assert.equal(delivered.outcome, 'delivered');
+        const calls = gatewayCalls,
+          posts = slackBytes.length;
+        fileAvailable = false;
+        await assert.rejects(adapter.result(wireArgs(handle)));
+        await assert.rejects(adapter.inspect(wireArgs(handle)));
+        await assert.rejects(adapter.deliver(wireArgs(handle)));
+        assert.equal(slackBytes.length, posts);
+
+        // A retained acquisition from the old version does not attest to
+        // which thread files reached the model, even when reads work again.
+        fileAvailable = true;
+        await pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'input-acquire','UOWNER')",
+          [handle.runId],
+        );
+        await assert.rejects(
+          service.inspect(handle.runId, 'UOWNER', handle.owner),
+          /input_provenance_unconfirmed_start_fresh_thread/,
+        );
+        const next = await service.start({
+          ...makeInput('FOLLOW_UP_INPUT', '1794740000.290003', 'thread-reply-follow-up'),
+          rootTs: thread,
+        });
+        await assert.rejects(
+          service.result(next.runId, 'UOWNER', next.owner),
+          /input_provenance_unconfirmed_start_fresh_thread/,
+        );
+        assert.equal(gatewayCalls, calls);
+        return { skipped: 'excel-export', revocationEnforced: true, legacyRefused: true };
       } finally {
         sourceAuthor = 'UOWNER';
+        fileAvailable = true;
       }
-      assert.equal(result.uncertain, false, JSON.stringify(result));
-      assert.equal(
-        result.text,
-        `Attachment facts: image/png:${createHash('sha256').update(data).digest('hex')}.`,
-      );
-      const prompt = JSON.stringify(recorded.at(-1));
-      assert.match(prompt, /UOTHER/);
-      assert.match(prompt, /were not loaded[^]*excel-export[^]*could not be read/);
-      const row = (
-        await pool.query('SELECT input_receipts FROM native_agents.requests WHERE event_id=$1', [
-          input.eventId,
-        ])
-      ).rows[0];
-      assert.deepEqual(row.input_receipts, []);
-      return { skipped: 'excel-export' };
     });
     await check('input-thread-and-resource-isolation', async () => {
       const input = makeInput('ISOLATED_INPUT', '1794740000.200010', 'isolated-input');
@@ -1643,7 +1687,7 @@ try {
       assert.equal(downloadCount, calls);
       assert.equal(gatewayCalls, before);
       const inspect = await service.inspect(a.handle.runId, 'UOWNER', a.handle.owner);
-      assert(inspect.actions.some((a: any) => a.action === 'input-acquire'));
+      assert(inspect.actions.some((a: any) => a.action === 'input-acquire:v2'));
       assert.equal(inspect.delivery, null);
       return { result, inspect };
     });
@@ -2008,7 +2052,7 @@ try {
       const result = (await adapter.result(wireArgs(a.handle))) as any;
       assert.equal(result.text, 'Attachment facts: DATA_FACT_ASK_TARGET.', JSON.stringify(result));
       const actions = (await service.inspect(a.handle.runId, 'UOWNER', a.handle.owner)).actions;
-      assert.equal(actions.filter((a: any) => a.action === 'input-acquire').length, 1);
+      assert.equal(actions.filter((a: any) => a.action === 'input-acquire:v2').length, 1);
       assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
       assert.equal(new URLSearchParams(slackBytes.at(-1)).get('text'), result.text);
       return { handle: a.handle, actions, result };
