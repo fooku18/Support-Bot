@@ -57,6 +57,7 @@
     "apps/*"
   ],
   "overrides": {
-    "isolated-vm": "7.0.2"
+    "isolated-vm": "7.0.2",
+    "cross-spawn": "7.1.2"
   }
 }
