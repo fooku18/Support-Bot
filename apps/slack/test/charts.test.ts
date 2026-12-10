@@ -452,6 +452,13 @@ describe('Markdown tables', () => {
     expect(replyBlocks(source)).toEqual([{ type: 'markdown', text: source }]);
   });
 
+  it('counts missing cells in the list length and keeps them in a shorter list', () => {
+    const compact = 'A|B|C\n-|-|-\n|1|\n|2|\n|3|';
+    const spacious = '| A | B | C |\n| --- | --- | --- |\n| 1 |';
+    expect(replyParts(compact)).toMatchObject([{ kind: 'table', text: compact }]);
+    expect(replyParts(spacious)).toMatchObject([{ kind: 'table', text: 'A, B, C\n- 1, , ' }]);
+  });
+
   it('renders links, bold and inline code in rich cells and retains the content in history', () => {
     const formatted = table.replace('API', '**API** uses `GET` ([docs](https://x.y))');
     const elements = [
