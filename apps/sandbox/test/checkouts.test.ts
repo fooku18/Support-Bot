@@ -429,7 +429,7 @@ describe('changes', () => {
     fs.writeFileSync(edited, 'export const answer = 43;\n');
     const open = fs.promises.open;
     vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
-      if (target === edited) await new Promise((resolve) => setTimeout(resolve, 300));
+      if (pinnedLeaf(target, edited)) await new Promise((resolve) => setTimeout(resolve, 300));
       return open(target, ...rest);
     }) as typeof fs.promises.open);
     const reply = await call(daemon, 'GET', '/v1/checkouts/demo/changes');
@@ -462,7 +462,7 @@ describe('changes', () => {
     // The lstat fails (a damaged disk), the file is still there.
     const lstat = fs.lstatSync;
     const spy = vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
-      if (target === broken) throw eio('lstat');
+      if (pinnedLeaf(target, broken)) throw eio('lstat');
       return lstat(target, options);
     }) as typeof fs.lstatSync);
     const changes = await changesOf(daemon);
@@ -483,7 +483,7 @@ describe('changes', () => {
     fs.writeFileSync(broken, 'export const answer = 43;\n');
     const open = fs.promises.open;
     vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
-      if (target === broken) return Promise.reject(eio('open'));
+      if (pinnedLeaf(target, broken)) return Promise.reject(eio('open'));
       return open(target, ...rest);
     }) as typeof fs.promises.open);
     expect(await changesOf(daemon)).toMatchObject({
@@ -498,6 +498,19 @@ describe('changes', () => {
     expect(readable.files.map((entry) => entry.path)).toEqual(['src/index.ts']);
   });
 });
+
+const readDescriptorLink = fs.readlinkSync;
+
+/** Matches a leaf accessed through a pinned parent without resolving the leaf itself. */
+function pinnedLeaf(target: unknown, expected: string): boolean {
+  if (typeof target !== 'string' || path.basename(target) !== path.basename(expected)) {
+    return false;
+  }
+  const parent = path.dirname(target);
+  return (
+    /^\/proc\/self\/fd\/\d+$/.test(parent) && readDescriptorLink(parent) === path.dirname(expected)
+  );
+}
 
 /** An error as the file system raises it. */
 function fsError(code: string, call: string, target: string): NodeJS.ErrnoException {
@@ -530,7 +543,7 @@ describe('a walk racing a writer', () => {
     const readlink = fs.readlinkSync;
     let swapped = 0;
     vi.spyOn(fs, 'readlinkSync').mockImplementation(((target, options) => {
-      if (target === link && swapped === 0) {
+      if (pinnedLeaf(target, link) && swapped === 0) {
         swapped += 1;
         fs.rmSync(link);
         fs.writeFileSync(link, 'now a file\n');
@@ -563,7 +576,7 @@ describe('a walk racing a writer', () => {
     const open = fs.promises.open;
     let swapped = 0;
     vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
-      if (target === file && swapped === 0) {
+      if (pinnedLeaf(target, file) && swapped === 0) {
         swapped += 1;
         fs.rmSync(file);
         fs.symlinkSync('util/strings.ts', file);
@@ -592,7 +605,7 @@ describe('a walk racing a writer', () => {
     let attempts = 0;
     // Every open finds a link where the lstat found a file.
     vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
-      if (target !== file) return open(target, ...rest);
+      if (!pinnedLeaf(target, file)) return open(target, ...rest);
       attempts += 1;
       return Promise.reject(fsError('ELOOP', 'open', file));
     }) as typeof fs.promises.open);
@@ -614,7 +627,7 @@ describe('a walk racing a writer', () => {
     fs.writeFileSync(file, '# Changed\n');
     const open = fs.promises.open;
     vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
-      if (target === file && fs.lstatSync(file).isFile()) {
+      if (pinnedLeaf(target, file) && fs.lstatSync(file).isFile()) {
         fs.rmSync(file);
         execFileSync('mkfifo', [file]);
       }
@@ -683,7 +696,7 @@ describe('changed file contents', () => {
     vi.spyOn(fs.promises, 'open').mockImplementation((async (target, ...rest) => {
       const handle = await open(target, ...rest);
       // The first open hashes it for the walk; the second reads the content.
-      if (target !== file || (opens += 1) !== 2) return handle;
+      if (!pinnedLeaf(target, file) || (opens += 1) !== 2) return handle;
       const read = handle.read.bind(handle) as (
         ...args: unknown[]
       ) => Promise<fs.promises.FileReadResult<Buffer>>;
@@ -719,7 +732,7 @@ describe('changed file contents', () => {
     const open = fs.promises.open;
     let opens = 0;
     vi.spyOn(fs.promises, 'open').mockImplementation(((target, ...rest) => {
-      if (target === file && (opens += 1) === 2) {
+      if (pinnedLeaf(target, file) && (opens += 1) === 2) {
         fs.writeFileSync(file, 'export const answer = 44;\n');
       }
       return open(target, ...rest);
@@ -748,7 +761,7 @@ describe('uploads over a file that cannot be inspected', () => {
     const obsolete = path.join(checkout, 'docs/readme.md');
     const lstat = fs.lstatSync;
     vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
-      if (target === obsolete) throw fsError('EIO', 'lstat', obsolete);
+      if (pinnedLeaf(target, obsolete)) throw fsError('EIO', 'lstat', obsolete);
       return lstat(target, options);
     }) as typeof fs.lstatSync);
     const rest = withoutReadme();
@@ -779,8 +792,9 @@ describe('uploads over a file that cannot be inspected', () => {
     const obsolete = path.join(checkout, 'docs/readme.md');
     const lstat = fs.lstatSync;
     // The check before the commit passes; the removal's own inspection fails.
+    let inspections = 0;
     vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
-      if (String(target).endsWith('/readme.md') && target !== obsolete) {
+      if (pinnedLeaf(target, obsolete) && (inspections += 1) === 2) {
         throw fsError('EIO', 'lstat', obsolete);
       }
       return lstat(target, options);
@@ -818,7 +832,13 @@ describe('a long walk', () => {
     const lstat = fs.lstatSync;
     const turnsAtStat: number[] = [];
     vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
-      if (/\/gen\/f\d+\.txt$/.test(String(target))) turnsAtStat.push(turns);
+      const name = path.basename(String(target));
+      if (
+        /^f\d+\.txt$/.test(name) &&
+        pinnedLeaf(target, path.join(h.workspace, 'demo/gen', name))
+      ) {
+        turnsAtStat.push(turns);
+      }
       return lstat(target, options);
     }) as typeof fs.lstatSync);
     try {

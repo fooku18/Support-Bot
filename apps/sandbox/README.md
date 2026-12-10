@@ -198,7 +198,10 @@ and leaves the digests to the next request's walk. `digestsPending` turns
 false only with fresh digests, so the agent's resume wait keeps polling until
 a walk succeeds.
 
-A file is read through one descriptor (`O_NOFOLLOW`, `O_NONBLOCK`) whose
+The digest and changes passes pin the checkout and open each parent by name
+with `O_DIRECTORY` and `O_NOFOLLOW`. Each observation inspects and reads
+the entry through the same pinned parent. A file is read through one
+descriptor (`O_NOFOLLOW`, `O_NONBLOCK`) whose
 inode is the one its `lstat` found, at most its size plus one byte, with the
 same stat before and after. A path whose type or content changes in between
 (a link replaced by a file, a file by a link, a file that grows) is

@@ -368,8 +368,7 @@ export class Checkouts {
     const repository: Repository = { dev: dotGit.dev, ino: dotGit.ino };
     const incoming = new Set(manifest.files.map((entry) => entry.path));
     const pacer = new Pacer();
-    // Reads only (the inspection before the commit); every change below goes through `root.dir`.
-    const reader = new EntryReader(root.path, null);
+    const reader = new EntryReader(root.dir, null);
     const obsolete: string[] = [];
     for (const entryPath of await this.transferable(cwd)) {
       await pacer.step();
@@ -677,7 +676,7 @@ export class Checkouts {
    */
   private async current(
     slug: string,
-    dir: string,
+    dir: Dir,
   ): Promise<{ entries: TreeManifestEntry[]; unreadable: UnreadablePath[] }> {
     const { cache } = this.deps;
     const prefix = `${slug}/`;
@@ -686,7 +685,7 @@ export class Checkouts {
     const entries: TreeManifestEntry[] = [];
     const unreadable: UnreadablePath[] = [];
     const seen = new Set<string>();
-    for (const entryPath of await this.transferable(dir)) {
+    for (const entryPath of await this.transferable(dir.proc)) {
       await pacer.step();
       let observed: Observation | null;
       try {
@@ -731,21 +730,37 @@ export class Checkouts {
    * it would be wrong, so the checkout's digest is unknown (null) then.
    */
   digest(slug: string): Promise<string> {
-    return this.withLock(slug, async () => {
-      const { dir, base } = this.existing(slug);
+    return this.withExisting(slug, async (dir, base) => {
       const { entries: files, unreadable } = await this.current(slug, dir);
       if (unreadable[0] !== undefined) throw unreadable[0];
       return treeDigest(base.root, files);
     });
   }
 
-  private existing(slug: string): { dir: string; base: TreeManifest } {
-    const dir = this.directory(slug);
-    const base = this.readState(slug);
-    if (dir === null || base === null) {
-      throw new RequestError(404, 'no-checkout', `no uploaded checkout ${slug}`);
-    }
-    return { dir, base };
+  /** Pins an uploaded checkout for the whole operation, including both changes passes. */
+  private withExisting<T>(
+    slug: string,
+    work: (dir: Dir, base: TreeManifest) => Promise<T>,
+  ): Promise<T> {
+    return this.withLock(slug, async () => {
+      const target = this.directory(slug);
+      const base = this.readState(slug);
+      const missing = () => new RequestError(404, 'no-checkout', `no uploaded checkout ${slug}`);
+      if (target === null || base === null) throw missing();
+      let dir: Dir;
+      try {
+        dir = openDir(target);
+      } catch (err) {
+        if (blocked(err)) throw notADirectory(slug);
+        if (absentError(err)) throw missing();
+        throw err;
+      }
+      try {
+        return await work(dir, base);
+      } finally {
+        dir.close();
+      }
+    });
   }
 
   /**
@@ -758,8 +773,7 @@ export class Checkouts {
    * too.
    */
   changes(slug: string): Promise<ChangesResponse> {
-    return this.withLock(slug, async () => {
-      const { dir, base } = this.existing(slug);
+    return this.withExisting(slug, async (dir, base) => {
       const before = new Map(base.files.map((entry) => [entry.path, entry]));
       const { entries: current, unreadable } = await this.current(slug, dir);
       const changed = current.filter((entry) => {
