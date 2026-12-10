@@ -44,34 +44,40 @@ export function replyParts(text: string): ReplyPart[] {
     const line = lines[i] ?? '';
     const open = OPENING.exec(line);
     if (!open) {
-      const header = tableCells(line)?.map(cellText);
+      const header = tableCells(line);
       if (header && isDivider(lines[i + 1], header.length)) {
         const start = i;
-        const rows = [header];
+        const width = header.length;
+        const rows = [header.map(cellText)];
         i++;
         while (i + 1 < lines.length) {
           const next = lines[i + 1] ?? '';
           const row = tableCells(next);
           if (!row || OPENING.test(next)) break;
           i++;
-          if (row.length === header.length && row.every((cell) => /^:?-{3,}:?$/.test(cell.trim())))
+          if (row.length === width && row.every((cell) => /^:?-{3,}:?$/.test(cell.trim())))
             continue;
-          rows.push(
-            header.map((_, column) =>
-              cellText(
-                column === header.length - 1 ? row.slice(column).join('|') : (row[column] ?? ''),
-              ),
-            ),
-          );
+          // Keep short rows sparse until the native table or list fits its budget.
+          const cells = row.slice(0, width - 1).map(cellText);
+          if (row.length >= width) cells.push(cellText(row.slice(width - 1).join('|')));
+          rows.push(cells);
         }
         flush();
-        const list = [header.join(', '), ...rows.slice(1).map((row) => '- ' + row.join(', '))].join(
-          '\n',
-        );
         const source = lines.slice(start, i + 1).join('\n');
-        const text = list.length < source.length ? list : source;
         const chars = rows.reduce((sum, row) => row.reduce((n, cell) => n + cell.length, sum), 0);
-        if (!seenTable && header.length <= 20 && rows.length <= 100 && chars <= 10000) {
+        // Count separators (including for missing cells), newlines and bullet prefixes
+        // before joining: the list should never allocate more than the original Markdown.
+        const listLength = chars + 2 * (width - 1) * rows.length + 3 * (rows.length - 1);
+        const text =
+          listLength < source.length
+            ? rows
+                .map(
+                  (row, index) =>
+                    (index === 0 ? '' : '- ') + row.join(', ') + ', '.repeat(width - row.length),
+                )
+                .join('\n')
+            : source;
+        if (!seenTable && width <= 20 && rows.length <= 100 && chars <= 10000) {
           seenTable = true;
           parts.push({
             kind: 'table',
@@ -79,7 +85,7 @@ export function replyParts(text: string): ReplyPart[] {
             block: {
               type: 'table',
               column_settings: header.map(() => ({ is_wrapped: true })),
-              rows: rows.map((row) => row.map(tableCell)),
+              rows: rows.map((row) => header.map((_, column) => tableCell(row[column] ?? ''))),
             },
           });
         } else parts.push({ kind: 'text', text });
