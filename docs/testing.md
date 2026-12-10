@@ -685,7 +685,8 @@ npm run test:native:live -- --instance-dir D --suite gateway --run --gateway-rea
 npm run test:native:live -- --instance-dir D --scenario tests/live/scenarios/stub/cancel.json --run --switch-mode
 ```
 
-- A **suite** runs every scenario of its folder in name order and writes one
+- A **suite** runs every scenario of its folder in name order, those of one
+  coding mode together, the ones without a coding mode first, and writes one
   summary, `artifacts/native-live/suite-<id>/summary.json`, that links each
   scenario report.
 - A suite **skips** a scenario that already passed with the same scenario
@@ -753,7 +754,8 @@ driver reads the agent's effective `CODING_MODE` in its container and is
 BLOCKED on a mismatch (`coding_mode_required`, `coding_mode_off_required`).
 With `--switch-mode` it runs `test:stack:down` and
 `test:stack:up --coding-mode <mode>` (keeping the model mode) for that
-scenario and always returns to coding `off` afterwards, holding the
+scenario, in a suite once for all scenarios of that mode, and always returns
+to coding `off` afterwards, holding the
 environment lock from the first `down` through that return; it keeps the
 coding mode when it switches the model mode. The report and the suite
 summary record `codingModeSwitch`; a failed return fails the suite

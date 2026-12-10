@@ -3896,6 +3896,10 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       const folder = `${s.root}/repo/tests/live/scenarios/stub`;
       const a = JSON.parse(fs.readFileSync(`${folder}/a.json`, 'utf8'));
       fs.writeFileSync(`${folder}/a.json`, JSON.stringify({ ...a, coding: 'explore' }));
+      fs.writeFileSync(
+        `${folder}/b.json`,
+        JSON.stringify({ ...a, name: 'stub b', coding: 'sandbox' }),
+      );
       let coding = 'off';
       const stack: string[] = [];
       const deps = {
@@ -3934,6 +3938,56 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     } finally {
       log.mockRestore();
       error.mockRestore();
+    }
+  });
+
+  it('runs the scenarios of one coding mode after those without one, with one switch', async () => {
+    const s = stackFixture();
+    s.setMode('stub');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const folder = `${s.root}/repo/tests/live/scenarios/stub`;
+      const a = JSON.parse(fs.readFileSync(`${folder}/a.json`, 'utf8'));
+      fs.writeFileSync(`${folder}/a.json`, JSON.stringify({ ...a, coding: 'explore' }));
+      fs.writeFileSync(
+        `${folder}/b.json`,
+        JSON.stringify({ ...a, name: 'stub b', coding: 'explore' }),
+      );
+      fs.writeFileSync(`${folder}/c.json`, JSON.stringify({ ...a, name: 'stub c' }));
+      let coding = 'off';
+      const stack: string[] = [];
+      const deps = {
+        ...s.deps,
+        testStack: async (action: string, _root: string, _model?: string, to?: string) => {
+          stack.push([action, to].filter(Boolean).join(' '));
+          if (action === 'up' && to) coding = to;
+          return { ok: true, message: 'done' };
+        },
+        nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
+          op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+      };
+      const args = ['--instance-dir', s.root, '--suite', 'stub', '--run', '--switch-mode'];
+      await main(args, deps);
+      expect(stack).toEqual(['down', 'up explore', 'down', 'up off']);
+      const summary = s.summary();
+      expect(summary.scenarios.map((x: { file: string }) => path.basename(x.file))).toEqual([
+        'c.json',
+        'a.json',
+        'b.json',
+      ]);
+      expect(summary.scenarios[0]).toMatchObject({ outcome: 'passed' });
+      expect(summary.scenarios[0].codingModeSwitch).toBeUndefined();
+      for (const entry of summary.scenarios.slice(1)) {
+        expect(entry.codingModeSwitch).toMatchObject({
+          from: 'off',
+          to: 'explore',
+          restored: true,
+        });
+        const report = JSON.parse(fs.readFileSync(entry.report, 'utf8'));
+        expect(report.codingModeSwitch).toMatchObject({ restored: true });
+      }
+    } finally {
+      log.mockRestore();
     }
   });
 });

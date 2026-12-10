@@ -2204,7 +2204,8 @@ export async function runScenario({
     const known = new Set(
       report.attempts.flatMap((a) => [a.runId, a.followup?.runId]).filter(Boolean),
     );
-    for (let i = 0; i < Math.ceil(seconds / 2); i++) {
+    for (let watched = 0; watched < seconds * 1000;) {
+      const started = Date.now();
       await delay(2000);
       const current = await observe(rootTs);
       if (current && !known.has(current.runId)) throw new LiveError(`${code}_started_run`);
@@ -2230,6 +2231,7 @@ export async function runScenario({
       }
       if (app.some((m) => (excludes ?? []).some((x) => String(m.text ?? '').includes(x))))
         throw new LiveError('forbidden_answer_fact_present');
+      watched += Math.max(2000, Date.now() - started);
     }
     return threadMessages(slack, channel, rootTs);
   }
@@ -2862,7 +2864,7 @@ export async function runScenario({
       if (Date.now() >= until) throw new LiveError('native_answer_timeout_no_retry');
       // Inspection revalidates source bytes and current Slack authority. Avoid
       // exhausting Slack read limits while a tool turn is still running.
-      await delay(scenario.mode === 'tools' ? 15000 : 5000);
+      await delay(scenario.mode === 'tools' ? 15000 : scenario.model === 'stub' ? 2000 : 5000);
     }
   }
   let rootTs;
@@ -3586,7 +3588,9 @@ export async function inModelMode({ root, needed, values, deps = {}, record }, b
     release();
   }
 }
-/** Runs every scenario of a suite folder in name order and writes one summary.
+/** Runs every scenario of a suite folder in name order, those of one coding
+ * mode together (without one first), and writes one summary. With
+ * `--switch-mode` each coding mode's scenarios share one switch.
  * `--tools` selects the scenarios whose needed tool kinds are in scope. */
 export async function runSuite({ root, suite, values, deps = {} }) {
   const output = path.join(root, 'artifacts', 'native-live', `suite-${randomUUID()}`);
@@ -3627,18 +3631,26 @@ export async function runSuite({ root, suite, values, deps = {} }) {
       plan.push({ file, raw, needs, selected: inToolScope(needs, scope) });
     }
     if (!plan.some((p) => p.selected)) fail('no_scenario_in_tool_scope');
+    const codingOf = (p) => p.raw.coding ?? 'off';
+    const rank = (p) => (codingOf(p) === 'off' ? '' : String(codingOf(p)));
+    plan.sort((a, b) => rank(a).localeCompare(rank(b)));
+    const notSelected = ({ file, raw, needs }) => {
+      summary.scenarios.push({
+        file: path.relative(deps.repo ?? repoRoot, file),
+        name: typeof raw.name === 'string' ? raw.name : null,
+        outcome: 'not_selected',
+        reason: 'tools_outside_scope',
+        needs,
+      });
+      save();
+    };
     const runAll = async () => {
-      for (const { file, raw, needs, selected } of plan) {
-        const relative = path.relative(deps.repo ?? repoRoot, file);
-        if (!selected) {
-          summary.scenarios.push({
-            file: relative,
-            name: typeof raw.name === 'string' ? raw.name : null,
-            outcome: 'not_selected',
-            reason: 'tools_outside_scope',
-            needs,
-          });
-          save();
+      for (let next = 0; next < plan.length;) {
+        const needed = codingOf(plan[next]);
+        const group = [];
+        while (next < plan.length && codingOf(plan[next]) === needed) group.push(plan[next++]);
+        if (!group.some((p) => p.selected)) {
+          group.forEach(notSelected);
           continue;
         }
         if (deps.signal?.aborted) {
@@ -3646,36 +3658,54 @@ export async function runSuite({ root, suite, values, deps = {} }) {
           break;
         }
         let codingSwitch;
-        const { report, output: scenarioOutput } = await inCodingMode(
-          {
-            root,
-            needed: raw.coding ?? 'off',
-            values,
-            deps,
-            record: (state) => (codingSwitch = state),
+        const ran = [];
+        await inCodingMode(
+          { root, needed, values, deps, record: (state) => (codingSwitch = state) },
+          async () => {
+            for (const p of group) {
+              if (!p.selected) {
+                notSelected(p);
+                continue;
+              }
+              if (deps.signal?.aborted) break;
+              const { file } = p;
+              const { report, output: scenarioOutput } = await runOne({
+                root,
+                file,
+                values,
+                skipPassed: !values.rerun,
+                deps,
+              });
+              const entry = {
+                file: path.relative(deps.repo ?? repoRoot, file),
+                name: report.scenario?.name ?? null,
+                outcome: report.outcome,
+                ...(report.reason ? { reason: report.reason } : {}),
+                ...(report.modelRequests !== undefined
+                  ? { modelRequests: report.modelRequests }
+                  : {}),
+                report: path.join(scenarioOutput, 'report.json'),
+                ...(report.passedReport ? { passedReport: report.passedReport } : {}),
+              };
+              summary.scenarios.push(entry);
+              save();
+              ran.push({ entry, report, scenarioOutput });
+            }
           },
-          () => runOne({ root, file, values, skipPassed: !values.rerun, deps }),
         );
         if (codingSwitch) {
-          // The report was written before the restore: write it again with it.
-          report.codingModeSwitch = codingSwitch;
-          fs.writeFileSync(
-            path.join(scenarioOutput, 'report.json'),
-            JSON.stringify(report, null, 2),
-            { mode: 0o600 },
-          );
+          // The reports were written before the restore: write them again with it.
+          for (const { entry, report, scenarioOutput } of ran) {
+            report.codingModeSwitch = codingSwitch;
+            fs.writeFileSync(
+              path.join(scenarioOutput, 'report.json'),
+              JSON.stringify(report, null, 2),
+              { mode: 0o600 },
+            );
+            entry.codingModeSwitch = codingSwitch;
+          }
+          save();
         }
-        summary.scenarios.push({
-          file: relative,
-          name: report.scenario?.name ?? null,
-          outcome: report.outcome,
-          ...(report.reason ? { reason: report.reason } : {}),
-          ...(report.modelRequests !== undefined ? { modelRequests: report.modelRequests } : {}),
-          report: path.join(scenarioOutput, 'report.json'),
-          ...(report.passedReport ? { passedReport: report.passedReport } : {}),
-          ...(codingSwitch ? { codingModeSwitch: codingSwitch } : {}),
-        });
-        save();
         // An instance left in another coding mode runs nothing more.
         if (codingSwitch?.restored === false) {
           summary.codingModeNotRestored = true;
