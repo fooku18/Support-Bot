@@ -351,6 +351,22 @@ describe('the plan gate', () => {
     expect(fs.existsSync(t.sandboxDir())).toBe(false);
   });
 
+  it('limits grep context on the mirror and the confirmed workspace', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const grep = (contextLines: number) =>
+      t.text('mastra_workspace_grep', { pattern: 'readme', path: SLUG, contextLines });
+    expect(await grep(20)).toContain('README.md');
+    expect(await grep(21)).toMatch(/^Error: grep supports at most 20 context lines/);
+    expect(t.acquires()).toBe(0);
+
+    t.confirm();
+    await t.nextRun();
+    expect(await grep(20)).toContain('README.md');
+    expect(await grep(21)).toMatch(/Error: grep supports at most 20 context lines/);
+    expect(t.acquires()).toBeGreaterThan(0);
+  });
+
   it('a restarted run with a clone in the mirror but no record: no read access to it, with a clear message', async () => {
     const t = await toolsFixture({
       projects: [{ id: 77, path: 'group/second', files: { 'SECRET.md': 'second secret\n' } }],

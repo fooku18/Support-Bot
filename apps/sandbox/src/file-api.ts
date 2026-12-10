@@ -11,6 +11,7 @@ import {
   SANDBOX_COPY_MAX_ENTRIES,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_FILE_MAX_PATH_BYTES,
+  SANDBOX_GREP_MAX_CONTEXT_LINES,
   SANDBOX_GREP_MAX_FILE_BYTES,
   SANDBOX_GREP_MAX_FILES,
   SANDBOX_GREP_MAX_MATCHES,
@@ -898,7 +899,7 @@ export function validateGrep(body: unknown): GrepRequest {
   };
   count('maxCountPerFile', Number.MAX_SAFE_INTEGER);
   count('maxTotalMatches', Number.MAX_SAFE_INTEGER);
-  count('contextLines', 20);
+  count('contextLines', SANDBOX_GREP_MAX_CONTEXT_LINES);
   const skip = request.skipDirectoryNames;
   if (
     skip !== undefined &&

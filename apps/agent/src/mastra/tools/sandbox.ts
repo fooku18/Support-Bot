@@ -190,7 +190,12 @@ import {
 } from '../../infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
-import { BoundedFilesystem, readOnlyWorkspace, readToolConfig } from './coding.js';
+import {
+  beforeWorkspaceToolCall,
+  BoundedFilesystem,
+  readOnlyWorkspace,
+  readToolConfig,
+} from './coding.js';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { reviewCounts, reviewSection, runReview, type ReviewOutcome } from '../agents/reviewer.js';
 import { createSandboxWorkspace, SANDBOX_WORKSPACE_TOOLS } from './sandbox-workspace.js';
@@ -962,7 +967,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   // ---- the workspace tools ----------------------------------------------------
   const hooks = {
-    beforeToolCall: () => context.authorize(),
+    beforeToolCall: beforeWorkspaceToolCall(() => context.authorize()),
     afterToolCall: () => context.authorize(),
   };
   // The mirror on the agent: what the read tools read before the confirmation.
