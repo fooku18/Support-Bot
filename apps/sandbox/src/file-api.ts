@@ -8,6 +8,7 @@ import type { RunAs } from './identity.js';
 import { reservedName } from './layout.js';
 import {
   SANDBOX_COPY_MAX_BYTES,
+  SANDBOX_COPY_MAX_DEPTH,
   SANDBOX_COPY_MAX_ENTRIES,
   SANDBOX_FILE_MAX_BYTES,
   SANDBOX_FILE_MAX_PATH_BYTES,
@@ -719,7 +720,9 @@ export class WorkspaceFiles {
   }
 
   /** `POST /v1/files/copy`. */
-  async copy(request: CopyRequest): Promise<void> {
+  async copy(request: CopyRequest, signal?: AbortSignal): Promise<void> {
+    const budget = new CopyBudget(signal);
+    budget.checkCancelled();
     const from = parseFilePath(request.from, 'from');
     const to = parseFilePath(request.to, 'to');
     if (from === null || to === null) throw refused('/workspace itself cannot be copied');
@@ -740,7 +743,7 @@ export class WorkspaceFiles {
           await this.copyFile(source.dir, source.name, dest.dir, dest.name, {
             overwrite,
             strict: true,
-            pacer: new Pacer(),
+            budget,
           });
         } finally {
           dest.dir.close();
@@ -753,8 +756,8 @@ export class WorkspaceFiles {
           ? this.openCheckout(from.slug)
           : this.openChild(source.dir, source.name);
       try {
-        const pacer = new Pacer();
-        await measure(tree, pacer, { entries: 0, bytes: 0 });
+        await measure(tree, new CopyBudget(signal));
+        budget.checkCancelled();
         const dest = this.parentOf(to, true);
         try {
           const existing = lstatOrNull(dest.dir, dest.name);
@@ -765,7 +768,10 @@ export class WorkspaceFiles {
           }
           const target = this.openChild(dest.dir, dest.name);
           try {
-            await this.copyTree(tree, target, overwrite, pacer);
+            await this.copyTree(tree, target, overwrite, budget, {
+              sources: new Set(),
+              destinations: new Set(),
+            });
           } finally {
             target.close();
           }
@@ -786,7 +792,7 @@ export class WorkspaceFiles {
     fromName: string,
     to: Dir,
     toName: string,
-    options: { overwrite: boolean; strict: boolean; pacer: Pacer },
+    options: { overwrite: boolean; strict: boolean; budget: CopyBudget },
   ): Promise<void> {
     const where = to.childRel(toName);
     const existing = lstatOrNull(to, toName);
@@ -803,15 +809,11 @@ export class WorkspaceFiles {
       if (!stat.isFile()) throw refused(`${source} is not a regular file`);
       await this.place(to, toName, stat.mode & 0o777, options.overwrite, async (out) => {
         const buffer = Buffer.alloc(CHUNK);
-        let total = 0;
         for (;;) {
-          await options.pacer.step();
+          await options.budget.step();
           const read = fs.readSync(fd, buffer, 0, buffer.length, null);
           if (read === 0) return;
-          total += read;
-          if (total > SANDBOX_COPY_MAX_BYTES) {
-            throw tooLarge(`${source} exceeds ${SANDBOX_COPY_MAX_BYTES} bytes`);
-          }
+          options.budget.addBytes(read);
           writeAll(out, buffer.subarray(0, read));
         }
       });
@@ -821,10 +823,27 @@ export class WorkspaceFiles {
   }
 
   /** Copies a directory's entries (links as links, never followed). */
-  private async copyTree(from: Dir, to: Dir, overwrite: boolean, pacer: Pacer): Promise<void> {
-    for (const name of names(from)) {
-      await pacer.step();
-      if (name.toLowerCase() === '.git') continue;
+  private async copyTree(
+    from: Dir,
+    to: Dir,
+    overwrite: boolean,
+    budget: CopyBudget,
+    identities: { sources: Set<string>; destinations: Set<string> },
+    depth = 0,
+  ): Promise<void> {
+    const sourceId = directoryIdentity(from);
+    const targetId = directoryIdentity(to);
+    if (
+      sourceId === targetId ||
+      identities.destinations.has(sourceId) ||
+      identities.sources.has(targetId)
+    ) {
+      throw refused('source and destination directories overlap during copy');
+    }
+    identities.sources.add(sourceId);
+    identities.destinations.add(targetId);
+    for (const name of await budget.names(from)) {
+      await budget.step();
       let stat: fs.Stats;
       try {
         stat = fs.lstatSync(from.child(name));
@@ -842,17 +861,22 @@ export class WorkspaceFiles {
         fsCall(to.childRel(name), () => fs.symlinkSync(text, to.child(name)));
         this.ownLink(to, name);
       } else if (stat.isDirectory()) {
-        const existing = lstatOrNull(to, name);
-        if (existing !== null && !existing.isDirectory()) {
-          if (existing.isSymbolicLink()) throw refused(`${to.childRel(name)} is a symbolic link`);
-          throw notADirectory(to.childRel(name));
-        }
-        if (existing === null) this.makeDirectory(to, name, stat.mode & 0o777);
+        checkCopyDepth(depth + 1);
         const source = this.openChild(from, name);
         try {
+          // Check the opened directory before creating anything for this entry.
+          if (identities.destinations.has(directoryIdentity(source))) {
+            throw refused('source and destination directories overlap during copy');
+          }
+          const existing = lstatOrNull(to, name);
+          if (existing !== null && !existing.isDirectory()) {
+            if (existing.isSymbolicLink()) throw refused(`${to.childRel(name)} is a symbolic link`);
+            throw notADirectory(to.childRel(name));
+          }
+          if (existing === null) this.makeDirectory(to, name, stat.mode & 0o777);
           const target = this.openChild(to, name);
           try {
-            await this.copyTree(source, target, overwrite, pacer);
+            await this.copyTree(source, target, overwrite, budget, identities, depth + 1);
           } finally {
             target.close();
           }
@@ -860,7 +884,7 @@ export class WorkspaceFiles {
           source.close();
         }
       } else if (stat.isFile()) {
-        await this.copyFile(from, name, to, name, { overwrite, strict: false, pacer });
+        await this.copyFile(from, name, to, name, { overwrite, strict: false, budget });
       }
     }
   }
@@ -963,29 +987,78 @@ function readBounded(fd: number, max: number, where: string): Buffer {
   return Buffer.concat(chunks);
 }
 
+/** The exact device and inode of an open directory, even if it is renamed. */
+function directoryIdentity(dir: Dir): string {
+  const { dev, ino } = fs.fstatSync(dir.fd, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+function checkCopyDepth(depth: number): void {
+  if (depth > SANDBOX_COPY_MAX_DEPTH) {
+    throw tooLarge(`the copy exceeds ${SANDBOX_COPY_MAX_DEPTH} nested directories`);
+  }
+}
+
+/** A separate budget for each pass: the preflight cannot bound a changing tree. */
+class CopyBudget {
+  private readonly pacer = new Pacer();
+  private entries = 0;
+  private bytes = 0;
+
+  constructor(private readonly signal?: AbortSignal) {}
+
+  checkCancelled(): void {
+    if (this.signal?.aborted)
+      throw new RequestError(499, 'copy-cancelled', 'the copy was cancelled');
+  }
+
+  async step(): Promise<void> {
+    await this.pacer.step();
+    this.checkCancelled();
+  }
+
+  addBytes(bytes: number): void {
+    this.bytes += bytes;
+    if (this.bytes > SANDBOX_COPY_MAX_BYTES) {
+      throw tooLarge(`the copy exceeds ${SANDBOX_COPY_MAX_BYTES} bytes`);
+    }
+  }
+
+  /** Bound the name snapshot before sorting, even if this directory grew after preflight. */
+  async names(dir: Dir): Promise<string[]> {
+    this.checkCancelled();
+    const entries = fsCall(dir.rel, () => fs.opendirSync(dir.proc));
+    const names: string[] = [];
+    try {
+      for (let entry = entries.readSync(); entry !== null; entry = entries.readSync()) {
+        await this.step();
+        const name = entry.name;
+        if (name.toLowerCase() === '.git') continue;
+        if (++this.entries > SANDBOX_COPY_MAX_ENTRIES) {
+          throw tooLarge(`the copy exceeds ${SANDBOX_COPY_MAX_ENTRIES} entries`);
+        }
+        if (!name.includes('�')) names.push(name);
+      }
+      return names.sort();
+    } finally {
+      entries.closeSync();
+    }
+  }
+}
+
 /** Counts a directory tree against the copy bounds, never through a link. */
-async function measure(
-  dir: Dir,
-  pacer: Pacer,
-  total: { entries: number; bytes: number },
-): Promise<void> {
-  for (const name of names(dir)) {
-    await pacer.step();
-    if (name.toLowerCase() === '.git') continue;
+async function measure(dir: Dir, budget: CopyBudget, depth = 0): Promise<void> {
+  for (const name of await budget.names(dir)) {
+    await budget.step();
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(dir.child(name));
     } catch {
       continue;
     }
-    total.entries += 1;
-    if (stat.isFile()) total.bytes += stat.size;
-    if (total.entries > SANDBOX_COPY_MAX_ENTRIES || total.bytes > SANDBOX_COPY_MAX_BYTES) {
-      throw tooLarge(
-        `the copy exceeds ${SANDBOX_COPY_MAX_ENTRIES} entries or ${SANDBOX_COPY_MAX_BYTES} bytes`,
-      );
-    }
+    if (stat.isFile()) budget.addBytes(stat.size);
     if (stat.isDirectory()) {
+      checkCopyDepth(depth + 1);
       let child: Dir;
       try {
         child = new Dir(fs.openSync(dir.child(name), DIR_FLAGS), dir.childRel(name));
@@ -993,7 +1066,7 @@ async function measure(
         continue;
       }
       try {
-        await measure(child, pacer, total);
+        await measure(child, budget, depth + 1);
       } finally {
         child.close();
       }
