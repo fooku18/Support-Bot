@@ -366,7 +366,7 @@ describe('normalizers', () => {
       returnedCount: 1,
       cursor: '_sa_WyJcdDEi',
     });
-    expect(plainExcerpt('<script>x</script>@@@hl@@@a@@@endhl@@@')).toBe('a');
+    expect(plainExcerpt('<SCRIPT>x</SCRIPT>@@@hl@@@a@@@endhl@@@<style>b</style>')).toBe('a');
   });
 
   it('extracts page storage markup without scripts or resources', () => {
@@ -443,6 +443,21 @@ describe('normalizers', () => {
     expect(result.truncated).toBe(true);
     expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(512);
     expect(parse(result.output).body).toMatch(/\[…truncated\]$/);
+  });
+
+  it('retains exactly the text budget when the remaining storage markup is removed', () => {
+    expect(extractAtlassianText('<p>A&amp;B<script>hidden</script></p>', 5)).toEqual({
+      text: 'A&B',
+      truncated: false,
+    });
+    expect(extractAtlassianText('<p>A&amp;B</p>extra', 5)).toEqual({
+      text: 'A&B',
+      truncated: true,
+    });
+    expect(extractAtlassianText('Notes: a < b &amp; c')).toEqual({
+      text: 'Notes: a < b & c',
+      truncated: false,
+    });
   });
 
   it('drops whole comments to fit the bound and continues at the first one left out', () => {
@@ -548,7 +563,7 @@ describe('normalizers', () => {
       '<ac:plain-text-body><![CDATA[kubectl -n shop rollout restart deploy/checkout]]></ac:plain-text-body>' +
       '</ac:structured-macro>' +
       '<ac:structured-macro ac:name="code">' +
-      '<ac:plain-text-body><![CDATA[kubectl get pods > pods.txt && echo "<done> &amp;"]]></ac:plain-text-body>' +
+      '<ac:plain-text-body><![CDATA[kubectl get pods > pods.txt && echo "<done> &amp;"\n<script>example</script>\n<style>example</style>]]></ac:plain-text-body>' +
       '</ac:structured-macro>';
     const result = normalize(
       validateAtlassianOperation('getConfluencePage', { pageId: '7' }),
@@ -558,6 +573,28 @@ describe('normalizers', () => {
     const body = parse(result.output).body as string;
     expect(body).toContain('kubectl -n shop rollout restart deploy/checkout');
     expect(body).toContain('kubectl get pods > pods.txt && echo "<done> &amp;"');
+    expect(body).toContain('<script>example</script>\n<style>example</style>');
+  });
+
+  it('preserves literal markup and entities in Jira comment ADF text', () => {
+    const literal = 'Write <example> &amp; literally';
+    const result = normalize(
+      sample('listJiraIssueComments'),
+      ok({
+        comments: [
+          {
+            id: '1',
+            body: {
+              type: 'doc',
+              version: 1,
+              content: [{ type: 'paragraph', content: [{ type: 'text', text: literal }] }],
+            },
+          },
+        ],
+      }),
+      SITE,
+    );
+    expect(parse(result.output).items[0].body).toBe(literal);
   });
 
   it('renders pasted links, mentions, emoji, status and dates of Jira ADF', () => {
