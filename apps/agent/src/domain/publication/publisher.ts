@@ -540,10 +540,11 @@ export async function cloneApprovedProject(
   if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(checkoutDir, { recursive: true });
-  const env = trustedGitEnv(token);
+  const timeoutMs = options.commandTimeoutMs ?? 120_000;
   await git(
     [
       'clone',
+      '--no-checkout',
       '--depth',
       '1',
       '--single-branch',
@@ -555,16 +556,79 @@ export async function cloneApprovedProject(
       '.',
     ],
     checkoutDir,
-    env,
-    options.commandTimeoutMs ?? 120_000,
+    trustedGitEnv(token),
+    timeoutMs,
     undefined,
     options.signal,
   );
-  await git(['checkout', '-qb', taskBranch], checkoutDir, trustedGitEnv(null));
-  return {
-    baseCommit: await git(['rev-parse', 'HEAD'], checkoutDir, trustedGitEnv(null)),
-    baseTree: await git(['rev-parse', 'HEAD^{tree}'], checkoutDir, trustedGitEnv(null)),
-  };
+  const local = trustedGitEnv(null);
+  const baseCommit = await git(
+    ['rev-parse', 'HEAD'],
+    checkoutDir,
+    local,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  const baseTree = await git(
+    ['rev-parse', `${baseCommit}^{tree}`],
+    checkoutDir,
+    local,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  await checkApprovedTreeSize(checkoutDir, baseTree, local, timeoutMs, options.signal);
+  await git(
+    ['checkout', '-qb', taskBranch, baseCommit],
+    checkoutDir,
+    local,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  return { baseCommit, baseTree };
+}
+
+async function checkApprovedTreeSize(
+  dir: string,
+  tree: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { maxFiles, maxFileBytes, maxTotalBytes } = SANDBOX_TREE_POLICY;
+  let entries = 0;
+  let bytes = 0;
+  // Count each path, even when multiple paths share a Git object. Include
+  // directories and gitlinks in the entry budget to bound inode use too.
+  await gitRecords(
+    ['ls-tree', '-rtz', '--full-tree', '--format=%(objecttype) %(objectsize)', tree],
+    dir,
+    env,
+    (record) => {
+      if (++entries > maxFiles)
+        throw new PublisherError(`checkout exceeds the tree entry limit (${maxFiles})`, true);
+      if (record === 'tree -' || record === 'commit -') return;
+      const match = /^blob (\d+)$/.exec(record);
+      const size = Number(match?.[1]);
+      if (!Number.isSafeInteger(size))
+        throw new PublisherError('Git did not report a valid checkout blob size', true);
+      if (size > maxFileBytes)
+        throw new PublisherError(
+          `checkout exceeds the per-file limit (${maxFileBytes} bytes)`,
+          true,
+        );
+      bytes += size;
+      if (bytes > maxTotalBytes)
+        throw new PublisherError(
+          `checkout exceeds the expanded tree limit (${maxTotalBytes} bytes)`,
+          true,
+        );
+    },
+    timeoutMs,
+    signal,
+  );
 }
 
 /**
