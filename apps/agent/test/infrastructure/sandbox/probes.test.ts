@@ -277,7 +277,7 @@ describe('output', () => {
     ).toThrow('unexpected result');
   });
 
-  it('reports host and port only, never credentials, path or query', () => {
+  it('parses the scheme, the normalized host, the port and the path with its query', () => {
     expect(probeTarget(new URL('https://Example.COM./a/b?token=x'))).toEqual({
       scheme: 'https',
       host: 'example.com',

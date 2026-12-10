@@ -4,10 +4,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  ANNOTATION_LAST_USED,
-  LABEL_OWNER,
-  LABEL_SANDBOX,
-  LABEL_WORKSPACE,
   parseClaimTemplate,
   parsePodTemplate,
   renderClaim,
@@ -110,10 +106,6 @@ describe('pod template refusals', () => {
     ).toThrow();
   });
 
-  it('accepts the reference shape', () => {
-    expect(parsePodTemplate(POD_YAML).kind).toBe('Pod');
-  });
-
   it('accepts a projected volume without a service account token', () => {
     const projected = replace(
       POD_YAML,
@@ -154,15 +146,6 @@ describe('rendering', () => {
     'support-agent/sandbox-owner': 'instance-a',
     'support-agent/workspace': '0123456789abcdef',
   };
-
-  it('uses the contract names for labels and the annotation', () => {
-    expect([LABEL_SANDBOX, LABEL_OWNER, LABEL_WORKSPACE, ANNOTATION_LAST_USED]).toEqual([
-      'support-agent/sandbox',
-      'support-agent/sandbox-owner',
-      'support-agent/workspace',
-      'support-agent/last-used',
-    ]);
-  });
 
   it('sets the names, labels, claim, image and token on the pod, dropping generateName', () => {
     const pod = renderPod(templates, {

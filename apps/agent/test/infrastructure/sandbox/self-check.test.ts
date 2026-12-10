@@ -107,7 +107,7 @@ const ownObjects = (c: CheckCluster, report: CheckReport) => ({
 });
 
 describe('the base level', () => {
-  it('passes every step and closes, reporting names, node, revisions and times', async () => {
+  it('passes every step and closes, reporting names, node, revisions, times and probe targets without secrets', async () => {
     const c = await start();
     c.kube.podScripts.push({ nodeName: 'node-a' }, { nodeName: 'node-b' });
     const report = await check();
@@ -163,11 +163,6 @@ describe('the base level', () => {
       nodeName: 'node-b',
     });
     expect(ownObjects(c, report)).toEqual({ pods: [], claims: [] });
-  });
-
-  it('probes through the proxy and direct, and reports targets without secrets', async () => {
-    const c = await start();
-    const report = await check();
     const checks = (id: string) =>
       (step(report, id).checks as Array<Record<string, unknown>>).map((x) => [
         x.via,
@@ -209,21 +204,15 @@ describe('the base level', () => {
     for (const uid of tokens) expect(text).not.toContain(uid);
   });
 
-  it('builds an image to keep when no registry image is set (step 5 skipped)', async () => {
+  it('builds an image to keep when no registry image is set (step 5 skipped), without the optional runtime and cluster URLs', async () => {
     await start();
-    const report = await check({ registryImage: null });
+    const report = await check({ registryImage: null, runtimeUrl: null, clusterUrl: null });
     expect(report.result, formatReport(report)).toBe('pass');
     expect(step(report, '5')).toMatchObject({
       status: 'skipped',
       detail: 'SANDBOX_CHECK_REGISTRY_IMAGE is not set',
     });
     expect(step(report, '6a')).toMatchObject({ image: 'built' });
-  });
-
-  it('runs without the optional runtime and cluster URLs', async () => {
-    await start();
-    const report = await check({ runtimeUrl: null, clusterUrl: null });
-    expect(report.result).toBe('pass');
     expect((step(report, '3').checks as unknown[]).length).toBe(3);
     expect((step(report, '4').checks as unknown[]).length).toBe(2);
   });
@@ -471,10 +460,12 @@ describe('isolation', () => {
     expect(deletes.every((p) => p.endsWith(report.podName!) || p.endsWith(report.claimName!))).toBe(
       true,
     );
-    for (const list of c.kube.requests.filter(
-      (r) => r.method === 'GET' && /\/(pods|persistentvolumeclaims)\?/.test(r.path),
-    ))
-      expect(decodeURIComponent(list.path)).toContain(
+    const lists = c.kube.requests.filter(
+      (r) => r.method === 'GET' && /\/(pods|persistentvolumeclaims)$/.test(r.path),
+    );
+    expect(lists.length).toBeGreaterThan(0);
+    for (const list of lists)
+      expect(decodeURIComponent(list.query)).toContain(
         'support-agent/sandbox-owner=fixture-check-a1b2c3',
       );
   });

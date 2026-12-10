@@ -306,36 +306,6 @@ describe('the develop level', () => {
     closed(c, report);
   });
 
-  it('passes the defaults: a long command over five minutes, a 30 s poll bound', async () => {
-    expect(DEFAULT_LONG_COMMAND_SECONDS).toBeGreaterThan(300);
-    expect(DEFAULT_SILENT_BOUND_MS).toBe(30_000);
-    // Without an override the check starts a command of that length.
-    const c = await start();
-    const controller = new AbortController();
-    const lines: string[] = [];
-    const report = await develop(
-      {},
-      {
-        longCommandSeconds: undefined,
-        signal: controller.signal,
-        progress: (line) => {
-          lines.push(line);
-          if (line.startsWith('sandbox-check: step d11 long-command: a '))
-            setTimeout(() => controller.abort(new Error('interrupted by SIGTERM')), 200);
-        },
-      },
-    );
-    expect(lines).toContain(
-      `sandbox-check: step d11 long-command: a ${DEFAULT_LONG_COMMAND_SECONDS} s command, polled every 50 ms`,
-    );
-    expect(step(report, 'd11')).toMatchObject({
-      status: 'fail',
-      detail: expect.stringContaining('interrupted by SIGTERM'),
-    });
-    expect(statuses(report)).toMatchObject({ '6a': 'not-run', '7': 'pass' });
-    closed(c, report);
-  });
-
   it('retries a failed npm ci once against SANDBOX_CHECK_NPM_REGISTRY, and skips the call from a Compose service without SANDBOX_CHECK_CLUSTER_URL', async () => {
     await start({ failFirst: 1 });
     const report = await develop({
@@ -433,9 +403,12 @@ describe('a failing develop step fails and the close still runs', () => {
     closed(c, report);
   });
 
-  it('d11: a poll of the long command that stays silent too long', async () => {
+  it('d11: a poll of the long command that stays silent too long; by default a command over five minutes', async () => {
+    expect(DEFAULT_LONG_COMMAND_SECONDS).toBeGreaterThan(300);
+    expect(DEFAULT_SILENT_BOUND_MS).toBe(30_000);
     const c = await start();
     let longCommand = false;
+    const lines: string[] = [];
     c.intercept = async (method, route) => {
       if (longCommand && method === 'GET' && route.startsWith('/v1/processes/'))
         await new Promise((resolve) => setTimeout(resolve, 400));
@@ -444,12 +417,16 @@ describe('a failing develop step fails and the close still runs', () => {
     const report = await develop(
       {},
       {
-        longCommandSeconds: 2,
+        longCommandSeconds: undefined,
         silentBoundMs: 300,
         progress: (line) => {
+          lines.push(line);
           if (line.startsWith('sandbox-check: step d11 long-command: a ')) longCommand = true;
         },
       },
+    );
+    expect(lines).toContain(
+      `sandbox-check: step d11 long-command: a ${DEFAULT_LONG_COMMAND_SECONDS} s command, polled every 50 ms`,
     );
     expect(step(report, 'd11')).toMatchObject({
       status: 'fail',
