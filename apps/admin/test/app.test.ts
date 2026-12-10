@@ -3089,6 +3089,53 @@ describe('admin app', () => {
       expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
     });
 
+    it('marks a saved channel as a test channel without touching the configuration', async () => {
+      const path = '/workspaces/T0TEAM1/channels';
+      slack.memberChannels.add('C0OTHER');
+      const listing = await page(path);
+      expect(listing).toContain(`action="${path}/C0GENERAL/test"`);
+      expect(listing).not.toContain(`action="${path}/C0OTHER/test"`);
+      expect(listing).not.toContain('<span class="badge">Test</span>');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
+      const before = (await store.currentDocument())!;
+      const mark = (channel: string, test: string, token = csrf) =>
+        form(`${path}/${channel}/test`, { csrf: token, test }, cookie);
+      expect((await mark('C0GENERAL', 'true', 'wrong')).status).toBe(403);
+      expect((await mark('C0GENERAL', 'yes')).status).toBe(400);
+      expect((await mark('C0OTHER', 'true')).status).toBe(404);
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
+      expect((await mark('C0GENERAL', 'true')).headers.get('location')).toBe(path);
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        isTest: true,
+        enabled: true,
+      });
+      const marked = await page(path);
+      expect(marked).toContain('Channel marked as a test channel.');
+      expect(marked).toContain('<span class="badge">Test</span>');
+      expect(marked).toContain('Unmark as test channel');
+      expect((await store.listAudit(1))[0]).toMatchObject({
+        actor: 'alice',
+        action: 'channel.test',
+        target: 'T0TEAM1/C0GENERAL',
+        detail: { test: true },
+        configVersion: null,
+      });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(true);
+      const version = (await store.currentDocument())!.version;
+      await mark('C0GENERAL', 'false');
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        isTest: false,
+        enabled: true,
+      });
+      expect((await store.currentDocument())!.version).toBe(version);
+      expect(version).toBe(before.version + 2);
+      await form(`${path}/C0GENERAL/delete`, { csrf }, cookie);
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
+    });
+
     it('forgets an archived channel without contacting Slack and offers it unsaved on rediscovery', async () => {
       const path = '/workspaces/T0TEAM1/channels';
       const target = `${path}/C0GENERAL/delete`;

@@ -335,6 +335,7 @@ export function channelsPage(
                 ? html`<a href="${base}/${row.id}/tools">#${row.name}</a>`
                 : html`<span>#${row.name}</span>`
             }
+            ${row.current?.isTest === true ? html`<span class="badge">Test</span>` : ''}
           </div>
           <div class="row-meta">
             <span>${row.isPrivate ? 'Private' : 'Public'}</span><span class="id">${row.id}</span>
@@ -365,7 +366,15 @@ export function channelsPage(
           }
           ${
             row.current !== undefined
-              ? html`<a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
+              ? html`${postButton(
+                    `${base}/${row.id}/test`,
+                    row.current.isTest ? 'Unmark as test channel' : 'Mark as test channel',
+                    context.csrf,
+                    { test: row.current.isTest ? 'false' : 'true' },
+                    'quiet',
+                    { icon: 'test', iconOnly: true },
+                  )}
+                  <a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
                   ${confirmButton(
                     `${base}/${row.id}/delete`,
                     'Remove saved channel',

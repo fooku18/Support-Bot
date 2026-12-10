@@ -147,6 +147,31 @@ describe('settings migrations', () => {
     ).toEqual([]);
   });
 
+  it('adds the test flag to saved channels as off and keeps their state', async () => {
+    const target = file();
+    preRunnerStore(
+      target,
+      `INSERT INTO installations (team_id, status, updated_at) VALUES ('T1', 'whitelisted', 1);
+       INSERT INTO channels (team_id, channel_id, name, is_private, enabled, bot_member, updated_at)
+         VALUES ('T1', 'C1', 'alerts', 1, 1, 1, 1);`,
+    );
+    const store = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(await store.channel('T1', 'C1')).toEqual({
+        teamId: 'T1',
+        channelId: 'C1',
+        name: 'alerts',
+        isPrivate: true,
+        enabled: true,
+        botMember: true,
+        isTest: false,
+      });
+    } finally {
+      await store.close();
+    }
+    expect(read(target, 'SELECT is_test FROM channels')).toEqual([{ is_test: 0 }]);
+  });
+
   it('moves a stored trusted bot sender into the sender list, with an audit row', async () => {
     const target = file();
     preRunnerStore(

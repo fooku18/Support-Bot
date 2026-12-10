@@ -74,6 +74,7 @@ export interface Channel extends ChannelRow {
   name: string;
   isPrivate: boolean;
   botMember: boolean;
+  isTest: boolean;
 }
 
 /** A stored tool instance; the credential itself is never part of it. */
@@ -594,6 +595,24 @@ export class AdminStore {
         },
       )
     ).document;
+  }
+
+  async setChannelTest(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    isTest: boolean,
+  ): Promise<void> {
+    await this.transaction(async () => {
+      const changed = await this.run(
+        'UPDATE channels SET is_test = ? WHERE team_id = ? AND channel_id = ?',
+        isTest ? 1 : 0,
+        teamId,
+        channelId,
+      );
+      if (!changed) throw new StoreError('unknown channel', 404);
+      await this.audit(actor, 'channel.test', `${teamId}/${channelId}`, { test: isTest });
+    });
   }
 
   // -- tool instances (credentials are write-only) ----------------------------
@@ -1975,6 +1994,7 @@ function channelFromRow(row: Row): Channel {
     isPrivate: Number(row.is_private) === 1,
     enabled: Number(row.enabled) === 1,
     botMember: Number(row.bot_member) === 1,
+    isTest: Number(row.is_test) === 1,
   };
 }
 

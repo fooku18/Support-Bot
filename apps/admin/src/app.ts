@@ -1569,6 +1569,18 @@ export function createApp(deps: AppDeps): AdminApp {
           back(channelsPath, 'ok', `Saved channel removed (config v${document.version}).`);
           return;
         }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'test') {
+          if (req.body.test !== 'true' && req.body.test !== 'false')
+            throw new HttpError(400, 'test must be true or false');
+          const isTest = req.body.test === 'true';
+          await store.setChannelTest(actor, teamId, channelId, isTest);
+          back(
+            channelsPath,
+            'ok',
+            isTest ? 'Channel marked as a test channel.' : 'Channel is no longer a test channel.',
+          );
+          return;
+        }
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
