@@ -613,6 +613,7 @@ export class AdminStore {
       );
       if (!changed) throw new StoreError('unknown channel', 404);
       await this.audit(actor, 'channel.test', `${teamId}/${channelId}`, { test: isTest });
+      this.notify(['costs']);
     });
   }
 

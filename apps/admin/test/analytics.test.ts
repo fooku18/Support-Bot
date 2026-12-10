@@ -113,6 +113,14 @@ describe('analytics queries', () => {
     expect(chosen.costPerDay.days).toEqual([{ day: '2026-11-02', usd: [2], other: 0 }]);
   });
 
+  it('tells open pages when a channel becomes a test channel', async () => {
+    await seedAnalytics(store);
+    const topics: string[] = [];
+    store.onCommitted = (changed) => topics.push(...changed);
+    await store.setChannelTest('alice', TEAM, ALERTS, true);
+    expect(topics).toEqual(expect.arrayContaining(['audit', 'costs']));
+  });
+
   it('scopes every figure to one chosen channel', async () => {
     await seedAnalytics(store);
     const view = await loadAnalytics(

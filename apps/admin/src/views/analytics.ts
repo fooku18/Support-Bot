@@ -644,7 +644,9 @@ export function analyticsPage(
       sub: 'Runs, threads and estimated cost from the model call ledger, by UTC day. The cost estimate covers priced agent model steps; it excludes the reply decider and model-backed tools.',
       ...(live === undefined
         ? {}
-        : { liveNotice: { topics: ['costs'], ...live, text: 'New ledger data arrived.' } }),
+        : {
+            liveNotice: { topics: ['costs'], ...live, text: 'The figures on this page changed.' },
+          }),
     },
   );
 }
