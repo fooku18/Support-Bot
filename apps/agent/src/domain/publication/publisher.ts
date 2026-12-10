@@ -49,6 +49,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import { outboundProxyUrl } from '../../infrastructure/outbound.js';
 import type { GitLabProjectIdentity } from './gitlab-policy.js';
@@ -586,6 +587,7 @@ export async function cloneTaskBranch(
   await git(
     [
       'clone',
+      '--no-checkout',
       '--single-branch',
       '--no-tags',
       '--no-recurse-submodules',
@@ -601,8 +603,53 @@ export async function cloneTaskBranch(
     options.signal,
   );
   const local = trustedGitEnv(null);
-  if ((await git(['rev-parse', 'HEAD'], checkoutDir, local)) !== options.expectedHead)
+  const head = await git(
+    ['rev-parse', 'HEAD'],
+    checkoutDir,
+    local,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  if (head !== options.expectedHead)
     throw new PublisherError('the task branch moved while it was cloned; try again', true);
+  // Budget each path, not each object: Git can store a blob or subtree once
+  // even if checkout will write it at many paths. Include directories and
+  // gitlinks in the entry budget, since checkout can create those too.
+  let entries = 0;
+  let bytes = 0;
+  const { maxFiles, maxFileBytes, maxTotalBytes } = SANDBOX_TREE_POLICY;
+  await gitRecords(
+    ['ls-tree', '-rltz', '--full-tree', head],
+    checkoutDir,
+    local,
+    (record) => {
+      if (++entries > maxFiles)
+        throw new PublisherError(
+          `task branch tree exceeds the entry-count bound (${maxFiles})`,
+          true,
+        );
+      const tab = record.indexOf('\t');
+      const [, type, , size] = record.slice(0, tab).split(/ +/);
+      if (type === 'tree' || type === 'commit') return;
+      if (type !== 'blob' || size === undefined || !/^\d+$/.test(size))
+        throw new PublisherError('could not determine a task branch blob size', true);
+      const length = Number(size);
+      if (length > maxFileBytes)
+        throw new PublisherError(
+          `task branch blob exceeds the per-file byte bound (${maxFileBytes})`,
+          true,
+        );
+      bytes += length;
+      if (bytes > maxTotalBytes)
+        throw new PublisherError(
+          `task branch tree exceeds the total byte bound (${maxTotalBytes})`,
+          true,
+        );
+    },
+    timeoutMs,
+    options.signal,
+  );
   const target = `refs/remotes/origin/${identity.targetBranch}`;
   await git(
     ['fetch', '--no-tags', identity.transportUrl, `+refs/heads/${identity.targetBranch}:${target}`],
@@ -612,7 +659,25 @@ export async function cloneTaskBranch(
     undefined,
     options.signal,
   );
-  return { baseCommit: await git(['merge-base', 'HEAD', target], checkoutDir, local) };
+  const baseCommit = await git(
+    ['merge-base', head, target],
+    checkoutDir,
+    local,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  // Populate the index and working tree from the exact commit we admitted,
+  // retaining the local task branch set by clone and using no transport token.
+  await git(
+    ['read-tree', '--reset', '-u', head],
+    checkoutDir,
+    local,
+    timeoutMs,
+    undefined,
+    options.signal,
+  );
+  return { baseCommit };
 }
 
 /**

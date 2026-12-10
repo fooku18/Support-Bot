@@ -1554,6 +1554,11 @@ this helper` to colleagues is no request to the bot. The comment must hold
   instruction runs after an older one. While a mention run is active, a
   Slack message in the thread never steers it: it is no correction of that
   run, and the thread is busy.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3b218bea005e88438307689f73921a642afe4d4218d776af3513c6941d4add85 -->
+
 - **Resume or rehydrate.** An existing checkout is trusted only against its
   last confirmed publication of this merge request: a journal entry in the
   `completed` state whose commit is the remote head it pushed. A failed or
@@ -1568,13 +1573,18 @@ this helper` to colleagues is no request to the bot. The comment must hold
   goes on in Slack. A checkout at the merge request's head goes on.
   Otherwise (a person pushed since, and the checkout holds nothing else, or
   the checkout is gone) it clones the task branch at the merge request's
-  head into a fresh checkout, refusing a head that moved
-  in between, with the target branch's merge base as its base and no
-  recorded verifications, and records that head and its tree as the
-  publication's, so the push builds on it. The merge request must still be
+  head into a fresh checkout. Before writing files, it refuses a moved head
+  and checks the expanded Git tree against the sandbox checkout entry and
+  blob byte limits, counting repeated paths separately. The checkout uses
+  the target branch's merge base and has no recorded verifications. The
+  publication records that head and tree so the next push builds on it.
+  The merge request must still be
   open, from the task branch, in its own project, and target the branch it
   was opened for (its record's): a retargeted one is refused before the
   checkout or the journal changes.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 - **Ready stays ready.** A mention run's publication keeps a ready merge
   request ready: it adds no draft transition, and its pipeline watch doesn't
   mark it ready again or request reviewers; a CI fix run that continues

@@ -5,6 +5,7 @@
  * the clone's base (`baseRepository`).
  */
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { buildTreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -456,6 +457,43 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(second.commit);
   });
 
+  it.each([
+    [{ maxTotalBytes: 170 }, 'total byte bound'],
+    [{ maxFiles: 9 }, 'entry-count bound'],
+    [{ maxFileBytes: 39 }, 'per-file byte bound'],
+  ] as const)(
+    'refuses a task tree over %j before writing any worktree files',
+    async (limits, reason) => {
+      const seed = path.join(path.dirname(remote.remoteDir), 'seed');
+      const taskBranch = 'support-agent/1234567890abcdef';
+      git(seed, ['checkout', '-qb', taskBranch]);
+      for (const dir of ['a', 'b', 'c', 'd']) {
+        fs.mkdirSync(path.join(seed, dir));
+        fs.writeFileSync(path.join(seed, dir, 'same.txt'), 'a'.repeat(40));
+      }
+      git(seed, ['add', '-A']);
+      git(seed, ['commit', '-qm', 'small fixture with repeated content']);
+      git(seed, ['push', '-q', 'origin', taskBranch]);
+      const expectedHead = (await lsRemoteHead(
+        remote.transportUrl,
+        taskBranch,
+        'synthetic-token',
+      ))!;
+      const checkoutDir = path.join(work, 'refused');
+      const original = { ...SANDBOX_TREE_POLICY };
+      Object.assign(SANDBOX_TREE_POLICY, limits);
+      try {
+        await expect(
+          cloneTaskBranch({ ...options, checkoutDir, taskBranch, expectedHead }),
+        ).rejects.toThrow(reason);
+        expect(fs.readdirSync(checkoutDir)).toEqual(['.git']);
+        expect(fs.existsSync(path.join(checkoutDir, '.git', 'index'))).toBe(false);
+      } finally {
+        Object.assign(SANDBOX_TREE_POLICY, original);
+      }
+    },
+  );
+
   it("clones a task merge request's branch at its head, with the merge base, and publishes on a person's push", async () => {
     const branch = 'support-agent/1234567890abcdef';
     const seed = path.join(path.dirname(remote.remoteDir), 'seed');
@@ -482,6 +520,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
         expectedHead: 'f'.repeat(40),
       }),
     ).rejects.toThrow('the task branch moved while it was cloned');
+    expect(fs.readdirSync(checkoutDir)).toEqual(['.git']);
     fs.rmSync(checkoutDir, { recursive: true, force: true });
     const { baseCommit } = await cloneTaskBranch({
       ...options,
