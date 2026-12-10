@@ -314,6 +314,7 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
     let rows: unknown[];
     if (sql.startsWith('SELECT * FROM native_agents.requests')) rows = [row];
     else if (sql.startsWith('SELECT owner FROM')) rows = [{ owner: currentOwner }];
+    else if (sql.startsWith('SELECT r.input_receipts')) rows = [];
     else if (sql.includes('FROM native_agents.actions'))
       rows = cancelled ? [{ action: 'cancel' }] : [];
     else if (sql.includes('FROM native_agents.deliveries')) rows = delivery ? [delivery] : [];

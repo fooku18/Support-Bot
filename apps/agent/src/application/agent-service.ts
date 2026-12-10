@@ -1049,26 +1049,32 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         started();
         timer = setTimeout(() => signal.abort(), options.limits.timeoutMs);
         timer.unref();
-        await admit(r, 'input-acquire');
+        await admit(r, 'input-acquire:v2');
         // A routed coding run, or one a Create MR click started, can start a
         // fresh conversation on another model: the files the thread showed the
         // support model are reacquired for it (each source authorized again,
         // within this run's bounds) instead of counting as already exposed.
-        const prior =
-          routedFrom(r.accepted.eventId) !== null || isChangeEvent(r.accepted.eventId)
-            ? []
-            : await inputReceipts(r);
-        const union = new Map(prior.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]));
+        const prior = await inputReceipts(r);
+        const retained = new Map(prior.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]));
+        const freshConversation =
+          conversation.changed ||
+          routedFrom(r.accepted.eventId) !== null ||
+          isChangeEvent(r.accepted.eventId);
+        const union = freshConversation ? new Map<string, SlackFileDescriptorDto>() : retained;
         for (const file of own) {
           const key = `${file.id}:${file.sourceTs}`;
           if (union.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
           union.set(key, file);
+          retained.set(key, file);
         }
-        if (
-          union.size > NATIVE_INPUT_COUNT ||
-          [...union.values()].reduce((n, f) => n + f.bytes, 0) > NATIVE_INPUT_BYTES
-        )
-          fail('input_thread_bounds_start_fresh_thread');
+        const boundRetained = () => {
+          if (
+            retained.size > NATIVE_INPUT_COUNT ||
+            [...retained.values()].reduce((n, f) => n + f.bytes, 0) > NATIVE_INPUT_BYTES
+          )
+            fail('input_thread_bounds_start_fresh_thread');
+        };
+        boundRetained();
         const fromThread = threadInputs(
           attachments,
           union,
@@ -1103,18 +1109,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const text = withSkippedInputs(request, fromThread.skipped);
         const shown = [...acquired, ...context];
         prompt = shown.length ? nativeInputMessage(text, shown, model.route) : text;
-        if (acquired.length) {
-          await options.inputs.check(
-            requester,
-            acquired.map((a) => a.receipt),
-            signal.signal,
-          );
+        if (shown.length) {
+          const receipts = shown.map((a) => a.receipt);
+          // Fresh conversations can reload sources. Keep the combined manifest
+          // within the bounds of the Slack authority endpoint before extending it.
+          for (const { file } of receipts) retained.set(`${file.id}:${file.sourceTs}`, file);
+          boundRetained();
+          await options.inputs.check(requester, receipts, signal.signal);
           await guard();
           const recorded = await options.pool.query(
             `UPDATE native_agents.requests SET input_receipts=$2 WHERE run_id=$1 AND input_receipts='[]'::jsonb
            AND EXISTS(SELECT 1 FROM native_agents.tasks WHERE task_key=$3 AND owner=$4)
            AND NOT EXISTS(SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel') RETURNING run_id`,
-            [r.run_id, JSON.stringify(acquired.map((a) => a.receipt)), r.task_key, r.owner],
+            [r.run_id, JSON.stringify(receipts), r.task_key, r.owner],
           );
           if (!recorded.rowCount) fail('input_receipt_unconfirmed');
           await guard();
