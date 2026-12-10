@@ -1,3 +1,4 @@
+import { Script } from 'node:vm';
 import { McpProvider } from '../../src/integrations/mcp/mcp-provider.js';
 import { DatadogMcpProvider } from '../../src/integrations/datadog/datadog-mcp-provider.js';
 import { validateDatadogArguments } from '../../src/integrations/datadog/datadog-schema.js';
@@ -7,9 +8,35 @@ import { fakeDatadog } from './helpers/datadog-mcp.js';
 import fixture from '../../../../tests/fixtures/mcp/n8n-org-chart/contract.json' with { type: 'json' };
 import { compareProbeTools } from '../../../../scripts/mcp-probe-diff.js';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { replayOrgChart } from '../../../../tests/integration/mastra/n8n-contract.js';
 import { mcpCatalogHash, partitionMcpCatalog } from '../../src/integrations/mcp/mcp-client.js';
+
+it('refuses timed-out input and output validation and can validate the same schema again', () => {
+  const schema = {
+    type: 'object',
+    patternProperties: { '^item_': { type: 'string', pattern: '^ok$' } },
+    additionalProperties: false,
+  };
+  const args = { item_one: 'ok' };
+  const output = mcpOutputValidator.getValidator(schema);
+  const timeoutMessage = 'schema validation exceeded its time limit';
+  const slow = new Script('{ const end = Date.now() + 250; while (Date.now() < end) {} }');
+  const run = Script.prototype.runInContext;
+  const spy = vi.spyOn(Script.prototype, 'runInContext');
+  try {
+    // Exercise Node's actual watchdog with predictable CPU work.
+    const expire: typeof run = (context, options) => run.call(slow, context, options);
+    spy.mockImplementationOnce(expire).mockImplementationOnce(expire);
+    expect(() => validateMcpArguments(schema, args)).toThrow(timeoutMessage);
+    expect(output(args)).toEqual({ valid: false, data: undefined, errorMessage: timeoutMessage });
+  } finally {
+    spy.mockRestore();
+  }
+  expect(validateMcpArguments(schema, args)).toEqual(args);
+  expect(output(args).valid).toBe(true);
+  expect(output({ item_one: 'no' }).valid).toBe(false);
+});
 
 it('replays the recorded n8n SSE contract including session cleanup', async () => {
   expect(await replayOrgChart()).toMatchObject({ status: 'completed', calls: 1 });
