@@ -85,6 +85,7 @@ export interface ProxyServer {
 }
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+const REFUSAL_FLUSH_TIMEOUT_MS = 1_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_TUNNELS = 256;
 /** One retry after this delay when the resolver answers EAI_AGAIN. */
@@ -220,20 +221,27 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     source: ProxySource,
     detail: Record<string, unknown>,
   ): void => {
+    if (socket.destroyed) return;
     add(stats.denied, source, 1);
     log({ event: 'denied', status, source, ...detail });
     const named = sandbox !== null ? sandboxRefusal(status, detail) : null;
-    if (named === null) {
-      socket.end(
-        `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
-      );
-      return;
-    }
-    socket.end(
-      `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''} (${named.phrase})\r\n` +
-        'Connection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
-        `Content-Length: ${Buffer.byteLength(named.body)}\r\n\r\n${named.body}`,
-    );
+    const statusLine = `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''}`;
+    const response =
+      named === null
+        ? `${statusLine}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`
+        : `${statusLine} (${named.phrase})\r\n` +
+          'Connection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
+          `Content-Length: ${Buffer.byteLength(named.body)}\r\n\r\n${named.body}`;
+
+    // CONNECT leaves HTTP socket cleanup to us. Close both halves even
+    // when the peer never ends its side or a write stalls.
+    sockets.add(socket);
+    const deadline = setTimeout(() => socket.destroy(), REFUSAL_FLUSH_TIMEOUT_MS);
+    socket.once('close', () => {
+      clearTimeout(deadline);
+      sockets.delete(socket);
+    });
+    socket.end(response, () => socket.destroy());
   };
 
   const server = http.createServer((req, res) => {
