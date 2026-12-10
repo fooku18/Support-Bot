@@ -3,8 +3,9 @@
 The admin service manages Slack installations, workspace/channel/member policy,
 tool instances and credential bindings, model/prompt/channel settings, automatic
 replies, channel commands and memory, accounts, API tokens and audit history.
-Gateway cost accounting remains available at `/costs`, `/api/costs`, `/costs.csv`
-and the internal `/internal/costs` ingestion endpoint.
+The **Analytics** page (`/analytics`) shows usage and estimated cost from the
+stored model call ledger. `/api/costs`, `/costs.csv` and the internal
+`/internal/costs` ingestion endpoint serve and fill that ledger.
 
 Login is required by default. Members can also sign in through an OpenID Connect
 provider with the `ADMIN_OIDC_*` variables; they get the guest rights below under

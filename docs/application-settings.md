@@ -10,7 +10,7 @@ execution, metrics, traces and logs.
 | Configure service instances and their credentials                           | Application settings                                              |
 | Assign tools to a channel                                                   | Application settings                                              |
 | Set a channel's model, additional instructions or answers without a mention | Application settings, or `@Support Agent !config` where permitted |
-| Inspect configuration changes and Gateway accounting                        | Application settings                                              |
+| Inspect configuration changes, usage and estimated cost                     | Application settings                                              |
 | Try the agent, answer an agent question                                     | Mastra Studio                                                     |
 | Inspect execution timing, token usage, traces and safe logs                 | Mastra Studio                                                     |
 
@@ -101,6 +101,53 @@ Mastra Editor is not enabled as a competing configuration source. See
 [Mastra's Editor guidance](https://mastra.ai/docs/studio/editor) and the
 [development guide](development.md) for template ownership.
 
+## Analytics
+
+**Analytics** shows how much the bot is used and what its model calls are
+estimated to cost. It reads the ledger of model calls the settings service
+already stores, and everyone who can open the settings UI can open it.
+
+The filters are a date range (**Today**, **Last 7 days**, **Last 30 days** or two
+dates), one channel or all of them, and **Include test channels**. They are part
+of the address (`from`, `to`, `channel=<workspace ID>/<channel ID>`, `tests=1`,
+`tab=models`) and apply to every figure except the answer feedback table, the
+CSV links and the ledger line. All days are UTC.
+
+| Figure         | Meaning                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Run            | One request the agent worked on in Slack. It counts once, on the day of its first model call in the range. Studio chats do not count.  |
+| Thread         | A Slack thread with at least one run in the range.                                                                                     |
+| Requester      | A person or bot that started a run.                                                                                                    |
+| Model call     | One call to a model, retries included. A call that failed or was interrupted is "not completed".                                       |
+| Estimated cost | The sum of the priced agent model steps. Where a step has no price, the figure says how many steps were priced.                        |
+| Cost per run   | The median over runs whose every step is priced. The page says how many runs were left out because a step has no price or none exists. |
+| Active day     | A UTC day with at least one model call of the channel.                                                                                 |
+
+A value that 90% of the samples stay under is shown only from 20 samples.
+
+- **Overview** has the totals, runs per day, one row per channel and the latest
+  answer votes. A channel row opens the page for that channel.
+- **Cost and models** has the estimated cost per day by model, one row per model
+  with its call time, the ten most expensive threads with a link to Slack, and
+  the CSV exports of the date range.
+
+The agent prices token usage with gateway catalog rates, or with public list
+prices for an exact upstream model match. Old calls without step estimates stay
+unpriced. The estimate excludes the Slack reply decider and model-backed tools.
+Mastra Studio shows the sum for a fully priced generation when diagnostics are
+enabled.
+
+To keep a channel used for trials out of the figures, mark it on
+**Workspaces → \<workspace\> → Channels** with **Mark as test channel**. Analytics
+leaves test channels out unless **Include test channels** is on or the channel
+itself is chosen. The mark is available for a saved channel, is written to the
+audit log, changes no configuration version and stays when the channel is
+disabled and enabled again.
+
+`GET /api/costs` and `/costs.csv` return the ledger grouped by `day`, `channel`,
+`mode`, `model` or `route` for a date range. They ignore the channel and test
+channel filters.
+
 ## Configuration retention
 
 The settings database contains Slack installation records, channel settings,
@@ -113,8 +160,6 @@ For production, follow the [PostgreSQL backup and restore procedure](settings-de
 For Compose (SQLite) deployments, keep `ADMIN_STORE_DIR` and use the
 [admin snapshot script](../deploy/docker/admin-backup.sh).
 Keep the encryption key separately in the protected instance configuration.
-
-On **Costs → Channel**, the agent model estimate sums completed model steps during the selected UTC dates. The agent prices token usage with gateway catalog rates, or with public list prices for an exact upstream model match. A partial subtotal shows how many steps could be priced. Old attempts without step estimates remain unpriced. The estimate excludes the Slack reply decider and model-backed tools. Mastra Studio shows the sum for a fully priced generation when diagnostics are enabled.
 
 See [Studio](mastra-studio.md) for telemetry access and privacy,
 [Kubernetes credential configuration](settings-deployment.md#kubernetes-credential-configuration)
