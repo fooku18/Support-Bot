@@ -47,6 +47,53 @@ afterEach(async () => {
 });
 
 describe('the sandbox tool list', () => {
+  it('CI repair reads its watched checkout but cannot acquire channel repositories', async () => {
+    const second = { id: 77, path: 'group/second', files: { 'SECOND.md': 'second\n' } };
+    const t = await toolsFixture({ projects: [second] });
+    await t.call('clone_repository', { project: PROJECT });
+    t.confirm();
+    const gitlab = vi.fn(t.gitlab);
+    await t.nextRun({ fixOf: SLUG, gitlab });
+    for (const tool of ['clone_repository', 'provide_git_dependency']) {
+      await expect(t.call(tool, { project: second.path })).rejects.toThrow(
+        /automatic CI repair cannot clone repositories or provide Git dependencies/,
+      );
+    }
+    expect(gitlab).not.toHaveBeenCalled();
+    expect(t.acquires()).toBe(0);
+    expect(await t.text('mastra_workspace_read_file', { path: `${SLUG}/README.md` })).toContain(
+      'readme',
+    );
+    expect(t.binding().tools.propose_plan).toBeUndefined();
+  });
+
+  it.each(['clone_repository', 'provide_git_dependency'])(
+    'CI repair refuses pre-existing repository data from %s before reads or shell access',
+    async (acquire) => {
+      const second = { id: 77, path: 'group/second', files: { 'SECOND.md': 'second\n' } };
+      const t = await toolsFixture({ projects: [second] });
+      await t.call('clone_repository', { project: PROJECT });
+      t.confirm();
+      await t.nextRun();
+      await t.call(acquire, { project: second.path });
+      const before = t.acquires();
+      const gitlab = vi.fn(t.gitlab);
+      await t.nextRun({ fixOf: SLUG, gitlab });
+      for (const [tool, args] of [
+        ['mastra_workspace_list_files', { path: '/' }],
+        ['find_references', { search: 'second' }],
+        ['exec', { command: 'ls /workspace' }],
+      ] as const) {
+        await expect(t.call(tool, args)).rejects.toThrow(
+          /automatic CI repair requires a workspace with only the watched checkout/,
+        );
+      }
+      expect(await t.binding().rules(1000)).toBeNull();
+      expect(t.acquires()).toBe(before);
+      expect(gitlab).not.toHaveBeenCalled();
+    },
+  );
+
   it('gives a mention run no tool that acquires another repository, and no plan question', async () => {
     const t = await toolsFixture();
     t.confirm();

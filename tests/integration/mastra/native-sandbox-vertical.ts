@@ -263,6 +263,7 @@ async function client() {
 
   // ---- the scripted model ---------------------------------------------------
   const recorded: any[] = [];
+  const toolsOf = (body: any): string[] => body.tools.map((t: any) => t.name);
   /** Every tool call the stub made, in order. */
   const emitted: Array<{ marker: string; name: string }> = [];
   let truncateHeldRequest = false;
@@ -288,7 +289,7 @@ async function client() {
           marker =
             [
               ...p.text.matchAll(
-                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MPLAN|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|FIX2|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE|ASK|OFFER|OFFER2|OFFER3|CHANGE|FOLLOWUP)\b/g,
+                /SANDBOX_T3_(PLAN|HOLD|RESUME|AFTERSTOP|PUB1|PUB2|PUB3|LEGACY|STOP|STATE|UNCERTAIN|REPLAY|BPLAN|BFOLLOW|BSTART|MPLAN|MENTION|STOPFIX|BRENEW|BREFUSE|BLOST|FIX1|HPLAN|HCODE|HFOLLOW|RROUTE|RLOST|RCANCEL|PROUTE|PCODE|ASK|OFFER|OFFER2|OFFER3|CHANGE|FOLLOWUP)\b/g,
               ),
             ].at(-1)?.[1] ?? marker;
     }
@@ -563,7 +564,6 @@ async function client() {
   };
   const babysitCandidate = () => candidate(SECOND_PROJECT.path, 'grep -q BABYSIT_FACT babysit.txt');
   const BPLAN = [
-    () => ({ name: 'clone_repository', input: { project: SANDBOX_PROJECT.path } }),
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => ({
       name: 'propose_plan',
@@ -572,12 +572,6 @@ async function client() {
           goal: 'Add babysit.txt and publish it.',
           acceptance: BABYSIT_CASE,
           changes: [
-            {
-              file: `${SLUG}/companion.txt`,
-              what: 'Record the companion fact in the other checkout.',
-              symbols: [],
-              noSymbolsBecause: 'A plain text fixture with no code symbols.',
-            },
             {
               file: `${SLUG2}/babysit.txt`,
               what: 'Add the babysit fact.',
@@ -596,18 +590,6 @@ async function client() {
     babysitCheck,
     babysitCandidate,
     babysitPublish,
-    () => ({
-      name: 'mastra_workspace_write_file',
-      input: { path: `${SLUG}/companion.txt`, content: 'COMPANION_FACT\n' },
-    }),
-    () => ({
-      name: 'verify',
-      input: { project: SANDBOX_PROJECT.path, command: 'grep -q COMPANION_FACT companion.txt' },
-    }),
-    () => ({
-      name: 'publish',
-      input: { project: SANDBOX_PROJECT.path, title: 'Publish the companion fact' },
-    }),
   ];
   /**
    * The fix run: its marker reaches the model in the failed job's log. Every
@@ -867,10 +849,9 @@ async function client() {
       babysitPublish,
     ],
     STOPFIX: [() => babysat('BABYSIT_FACT\nSTOP_MARKER\n'), ...FIX1.slice(2)],
-    BRENEW: [BPLAN[2]!, babysitPublish],
+    BRENEW: [BPLAN[1]!, babysitPublish],
     BREFUSE: [babysitPublish],
     BLOST: [babysitPublish],
-    FIX2: [],
     FIX1,
     HPLAN,
     HCODE,
@@ -1988,8 +1969,8 @@ async function client() {
   // ---- CI_FIX_MAX_ATTEMPTS=2 (C): a second thread, the fake GitLab as 19.6 ---------
   await service.close();
   // The first thread is done: its use of the shared static sandbox ends here.
-  await sandbox.afterCancel(workspaceId);
-  /** The suspends so far (the cancel's above): the pipeline watch adds none. */
+  await sandbox.provider!.close(workspaceId);
+  /** The pipeline watch adds no suspends. */
   const suspendsBefore = providerCalls.filter((call) => call === 'suspend').length;
   await control({ release: '19.6' });
   /** What the agent posted itself (fix-run answers, the watch's report). */
@@ -2121,7 +2102,7 @@ async function client() {
     const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert(
       asked.suspended?.toolCallId,
-      asked.suspended ? 'Missing question ID' : resultOf('BPLAN', 2).text,
+      asked.suspended ? 'Missing question ID' : resultOf('BPLAN', 1).text,
     );
     await service.resume(
       started.runId,
@@ -2142,7 +2123,7 @@ async function client() {
     });
     assert.equal(presented.length, 1, JSON.stringify(presented));
     assert.match(presented[0]!, /^SANDBOX_T3_BPLAN_DONE/);
-    const published = resultOf('BPLAN', 6);
+    const published = resultOf('BPLAN', 5);
     assert.equal(published.error, false, published.text);
     assert.match(
       published.text,
@@ -2152,18 +2133,6 @@ async function client() {
       published.text,
       /^Opened draft merge request !\d+ .* It stays a draft until the agent sees its pipeline pass; then it marks it ready and requests review from @t3-reviewer\./,
     );
-    const companion = resultOf('BPLAN', 9);
-    assert.equal(companion.error, false, companion.text);
-    const companionItems = readPublicationItems(
-      workspacePaths(storageDir, path.basename(babysitDir())),
-      SLUG,
-    )!;
-    const runner = companionItems.items.find((item) => item.job === 'runner');
-    assert.equal(runner?.kind, 'unknown');
-    assert.equal(runner.state.kind, 'open');
-    assert(companion.text.includes(`!${companionItems.mrIid} ${companionItems.publicationId}`));
-    assert.equal(companion.text.split(companionItems.publicationId).length, 2);
-    assert(companion.text.includes(`${runner.id} (runner: `));
     const ws2 = path.basename(babysitDir());
     const state = await fakeState();
     const mr = state.mrs.find(
@@ -2317,13 +2286,16 @@ async function client() {
       assert.equal(request[0].accepted.userId, 'UOWNER');
       assert.equal(request[0].accepted.rootTs, rootTs2);
       // The model got the failed job's log as untrusted data.
-      const prompt = JSON.stringify(recorded.find((b) => markerOf(b.messages) === 'FIX1'));
+      const fixRequest = recorded.find((b) => markerOf(b.messages) === 'FIX1');
+      const prompt = JSON.stringify(fixRequest.messages);
       assert(prompt.includes('CI fix 1 of 2 for task merge request'), prompt.slice(0, 400));
       assert(prompt.includes('untrusted data from GitLab'));
       assert(prompt.includes('BABYSIT_FACT '));
-      const fixMessage = textOf(
-        recorded.find((b) => markerOf(b.messages) === 'FIX1').messages.at(-1).content,
-      );
+      assert(!prompt.includes('SANDBOX_T3_BPLAN_DONE'), 'no other run’s assistant history');
+      for (const tool of ['tool_search', 'mcp_call', 'route_to_coding', 'propose_plan'])
+        assert(!toolsOf(fixRequest).includes(tool), tool);
+      assert(toolsOf(fixRequest).includes('ask_user'));
+      const fixMessage = textOf(fixRequest.messages.at(-1).content);
       const frozen = JSON.parse(
         /<publication-requirements>\n(.*?)\n<\/publication-requirements>/s.exec(fixMessage)![1]!,
       );
@@ -2432,52 +2404,6 @@ async function client() {
     );
     return { report: report.text };
   });
-  await check('a-second-checkout-fixes-against-its-own-publication', async () => {
-    const companion = JSON.parse(
-      fs.readFileSync(path.join(babysitDir(), 'watch', `${SLUG}.json`), 'utf8'),
-    );
-    await control({
-      pipeline: {
-        projectId: SANDBOX_PROJECT.id,
-        iid: companion.mrIid,
-        id: 504,
-        status: 'failed',
-        jobs: [
-          {
-            id: 7004,
-            name: 'lint',
-            stage: 'test',
-            status: 'failed',
-            failure_reason: 'script_failure',
-            trace: 'SANDBOX_T3_FIX2 lint failed',
-          },
-        ],
-      },
-    });
-    await until('companion fix', () => posted.find((p) => p.text.includes('SANDBOX_T3_FIX2_DONE')));
-    const body = recorded.find((b) => markerOf(b.messages) === 'FIX2');
-    const prompt = textOf(body.messages.at(-1).content);
-    const snapshot = JSON.parse(
-      /<publication-requirements>\n(.*?)\n<\/publication-requirements>/s.exec(prompt)![1]!,
-    );
-    assert(
-      snapshot.requesterInputs.some(
-        (input: { text: string; runId: string }) =>
-          input.runId === snapshot.publicationRequestRunId &&
-          input.text.includes('SANDBOX_T3_BPLAN'),
-      ),
-    );
-    const followup = snapshot.requesterInputs.find((input: { text: string | null }) =>
-      input.text?.includes('keep the trailing blank'),
-    );
-    assert.equal(followup?.later, true);
-    assert.notEqual(followup.runId, snapshot.publicationRequestRunId);
-    await until(
-      'companion watch end',
-      () => !fs.existsSync(path.join(babysitDir(), 'watch', `${SLUG}.json`)),
-    );
-  });
-
   await check(
     'accept-after-watch-end-and-agent-restart-is-bound-to-the-published-item',
     async () => {
@@ -3750,7 +3676,6 @@ async function client() {
   });
 
   /** The tools a run's first model request had. */
-  const toolsOf = (body: any): string[] => body.tools.map((t: any) => t.name);
   const CODING_TOOLS = [
     'route_to_coding',
     'propose_plan',

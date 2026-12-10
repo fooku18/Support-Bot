@@ -46,7 +46,7 @@ describe('the publish tool', () => {
     };
     await t.nextRun({ fixOf: 'group__other', watch });
     await expect(t.call('publish', publish)).rejects.toThrow(
-      /this CI fix run publishes only the checkout group__other/,
+      /automatic CI repair requires a workspace with only the watched checkout/,
     );
     expect(t.gl.writes()).toEqual([]);
     expect(t.gate.calls()).toBe(0);

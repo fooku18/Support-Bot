@@ -117,6 +117,8 @@ export interface SandboxSessionOptions {
   /** The thread workspace `workspaces/<id>`: the mirror and its records. */
   paths: WorkspacePaths;
   provider: SandboxProvider;
+  /** CI repair also checks the shared test sandbox for unrecorded checkouts. */
+  requireRecordedCheckouts?: boolean;
   /** The clone settings; the session adds the paths, the executor and the signal. */
   checkouts: Omit<CheckoutManagerOptions, 'paths' | 'workspaceId' | 'executor' | 'signal'>;
   /** `SANDBOX_COMMAND_TIMEOUT_MS`: the bound of `exec` (not of `verify`). */
@@ -619,13 +621,13 @@ export class SandboxSession {
    * checkouts only, and a clone removes an unrecorded directory of its slug
    * before it clones.
    *
-   * The `static` provider is skipped: its one sandbox is shared by every
+   * Outside CI repair the `static` provider is skipped: its one sandbox is shared by every
    * thread of the test instance, so it holds other threads' checkouts by
    * design, and it isolates no thread from another anyway (its reset between
    * scenarios removes every checkout).
    */
   private refuseUnrecorded(handle: SandboxHandle, records: CheckoutRecord[]): void {
-    if (this.options.provider.kind === 'static') return;
+    if (this.options.provider.kind === 'static' && !this.options.requireRecordedCheckouts) return;
     const recorded = new Set(records.map((record) => record.slug));
     const unrecorded = Object.keys(handle.workspace.checkouts).filter(
       (slug) => !recorded.has(slug),

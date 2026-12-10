@@ -129,7 +129,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Prerequisites.** A watched task MR, automatic repair enabled and a failed job the sandbox can fix.
 - **Checks.** T1 compares selected failed jobs against the recorded target commit, including cut traces, pagination and zero repair budget. It also exercises per-publication job clearance, missing acceptance cases, guarded draft transitions and requester stops before repair admission and ready writes, and fix admission with new requester input, legacy watches, and recovery after a fresh or reused commit. T3 `sandbox` exercises the scripted fix, its question, and the publication after the requester answers, a stop during a fix before push, a participant closing one task MR, and a ready MR returning to draft before a follow-up push with open CI items. [Watch tests](../apps/agent/test/application/ci-watch.test.ts) · [Native sandbox suite](../tests/integration/mastra/native-sandbox-vertical.ts)
 - **Observable success.** When lint conflicts with a requested change, the bot asks in the thread and the branch head holds until the requester answers.
-- **Boundaries.** T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
+- **Boundaries.** Automatic repair requires a workspace with only the watched checkout and no provided Git dependencies. T3 uses a scripted model. T5 `coding-babysit.json` is the release gate for the actual model.
 
 ### Follow a task merge request in one status message
 

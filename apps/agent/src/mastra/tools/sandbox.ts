@@ -483,7 +483,7 @@ export interface SandboxToolsContext extends CodingContext {
   };
   /**
    * A CI fix run: the checkout of the watched task merge request,
-   * the only one `publish` takes in this run.
+   * the only repository this run may access or publish.
    */
   fixOf?: string;
   /**
@@ -783,11 +783,14 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   // A mention run's approval is the comment: it holds for this run only.
   const confirmed = () => context.mention !== undefined || currentConfirmation() !== null;
   /**
-   * A mention run acquires no repository: a comment's author may reach only
-   * what the thread's requester already cloned, never another project the
-   * channel's GitLab access can read.
+   * Runs triggered by a CI failure or a GitLab comment cannot acquire
+   * repositories using the channel credential.
    */
   const refuseAcquisition = () => {
+    if (context.fixOf !== undefined)
+      throw new SandboxRefusal(
+        'Refused: automatic CI repair cannot clone repositories or provide Git dependencies. Ask the requester to continue in a separate request if another repository is needed.',
+      );
     if (context.mention)
       throw new SandboxRefusal(
         `Refused: a run for a GitLab comment works only in the merge request's checkout (and the checkouts this thread already has); it clones or provides no other repository.`,
@@ -849,6 +852,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       runId: context.runId,
       paths,
       provider,
+      requireRecordedCheckouts: context.fixOf !== undefined,
       checkouts: cloneOptions,
       commandTimeoutMs: context.sandbox.commandTimeoutMs,
       log: context.log,
@@ -874,12 +878,22 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     if (missing !== null) return final(missing);
     let origins: Array<{ host: string; projectId: number; project: string; what: string }>;
     try {
+      const checkouts = readCheckouts(paths);
+      const dependencies = readGitDependencies(paths);
+      // Shell commands can read the whole sandbox, including builds made from dependencies.
+      if (
+        context.fixOf !== undefined &&
+        (checkouts.length !== 1 || checkouts[0]?.slug !== context.fixOf || dependencies.length > 0)
+      )
+        return final(
+          'Refused: automatic CI repair requires a workspace with only the watched checkout and no provided Git dependencies. Ask the requester to continue in a separate request.',
+        );
       origins = [
-        ...readCheckouts(paths).map((record) => ({
+        ...checkouts.map((record) => ({
           ...record,
           what: 'cloned in this thread earlier',
         })),
-        ...readGitDependencies(paths).map((record) => ({
+        ...dependencies.map((record) => ({
           ...record,
           what: 'provided as a git dependency in this thread earlier',
         })),
@@ -2496,9 +2510,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       description:
         "Provide another GitLab repository the task's tooling clones by itself (e.g. an API repository a build task clones over SSH): the agent clones it with the channel's GitLab access and places it in the sandbox, where its git@…, ssh:// and https:// URLs ending in .git resolve to that copy. Other repositories are not affected.",
       inputSchema: z.object({ project: z.union([z.string(), z.number()]) }),
-      execute: (args) =>
-        sandboxed(async (s) => {
-          refuseAcquisition();
+      execute: (args) => {
+        refuseAcquisition();
+        return sandboxed(async (s) => {
           const reference = parseProjectRef(args.project, 'provide_git_dependency');
           const lookup = await hintProjectPaths(
             await context.gitlab({ kind: 'get_project', project: reference }),
@@ -2548,7 +2562,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             fs.rmSync(workDir, { recursive: true, force: true });
             fs.rmSync(bundleFile, { force: true });
           }
-        }),
+        });
+      },
     }),
 
     ...(context.route
@@ -2597,6 +2612,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
 
   // A mention run asks nobody: its answer is the reply on GitLab. It works
   // only in checkouts the thread already has (`refuseAcquisition`).
+  if (context.fixOf !== undefined) delete tools.propose_plan;
   if (context.mention) for (const name of ['propose_plan', ...MENTION_WITHOUT]) delete tools[name];
 
   // A run of a thread with a confirmed plan holds the sandbox's lifecycle lock

@@ -46,7 +46,10 @@ describe('the publish tool', () => {
       'reopen_merge_request',
     ]);
     await t.nextRun({ fixOf: SLUG });
-    expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS, 'publish']);
+    expect(Object.keys(t.binding().tools)).toEqual([
+      ...SANDBOX_TOOLS.filter((name) => name !== 'propose_plan'),
+      'publish',
+    ]);
     await t.nextRun({ publication: undefined });
     expect(Object.keys(t.binding().tools)).toEqual([...SANDBOX_TOOLS]);
     t.confirm();
