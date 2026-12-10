@@ -477,10 +477,6 @@ async function inProcessSuite() {
   assert.equal(upgrade().status, 1, 'refuse upgrade of a store with another seal');
   await sql(`COMMENT ON SCHEMA native_agents IS '${seal}'`);
   await store.end();
-  // A phase that reads what an earlier one left, files in its folder or rows
-  // in its database, runs after it in one chain. Each chain gets its own copy
-  // of the upgraded store and its own folder; chains run side by side,
-  // longest first.
   const chains = [
     ['inputs', 'inputs-cold'],
     ['boundary-busy'],
@@ -493,12 +489,11 @@ async function inProcessSuite() {
     ['length-suspend', 'length-resume'],
     ['suspend', 'resume'],
     ['memory', 'memory-cold'],
-    ['interrupt', 'inspect-interrupted'],
+    ['boundary-shutdown', 'interrupt', 'inspect-interrupted'],
     ['explore'],
     ['gitlab-mentions', 'gitlab-mentions-cold'],
     ['mr-digests', 'mr-digests-cold'],
     ['mr-status', 'mr-status-cold'],
-    ['boundary-shutdown'],
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is
