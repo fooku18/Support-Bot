@@ -3943,21 +3943,31 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
 
   it('runs the scenarios of one coding mode after those without one, with one switch', async () => {
     const s = stackFixture();
-    s.setMode('stub');
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
-      const folder = `${s.root}/repo/tests/live/scenarios/stub`;
-      const a = JSON.parse(fs.readFileSync(`${folder}/a.json`, 'utf8'));
-      fs.writeFileSync(`${folder}/a.json`, JSON.stringify({ ...a, coding: 'explore' }));
-      fs.writeFileSync(
-        `${folder}/b.json`,
-        JSON.stringify({ ...a, name: 'stub b', coding: 'explore' }),
-      );
-      fs.writeFileSync(`${folder}/c.json`, JSON.stringify({ ...a, name: 'stub c' }));
+      const folder = `${s.root}/repo/tests/live/scenarios`;
+      const explore = (name: string) => ({
+        name,
+        covers: [`synthetic ${name}`],
+        budget: { turns: 1, modelRequests: 6 },
+        mode: 'tools',
+        coding: 'explore',
+        requires: ['gitlab'],
+        steps: [{ prompt: 'read the project', contains: ['read'], explore: true }],
+      });
+      fs.writeFileSync(`${folder}/a.json`, JSON.stringify(explore('explore a')));
+      fs.writeFileSync(`${folder}/b.json`, JSON.stringify(explore('explore b')));
       let coding = 'off';
       const stack: string[] = [];
+      const executed: string[] = [];
       const deps = {
         ...s.deps,
+        services: () =>
+          ['native-answer', 'native-postgres', 'adapter'].map((service) => ({
+            service,
+            running: true,
+            image: 'sha256:same',
+          })),
         testStack: async (action: string, _root: string, _model?: string, to?: string) => {
           stack.push([action, to].filter(Boolean).join(' '));
           if (action === 'up' && to) coding = to;
@@ -3965,17 +3975,35 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         },
         nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
           op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+        runScenario: async ({
+          report,
+        }: {
+          report: { attempts: unknown[]; scenario: { name: string } };
+        }) => {
+          executed.push(`${report.scenario.name} ${coding}`);
+          report.attempts.push({ runId: `r${executed.length}` });
+        },
       };
-      const args = ['--instance-dir', s.root, '--suite', 'stub', '--run', '--switch-mode'];
-      await main(args, deps);
+      const args = [
+        '--instance-dir',
+        s.root,
+        '--suite',
+        'gateway',
+        '--run',
+        '--switch-mode',
+        '--gateway-ready',
+      ];
+      await s.withDocker(() => main(args, deps));
       expect(stack).toEqual(['down', 'up explore', 'down', 'up off']);
       const summary = s.summary();
       expect(summary.scenarios.map((x: { file: string }) => path.basename(x.file))).toEqual([
-        'c.json',
+        'gateway.json',
         'a.json',
         'b.json',
       ]);
-      expect(summary.scenarios[0]).toMatchObject({ outcome: 'passed' });
+      expect(executed.slice(1)).toEqual(['explore a explore', 'explore b explore']);
+      for (const entry of summary.scenarios)
+        expect(entry, JSON.stringify(entry)).toMatchObject({ outcome: 'passed' });
       expect(summary.scenarios[0].codingModeSwitch).toBeUndefined();
       for (const entry of summary.scenarios.slice(1)) {
         expect(entry.codingModeSwitch).toMatchObject({

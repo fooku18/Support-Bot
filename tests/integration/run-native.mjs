@@ -290,13 +290,16 @@ async function inProcessSuite() {
   );
   const slots = Math.min(4, os.availableParallelism());
   const password = randomBytes(32).toString('hex');
+  const builds = Promise.all([verticalBundle, entryBundle]);
+  builds.catch(() => {});
   const { host, port } = await startPg(`${prefix}-pg`, {
     tcp: true,
     password,
     connections: 10 * slots + 10,
   });
-  linkExternals(await verticalBundle, ['apps/agent', 'apps/slack', '']);
-  linkExternals(await entryBundle);
+  const [vertical, entries] = await builds;
+  linkExternals(vertical, ['apps/agent', 'apps/slack', '']);
+  linkExternals(entries);
   const runtimePassword = randomBytes(32).toString('hex');
   const maintenance = {
     PATH: process.env.PATH,
@@ -531,7 +534,10 @@ async function inProcessSuite() {
       },
     );
     fs.closeSync(out);
-    const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+    const exited = new Promise((resolve, reject) => {
+      child.once('exit', (code) => resolve(code));
+      child.once('error', reject);
+    });
     const end = started + (killed[phase] ? 60000 : 180000);
     let ready = false;
     while (child.exitCode === null && child.signalCode === null && Date.now() < end) {

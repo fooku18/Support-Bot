@@ -2,8 +2,7 @@
   "name": "native-coding-review-advise-before-publish",
   "covers": [
     "with coding review in advise mode an independent reviewer reports before the push and the task mr shows its findings",
-    "the reviewer runs on the channel answer model when another model wrote the code",
-    "a code change request goes to the channel coding model before any plan and that model plans and carries it out"
+    "the reviewer runs on the channel answer model when another model wrote the code"
   ],
   "budget": {
     "turns": 2,
