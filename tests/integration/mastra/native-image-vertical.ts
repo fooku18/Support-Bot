@@ -117,6 +117,7 @@ if (phase === 'provision') {
         'requests',
         'schema_migrations',
         'tasks',
+        'thread_state',
       ],
     );
     await assert.rejects(pool.query('CREATE TABLE framework.forbidden_runtime_ddl(id int)'));
@@ -129,6 +130,13 @@ if (phase === 'provision') {
       pool.query('UPDATE native_agents.publications SET project=project WHERE false'),
     );
     await assert.rejects(pool.query('DELETE FROM native_agents.publications WHERE false'));
+    await pool.query(
+      'UPDATE native_agents.thread_state SET muted_by=muted_by, restarted_at=restarted_at WHERE false',
+    );
+    await assert.rejects(
+      pool.query('UPDATE native_agents.thread_state SET task_key=task_key WHERE false'),
+    );
+    await assert.rejects(pool.query('DELETE FROM native_agents.thread_state WHERE false'));
     return {
       applicationTables: tables.length,
       runtimeDdl: 'refused',
