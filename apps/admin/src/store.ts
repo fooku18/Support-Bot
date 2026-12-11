@@ -138,6 +138,51 @@ export interface AuditEntry {
   configVersion: number | null;
 }
 
+export const MAX_WEBHOOK_NAME_CHARS = 80;
+export const MAX_WEBHOOK_INSTRUCTIONS_CHARS = 4000;
+
+export interface Webhook {
+  id: string;
+  teamId: string;
+  channelId: string;
+  name: string;
+  instructions: string;
+  creatorUserId: string;
+  enabled: boolean;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  body: string;
+  contentType: string;
+  receivedAt: number;
+  webhook: Pick<Webhook, 'id' | 'teamId' | 'channelId' | 'name' | 'instructions' | 'creatorUserId'>;
+}
+
+function webhookText(value: unknown, field: string, max: number): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length === 0) throw new StoreError(`The webhook ${field} must not be empty.`);
+  if (text.length > max)
+    throw new StoreError(`The webhook ${field} must be ${max} characters or fewer.`);
+  return text;
+}
+
+function webhookFromRow(row: Row): Webhook {
+  return {
+    id: String(row.id),
+    teamId: String(row.team_id),
+    channelId: String(row.channel_id),
+    name: String(row.name),
+    instructions: String(row.instructions),
+    creatorUserId: String(row.creator_user_id),
+    enabled: Number(row.enabled) === 1,
+    createdBy: String(row.created_by),
+    createdAt: Number(row.created_at),
+  };
+}
+
 export class StoreError extends Error {
   constructor(
     message: string,
@@ -573,6 +618,7 @@ export class AdminStore {
           'channel_memory_state',
           'channel_config_grants',
           'channel_config_sessions',
+          'channel_webhooks',
         ]) {
           await this.run(
             `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
@@ -650,6 +696,203 @@ export class AdminStore {
       if (!changed) throw new StoreError('unknown channel', 404);
       await this.audit(actor, 'channel.test', `${teamId}/${channelId}`, { test: isTest });
       this.notify(['costs']);
+    });
+  }
+
+  // -- channel webhooks ----------------------------------------------------------
+
+  async listWebhooks(teamId: string, channelId: string): Promise<Webhook[]> {
+    return (
+      await this.all(
+        'SELECT * FROM channel_webhooks WHERE team_id = ? AND channel_id = ? ORDER BY created_at, id',
+        teamId,
+        channelId,
+      )
+    ).map(webhookFromRow);
+  }
+
+  async webhook(id: string): Promise<(Webhook & { secretHash: string; live: boolean }) | null> {
+    const row = await this.get(
+      `SELECT w.*, c.enabled AS channel_enabled FROM channel_webhooks w
+       LEFT JOIN channels c ON c.team_id = w.team_id AND c.channel_id = w.channel_id
+       WHERE w.id = ?`,
+      id,
+    );
+    if (row === undefined) return null;
+    const webhook = webhookFromRow(row);
+    return {
+      ...webhook,
+      secretHash: String(row.secret_hash),
+      live: webhook.enabled && Number(row.channel_enabled) === 1,
+    };
+  }
+
+  async createWebhook(
+    actor: string,
+    input: {
+      teamId: string;
+      channelId: string;
+      name: unknown;
+      instructions: unknown;
+      creatorUserId: string;
+      secretHash: string;
+    },
+  ): Promise<Webhook> {
+    const name = webhookText(input.name, 'name', MAX_WEBHOOK_NAME_CHARS);
+    const instructions = webhookText(
+      input.instructions,
+      'instructions',
+      MAX_WEBHOOK_INSTRUCTIONS_CHARS,
+    );
+    return this.transaction(async () => {
+      if ((await this.channel(input.teamId, input.channelId)) === null)
+        throw new StoreError('unknown channel', 404);
+      const id = randomBytes(9).toString('base64url');
+      const now = Date.now();
+      await this.run(
+        `INSERT INTO channel_webhooks (id, team_id, channel_id, name, instructions, secret_hash,
+           creator_user_id, enabled, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        id,
+        input.teamId,
+        input.channelId,
+        name,
+        instructions,
+        input.secretHash,
+        input.creatorUserId,
+        actor,
+        now,
+        now,
+      );
+      await this.audit(actor, 'webhook.create', `${input.teamId}/${input.channelId}`, {
+        id,
+        name,
+        creator: input.creatorUserId,
+      });
+      return (await this.webhook(id))!;
+    });
+  }
+
+  async updateWebhook(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    id: string,
+    change: { name: unknown; instructions: unknown } | { enabled: boolean },
+  ): Promise<Webhook> {
+    return this.transaction(async () => {
+      const current = await this.requireWebhook(teamId, channelId, id);
+      const target = `${teamId}/${channelId}`;
+      if ('enabled' in change) {
+        await this.run(
+          'UPDATE channel_webhooks SET enabled = ?, updated_at = ? WHERE id = ?',
+          change.enabled ? 1 : 0,
+          Date.now(),
+          id,
+        );
+        if (!change.enabled)
+          await this.run('DELETE FROM channel_webhook_deliveries WHERE webhook_id = ?', id);
+        await this.audit(actor, change.enabled ? 'webhook.enable' : 'webhook.disable', target, {
+          id,
+          name: current.name,
+        });
+      } else {
+        const name = webhookText(change.name, 'name', MAX_WEBHOOK_NAME_CHARS);
+        const instructions = webhookText(
+          change.instructions,
+          'instructions',
+          MAX_WEBHOOK_INSTRUCTIONS_CHARS,
+        );
+        await this.run(
+          'UPDATE channel_webhooks SET name = ?, instructions = ?, updated_at = ? WHERE id = ?',
+          name,
+          instructions,
+          Date.now(),
+          id,
+        );
+        await this.audit(actor, 'webhook.update', target, {
+          id,
+          name,
+          instructionsChars: instructions.length,
+        });
+      }
+      return (await this.webhook(id))!;
+    });
+  }
+
+  async deleteWebhook(actor: string, teamId: string, channelId: string, id: string) {
+    await this.transaction(async () => {
+      const current = await this.requireWebhook(teamId, channelId, id);
+      await this.run('DELETE FROM channel_webhook_deliveries WHERE webhook_id = ?', id);
+      await this.run('DELETE FROM channel_webhooks WHERE id = ?', id);
+      await this.audit(actor, 'webhook.delete', `${teamId}/${channelId}`, {
+        id,
+        name: current.name,
+      });
+    });
+  }
+
+  private async requireWebhook(teamId: string, channelId: string, id: string) {
+    const webhook = await this.webhook(id);
+    if (webhook === null || webhook.teamId !== teamId || webhook.channelId !== channelId)
+      throw new StoreError('unknown webhook', 404);
+    return webhook;
+  }
+
+  async recordWebhookDelivery(
+    webhookId: string,
+    body: string,
+    contentType: string,
+    limits: { perWebhook: number; total: number },
+  ): Promise<boolean> {
+    return this.transaction(async () => {
+      const row = await this.get(
+        `SELECT count(*) AS total, sum(CASE WHEN webhook_id = ? THEN 1 ELSE 0 END) AS own
+         FROM channel_webhook_deliveries`,
+        webhookId,
+      );
+      if (Number(row?.own ?? 0) >= limits.perWebhook || Number(row?.total ?? 0) >= limits.total)
+        return false;
+      await this.run(
+        `INSERT INTO channel_webhook_deliveries (id, webhook_id, body, content_type, received_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        randomBytes(12).toString('base64url'),
+        webhookId,
+        body,
+        contentType,
+        Date.now(),
+      );
+      return true;
+    });
+  }
+
+  async claimWebhookDelivery(): Promise<WebhookDelivery | null> {
+    return this.transaction(async () => {
+      const delivery = await this.get(
+        `DELETE FROM channel_webhook_deliveries WHERE id = (
+           SELECT d.id FROM channel_webhook_deliveries d
+           JOIN channel_webhooks w ON w.id = d.webhook_id
+           JOIN channels c ON c.team_id = w.team_id AND c.channel_id = w.channel_id
+           WHERE w.enabled = 1 AND c.enabled = 1
+           ORDER BY d.received_at, d.id LIMIT 1)
+         RETURNING id, webhook_id, body, content_type, received_at`,
+      );
+      if (delivery === undefined) return null;
+      const webhook = (await this.webhook(String(delivery.webhook_id)))!;
+      return {
+        id: String(delivery.id),
+        body: String(delivery.body),
+        contentType: String(delivery.content_type),
+        receivedAt: Number(delivery.received_at),
+        webhook: {
+          id: webhook.id,
+          teamId: webhook.teamId,
+          channelId: webhook.channelId,
+          name: webhook.name,
+          instructions: webhook.instructions,
+          creatorUserId: webhook.creatorUserId,
+        },
+      };
     });
   }
 

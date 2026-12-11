@@ -10,6 +10,7 @@ import { startNativeApplication } from '../application/server.js';
 import { nativeConfiguration } from '../application/configuration/native-configuration.js';
 import { nativeMcpBinding } from '../application/bindings/mcp.js';
 import { nativeReadServices } from '../application/bindings/read-services.js';
+import { webhookClient } from '../application/webhooks.js';
 import { checkNativeStorage, nativeStore } from '../infrastructure/storage/native-store.js';
 import { awaitNativeMigrations } from '../infrastructure/storage/native-migrations.js';
 import { coordinatorAdminSnapshot } from '../application/configuration/config.js';
@@ -298,7 +299,7 @@ export async function startNativeAnswerProcess(
                 instance,
                 teamId: identity.teamId,
                 channelId: identity.channelId,
-                rootTs: identity.rootTs,
+                rootTs: identity.rootTs || null,
                 requesterUserId: identity.userId,
                 runId: attribution.runId,
                 runSeq: attribution.runSeq,
@@ -341,6 +342,9 @@ export async function startNativeAnswerProcess(
           : {}),
         inputs: createNativeInputClient({ baseUrl: adapterUrl, token }),
         ...(settings.followups ? { followups: true as const } : {}),
+        ...(settings.webhooks
+          ? { webhooks: webhookClient({ adminUrl, adminToken, adapter }) }
+          : {}),
         messages,
         status: (value) => adapter('/native-status', value),
         mergeRequestStatus: async (value) =>

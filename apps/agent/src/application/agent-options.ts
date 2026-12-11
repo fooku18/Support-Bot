@@ -112,6 +112,8 @@ export interface NativeAgentOptions {
   followups?: true;
   /** The follow-up pass interval (default one minute); shorter only in tests. */
   followupPassMs?: number;
+  webhooks?: import('./webhooks.js').WebhookClient;
+  webhookPassMs?: number;
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];

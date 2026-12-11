@@ -17,7 +17,7 @@ import { ChannelCommands, type CommandSource } from './channel-commands.js';
  *   bearer-token JSON API under `/api/*` for automation.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { MAX_CHANNEL_PROMPT_CHARS } from './prompts.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
@@ -100,6 +100,12 @@ import {
 } from './views/pages.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const HOOK_PATH = /^\/hooks\/channel\/([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{43})$/;
+const MAX_HOOK_BYTES = 64 * 1024;
+const HOOK_RATE = 30;
+const HOOK_RATE_WINDOW_MS = 3_600_000;
+const HOOK_PENDING = { perWebhook: 20, total: 100 };
+const UNKNOWN_HOOK_HASH = tokenHash('');
 const DAY_MS = 86_400_000;
 const TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
@@ -804,6 +810,10 @@ export function createApp(deps: AppDeps): AdminApp {
       });
       return;
     }
+    if (req.method === 'POST' && req.path === '/internal/webhooks/claim') {
+      json(res, 200, { delivery: await store.claimWebhookDelivery() });
+      return;
+    }
     if (req.method === 'POST' && req.path === '/internal/costs') {
       // Cost ledger rows from the runner: validated field by field, stored idempotently, never audited.
       const stored = await store.recordCostRows(parseCostBatch(req.body));
@@ -811,6 +821,65 @@ export function createApp(deps: AppDeps): AdminApp {
       return;
     }
     throw new HttpError(404, 'not found');
+  };
+
+  // -- channel webhooks --------------------------------------------------------
+
+  const hookAttempts = new Map<string, number[]>();
+  const receiveHook = async (incoming: IncomingMessage, res: ServerResponse, path: string) => {
+    if (incoming.headers['x-forwarded-proto'] !== 'https')
+      throw new HttpError(403, 'HTTPS is required');
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of incoming) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_HOOK_BYTES) throw new HttpError(413, 'request body too large');
+      chunks.push(chunk as Buffer);
+    }
+    const match = HOOK_PATH.exec(path);
+    const webhook = incoming.method === 'POST' && match ? await store.webhook(match[1]!) : null;
+    const valid = safeEqual(tokenHash(match?.[2] ?? ''), webhook?.secretHash ?? UNKNOWN_HOOK_HASH);
+    if (webhook === null || !valid || !webhook.live) throw new HttpError(404, 'not found');
+    const now = Date.now();
+    const recent = (hookAttempts.get(webhook.id) ?? []).filter(
+      (at) => now - at < HOOK_RATE_WINDOW_MS,
+    );
+    hookAttempts.set(webhook.id, recent);
+    if (recent.length >= HOOK_RATE) throw new HttpError(429, 'too many deliveries');
+    recent.push(now);
+    const body = Buffer.concat(chunks).toString('utf8').replaceAll('\u0000', '�');
+    const type = String(incoming.headers['content-type'] ?? '').slice(0, 200);
+    if (!(await store.recordWebhookDelivery(webhook.id, body, type, HOOK_PENDING)))
+      throw new HttpError(429, 'too many pending deliveries');
+    json(res, 202, { ok: true });
+  };
+
+  const webhookMember = async (
+    session: Session,
+    teamId: string,
+    channelId: string,
+  ): Promise<string | null> => {
+    if (session.admin !== null) return null;
+    if (session.member === undefined) throw new HttpError(401, 'sign in to manage webhooks');
+    const token = await store.botToken(teamId);
+    if (token === null) throw new HttpError(409, 'the workspace has not completed pairing');
+    const userId = await slack.userByEmail(token, session.member);
+    if (userId === null)
+      throw new HttpError(403, 'No Slack account in this workspace has your email address.');
+    if (!(await slack.isChannelMember(token, channelId, userId)))
+      throw new HttpError(403, 'Only members of this channel can change its webhooks.');
+    return userId;
+  };
+
+  const webhookCreator = async (teamId: string, channelId: string, value: unknown) => {
+    const userId = String(value ?? '').trim();
+    if (!USER_ID.test(userId))
+      throw new HttpError(400, 'Enter the Slack user ID (U…) the webhook runs as.');
+    const token = await store.botToken(teamId);
+    if (token === null) throw new HttpError(409, 'the workspace has not completed pairing');
+    if (!(await slack.isChannelMember(token, channelId, userId)))
+      throw new HttpError(403, `${userId} is not a member of this channel.`);
+    return userId;
   };
 
   // -- JSON API ----------------------------------------------------------------
@@ -1447,11 +1516,12 @@ export function createApp(deps: AppDeps): AdminApp {
         (parts[4] === 'tools' ||
           parts[4] === 'model' ||
           parts[4] === 'prompt' ||
-          parts[4] === 'replies')
+          parts[4] === 'replies' ||
+          parts[4] === 'webhooks')
       ) {
         await requireChannel(teamId, channelId);
         const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
-        if (req.method === 'GET' && parts[4] === 'tools' && parts.length === 5) {
+        const channelPage = async (createdWebhookUrl: string | null) =>
           htmlPage(
             res,
             channelToolsPage(
@@ -1467,9 +1537,75 @@ export function createApp(deps: AppDeps): AdminApp {
                     servers: await store.mcp.list(teamId),
                   },
                 }),
+                webhooks: {
+                  rows: await store.listWebhooks(teamId, channelId),
+                  createdUrl: createdWebhookUrl,
+                },
               },
             ),
           );
+        if (req.method === 'GET' && parts[4] === 'tools' && parts.length === 5) {
+          await channelPage(null);
+          return;
+        }
+        if (req.method === 'POST' && parts[4] === 'webhooks') {
+          const webhooksPath = `${channelToolsPath}#webhooks`;
+          const id = parts[5];
+          let created: string | null = null;
+          let text: string;
+          try {
+            const member = await webhookMember(session, teamId, channelId);
+            if (id === undefined && parts.length === 5) {
+              const creator =
+                member ?? (await webhookCreator(teamId, channelId, req.body.creatorUserId));
+              const secret = randomBytes(32).toString('base64url');
+              const webhook = await store.createWebhook(actor, {
+                teamId,
+                channelId,
+                name: req.body.name,
+                instructions: req.body.instructions,
+                creatorUserId: creator,
+                secretHash: tokenHash(secret),
+              });
+              created = `${config.publicUrl}/hooks/channel/${webhook.id}.${secret}`;
+              text = `Webhook ${webhook.name} added.`;
+            } else if (id !== undefined && parts.length === 7 && parts[6] === 'delete') {
+              await store.deleteWebhook(actor, teamId, channelId, id);
+              text = 'Webhook deleted.';
+            } else if (id !== undefined && parts.length === 6) {
+              const webhook = await store.updateWebhook(
+                actor,
+                teamId,
+                channelId,
+                id,
+                req.body.enabled === 'true' || req.body.enabled === 'false'
+                  ? { enabled: req.body.enabled === 'true' }
+                  : { name: req.body.name, instructions: req.body.instructions },
+              );
+              text =
+                req.body.enabled === undefined
+                  ? `Webhook ${webhook.name} saved.`
+                  : `Webhook ${webhook.name} turned ${webhook.enabled ? 'on' : 'off'}.`;
+            } else throw new HttpError(404, 'not found');
+          } catch (err) {
+            if (err instanceof SlackApiError) {
+              back(webhooksPath, 'err', `Slack check failed: ${err.code}.`);
+              return;
+            }
+            if (
+              (err instanceof HttpError && err.status !== 401) ||
+              (err instanceof StoreError && err.status < 500)
+            ) {
+              back(webhooksPath, 'err', err.message);
+              return;
+            }
+            throw err;
+          }
+          if (created === null) back(webhooksPath, 'ok', text);
+          else {
+            flash(session, 'ok', text);
+            await channelPage(created);
+          }
           return;
         }
         if (req.method === 'POST' && parts[4] === 'tools' && parts.length === 5) {
@@ -1897,6 +2033,10 @@ export function createApp(deps: AppDeps): AdminApp {
       }
       let request: Request;
       try {
+        if (url.pathname === '/hooks' || url.pathname.startsWith('/hooks/')) {
+          await receiveHook(incoming, res, url.pathname);
+          return;
+        }
         request = {
           method: incoming.method ?? 'GET',
           path: url.pathname.replace(/\/+$/, '') || '/',
@@ -1935,7 +2075,8 @@ export function createApp(deps: AppDeps): AdminApp {
                   : 500;
         const message =
           status === 500 ? 'internal error' : err instanceof Error ? err.message : 'error';
-        if (status === 500) log(`request failed path=${url.pathname} reason=${failureReason(err)}`);
+        if (status === 500)
+          log(`request failed path=${loggedPath(url.pathname)} reason=${failureReason(err)}`);
         if (res.headersSent) {
           res.end();
           return;
@@ -1960,6 +2101,10 @@ export function createApp(deps: AppDeps): AdminApp {
       return session === null ? null : { id: session.id, adminId: session.admin?.id ?? null };
     },
   });
+}
+
+function loggedPath(path: string): string {
+  return path.replace(/^(\/hooks\/channel\/[^./]*|\/hooks)(?:[./].*)?$/, '$1');
 }
 
 function clearCookies(): string[] {

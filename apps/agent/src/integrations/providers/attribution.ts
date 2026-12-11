@@ -6,7 +6,7 @@ export interface RunAttribution {
   instance: string;
   teamId: string;
   channelId: string;
-  rootTs: string;
+  rootTs: string | null;
   requesterUserId: string;
   runId: string;
   runSeq: number;

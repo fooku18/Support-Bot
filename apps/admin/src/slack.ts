@@ -78,6 +78,18 @@ export class SlackApi {
     throw new SlackApiError('conversations.members', 'pagination_limit');
   }
 
+  async userByEmail(token: string, email: string): Promise<string | null> {
+    let body: Record<string, unknown>;
+    try {
+      body = await this.call('users.lookupByEmail', { email }, { bearer: token });
+    } catch (err) {
+      if (err instanceof SlackApiError && err.code === 'users_not_found') return null;
+      throw err;
+    }
+    const id = String((body.user as { id?: unknown } | undefined)?.id ?? '');
+    return /^[UW][A-Z0-9]+$/.test(id) ? id : null;
+  }
+
   /** One Web API call; a short rate limit is waited out and retried. */
   private async call(
     method: string,

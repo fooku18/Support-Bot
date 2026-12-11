@@ -84,6 +84,8 @@ Coding is off by default. Each step has its own switch on the agent, and merged 
 
 `FOLLOWUPS` (`off`, `on`, default `off`) turns on [scheduled follow-ups](native-answer.md#slack-and-operations).
 
+`WEBHOOKS` (`off`, `on`, default `off`) turns on the runs of [channel webhooks](application-settings.md#channel-webhooks).
+
 The agent refuses to start when a switch enables something whose prerequisite is missing. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.
 
 `CODING_MODE=sandbox` needs the same plus the [sandbox settings](sandbox.md#settings) and valid template files; startup and `config-check` check them alike, and ignore them in `off` and `explore`. A sandbox run gets 150 steps and 3600 seconds (explore 40 and 600, answers 25 and 300). At startup the agent checks its service account's sandbox permissions and reconciles its sandboxes before it serves coding runs; a failure there (no service account, missing RBAC, an unreachable API) leaves the sandbox tools refusing with the logged reason and is retried every minute, never a crash. See [sandbox mode](sandbox.md#sandbox-mode) for the tools and the plan confirmation.

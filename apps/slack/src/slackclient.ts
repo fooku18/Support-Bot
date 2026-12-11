@@ -256,12 +256,12 @@ export async function markQuestionAnswered(
   }
 }
 
-/** Posts a reply in a thread. Throws SlackPostError on failure. */
+/** Posts a reply in a thread, or without `thread_ts` a new root message. Throws SlackPostError on failure. */
 export async function postMessage(
   deps: SlackDeps,
   args: {
     channel: string;
-    thread_ts: string;
+    thread_ts?: string;
     text: string;
     footer?: string | null;
     choices?: QuestionChoices;
@@ -276,7 +276,7 @@ export async function postMessage(
   const post = (sent: ReplyPart[]) =>
     deps.webClient.chat.postMessage({
       channel: args.channel,
-      thread_ts: args.thread_ts,
+      ...(args.thread_ts === undefined ? {} : { thread_ts: args.thread_ts }),
       // `text` is the notification fallback; the blocks render standard LLM
       // Markdown with Slack's native translator, not mrkdwn. Delivery
       // identity (operation, revision) travels as invisible message metadata
