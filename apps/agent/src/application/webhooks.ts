@@ -282,7 +282,11 @@ export async function runWebhook(
   }
 }
 
-export async function webhookPass(options: NativeAgentOptions, client: WebhookClient) {
+export async function webhookPass(
+  options: NativeAgentOptions,
+  client: WebhookClient,
+  track: <T>(work: Promise<T>) => Promise<T> = (work) => work,
+) {
   let delivery: WebhookDelivery | null;
   try {
     delivery = await client.claim();
@@ -293,7 +297,7 @@ export async function webhookPass(options: NativeAgentOptions, client: WebhookCl
   if (!delivery) return;
   const id = delivery.webhook.id;
   try {
-    const outcome = await runWebhook(options, client, delivery);
+    const outcome = await track(runWebhook(options, client, delivery));
     options.log.info(`native webhook run webhook=${id} outcome=${outcome}`);
   } catch (error) {
     options.log.warn(`native webhook run webhook=${id} outcome=failed reason=${reason(error)}`);
@@ -304,12 +308,12 @@ export function startWebhookPoller(
   options: NativeAgentOptions,
   client: WebhookClient,
   halted: () => boolean,
-  track: (work: Promise<void>) => Promise<void>,
+  track: <T>(work: Promise<T>) => Promise<T>,
 ) {
   let pass: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (halted() || pass) return;
-    pass = track(webhookPass(options, client)).finally(() => {
+    pass = webhookPass(options, client, track).finally(() => {
       pass = undefined;
     });
   }, options.webhookPassMs ?? WEBHOOK_PASS_MS);
