@@ -69,7 +69,10 @@ describe('channel_webhooks tool', () => {
     expect(applied.suspend).not.toHaveBeenCalled();
     expect(applied.writes).toEqual([{ ...add, id: undefined, enabled: undefined }]);
 
-    const cancelled = await run(add, 'No, call it Pager');
+    const cancelled = await fixture(undefined, { toolCallId: 'call-1', answer: 'Cancel' }).run(
+      add,
+      'Cancel',
+    );
     expect(cancelled.writes).toEqual([]);
     expect(cancelled.result).toContain('not applied');
 
