@@ -248,22 +248,23 @@ describe('webhook poller', () => {
     expect(() => agentStartupSettings({ ...env, WEBHOOKS: 'yes' })).toThrow();
   });
 
-  it('claims nothing while halted and runs one pass at a time', async () => {
+  it('claims nothing while halted, runs one pass at a time and tracks only a claimed delivery', async () => {
     let halted = true;
     let release = () => {};
+    let next: typeof delivery | null = null;
     const claim = vi.fn(
       () =>
-        new Promise<null>((resolve) => {
-          release = () => resolve(null);
+        new Promise<typeof delivery | null>((resolve) => {
+          release = () => resolve(next);
         }),
     );
-    const tracked: Promise<void>[] = [];
+    const tracked: Array<[Promise<unknown>, boolean | undefined]> = [];
     const stop = startWebhookPoller(
       { webhookPassMs: 5, log: { warn: vi.fn(), info: vi.fn() } } as unknown as NativeAgentOptions,
       { claim, authority: vi.fn(), post: vi.fn() },
       () => halted,
-      (work) => {
-        tracked.push(work);
+      <T>(work: Promise<T>, settles?: boolean) => {
+        tracked.push([work, settles]);
         return work;
       },
     );
@@ -273,10 +274,15 @@ describe('webhook poller', () => {
       halted = false;
       await wait(40);
       expect(claim).toHaveBeenCalledOnce();
-      expect(tracked).toHaveLength(1);
       release();
       await wait(40);
       expect(claim.mock.calls.length).toBeGreaterThan(1);
+      expect(tracked.length).toBeGreaterThan(1);
+      expect(tracked.every(([, settles]) => settles === false)).toBe(true);
+      next = delivery;
+      release();
+      await wait(40);
+      expect(tracked.filter(([, settles]) => settles !== false)).toHaveLength(1);
     } finally {
       stop();
       release();
