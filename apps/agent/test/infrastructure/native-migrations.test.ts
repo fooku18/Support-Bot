@@ -39,6 +39,7 @@ describe('native migrations', () => {
       '0009-gitlab-mentions',
       '0010-release-mention-reply',
       '0011-merge-request-digests',
+      '0012-thread-state',
     ]);
     expect([...names].sort()).toEqual(names);
   });

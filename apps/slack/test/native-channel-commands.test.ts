@@ -323,6 +323,119 @@ describe('native startup command routing at the Socket Mode call site', () => {
     },
   );
 
+  it.each([
+    ['<@UBOT> !mute', 'mute', ':mute: Muted in this thread by <@U2>.'],
+    ['<@UBOT> !UNMUTE ', 'unmute', ':loud_sound: Unmuted in this thread by <@U2>.'],
+    ['<@UBOT> !restart', 'restart', ':arrows_counterclockwise: Restarted by <@U2>.'],
+  ])(
+    'sends %j in a thread to the agent and confirms it once in the thread',
+    async (text, command, confirmation) => {
+      const { send, calls, responses, postMessage, postEphemeral, ack } = await setup();
+      const outcome = { mute: 'muted', unmute: 'unmuted', restart: 'restarted' }[command];
+      responses.set('/agents/thread-command', () => Response.json({ outcome }));
+      for (let n = 0; n < 2; n++)
+        await send(text, { thread_ts: '1792940000.000001', user: 'U2' }, 'EvSame');
+      expect(calls.filter((c) => c.path.endsWith('/execute'))).toEqual([]);
+      expect(calls.filter((c) => c.path.startsWith('/agents/')).map((c) => c.path)).toEqual([
+        '/agents/thread-command',
+      ]);
+      expect(calls.find((c) => c.path === '/agents/thread-command')?.body).toMatchObject({
+        command,
+        userId: 'U2',
+        rootTs: '1792940000.000001',
+        messageTs: '1792940000.123456',
+        eventId: 'EvSame',
+      });
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+        channel: 'C1',
+        thread_ts: '1792940000.000001',
+        text: expect.stringContaining(confirmation),
+      });
+      expect(postEphemeral).not.toHaveBeenCalled();
+      expect(ack).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each([
+    ['top_level', 'mute', {}, 'Muting works per thread: send `<@UBOT> !mute`'],
+    ['top_level', 'restart', {}, 'Restarting works per thread'],
+    ['no_task', 'unmute', { thread_ts: '1792940000.000001' }, 'I’m not active in this thread.'],
+    ['already_muted', 'mute', { thread_ts: '1792940000.000001' }, 'Already muted.'],
+    ['not_muted', 'unmute', { thread_ts: '1792940000.000001' }, 'Not muted.'],
+    [
+      'busy',
+      'restart',
+      { thread_ts: '1792940000.000001' },
+      'I’m still working or waiting for an answer in this thread.',
+    ],
+  ])('answers a %s %s privately and changes nothing', async (outcome, command, changes, notice) => {
+    const { send, responses, postMessage, postEphemeral } = await setup();
+    responses.set('/agents/thread-command', () => Response.json({ outcome }));
+    await send(`<@UBOT> !${command}`, changes);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenCalledExactlyOnceWith({
+      channel: 'C1',
+      user: 'U1',
+      ...('thread_ts' in changes ? { thread_ts: changes.thread_ts } : {}),
+      text: expect.stringContaining(notice),
+    });
+  });
+
+  it('posts nothing for a restart the agent already recorded', async () => {
+    const { send, responses, postMessage, postEphemeral } = await setup();
+    responses.set('/agents/thread-command', () => Response.json({ outcome: 'duplicate' }));
+    await send('<@UBOT> !restart', { thread_ts: '1792940000.000001' });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('gives a thread command with more text the command usage', async () => {
+    const { send, calls } = await setup();
+    await send('<@UBOT> !mute please', { thread_ts: '1792940000.000001' });
+    expect(calls.filter((c) => c.path.endsWith('/execute'))).toHaveLength(1);
+    expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+  });
+
+  it('keeps a muted thread silent except for the requester controls', async () => {
+    const { send, calls, responses } = await setup({
+      THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
+      THREAD_REPLY_DECIDER_MODEL: 'decider-model',
+    });
+    responses.set('/v1/classify', () =>
+      Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } }),
+    );
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: true,
+        muted: true,
+        requester: true,
+        requesterId: 'U1',
+        question: 'tool-1',
+      }),
+    );
+    const reply = (text: string) => send(text, { type: 'message', thread_ts: '1792940000.000001' });
+    await reply('and for yesterday?');
+    await reply('my answer is 42');
+    expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
+    expect(
+      calls.filter((c) => c.path.startsWith('/agents/') && c.path !== '/agents/thread'),
+    ).toEqual([]);
+    await reply('cancel');
+    expect(calls.filter((c) => c.path === '/agents/cancel')).toHaveLength(1);
+  });
+
+  it('stays silent when the agent refuses an automatic reply in a muted thread', async () => {
+    const { send, responses, postMessage, postEphemeral } = await setup();
+    responses.set('/agents/followup', () =>
+      Response.json({ error: 'thread_muted' }, { status: 409 }),
+    );
+    await send('Keep the exit code.', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
   it('stays silent on a bare accept in an unowned thread', async () => {
     const { send, calls, responses, postMessage, postEphemeral } = await setup();
     responses.set('/agents/accept', () =>

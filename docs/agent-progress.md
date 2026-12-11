@@ -28,7 +28,9 @@ authorization allows it. A continuation checks current authorization and require
 an answer. Pass files with a normal work request.
 
 In an existing thread, `stop` cancels the active run and ends its current CI
-watches. An authorized participant can also close the thread's task merge
+watches. [`!restart`](channel-commands.md#thread-commands) starts the
+thread's next request in a fresh model conversation that rereads the thread;
+it is refused while a run works or a question waits. An authorized participant can also close the thread's task merge
 requests with the [requester controls](sandbox.md#the-pipeline-watch).
 
 While a run works, its requester can correct it: mention the assistant in the thread

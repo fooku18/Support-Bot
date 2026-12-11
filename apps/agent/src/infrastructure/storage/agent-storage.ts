@@ -155,7 +155,9 @@ export function createNativeAgentStorage(pool: Pool) {
   }
   /** Records the model key and effort a run executes with, once, before its first segment
    * is admitted. A resume keeps the first record: it runs only under the
-   * accepted execution policy, which covers the model. */
+   * accepted execution policy, which covers the model. A `!restart` hides the
+   * thread's earlier conversations: the first run after it starts a new one
+   * (`restarted` until a reply in it was delivered). */
   async function recordModel(r: IdentityRow, model: ResolvedModel) {
     await pool.query(
       'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
@@ -165,7 +167,8 @@ export function createNativeAgentStorage(pool: Pool) {
     async function epochResult(action: string) {
       const [epoch, marker] = action.slice(prefix.length).split(':');
       if (!epoch) fail('execution_policy_changed_start_fresh');
-      if (marker !== 'changed') return { epoch, changed: false };
+      if (marker !== 'changed' && marker !== 'restarted')
+        return { epoch, changed: false, restarted: false };
       // Keep the notice pending across suspension and failed first attempts,
       // until a completed reply in the epoch has retained it.
       const { rowCount } = await pool.query(
@@ -175,7 +178,11 @@ export function createNativeAgentStorage(pool: Pool) {
          WHERE r.task_key=$1 LIMIT 1`,
         [r.task_key, action],
       );
-      return { epoch, changed: !rowCount };
+      return {
+        epoch,
+        changed: marker === 'changed' && !rowCount,
+        restarted: marker === 'restarted' && !rowCount,
+      };
     }
     const existing = await pool.query<{ action: string }>(
       "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
@@ -189,7 +196,9 @@ export function createNativeAgentStorage(pool: Pool) {
     const previous = await pool.query<{ action: string }>(
       `SELECT a.action FROM native_agents.requests r
        JOIN native_agents.actions a ON a.run_id=r.run_id
+       LEFT JOIN native_agents.thread_state s ON s.task_key=r.task_key
        WHERE r.task_key=$1 AND r.run_id<>$2 AND
+             (s.restarted_at IS NULL OR a.created_at > s.restarted_at) AND
              (a.action LIKE 'model-conversation:%' OR (a.action LIKE 'model:%' AND
                NOT EXISTS (SELECT 1 FROM native_agents.actions m WHERE m.run_id=r.run_id AND m.action LIKE 'model-conversation:%')))
        ORDER BY a.created_at DESC LIMIT 1`,
@@ -199,15 +208,35 @@ export function createNativeAgentStorage(pool: Pool) {
     const sameConversation = last?.startsWith(prefix) ?? false;
     // The route's answer, or the pressed Create MR button, already said what starts.
     const expected = routedFrom(r.accepted.eventId) !== null || isChangeEvent(r.accepted.eventId);
+    const restarted =
+      !last &&
+      Boolean(
+        (
+          await pool.query(
+            'SELECT 1 FROM native_agents.thread_state WHERE task_key=$1 AND restarted_at IS NOT NULL',
+            [r.task_key],
+          )
+        ).rowCount,
+      );
     const nextAction = sameConversation
       ? last!
-      : prefix + r.run_id + (last && !expected ? ':changed' : '');
+      : prefix +
+        r.run_id +
+        (last && !expected ? ':changed' : restarted && !expected ? ':restarted' : '');
     await pool.query('INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)', [
       r.run_id,
       nextAction,
       r.accepted.userId,
     ]);
     return epochResult(nextAction);
+  }
+  /** Whether `!mute` silences the thread's unprompted replies. */
+  async function threadMuted(db: Pick<PoolClient, 'query'>, taskKey: string) {
+    const { rowCount } = await db.query(
+      'SELECT 1 FROM native_agents.thread_state WHERE task_key=$1 AND muted_at IS NOT NULL',
+      [taskKey],
+    );
+    return Boolean(rowCount);
   }
   /** The newest earlier request whose finished segment gave this model
    * conversation the thread up to it; null when the conversation has none. */
@@ -372,6 +401,7 @@ export function createNativeAgentStorage(pool: Pool) {
     stopped,
     admit,
     recordModel,
+    threadMuted,
     threadSeenThrough,
     recordThreadSeen,
     runModel,

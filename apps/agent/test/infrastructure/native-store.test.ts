@@ -87,6 +87,9 @@ describe('native store grants', () => {
     expect(grants).toContain(
       'GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;',
     );
+    expect(grants).toContain(
+      'GRANT INSERT,UPDATE(muted_by,muted_at,restarted_by,restarted_at,restart_event_id) ON native_agents.thread_state TO native_answer;',
+    );
   });
 
   it('grants them again after the migrations of an upgrade', async () => {
@@ -114,6 +117,8 @@ describe('checkNativeStorage', () => {
     mention_outcome: true,
     mention_run: true,
     mention_release: true,
+    state_insert: true,
+    state_update: true,
   };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
@@ -167,6 +172,14 @@ describe('checkNativeStorage', () => {
     for (const missing of ['mention_insert', 'mention_outcome', 'mention_run', 'mention_release'])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native GitLab mention records unavailable',
+      );
+    expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing thread state insert or update grant', async () => {
+    for (const missing of ['state_insert', 'state_update'])
+      await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
+        'native thread state unavailable',
       );
     expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
   });

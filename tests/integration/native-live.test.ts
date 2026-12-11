@@ -1394,6 +1394,7 @@ describe('native live driver', () => {
       'no-answer.json',
       'output-cap.json',
       'steer.json',
+      'thread-commands.json',
       'thread-followup.json',
     ]);
     for (const name of names) {
@@ -1936,11 +1937,18 @@ function fakeWorld(
     statusAfterReads?: number;
     /** The answer's footer as Slack returns it; `✅ Done · *<model>*` by default. */
     footer?: (full: string, label: string) => string | undefined;
+    /**
+     * A broken thread command: answered as a request (`run`), without a
+     * confirmation (`silent`), or confirmed without muting (`unmuted`).
+     */
+    commands?: 'run' | 'silent' | 'unmuted';
   } = {},
 ) {
   let seq = 0,
     reads = 0;
   const threads = new Map<string, Array<Record<string, unknown>>>();
+  /** Threads `!mute` silenced; a mentioned request unmutes. */
+  const muted = new Set<string>();
   const statusLines: Array<{ root: string; due: number; line: Record<string, unknown> }> = [];
   // The app's thread memory: prompts and full answers as they were admitted.
   const memory = new Map<string, string[]>();
@@ -2066,6 +2074,29 @@ function fakeWorld(
         return { ts, channel: 'CTEST' };
       }
       const prompt = text.replace('<@UAPP> ', '');
+      const mentioned = text.startsWith('<@UAPP> ');
+      const command =
+        options.commands !== 'run' &&
+        mentioned &&
+        /^!(mute|unmute|restart)$/i.exec(prompt)?.[1]?.toLowerCase();
+      if (command) {
+        // The agent's thread command: a public confirmation, no run.
+        if (command === 'mute' && options.commands !== 'unmuted') muted.add(root);
+        if (command === 'unmute') muted.delete(root);
+        const confirmation = {
+          mute: ':mute: Muted in this thread by <@USENDER>. I reply again when someone mentions me here with a new request or sends `!unmute`.',
+          unmute: ':loud_sound: Unmuted in this thread by <@USENDER>.',
+          restart:
+            ':arrows_counterclockwise: Restarted by <@USENDER>. My next reply starts a fresh conversation and rereads this thread.',
+        }[command];
+        if (options.commands !== 'silent')
+          messages.push({ ts: `${++seq}.5`, user: 'UAPP', text: confirmation });
+        return { ts, channel: 'CTEST' };
+      }
+      if (muted.has(root)) {
+        if (!mentioned) return { ts, channel: 'CTEST' };
+        muted.delete(root);
+      }
       const remembered = memory.get(root) ?? [];
       const full =
         options.long?.(prompt) ?? (await options.answer?.(prompt, world, remembered)) ?? prompt;
@@ -2366,6 +2397,62 @@ describe('stub-suite steps', () => {
       }),
     ).rejects.toThrow('message_change_not_own');
     expect(world.methods).not.toContain('chat.delete');
+  });
+
+  it('runs the shipped thread commands scenario: confirmations without a run, a silent muted reply', async () => {
+    const value = validateScenario(stubScenario('thread-commands.json'));
+    const run = (world: ReturnType<typeof fakeWorld>, report = { attempts: [] as unknown[] }) =>
+      runScenario({
+        scenario: value,
+        slack: world.slack,
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => world.state.get(root) ?? null,
+      });
+    const world = fakeWorld({ answer: stubReply });
+    const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+    await run(world, report);
+    const a = report.attempts;
+    expect(a.map((x) => x.state)).toEqual(Array(8).fill('passed'));
+    expect(a[1]).toMatchObject({ command: { ts: expect.any(String), sha256: expect.any(String) } });
+    expect(a[1]!.runId).toBeUndefined();
+    expect(a[2]).toMatchObject({ refused: { ts: a[2]!.messageTs } });
+    expect(a[5]).toMatchObject({ command: {} });
+    expect(a.filter((x) => x.answer)).toHaveLength(5);
+    // A command answered as a request, one without a confirmation, and a mute
+    // that does not silence the thread each fail.
+    await expect(run(fakeWorld({ answer: stubReply, commands: 'run' }))).rejects.toThrow(
+      'command_started_run',
+    );
+    await expect(run(fakeWorld({ answer: stubReply, commands: 'silent' }))).rejects.toThrow(
+      'command_confirmation_missing',
+    );
+    await expect(run(fakeWorld({ answer: stubReply, commands: 'unmuted' }))).rejects.toThrow(
+      /refused_request_(started_run|answered)/,
+    );
+  });
+
+  it('accepts a thread command step only as a mentioned command in an existing thread', () => {
+    const value = stubScenario('thread-commands.json');
+    const [first, command] = value.steps;
+    for (const steps of [
+      [command, first],
+      [first, { ...command, mention: false }],
+      [first, { ...command, prompt: '!config' }],
+      [first, { ...command, prompt: '!mute now' }],
+      [first, { ...command, command: 'yes' }],
+      [first, { ...command, contains: undefined }],
+      [first, { ...command, working: true }],
+      [first, { ...command, refused: true, contains: undefined }],
+    ])
+      expect(() => validateScenario({ ...value, steps }), JSON.stringify(steps)).toThrow(
+        exactly('invalid_native_scenario'),
+      );
+    expect(() => validateScenario({ ...value, isolation: command })).toThrow(
+      exactly('invalid_native_scenario'),
+    );
   });
 
   it('runs the shipped channel settings scenario and restores the exact prior state', async () => {

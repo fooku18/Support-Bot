@@ -170,6 +170,11 @@ export function startNativeAgentServer(options: {
             throw new CoordinatorError(400, 'invalid_body');
           result = await options.agents.stopThread(b as NativeAgentInput, b.close, b.project);
           break;
+        case '/agents/thread-command':
+          if (!['mute', 'unmute', 'restart'].includes(b.command))
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.threadCommand(b as NativeAgentInput, b.command);
+          break;
         case '/agents/cancel':
           result = await options.agents.cancel(b.runId, b.actor, b.owner);
           break;
