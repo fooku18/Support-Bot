@@ -12,7 +12,9 @@ import type {
   Installation,
   ToolInstance,
   ToolStatus,
+  Webhook,
 } from '../store.js';
+import { MAX_WEBHOOK_INSTRUCTIONS_CHARS, MAX_WEBHOOK_NAME_CHARS } from '../store.js';
 import {
   ATLASSIAN_READ_OPERATIONS,
   CREDENTIAL_KINDS,
@@ -988,6 +990,143 @@ export interface ChannelToolsView {
     detail: string | null;
   }>;
   compiled: ChannelToolAssignment | null;
+  webhooks?: { rows: Webhook[]; createdUrl: string | null };
+}
+
+function webhookRow(context: PageContext, base: string, row: Webhook, write: boolean): Raw {
+  const action = `${base}/webhooks/${row.id}`;
+  return html`<details class="row-details">
+    <summary class="row">
+      <span class="row-ic">${icon('zap')}</span>
+      <span class="row-main">
+        <span class="row-title">${row.name}</span>
+        <span class="row-meta"><span>Runs as ${row.creatorUserId}</span></span>
+      </span>
+      <span class="row-side">${row.enabled ? lamp('live', 'On') : lamp('idle', 'Off')}</span>
+      ${
+        write
+          ? html`<span class="row-actions">
+              ${
+                row.enabled
+                  ? postButton(action, 'Turn off', context.csrf, { enabled: 'false' }, 'quiet', {
+                      icon: 'disable',
+                      iconOnly: true,
+                      tone: 'stop',
+                    })
+                  : postButton(action, 'Turn on', context.csrf, { enabled: 'true' }, 'primary', {
+                      icon: 'enable',
+                      iconOnly: true,
+                      tone: 'go',
+                    })
+              }
+              ${confirmButton(
+                `${action}/delete`,
+                'Delete webhook',
+                `Delete ${row.name}? Its URL stops working at once.`,
+                context.csrf,
+              )}
+            </span>`
+          : html``
+      }
+    </summary>
+    ${
+      write
+        ? html`<form class="card-b stack" method="post" action="${action}">
+            ${csrfField(context.csrf)}
+            <label class="field"
+              >Name
+              <input name="name" value="${row.name}" maxlength="${MAX_WEBHOOK_NAME_CHARS}" required
+            /></label>
+            <label class="field"
+              >Instructions
+              <textarea
+                name="instructions"
+                rows="4"
+                maxlength="${MAX_WEBHOOK_INSTRUCTIONS_CHARS}"
+                required
+              >
+${row.instructions}</textarea>
+            </label>
+            <div><button type="submit">${icon('save')}Save</button></div>
+          </form>`
+        : html`<pre>${row.instructions}</pre>`
+    }
+  </details>`;
+}
+
+function webhooksCard(
+  context: PageContext,
+  base: string,
+  view: NonNullable<ChannelToolsView['webhooks']>,
+): Raw {
+  const write = context.signedIn === true;
+  const localAdmin = write && context.visitor !== true;
+  return html`<section class="card" id="webhooks">
+    <div class="card-h">
+      <h2>${icon('zap')}Webhooks</h2>
+      <p>
+        Any system that can send an HTTP POST can wake the assistant in this channel. For each
+        delivery it follows the webhook's instructions and posts a new thread here, or stays silent
+        when the instructions say so. It runs read-only, as the person who added the webhook.
+      </p>
+    </div>
+    ${
+      view.createdUrl === null
+        ? html``
+        : html`<div class="card-b">
+            <div class="notice ok" role="status">
+              <div>
+                <strong>Copy the URL now. It is not shown again.</strong>
+                Anyone with the URL can post to this webhook.
+                <code class="secret">${view.createdUrl}</code>
+              </div>
+            </div>
+          </div>`
+    }
+    <div class="list">
+      ${
+        view.rows.length > 0
+          ? view.rows.map((row) => webhookRow(context, base, row, write))
+          : html`<p class="empty">No webhooks.</p>`
+      }
+    </div>
+    ${
+      write
+        ? html`<form class="card-b stack" method="post" action="${base}/webhooks" id="webhook-add">
+              ${csrfField(context.csrf)}
+              <label class="field"
+                >Name
+                <input
+                  name="name"
+                  maxlength="${MAX_WEBHOOK_NAME_CHARS}"
+                  placeholder="e.g. Critical alerts"
+                  required
+              /></label>
+              <label class="field"
+                >Instructions
+                <textarea
+                  name="instructions"
+                  rows="4"
+                  maxlength="${MAX_WEBHOOK_INSTRUCTIONS_CHARS}"
+                  placeholder="What should the assistant do with each delivery? When should it stay silent?"
+                  required
+                ></textarea>
+              </label>
+              ${
+                localAdmin
+                  ? html`<label class="field"
+                      >Runs as (Slack user ID)
+                      <input name="creatorUserId" placeholder="U0123456789" required
+                    /></label>`
+                  : html``
+              }
+            </form>
+            <div class="card-f">
+              <button type="submit" form="webhook-add">${icon('plus')}Add webhook</button>
+            </div>`
+        : html``
+    }
+  </section>`;
 }
 
 export function channelToolsPage(
@@ -1096,7 +1235,8 @@ export function channelToolsPage(
                 </details>`
           }
         </div>
-      </section>`,
+      </section>
+      ${view.webhooks ? webhooksCard(context, base, view.webhooks) : html``}`,
     channelOptions(installation, channel),
   );
 }

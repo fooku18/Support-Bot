@@ -129,6 +129,7 @@ import {
   isChangeEvent,
 } from '../domain/sandbox/change.js';
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
+import { startWebhookPoller } from './webhooks.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { sameModelConversation } from '../contracts/model-catalog.js';
 import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
@@ -389,6 +390,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, options.followupPassMs ?? FOLLOWUP_PASS_MS)
     : undefined;
   followupTimer?.unref();
+  const stopWebhooks = options.webhooks
+    ? startWebhookPoller(options, options.webhooks, () => admissionRefusal() !== null, track)
+    : undefined;
   function track<T>(work: Promise<T>): Promise<T> {
     pending.add(work);
     const settled = () => {
@@ -3646,6 +3650,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       clearInterval(retention);
       clearInterval(sandboxSweep);
       clearInterval(followupTimer);
+      stopWebhooks?.();
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);

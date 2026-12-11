@@ -25,6 +25,7 @@ import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
+import { postWebhookMessage } from './webhook-post.js';
 import {
   readChannelThreads,
   readLinkedMessage,
@@ -323,6 +324,30 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       throw new Error('current installation unavailable');
     return installation;
   }
+  async function channelAuthority(body: Record<string, unknown>) {
+    const { installationId, teamId, channelId, userId } = body;
+    if (
+      typeof userId !== 'string' ||
+      !/^[UW][A-Z0-9]+$/.test(userId) ||
+      typeof channelId !== 'string'
+    )
+      throw new Error('channel member refused');
+    const current = () => {
+      const installation = typeof teamId === 'string' ? installations.get(teamId) : undefined;
+      if (
+        !installations.synced ||
+        !installation ||
+        installation.identity.installationId !== installationId
+      )
+        throw new Error('current installation unavailable');
+      return installation;
+    };
+    const installation = current();
+    await assertPrivateWorkspaceChannel(installation.slack, channelId);
+    if (!(await isChannelMember(installation, channelId, userId))) throw new AuthorityDenied();
+    if (!sameInstallation(current(), installation)) throw new Error('installation replaced');
+    return { installation, channelId, userId };
+  }
   const stepMembers = new Map<string, number>();
   async function stepMember(
     installation: Installation,
@@ -581,6 +606,26 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           throw new Error('test membership revoked');
         if (resolve(body) !== installation) throw new Error('installation replaced');
         result = { ok: true };
+      } else if (req.url === '/native-authority/channel') {
+        await channelAuthority(body);
+        result = { ok: true };
+      } else if (req.url === '/native-webhook-post') {
+        if (
+          typeof body.text !== 'string' ||
+          typeof body.name !== 'string' ||
+          body.name.length > 80 ||
+          typeof body.deliveryId !== 'string' ||
+          !/^[A-Za-z0-9_-]{1,64}$/.test(body.deliveryId)
+        )
+          throw new Error('webhook post refused');
+        const { installation, channelId, userId } = await channelAuthority(body);
+        result = await postWebhookMessage(installation.slack, {
+          channel: channelId,
+          userId,
+          name: body.name,
+          text: body.text,
+          deliveryId: body.deliveryId,
+        });
       } else if (req.url === '/native-authority/request-text') {
         const { source } = await authority(body);
         result = {
@@ -771,7 +816,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       // A mention run's verified revocation or deletion is a definite answer
       // (403); any other failure may pass (503).
       if (res.headersSent) res.destroy();
-      else if (error instanceof AuthorityDenied && req.url === '/native-authority/check')
+      else if (
+        error instanceof AuthorityDenied &&
+        ['/native-authority/check', '/native-authority/channel', '/native-webhook-post'].includes(
+          req.url ?? '',
+        )
+      )
         res.writeHead(403).end('{"error":"authority_denied"}');
       else res.writeHead(503).end('{"error":"native_adapter_unavailable"}');
     }

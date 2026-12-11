@@ -274,6 +274,7 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     telemetry,
     egressProxyUrl: proxy || undefined,
     followups: choice(env, 'FOLLOWUPS', ['off', 'on'] as const, 'off') === 'on',
+    webhooks: choice(env, 'WEBHOOKS', ['off', 'on'] as const, 'off') === 'on',
     bindHost: env.NATIVE_BIND_HOST ?? '0.0.0.0',
     port: tcpPort(env, 'NATIVE_APPLICATION_PORT'),
   };

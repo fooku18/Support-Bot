@@ -11,6 +11,7 @@ execution, metrics, traces and logs.
 | Assign tools to a channel                                                   | Application settings                                              |
 | Set a channel's model, additional instructions or answers without a mention | Application settings, or `@Support Agent !config` where permitted |
 | Inspect configuration changes, usage and estimated cost                     | Application settings                                              |
+| Let another system wake the bot in a channel with a webhook                 | Application settings                                              |
 | Try the agent, answer an agent question                                     | Mastra Studio                                                     |
 | Inspect execution timing, token usage, traces and safe logs                 | Mastra Studio                                                     |
 
@@ -100,6 +101,49 @@ code. Channel instructions and model choices are application-specific overrides.
 Mastra Editor is not enabled as a competing configuration source. See
 [Mastra's Editor guidance](https://mastra.ai/docs/studio/editor) and the
 [development guide](development.md) for template ownership.
+
+## Channel webhooks
+
+The **Webhooks** card on a channel's page (**Workspaces → \<workspace\> →
+Channels**, then the channel) lets another system wake the bot in that channel.
+A channel can have several webhooks. Each has a name and instructions: what the
+bot does with a delivery, and when it posts nothing.
+
+- **Who.** Administrators and single sign-on members. A member's email must
+  belong to a Slack account in the channel, checked at every add, edit, switch
+  and delete; the webhook runs as that account. An administrator enters the
+  Slack user ID the webhook runs as, which must be a channel member. Guests see
+  the list only. Every change is in the audit log (`webhook.*`).
+- **The URL.** After **Add webhook** the page shows
+  `<ADMIN_PUBLIC_URL>/hooks/channel/<id>.<secret>` once. The settings store
+  keeps only a SHA-256 hash of the secret. To replace a URL, delete the webhook
+  and add it again.
+- **Deliveries.** The sending system posts any content type, up to 64 KiB, to
+  the URL, without a session. The settings service queues the body as text and
+  answers `202`. It answers `404` alike for an unknown or switched-off webhook,
+  a wrong secret, a disabled channel and any other `/hooks/` path, `413` for a
+  larger body, and `429` after 30 deliveries of the webhook within an hour or
+  while 20 of its deliveries (100 of all webhooks) wait.
+- **Runs.** With `WEBHOOKS=on` the agent takes the oldest waiting delivery
+  about every 3 seconds, one run at a time, and removes it from the queue as it
+  takes it: a delivery runs at most once, and a run cut off by a restart is
+  lost. The run is read-only, as the webhook's creator, with the channel's
+  assigned read tools except web fetch, web search and Slack message reads, and
+  without questions. It gets the workspace and channel prompts and the
+  webhook's instructions; the delivery is data, never instructions. Before
+  every model call and before posting, the agent checks that the channel is
+  still enabled and the creator still a channel member, and drops the delivery
+  otherwise.
+- **The message.** The answer is posted as a new message in the channel with
+  the line "⚡ Webhook _name_ · added by @creator". `@here`, `@channel` and
+  `@everyone` are removed. When the instructions say to stay silent, or the
+  answer is empty, nothing is posted. The agent logs
+  `native webhook run webhook=<id> outcome=posted|silent|refused|failed`; the
+  settings service logs a hook path as `/hooks/channel/<id>`, never the secret.
+
+Analytics counts a webhook run as a run of its channel, without a thread.
+Switching a webhook off drops its waiting deliveries. Removing the saved
+channel or the workspace removes its webhooks.
 
 ## Analytics
 

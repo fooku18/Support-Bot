@@ -80,6 +80,34 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
         `ALTER TABLE channels ADD COLUMN is_test ${db.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL DEFAULT 0`,
       ),
   },
+  {
+    name: '0017-channel-webhooks',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE channel_webhooks (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  creator_user_id TEXT NOT NULL,
+  enabled ${integer} NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  created_at ${integer} NOT NULL,
+  updated_at ${integer} NOT NULL
+);
+CREATE INDEX channel_webhooks_by_channel ON channel_webhooks(team_id, channel_id);
+CREATE TABLE channel_webhook_deliveries (
+  id TEXT PRIMARY KEY,
+  webhook_id TEXT NOT NULL REFERENCES channel_webhooks(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  received_at ${integer} NOT NULL
+);
+CREATE INDEX channel_webhook_deliveries_by_webhook ON channel_webhook_deliveries(webhook_id, received_at)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

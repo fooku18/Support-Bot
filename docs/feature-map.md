@@ -235,6 +235,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** Every tile, chart and table follows the filters, and a channel marked as a test channel leaves the default view and returns with the switch or when it is chosen.
 - **Boundaries.** Days are UTC. The cost is an estimate over priced agent model steps and names how many steps it covers. The ledger keeps rows only for its retention period. The tests check figures and markup, not the layout in a browser. [Figures](application-settings.md#analytics)
 
+### Wake the assistant from another system with a webhook
+
+- **Ask.** Post a summary here whenever our alerting system fires, or tell us about each new merge request another tool reports, without anyone mentioning the bot.
+- **Variants.** Several webhooks per channel, a delivery of any content type, instructions that stay silent for some deliveries, a webhook switched off, edited or deleted, and a creator who left the channel.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Channels**, open the channel, and add a webhook on the **Webhooks** card. Paste the URL shown once into the sending system.
+- **Source of truth.** [Channel webhooks](application-settings.md#channel-webhooks).
+- **Prerequisites.** `WEBHOOKS=on` on the agent, an enabled channel, and an administrator or a single sign-on member whose Slack account is in the channel.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/webhooks.test.ts` covers the shown-once URL and stored hash, the membership check on every member write and on an administrator's chosen creator, the uniform `404`, `413`, both `429` limits, any content type, the log redaction, and the claim's order, filter and single use. T1 `npm test --workspace @support-agent/agent -- test/application/webhooks.test.ts` runs a scripted model: the read tool set without web, Slack message, question, follow-up or change tools, the fenced delivery, silence by tool and by empty answer, refusals that drop the delivery, the log line, and a poller that is off without `WEBHOOKS=on` and idle while fenced. T1 `npm test --workspace @support-agent/slack -- test/native-webhooks.test.ts` checks the threadless membership check and the root message with its footer and without channel-wide mentions. [Admin tests](../apps/admin/test/webhooks.test.ts) · [Agent tests](../apps/agent/test/application/webhooks.test.ts) · [Adapter tests](../apps/slack/test/native-webhooks.test.ts)
+
+  **Live acceptance.** No T3 phase or gateway scenario covers webhooks yet: BLOCKED until a manual delivery on the test instance posts in its channel.
+
+- **Observable success.** A `POST` to the URL answers `202`, and within seconds of its run the channel gets a new message with the webhook's footer line, or nothing when its instructions say so.
+- **Boundaries.** A delivery runs at most once; one taken before a restart is lost. Runs are read-only and have no web fetch, web search, Slack message reads or questions. Whether a real model follows the instructions and stays silent when asked needs a live check. [Limits](application-settings.md#channel-webhooks)
+
 ## Mastra Studio
 
 ### Try the agent and inspect a run
