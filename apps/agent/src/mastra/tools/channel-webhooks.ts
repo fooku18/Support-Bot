@@ -60,7 +60,7 @@ function question(
 export function channelWebhooksTool(options: {
   authorize(): Promise<void>;
   manage: Manage;
-  clicked: boolean;
+  clicked?: { toolCallId: string; answer: string };
 }) {
   const manage = async (body: Record<string, unknown>) => {
     await options.authorize();
@@ -94,7 +94,8 @@ export function channelWebhooksTool(options: {
         return undefined;
       }
       const answer = String(agent.resumeData).trim();
-      if (!options.clicked || answer !== APPLY)
+      const clicked = options.clicked;
+      if (clicked?.answer !== APPLY || clicked.toolCallId !== agent.toolCallId)
         return `The change was not applied: only the requester's ${APPLY} button applies it. The answer (untrusted text): ${answer.slice(0, 500)}`;
       const { action, id, name, instructions, enabled } = value;
       return manage({
