@@ -2128,8 +2128,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         !newThread &&
         (
           await tx.query(
-            'UPDATE native_agents.thread_state SET muted_by=NULL, muted_at=NULL WHERE task_key=$1 AND muted_at IS NOT NULL RETURNING task_key',
-            [r.task_key],
+            `UPDATE native_agents.thread_state SET muted_by=NULL, muted_at=NULL, mute_ts=$2
+             WHERE task_key=$1 AND muted_at IS NOT NULL
+               AND (mute_ts IS NULL OR mute_ts::numeric < $2::numeric) RETURNING task_key`,
+            [r.task_key, safe.messageTs],
           )
         ).rowCount
       )
@@ -2499,13 +2501,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     for (const f of rows) {
       if (admissionRefusal()) return;
+      // Before the running guard: an occurrence due while muted is skipped
+      // even if a run outlasts its due time and the thread is unmuted later.
+      if (await threadMuted(options.pool, f.task_key)) {
+        await skipMutedOccurrence(f);
+        continue;
+      }
       if (running.has(digest(f.task_key))) continue;
       if (codingThread(f.task_key)) {
         await skipFollowup(f.id, 'coding_thread');
-        continue;
-      }
-      if (await threadMuted(options.pool, f.task_key)) {
-        await skipMutedOccurrence(f);
         continue;
       }
       const prompt = followupPrompt(
@@ -2800,19 +2804,36 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // As admission locks it: an unmuting request or a follow-up's admission
         // sees the mute before or after, never half.
         await tx.query('SELECT 1 FROM native_agents.tasks WHERE task_key=$1 FOR UPDATE', [taskKey]);
+        // Only a message after the one that last changed the mute applies: a
+        // redelivered command never undoes a later `!unmute` or `!mute`.
         const changed =
           command === 'mute'
             ? await tx.query(
-                `INSERT INTO native_agents.thread_state(task_key,muted_by,muted_at) VALUES($1,$2,now())
-                 ON CONFLICT(task_key) DO UPDATE SET muted_by=excluded.muted_by, muted_at=excluded.muted_at
-                 WHERE native_agents.thread_state.muted_at IS NULL RETURNING task_key`,
-                [taskKey, actor.userId],
+                `INSERT INTO native_agents.thread_state(task_key,muted_by,muted_at,mute_ts) VALUES($1,$2,now(),$3)
+                 ON CONFLICT(task_key) DO UPDATE SET muted_by=excluded.muted_by, muted_at=excluded.muted_at,
+                   mute_ts=excluded.mute_ts
+                 WHERE native_agents.thread_state.muted_at IS NULL AND (native_agents.thread_state.mute_ts IS NULL
+                   OR native_agents.thread_state.mute_ts::numeric < excluded.mute_ts::numeric) RETURNING task_key`,
+                [taskKey, actor.userId, actor.messageTs],
               )
             : await tx.query(
-                'UPDATE native_agents.thread_state SET muted_by=NULL, muted_at=NULL WHERE task_key=$1 AND muted_at IS NOT NULL RETURNING task_key',
-                [taskKey],
+                `UPDATE native_agents.thread_state SET muted_by=NULL, muted_at=NULL, mute_ts=$2
+                 WHERE task_key=$1 AND muted_at IS NOT NULL
+                   AND (mute_ts IS NULL OR mute_ts::numeric < $2::numeric) RETURNING task_key`,
+                [taskKey, actor.messageTs],
               );
+        const stale = changed.rowCount
+          ? false
+          : Boolean(
+              (
+                await tx.query(
+                  'SELECT 1 FROM native_agents.thread_state WHERE task_key=$1 AND mute_ts::numeric >= $2::numeric',
+                  [taskKey, actor.messageTs],
+                )
+              ).rowCount,
+            );
         await tx.query('COMMIT');
+        if (stale) return { outcome: 'duplicate' as const };
         if (!changed.rowCount)
           return {
             outcome: command === 'mute' ? ('already_muted' as const) : ('not_muted' as const),

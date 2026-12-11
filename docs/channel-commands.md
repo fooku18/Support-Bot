@@ -69,7 +69,11 @@ again.
 
 A real change gets a public confirmation in the thread. `!mute` in a muted
 thread answers "Already muted." privately, `!unmute` in an unmuted one "Not
-muted.", and a redelivered `!restart` changes nothing. The state lives in the
+muted.", and a redelivered command changes nothing: a `!mute` or `!unmute`
+older than the message that last changed the mute never applies again, also
+after a later change. GitLab mention runs and CI fix runs keep their own
+conversation; they never take the fresh conversation a `!restart` starts for
+the thread's next request. The state lives in the
 agent store (`native_agents.thread_state`); its log lines name the actor and
 the task, never message text.
 

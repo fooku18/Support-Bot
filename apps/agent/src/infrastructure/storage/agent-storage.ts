@@ -9,6 +9,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
+import { fixRunSlug } from '../../domain/publication/ci-watch.js';
 import { isChangeEvent } from '../../domain/sandbox/change.js';
 import { routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js';
 import {
@@ -163,6 +164,11 @@ export function createNativeAgentStorage(pool: Pool) {
       'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
       [r.run_id, `model:${model.key}${model.effort ? `:${model.effort}` : ''}`, r.accepted.userId],
     );
+    // A GitLab mention or CI repair run keeps its own memory: it neither joins
+    // nor starts the thread's conversation, so it never takes a restart or a
+    // model change from the thread's next Slack request.
+    if (r.accepted.mention || fixRunSlug(r.accepted.eventId) !== null)
+      return { epoch: `isolated-${r.run_id}`, changed: false, restarted: false };
     const prefix = `model-conversation:${digest(JSON.stringify(modelConversationIdentity(model)))}:`;
     async function epochResult(action: string) {
       const [epoch, marker] = action.slice(prefix.length).split(':');
@@ -198,6 +204,7 @@ export function createNativeAgentStorage(pool: Pool) {
        JOIN native_agents.actions a ON a.run_id=r.run_id
        LEFT JOIN native_agents.thread_state s ON s.task_key=r.task_key
        WHERE r.task_key=$1 AND r.run_id<>$2 AND
+             NOT (r.accepted ? 'mention') AND r.event_id NOT LIKE 'ci-fix:%' AND
              (s.restarted_at IS NULL OR a.created_at > s.restarted_at) AND
              (a.action LIKE 'model-conversation:%' OR (a.action LIKE 'model:%' AND
                NOT EXISTS (SELECT 1 FROM native_agents.actions m WHERE m.run_id=r.run_id AND m.action LIKE 'model-conversation:%')))

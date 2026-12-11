@@ -131,7 +131,7 @@ if (phase === 'provision') {
     );
     await assert.rejects(pool.query('DELETE FROM native_agents.publications WHERE false'));
     await pool.query(
-      'UPDATE native_agents.thread_state SET muted_by=muted_by, restarted_at=restarted_at WHERE false',
+      'UPDATE native_agents.thread_state SET muted_by=muted_by, mute_ts=mute_ts, restarted_at=restarted_at WHERE false',
     );
     await assert.rejects(
       pool.query('UPDATE native_agents.thread_state SET task_key=task_key WHERE false'),

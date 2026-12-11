@@ -40,6 +40,7 @@ describe('native migrations', () => {
       '0010-release-mention-reply',
       '0011-merge-request-digests',
       '0012-thread-state',
+      '0013-thread-mute-position',
     ]);
     expect([...names].sort()).toEqual(names);
   });

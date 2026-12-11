@@ -247,6 +247,15 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           CHECK ((muted_by IS NULL) = (muted_at IS NULL)),
           CHECK ((restarted_by IS NULL) = (restarted_at IS NULL)))`),
   },
+  {
+    // The Slack message that last changed the mute: an older command (a
+    // redelivery after the adapter lost its event cache) never applies again.
+    name: '0013-thread-mute-position',
+    up: (client) =>
+      client.query(
+        "ALTER TABLE native_agents.thread_state ADD COLUMN mute_ts text CHECK (mute_ts ~ '^[0-9]{1,16}[.][0-9]{1,16}$')",
+      ),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

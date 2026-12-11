@@ -2204,14 +2204,48 @@ try {
         };
         assert.deepEqual(await service.threadCommand(mute, 'mute'), { outcome: 'muted' });
       }
+      // Due while a later run of the thread is still active: skipped too, so
+      // unmuting before that run ends never lets the occurrence fire late.
+      const active = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_6',
+        '1794740050.100210',
+        'muted-active',
+      );
+      const scheduled = await service.start(active);
+      await service.result(scheduled.runId, 'UOWNER', scheduled.owner);
+      assert.equal(((await adapter.deliver(wireArgs(scheduled))) as any).outcome, 'delivered');
+      const holding = new Promise<void>((resolve) => {
+        boundaryStarted = resolve;
+      });
+      const held = await service.start({
+        ...active,
+        eventId: active.eventId + '-hold',
+        messageTs: '1794740050.100211',
+        text: 'HOLD_BOUNDARY',
+        canonicalText: 'HOLD_BOUNDARY',
+      });
+      await holding;
+      assert.deepEqual(
+        await service.threadCommand(
+          { ...active, eventId: active.eventId + '-mute', messageTs: '1794740050.100212' },
+          'mute',
+        ),
+        { outcome: 'muted' },
+      );
       const row = async (input: ReturnType<typeof makeInput>) =>
         (
           await pool.query(
-            'SELECT id, state, due_at, occurrences FROM native_agents.followups WHERE task_key=$1',
+            'SELECT id, state, due_at, occurrences FROM native_agents.followups WHERE task_key=$1 ORDER BY created_at LIMIT 1',
             [buildTaskKey(input)],
           )
         ).rows[0];
       const sends = followupSends.length;
+      // Due first: a pass handles it before the two below, so once they are
+      // skipped it was handled while the held run is still active.
+      await pool.query(
+        "UPDATE native_agents.followups SET due_at=now() - interval '1 second' WHERE id=$1",
+        [(await row(active)).id],
+      );
       await pool.query(
         'UPDATE native_agents.followups SET due_at=now() WHERE task_key = ANY($1::text[])',
         [[buildTaskKey(once), buildTaskKey(recurring)]],
@@ -2221,13 +2255,16 @@ try {
         assert(Date.now() < deadline, 'a muted follow-up was never skipped');
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
+      assert.equal((await row(active)).state, 'skipped');
+      releaseBoundary?.();
+      await service.result(held.runId, 'UOWNER', held.owner);
       assert.equal((await row(once)).state, 'skipped');
       const moved = await row(recurring);
       assert.deepEqual([moved.state, moved.occurrences], ['pending', 0]);
       assert.equal(followupSends.length, sends, 'a muted thread got a follow-up');
       const requests = await pool.query(
         "SELECT 1 FROM native_agents.requests WHERE task_key = ANY($1::text[]) AND event_id LIKE 'followup:%'",
-        [[buildTaskKey(once), buildTaskKey(recurring)]],
+        [[buildTaskKey(once), buildTaskKey(recurring), buildTaskKey(active)]],
       );
       assert.equal(requests.rowCount, 0);
       assert(
@@ -3200,6 +3237,11 @@ try {
         assert.deepEqual(await outcome('100203', 'mute'), { outcome: 'muted' });
         assert.deepEqual(await outcome('100205', 'unmute', 'UOTHER'), { outcome: 'unmuted' });
         assert.deepEqual(await outcome('100207', 'unmute'), { outcome: 'not_muted' });
+        // An older command redelivered (the adapter's event cache is empty
+        // after a restart) never undoes a later change.
+        assert.deepEqual(await outcome('100203', 'mute'), { outcome: 'duplicate' });
+        assert.equal((await service.thread(first)).muted, false);
+        assert.deepEqual(await outcome('100205', 'unmute', 'UOTHER'), { outcome: 'duplicate' });
         const followed = await service.followup(turn('100209', 'UNMUTED_FOLLOW_UP'), b.owner);
         await service.result(followed.runId, 'UOWNER', followed.owner);
         await adapter.deliver(wireArgs(followed));
@@ -3208,6 +3250,27 @@ try {
         const restart = turn('100211', '<@UBOT> !restart', 'UOTHER');
         assert.deepEqual(await service.threadCommand(restart, 'restart'), { outcome: 'restarted' });
         assert.deepEqual(await service.threadCommand(restart, 'restart'), { outcome: 'duplicate' });
+        // A CI fix run in the thread keeps its own memory: even a conversation
+        // record of one after the restart never takes the fresh conversation.
+        const fixRun = randomUUID();
+        await pool.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+          VALUES($1,$2,'ci-fix:group__app:115',$3,'{}','synthetic')`,
+          [fixRun, buildTaskKey(first), randomUUID()],
+        );
+        const slackPrefix = (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+            [a.runId],
+          )
+        ).rows[0].action
+          .split(':')
+          .slice(0, 2)
+          .join(':');
+        await pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,'UOWNER')",
+          [fixRun, `${slackPrefix}:${fixRun}:restarted`],
+        );
         const c = await answer(turn('100213', 'AFTER_RESTART'));
         assert.equal(threadReads.at(-1), null);
         assert.equal(count('ROOT_FACT_alert_115'), 1);

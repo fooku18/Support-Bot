@@ -88,7 +88,7 @@ describe('native store grants', () => {
       'GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;',
     );
     expect(grants).toContain(
-      'GRANT INSERT,UPDATE(muted_by,muted_at,restarted_by,restarted_at,restart_event_id) ON native_agents.thread_state TO native_answer;',
+      'GRANT INSERT,UPDATE(muted_by,muted_at,mute_ts,restarted_by,restarted_at,restart_event_id) ON native_agents.thread_state TO native_answer;',
     );
   });
 
