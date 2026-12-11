@@ -844,15 +844,16 @@ export class AdminStore {
     body: string,
     contentType: string,
     limits: { perWebhook: number; total: number },
-  ): Promise<boolean> {
+  ): Promise<'stored' | 'full' | 'gone'> {
     return this.transaction(async () => {
+      if (!(await this.webhook(webhookId))?.live) return 'gone';
       const row = await this.get(
         `SELECT count(*) AS total, sum(CASE WHEN webhook_id = ? THEN 1 ELSE 0 END) AS own
          FROM channel_webhook_deliveries`,
         webhookId,
       );
       if (Number(row?.own ?? 0) >= limits.perWebhook || Number(row?.total ?? 0) >= limits.total)
-        return false;
+        return 'full';
       await this.run(
         `INSERT INTO channel_webhook_deliveries (id, webhook_id, body, content_type, received_at)
          VALUES (?, ?, ?, ?, ?)`,
@@ -862,7 +863,7 @@ export class AdminStore {
         contentType,
         Date.now(),
       );
-      return true;
+      return 'stored';
     });
   }
 

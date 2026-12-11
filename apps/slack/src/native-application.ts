@@ -345,7 +345,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const installation = current();
     await assertPrivateWorkspaceChannel(installation.slack, channelId);
     if (!(await isChannelMember(installation, channelId, userId))) throw new AuthorityDenied();
-    if (current() !== installation) throw new Error('installation replaced');
+    if (!sameInstallation(current(), installation)) throw new Error('installation replaced');
     return { installation, channelId, userId };
   }
   const stepMembers = new Map<string, number>();

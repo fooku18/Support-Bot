@@ -444,6 +444,7 @@ describe('channel webhooks', () => {
 
     await store.recordWebhookDelivery(first.id, 'a3', 'text/plain', limits);
     await store.updateWebhook('test', TEAM, CHANNEL, first.id, { enabled: false });
+    expect(await store.recordWebhookDelivery(first.id, 'late', 'text/plain', limits)).toBe('gone');
     await store.updateWebhook('test', TEAM, CHANNEL, first.id, { enabled: true });
     expect(await claim()).toBeNull();
 

@@ -268,6 +268,7 @@ export async function runWebhook(
       if (result.uncertain) throw new Error(`webhook run ended ${result.finishReason}`);
       if (silent || !result.text?.trim()) return 'silent';
       await guard();
+      stop.signal.throwIfAborted();
       await client.post({ ...who, deliveryId: delivery.id, name: webhook.name, text: result.text });
       return 'posted';
     } finally {

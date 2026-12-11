@@ -849,8 +849,9 @@ export function createApp(deps: AppDeps): AdminApp {
     recent.push(now);
     const body = Buffer.concat(chunks).toString('utf8').replaceAll('\u0000', '�');
     const type = String(incoming.headers['content-type'] ?? '').slice(0, 200);
-    if (!(await store.recordWebhookDelivery(webhook.id, body, type, HOOK_PENDING)))
-      throw new HttpError(429, 'too many pending deliveries');
+    const recorded = await store.recordWebhookDelivery(webhook.id, body, type, HOOK_PENDING);
+    if (recorded === 'gone') throw new HttpError(404, 'not found');
+    if (recorded === 'full') throw new HttpError(429, 'too many pending deliveries');
     json(res, 202, { ok: true });
   };
 
