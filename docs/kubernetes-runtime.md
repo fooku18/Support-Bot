@@ -43,17 +43,17 @@ Each package publishes a `sha-<full-commit>` tag on every build and a `main` tag
 
 Use the published image (or a downstream wrapper image built from it) as the container image for each workload. Keep the image entrypoint and select each process with the container's `args`.
 
-| Workload                | Container args       | Purpose                                                                                                 |
-| ----------------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
-| Agent Deployment        | `["agent"]`          | Answer-only execution. Use one replica and a Recreate rollout for the singleton lease.                  |
-| Adapter Deployment      | `["adapter"]`        | Defaults to `--process-env`. Run one Slack Socket Mode receiver per app. Use Recreate to avoid overlap. |
-| Admin Deployment        | `["admin"]`          | Settings service. Mount writable storage at `/var/lib/support-agent-admin` for local state.             |
-| Admin Job               | `["admin-cli", ...]` | Pass admin CLI arguments as separate strings.                                                           |
-| Provision Job           | `["provision"]`      | Explicit fresh-install hook for database and role creation.                                             |
-| Upgrade Job             | `["upgrade"]`        | Framework schema and application migrations on an existing store. Run it with each new image.           |
-| Telemetry Deployment    | `["telemetry"]`      | Optional long-running partition maintenance.                                                            |
-| Tool runtime Deployment | `["cli-runtime"]`    | Starts the REST/MCP service with `--serve`. Explicit arguments replace that default.                    |
-| Egress Deployment       | `["egress"]`         | Coding sandbox proxy with `EGRESS_MODE=sandbox`. See [sandbox egress proxy](#sandbox-egress-proxy).     |
+| Workload                | Container args       | Purpose                                                                                                                                 |
+| ----------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Deployment        | `["agent"]`          | Answers and, with the [coding switches](#coding-switches), coding runs. Use one replica and a Recreate rollout for the singleton lease. |
+| Adapter Deployment      | `["adapter"]`        | Defaults to `--process-env`. Run one Slack Socket Mode receiver per app. Use Recreate to avoid overlap.                                 |
+| Admin Deployment        | `["admin"]`          | Settings service. Mount writable storage at `/var/lib/support-agent-admin` for local state.                                             |
+| Admin Job               | `["admin-cli", ...]` | Pass admin CLI arguments as separate strings.                                                                                           |
+| Provision Job           | `["provision"]`      | Explicit fresh-install hook for database and role creation.                                                                             |
+| Upgrade Job             | `["upgrade"]`        | Framework schema and application migrations on an existing store. Run it with each new image.                                           |
+| Telemetry Deployment    | `["telemetry"]`      | Optional long-running partition maintenance.                                                                                            |
+| Tool runtime Deployment | `["cli-runtime"]`    | Starts the REST/MCP service with `--serve`. Explicit arguments replace that default.                                                    |
+| Egress Deployment       | `["egress"]`         | Coding sandbox proxy with `EGRESS_MODE=sandbox`. See [sandbox egress proxy](#sandbox-egress-proxy).                                     |
 
 Use `runAsNonRoot: true`, `runAsUser: 1000`, a read-only root filesystem, dropped capabilities and a writable `emptyDir` at `/tmp`. Set volume ownership for UID/GID 1000. Configure agent probes to send its service bearer token to `/healthz` and `/readyz` (for example via an exec probe reading the container environment). Set each workload's own env and service ports using [the Compose roles](../deploy/compose.yaml) as a reference. Omit `EGRESS_PROXY_URL` when cluster policy handles outbound traffic. Restrict ingress, egress and Secret references per role.
 
