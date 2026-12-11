@@ -393,10 +393,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   const stopWebhooks = options.webhooks
     ? startWebhookPoller(options, options.webhooks, () => admissionRefusal() !== null, track)
     : undefined;
-  function track<T>(work: Promise<T>): Promise<T> {
+  function track<T>(work: Promise<T>, settles = true): Promise<T> {
     pending.add(work);
     const settled = () => {
-      if (pending.delete(work)) settledWork++;
+      if (pending.delete(work) && settles) settledWork++;
     };
     void work.then(settled, settled);
     return work;

@@ -308,12 +308,12 @@ export function startWebhookPoller(
   options: NativeAgentOptions,
   client: WebhookClient,
   halted: () => boolean,
-  track: <T>(work: Promise<T>) => Promise<T>,
+  track: <T>(work: Promise<T>, settles?: boolean) => Promise<T>,
 ) {
   let pass: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (halted() || pass) return;
-    pass = webhookPass(options, client, track).finally(() => {
+    pass = track(webhookPass(options, client, track), false).finally(() => {
       pass = undefined;
     });
   }, options.webhookPassMs ?? WEBHOOK_PASS_MS);

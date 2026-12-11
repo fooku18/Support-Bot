@@ -258,13 +258,13 @@ describe('webhook poller', () => {
           release = () => resolve(next);
         }),
     );
-    const tracked: Promise<unknown>[] = [];
+    const tracked: Array<[Promise<unknown>, boolean | undefined]> = [];
     const stop = startWebhookPoller(
       { webhookPassMs: 5, log: { warn: vi.fn(), info: vi.fn() } } as unknown as NativeAgentOptions,
       { claim, authority: vi.fn(), post: vi.fn() },
       () => halted,
-      <T>(work: Promise<T>) => {
-        tracked.push(work);
+      <T>(work: Promise<T>, settles?: boolean) => {
+        tracked.push([work, settles]);
         return work;
       },
     );
@@ -277,11 +277,12 @@ describe('webhook poller', () => {
       release();
       await wait(40);
       expect(claim.mock.calls.length).toBeGreaterThan(1);
-      expect(tracked).toHaveLength(0);
+      expect(tracked.length).toBeGreaterThan(1);
+      expect(tracked.every(([, settles]) => settles === false)).toBe(true);
       next = delivery;
       release();
       await wait(40);
-      expect(tracked).toHaveLength(1);
+      expect(tracked.filter(([, settles]) => settles !== false)).toHaveLength(1);
     } finally {
       stop();
       release();
