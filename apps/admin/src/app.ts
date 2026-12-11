@@ -297,6 +297,43 @@ export function createApp(deps: AppDeps): AdminApp {
     });
   };
 
+  const channelJoined = async (
+    teamId: string,
+    channelId: string,
+    inviter: unknown,
+  ): Promise<{ outcome: 'enabled' | 'shared' | 'ignored'; settingsUrl?: string }> => {
+    if (
+      !TEAM_ID.test(teamId) ||
+      !CHANNEL_ID.test(channelId) ||
+      (inviter !== undefined && !USER_ID.test(String(inviter)))
+    )
+      throw new HttpError(400, 'invalid channel join');
+    const token = await store.botToken(teamId);
+    if (token === null) return { outcome: 'ignored' };
+    const live = await slack.channel(token, channelId);
+    if (live === null || !live.botMember) return { outcome: 'ignored' };
+    if (live.shared)
+      return { outcome: (await store.channel(teamId, channelId))?.enabled ? 'ignored' : 'shared' };
+    await store.setChannel(
+      `slack:${teamId}/${inviter === undefined ? 'unknown' : String(inviter)}`,
+      {
+        teamId,
+        channelId,
+        name: live.name,
+        isPrivate: live.isPrivate,
+        botMember: true,
+        enabled: true,
+      },
+    );
+    directory.forget(teamId);
+    return {
+      outcome: 'enabled',
+      ...(config.publicUrl
+        ? { settingsUrl: `${config.publicUrl}/workspaces/${teamId}/channels/${channelId}/tools` }
+        : {}),
+    };
+  };
+
   const parseSender = (value: unknown): TrustedBotSender => {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
@@ -663,6 +700,9 @@ export function createApp(deps: AppDeps): AdminApp {
         }
         case 'snapshot':
           result = await commands.snapshot(String(b.teamId), String(b.channelId));
+          break;
+        case 'joined':
+          result = await channelJoined(String(b.teamId), String(b.channelId), b.inviter);
           break;
         case 'claim-receipt':
           result = await commands.claimReceipt();

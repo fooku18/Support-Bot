@@ -33,7 +33,7 @@
   },
   "settings": {
     "event_subscriptions": {
-      "bot_events": ["app_mention", "message.channels", "message.groups"]
+      "bot_events": ["app_mention", "member_joined_channel", "message.channels", "message.groups"]
     },
     "interactivity": {
       "is_enabled": true

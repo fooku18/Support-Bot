@@ -1503,6 +1503,102 @@ const planCases = (
   ) as { cases: Array<{ text: string; confirms: boolean; why: string }> }
 ).cases;
 
+describe('the bot joining a channel', () => {
+  const join = (
+    t: Awaited<ReturnType<typeof setup>>,
+    changes: Record<string, unknown> = {},
+    eventId?: string,
+  ) =>
+    t.send(
+      '',
+      {
+        type: 'member_joined_channel',
+        user: 'UBOT',
+        inviter: 'U1',
+        ...changes,
+      } as Partial<MentionEvent>,
+      eventId,
+    );
+  const joins = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.calls.filter((c) => c.path === '/internal/channel-commands/joined');
+
+  it('turns the channel on and welcomes it once, also when Slack redelivers the event', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled', settingsUrl: 'https://admin.example.com/c' }),
+    );
+    await Promise.all([join(t, {}, 'EvJoin'), join(t, {}, 'EvJoin')]);
+    expect(joins(t).map((c) => c.body)).toEqual([{ teamId: 'T1', channelId: 'C1', inviter: 'U1' }]);
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    const welcome = t.postMessage.mock.calls[0]![0] as { channel: string; text: string };
+    expect(welcome.channel).toBe('C1');
+    expect(welcome.text).toContain('Thanks for adding me, <@U1>.');
+    expect(welcome.text).toContain('<https://admin.example.com/c|channel settings>');
+    expect(welcome.text).toContain('<@UBOT> `!help`');
+    expect(t.ack).toHaveBeenCalledTimes(2);
+    expect(t.calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+  });
+
+  it('tells a shared channel it stays off, and says nothing when admin ignores the join', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'shared' }),
+    );
+    await join(t, { inviter: undefined });
+    expect(joins(t).map((c) => c.body)).toEqual([{ teamId: 'T1', channelId: 'C1' }]);
+    const note = t.postMessage.mock.calls[0]![0] as { text: string };
+    expect(note.text).toContain('shared beyond this workspace');
+    expect(note.text).not.toContain('http');
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'ignored' }),
+    );
+    await join(t);
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores other members joining and keeps a failed join for redelivery', async () => {
+    const t = await setup();
+    await join(t, { user: 'U2' });
+    expect(joins(t)).toEqual([]);
+    expect(t.ack).toHaveBeenCalledOnce();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ error: 'unavailable' }, { status: 503 }),
+    );
+    await join(t, {}, 'EvRetry');
+    expect(t.ack).toHaveBeenCalledOnce();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled' }),
+    );
+    await join(t, {}, 'EvRetry');
+    expect(t.ack).toHaveBeenCalledTimes(2);
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    expect((t.postMessage.mock.calls[0]![0] as { text: string }).text).toContain(
+      'assigned in the channel settings.',
+    );
+  });
+
+  it('acknowledges a join the settings service refuses, without a welcome', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ error: 'invalid channel join' }, { status: 400 }),
+    );
+    await join(t);
+    expect(t.ack).toHaveBeenCalledOnce();
+    expect(t.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges the join even when the welcome cannot be posted', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled' }),
+    );
+    t.postMessage.mockRejectedValueOnce(new Error('channel_not_found'));
+    await join(t);
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+});
+
 /**
  * Plan confirmation from the adapter to the agent's resume: with a plan
  * question pending, every route forwards Slack's `event.text` unchanged (or
