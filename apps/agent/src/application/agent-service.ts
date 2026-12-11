@@ -129,6 +129,7 @@ import {
   isChangeEvent,
 } from '../domain/sandbox/change.js';
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
+import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
 import { startWebhookPoller } from './webhooks.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { sameModelConversation } from '../contracts/model-catalog.js';
@@ -845,7 +846,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     // Independent of the coding tools: a read-only run has none of them, and
     // the click it can offer starts another run.
-    const offersChange =
+    const requesterTurn =
       !mention &&
       !stop &&
       !r.accepted.phase &&
@@ -853,8 +854,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // Only the requester can press the button: a bot can't.
       !r.accepted.authorBotId &&
       !followupId(r.accepted.eventId) &&
-      !fixRunSlug(r.accepted.eventId) &&
-      (await changeRefusal(r, cfg)) === null;
+      !fixRunSlug(r.accepted.eventId);
+    const offersChange = requesterTurn && (await changeRefusal(r, cfg)) === null;
+    const webhooks = requesterTurn ? options.webhooks : undefined;
     const instructions = [
       trusted.instructions,
       ...(cancelledPlan && !mention
@@ -947,6 +949,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                   [r.run_id, CHANGE_OFFER, r.accepted.userId],
                 );
                 return true;
+              }),
+            }
+          : {}),
+        ...(webhooks
+          ? {
+              channel_webhooks: channelWebhooksTool({
+                authorize: () => guard(),
+                // A click is the requester's own; a `continue` reply can be anyone's.
+                ...('answer' in input && input.via === 'button'
+                  ? { clicked: { toolCallId: input.toolCallId, answer: input.answer } }
+                  : {}),
+                manage: (body) =>
+                  webhooks.manage({
+                    ...body,
+                    teamId: r.accepted.teamId,
+                    channelId: r.accepted.channelId,
+                    userId: r.accepted.userId,
+                    threadTs: r.accepted.rootTs,
+                  }),
               }),
             }
           : {}),

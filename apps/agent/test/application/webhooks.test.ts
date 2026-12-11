@@ -70,6 +70,7 @@ async function fixture(replies: ScriptedReply[]) {
   const logs: string[] = [];
   const client = {
     claim: vi.fn(async (): Promise<WebhookDelivery | null> => delivery),
+    manage: vi.fn(async () => ({})),
     authority: vi.fn(async () => {}),
     post: vi.fn(async () => ({ ts: '1792940000.100001' })),
   } satisfies WebhookClient;
@@ -147,7 +148,14 @@ describe('webhook runs', () => {
     const request = model.requests[0]!;
     const names = (request.tools as Array<{ name: string }>).map((tool) => tool.name);
     expect(names).toContain('stay_silent');
-    for (const name of ['ask_user', 'web_search', 'web_fetch', 'schedule_followup', 'offer_change'])
+    for (const name of [
+      'ask_user',
+      'web_search',
+      'web_fetch',
+      'schedule_followup',
+      'offer_change',
+      'channel_webhooks',
+    ])
       expect(names).not.toContain(name);
     const prompt = JSON.stringify(request.messages);
     expect(prompt).toContain('content type: application/json');
@@ -261,7 +269,7 @@ describe('webhook poller', () => {
     const tracked: Array<[Promise<unknown>, boolean | undefined]> = [];
     const stop = startWebhookPoller(
       { webhookPassMs: 5, log: { warn: vi.fn(), info: vi.fn() } } as unknown as NativeAgentOptions,
-      { claim, authority: vi.fn(), post: vi.fn() },
+      { claim, manage: vi.fn(), authority: vi.fn(), post: vi.fn() },
       () => halted,
       <T>(work: Promise<T>, settles?: boolean) => {
         tracked.push([work, settles]);

@@ -153,6 +153,16 @@ describe('inert durable inspection', () => {
       // Only a plan question names its tool; an ask_user projection is unchanged.
       tool: 'propose_plan',
     });
+    step.suspendPayload.toolName = 'channel_webhooks';
+    step.suspendPayload.toolCallSuspended = {
+      question: 'Delete the webhook "Deploys"?',
+      options: [{ label: 'Apply' }, { label: 'Cancel' }],
+    };
+    expect((await readNativeRun(storage, runId)).suspended).toEqual({
+      toolCallId: question.toolCallId,
+      question: 'Delete the webhook "Deploys"?',
+      options: ['Apply', 'Cancel'],
+    });
     // Any other suspended tool is not a question.
     step.suspendPayload.toolName = 'exec';
     expect((await readNativeRun(storage, runId)).suspended).toBeUndefined();

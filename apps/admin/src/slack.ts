@@ -90,6 +90,13 @@ export class SlackApi {
     return /^[UW][A-Z0-9]+$/.test(id) ? id : null;
   }
 
+  async postEphemeral(
+    token: string,
+    message: { channel: string; user: string; thread_ts: string; text: string },
+  ): Promise<void> {
+    await this.call('chat.postEphemeral', message, { bearer: token });
+  }
+
   /** One Web API call; a short rate limit is waited out and retried. */
   private async call(
     method: string,
