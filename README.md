@@ -6,12 +6,18 @@ work began.
 
 Slack and Studio run the same Mastra agent definition in separate runtimes. It
 answers questions, explores repositories, and looks up information through
-connected services. It reads only: it does not change code or write to the
+connected services. Answers only read: they do not change code or write to the
 connected services.
+
+Coding is off by default. A deployment can turn it on step by step: the bot
+then develops a change in an isolated [coding sandbox](docs/sandbox.md) after
+you confirm its plan, and can publish it as a GitLab merge request, follow its
+pipeline and take review requests from comments on it.
 
 Available tools and actions depend on the channel's configuration and your
 permissions. Connected services include GitLab, Jira, Confluence, Datadog,
-Cloudflare and Slack, with optional web search and page fetching.
+Cloudflare, Opsgenie, Optimizely, Slack and [remote MCP servers](docs/mcp.md),
+with optional web search and page fetching.
 
 ## Using the bot
 
@@ -22,6 +28,8 @@ Mention the bot in an enabled Slack channel with a specific request. For example
 > @Support Agent Which merge requests changed the date formatting last week?
 >
 > @Support Agent Summarize this CSV.
+>
+> @Support Agent Fix the date format in the export and open a merge request.
 
 Continue the conversation in the same thread to retain context. When automatic
 thread replies are enabled, follow-up requests do not need another mention.
@@ -30,6 +38,8 @@ You can [attach files](docs/slack-files.md).
 
 Use `@Support Agent status` to inspect the current request, `@Support Agent cancel` to
 stop it, or `@Support Agent continue <your answer>` to answer an outstanding question.
+[Channel commands](docs/channel-commands.md) such as `!config` and `!memory`
+manage the channel's settings and the bot's memory without starting a run.
 
 ## Architecture
 
@@ -52,6 +62,15 @@ flowchart LR
     StudioRuntime --> Model
     Runtime -. Optional telemetry .-> Telemetry[(Shared telemetry store)]
     Studio -. Optional dashboard source .-> Telemetry
+
+    subgraph Coding[Optional coding]
+        Sandbox[Sandbox pod per thread]
+        SandboxEgress[Sandbox egress proxy]
+    end
+    Runtime -->|Clone and push| Services
+    Runtime <-->|Checkouts, commands, changes| Sandbox
+    Sandbox -->|HTTPS| SandboxEgress
+    SandboxEgress --> Hosts[Allowlisted build hosts]
 ```
 
 Mastra manages agent execution, tools and conversation memory. The application
@@ -59,11 +78,23 @@ checks access to channels, repositories and files, keeps service credentials out
 of model context, and verifies delivery outcomes. Network access
 is restricted through configured egress controls.
 
+With coding on, the agent keeps the master copy of each checkout and holds
+the GitLab credential. It uploads the code to a sandbox pod that runs under
+gVisor, runs commands there, and checks every change it copies back. The
+sandbox holds no application credential and reaches the internet only
+through its own egress proxy, which admits allowlisted hosts on port 443.
+Merge request writes and GitLab mentions go through the tool runtime, which
+reads the bot user's To-Dos instead of receiving webhooks. See
+[coding sandbox](docs/sandbox.md) and
+[GitLab mentions](docs/sandbox.md#gitlab-mentions).
+
 ## Further reading
 
 - **Set up an instance:** [Slack app setup](docs/slack-app-setup.md),
   [GitLab](docs/gitlab.md),
-  [deployment and configuration](docs/native-answer.md), and
+  [deployment and configuration](docs/native-answer.md),
+  [Kubernetes runtime](docs/kubernetes-runtime.md),
+  [coding sandbox](docs/sandbox.md), and
   [access control](docs/authorization.md).
 - **Operate the app:** [application settings](docs/application-settings.md),
   [deployment and recovery](docs/production-recovery.md), and

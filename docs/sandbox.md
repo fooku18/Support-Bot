@@ -13,6 +13,31 @@ With `CODING_PUBLISH=on` as well, it publishes a verified change to one task
 merge request per repository ([publication](#publication)).
 `admin-cli sandbox-check` proves the sandbox path on its own.
 
+```mermaid
+flowchart LR
+    Thread([Slack thread]) -->|Request, confirmed plan| Agent
+    GitLab([GitLab]) <-->|Clone, push task branch| Agent
+    Agent["Agent<br/>model loop, mirror,<br/>GitLab credential"]
+    Agent -->|Create, suspend, close| Kube[Kubernetes API]
+    Kube --> Pod
+
+    subgraph Pod[Sandbox pod under gVisor]
+        Daemon["Daemon<br/>HTTP API on port 8080"]
+        Work["Commands, Docker,<br/>Compose, headless browser"]
+    end
+
+    Agent <-->|"Bearer token: upload,<br/>run, fetch changes"| Daemon
+    Daemon --> Work
+    Work ---|"Mounted, kept<br/>on suspend"| Disk[(Workspace claim)]
+    Work -->|HTTPS| Proxy["Sandbox egress proxy<br/>allowlisted hosts, port 443"]
+    Proxy --> Hosts([Registries and runtime hosts])
+```
+
+The agent holds every credential and the master copy of the code (the
+[mirror](#mirror-and-resume)); the sandbox gets neither an application
+credential nor a service-account token ([the template](#the-template)). The
+deployment's NetworkPolicy decides what else the pod may reach.
+
 ## The daemon
 
 The [sandbox image](#the-sandbox-image) runs the sandbox daemon under tini. It serves the agent an authenticated HTTP API on port 8080:
