@@ -17,12 +17,19 @@ type Manage = (body: Record<string, unknown>) => Promise<Record<string, unknown>
 const input = z.object({
   action: z.enum(['list', 'add', 'edit', 'switch', 'delete']),
   id: z.string().optional().describe('The webhook ID from list; for edit, switch and delete'),
-  name: z.string().max(80).optional().describe('For add, and for edit to rename'),
+  name: z
+    .string()
+    .max(80)
+    .regex(/^[^\r\n]*$/, 'one line')
+    .optional()
+    .describe('For add, and for edit to rename; one line'),
   instructions: z
     .string()
-    .max(4000)
+    .max(2500)
     .optional()
-    .describe('For add, and for edit to replace them whole'),
+    .describe(
+      'For add, and for edit to replace them whole; at most 2500 characters, so the question shows them whole',
+    ),
   enabled: z.boolean().optional().describe('For switch: true turns it on, false off'),
 });
 

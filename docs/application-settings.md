@@ -149,7 +149,8 @@ channel or the workspace removes its webhooks.
 
 With `WEBHOOKS=on`, a channel member can also ask the bot in a channel thread
 to list, add, change, switch on or off, or delete the channel's webhooks
-(tool `channel_webhooks`). The bot writes the name and instructions from the
+(tool `channel_webhooks`). The bot writes the name (one line) and instructions
+(at most 2,500 characters here, so the question shows them whole) from the
 conversation. Every change except a list waits for the requester's **Apply**
 button under a message that shows the exact change; the bot can't apply it
 itself, and a typed reply (also `continue Apply`) doesn't apply it either. The tool is offered only in a person's own request, not to a bot

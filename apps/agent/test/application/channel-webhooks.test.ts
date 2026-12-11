@@ -133,6 +133,19 @@ describe('channel_webhooks tool', () => {
     }
   });
 
+  it('takes only a one-line name and instructions that fit the question', async () => {
+    const { run } = fixture();
+    for (const input of [
+      { action: 'add', name: 'Ops\n```chart', instructions: 'Post it.' },
+      { action: 'add', name: 'Ops', instructions: 'x'.repeat(2501) },
+    ]) {
+      const { result, suspend, writes } = await run(input);
+      expect(result).toHaveProperty('validationErrors');
+      expect(suspend).not.toHaveBeenCalled();
+      expect(writes).toEqual([]);
+    }
+  });
+
   it('stops when the run guard refuses', async () => {
     const { run } = fixture('requester membership revoked');
     await expect(run({ action: 'list' })).rejects.toThrow('requester membership revoked');
