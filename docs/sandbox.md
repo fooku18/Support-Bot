@@ -33,10 +33,14 @@ flowchart LR
     Proxy --> Hosts([Registries and runtime hosts])
 ```
 
-The agent holds every credential and the master copy of the code (the
-[mirror](#mirror-and-resume)); the sandbox gets neither an application
-credential nor a service-account token ([the template](#the-template)). The
-deployment's NetworkPolicy decides what else the pod may reach.
+The agent holds the application credentials and the master copy of the code
+(the [mirror](#mirror-and-resume)); the sandbox gets neither an application
+credential nor a service-account token ([the template](#the-template)). One
+exception: a registry configuration the deployment mounts at
+`/etc/sandbox/docker/config.json` is copied into the commands' `DOCKER_CONFIG`
+([daemon settings](../apps/sandbox/README.md#settings)), so sandbox commands
+can read it. Mount only pull-only registry access there. The deployment's
+NetworkPolicy decides what else the pod may reach.
 
 ## The daemon
 

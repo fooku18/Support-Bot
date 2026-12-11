@@ -81,8 +81,9 @@ is restricted through configured egress controls.
 With coding on, the agent keeps the master copy of each checkout and holds
 the GitLab credential. It uploads the code to a sandbox pod that runs under
 gVisor, runs commands there, and checks every change it copies back. The
-sandbox holds no application credential and reaches the internet only
-through its own egress proxy, which admits allowlisted hosts on port 443.
+sandbox holds no application credential (only an optional registry login the
+deployment mounts) and reaches the internet only through its own egress proxy, which
+admits allowlisted hosts on port 443.
 Merge request writes and GitLab mentions go through the tool runtime, which
 reads the bot user's To-Dos instead of receiving webhooks. See
 [coding sandbox](docs/sandbox.md) and
