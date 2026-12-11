@@ -930,7 +930,10 @@ export function createApp(deps: AppDeps): AdminApp {
         creatorUserId: userId,
         secretHash: tokenHash(secret),
       });
-      const name = webhook.name.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+      const name = webhook.name
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
       try {
         await slack.postEphemeral(token, {
           channel: channelId,

@@ -152,7 +152,7 @@ to list, add, change, switch on or off, or delete the channel's webhooks
 (tool `channel_webhooks`). The bot writes the name and instructions from the
 conversation. Every change except a list waits for the requester's **Apply**
 button under a message that shows the exact change; the bot can't apply it
-itself. The tool is offered only in a person's own request, not to a bot
+itself, and a typed reply (also `continue Apply`) doesn't apply it either. The tool is offered only in a person's own request, not to a bot
 sender, a follow-up, a fix run, a GitLab mention or the read-only turn after a
 stop.
 

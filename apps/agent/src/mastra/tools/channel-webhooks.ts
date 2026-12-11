@@ -50,14 +50,18 @@ function question(
     case 'switch':
       if (value.enabled === undefined) return { error: 'switch needs enabled.' };
       return value.enabled
-        ? `Switch the webhook ${label} on? Deliveries to its URL run again.`
-        : `Switch the webhook ${label} off? Deliveries to its URL are refused and waiting ones are dropped until it is switched on again.`;
+        ? `Switch the webhook ${label} on? Deliveries to its URL run again. Press *${APPLY}* to switch it on.`
+        : `Switch the webhook ${label} off? Deliveries to its URL are refused and waiting ones are dropped until it is switched on again. Press *${APPLY}* to switch it off.`;
     default:
       return `Delete the webhook ${label}? Its URL stops working for good; a new webhook gets a new URL. Press *${APPLY}* to delete it.`;
   }
 }
 
-export function channelWebhooksTool(options: { authorize(): Promise<void>; manage: Manage }) {
+export function channelWebhooksTool(options: {
+  authorize(): Promise<void>;
+  manage: Manage;
+  clicked: boolean;
+}) {
   const manage = async (body: Record<string, unknown>) => {
     await options.authorize();
     return options.manage(body);
@@ -90,8 +94,8 @@ export function channelWebhooksTool(options: { authorize(): Promise<void>; manag
         return undefined;
       }
       const answer = String(agent.resumeData).trim();
-      if (answer.toLowerCase() !== APPLY.toLowerCase())
-        return `The requester did not apply the change. Their answer (untrusted text): ${answer.slice(0, 500)}`;
+      if (!options.clicked || answer !== APPLY)
+        return `The change was not applied: only the requester's ${APPLY} button applies it. The answer (untrusted text): ${answer.slice(0, 500)}`;
       const { action, id, name, instructions, enabled } = value;
       return manage({
         action,

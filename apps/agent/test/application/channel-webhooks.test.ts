@@ -9,13 +9,14 @@ const row = {
   creatorUserId: 'U0123456789',
 };
 
-function fixture(refuse?: string) {
+function fixture(refuse?: string, clicked = true) {
   const calls: Array<Record<string, unknown>> = [];
   const authorize = vi.fn(async () => {
     if (refuse) throw new Error(refuse);
   });
   const tool = channelWebhooksTool({
     authorize,
+    clicked,
     manage: async (body) => {
       calls.push(body);
       if (body.action === 'list') return { webhooks: [row] };
@@ -64,7 +65,7 @@ describe('channel_webhooks tool', () => {
 
     const cancelled = await run(add, 'No, call it Pager');
     expect(cancelled.writes).toEqual([]);
-    expect(cancelled.result).toContain('did not apply');
+    expect(cancelled.result).toContain('not applied');
 
     for (const input of [
       { action: 'edit', id: 'w1', instructions: 'Only failed deploys.' },
@@ -74,8 +75,15 @@ describe('channel_webhooks tool', () => {
       const write = await run(input);
       expect(write.suspend).toHaveBeenCalledOnce();
       expect(write.writes).toEqual([]);
-      expect((await run(input, 'apply')).writes).toHaveLength(1);
+      expect((await run(input, 'Apply')).writes).toHaveLength(1);
     }
+  });
+
+  it('applies nothing on a typed reply, also one that says Apply', async () => {
+    const { run } = fixture(undefined, false);
+    const typed = await run({ action: 'delete', id: 'w1' }, 'Apply');
+    expect(typed.writes).toEqual([]);
+    expect(typed.result).toContain("only the requester's Apply button");
   });
 
   it('names the stored webhook, not the one the model gives', async () => {

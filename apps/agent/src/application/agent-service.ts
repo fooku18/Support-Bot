@@ -956,6 +956,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ? {
               channel_webhooks: channelWebhooksTool({
                 authorize: () => guard(),
+                // A click is the requester's own; a `continue` reply can be anyone's.
+                clicked: 'answer' in input && input.via === 'button',
                 manage: (body) =>
                   webhooks.manage({
                     ...body,
