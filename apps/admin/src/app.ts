@@ -2104,7 +2104,7 @@ export function createApp(deps: AppDeps): AdminApp {
 }
 
 function loggedPath(path: string): string {
-  return path.replace(/^(\/hooks\/channel\/[^./]*|\/hooks)(?:[./].*)?$/, '$1');
+  return path.replace(/^(\/hooks\/channel\/[A-Za-z0-9_-]{0,12}|\/hooks).*$/s, '$1');
 }
 
 function clearCookies(): string[] {

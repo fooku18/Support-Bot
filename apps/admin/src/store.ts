@@ -870,11 +870,7 @@ export class AdminStore {
     return this.transaction(async () => {
       const delivery = await this.get(
         `DELETE FROM channel_webhook_deliveries WHERE id = (
-           SELECT d.id FROM channel_webhook_deliveries d
-           JOIN channel_webhooks w ON w.id = d.webhook_id
-           JOIN channels c ON c.team_id = w.team_id AND c.channel_id = w.channel_id
-           WHERE w.enabled = 1 AND c.enabled = 1
-           ORDER BY d.received_at, d.id LIMIT 1)
+           SELECT id FROM channel_webhook_deliveries ORDER BY received_at, id LIMIT 1)
          RETURNING id, webhook_id, body, content_type, received_at`,
       );
       if (delivery === undefined) return null;

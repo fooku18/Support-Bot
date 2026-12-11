@@ -137,6 +137,10 @@ it('posts a webhook answer as a new root message with its footer and no channel-
   ]);
   expect(JSON.stringify(message)).not.toMatch(/<!| @here| @channel| @everyone/);
 
+  await post(route, { ...body, text: 'a <!<!here>here> b @<!channel>channel c' });
+  expect(JSON.stringify(posts[1])).not.toMatch(/<!|@here|@channel/);
+  posts.pop();
+
   await post(route, { ...body, text: 'x'.repeat(20_000) });
   expect((posts[1] as { blocks: Array<{ text: string }> }).blocks[0]!.text).toHaveLength(12_000);
 

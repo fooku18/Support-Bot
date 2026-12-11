@@ -11,7 +11,12 @@ export function postWebhookMessage(
   slack: SlackDeps,
   value: { channel: string; userId: string; name: string; text: string; deliveryId: string },
 ) {
-  const text = value.text.replace(BROADCASTS, '').trim().slice(0, SLACK_MARKDOWN_CHARS);
+  let text = value.text;
+  for (let previous = ''; previous !== text;) {
+    previous = text;
+    text = text.replace(BROADCASTS, '');
+  }
+  text = text.trim().slice(0, SLACK_MARKDOWN_CHARS);
   if (!text) throw new Error('webhook post empty');
   return postMessage(slack, {
     channel: value.channel,
