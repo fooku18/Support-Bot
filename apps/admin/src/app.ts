@@ -62,6 +62,7 @@ import {
   type Installation,
   type ToolInstance,
   type ToolStatusReport,
+  type Webhook,
 } from './store.js';
 import {
   ATLASSIAN_READ_OPERATIONS,
@@ -814,6 +815,10 @@ export function createApp(deps: AppDeps): AdminApp {
       json(res, 200, { delivery: await store.claimWebhookDelivery() });
       return;
     }
+    if (req.method === 'POST' && req.path === '/internal/webhooks/manage') {
+      json(res, 200, await manageWebhooks(req.body));
+      return;
+    }
     if (req.method === 'POST' && req.path === '/internal/costs') {
       // Cost ledger rows from the runner: validated field by field, stored idempotently, never audited.
       const stored = await store.recordCostRows(parseCostBatch(req.body));
@@ -881,6 +886,86 @@ export function createApp(deps: AppDeps): AdminApp {
     if (!(await slack.isChannelMember(token, channelId, userId)))
       throw new HttpError(403, `${userId} is not a member of this channel.`);
     return userId;
+  };
+
+  const webhookView = (w: Webhook) => ({
+    id: w.id,
+    name: w.name,
+    instructions: w.instructions,
+    enabled: w.enabled,
+    creatorUserId: w.creatorUserId,
+  });
+
+  const manageWebhooks = async (b: Record<string, unknown>) => {
+    const [teamId, channelId, userId, threadTs, id] = [
+      b.teamId,
+      b.channelId,
+      b.userId,
+      b.threadTs,
+      b.id,
+    ].map((v) => String(v ?? '')) as [string, string, string, string, string];
+    if (
+      !TEAM_ID.test(teamId) ||
+      !CHANNEL_ID.test(channelId) ||
+      !USER_ID.test(userId) ||
+      !SLACK_TS.test(threadTs)
+    )
+      throw new HttpError(400, 'invalid webhook request');
+    if ((await store.channel(teamId, channelId))?.enabled !== true)
+      throw new HttpError(404, 'The channel is not enabled.');
+    const token = await store.botToken(teamId);
+    if (token === null) throw new HttpError(409, 'the workspace has not completed pairing');
+    if (!(await slack.isChannelMember(token, channelId, userId)))
+      throw new HttpError(403, 'Only members of this channel can change its webhooks.');
+    const actor = `slack:${teamId}/${userId}`;
+    if (b.action === 'list')
+      return { webhooks: (await store.listWebhooks(teamId, channelId)).map(webhookView) };
+    if (b.action === 'add') {
+      const secret = randomBytes(32).toString('base64url');
+      const webhook = await store.createWebhook(actor, {
+        teamId,
+        channelId,
+        name: b.name,
+        instructions: b.instructions,
+        creatorUserId: userId,
+        secretHash: tokenHash(secret),
+      });
+      const name = webhook.name.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+      try {
+        await slack.postEphemeral(token, {
+          channel: channelId,
+          user: userId,
+          thread_ts: threadTs,
+          text: `Webhook *${name}* is ready. Paste this URL into the sending system as its webhook URL. Only you see this message, and the URL is not shown again:\n\`${config.publicUrl}/hooks/channel/${webhook.id}.${secret}\``,
+        });
+      } catch (err) {
+        await store.deleteWebhook(actor, teamId, channelId, webhook.id);
+        throw err;
+      }
+      return { webhook: webhookView(webhook) };
+    }
+    if (b.action === 'edit') {
+      const current = await store.webhook(id);
+      return {
+        webhook: webhookView(
+          await store.updateWebhook(actor, teamId, channelId, id, {
+            name: b.name ?? current?.name,
+            instructions: b.instructions ?? current?.instructions,
+          }),
+        ),
+      };
+    }
+    if (b.action === 'switch' && typeof b.enabled === 'boolean')
+      return {
+        webhook: webhookView(
+          await store.updateWebhook(actor, teamId, channelId, id, { enabled: b.enabled }),
+        ),
+      };
+    if (b.action === 'delete') {
+      await store.deleteWebhook(actor, teamId, channelId, id);
+      return { deleted: id };
+    }
+    throw new HttpError(400, 'unknown webhook action');
   };
 
   // -- JSON API ----------------------------------------------------------------

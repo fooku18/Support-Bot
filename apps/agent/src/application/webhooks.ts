@@ -52,6 +52,7 @@ interface WebhookIdentity {
 
 export interface WebhookClient {
   claim(): Promise<WebhookDelivery | null>;
+  manage(body: Record<string, unknown>): Promise<Record<string, unknown>>;
   authority(identity: WebhookIdentity): Promise<void>;
   post(
     value: WebhookIdentity & { deliveryId: string; name: string; text: string },
@@ -93,6 +94,25 @@ export function webhookClient(options: {
           code: `HTTP_${response.status}`,
         });
       return ((await response.json()) as { delivery: WebhookDelivery | null }).delivery;
+    },
+    async manage(body) {
+      const response = await fetch(`${options.adminUrl}/internal/webhooks/manage`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          authorization: `Bearer ${options.adminToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const value = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (response.ok) return value;
+      if (response.status < 500 || response.status === 502)
+        return { error: String(value.error ?? `HTTP ${response.status}`) };
+      throw Object.assign(new Error('webhook change failed'), {
+        code: `HTTP_${response.status}`,
+      });
     },
     async authority(identity) {
       await adapter('/native-authority/channel', identity);

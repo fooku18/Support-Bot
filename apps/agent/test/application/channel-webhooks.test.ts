@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from 'vitest';
+import { channelWebhooksTool } from '../../src/mastra/tools/channel-webhooks.js';
+
+const row = {
+  id: 'w1',
+  name: 'Deploys',
+  instructions: 'Post each deploy.',
+  enabled: true,
+  creatorUserId: 'U0123456789',
+};
+
+function fixture(refuse?: string) {
+  const calls: Array<Record<string, unknown>> = [];
+  const authorize = vi.fn(async () => {
+    if (refuse) throw new Error(refuse);
+  });
+  const tool = channelWebhooksTool({
+    authorize,
+    manage: async (body) => {
+      calls.push(body);
+      if (body.action === 'list') return { webhooks: [row] };
+      if (body.action === 'delete') return { deleted: body.id };
+      return { webhook: { ...row, id: 'w2', name: body.name } };
+    },
+  });
+  const run = async (input: Record<string, unknown>, resumeData?: string) => {
+    const suspend = vi.fn(async () => {});
+    const start = calls.length;
+    const result = await tool.execute!(
+      input as never,
+      {
+        agent: { suspend, resumeData, toolCallId: 'call-1', messages: [] },
+      } as never,
+    );
+    return { result, suspend, writes: calls.slice(start).filter((c) => c.action !== 'list') };
+  };
+  return { run, authorize };
+}
+
+describe('channel_webhooks tool', () => {
+  it('lists at once and never asks', async () => {
+    const { run, authorize } = fixture();
+    const { result, suspend } = await run({ action: 'list' });
+    expect(result).toEqual({ webhooks: [row] });
+    expect(suspend).not.toHaveBeenCalled();
+    expect(authorize).toHaveBeenCalled();
+  });
+
+  it('asks before every write and applies it only on Apply', async () => {
+    const { run } = fixture();
+    const add = { action: 'add', name: 'Alerts', instructions: 'Ping <!subteam^S1> on ```fire```' };
+    const asked = await run(add);
+    expect(asked.writes).toEqual([]);
+    const [payload] = asked.suspend.mock.calls[0] as unknown as [
+      { question: string; options: unknown[] },
+    ];
+    expect(payload.options).toEqual([{ label: 'Apply' }, { label: 'Cancel' }]);
+    expect(payload.question).toContain('Add the webhook "Alerts"');
+    expect(payload.question).toContain("```\nPing <!subteam^S1> on '''fire'''\n```");
+
+    const applied = await run(add, 'Apply');
+    expect(applied.suspend).not.toHaveBeenCalled();
+    expect(applied.writes).toEqual([{ ...add, id: undefined, enabled: undefined }]);
+
+    const cancelled = await run(add, 'No, call it Pager');
+    expect(cancelled.writes).toEqual([]);
+    expect(cancelled.result).toContain('did not apply');
+
+    for (const input of [
+      { action: 'edit', id: 'w1', instructions: 'Only failed deploys.' },
+      { action: 'switch', id: 'w1', enabled: false },
+      { action: 'delete', id: 'w1' },
+    ]) {
+      const write = await run(input);
+      expect(write.suspend).toHaveBeenCalledOnce();
+      expect(write.writes).toEqual([]);
+      expect((await run(input, 'apply')).writes).toHaveLength(1);
+    }
+  });
+
+  it('names the stored webhook, not the one the model gives', async () => {
+    const { run } = fixture();
+    const { suspend } = await run({ action: 'delete', id: 'w1', name: 'Something else' });
+    const [payload] = suspend.mock.calls[0] as unknown as [{ question: string }];
+    expect(payload.question).toContain('Delete the webhook "Deploys"?');
+    const { writes } = await run(
+      { action: 'edit', id: 'w1', name: ' ', instructions: 'New.' },
+      'Apply',
+    );
+    expect(writes).toEqual([
+      { action: 'edit', id: 'w1', name: undefined, instructions: 'New.', enabled: undefined },
+    ]);
+  });
+
+  it('refuses an unknown ID or a missing field without asking', async () => {
+    const { run } = fixture();
+    for (const input of [
+      { action: 'delete', id: 'nope' },
+      { action: 'add', name: 'Alerts' },
+      { action: 'edit', id: 'w1' },
+      { action: 'switch', id: 'w1' },
+    ]) {
+      const { result, suspend } = await run(input);
+      expect(result).toHaveProperty('error');
+      expect(suspend).not.toHaveBeenCalled();
+    }
+  });
+
+  it('stops when the run guard refuses', async () => {
+    const { run } = fixture('requester membership revoked');
+    await expect(run({ action: 'list' })).rejects.toThrow('requester membership revoked');
+  });
+});

@@ -31,6 +31,8 @@ describe('channel webhooks', () => {
   let members: Set<string>;
   let emails: Map<string, string>;
   let slackCalls: string[];
+  let ephemerals: URLSearchParams[];
+  let ephemeralError: string | null;
   let logs: string[];
 
   beforeEach(async () => {
@@ -38,6 +40,8 @@ describe('channel webhooks', () => {
     members = new Set([MEMBER]);
     emails = new Map([['jane@example.com', MEMBER]]);
     slackCalls = [];
+    ephemerals = [];
+    ephemeralError = null;
     logs = [];
     const slack = await listen(async (req, res) => {
       const method = (req.url ?? '').split('/').pop() ?? '';
@@ -57,6 +61,11 @@ describe('channel webhooks', () => {
       }
       if (method === 'conversations.members')
         return reply({ ok: true, members: [...members], response_metadata: {} });
+      if (method === 'chat.postEphemeral') {
+        if (ephemeralError) return reply({ ok: false, error: ephemeralError });
+        ephemerals.push(params);
+        return reply({ ok: true });
+      }
       reply({ ok: false, error: 'unknown_method' });
     });
     servers.push(slack.server);
@@ -456,6 +465,135 @@ describe('channel webhooks', () => {
     ).text();
     expect(document).not.toContain('First');
     expect(document).not.toContain(first.id);
+  });
+
+  describe('managed from a Slack thread', () => {
+    const THREAD = '1700000000.000100';
+    const manage = async (body: Record<string, unknown>, token = INTERNAL) => {
+      const response = await fetch(`${base}/internal/webhooks/manage`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          teamId: TEAM,
+          channelId: CHANNEL,
+          userId: MEMBER,
+          threadTs: THREAD,
+          ...body,
+        }),
+      });
+      return {
+        status: response.status,
+        body: (await response.json()) as { webhook: { id: string; enabled: boolean } } & Record<
+          string,
+          unknown
+        >,
+      };
+    };
+    const audits = async () =>
+      (
+        await store.all("SELECT actor, action FROM audit WHERE action LIKE 'webhook.%' ORDER BY at")
+      ).map((row) => `${row.actor} ${row.action}`);
+
+    it('adds a webhook as the requester and sends its URL only to them, in the thread', async () => {
+      expect((await manage({ action: 'list' }, 'wrong')).status).toBe(401);
+      const added = await manage({
+        action: 'add',
+        name: 'Deploys',
+        instructions: 'Post each deploy.',
+      });
+      expect(added.status).toBe(200);
+      const webhook = added.body.webhook;
+      expect(webhook).toEqual({
+        id: expect.any(String),
+        name: 'Deploys',
+        instructions: 'Post each deploy.',
+        enabled: true,
+        creatorUserId: MEMBER,
+      });
+      expect(JSON.stringify(added.body)).not.toContain('/hooks/');
+      expect(ephemerals).toHaveLength(1);
+      const sent = ephemerals[0]!;
+      expect([sent.get('channel'), sent.get('user'), sent.get('thread_ts')]).toEqual([
+        CHANNEL,
+        MEMBER,
+        THREAD,
+      ]);
+      const url = new RegExp(
+        `https://admin\\.example\\.com(/hooks/channel/${webhook.id}\\.[A-Za-z0-9_-]{43})`,
+      ).exec(sent.get('text') ?? '');
+      expect(url).not.toBeNull();
+      expect((await hook(url![1]!)).status).toBe(202);
+      expect((await manage({ action: 'list' })).body).toEqual({ webhooks: [webhook] });
+      expect(await audits()).toEqual([`slack:${TEAM}/${MEMBER} webhook.create`]);
+    });
+
+    it('removes a new webhook again when its URL cannot reach the requester', async () => {
+      ephemeralError = 'channel_not_found';
+      const added = await manage({
+        action: 'add',
+        name: 'Deploys',
+        instructions: 'Post each deploy.',
+      });
+      expect(added.status).toBe(502);
+      expect(await store.listWebhooks(TEAM, CHANNEL)).toEqual([]);
+    });
+
+    it('edits one field, switches and deletes a webhook of this channel only', async () => {
+      const { id, path } = await added();
+      const other = await added('Other');
+      const edited = await manage({ action: 'edit', id, instructions: 'Only firing alerts.' });
+      expect(edited.body.webhook).toMatchObject({
+        name: 'Alerts',
+        instructions: 'Only firing alerts.',
+      });
+      expect((await manage({ action: 'edit', id, name: 'Pages' })).body.webhook).toMatchObject({
+        name: 'Pages',
+        instructions: 'Only firing alerts.',
+      });
+      expect((await manage({ action: 'switch', id, enabled: false })).body.webhook.enabled).toBe(
+        false,
+      );
+      expect((await hook(path)).status).toBe(404);
+      expect((await manage({ action: 'switch', id })).status).toBe(400);
+      expect((await manage({ action: 'delete', id })).body).toEqual({ deleted: id });
+      expect((await manage({ action: 'delete', id })).status).toBe(404);
+      await store.setChannel('test', {
+        teamId: TEAM,
+        channelId: 'C0SECOND',
+        name: 'second',
+        isPrivate: false,
+        botMember: true,
+        enabled: true,
+      });
+      const elsewhere = await manage({ action: 'delete', id: other.id, channelId: 'C0SECOND' });
+      expect(elsewhere.status).toBe(404);
+      expect((await store.listWebhooks(TEAM, CHANNEL)).map((w) => w.id)).toEqual([other.id]);
+      expect(await audits()).toEqual([
+        'test webhook.create',
+        'test webhook.create',
+        `slack:${TEAM}/${MEMBER} webhook.update`,
+        `slack:${TEAM}/${MEMBER} webhook.update`,
+        `slack:${TEAM}/${MEMBER} webhook.disable`,
+        `slack:${TEAM}/${MEMBER} webhook.delete`,
+      ]);
+    });
+
+    it('refuses non-members, a disabled channel and malformed requests', async () => {
+      members.delete(MEMBER);
+      expect((await manage({ action: 'list' })).status).toBe(403);
+      members.add(MEMBER);
+      expect((await manage({ action: 'list', threadTs: 'nope' })).status).toBe(400);
+      expect((await manage({ action: 'rotate' })).status).toBe(400);
+      await store.setChannel('test', {
+        teamId: TEAM,
+        channelId: CHANNEL,
+        name: 'alerts',
+        isPrivate: false,
+        botMember: true,
+        enabled: false,
+      });
+      expect((await manage({ action: 'list' })).status).toBe(404);
+    });
   });
 
   it('removes webhooks and their deliveries with the saved channel', async () => {

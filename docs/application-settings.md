@@ -145,6 +145,24 @@ Analytics counts a webhook run as a run of its channel, without a thread.
 Switching a webhook off drops its waiting deliveries. Removing the saved
 channel or the workspace removes its webhooks.
 
+### From a Slack thread
+
+With `WEBHOOKS=on`, a channel member can also ask the bot in a channel thread
+to list, add, change, switch on or off, or delete the channel's webhooks
+(tool `channel_webhooks`). The bot writes the name and instructions from the
+conversation. Every change except a list waits for the requester's **Apply**
+button under a message that shows the exact change; the bot can't apply it
+itself. The tool is offered only in a person's own request, not to a bot
+sender, a follow-up, a fix run, a GitLab mention or the read-only turn after a
+stop.
+
+The settings service checks again that the channel is enabled and the
+requester a member, then writes as `slack:<team>/<user>` in the audit log. A
+webhook added this way runs as the requester. Its URL goes only to the
+requester, as a message in the thread that only they see; the model, the
+thread and the logs never get it. When that message can't be sent, the new
+webhook is removed again.
+
 ## Analytics
 
 **Analytics** shows how much the bot is used and what its model calls are
