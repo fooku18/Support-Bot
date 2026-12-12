@@ -1526,7 +1526,13 @@ describe('native startup command routing at the Socket Mode call site', () => {
 
     it('opens the form before it saves the vote, and thanks privately only without one', async () => {
       const { interact, calls, open, postEphemeral } = await setup();
+      let savedBeforeOpen = -1;
+      open.mockImplementationOnce(async () => {
+        savedBeforeOpen = of(calls, '/internal/channel-commands/feedback').length;
+        return { ok: true };
+      });
       await interact(vote('down'));
+      expect(savedBeforeOpen).toBe(0);
       expect(open).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           trigger_id: 'trigger-1',
@@ -1535,9 +1541,6 @@ describe('native startup command routing at the Socket Mode call site', () => {
             private_metadata: metadata,
           }),
         }),
-      );
-      expect(open.mock.invocationCallOrder[0]).toBeLessThan(
-        Math.max(...postEphemeral.mock.invocationCallOrder, Infinity),
       );
       expect(of(calls, '/internal/channel-commands/feedback')).toHaveLength(1);
       expect(postEphemeral).not.toHaveBeenCalled();
@@ -1584,7 +1587,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
     it('thanks privately when the answer offers nothing (again)', async () => {
       const { interact, responses, postMessage, postEphemeral } = await setup();
       responses.set('/agents/reanswer-offer', () => Response.json({ options: [] }));
-      await interact(submit('other'));
+      const ack = vi.fn();
+      await interact(submit('other'), ack);
+      expect(ack).toHaveBeenCalledExactlyOnceWith();
       expect(postMessage).not.toHaveBeenCalled();
       expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ user: 'U2', text: 'Thanks, your feedback was saved.' }),

@@ -267,7 +267,10 @@ interface Reanswer {
 export const reanswerEventId = (answerRunId: string) => `reanswer:${answerRunId}`;
 
 function foreignPress(input: NativeAgentInput) {
-  return input.reanswerBy !== undefined && input.reanswerBy !== input.userId;
+  return (
+    input.reanswerBy !== undefined &&
+    (input.reanswerBy !== input.userId || Boolean(input.authorBotId))
+  );
 }
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
@@ -1139,7 +1142,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const parentRunId =
           routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
         const generated =
-          parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null || !!mention;
+          parentRunId !== null ||
+          fixRunSlug(r.accepted.eventId) !== null ||
+          !!mention ||
+          r.accepted.reanswerOf !== undefined;
         let answer: string | undefined;
         if ('answer' in input) {
           const { suspended } = await readNativeRun(options.storage, r.run_id);
@@ -2679,6 +2685,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const model = cfg.modelPolicy.models.find((m) => m.key === target.key);
       return model ? [{ option, label: reanswerLabel(option as ReanswerOption, model) }] : [];
     });
+    if (!offered.length) return { options: [] };
     const claimed = await options.pool.query(
       `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id`,
       [answerRunId, REANSWER_OFFER, identity.userId],

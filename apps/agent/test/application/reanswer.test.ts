@@ -96,6 +96,7 @@ const PRESS = {
 function setup(
   state: {
     model?: string;
+    routed?: boolean;
     owner?: string;
     stopped?: boolean;
     edited?: boolean;
@@ -104,12 +105,14 @@ function setup(
     claimed?: boolean;
   } = {},
 ) {
-  const actions = () =>
-    state.model === undefined
+  const actions = () => [
+    ...(state.model === undefined
       ? [{ action: 'model:test' }]
       : state.model
         ? [{ action: state.model }]
-        : [];
+        : []),
+    ...(state.routed ? [{ action: 'coding-route' }] : []),
+  ];
   const answers = (sql: string) =>
     sql.includes("a.action LIKE 'model:%'")
       ? { rows: actions(), rowCount: actions().length }
@@ -205,6 +208,7 @@ describe('a press', () => {
     ],
     ['the answer was not delivered', { model: '' }, 'reanswer_unavailable'],
     ['a stop is open', { stopped: true }, 'reanswer_unavailable'],
+    ['the answer handed off to coding', { routed: true }, 'reanswer_unavailable'],
     ['the source was edited', { edited: true }, 'retry_source_unavailable'],
   ])('refuses when %s', async (_why, state, code) => {
     const s = setup(state);

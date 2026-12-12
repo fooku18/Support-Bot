@@ -1598,7 +1598,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       log.warn(
         `answer feedback reason refused reason=${error instanceof Error ? error.message : 'unknown'} run_id=${runId}`,
       );
-      return void (await notice('Your feedback could not be saved.'));
+      await notice('Your feedback could not be saved.');
+      return true;
     }
     const decision = decideMention(
       { type: 'app_mention', channel, user, ts: answerTs, thread_ts: rootTs, text: 'feedback' },
@@ -1618,7 +1619,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           `reanswer offer unavailable run_id=${runId} reason=${error instanceof NativeTransportRefusal ? error.code : 'unavailable'}`,
         );
       }
-    if (!offered.length) return void (await notice('Thanks, your feedback was saved.'));
+    if (!offered.length) {
+      await notice('Thanks, your feedback was saved.');
+      return true;
+    }
     await postReanswerOffer(installation.slack, {
       channel,
       threadTs: rootTs,
@@ -1627,7 +1631,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       reason,
       note,
       options: offered,
-    }).catch(() => log.warn(`reanswer offer not posted run_id=${runId}`));
+    }).catch(async () => {
+      log.warn(`reanswer offer not posted run_id=${runId}`);
+      await notice('Thanks, your feedback was saved.');
+    });
     return true;
   }
 
@@ -1643,7 +1650,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const { runId: answerRunId, event, user, request, action } = click;
     const option = action.action_id!.slice(REANSWER_ACTION.length + 1);
     const { reason, note } = reanswerValue(action.value)!;
-    const key = `${REANSWER_ACTION}:${answerRunId}`;
+    const key = `${REANSWER_ACTION}:${answerRunId}:${user}`;
     if (answering.has(key)) return true;
     answering.add(key);
     try {
