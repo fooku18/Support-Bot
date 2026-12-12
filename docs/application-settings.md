@@ -77,8 +77,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    organization) is never turned on or off by an invitation. If it is off,
    the bot says so in the channel, and an administrator turns it on under
    **Workspaces → \<workspace\> → Channels**. The same switch turns any
-   channel off; inviting the bot again turns a channel that is not shared
-   back on.
+   channel off or back on. Switching a channel off keeps the bot in it, so
+   only an invitation after the bot was removed turns a channel that is not
+   shared on again.
 3. Open the channel (its **Tools** page) and assign the tool instances it needs,
    one per kind. Instances are created on the workspace's **Tools** page.
    Without tools the bot answers from the thread and its instructions only.
