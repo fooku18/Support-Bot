@@ -148,12 +148,10 @@ CREATE INDEX channel_skills_by_skill ON channel_skills(team_id, skill_id)`);
     },
   },
   {
-    // A store that ran this change's pre-release numbering (0019 and 0020)
-    // already has both tables; IF NOT EXISTS lets it continue.
     name: '0020-feedback-reports',
     up: (db) => {
       const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
-      return db.exec(`CREATE TABLE IF NOT EXISTS feedback_grants (
+      return db.exec(`CREATE TABLE feedback_grants (
   grant_id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
   channel_id TEXT NOT NULL,
@@ -165,8 +163,8 @@ CREATE INDEX channel_skills_by_skill ON channel_skills(team_id, skill_id)`);
   entry_expires_at ${integer} NOT NULL DEFAULT 0,
   used_at ${integer}
 );
-CREATE INDEX IF NOT EXISTS feedback_grants_by_expiry ON feedback_grants(expires_at);
-CREATE TABLE IF NOT EXISTS feedback_reports (
+CREATE INDEX feedback_grants_by_expiry ON feedback_grants(expires_at);
+CREATE TABLE feedback_reports (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
   channel_id TEXT NOT NULL,
@@ -175,7 +173,7 @@ CREATE TABLE IF NOT EXISTS feedback_reports (
   body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 3000),
   created_at ${integer} NOT NULL
 );
-CREATE INDEX IF NOT EXISTS feedback_reports_by_time ON feedback_reports(created_at)`);
+CREATE INDEX feedback_reports_by_time ON feedback_reports(created_at)`);
     },
   },
 ];
