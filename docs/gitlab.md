@@ -357,7 +357,7 @@ On the workspace's **Connections** page, create an instance of kind **GitLab**:
 - the token. Paste it only into this form, never into chat, tickets or
   commits. After saving, the form shows only `set (v1)`.
 
-Then assign the instance on the **Tools** page of each channel that should
+Then assign the instance on the page of each channel that should
 use it. A channel has at most one GitLab instance; assigning another replaces
 it. The compiled policy grants `tool.use` on `gitlab` in those channels only
 (see [authorization.md](authorization.md)). Each environment has its own

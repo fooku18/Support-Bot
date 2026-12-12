@@ -430,7 +430,7 @@ export function createApp(deps: AppDeps): AdminApp {
 
   type ChannelSettings = Awaited<ReturnType<AdminStore['channelSettings']>>;
 
-  /** A channel's tools as the admin sees them and as the agent enforces them. */
+  /** A channel's settings and tools as its page shows them. */
   const channelToolsView = async (
     teamId: string,
     channelId: string,
@@ -542,6 +542,14 @@ export function createApp(deps: AppDeps): AdminApp {
 
   const parseRoleKey = (value: unknown): string | null | undefined =>
     value === undefined ? undefined : parseModelKey(value);
+
+  const lineEnds = (value: string): string => value.replace(/\r\n?/g, '\n');
+
+  const parseToggle = (value: unknown): boolean | undefined =>
+    value === undefined ? undefined : value === 'on';
+
+  const parseInstanceChoice = (value: unknown): string | null =>
+    value === 'none' || value === '' ? null : String(value);
 
   const parseEffort = (value: unknown): string | null | undefined => {
     if (value === undefined) return undefined;
@@ -1669,15 +1677,14 @@ export function createApp(deps: AppDeps): AdminApp {
         parts[2] === 'channels' &&
         channelId !== undefined &&
         CHANNEL_ID.test(channelId) &&
-        (parts[4] === 'tools' ||
-          parts[4] === 'model' ||
-          parts[4] === 'prompt' ||
-          parts[4] === 'replies' ||
-          parts[4] === 'webhooks')
+        (parts[4] === 'tools' || parts[4] === 'webhooks')
       ) {
         await requireChannel(teamId, channelId);
         const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
-        const channelPage = async (createdWebhookUrl: string | null) =>
+        const channelPage = async (
+          extra: { createdUrl?: string; draftPrompt?: string } = {},
+          status = 200,
+        ) =>
           htmlPage(
             res,
             channelToolsPage(
@@ -1690,18 +1697,20 @@ export function createApp(deps: AppDeps): AdminApp {
                 ...((await store.mcp.enabled()) && {
                   mcp: {
                     ...(await store.mcp.assignmentView(teamId, channelId)),
-                    servers: await store.mcp.list(teamId),
+                    servers: await store.mcp.listDetails(teamId),
                   },
                 }),
                 webhooks: {
                   rows: await store.listWebhooks(teamId, channelId),
-                  createdUrl: createdWebhookUrl,
+                  createdUrl: extra.createdUrl ?? null,
                 },
+                ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
             ),
+            status,
           );
         if (req.method === 'GET' && parts[4] === 'tools' && parts.length === 5) {
-          await channelPage(null);
+          await channelPage();
           return;
         }
         if (req.method === 'POST' && parts[4] === 'webhooks') {
@@ -1760,109 +1769,87 @@ export function createApp(deps: AppDeps): AdminApp {
           if (created === null) back(webhooksPath, 'ok', text);
           else {
             flash(session, 'ok', text);
-            await channelPage(created);
+            await channelPage({ createdUrl: created });
           }
           return;
         }
         if (req.method === 'POST' && parts[4] === 'tools' && parts.length === 5) {
-          await toolForm(channelToolsPath, () =>
-            store.transaction(async () => {
-              const current = new Map(
-                (await store.listChannelTools(teamId, channelId)).map((row) => [
-                  row.kind,
-                  row.instanceId,
-                ]),
-              );
-              const change: Partial<Record<ToolKind, string | null>> = {};
-              for (const kind of TOOL_KINDS) {
-                const value = req.body[`kind_${kind}`];
-                if (value === undefined) continue;
-                const wanted = value === 'none' || value === '' ? null : String(value);
-                if (wanted !== (current.get(kind) ?? null)) change[kind] = wanted;
-              }
-              const mcpKeys = Object.keys(req.body).filter((key) => key.startsWith('mcp_'));
-              if (req.body.mcpFingerprint !== undefined || mcpKeys.length) {
-                if (!(await store.mcp.enabled()))
-                  throw new StoreError(
-                    'Remote MCP servers are switched off. Reload the channel Tools page.',
-                    409,
-                  );
-                const document = await store.setChannelTools(actor, teamId, channelId, change, {
-                  ids: mcpKeys.map((key) => key.slice(4)),
-                  fingerprint: req.body.mcpFingerprint,
-                });
-                return `Tools saved (config v${document.version}).`;
-              }
-              if (Object.keys(change).length === 0) return 'No change.';
-              const document = await store.setChannelTools(actor, teamId, channelId, change);
-              return `Tools saved (config v${document.version}).`;
-            }),
-          );
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'model' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const document = (
-              await store.setChannelSettings(
-                actor,
-                teamId,
-                channelId,
-                req.body.fingerprint,
-                {
-                  model: parseModelKey(req.body.key),
-                  codingModel: parseRoleKey(req.body.codingKey),
-                  planningModel: parseRoleKey(req.body.planningKey),
-                  effort: parseEffort(req.body.effort),
-                },
-                config.models?.keys ?? null,
-              )
-            ).document;
-            return `Model saved (config v${document.version}).`;
-          });
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'prompt' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const document = (
-              await store.setChannelSettings(
-                actor,
-                teamId,
-                channelId,
-                req.body.fingerprint,
-                { prompt: req.body.reset === 'true' ? null : String(req.body.text ?? '') },
-                config.models?.keys ?? null,
-              )
-            ).document;
-            return `Prompt saved (config v${document.version}).`;
-          });
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'replies' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const result = await store.setChannelSettings(
+          const body = req.body;
+          try {
+            const kinds: Partial<
+              Record<ToolKind, { wanted: string | null; shown?: string | null }>
+            > = {};
+            for (const kind of TOOL_KINDS) {
+              const wanted = body[`kind_${kind}`];
+              const shown = body[`was_kind_${kind}`];
+              if (wanted !== undefined)
+                kinds[kind] = {
+                  wanted: parseInstanceChoice(wanted),
+                  ...(shown !== undefined && { shown: parseInstanceChoice(shown) }),
+                };
+            }
+            const mcpIds = Object.keys(body)
+              .filter((key) => key.startsWith('mcp_'))
+              .map((key) => key.slice(4));
+            const changed = await store.saveChannelForm(
               actor,
               teamId,
               channelId,
-              req.body.fingerprint,
               {
-                autoReplies: req.body.autoReplies === 'on',
-                newThreads: req.body.newThreads === 'on',
+                fingerprint: body.fingerprint,
+                settings: {
+                  model: parseRoleKey(body.key),
+                  planningModel: parseRoleKey(body.planningKey),
+                  codingModel: parseRoleKey(body.codingKey),
+                  effort: parseEffort(body.effort),
+                  prompt: body.prompt,
+                  autoReplies: parseToggle(body.autoReplies),
+                  newThreads: parseToggle(body.newThreads),
+                },
+                kinds,
+                ...((body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
+                  mcp: { ids: mcpIds, fingerprint: body.mcpFingerprint },
+                }),
               },
               config.models?.keys ?? null,
             );
-            return result.changed
-              ? `Answers without a mention saved (config v${result.document.version}).`
-              : 'No change.';
-          });
+            back(channelToolsPath, 'ok', changed ? 'Saved.' : 'No change.');
+          } catch (err) {
+            if (!(
+              err instanceof ToolKindError ||
+              err instanceof CompileError ||
+              err instanceof HttpError ||
+              (err instanceof StoreError && err.status < 500)
+            ))
+              throw err;
+            const message = /[.!?]$/.test(err.message) ? err.message : `${err.message}.`;
+            flash(
+              session,
+              'err',
+              `${message} Your instructions are kept; everything else shows the current settings. Check and save again.`,
+            );
+            await channelPage(
+              typeof body.prompt === 'string' &&
+                (typeof body.was_prompt !== 'string' ||
+                  lineEnds(body.prompt) !== lineEnds(body.was_prompt))
+                ? { draftPrompt: body.prompt }
+                : {},
+              err instanceof HttpError || err instanceof StoreError
+                ? err.status
+                : err instanceof CompileError
+                  ? 409
+                  : 400,
+            );
+          }
           return;
         }
       }
       if (parts[2] === 'channels' && channelId !== undefined && CHANNEL_ID.test(channelId)) {
-        const channelsPath = `/workspaces/${teamId}/channels`;
+        const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
           adminOnly('reset a channel');
           await store.deleteChannel(actor, teamId, channelId);
-          back(channelsPath, 'ok', 'Saved channel removed.');
+          back(`/workspaces/${teamId}/channels`, 'ok', 'Channel reset.');
           return;
         }
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'test') {
@@ -1871,7 +1858,7 @@ export function createApp(deps: AppDeps): AdminApp {
           const isTest = req.body.test === 'true';
           await store.setChannelTest(actor, teamId, channelId, isTest);
           back(
-            channelsPath,
+            channelToolsPath,
             'ok',
             isTest ? 'Channel marked as a test channel.' : 'Channel is no longer a test channel.',
           );
@@ -1880,11 +1867,7 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
-          back(
-            channelsPath,
-            'ok',
-            `Channel ${enabled ? 'enabled' : 'disabled'} (config v${(await store.currentDocument())?.version}).`,
-          );
+          back(channelToolsPath, 'ok', `Channel turned ${enabled ? 'on' : 'off'}.`);
           return;
         }
       }

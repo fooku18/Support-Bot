@@ -80,7 +80,7 @@ token can see, at most 200) and the token. The host is always
 `api.cloudflare.com`. Paste the token only into this form, never into chat,
 tickets or commits; afterwards the form shows only `set (v1)`.
 
-Assign the instance on the **Tools** page of each channel that should use it.
+Assign the instance on the page of each channel that should use it.
 The compiled policy grants `tool.use` and `mcp.use` on `cloudflare` in those
 channels only (see [authorization.md](authorization.md)).
 
