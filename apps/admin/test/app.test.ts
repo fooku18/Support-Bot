@@ -1028,15 +1028,17 @@ describe('admin app', () => {
       const samId = (await store.adminByName('sam@example.com'))!.id;
       const aliceId = (await store.adminByName('alice'))!.id;
       const csrf = await csrfOf(alice);
-      expect((await request(`/admins/${janeId}`, alice, { csrf, admin: 'true' })).status).toBe(303);
-      expect((await request(`/admins/${aliceId}`, alice, { csrf, admin: 'false' })).status).toBe(
-        400,
+      expect((await request(`/admins/${janeId}/role`, alice, { csrf, admin: 'true' })).status).toBe(
+        303,
       );
+      expect(
+        (await request(`/admins/${aliceId}/role`, alice, { csrf, admin: 'false' })).status,
+      ).toBe(400);
       const janePage = await request('/admins', jane);
       expect(janePage.status).toBe(200);
       const janeCsrf = await csrfOf(jane);
       expect(
-        (await request(`/admins/${janeId}`, jane, { csrf: janeCsrf, admin: 'false' })).status,
+        (await request(`/admins/${janeId}/role`, jane, { csrf: janeCsrf, admin: 'false' })).status,
       ).toBe(400);
       expect(
         (await request(`/admins/${samId}`, jane, { csrf: janeCsrf, disabled: 'true' })).status,

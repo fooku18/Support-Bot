@@ -172,7 +172,7 @@ type Session = {
   id: string;
   admin: AdminUser | null;
   csrf: string;
-  accountId?: number;
+  account?: AdminUser;
   member?: string;
 };
 const actorName = (session: Session) =>
@@ -198,22 +198,21 @@ export function createApp(deps: AppDeps): AdminApp {
     config.oidc === null
       ? null
       : new OidcClient(config.oidc, `${config.publicUrl}/login/oidc/callback`);
-  const sso = oidc !== null;
+  const signIn = () => ({ sso: oidc !== null, passwordLogin: config.passwordLogin });
   const resolveAccount = async (cookie: string | undefined): Promise<Session | null> => {
     const found = await sessions.resolve(cookie);
     if (found === null) return null;
     const account = found.admin;
-    const viaSso = account.name.includes('@');
-    const allowed = viaSso
+    const allowed = account.sso
       ? config.oidc !== null && emailAllowed(account.name, config.oidc.emailDomains)
       : config.passwordLogin;
     if (!allowed) return null;
     return {
       id: found.id,
       csrf: found.csrf,
-      accountId: account.id,
+      account,
       admin: account.admin ? account : null,
-      ...(viaSso && { member: account.name }),
+      ...(account.sso && { member: account.name }),
     };
   };
   const resolveSession = async (header: string | undefined): Promise<Session | null> => {
@@ -1992,10 +1991,16 @@ export function createApp(deps: AppDeps): AdminApp {
       const adminId = /^\/admins\/(\d+)$/.exec(req.path);
       if (req.method === 'POST' && adminId !== null) {
         const id = Number(adminId[1]);
-        if (id === session.admin.id) throw new HttpError(400, 'you cannot change your own account');
-        if (req.body.admin === undefined)
-          await store.setAdminDisabled(actor, id, req.body.disabled === 'true');
-        else await store.setAdminRole(actor, id, req.body.admin === 'true');
+        if (id === session.admin.id) throw new HttpError(400, 'you cannot disable yourself');
+        await store.setAdminDisabled(actor, id, req.body.disabled === 'true');
+        back('/admins', 'ok', 'Account updated.');
+        return;
+      }
+      const roleId = /^\/admins\/(\d+)\/role$/.exec(req.path);
+      if (req.method === 'POST' && roleId !== null) {
+        const id = Number(roleId[1]);
+        if (id === session.admin.id) throw new HttpError(400, 'you cannot change your own role');
+        await store.setAdminRole(actor, id, req.body.admin === 'true');
         back('/admins', 'ok', 'Account updated.');
         return;
       }
@@ -2153,7 +2158,7 @@ export function createApp(deps: AppDeps): AdminApp {
         }
         const email = await oidc.finish(code, flow);
         const account = await store.ssoAccount(email);
-        const cookie = account.disabled ? null : await sessions.create(account);
+        const cookie = await sessions.create(account);
         if (cookie === null) throw new OidcError('account_disabled');
         const local = await sessions.resolve(jar[SESSION_COOKIE]);
         if (local !== null) await sessions.destroy(local.id);
@@ -2170,18 +2175,14 @@ export function createApp(deps: AppDeps): AdminApp {
             ? 'Your account is disabled. Ask an admin to enable it.'
             : 'Single sign-on failed. Try again.';
         const notice = { kind: 'err' as const, text };
-        htmlPage(
-          res,
-          loginPage({ adminName: null, csrf: null, notice }, false, sso, config.passwordLogin),
-          401,
-        );
+        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, signIn()), 401);
       }
       return;
     }
     if (req.path === '/login') {
       if (req.method === 'GET') {
         const bootstrap = config.passwordLogin && (await store.adminCount()) === 0;
-        htmlPage(res, loginPage(await pageContext(null), bootstrap, sso, config.passwordLogin));
+        htmlPage(res, loginPage(await pageContext(null), { ...signIn(), bootstrap }));
         return;
       }
       if (req.method === 'POST') {
@@ -2200,12 +2201,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 : 'Wrong name or password.';
           htmlPage(
             res,
-            loginPage(
-              { adminName: null, csrf: null, notice: { kind: 'err', text } },
-              false,
-              sso,
-              true,
-            ),
+            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, signIn()),
             401,
           );
           return;
@@ -2229,11 +2225,11 @@ export function createApp(deps: AppDeps): AdminApp {
       throw new HttpError(401, 'sign in first');
     }
     if (req.path === '/logout' && req.method === 'POST') {
-      if (session.accountId === undefined) throw new HttpError(401, 'sign in first');
+      if (session.account === undefined) throw new HttpError(401, 'sign in first');
       if (!safeEqual(String(req.body.csrf ?? ''), session.csrf))
         throw new HttpError(403, 'invalid form token');
       await sessions.destroy(session.id);
-      await store.audit(actorName(session), 'admin.logout', session.member ?? session.admin!.name);
+      await store.audit(actorName(session), 'admin.logout', session.account.name);
       redirect(res, '/login', { 'set-cookie': clearCookies() });
       return;
     }
@@ -2325,7 +2321,7 @@ export function createApp(deps: AppDeps): AdminApp {
   return Object.assign(handler, {
     resolveSession: async (cookieHeader: string | undefined) => {
       const session = await resolveSession(cookieHeader);
-      return session === null ? null : { id: session.id, adminId: session.accountId ?? null };
+      return session === null ? null : { id: session.id, adminId: session.account?.id ?? null };
     },
   });
 }

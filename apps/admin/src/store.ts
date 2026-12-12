@@ -126,6 +126,7 @@ export interface AdminUser {
   passwordHash: string;
   disabled: boolean;
   admin: boolean;
+  sso: boolean;
   lastLoginAt: number | null;
 }
 
@@ -2180,8 +2181,7 @@ export class AdminStore {
     await this.transaction(async () => {
       const account = await this.adminById(id);
       if (account === null) throw new StoreError('unknown account', 404);
-      if (!account.name.includes('@'))
-        throw new StoreError('only single sign-on accounts can change role', 400);
+      if (!account.sso) throw new StoreError('only single sign-on accounts can change role', 400);
       await this.run(
         'UPDATE admin_users SET admin = ?, updated_at = ? WHERE id = ?',
         admin ? 1 : 0,
@@ -2531,6 +2531,7 @@ function adminFromRow(row: Row): AdminUser {
     passwordHash: String(row.password_hash),
     disabled: Number(row.disabled) === 1,
     admin: Number(row.admin) === 1,
+    sso: String(row.name).includes('@'),
     lastLoginAt: row.last_login_at == null ? null : Number(row.last_login_at),
   };
 }

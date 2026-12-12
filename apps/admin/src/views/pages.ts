@@ -62,9 +62,11 @@ const DAY_MS = 86_400_000;
 
 export function loginPage(
   context: PageContext,
-  bootstrap: boolean,
-  sso = false,
-  passwordLogin = true,
+  {
+    bootstrap = false,
+    sso,
+    passwordLogin,
+  }: { bootstrap?: boolean; sso: boolean; passwordLogin: boolean },
 ): string {
   return page(
     'Sign in',
@@ -1665,8 +1667,30 @@ export function adminsPage(
 ): string {
   const self = accounts.find((row) => row.id === selfId);
   const rows = accounts.map((row) => {
-    const sso = row.name.includes('@');
     const own = row.id === selfId;
+    const actions = own
+      ? []
+      : [
+          row.sso && !row.disabled
+            ? postButton(
+                `/admins/${row.id}/role`,
+                row.admin ? 'Remove admin' : 'Make admin',
+                context.csrf,
+                { admin: row.admin ? 'false' : 'true' },
+                'quiet',
+              )
+            : null,
+          postButton(
+            `/admins/${row.id}`,
+            row.disabled ? 'Enable' : 'Disable',
+            context.csrf,
+            { disabled: row.disabled ? 'false' : 'true' },
+            row.disabled ? 'primary' : 'quiet',
+            row.disabled
+              ? { icon: 'enable', iconOnly: true, tone: 'go' }
+              : { icon: 'disable', iconOnly: true, tone: 'stop' },
+          ),
+        ].filter((action) => action !== null);
     return html`<div class="row">
       <span class="row-ic">${initials(row.name)}</span>
       <div class="row-main">
@@ -1675,7 +1699,7 @@ export function adminsPage(
         </div>
         <div class="row-meta">
           <span
-            >${sso ? 'Single sign-on' : signIn.passwordLogin ? 'Password' : 'Password sign-in is off'}</span
+            >${row.sso ? 'Single sign-on' : signIn.passwordLogin ? 'Password' : 'Password sign-in is off'}</span
           >
           <span
             >${row.lastLoginAt === null ? 'Never signed in' : `Last signed in ${time(row.lastLoginAt)}`}</span
@@ -1691,32 +1715,7 @@ export function adminsPage(
               >`
         }
       </div>
-      <div class="row-actions">
-        ${
-          own
-            ? html``
-            : html`${
-                sso && !row.disabled
-                  ? postButton(
-                      `/admins/${row.id}`,
-                      row.admin ? 'Remove admin' : 'Make admin',
-                      context.csrf,
-                      { admin: row.admin ? 'false' : 'true' },
-                      'quiet',
-                    )
-                  : ''
-              }${postButton(
-                `/admins/${row.id}`,
-                row.disabled ? 'Enable' : 'Disable',
-                context.csrf,
-                { disabled: row.disabled ? 'false' : 'true' },
-                row.disabled ? 'primary' : 'quiet',
-                row.disabled
-                  ? { icon: 'enable', iconOnly: true, tone: 'go' }
-                  : { icon: 'disable', iconOnly: true, tone: 'stop' },
-              )}`
-        }
-      </div>
+      <div class="row-actions">${actions}</div>
     </div>`;
   });
   const forms = [
@@ -1739,7 +1738,7 @@ export function adminsPage(
           </form>
         </details>`
       : null,
-    self !== undefined && !self.name.includes('@') && signIn.passwordLogin
+    self !== undefined && !self.sso && signIn.passwordLogin
       ? html`<details class="disclose">
           <summary>${icon('tokens')}Change your password</summary>
           <form class="stack" method="post" action="/admins/password">
