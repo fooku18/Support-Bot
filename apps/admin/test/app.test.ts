@@ -23,6 +23,7 @@ interface Fake {
   memberChannels: Set<string>;
   /** Methods answering 429 (with this Retry-After) for their next N calls. */
   rateLimits: Map<string, { remaining: number; retryAfter: string }>;
+  botsInfoHold: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -44,6 +45,14 @@ async function fakeSlack(): Promise<Fake> {
   const calls: string[] = [];
   const memberChannels = new Set(['C0GENERAL']);
   const rateLimits = new Map<string, { remaining: number; retryAfter: string }>();
+  const fake: Fake = {
+    url: '',
+    calls,
+    memberChannels,
+    rateLimits,
+    botsInfoHold: Promise.resolve(),
+    close: async () => undefined,
+  };
   const channels: Record<
     string,
     { id: string; name: string; is_private: boolean; is_ext_shared?: boolean }
@@ -104,15 +113,19 @@ async function fakeSlack(): Promise<Fake> {
         },
       });
     }
+    if (method === 'bots.info') {
+      await fake.botsInfoHold;
+      const name = { B0SENDER: '<Sender> bot', B0SLOW: 'Slow bot' }[params.get('bot') ?? ''];
+      if (name === undefined) return reply({ ok: false, error: 'bot_not_found' });
+      return reply({ ok: true, bot: { name } });
+    }
     reply({ ok: false, error: 'unknown_method' });
   });
-  return {
+  Object.assign(fake, {
     url: `${url}/api/`,
-    calls,
-    memberChannels,
-    rateLimits,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
-  };
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  });
+  return fake;
 }
 
 describe('admin app', () => {
@@ -1510,11 +1523,19 @@ describe('admin app', () => {
       { botId: 'B0FEED', channelIds: [], allChannels: true },
     ]);
     expect(saved.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
-    const listed = await (
-      await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } })
-    ).text();
+    slack.calls.length = 0;
+    const defaults = await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(defaults.status).toBe(200);
+    const listed = await defaults.text();
     for (const botId of ['B0SENDER', 'B0ALERT', 'B0FEED']) expect(listed).toContain(botId);
+    expect(listed).toContain('&lt;Sender&gt; bot <span class="id">B0SENDER</span>');
+    expect(listed).not.toContain('<Sender>');
+    expect(listed).toContain('#general');
+    expect(listed).toContain('C0ALERTS, C0OPS');
     expect(listed).toContain('all channels');
+    expect(slack.calls.filter((method) => method === 'bots.info')).toHaveLength(3);
+    await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(slack.calls.filter((method) => method === 'bots.info')).toHaveLength(3);
     const removed = await fetch(`${senders}/B0ALERT/delete`, form({ csrf }, cookie));
     expect(removed.status).toBe(303);
     expect(removed.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
@@ -1525,6 +1546,26 @@ describe('admin app', () => {
       (entry) => entry.action === 'installation.trustedBotSenders',
     );
     expect(audit?.actor).toBe('alice');
+
+    let release = (): void => undefined;
+    slack.botsInfoHold = new Promise<void>((resolve) => (release = resolve));
+    const slowForm = { botId: 'B0SLOW', channelIds: 'C0GENERAL', csrf };
+    expect((await fetch(senders, form(slowForm, cookie))).status).toBe(303);
+    const started = Date.now();
+    const waiting = await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(waiting.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    const waitingText = await waiting.text();
+    expect(waitingText).toContain('B0SLOW');
+    expect(waitingText).not.toContain('Slow bot');
+    release();
+    await vi.waitFor(
+      async () =>
+        expect(
+          await (await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } })).text(),
+        ).toContain('Slow bot <span class="id">B0SLOW</span>'),
+      { timeout: 5_000 },
+    );
   });
 
   describe('tool instances', () => {
@@ -2480,7 +2521,18 @@ describe('admin app', () => {
         'Not assigned',
       ])
         expect(channelPage).not.toContain(gone);
-      expect(channelPage).toContain('GitLab (renamed)');
+      expect(channelPage).toContain('GitLab (renamed) (gitlab.example.com)');
+      const relabel = async (label: string) =>
+        await form(
+          `/workspaces/T0TEAM1/tools/${gitlab.id}`,
+          { csrf, label, host: 'gitlab.example.com' },
+          cookie,
+        );
+      expect((await relabel('GitLab (GitLab.Example.com)')).status).toBe(303);
+      const hostOnce = await page(channelPath);
+      expect(hostOnce).toContain('GitLab (GitLab.Example.com)');
+      expect(hostOnce).not.toContain('(gitlab.example.com)');
+      await relabel('GitLab (renamed)');
       expect(channelPage).toContain('switch for coding');
       expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
       await save({ autoReplies: 'off', newThreads: 'on' });

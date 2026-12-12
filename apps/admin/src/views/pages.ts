@@ -1070,14 +1070,21 @@ export function defaultsPage(
   installation: Installation,
   model: ModelView,
   prompt: PromptView,
+  names: ReadonlyMap<string, string>,
 ): string {
   const base = `/workspaces/${installation.teamId}`;
   const admin = context.visitor !== true;
   const senders = installation.trustedBotSenders.map(
     (sender) =>
       html`<div class="row">
-        <span class="id">${sender.botId}</span>
-        <span>${sender.allChannels ? 'all channels' : sender.channelIds.join(', ')}</span>
+        <span>${names.get(sender.botId) ?? ''} <span class="id">${sender.botId}</span></span>
+        <span
+          >${
+            sender.allChannels
+              ? 'all channels'
+              : sender.channelIds.map((id) => (names.has(id) ? `#${names.get(id)}` : id)).join(', ')
+          }</span
+        >
         ${
           admin
             ? confirmButton(
@@ -1356,7 +1363,7 @@ function kindChoice(
   if (options.length === 0) return html``;
   const selected = assigned?.instanceId ?? null;
   const optionText = (row: ToolInstance) =>
-    `${row.label}${row.host === null ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
+    `${row.label}${row.host === null || row.label.toLowerCase().includes(row.host.toLowerCase()) ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
   if (options.length === 1) {
     const only = options[0]!;
     return html`<div class="choice">

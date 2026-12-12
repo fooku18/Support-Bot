@@ -256,7 +256,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** In Application Settings, open **Workspaces → workspace → Defaults**.
 - **Source of truth.** [Workspace defaults](application-settings.md#workspace-defaults) · [Authorization](authorization.md#model-and-instructions).
 - **Prerequisites.** A paired workspace and an administrator account; members and guests only read the page.
-- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "only admins"` covers the `403` for guests and members on the six administrator-only forms with the store unchanged, a member's channel save, the read-only page and the administrator's forms and redirects. [App tests](../apps/admin/test/app.test.ts)
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "only admins"` covers the `403` for guests and members on the six administrator-only forms with the store unchanged, a member's channel save, the read-only page and the administrator's forms and redirects. `-t "escapes Slack names"` covers trusted senders shown with their bot and channel names, the ID where Slack fails or the channel is unknown, and one `bots.info` call per sender within the cache time. [App tests](../apps/admin/test/app.test.ts) · [Slack tests](../apps/admin/test/slack.test.ts)
 
   **Live acceptance.** No gateway scenario applies. Open the page on the test instance as an administrator and as a member.
 

@@ -157,7 +157,8 @@ before its own, and the workspace model, effort, planning and coding models,
 which a channel without its own uses. The same page lists the trusted bot
 senders: bots the assistant treats as a person in their listed channels, such
 as the live-test harness or an alert bot that opens threads in a channel that
-answers every new thread.
+answers every new thread. Their bot and channel names come from Slack; an ID
+shows where a name is unknown.
 
 Anyone who can open the settings UI can read the page. Only administrators
 change it; members and guests see the values read-only.
