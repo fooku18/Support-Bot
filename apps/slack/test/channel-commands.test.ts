@@ -14,7 +14,7 @@ import {
   splitPrompt,
   receiptBlocks,
 } from '../src/channel-commands.js';
-import { withoutTrailingAttribution } from '../src/generated/channel-commands.js';
+import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { Installation } from '../src/installations.js';
 import { handleEnvelope } from '../src/receiver.js';
 function setup() {
@@ -395,55 +395,57 @@ describe('written feedback', () => {
     });
   });
 
-  it('cuts a draft longer than the command limit before asking the admin', async () => {
-    const { handler, request, installation, event } = setup();
-    request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
-    // The cut would split the emoji's surrogate pair; the lone half is dropped.
-    const prefix = '<@UBOT> !feedback ';
-    const text = prefix + 'x'.repeat(16000 - prefix.length - 1) + '😀' + 'y'.repeat(100);
-    await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
-    const sent = request.mock.calls[0]?.[1] as { text: string };
-    expect(sent.text).toHaveLength(15999);
-    expect(sent.text.endsWith('x')).toBe(true);
-  });
-
-  it('removes the attribution before it cuts a long draft, not a fragment of it', async () => {
-    const { handler, request, installation, event } = setup();
-    request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
+  describe('a message longer than the command limit', () => {
     const attribution = '\n*Sent using* <@UAPP|Claude>';
-    const send = async (text: string) => {
-      request.mockClear();
+    // What the adapter sends, and the draft the admin reads from it.
+    const sendLong = async (text: string) => {
+      const { handler, request, installation, event } = setup();
+      request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
       await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
       const sent = (request.mock.calls[0]?.[1] as { text: string }).text;
-      // The admin classifies the sent text again: it must find nothing left to remove.
-      expect(withoutTrailingAttribution(sent)).toBe(sent);
-      return sent;
+      expect(sent.length).toBeLessThanOrEqual(16000);
+      const read = classifyChannelCommand(sent, 'UBOT');
+      expect(read).toMatchObject({ kind: 'feedback' });
+      return { sent, draft: (read as { text: string }).text };
     };
-    // Only the attribution pushes the message over the limit: the whole draft is kept.
-    const fits = '<@UBOT> !feedback '.padEnd(15995, 'x');
-    expect(await send(fits + attribution)).toBe(fits);
-    // Over the limit without it: cut, and no part of the attribution is left.
-    const long = '<@UBOT> !feedback '.padEnd(17000, 'x');
-    expect(await send(long + attribution)).toBe(long.slice(0, 16000));
-    // Without an app attribution, the cut ends right after text the person
-    // wrote that looks like one: its `>` goes, so the admin keeps it as text.
-    const literal = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
-    expect(literal).toHaveLength(16000);
-    expect(await send(literal + ' more')).toBe(literal.slice(0, -1));
-    // The cut lands in the whitespace after such text, with a label and CRLF.
-    const labelled = '<@UBOT> !feedback '.padEnd(15972, 'x') + '\r\nSent using <@UAPP|App>';
-    expect(labelled).toHaveLength(15996);
-    const spaced = labelled + '\r\n  ' + 'y'.repeat(50);
-    expect(spaced.slice(0, 16000).trimEnd()).toBe(labelled);
-    expect(await send(spaced)).toBe(labelled.slice(0, -1));
-    // A message at the limit is sent unchanged, even with an attribution.
-    const atLimit = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
-    request.mockClear();
-    await handler.mention({ ...event, text: atLimit }, 'Ev1', installation, vi.fn());
-    expect((request.mock.calls[0]?.[1] as { text: string }).text).toBe(atLimit);
-    // Two attributions: only the app's own last one is removed.
-    const twice = '<@UBOT> !feedback '.padEnd(15970, 'x') + ' *Sent using* <@UAPP>';
-    expect(await send(twice + attribution)).toBe(twice.slice(0, -1));
+    const room = 16000 - '<@UBOT> !feedback '.length - '\nSent using <@UBOT>'.length;
+
+    it('sends a message at the limit unchanged, attribution included', async () => {
+      const atLimit = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
+      expect(atLimit).toHaveLength(16000);
+      const { sent, draft } = await sendLong(atLimit);
+      expect(sent).toBe(atLimit);
+      expect(draft).toBe('x'.repeat(15979 - 18));
+    });
+
+    it('cuts the draft, without a fragment of the app attribution', async () => {
+      const { draft } = await sendLong('<@UBOT> !feedback ' + 'x'.repeat(17000) + attribution);
+      expect(draft).toBe('x'.repeat(room));
+    });
+
+    it('drops a lone surrogate half at the cut', async () => {
+      const text = '<@UBOT> !feedback ' + 'x'.repeat(room - 1) + '😀' + 'y'.repeat(100);
+      const { draft } = await sendLong(text);
+      expect(draft).toBe('x'.repeat(room - 1));
+    });
+
+    it('keeps text the person wrote that looks like an attribution', async () => {
+      const literal = ' *Sent using* <@UAPP>';
+      // Whitespace before the command is not part of the draft and is not sent.
+      const spaced = `<@UBOT>${' '.repeat(16000)}!feedback slow answers${literal} more`;
+      expect(spaced.length).toBeGreaterThan(16000);
+      expect((await sendLong(spaced + attribution)).draft).toBe(`slow answers${literal} more`);
+      // At the very end of the cut draft, followed by whitespace with CRLF.
+      const ending = 'x'.repeat(room - literal.length) + literal;
+      const cut = `<@UBOT> !feedback ${ending}\r\n  ${'y'.repeat(100)}`;
+      expect(cut.length).toBeGreaterThan(16000);
+      expect((await sendLong(cut)).draft).toBe(ending);
+      // Two attributions: only the app's own last one goes.
+      const twice = 'x'.repeat(16000) + literal;
+      expect((await sendLong(`<@UBOT> !feedback ${twice}${attribution}`)).draft).toBe(
+        twice.slice(0, room),
+      );
+    });
   });
 
   it('opens the prefilled form only from the private entry in its channel', async () => {
