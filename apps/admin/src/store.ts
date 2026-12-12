@@ -2128,6 +2128,11 @@ export class AdminStore {
     }));
   }
 
+  /** Deletes expired feedback grants, and with them unsent drafts. */
+  async pruneFeedbackGrants(now = Date.now()): Promise<number> {
+    return await this.run('DELETE FROM feedback_grants WHERE expires_at <= ?', now);
+  }
+
   /** The newest written feedback reports of every workspace and channel. */
   async feedbackReports(limit = 50): Promise<FeedbackReport[]> {
     const rows = await this.all(

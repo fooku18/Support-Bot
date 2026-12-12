@@ -318,7 +318,7 @@ export class ChannelCommands {
       } else if (command.kind === 'feedback') {
         // The draft stays here: a button value holds at most 2,000 characters.
         const grant = randomUUID();
-        await this.store.run('DELETE FROM feedback_grants WHERE expires_at<=?', this.now());
+        await this.store.pruneFeedbackGrants(this.now());
         await this.store.run(
           'INSERT INTO feedback_grants(grant_id,team_id,channel_id,user_id,thread_ts,draft,epoch,expires_at) VALUES(?,?,?,?,?,?,?,?)',
           grant,
@@ -713,7 +713,8 @@ export class ChannelCommands {
           503,
         );
       const consumed = await this.store.run(
-        'UPDATE feedback_grants SET used_at=? WHERE grant_id=? AND team_id=? AND user_id=? AND epoch=? AND used_at IS NULL AND expires_at>?',
+        // The report holds the text now; the grant keeps no copy of the draft.
+        "UPDATE feedback_grants SET used_at=?,draft='' WHERE grant_id=? AND team_id=? AND user_id=? AND epoch=? AND used_at IS NULL AND expires_at>?",
         this.now(),
         grantId,
         team,

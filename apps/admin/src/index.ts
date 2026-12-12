@@ -47,8 +47,8 @@ async function main(): Promise<void> {
       `admin service listening port=${config.port} cost_retention_days=${config.costRetentionDays}`,
     );
   });
-  // Cost ledger retention: at
-  // startup and hourly; a pass that deletes rows is audited by the store.
+  // Cost ledger retention and expired feedback grants: at startup and hourly;
+  // a pass that deletes ledger rows is audited by the store.
   const prune = async (): Promise<void> => {
     try {
       const pruned = await store.pruneCosts(config.costRetentionDays);
@@ -57,6 +57,12 @@ async function main(): Promise<void> {
       }
     } catch (err) {
       console.error(`cost ledger prune failed: ${err instanceof Error ? err.name : 'error'}`);
+    }
+    // Unsent `!feedback` drafts live only as long as their private entry.
+    try {
+      await store.pruneFeedbackGrants();
+    } catch (err) {
+      console.error(`feedback grant prune failed: ${err instanceof Error ? err.name : 'error'}`);
     }
   };
   void prune();

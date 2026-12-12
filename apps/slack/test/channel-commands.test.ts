@@ -394,6 +394,18 @@ describe('written feedback', () => {
     });
   });
 
+  it('cuts a draft longer than the command limit before asking the admin', async () => {
+    const { handler, request, installation, event } = setup();
+    request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
+    // The cut would split the emoji's surrogate pair; the lone half is dropped.
+    const prefix = '<@UBOT> !feedback ';
+    const text = prefix + 'x'.repeat(16000 - prefix.length - 1) + '😀' + 'y'.repeat(100);
+    await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
+    const sent = request.mock.calls[0]?.[1] as { text: string };
+    expect(sent.text).toHaveLength(15999);
+    expect(sent.text.endsWith('x')).toBe(true);
+  });
+
   it('opens the prefilled form only from the private entry in its channel', async () => {
     const { handler, request, installation, webClient } = setup();
     request.mockResolvedValue({ grant: 'grant-id', draft: 'slow answers' });
@@ -503,7 +515,24 @@ describe('written feedback', () => {
       response_action: 'errors',
       errors: { feedback: expect.stringContaining('stored only once') },
     });
+    request.mockRejectedValueOnce(new CommandError(500, 'database is locked'));
+    await handler.interaction({ type: 'interactive', ack, body: submission('x') }, installation);
+    expect(ack).toHaveBeenLastCalledWith({
+      response_action: 'errors',
+      errors: { feedback: expect.stringContaining('stored only once') },
+    });
     expect(webClient.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('shows an upstream failure on open as a retry hint, not its message', async () => {
+    const { handler, request, installation, webClient } = setup();
+    request.mockRejectedValue(new CommandError(502, 'upstream detail'));
+    await handler.interaction({ type: 'interactive', ack: vi.fn(), body: click({}) }, installation);
+    expect(webClient.chat.postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Could not open the feedback form in time; try the button again.',
+      }),
+    );
   });
 });
 

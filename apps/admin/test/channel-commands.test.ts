@@ -759,6 +759,24 @@ describe('written feedback', () => {
     await commands.feedbackReport(grant!, 'T1', 'U1', 'tab\tand\nnewline ok', deadline());
     expect((await store.feedbackReports())[0]!.text).toBe('tab\tand\nnewline ok');
   });
+  it('deletes the draft once sent and prunes expired drafts', async () => {
+    const { store, commands, source } = await setup();
+    const sent = (await commands.execute(source('!feedback private draft'))).grant!;
+    await commands.feedbackReport(sent, 'T1', 'U1', 'sent text', deadline());
+    expect(await store.get('SELECT draft FROM feedback_grants WHERE grant_id=?', sent)).toEqual({
+      draft: '',
+    });
+    const unsent = (await commands.execute(source('!feedback never sent'))).grant!;
+    const row = await store.get('SELECT expires_at FROM feedback_grants WHERE grant_id=?', unsent);
+    const expiry = Number(row!.expires_at);
+    await store.pruneFeedbackGrants(expiry - 1);
+    expect(await store.get('SELECT draft FROM feedback_grants WHERE grant_id=?', unsent)).toEqual({
+      draft: 'never sent',
+    });
+    await store.pruneFeedbackGrants(expiry);
+    expect(await store.all('SELECT grant_id FROM feedback_grants')).toEqual([]);
+    expect((await store.feedbackReports()).map((r) => r.text)).toEqual(['sent text']);
+  });
   it('refuses another requester, another channel, an expired grant and a re-pair', async () => {
     const { store, commands, source, tick } = await setup();
     const { grant } = await commands.execute(source('!feedback x'));

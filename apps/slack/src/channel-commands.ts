@@ -167,6 +167,18 @@ export function configureModal(draft: Draft): unknown {
     ],
   };
 }
+/** The admin's limit for command text. */
+const COMMAND_TEXT_MAX = 16000;
+function boundedText(text: string): string {
+  if (text.length <= COMMAND_TEXT_MAX) return text;
+  let end = COMMAND_TEXT_MAX;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+/** An admin refusal is shown as is; an upstream failure only as a retry hint. */
+const refusal = (error: unknown): string | null =>
+  error instanceof CommandError && error.status < 500 ? error.message : null;
+
 /** The `!feedback` form, prefilled with the command's text. */
 export function feedbackModal(draft: FeedbackDraft): unknown {
   const [text, rest] = splitPrompt(draft.draft);
@@ -181,7 +193,7 @@ export function feedbackModal(draft: FeedbackDraft): unknown {
       {
         type: 'section',
         text: plain(
-          'Your feedback goes to the people who run this bot. A report contains your Slack user, this channel, a link to the thread if you sent the command in one, and the text below. Messages of the thread are not attached.' +
+          "Your feedback is stored in this bot's settings, where its admins and everyone with access to the settings can read it. A report contains your Slack user, this channel, a link to the thread if you sent the command in one, and the text below. Messages of the thread are not attached." +
             (rest
               ? ` Your text was cut to ${FEEDBACK_MAX.toLocaleString('en-US')} characters.`
               : ''),
@@ -229,7 +241,9 @@ export class ChannelCommandHandler {
         messageTs: event.ts,
         threadTs: event.thread_ts,
         eventId,
-        text: event.text,
+        // A feedback draft longer than the command limit is cut here; the form
+        // shows at most 3,000 characters of it and says that it was cut.
+        text: command.kind === 'feedback' ? boundedText(event.text ?? '') : event.text,
       });
     } catch (error) {
       if (!(error instanceof CommandError) || error.status >= 500) throw error;
@@ -501,11 +515,10 @@ export class ChannelCommandHandler {
         installation,
         click.channel,
         click.actor,
-        error instanceof CommandError
-          ? error.message
-          : error instanceof SlackPostError && error.failure.kind === 'definite'
+        refusal(error) ??
+          (error instanceof SlackPostError && error.failure.kind === 'definite'
             ? 'Slack refused the feedback form; please report this to the operator.'
-            : 'Could not open the feedback form in time; try the button again.',
+            : 'Could not open the feedback form in time; try the button again.'),
         thread,
       );
     }
@@ -536,9 +549,8 @@ export class ChannelCommandHandler {
       );
     } catch (error) {
       const message =
-        error instanceof CommandError
-          ? error.message
-          : 'Could not send your feedback in time. Send the form again; it is stored only once.';
+        refusal(error) ??
+        'Could not send your feedback in time. Send the form again; it is stored only once.';
       await envelope.ack({
         response_action: 'errors',
         errors: { feedback: message.slice(0, 500) },

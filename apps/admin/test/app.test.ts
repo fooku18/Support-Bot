@@ -3875,6 +3875,42 @@ describe('admin app', () => {
     });
   });
 
+  it('refuses written feedback from a requester who left the channel', async () => {
+    await pair();
+    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+    const command = (route: string, body: Record<string, unknown>) =>
+      fetch(`${base}/internal/channel-commands/${route}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ teamId: 'T0TEAM1', userId: 'U0ALICE', ...body }),
+      });
+    const grantFor = async (ts: number): Promise<string> => {
+      const executed = await command('execute', {
+        channelId: 'C0GENERAL',
+        messageTs: `${Math.floor(Date.now() / 1000) + ts}.000100`,
+        text: '<@U0BOTUSER> !feedback',
+      });
+      return ((await executed.json()) as { grant: string }).grant;
+    };
+    const report = (grant: string) =>
+      command('feedback-report', { grant, text: 'x', deadline: Date.now() + 1000 });
+    const beforeOpen = await grantFor(5);
+    const afterOpen = await grantFor(6);
+    expect(
+      (await command('feedback-open', { channelId: 'C0GENERAL', grant: afterOpen })).status,
+    ).toBe(200);
+    slack.memberChannels.delete('C0GENERAL');
+    try {
+      expect(
+        (await command('feedback-open', { channelId: 'C0GENERAL', grant: beforeOpen })).status,
+      ).toBe(403);
+      expect((await report(afterOpen)).status).toBe(403);
+      expect(await store.feedbackReports()).toEqual([]);
+    } finally {
+      slack.memberChannels.add('C0GENERAL');
+    }
+  });
+
   it('refuses a written feedback delete from a single sign-on member with 401', async () => {
     const { idp, started, request } = await startSso();
     try {

@@ -132,9 +132,9 @@ for example "it never checks the runbook" or what was wrong with an answer. It
 works at a channel's top level and in threads. No model run is involved.
 
 1. `!feedback`, alone or followed by text, returns a private **Send feedback**
-   button to its sender. The text after the command is a draft; nothing is
-   stored yet. The entry expires after 15 minutes; send the command again if it
-   disappears.
+   button to its sender. The text after the command is a draft, kept with the
+   private entry until it expires or the form is sent, and deleted then. The
+   entry expires after 15 minutes; send the command again if it disappears.
 2. The button opens a form prefilled with the draft (at most 3,000 characters;
    a longer draft is cut, and the form says so). Opening keeps the form valid
    for an hour.
@@ -154,7 +154,8 @@ the channel or lost access stores nothing.
 The same access checks as for the other commands run when the command is
 sent, when the form opens and when it is sent. Reports appear on the settings
 UI's [Analytics](application-settings.md#analytics) page under **Written
-feedback**. Everyone who can open Analytics can read them; only admins can
+feedback**. Everyone who can open Analytics, guests included, can read them,
+and the form says so; only admins can
 delete one, and the audit log records the deletion without the text. Reports
 stay when their channel is removed from the settings and are deleted with the
 workspace.
