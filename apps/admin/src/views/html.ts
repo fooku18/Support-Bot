@@ -626,7 +626,7 @@ export interface PageOptions {
   /** The workspace the page belongs to, and which of its pages it is. */
   workspace?: {
     installation: Installation;
-    page: 'channels' | 'tools' | 'defaults' | null;
+    page: 'channels' | 'tools' | 'defaults' | 'skills' | null;
   };
   /** Links above the heading, outermost first. */
   crumbs?: Array<[label: string, href: string]>;
@@ -767,6 +767,12 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
                 ${current(options.workspace?.page === 'defaults')}
                 class="sb-link"
                 >${icon('prompt')}<span class="sb-label">Defaults</span></a
+              >
+              <a
+                href="/workspaces/${scope.teamId}/skills"
+                ${current(options.workspace?.page === 'skills')}
+                class="sb-link"
+                >${icon('prompt')}<span class="sb-label">Skills</span></a
               >
             </div>`
       }
@@ -1068,12 +1074,13 @@ export function confirmButton(
   label: string,
   consequence: string,
   csrf: string | null,
+  fields: Record<string, string> = {},
 ): Raw {
   return html`<details class="confirm" data-menu>
     <summary data-tip="${label}">${icon('trash')}<span class="sr">${label}</span></summary>
     <div class="pop">
       <p>${consequence}</p>
-      ${postButton(action, label, csrf, {}, 'danger', { icon: 'trash' })}
+      ${postButton(action, label, csrf, fields, 'danger', { icon: 'trash' })}
     </div>
   </details>`;
 }

@@ -4,6 +4,7 @@ import { MODEL_EFFORTS } from '../generated/model-catalog.js';
 import { toolReadiness, type CompiledDocument } from '../compile.js';
 import { utcDay, type CostAggregate, type CostsView } from '../costs.js';
 import { readinessMessage } from '../mcp-readiness.js';
+import type { ChannelSkillsView } from '../skills-store.js';
 import type { Listing, SlackChannel } from '../slack.js';
 import type {
   AdminUser,
@@ -135,10 +136,10 @@ function teamName(row: Installation): string {
   return row.teamName || row.teamId;
 }
 
-/** The workspace pages share a header: name and the three tabs. */
-function workspaceOptions(
+/** The workspace pages share a header: name and the four tabs. */
+export function workspaceOptions(
   installation: Installation,
-  current: 'channels' | 'tools' | 'defaults',
+  current: 'channels' | 'tools' | 'defaults' | 'skills',
   windowTitle: string,
 ): PageOptions {
   const base = `/workspaces/${installation.teamId}`;
@@ -152,6 +153,7 @@ function workspaceOptions(
       ['Channels', `${base}/channels`, current === 'channels'],
       ['Connections', `${base}/tools`, current === 'tools'],
       ['Defaults', `${base}/defaults`, current === 'defaults'],
+      ['Skills', `${base}/skills`, current === 'skills'],
     ],
   };
 }
@@ -1151,6 +1153,7 @@ export interface ChannelToolsView {
     serverIds: string[];
     servers: McpDetail[];
   };
+  skills?: ChannelSkillsView & { canAssign?: boolean };
   fingerprint: string;
   model: ModelView;
   prompt: PromptView;
@@ -1665,9 +1668,47 @@ function channelToolsTab(
           ),
         );
   const choices = [...kinds, ...servers];
+  const skills = view.skills;
+  const canAssignSkills = skills?.canAssign !== false;
+  const skillChoices =
+    skills === undefined
+      ? []
+      : skills.selectable.map((skill) => {
+          const name = `skill_${skill.id}`;
+          const checked = skills.skillIds.includes(skill.id);
+          if (!canAssignSkills) {
+            return html`<div class="row">
+              <span class="row-main">
+                <span class="row-title"
+                  >${skill.slug}${checked ? html` <span class="badge">Assigned</span>` : ''}${
+                    skill.enabled ? '' : html` <span class="badge">disabled</span>`
+                  }</span
+                >
+                <span class="row-meta">${skill.description}</span>
+              </span>
+            </div>`;
+          }
+          return html`<div class="choice">
+            <input
+              type="checkbox"
+              id="${name}"
+              name="${name}"
+              value="on"
+              ${checked ? 'checked' : ''}
+            />
+            <label class="choice-main" for="${name}">
+              <span class="choice-title"
+                >${skill.slug}${skill.enabled ? '' : html` <span class="badge">disabled</span>`}</span
+              >
+              <span class="choice-sub">${skill.description}</span>
+            </label>
+          </div>`;
+        });
+  const canSave = choices.length > 0 || (canAssignSkills && skillChoices.length > 0);
   return html`<form method="post" action="${base}/tools" id="channel">
     ${csrfField(context.csrf)}
     ${mcp === undefined ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
+    ${skills === undefined || !canAssignSkills ? '' : html`<input type="hidden" name="skillsFingerprint" value="${skills.fingerprint}" />`}
     <section class="card" id="tools">
       <div class="card-h">
         <h2>${icon('tools')}What the assistant can use</h2>
@@ -1682,11 +1723,54 @@ function channelToolsTab(
       </p>
     </section>
     ${
-      choices.length === 0
+      skills === undefined
         ? ''
-        : html`<div class="savebar">
+        : html`<section class="card" id="skills">
+            <div class="card-h">
+              <h2>${icon('prompt')}Skills</h2>
+              <p>
+                Reusable procedures the assistant can load with <code>load_skill</code>. Managed on
+                the workspace's <a href="${workspacePath}/skills">Skills</a> page.
+              </p>
+            </div>
+            ${
+              skills.inherited.length === 0
+                ? ''
+                : html`<div class="card-b stack">
+                    <div class="muted small">Active (workspace-wide)</div>
+                    <div class="list">
+                      ${skills.inherited.map(
+                        (skill) =>
+                          html`<div class="row">
+                            <span class="row-main">
+                              <span class="row-title"
+                                >${skill.slug} <span class="badge">All channels</span></span
+                              >
+                              <span class="row-meta">${skill.description}</span>
+                            </span>
+                          </div>`,
+                      )}
+                    </div>
+                  </div>`
+            }
+            ${
+              skillChoices.length === 0
+                ? skills.inherited.length === 0
+                  ? html`<p class="card-b muted small">No skills configured for this workspace.</p>`
+                  : ''
+                : canAssignSkills
+                  ? html`<div class="choices">${skillChoices}</div>`
+                  : html`<div class="list">${skillChoices}</div>
+                      <p class="card-b muted small">Sign in to assign skills.</p>`
+            }
+          </section>`
+    }
+    ${
+      canSave
+        ? html`<div class="savebar">
             <button type="submit">${icon('save')}Save changes</button>
           </div>`
+        : ''
     }
   </form>`;
 }

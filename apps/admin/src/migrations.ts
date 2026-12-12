@@ -117,10 +117,43 @@ ALTER TABLE admin_users ADD COLUMN last_login_at ${integer}`);
     },
   },
   {
-    name: '0019-feedback-reports',
+    name: '0019-skills',
     up: (db) => {
       const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
-      return db.exec(`CREATE TABLE feedback_grants (
+      return db.exec(`CREATE TABLE skills (
+  id TEXT PRIMARY KEY NOT NULL,
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  description TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('all_channels', 'selected_channels')),
+  enabled ${integer} NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  revision ${integer} NOT NULL DEFAULT 1,
+  created_at ${integer} NOT NULL,
+  updated_at ${integer} NOT NULL,
+  created_by TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  UNIQUE (team_id, id),
+  UNIQUE (team_id, slug)
+);
+CREATE TABLE channel_skills (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  PRIMARY KEY (team_id, channel_id, skill_id),
+  FOREIGN KEY (team_id, channel_id) REFERENCES channels(team_id, channel_id) ON DELETE CASCADE,
+  FOREIGN KEY (team_id, skill_id) REFERENCES skills(team_id, id) ON DELETE CASCADE
+);
+CREATE INDEX channel_skills_by_skill ON channel_skills(team_id, skill_id)`);
+    },
+  },
+  {
+    // A store that ran this change's pre-release numbering (0019 and 0020)
+    // already has both tables; IF NOT EXISTS lets it continue.
+    name: '0020-feedback-reports',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE IF NOT EXISTS feedback_grants (
   grant_id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
   channel_id TEXT NOT NULL,
@@ -129,10 +162,11 @@ ALTER TABLE admin_users ADD COLUMN last_login_at ${integer}`);
   draft TEXT NOT NULL,
   epoch ${integer} NOT NULL,
   expires_at ${integer} NOT NULL,
+  entry_expires_at ${integer} NOT NULL DEFAULT 0,
   used_at ${integer}
 );
-CREATE INDEX feedback_grants_by_expiry ON feedback_grants(expires_at);
-CREATE TABLE feedback_reports (
+CREATE INDEX IF NOT EXISTS feedback_grants_by_expiry ON feedback_grants(expires_at);
+CREATE TABLE IF NOT EXISTS feedback_reports (
   id TEXT PRIMARY KEY,
   team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
   channel_id TEXT NOT NULL,
@@ -141,17 +175,8 @@ CREATE TABLE feedback_reports (
   body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 3000),
   created_at ${integer} NOT NULL
 );
-CREATE INDEX feedback_reports_by_time ON feedback_reports(created_at)`);
+CREATE INDEX IF NOT EXISTS feedback_reports_by_time ON feedback_reports(created_at)`);
     },
-  },
-  {
-    // The Send feedback button opens forms for 15 minutes; an opened form's
-    // expiry (expires_at) no longer extends the button's.
-    name: '0020-feedback-entry-expiry',
-    up: (db) =>
-      db.exec(
-        `ALTER TABLE feedback_grants ADD COLUMN entry_expires_at ${db.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL DEFAULT 0`,
-      ),
   },
 ];
 

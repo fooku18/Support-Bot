@@ -13,12 +13,14 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0016-channel-test-flag',
     '0017-channel-webhooks',
     '0018-account-roles',
-    '0019-feedback-reports',
-    '0020-feedback-entry-expiry',
+    '0019-skills',
+    '0020-feedback-reports',
   ];
   await db.transaction(async () => {
     await db.exec('DROP TABLE feedback_reports');
     await db.exec('DROP TABLE feedback_grants');
+    await db.exec('DROP TABLE channel_skills');
+    await db.exec('DROP TABLE skills');
     await db.exec('DROP TABLE channel_webhook_deliveries');
     await db.exec('DROP TABLE channel_webhooks');
     await db.exec('DROP TABLE mcp_reviewed_inventory');

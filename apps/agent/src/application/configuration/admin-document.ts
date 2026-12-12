@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
 import { parseAuthorizationPolicy } from '../../domain/authorization/policy.js';
+import {
+  MAX_SKILLS_CATALOG_CHARS,
+  renderAvailableSkillsCatalog,
+  validCompiledSkill,
+  type CompiledSkill,
+} from '../../contracts/skills.js';
 import type { ChannelToolAssignment } from '../../contracts/tool-kinds.js';
 import { parseToolAssignments } from '../../domain/authorization/tool-assignments.js';
 
@@ -18,6 +24,7 @@ export interface CoordinatorAdminDocument {
   installations: Installation[];
   authorizationPolicy: Record<string, unknown>;
   toolAssignments: ChannelToolAssignment[];
+  skills: CompiledSkill[];
 }
 
 const TOOL_SETTINGS_FIELDS: Record<ChannelToolAssignment['tools'][number]['kind'], string[]> = {
@@ -41,7 +48,14 @@ const TOOL_SETTINGS_FIELDS: Record<ChannelToolAssignment['tools'][number]['kind'
 export function parseCoordinatorAdminDocument(value: unknown) {
   try {
     const input = object(value);
-    keys(input, ['version', 'hash', 'installations', 'authorizationPolicy', 'toolAssignments']);
+    keys(input, [
+      'version',
+      'hash',
+      'installations',
+      'authorizationPolicy',
+      'toolAssignments',
+      'skills',
+    ]);
     if (
       !Number.isSafeInteger(input.version) ||
       (input.version as number) < 1 ||
@@ -105,11 +119,43 @@ export function parseCoordinatorAdminDocument(value: unknown) {
     // This parser historically defaults missing fields and drops unknown ones.
     // A new coordinator accepts only the current complete compiler contract.
     if (!same(input.toolAssignments, assignments)) fail();
+    if (!Array.isArray(input.skills) || !input.skills.every(validCompiledSkill)) fail();
+    const skills = input.skills as CompiledSkill[];
+    const skillsById = new Map<string, CompiledSkill>();
+    const slugsByTeam = new Set<string>();
+    for (let idx = 0; idx < skills.length; idx++) {
+      const skill = skills[idx]!;
+      if (!teams.has(skill.teamId)) fail();
+      if (skillsById.has(skill.id)) fail();
+      const slugKey = `${skill.teamId}:${skill.slug}`;
+      if (slugsByTeam.has(slugKey)) fail();
+      if (idx > 0) {
+        const prev = skills[idx - 1]!;
+        const cmp = prev.teamId.localeCompare(skill.teamId) || prev.id.localeCompare(skill.id);
+        if (cmp >= 0) fail();
+      }
+      skillsById.set(skill.id, skill);
+      slugsByTeam.add(slugKey);
+    }
+    const referencedSkills = new Set<string>();
+    for (const row of assignments) {
+      if (!row.skillIds) continue;
+      const channelSkills: CompiledSkill[] = [];
+      for (const skillId of row.skillIds) {
+        const skill = skillsById.get(skillId);
+        if (!skill || skill.teamId !== row.teamId) fail();
+        referencedSkills.add(skillId);
+        channelSkills.push(skill);
+      }
+      if (renderAvailableSkillsCatalog(channelSkills).length > MAX_SKILLS_CATALOG_CHARS) fail();
+    }
+    if (referencedSkills.size !== skills.length) fail();
     const body = {
       version: input.version,
       installations: input.installations,
       authorizationPolicy: input.authorizationPolicy,
       toolAssignments: input.toolAssignments,
+      skills: input.skills,
     };
     const serialized = JSON.stringify(body);
     if (

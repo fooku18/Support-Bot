@@ -33,7 +33,10 @@ it('refuses timed-out input and output validation and can validate the same sche
   const spy = vi.spyOn(Script.prototype, 'runInContext');
   try {
     // Exercise Node's actual watchdog with predictable CPU work.
-    const expire: typeof run = (context, options) => run.call(slow, context, options);
+    const expire: typeof run = (context, options) => {
+      expect(options?.timeout).toBe(1_000);
+      return run.call(slow, context, { ...options, timeout: 50 });
+    };
     spy.mockImplementationOnce(expire).mockImplementationOnce(expire);
     expect(() => validateMcpArguments(schema, args)).toThrow(timeoutMessage);
     expect(output(args)).toEqual({ valid: false, data: undefined, errorMessage: timeoutMessage });

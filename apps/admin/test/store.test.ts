@@ -118,10 +118,15 @@ describe('admin store channel settings', () => {
           { prompt },
           null,
         );
-      // Replacing JSON null with a quoted string frees two bytes for its contents.
-      const fittingPrompt = 'a'.repeat(limit - Buffer.byteLength(JSON.stringify(nearLimit)) + 2);
+      // Replacing JSON null with a quoted string frees two bytes for its contents;
+      // unconditional worst-case admission reserves headroom for MAX_SAFE_INTEGER in version & policyId.
+      const versionHeadroom =
+        2 * (String(Number.MAX_SAFE_INTEGER).length - String(nearLimit.version).length);
+      const fittingPrompt = 'a'.repeat(
+        limit - Buffer.byteLength(JSON.stringify(nearLimit)) - versionHeadroom + 2,
+      );
       const { document } = await save(fittingPrompt);
-      expect(Buffer.byteLength(JSON.stringify(document))).toBe(limit);
+      expect(Buffer.byteLength(JSON.stringify(document)) + versionHeadroom).toBe(limit);
       const audit = await store.listAudit(10);
 
       await expect(save('é' + fittingPrompt.slice(1))).rejects.toThrow('1048576 bytes');

@@ -100,9 +100,9 @@ export function nativeAdapterCall(adapterUrl: string, token: string) {
  * failure stays as it is, tried again by callers that retry.
  */
 export function adapterAuthority(adapter: (route: string, body?: unknown) => Promise<unknown>) {
-  return async (identity: unknown): Promise<void> => {
+  return async (identity: object, step = false): Promise<void> => {
     try {
-      await adapter('/native-authority/check', identity);
+      await adapter('/native-authority/check', step ? { ...identity, step: true } : identity);
     } catch (error) {
       if ((error as { code?: unknown }).code === 'HTTP_403') throw new AuthorityDenied();
       throw error;

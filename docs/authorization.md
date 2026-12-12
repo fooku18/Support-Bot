@@ -101,3 +101,9 @@ use retained evidence to distinguish a verified effect from an attempted one.
 Each saved channel assignment grants a per-server role `mcp-<server ID>`. The permission is `mcp.use`, the resource type is `mcp`, and the resource ID is the bare server ID. The agent and Studio check this grant for both description and invocation, including the equivalent Code Mode functions. Runs pin the server binding and catalog hash and recheck them at execution and on resume. Revocation or schema drift can refuse a read during an active run.
 
 Configure permissions in the workspace and opt channels in on the **Tools** tab of their channel pages. See [Remote MCP servers](mcp.md).
+
+## Agent skills
+
+Each enabled channel with one or more active skills binds one independent policy role `skills-<24-hex>` granting `skill.use` with `resourceType: "skill"` for the exact assigned `sk-<16-hex>` skill IDs; the base `user` role grants no skills. Skills carry procedural instructions only and never grant tool, MCP or sandbox permissions.
+
+Because loaded skill bodies persist in a thread's model conversation history, skills follow a stricter revocation rule than ordinary accepted settings: `load_skill` checks live `skill.use` authorization and the skill's pinned digest before returning its body, records the loaded skill for the conversation epoch, and every subsequent provider dispatch in that epoch (including resumed segments and follow-up turns) re-verifies all loaded skills against current configuration, failing closed (`skill_binding_revoked` or `authorization_revoked`) if a loaded skill was removed, disabled or edited. Editing or removing a channel's active skills also rotates the thread's model conversation epoch on the next turn so revoked skill instructions are never replayed from prior history.

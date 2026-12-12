@@ -1,5 +1,6 @@
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
 import { modelConversationIdentity } from '../contracts/model-catalog.js';
+import { effectiveSkillsDigest } from '../contracts/skills.js';
 import type { IntakeRequest } from '../contracts/dto.js';
 import {
   evaluateAuthorization,
@@ -22,6 +23,11 @@ import { MENTION_RUN, nativeInstructions } from './instructions.js';
 import { composeInstructions } from './instruction-tiers.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 
+/** Shared eligibility predicate for skills across instruction composition, hashing, epoch rotation and tool registration. */
+export function skillsEligible(identity: Pick<NativeAgentInput, 'mention' | 'eventId'>): boolean {
+  return !identity.mention && fixRunSlug(identity.eventId) === null;
+}
+
 /** Current owner, policy and original input provenance, rechecked at effect boundaries. */
 export function createNativeAgentAuthority(
   options: NativeAgentOptions,
@@ -34,6 +40,7 @@ export function createNativeAgentAuthority(
     capability?: string,
     admission = false,
     externalAuthority = true,
+    step = false,
   ) {
     const currentOwner = (
       await options.pool.query('SELECT owner FROM native_agents.tasks WHERE task_key=$1', [
@@ -62,7 +69,7 @@ export function createNativeAgentAuthority(
         : {}),
     });
     if (!decision.allowed) fail('authorization_revoked');
-    if (externalAuthority) await options.authority?.(i);
+    if (externalAuthority) await options.authority?.(i, step);
     if (capability) {
       const tool = coordinatorRunConfiguration(cfg, i.teamId, i.channelId).tools.find(
         (t) => t.kind === capability && t.ready,
@@ -71,10 +78,48 @@ export function createNativeAgentAuthority(
     }
     return cfg;
   }
+  async function authorizeSkill(
+    row: IdentityRow,
+    skillId: string,
+    admission = false,
+    externalAuthority = true,
+    step = false,
+  ) {
+    const currentOwner = (
+      await options.pool.query('SELECT owner FROM native_agents.tasks WHERE task_key=$1', [
+        row.task_key,
+      ])
+    ).rows[0];
+    if (!admission && currentOwner?.owner !== row.owner) fail('stale_owner');
+    const cfg = await options.configuration();
+    const { document, policySource } = coordinatorAdminSnapshot(cfg);
+    const i = row.accepted;
+    const task = { installation_id: i.installationId, team_id: i.teamId, channel_id: i.channelId };
+    if (
+      !acceptedOriginAllowed(document, task, {
+        authorKind: i.authorBotId ? 'bot' : 'human',
+        userId: i.userId,
+        botId: i.authorBotId ?? null,
+      })
+    )
+      fail('origin_revoked');
+    const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
+      workspace: i.teamId,
+      channel: i.channelId,
+      action: 'skill.use',
+      resourceType: 'skill',
+      resourceId: skillId,
+    });
+    if (!decision.allowed) fail('authorization_revoked');
+    if (externalAuthority) await options.authority?.(i, step);
+    return cfg;
+  }
   async function definition(identity: NativeAgentInput, cfg: CoordinatorConfig) {
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
     const model = resolveChannelModel(cfg, identity.teamId, identity.channelId, identity.phase);
     if (!model) fail('model_unavailable');
+    const skills = skillsEligible(identity) ? current.skills : [];
+    const skillsDigest = effectiveSkillsDigest(skills);
     const base = identity.readOnly ? nativeInstructions(options.limits) : options.instructions;
     const instructions = composeInstructions(
       // A mention run's approval is its comment, not a confirmed plan.
@@ -82,6 +127,7 @@ export function createNativeAgentAuthority(
       {
         workspace: current.channel.workspacePrompt,
         channel: current.channel.systemPrompt,
+        skills,
         // A mention run writes to GitLab: no Slack channel's saved memory.
         memory: identity.mention ? '' : await options.channelInstructions(identity),
       },
@@ -90,6 +136,8 @@ export function createNativeAgentAuthority(
       key: model.key,
       model,
       instructions,
+      skills,
+      skillsDigest,
       hash: digest(
         JSON.stringify({
           model: [...modelConversationIdentity(model), model.webSearch],
@@ -98,6 +146,7 @@ export function createNativeAgentAuthority(
             : {}),
           ...(model.effort ? { effort: model.effort } : {}),
           instructions,
+          ...(skillsDigest ? { skills: skillsDigest } : {}),
           ...(identity.readOnly ? { readOnly: true } : {}),
           tools: current.tools,
           limits: options.limits,
@@ -156,6 +205,7 @@ export function createNativeAgentAuthority(
     r: IdentityRow,
     signal: AbortSignal,
     remote: (check: () => Promise<void>) => Promise<void> = (check) => check(),
+    step = false,
   ) {
     // A mention run reads no Slack message or file, and its model
     // conversation is its own: only its own receipts (none) are inputs it
@@ -179,12 +229,13 @@ export function createNativeAgentAuthority(
     await stopped(r);
     // Historical file sources do not establish the current request's continued
     // existence or current installation synchronization (notably on follow-up).
-    await authorize(r, 'task.read');
+    await authorize(r, 'task.read', undefined, false, true, step);
     for (const identity of identities) await authorizeInputSource(r, identity);
     signal.throwIfAborted();
   }
   return {
     authorize,
+    authorizeSkill,
     authorizeInputSource,
     definition,
     recipient,

@@ -40,6 +40,7 @@ function fixture(onReport?: () => void) {
           {
             teamId: 'T1',
             channelId: 'C1',
+            skillIds: ['sk-0000000000000001'],
             mcpServers: assigned
               ? [
                   {
@@ -49,6 +50,15 @@ function fixture(onReport?: () => void) {
                   },
                 ]
               : [],
+          },
+        ],
+        skills: [
+          {
+            id: 'sk-0000000000000001',
+            teamId: 'T1',
+            slug: 'triage',
+            description: 'Triage checklist',
+            instructions: 'Check metrics first.',
           },
         ],
       } as T;
