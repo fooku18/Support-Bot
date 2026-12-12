@@ -629,8 +629,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).tools.find((t) => t.kind === capability);
         if (!tool || pins.get(capability) !== JSON.stringify(tool)) fail('service_binding_revoked');
       }
-      verifyLoadedSkills(fresh);
       await checkInputs(r, signal.signal, inputSourceCheck);
+      if (loadedSkills.size > 0) {
+        verifyLoadedSkills(await options.configuration());
+      }
       if (
         capability === 'gitlab' &&
         ciWatch &&

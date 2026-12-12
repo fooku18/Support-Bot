@@ -1683,33 +1683,61 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && parts.length === 4) {
           adminOnly('manage skills');
           const toggle = req.body.action === 'toggle';
-          await toolForm(
-            toggle ? skillsPath : `${skillsPath}/${skillId}`,
-            async () => {
-              const { skill } = await store.skills.update(
-                actor,
-                teamId,
-                skillId,
-                toggle
-                  ? {
-                      enabled: parseFormEnabled(req.body.enabled),
-                      expectedRevision: parseFormRevision(req.body.expectedRevision),
-                    }
-                  : {
-                      slug: req.body.slug,
-                      description: req.body.description,
-                      instructions: req.body.instructions,
-                      scope: req.body.scope,
-                      enabled: parseFormEnabled(req.body.enabled),
-                      expectedRevision: parseFormRevision(req.body.expectedRevision),
-                    },
-              );
-              return toggle
-                ? `Skill ${skill.slug} turned ${skill.enabled ? 'on' : 'off'}.`
-                : `Skill ${skill.slug} saved.`;
-            },
-            toggle ? skillsPath : `${skillsPath}/${skillId}`,
-          );
+          if (toggle) {
+            await toolForm(
+              skillsPath,
+              async () => {
+                const { skill } = await store.skills.update(actor, teamId, skillId, {
+                  enabled: parseFormEnabled(req.body.enabled),
+                  expectedRevision: parseFormRevision(req.body.expectedRevision),
+                });
+                return `Skill ${skill.slug} turned ${skill.enabled ? 'on' : 'off'}.`;
+              },
+              skillsPath,
+            );
+            return;
+          }
+          try {
+            const { skill } = await store.skills.update(actor, teamId, skillId, {
+              slug: req.body.slug,
+              description: req.body.description,
+              instructions: req.body.instructions,
+              scope: req.body.scope,
+              enabled: parseFormEnabled(req.body.enabled),
+              expectedRevision: parseFormRevision(req.body.expectedRevision),
+            });
+            back(`${skillsPath}/${skillId}`, 'ok', `Skill ${skill.slug} saved.`);
+          } catch (err) {
+            if (!(
+              err instanceof StoreError ||
+              err instanceof CompileError ||
+              err instanceof SkillError
+            )) {
+              throw err;
+            }
+            if (err instanceof StoreError && (err.status >= 500 || err.status === 404)) throw err;
+            const current = await store.skills.get(teamId, skillId);
+            flash(session, 'err', err.message);
+            const submittedRevision = parseFormRevision(req.body.expectedRevision);
+            htmlPage(
+              res,
+              skillFormPage(await pageContext(session), installation, current, true, {
+                slug: typeof req.body.slug === 'string' ? req.body.slug : current.slug,
+                description:
+                  typeof req.body.description === 'string'
+                    ? req.body.description
+                    : current.description,
+                instructions:
+                  typeof req.body.instructions === 'string'
+                    ? req.body.instructions
+                    : current.instructions,
+                scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
+                enabled: parseFormEnabled(req.body.enabled),
+                expectedRevision: submittedRevision ?? current.revision,
+              }),
+              err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
+            );
+          }
           return;
         }
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {

@@ -116,8 +116,12 @@ export function skillsPage(
         isAdmin
           ? ''
           : html`<p class="muted small">
-              Administrators manage the workspace skill library. You can assign selected-channel
-              skills on each channel's Tools tab.
+              Administrators manage the workspace skill library.
+              ${
+                context.signedIn
+                  ? "You can assign selected-channel skills on each channel's Tools tab."
+                  : "Sign in to assign selected-channel skills on each channel's Tools tab."
+              }
             </p>`
       }
       <section class="card">
@@ -147,6 +151,7 @@ export function skillFormPage(
     instructions?: string;
     scope?: SkillScope;
     enabled?: boolean;
+    expectedRevision?: number | string;
   },
 ): string {
   const base = `/workspaces/${installation.teamId}/skills`;
@@ -209,7 +214,11 @@ export function skillFormPage(
           ${
             skill === null
               ? ''
-              : html`<input type="hidden" name="expectedRevision" value="${skill.revision}" />`
+              : html`<input
+                  type="hidden"
+                  name="expectedRevision"
+                  value="${draft?.expectedRevision ?? skill.revision}"
+                />`
           }
           <label class="field"
             >Slug

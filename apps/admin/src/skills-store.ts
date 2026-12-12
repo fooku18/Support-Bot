@@ -371,38 +371,42 @@ export class SkillStore {
   }
 
   async assignmentView(teamId: string, channelId: string): Promise<ChannelSkillsView> {
-    if (!(await this.db.channel(teamId, channelId))) throw new StoreError('channel not found', 404);
-    const workspaceSkills = await this.list(teamId);
-    const assignedRows = await this.db.all(
-      'SELECT skill_id FROM channel_skills WHERE team_id = ? AND channel_id = ? ORDER BY skill_id',
-      teamId,
-      channelId,
-    );
-    const assignedSet = new Set(assignedRows.map((row) => String(row.skill_id)));
-    const skillIds = [...assignedSet].sort();
-    // Deliberately omits `revision` so description/body edits do not cause
-    // spurious 409s on open channel forms.
-    const libraryState = [...workspaceSkills]
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((skill) => [skill.id, skill.scope, skill.enabled]);
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify([teamId, channelId, skillIds, libraryState]))
-      .digest('hex');
-    const inherited = workspaceSkills
-      .filter((skill) => skill.enabled && skill.scope === 'all_channels')
-      .map((skill) => ({ id: skill.id, slug: skill.slug, description: skill.description }));
-    const selectable = workspaceSkills
-      .filter(
-        (skill) =>
-          skill.scope === 'selected_channels' && (skill.enabled || assignedSet.has(skill.id)),
-      )
-      .map((skill) => ({
-        id: skill.id,
-        slug: skill.slug,
-        description: skill.description,
-        enabled: skill.enabled,
-      }));
-    return { fingerprint, skillIds, inherited, selectable };
+    return await this.db.transaction(async () => {
+      if (!(await this.db.channel(teamId, channelId))) {
+        throw new StoreError('channel not found', 404);
+      }
+      const workspaceSkills = await this.list(teamId);
+      const assignedRows = await this.db.all(
+        'SELECT skill_id FROM channel_skills WHERE team_id = ? AND channel_id = ? ORDER BY skill_id',
+        teamId,
+        channelId,
+      );
+      const assignedSet = new Set(assignedRows.map((row) => String(row.skill_id)));
+      const skillIds = [...assignedSet].sort();
+      // Deliberately omits `revision` so description/body edits do not cause
+      // spurious 409s on open channel forms.
+      const libraryState = [...workspaceSkills]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((skill) => [skill.id, skill.scope, skill.enabled]);
+      const fingerprint = createHash('sha256')
+        .update(JSON.stringify([teamId, channelId, skillIds, libraryState]))
+        .digest('hex');
+      const inherited = workspaceSkills
+        .filter((skill) => skill.enabled && skill.scope === 'all_channels')
+        .map((skill) => ({ id: skill.id, slug: skill.slug, description: skill.description }));
+      const selectable = workspaceSkills
+        .filter(
+          (skill) =>
+            skill.scope === 'selected_channels' && (skill.enabled || assignedSet.has(skill.id)),
+        )
+        .map((skill) => ({
+          id: skill.id,
+          slug: skill.slug,
+          description: skill.description,
+          enabled: skill.enabled,
+        }));
+      return { fingerprint, skillIds, inherited, selectable };
+    });
   }
 
   async assign(
@@ -411,7 +415,7 @@ export class SkillStore {
     channelId: string,
     ids: unknown,
     fingerprint: unknown,
-  ): Promise<{ document: CompiledDocument; changed: boolean }> {
+  ): Promise<{ document: CompiledDocument; changed: boolean; view: ChannelSkillsView }> {
     try {
       return await this.db.transaction(async () => {
         if (
@@ -429,6 +433,12 @@ export class SkillStore {
           );
         }
         const sortedIds = [...ids].sort();
+        if (
+          sortedIds.length === current.skillIds.length &&
+          sortedIds.every((id, index) => id === current.skillIds[index])
+        ) {
+          return { document: (await this.db.currentDocument())!, changed: false, view: current };
+        }
         const byId = new Map((await this.list(teamId)).map((skill) => [skill.id, skill]));
         for (const id of sortedIds) {
           const skill = byId.get(id);
@@ -453,12 +463,6 @@ export class SkillStore {
             409,
           );
         }
-        if (
-          sortedIds.length === current.skillIds.length &&
-          sortedIds.every((id, index) => id === current.skillIds[index])
-        ) {
-          return { document: (await this.db.currentDocument())!, changed: false };
-        }
         const { document } = await this.db.mutate(
           actor,
           'skill.assign',
@@ -480,7 +484,8 @@ export class SkillStore {
             }
           },
         );
-        return { document, changed: true };
+        const view = await this.assignmentView(teamId, channelId);
+        return { document, changed: true, view };
       });
     } catch (err) {
       normalizeError(err);

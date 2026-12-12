@@ -29,7 +29,7 @@ export async function skillApi(
     if (req.method === 'GET') {
       reply(200, await store.skills.assignmentView(teamId, channelId));
     } else if (req.method === 'PUT') {
-      const { document, changed } = await store.skills.assign(
+      const { document, changed, view } = await store.skills.assign(
         actor,
         teamId,
         channelId,
@@ -37,7 +37,7 @@ export async function skillApi(
         req.body.fingerprint,
       );
       reply(200, {
-        ...(await store.skills.assignmentView(teamId, channelId)),
+        ...view,
         changed,
         configVersion: document.version,
       });

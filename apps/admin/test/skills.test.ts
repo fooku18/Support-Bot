@@ -734,4 +734,67 @@ describe('skills store, UI RBAC and REST API', () => {
     expect(noop.skill.revision).toBe(skill.revision);
     expect((await store.listAudit(50)).length).toBe(auditsBefore);
   });
+
+  it('preserves edit draft without advancing expectedRevision on validation/conflict failure and differentiates guest library copy', async () => {
+    const admin = await cookieFor('owner');
+    const { skill: first } = await store.skills.create('owner', TEAM, {
+      slug: 'first-skill',
+      description: 'First',
+      instructions: 'Original first body',
+    });
+    await store.skills.create('owner', TEAM, {
+      slug: 'taken-slug',
+      description: 'Taken',
+      instructions: 'Taken body',
+    });
+
+    // Submitting a duplicate slug on edit preserves the draft instructions and submitted expectedRevision
+    const dupEdit = await req(`/workspaces/${TEAM}/skills/${first.id}`, {
+      method: 'POST',
+      headers: { cookie: admin.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrf: admin.csrf,
+        expectedRevision: String(first.revision),
+        slug: 'taken-slug',
+        description: 'Edited description',
+        instructions: 'Rewritten instructions that must be preserved',
+        scope: 'selected_channels',
+        enabled: 'true',
+      }).toString(),
+    });
+    expect(dupEdit.status).toBe(409);
+    const dupHtml = await dupEdit.text();
+    expect(dupHtml).toContain('Rewritten instructions that must be preserved');
+    expect(dupHtml).toMatch(new RegExp(`name="expectedRevision"\\s+value="${first.revision}"`));
+
+    // Bump revision, then submit stale revision -> preserves draft and keeps stale expectedRevision
+    await store.skills.update('owner', TEAM, first.id, {
+      description: 'Updated elsewhere',
+      expectedRevision: first.revision,
+    });
+    const staleEdit = await req(`/workspaces/${TEAM}/skills/${first.id}`, {
+      method: 'POST',
+      headers: { cookie: admin.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        csrf: admin.csrf,
+        expectedRevision: '1',
+        slug: 'first-skill',
+        description: 'Stale draft description',
+        instructions: 'Stale draft instructions',
+        scope: 'selected_channels',
+        enabled: 'true',
+      }).toString(),
+    });
+    expect(staleEdit.status).toBe(409);
+    const staleHtml = await staleEdit.text();
+    expect(staleHtml).toContain('Stale draft instructions');
+    expect(staleHtml).toMatch(/name="expectedRevision"\s+value="1"/);
+
+    // Guest viewing workspace skills library is told to sign in before assigning
+    config.uiLoginRequired = false;
+    const guestLibrary = await req(`/workspaces/${TEAM}/skills`);
+    expect(guestLibrary.status).toBe(200);
+    const guestHtml = await guestLibrary.text();
+    expect(guestHtml).toContain('Sign in to assign selected-channel skills');
+  });
 });
