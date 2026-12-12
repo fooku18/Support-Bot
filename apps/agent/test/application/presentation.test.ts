@@ -160,23 +160,34 @@ describe('native presentation', () => {
     expect(f.actions).toEqual([]);
   });
 
-  it('closes the stop of a failure notice that was not sent', async () => {
-    const admit = vi.fn(
-      async (_r: unknown, _actor: string, notice: (retry: boolean) => string) => ({
-        admitted: true,
-        text: notice(true),
-        retry: true,
-      }),
-    );
-    const f = fixture({ active: false }, undefined, undefined, admit);
-    const send = vi.fn<NativeAgentSender>(async () => {
-      throw new AnswerNotSent('slack refused', true);
-    });
-    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
-      outcome: 'unsent',
-    });
-    expect(f.actions.map((a) => a[1])).toEqual(['outstanding-consumed']);
-  });
+  it.each([
+    ['refused', new AnswerNotSent('slack refused', true), 'unsent'],
+    [
+      'unconnected',
+      Object.assign(new Error('connect ECONNREFUSED'), { notSent: true }),
+      'uncertain',
+    ],
+    ['possibly posted', new Error('socket hang up'), 'uncertain'],
+  ])(
+    'closes the stop only of a failure notice surely not sent (%s)',
+    async (kind, thrown, outcome) => {
+      const admit = vi.fn(
+        async (_r: unknown, _actor: string, notice: (retry: boolean) => string) => ({
+          admitted: true,
+          text: notice(true),
+          retry: true,
+        }),
+      );
+      const f = fixture({ active: false }, undefined, undefined, admit);
+      const send = vi.fn<NativeAgentSender>(async () => {
+        throw thrown;
+      });
+      expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({ outcome });
+      expect(f.actions.map((a) => a[1])).toEqual(
+        kind === 'possibly posted' ? [] : ['outstanding-consumed'],
+      );
+    },
+  );
 
   it('posts a failure notice without Try again when no stop is recorded, and nothing twice', async () => {
     const notices: string[] = [];

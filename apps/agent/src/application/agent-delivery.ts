@@ -1,6 +1,6 @@
 import { CANCEL_NOTICE, RETRY_HINT } from '../domain/delivery/replies.js';
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
-import { digest, fail, reason } from './agent-support.js';
+import { digest, fail, notSent, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import type { createNativeAgentAuthority } from './agent-authority.js';
@@ -482,9 +482,9 @@ export function createNativeAgentDelivery(
               else options.log.warn(`native notice unconfirmed run_id=${runId} notice=${action}`);
               return { notice: action, outcome: sent.ts ? 'delivered' : 'uncertain' };
             } catch (error) {
+              if (error instanceof AnswerNotSent || notSent(error)) await unsent();
               // Definitely not sent: a later presentation sends it again.
               if (error instanceof AnswerNotSent) {
-                await unsent();
                 options.log.warn(
                   `native notice not sent run_id=${runId} notice=${action} final=${error.final} reason=${reason(error)}`,
                 );
