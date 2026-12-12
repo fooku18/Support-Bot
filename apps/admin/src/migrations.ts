@@ -147,6 +147,10 @@ CREATE TABLE channel_skills (
 CREATE INDEX channel_skills_by_skill ON channel_skills(team_id, skill_id)`);
     },
   },
+  {
+    name: '0020-answer-feedback-reasons',
+    up: (db) => db.exec('ALTER TABLE answer_feedback ADD COLUMN reason TEXT'),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

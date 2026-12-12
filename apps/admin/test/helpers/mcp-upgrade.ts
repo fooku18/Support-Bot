@@ -14,8 +14,10 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0017-channel-webhooks',
     '0018-account-roles',
     '0019-skills',
+    '0020-answer-feedback-reasons',
   ];
   await db.transaction(async () => {
+    await db.exec('ALTER TABLE answer_feedback DROP COLUMN reason');
     await db.exec('DROP TABLE channel_skills');
     await db.exec('DROP TABLE skills');
     await db.exec('DROP TABLE channel_webhook_deliveries');
@@ -27,7 +29,7 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     await db.exec('ALTER TABLE channels DROP COLUMN is_test');
     await db.exec('ALTER TABLE admin_users DROP COLUMN admin');
     await db.exec('ALTER TABLE admin_users DROP COLUMN last_login_at');
-    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?)', name, ...later);
+    await db.query('DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?,?)', name, ...later);
     await db.query("INSERT INTO installations(team_id,updated_at) VALUES ('TUPGRADE',1)");
     for (const id of ['populated', 'empty', 'failed', 'pending']) {
       await db.query(

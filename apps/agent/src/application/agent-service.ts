@@ -137,7 +137,21 @@ import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
 import { startWebhookPoller } from './webhooks.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
-import { sameModelConversation } from '../contracts/model-catalog.js';
+import { isModelEffort, sameModelConversation } from '../contracts/model-catalog.js';
+import {
+  isReanswerOption,
+  reanswerLabel,
+  reanswerPrompt,
+  reanswerTargets,
+  type ReanswerOption,
+  type ReanswerTarget,
+} from './reanswer.js';
+import {
+  cleanNote,
+  FEEDBACK_NOTE_MAX,
+  isFeedbackReason,
+  type FeedbackReason,
+} from '../contracts/answer-feedback.js';
 import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
 import type { MergeRequestStatusHooks } from './bindings/mr-status.js';
 import type { MergeRequestDigestHooks, MergeRequestDigests } from './bindings/mr-digests.js';
@@ -237,9 +251,26 @@ export type ThreadCommandKind = 'mute' | 'unmute' | 'restart';
 /** A button's run (Resume, Create MR) is ordered at the click; its Slack authority still names
  * the requester's original message. A scheduled follow-up has no new requester action. */
 function requesterPosition(input: NativeAgentInput) {
-  return (input.retryMessageTs || input.changeOf) && input.contextThrough
+  return (input.retryMessageTs || input.changeOf || input.reanswerOf) && input.contextThrough
     ? input.contextThrough
     : input.messageTs;
+}
+
+const REANSWER_OFFER = 'reanswer-offer';
+const REANSWER_MODEL = 'reanswer-model:';
+interface Reanswer {
+  answerRunId: string;
+  option: ReanswerOption;
+  reason: FeedbackReason;
+  note: string;
+}
+export const reanswerEventId = (answerRunId: string) => `reanswer:${answerRunId}`;
+
+function foreignPress(input: NativeAgentInput) {
+  return (
+    input.reanswerBy !== undefined &&
+    (input.reanswerBy !== input.userId || Boolean(input.authorBotId))
+  );
 }
 
 /** Thin single-process application boundary. Mastra owns execution and suspension.
@@ -470,7 +501,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   });
   function searchRun(r: IdentityRow, input: RunInput): SearchRun | undefined {
     // A follow-up runs long after its request: the requester's search permission isn't its own.
-    if (followupId(r.accepted.eventId)) return undefined;
+    if (followupId(r.accepted.eventId) || foreignPress(r.accepted)) return undefined;
     const owner = tokenOwner(r);
     const remembered = actionTokens.recall(owner);
     if (!remembered) return undefined;
@@ -706,7 +737,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * that planned hands its confirmed plan to the coding model.
      */
     const alternateModel = (phase: RunPhase) => {
-      const next = resolveChannelModel(cfg, r.accepted.teamId, r.accepted.channelId, phase);
+      const next = resolveChannelModel(cfg, { ...r.accepted, phase });
       return next && !sameModelConversation(next, model) ? next : undefined;
     };
     const otherModel = (phase: RunPhase) => {
@@ -929,6 +960,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !r.accepted.changeOf &&
       // Only the requester can press the button: a bot can't.
       !r.accepted.authorBotId &&
+      !foreignPress(r.accepted) &&
       !followupId(r.accepted.eventId) &&
       !fixRunSlug(r.accepted.eventId);
     const offersChange = requesterTurn && (await changeRefusal(r, cfg)) === null;
@@ -1019,6 +1051,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           : {}),
         ...(followupSend &&
         !mention &&
+        !foreignPress(r.accepted) &&
         !r.accepted.phase &&
         !followupId(r.accepted.eventId) &&
         !fixRunSlug(r.accepted.eventId) &&
@@ -1109,7 +1142,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const parentRunId =
           routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
         const generated =
-          parentRunId !== null || fixRunSlug(r.accepted.eventId) !== null || !!mention;
+          parentRunId !== null ||
+          fixRunSlug(r.accepted.eventId) !== null ||
+          !!mention ||
+          r.accepted.reanswerOf !== undefined;
         let answer: string | undefined;
         if ('answer' in input) {
           const { suspended } = await readNativeRun(options.storage, r.run_id);
@@ -1899,6 +1935,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     resumeStop?: true | string,
     /** A Create MR click: the answer run whose offered change it starts. */
     createChange?: string,
+    reanswer?: Reanswer,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -1955,9 +1992,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       fail('invalid_input');
     // Slack signs the interaction, but the notice or answer is bot-authored. Keep
     // the clicked request's verified Slack source for this run's authority checks.
-    const clicked = createChange ?? (typeof resumeStop === 'string' ? resumeStop : undefined);
+    const clicked =
+      createChange ??
+      reanswer?.answerRunId ??
+      (typeof resumeStop === 'string' ? resumeStop : undefined);
+    const presser = safe.userId;
+    let clickedSource: IdentityRow | undefined;
     if (clicked !== undefined) {
-      const gone = createChange ? 'change_offer_unavailable' : 'no_outstanding_stop';
+      const gone = createChange
+        ? 'change_offer_unavailable'
+        : reanswer
+          ? 'reanswer_unavailable'
+          : 'no_outstanding_stop';
       const source = (
         await options.pool.query<IdentityRow>(
           'SELECT * FROM native_agents.requests WHERE run_id=$1 AND task_key=$2',
@@ -1965,7 +2011,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )
       ).rows[0];
       if (!source) fail(gone);
-      if (
+      clickedSource = source;
+      if (reanswer) {
+        safe.userId = source.accepted.userId;
+        safe.authorBotId = source.accepted.authorBotId ?? null;
+        safe.reanswerOf = reanswer.answerRunId;
+        safe.reanswerBy = presser;
+      } else if (
         source.accepted.userId !== safe.userId ||
         (source.accepted.authorBotId ?? null) !== safe.authorBotId
       )
@@ -1977,6 +2029,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (createChange) safe.changeOf = createChange;
     }
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
+    if (reanswer && foreignPress(safe))
+      await authorize(
+        { ...r, accepted: { ...safe, userId: presser, authorBotId: null } },
+        'task.start',
+        undefined,
+        true,
+        false,
+      );
     const channel = coordinatorRunConfiguration(
       admissionConfig,
       safe.teamId,
@@ -1986,8 +2046,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // `!mute`: no unprompted reply. Checked again under the task row's lock.
     if (expectedOwner && (await threadMuted(options.pool, r.task_key))) fail('thread_muted');
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
-    const role = (phase: RunPhase) =>
-      resolveChannelModel(admissionConfig, safe.teamId, safe.channelId, phase);
+    const role = (phase: RunPhase) => resolveChannelModel(admissionConfig, { ...safe, phase });
     const threadPhase = async (tx: PoolClient): Promise<RunPhase | undefined> => {
       if ((channel.codingModelKey === null && channel.planningModelKey === null) || newThread)
         return undefined;
@@ -2031,6 +2090,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // A stop control must take the task lock even when a successor is active.
     if (
       !createChange &&
+      !reanswer &&
       !resumeStop &&
       !retry &&
       !newThread &&
@@ -2052,6 +2112,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           safe,
           AbortSignal.timeout(options.limits.timeoutMs),
         )) ?? []);
+    const reanswerSource =
+      reanswer &&
+      (await options
+        .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
+        .catch(() => null));
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
     let inserted;
@@ -2075,6 +2140,31 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       )
         fail('thread_muted');
       const stop = current ? await latestStop(tx, r.task_key) : undefined;
+      let switchedModel: string | undefined;
+      if (reanswer) {
+        const eligible = await reanswerEligibility(tx, r.task_key, reanswer.answerRunId, current);
+        if (typeof eligible === 'string') fail(eligible);
+        const target = reanswerTargets(eligible.model, options.reanswerLadder ?? [])[
+          reanswer.option
+        ];
+        if (!target || !admissionConfig.modelPolicy.models.some((m) => m.key === target.key))
+          fail('reanswer_unavailable');
+        safe.boost = target;
+        if (target.key !== eligible.model.key) switchedModel = target.key;
+        if (foreignPress(safe) || clickedSource!.accepted.readOnly) safe.readOnly = true;
+        const original = reanswerSource;
+        const source = original && withoutAttribution(original).replace(ownMention, mention);
+        if (!original || !source?.replace(mention, '').trim()) fail('retry_source_unavailable');
+        prompt = reanswerPrompt(reanswer.reason, reanswer.note, original);
+      } else if (
+        options.reanswerLadder?.length &&
+        !safe.mention &&
+        fixRunSlug(safe.eventId) === null
+      ) {
+        const carried = await threadModel(tx, r.task_key);
+        if (carried && admissionConfig.modelPolicy.models.some((m) => m.key === carried))
+          safe.boost = { key: carried };
+      }
       if (routedFrom(safe.eventId) !== null) {
         const planner = role('planning');
         const coder = role('coding');
@@ -2182,6 +2272,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.phase = stop.accepted.phase;
         safe.readOnly = stop.accepted.readOnly;
         safe.changeOf = stop.accepted.changeOf;
+        safe.reanswerOf = stop.accepted.reanswerOf;
+        safe.boost = stop.accepted.boost;
         safe.retryMessageTs = messageTs;
         prompt = `Retry the stopped request as a fresh run. Use the thread and confirmed receipts for context.\n\n${original}`;
       } else if (automatic || (stop?.open && !fix)) {
@@ -2289,6 +2381,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           'INSERT INTO native_agents.tasks VALUES($1,$2) ON CONFLICT(task_key) DO UPDATE SET owner=excluded.owner',
           [r.task_key, r.owner],
         );
+      if (inserted.rowCount && switchedModel)
+        await tx.query(
+          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+          [r.run_id, `${REANSWER_MODEL}${switchedModel}`, presser],
+        );
       // A new request from a direct mention (also `retry`) unmutes the thread.
       // Answers, buttons, handoffs and automatic replies never do.
       if (
@@ -2298,6 +2395,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         !fix &&
         !resumeStop &&
         !createChange &&
+        !reanswer &&
         !newThread &&
         (
           await tx.query(
@@ -2317,7 +2415,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (!inserted.rowCount) return duplicate((await previous())!);
       if (current) carried.delete(current.run_id);
       handedOff = true;
-      if (typeof accepted.actionToken === 'string' && ACTION_TOKEN_SHAPE.test(accepted.actionToken))
+      if (
+        !reanswer &&
+        typeof accepted.actionToken === 'string' &&
+        ACTION_TOKEN_SHAPE.test(accepted.actionToken)
+      )
         actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
       return launch(r, { prompt }, tx);
     } catch (error) {
@@ -2516,6 +2618,84 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * can. Judged when an answer run may offer one, when its answer is
    * delivered and when the button is pressed.
    */
+  async function reanswerEligibility(
+    db: Pick<PoolClient, 'query'>,
+    taskKey: string,
+    answerRunId: string,
+    current?: IdentityRow,
+  ): Promise<'reanswer_superseded' | 'reanswer_unavailable' | { model: ReanswerTarget }> {
+    if (!current || current.run_id !== answerRunId) return 'reanswer_superseded';
+    const a = current.accepted;
+    if (
+      a.phase ||
+      a.mention ||
+      a.changeOf ||
+      a.files?.length ||
+      fixRunSlug(a.eventId) ||
+      followupId(a.eventId) ||
+      codingThread(taskKey)
+    )
+      return 'reanswer_unavailable';
+    const { rows } = await db.query<{ action: string }>(
+      `SELECT a.action FROM native_agents.actions a
+        WHERE a.run_id=$1 AND (a.action LIKE 'model:%' OR a.action IN ($2,'coding-route','plan-handoff'))
+          AND EXISTS (SELECT 1 FROM native_agents.deliveries d WHERE d.run_id=a.run_id AND d.outcome='delivered')`,
+      [answerRunId, STOPPED_NO_ANSWER],
+    );
+    const model = rows.find((row) => row.action.startsWith('model:'));
+    if (!model || rows.length !== 1) return 'reanswer_unavailable';
+    const stop = await latestStop(db, taskKey);
+    if (stop?.open || (await openQuestion(answerRunId))) return 'reanswer_unavailable';
+    const [, key, effort] = model.action.split(':');
+    return { model: { key: key!, ...(isModelEffort(effort) ? { effort } : {}) } };
+  }
+  async function threadModel(db: Pick<PoolClient, 'query'>, taskKey: string) {
+    const { rows } = await db.query<{ action: string }>(
+      `SELECT a.action FROM native_agents.requests r
+         JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action LIKE $2
+         LEFT JOIN native_agents.thread_state s ON s.task_key=r.task_key
+        WHERE r.task_key=$1 AND (s.restarted_at IS NULL OR a.created_at > s.restarted_at)
+        ORDER BY a.created_at DESC LIMIT 1`,
+      [taskKey, `${REANSWER_MODEL}%`],
+    );
+    return rows[0]?.action.slice(REANSWER_MODEL.length);
+  }
+  async function reanswerOffer(identity: NativeAgentInput, answerRunId: string) {
+    const r: IdentityRow = {
+      run_id: answerRunId,
+      task_key: buildTaskKey(identity),
+      owner: '',
+      accepted: { ...identity, authorBotId: null },
+      execution_policy_hash: '',
+    };
+    const cfg = await authorize(r, 'task.start', undefined, true, false);
+    const eligible = await reanswerEligibility(
+      options.pool,
+      r.task_key,
+      answerRunId,
+      await threadOwner(r.task_key),
+    );
+    if (typeof eligible === 'string') {
+      options.log.info(`reanswer offer skipped run_id=${answerRunId} reason=${eligible}`);
+      return { options: [] };
+    }
+    const offered = Object.entries(
+      reanswerTargets(eligible.model, options.reanswerLadder ?? []),
+    ).flatMap(([option, target]) => {
+      const model = cfg.modelPolicy.models.find((m) => m.key === target.key);
+      return model ? [{ option, label: reanswerLabel(option as ReanswerOption, model) }] : [];
+    });
+    if (!offered.length) return { options: [] };
+    const claimed = await options.pool.query(
+      `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id`,
+      [answerRunId, REANSWER_OFFER, identity.userId],
+    );
+    if (!claimed.rowCount) return { options: [] };
+    options.log.info(
+      `reanswer offered run_id=${answerRunId} model=${eligible.model.key} options=${offered.map((o) => o.option).join(',')}`,
+    );
+    return { options: offered };
+  }
   async function changeRefusal(
     r: Pick<IdentityRow, 'task_key' | 'accepted'>,
     cfg: CoordinatorConfig,
@@ -4015,7 +4195,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         !/^[CGD][A-Z0-9]+$/.test(channelId)
       )
         fail('invalid_channel');
-      const selection = resolveChannelModel(await options.configuration(), teamId, channelId);
+      const selection = resolveChannelModel(await options.configuration(), { teamId, channelId });
       if (!selection) fail('model_unavailable');
       return selection;
     },
@@ -4070,6 +4250,45 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           answerRunId,
         ),
       );
+    },
+    reanswerOffer(identity: NativeAgentInput, answerRunId: string) {
+      return accept(() => reanswerOffer(identity, answerRunId));
+    },
+    async reanswer(
+      accepted: NativeAgentInput,
+      answerRunId: string,
+      option: unknown,
+      reason: unknown,
+      note: unknown,
+    ) {
+      const text = cleanNote(note);
+      if (
+        accepted.files?.length ||
+        !isReanswerOption(option) ||
+        !isFeedbackReason(reason) ||
+        text.length > FEEDBACK_NOTE_MAX
+      )
+        fail('invalid_input');
+      const handle = await accept(() =>
+        start(
+          { ...accepted, eventId: reanswerEventId(answerRunId) },
+          undefined,
+          false,
+          false,
+          false,
+          undefined,
+          undefined,
+          { answerRunId, option, reason, note: text },
+        ),
+      );
+      const { rows } = await options.pool.query<{ actor: string }>(
+        "SELECT accepted->>'userId' AS actor FROM native_agents.requests WHERE run_id=$1",
+        [handle.runId],
+      );
+      options.log.info(
+        `reanswer ${'duplicate' in handle && handle.duplicate ? 'duplicate' : 'started'} answer_run_id=${answerRunId} run_id=${handle.runId} option=${option}`,
+      );
+      return { ...handle, actor: rows[0]!.actor };
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');

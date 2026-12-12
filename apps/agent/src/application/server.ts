@@ -135,6 +135,22 @@ export function startNativeAgentServer(options: {
             throw new CoordinatorError(400, 'invalid_body');
           result = await options.agents.createChange(b as NativeAgentInput, b.answerRunId);
           break;
+        case '/agents/reanswer-offer':
+          if (typeof b.answerRunId !== 'string' || !/^[0-9a-f-]{36}$/.test(b.answerRunId))
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.reanswerOffer(b as NativeAgentInput, b.answerRunId);
+          break;
+        case '/agents/reanswer':
+          if (typeof b.answerRunId !== 'string' || !/^[0-9a-f-]{36}$/.test(b.answerRunId))
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.reanswer(
+            b as NativeAgentInput,
+            b.answerRunId,
+            b.option,
+            b.reason,
+            b.note,
+          );
+          break;
         case '/agents/start':
           result =
             (await options.agents.digestCommand(b as NativeAgentInput, b.newThread === true)) ??

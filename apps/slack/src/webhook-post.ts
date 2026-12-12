@@ -1,11 +1,8 @@
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
-import { postMessage, type SlackDeps } from './slackclient.js';
+import { mrkdwnEscape as mrkdwn, postMessage, type SlackDeps } from './slackclient.js';
 
 const BROADCASTS =
   /<!(?:here|channel|everyone)(?:\|[^>]*)?>|(?<![\w@])@(?=(?:here|channel|everyone)\b)/gi;
-
-const mrkdwn = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function postWebhookMessage(
   slack: SlackDeps,

@@ -114,6 +114,7 @@ export interface NativeAgentOptions {
   followupPassMs?: number;
   webhooks?: import('./webhooks.js').WebhookClient;
   webhookPassMs?: number;
+  reanswerLadder?: import('./reanswer.js').ReanswerLadder;
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
@@ -123,6 +124,9 @@ export type NativeAgentInput = IntakeRequest & {
   contextThrough?: string;
   /** The answer run whose offered change this run carries out (a Create MR click). */
   changeOf?: string;
+  reanswerOf?: string;
+  reanswerBy?: string;
+  boost?: { key: string; effort?: import('../contracts/model-catalog.js').ModelEffort };
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
   /**
