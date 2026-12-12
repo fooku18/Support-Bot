@@ -278,9 +278,17 @@ it("checks a mention run's own inputs, not a file an earlier Slack run of the th
   await authority.authorize(mentionRun as never, 'task.read');
   expect(authorityCheck).toHaveBeenCalledTimes(1);
   authorityCheck.mockClear();
+  await authority.authorize(slackRun as never, 'task.start', undefined, false, true, true);
   await authority.authorize(slackRun as never, 'task.start');
-  await authority.authorize(slackRun as never, 'task.start', undefined, true);
   await authority.authorize(slackRun as never, 'task.read');
-  await authority.authorize(slackRun as never, 'task.cancel');
-  expect(authorityCheck.mock.calls.map((call) => call[1])).toEqual([true, false, false, false]);
+  check.mockImplementation(async () => undefined as never);
+  await authority.checkInputs(slackRun as never, AbortSignal.timeout(5000), undefined, true);
+  await authority.checkInputs(slackRun as never, AbortSignal.timeout(5000));
+  expect(authorityCheck.mock.calls.map((call) => call[1])).toEqual([
+    true,
+    false,
+    false,
+    true,
+    false,
+  ]);
 });
