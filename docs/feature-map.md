@@ -129,6 +129,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** One plan question appears in the thread. Nothing runs in the sandbox before Confirm plan.
 - **Boundaries.** Scripted models call the tool in T3. When a real model offers the button, and Slack's rendering of it, need T5; there is no T4 or T5 scenario yet.
 
+### Answer again after a Not helpful vote
+
+- **Ask.** The answer missed the point. Say why and have it answered again: the same way, thinking harder, on a stronger model or on the other model family.
+- **Variants.** Pressed by the requester or by another channel member. A reason with or without details. An answer on a model inside or outside `REANSWER_LADDER`, at any effort.
+- **Entry point.** Anyone presses Not helpful under the answer and sends the form; anyone presses a button on the public reply that follows.
+- **Source of truth.** [Answer feedback](native-answer.md#slack-and-operations), the offer and the re-answer admission in the agent service, `apps/agent/src/application/reanswer.ts`.
+- **Prerequisites.** The thread's current, delivered answer to a plain request; `REANSWER_LADDER` for the model buttons.
+- **Checks.** T1 covers the buttons per model and effort, the ladder's parsing, the prompt's quoting, the offer claimed once, each admission refusal, the requester's identity and a restricted run for another presser, the pinned model and effort, the thread staying on a switched model, and the adapter's form, submission, offer, press, duplicate and private notices; the admin test stores the reason and shows it on Analytics. [Admission tests](../apps/agent/test/application/reanswer.test.ts) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Admin tests](../apps/admin/test/app.test.ts)
+- **Observable success.** One public reply with the reason and the buttons, one new answer after the first press, its model and effort in the footer, and the model-changed notice for a model button.
+- **Boundaries.** T4 and T5 can't click Slack buttons or open forms: a press needs a person in the test channel.
+
 ### Find out what was published after an interruption
 
 - **Ask.** The agent stopped while publishing. Which changes reached GitLab?

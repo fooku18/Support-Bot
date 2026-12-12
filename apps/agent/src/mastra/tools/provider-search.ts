@@ -5,15 +5,16 @@ import {
   type RunPhase,
 } from '../../application/configuration/config.js';
 import { channelToolGranted } from '../../application/tool-grant.js';
+import type { NativeAgentInput } from '../../application/agent-options.js';
 
-type SearchIdentity = Pick<IntakeRequest, 'teamId' | 'channelId'> & { phase?: RunPhase };
+type SearchIdentity = Pick<IntakeRequest, 'teamId' | 'channelId'> & {
+  phase?: RunPhase;
+  boost?: NativeAgentInput['boost'];
+};
 
 /** The run's model (the channel's, or its coding model in a coding run) offers hosted web search. */
 export function modelOffersWebSearch(config: CoordinatorConfig, identity: SearchIdentity) {
-  return (
-    resolveChannelModel(config, identity.teamId, identity.channelId, identity.phase)?.webSearch ===
-    true
-  );
+  return resolveChannelModel(config, identity)?.webSearch === true;
 }
 
 /** Hosted search needs a granted assignment and a model that offers it. */

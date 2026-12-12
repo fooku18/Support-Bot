@@ -148,7 +148,11 @@ CREATE INDEX channel_skills_by_skill ON channel_skills(team_id, skill_id)`);
     },
   },
   {
-    name: '0020-feedback-reports',
+    name: '0020-answer-feedback-reasons',
+    up: (db) => db.exec('ALTER TABLE answer_feedback ADD COLUMN reason TEXT'),
+  },
+  {
+    name: '0021-feedback-reports',
     up: (db) => {
       const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
       return db.exec(`CREATE TABLE feedback_grants (

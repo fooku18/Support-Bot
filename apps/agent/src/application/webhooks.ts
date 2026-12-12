@@ -281,7 +281,7 @@ export async function runWebhook(
   timer.unref();
   try {
     await guard();
-    const model = resolveChannelModel(initial, who.teamId, who.channelId);
+    const model = resolveChannelModel(initial, who);
     if (!model) throw new Error('webhook model unavailable');
     const binding = await options.services(identity, stop.signal);
     const pins = (await options.mcp?.accept(initial, identity, stop.signal)) ?? [];

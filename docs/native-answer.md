@@ -245,10 +245,37 @@ nothing; use a control or a new mention.
 Every final answer ends with **Helpful** and **Not helpful** buttons. Any channel
 member may vote; the adapter stores the click through the admin
 (`/internal/channel-commands/feedback`, table `answer_feedback`, one vote per
-user and run, a later click replaces it) and confirms it privately. The admin
-**Analytics** page lists the latest 50 voted answers with their counts. A vote
-cannot say what was wrong; [`!feedback`](channel-commands.md#feedback) sends
-written feedback, listed on the same page.
+user and run, a later click replaces it) and confirms a Helpful vote privately.
+The admin **Analytics** page lists the latest 50 voted answers with their counts
+and reasons. A vote is about one answer; [`!feedback`](channel-commands.md#feedback)
+sends written feedback about the bot, listed on the same page.
+
+**Not helpful** also opens a form: one required reason (wrong or outdated,
+incomplete, didn't answer the question, too long or hard to follow, other) and
+optional details of up to 500 characters. Closing it leaves a plain vote. The
+reason is stored with the vote (a Helpful vote clears it); the details are not.
+The first submitted form on an answer posts a public reply in the thread that
+quotes the reason and the details, with buttons to answer again:
+
+- **Try again**: the same model and effort.
+- **Think harder**: one effort step up, at most `xhigh`.
+- **Upgrade to …**: the next model up in the answer's family of `REANSWER_LADDER`.
+- **Try …**: the model at the same position in the other family.
+
+A button shows only when it changes something. Only the thread's current,
+delivered answer to a plain request qualifies (not a coding thread, a stopped
+answer, a CI fix, follow-up, GitLab mention or Create MR run, or a request with
+files); otherwise, and for later forms on the same answer, the voter gets a
+private thanks. Any channel member may press; the first press starts one run
+(event `reanswer:<answer run>`), later presses get a private notice. The run
+keeps the original requester's identity and source message, as a retry does,
+and its prompt carries the reason and the details as quoted, untrusted data.
+Pressed by someone other than the requester, it runs read-only, without the
+requester's Slack search token and without requester-only tools (Create MR,
+webhooks, follow-ups). The model and effort are pinned on the run
+(`accepted.boost`) and covered by its execution policy. A model button starts a
+fresh model conversation, with the usual notice; later runs in the thread stay
+on that model until `!restart`, so the conversation isn't reset again.
 
 An answer that names a concrete code fix can also have a **Create MR** button,
 where the channel can publish merge requests. Only the requester's click counts;

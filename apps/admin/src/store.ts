@@ -1,6 +1,7 @@
 import { toUSVString } from 'node:util';
 import { McpServerStore } from './mcp-store.js';
 import { SkillStore } from './skills-store.js';
+import type { FeedbackReason } from './generated/answer-feedback.js';
 /** Settings data, credential encryption and atomic compiled policy updates. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
@@ -97,6 +98,7 @@ export interface AnswerVote {
   rootTs: string;
   answerTs: string;
   vote: 'up' | 'down';
+  reason?: FeedbackReason;
 }
 
 export interface AnswerFeedback {
@@ -107,6 +109,7 @@ export interface AnswerFeedback {
   up: number;
   down: number;
   lastAt: number;
+  reasons: Array<{ reason: FeedbackReason; count: number }>;
 }
 /** One written `!feedback` report, as Analytics lists it. */
 export interface FeedbackReport {
@@ -2118,9 +2121,10 @@ export class AdminStore {
 
   async recordFeedback(vote: AnswerVote): Promise<void> {
     await this.run(
-      `INSERT INTO answer_feedback (run_id, user_id, team_id, channel_id, root_ts, answer_ts, vote, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (run_id, user_id) DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at`,
+      `INSERT INTO answer_feedback (run_id, user_id, team_id, channel_id, root_ts, answer_ts, vote, updated_at, reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (run_id, user_id) DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at,
+         reason = CASE WHEN excluded.vote = 'up' THEN NULL ELSE COALESCE(excluded.reason, answer_feedback.reason) END`,
       vote.runId,
       vote.userId,
       vote.teamId,
@@ -2129,6 +2133,7 @@ export class AdminStore {
       vote.answerTs,
       vote.vote,
       Date.now(),
+      vote.reason ?? null,
     );
   }
 
@@ -2142,6 +2147,20 @@ export class AdminStore {
        ORDER BY last DESC LIMIT ?`,
       limit,
     );
+    const reasons = rows.length
+      ? await this.all(
+          `SELECT run_id, reason, COUNT(*) AS n FROM answer_feedback
+           WHERE reason IS NOT NULL AND run_id IN (${rows.map(() => '?').join(', ')})
+           GROUP BY run_id, reason ORDER BY n DESC, reason`,
+          ...rows.map((row) => String(row.run_id)),
+        )
+      : [];
+    const byRun = new Map<string, AnswerFeedback['reasons']>();
+    for (const r of reasons) {
+      const list = byRun.get(String(r.run_id)) ?? [];
+      list.push({ reason: String(r.reason) as FeedbackReason, count: Number(r.n) });
+      byRun.set(String(r.run_id), list);
+    }
     return rows.map((row) => ({
       channelId: String(row.channel_id),
       rootTs: String(row.root_ts),
@@ -2150,6 +2169,7 @@ export class AdminStore {
       up: Number(row.up),
       down: Number(row.down),
       lastAt: Number(row.last),
+      reasons: byRun.get(String(row.run_id)) ?? [],
     }));
   }
 

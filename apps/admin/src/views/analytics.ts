@@ -9,6 +9,7 @@ import {
 } from '../analytics.js';
 import { costPresets, type CostLedgerStatus } from '../costs.js';
 import type { AnswerFeedback, FeedbackReport } from '../store.js';
+import { FEEDBACK_REASONS } from '../generated/answer-feedback.js';
 import {
   confirmButton,
   count,
@@ -326,6 +327,7 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
           <th>Answer</th>
           <th class="num">Helpful</th>
           <th class="num">Not helpful</th>
+          <th>Reasons</th>
           <th>Last vote</th>
         </tr>
       </thead>
@@ -333,7 +335,7 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
         ${
           rows.length === 0
             ? html`<tr>
-                <td class="empty" colspan="4">No votes yet.</td>
+                <td class="empty" colspan="5">No votes yet.</td>
               </tr>`
             : rows.map(
                 (row) =>
@@ -347,6 +349,14 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
                     </td>
                     <td class="num" data-label="Helpful">${grouped(row.up)}</td>
                     <td class="num" data-label="Not helpful">${grouped(row.down)}</td>
+                    <td data-label="Reasons">
+                      ${row.reasons
+                        .map(
+                          (r) =>
+                            `${FEEDBACK_REASONS[r.reason]}${r.count > 1 ? ` (${r.count})` : ''}`,
+                        )
+                        .join(', ')}
+                    </td>
                     <td data-label="Last vote">${time(row.lastAt)}</td>
                   </tr>`,
               )

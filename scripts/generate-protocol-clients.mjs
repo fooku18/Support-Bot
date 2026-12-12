@@ -276,7 +276,13 @@ async function main() {
   const addressContract = 'apps/agent/src/contracts/model-address.ts';
   const mcpContract = 'apps/agent/src/contracts/mcp-servers.ts';
   const skillsContract = 'apps/agent/src/contracts/skills.ts';
+  const feedbackContract = 'apps/agent/src/contracts/answer-feedback.ts';
   const mirrors = [
+    ...['apps/admin', 'apps/slack'].map((pkg) => [
+      `${pkg}/src/generated/answer-feedback.ts`,
+      `/** GENERATED from ${feedbackContract}. Run npm run generate:protocol. */\n` +
+        readFileSync(path.join(REPO_ROOT, feedbackContract), 'utf8'),
+    ]),
     [
       'apps/admin/src/generated/mcp-servers.ts',
       `/** GENERATED from ${mcpContract}. Run npm run generate:protocol. */\n` +
