@@ -1672,6 +1672,28 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
     return true;
   }
+  /** Runs `accept` in one transaction with the task row locked, as `!mute`
+   * locks it, refusing with `thread_muted` when the thread is muted. */
+  async function unmutedTask<T>(
+    taskKey: string,
+    accept: (tx: PoolClient) => Promise<T>,
+    tx?: PoolClient,
+  ): Promise<T> {
+    const client = tx ?? (await options.pool.connect());
+    try {
+      await client.query('BEGIN');
+      await threadOwner(taskKey, client);
+      if (await threadMuted(client, taskKey)) fail('thread_muted');
+      const value = await accept(client);
+      await client.query('COMMIT');
+      return value;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      if (!tx) client.release();
+    }
+  }
   async function steer(r: IdentityRow, canonicalText: string, expectedOwner?: string) {
     const action = `steer:${r.accepted.eventId}`;
     const taken = (
@@ -1694,10 +1716,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       'task.steer',
     );
     const result = { runId: current.run_id, owner: current.owner, steered: true };
-    const inserted = await options.pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id',
-      [current.run_id, action, r.accepted.userId],
-    );
+    const record = (db: Pick<PoolClient, 'query'>) =>
+      db.query(
+        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id',
+        [current.run_id, action, r.accepted.userId],
+      );
+    // An unmentioned correction is accepted only while the thread is not
+    // muted: checked and recorded under the task row's lock, as `!mute` takes it.
+    const inserted =
+      expectedOwner === undefined
+        ? await record(options.pool)
+        : await unmutedTask(r.task_key, record);
     if (!inserted.rowCount) return { ...result, duplicate: true };
     if (run.corrections.add(text)) return result;
     await options.pool.query('DELETE FROM native_agents.actions WHERE run_id=$1 AND action=$2', [
@@ -1946,7 +1975,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const { id, occurrence } = fix.followup;
         const claimed = await tx.query<{ cron: string | null; timezone: string; expires_at: Date }>(
           `SELECT cron, timezone, expires_at FROM native_agents.followups
-            WHERE id=$1 AND task_key=$2 AND state='pending' AND occurrences=$3 FOR UPDATE`,
+            WHERE id=$1 AND task_key=$2 AND state='pending' AND occurrences=$3
+              AND due_at <= now() FOR UPDATE`,
           [id, r.task_key, occurrence],
         );
         const f = claimed.rows[0];
@@ -2140,10 +2170,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             [r.task_key, safe.messageTs],
           )
         ).rowCount
-      )
+      ) {
+        await skipDueWhileMuted(tx, r.task_key);
         options.log.info(
           `native thread unmuted task=${digest(r.task_key)} actor=${safe.userId} reason=new_request`,
         );
+      }
       await tx.query('COMMIT');
       if (!inserted.rowCount) return duplicate((await previous())!);
       if (current) carried.delete(current.run_id);
@@ -2428,8 +2460,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ? { scheduled: slackDate(dueAt), until: slackDate(recurrence.expiresAt) }
       : { scheduled: slackDate(dueAt) };
   }
-  async function skipFollowup(id: string, why: string) {
-    await options.pool.query(
+  async function skipFollowup(
+    id: string,
+    why: string,
+    db: Pick<PoolClient, 'query'> = options.pool,
+  ) {
+    await db.query(
       "UPDATE native_agents.followups SET state='skipped', instruction='' WHERE id=$1 AND state='pending'",
       [id],
     );
@@ -2439,16 +2475,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * A due occurrence in a muted thread: skipped, never retried. A recurring
    * follow-up moves to its next time while that is before its end.
    */
-  async function skipMutedOccurrence(f: {
-    id: string;
-    cron: string | null;
-    timezone: string;
-    expires_at: Date;
-    occurrences: number;
-  }) {
+  async function skipMutedOccurrence(
+    f: {
+      id: string;
+      cron: string | null;
+      timezone: string;
+      expires_at: Date;
+      occurrences: number;
+    },
+    db: Pick<PoolClient, 'query'> = options.pool,
+  ) {
     const next = f.cron && nextOccurrence(f.cron, f.timezone, new Date());
     if (next && next < f.expires_at) {
-      const moved = await options.pool.query(
+      const moved = await db.query(
         "UPDATE native_agents.followups SET due_at=$2 WHERE id=$1 AND state='pending' AND occurrences=$3",
         [f.id, next, f.occurrences],
       );
@@ -2456,7 +2495,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         options.log.info(
           `native followup skipped id=${f.id} reason=thread_muted next=${next.toISOString()}`,
         );
-    } else await skipFollowup(f.id, 'thread_muted');
+    } else await skipFollowup(f.id, 'thread_muted', db);
+  }
+  /**
+   * In an unmute's transaction (task row locked): the occurrences that came
+   * due while muted are skipped, so no pass after the unmute fires them late.
+   */
+  async function skipDueWhileMuted(tx: PoolClient, taskKey: string) {
+    const due = await tx.query<{
+      id: string;
+      cron: string | null;
+      timezone: string;
+      expires_at: Date;
+      occurrences: number;
+    }>(
+      `SELECT id, cron, timezone, expires_at, occurrences FROM native_agents.followups
+        WHERE task_key=$1 AND state='pending' AND due_at <= now() FOR UPDATE`,
+      [taskKey],
+    );
+    for (const f of due.rows) await skipMutedOccurrence(f, tx);
   }
   /**
    * Admits each due follow-up in its thread as the requester who scheduled
@@ -2838,6 +2895,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 )
               ).rowCount,
             );
+        if (command === 'unmute' && changed.rowCount) await skipDueWhileMuted(tx, taskKey);
         await tx.query('COMMIT');
         if (stale) return { outcome: 'duplicate' as const };
         if (!changed.rowCount)
@@ -3566,6 +3624,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     toolCallId: string,
     answer: string,
     via?: 'button' | 'reply',
+    /** An unmentioned thread reply: refused while the thread is muted. */
+    unprompted = false,
   ) {
     const r = await row(runId, actor, owner);
     if (
@@ -3577,10 +3637,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     )
       fail('invalid_resume');
     const current = await authorize(r, 'task.steer');
+    const lock = await taskLock(r.task_key, current.admission.global);
+    if (unprompted)
+      try {
+        await unmutedTask(r.task_key, async () => undefined, lock);
+      } catch (error) {
+        await unlock(lock, r.task_key);
+        throw error;
+      }
     return launch(
       r,
       { answer, toolCallId, ...(via === 'button' || via === 'reply' ? { via } : {}) },
-      await taskLock(r.task_key, current.admission.global),
+      lock,
     );
   }
   async function result(runId: string, actor: string, owner: string) {
@@ -3866,8 +3934,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       toolCallId: string,
       answer: string,
       via?: 'button' | 'reply',
+      unprompted = false,
     ) {
-      return accept(() => resume(runId, actor, owner, toolCallId, answer, via));
+      return accept(() => resume(runId, actor, owner, toolCallId, answer, via, unprompted));
     },
     async close() {
       closing = true;

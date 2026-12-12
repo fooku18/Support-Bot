@@ -71,7 +71,7 @@ export function createNativeAgentAdapter(options: {
     });
     if (!response.ok) {
       if (
-        (response.status === 409 && (operation === 'followup' || operation === 'start')) ||
+        (response.status === 409 && ['followup', 'start', 'resume'].includes(operation)) ||
         (response.status === 503 && ['start', 'followup', 'resume'].includes(operation))
       ) {
         const refusal = (await response.json().catch(() => ({}))) as { error?: unknown };
@@ -79,7 +79,10 @@ export function createNativeAgentAdapter(options: {
           typeof refusal?.error === 'string' &&
           (response.status === 503
             ? refusal.error === 'native_agent_fenced'
-            : /^[a-z_]{1,64}$/.test(refusal.error))
+            : // A resume exposes only `thread_muted`: its other refusals keep the generic notice.
+              operation === 'resume'
+              ? refusal.error === 'thread_muted'
+              : /^[a-z_]{1,64}$/.test(refusal.error))
         )
           throw new NativeAgentRefusal(operation, refusal.error, response.status);
       }
@@ -138,6 +141,8 @@ export function createNativeAgentAdapter(options: {
       answer: string;
       /** How the answer came: a question button or a thread reply (plan confirmation). */
       via?: 'button' | 'reply';
+      /** An unmentioned thread reply: refused with `thread_muted` while the thread is muted. */
+      unprompted?: true;
     }) {
       return call('resume', input);
     },

@@ -1057,6 +1057,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                       decision.request,
                       normalized,
                       installation,
+                      true,
                     )
                   : answerQuestion(
                       { ...current, question: current.question },
@@ -1065,6 +1066,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                       normalized,
                       installation,
                       'reply',
+                      true,
                     )));
               if (decideReply && current.autoReplies && !current.question && !control) {
                 const verdict = await decideReply(
@@ -1161,6 +1163,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     event: MentionEvent,
     installation: Installation,
     via: 'button' | 'reply',
+    /** An unmentioned reply: the agent refuses it if the thread was muted meanwhile. */
+    unprompted = false,
   ) {
     const adapter = createNativeAgentAdapter({
       baseUrl,
@@ -1170,11 +1174,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     });
     const who = { runId: current.runId, owner: current.owner, actor: current.requesterId };
     try {
-      await adapter.resume({ ...who, toolCallId: current.question, answer, via });
+      await adapter.resume({
+        ...who,
+        toolCallId: current.question,
+        answer,
+        via,
+        ...(unprompted ? { unprompted } : {}),
+      });
     } catch (error) {
       log.info(
         `question answer refused reason=${error instanceof NativeAgentRefusal ? error.code : error instanceof Error ? error.message : 'unknown'} run_id=${current.runId} message_ts=${event.ts}`,
       );
+      // Muted after the reply's thread check: the reply stays silent.
+      if (error instanceof NativeAgentRefusal && error.code === 'thread_muted') return false;
       await refuse(installation, event.channel, who.actor, rootTs, refusalNotice(error));
       return false;
     }
@@ -1194,10 +1206,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     request: AcceptedRequest,
     event: MentionEvent,
     installation: Installation,
+    unprompted = false,
   ) {
     const answer = planReply(request);
     if (answer !== undefined)
-      return answerQuestion(current, answer, request.rootTs, event, installation, 'reply');
+      return answerQuestion(
+        current,
+        answer,
+        request.rootTs,
+        event,
+        installation,
+        'reply',
+        unprompted,
+      );
     log.info(
       `question answer refused reason=plan_reply_not_forwardable run_id=${current.runId} message_ts=${event.ts}`,
     );

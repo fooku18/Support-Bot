@@ -48,7 +48,12 @@ no extra rights.
   asked;
 - a CI fix run is not started; the pipeline watch ends with its report;
 - a due [scheduled follow-up](native-answer.md#slack-and-operations) is skipped, and a recurring one
-  moves to its next time; `stop` cancels them.
+  moves to its next time; `stop` cancels them. An occurrence that came due
+  while muted is skipped by the unmute at the latest, so it never fires late.
+
+The agent checks the mute where it accepts an unmentioned input, under the
+same task row lock `!mute` takes: a correction or an answer that arrives
+while a `!mute` commits is either accepted before it or refused silently.
 
 The requester's controls (`stop`, `cancel`, `continue`, `status`, `accept`,
 closing a merge request), question buttons, mentioned answers, plan

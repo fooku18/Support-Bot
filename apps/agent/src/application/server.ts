@@ -148,6 +148,7 @@ export function startNativeAgentServer(options: {
             b.toolCallId,
             b.answer,
             b.via === 'button' || b.via === 'reply' ? b.via : undefined,
+            b.unprompted === true,
           );
           break;
         case '/agents/result':

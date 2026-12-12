@@ -2335,6 +2335,56 @@ try {
       assert(
         infos.some((line) => /native followup skipped id=\S+ reason=thread_muted$/.test(line)),
       );
+      // Due while muted, and unmuted before any pass saw it: the unmute skips
+      // it. A pass is held at its due-row read meanwhile, so no other starts.
+      const late = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_7',
+        '1794740050.100214',
+        'muted-late',
+      );
+      const lateRun = await service.start(late);
+      await service.result(lateRun.runId, 'UOWNER', lateRun.owner);
+      assert.equal(((await adapter.deliver(wireArgs(lateRun))) as any).outcome, 'delivered');
+      const command = (ts: string, kind: 'mute' | 'unmute') =>
+        service.threadCommand({ ...late, eventId: `${late.eventId}-${ts}`, messageTs: ts }, kind);
+      assert.deepEqual(await command('1794740050.100215', 'mute'), { outcome: 'muted' });
+      const query = pool.query.bind(pool) as (...args: any[]) => any;
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const paused = new Promise<void>((resolve) => {
+        (pool as any).query = (...args: any[]) => {
+          if (typeof args[0] === 'string' && args[0].includes('ORDER BY f.due_at LIMIT 20')) {
+            (pool as any).query = query;
+            resolve();
+            return released.then(() => query(...args));
+          }
+          return query(...args);
+        };
+      });
+      try {
+        await paused;
+        await pool.query(
+          "UPDATE native_agents.followups SET due_at=now() - interval '1 second' WHERE id=$1",
+          [(await row(late)).id],
+        );
+        assert.deepEqual(await command('1794740050.100216', 'unmute'), { outcome: 'unmuted' });
+        assert.equal((await row(late)).state, 'skipped');
+      } finally {
+        (pool as any).query = query;
+        release();
+      }
+      // Two more passes: none of them fires it.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(followupSends.length, sends, 'an unmuted thread got a skipped follow-up');
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.requests WHERE task_key=$1 AND event_id LIKE 'followup:%'",
+            [buildTaskKey(late)],
+          )
+        ).rowCount,
+        0,
+      );
       return { skipped: moved.id };
     });
   } else if (phase === 'boundary-busy') {
@@ -2887,6 +2937,61 @@ try {
       );
       return { runId: a.runId };
     });
+    // A `!mute` that commits after an unmentioned correction passed the early
+    // mute read: the correction is refused where it would be accepted.
+    await check('mute-after-the-early-check-refuses-an-unmentioned-correction', async () => {
+      const root = makeInput('first question', '1794740050.100071', 'steer-muted');
+      const first = await service.start(root);
+      await service.result(first.runId, 'UOWNER', first.owner);
+      const unmentioned = (suffix: string, ts: string, text: string) => ({
+        ...root,
+        eventId: `${root.eventId}-${suffix}`,
+        messageTs: `${baseTs}.${ts}`,
+        text,
+        canonicalText: text,
+      });
+      const started = holdFirst();
+      const a = await service.followup(
+        unmentioned('hold', '100072', 'HOLD_BOUNDARY STEER_TARGET'),
+        first.owner,
+      );
+      await started;
+      const query = pool.query.bind(pool) as (...args: any[]) => any;
+      // `steer()` looks for an earlier receipt of this event first, after
+      // `start()` read the thread as not muted.
+      (pool as any).query = (...args: any[]) => {
+        if (typeof args[0] === 'string' && args[0].includes('a.action=$2 WHERE q.task_key=$1')) {
+          (pool as any).query = query;
+          return query(
+            `INSERT INTO native_agents.thread_state(task_key,muted_by,muted_at,mute_ts)
+             VALUES($1,'UOTHER',now(),$2)`,
+            [buildTaskKey(root), `${baseTs}.100073`],
+          ).then(() => query(...args));
+        }
+        return query(...args);
+      };
+      try {
+        await assert.rejects(
+          service.followup(unmentioned('steer', '100074', 'MUTED_CORRECTION_FACT'), a.owner),
+          /thread_muted/,
+        );
+      } finally {
+        (pool as any).query = query;
+        releaseBoundary?.();
+      }
+      const result = JSON.stringify(await service.result(a.runId, 'UOWNER', a.owner));
+      assert.doesNotMatch(result, /MUTED_CORRECTION_FACT/);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'steer:%'",
+            [a.runId],
+          )
+        ).rowCount,
+        0,
+      );
+      return { runId: a.runId };
+    });
     await check('late-correction-is-named-in-the-answer', async () => {
       const input = makeInput('HOLD_BOUNDARY LATE_TARGET', '1794740050.100064', 'steer-late');
       const started = holdFirst();
@@ -3369,6 +3474,37 @@ try {
         const asking = await service.start(turn('100217', 'ASK_TARGET'));
         assert(((await service.result(asking.runId, 'UOWNER', asking.owner)) as any).suspended);
         assert.deepEqual(await outcome('100219', 'restart'), { outcome: 'busy' });
+        // Muted after the adapter's thread check: an unmentioned answer to the
+        // question is refused; a mentioned answer (or a button) still resumes.
+        assert.deepEqual(await outcome('100221', 'mute'), { outcome: 'muted' });
+        const question = ((await service.result(asking.runId, 'UOWNER', asking.owner)) as any)
+          .suspended.toolCallId;
+        await assert.rejects(
+          service.resume(
+            asking.runId,
+            'UOWNER',
+            asking.owner,
+            question,
+            'ANSWER_TARGET',
+            'reply',
+            true,
+          ),
+          /thread_muted/,
+        );
+        const resumed = await service.resume(
+          asking.runId,
+          'UOWNER',
+          asking.owner,
+          question,
+          'ANSWER_TARGET',
+          'reply',
+        );
+        assert.equal(
+          ((await service.result(resumed.runId, 'UOWNER', resumed.owner)) as any).suspended,
+          undefined,
+        );
+        assert.equal((await service.thread(first)).muted, true);
+        await outcome('100223', 'unmute');
         assert.equal(
           (
             await pool.query(

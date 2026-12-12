@@ -1004,6 +1004,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
         toolCallId: 'tool-1',
         answer: 'De',
         via: 'reply',
+        unprompted: true,
       },
     ]);
     expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
@@ -1024,6 +1025,13 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
     await reply('CZ');
     expect(resumes()).toHaveLength(2);
+    expect(postEphemeral).toHaveBeenCalledOnce();
+    // Muted after the thread check: the agent refuses, and the reply stays silent.
+    responses.set('/agents/resume', () =>
+      Response.json({ error: 'thread_muted' }, { status: 409 }),
+    );
+    await reply('HU');
+    expect(resumes()).toHaveLength(3);
     expect(postEphemeral).toHaveBeenCalledOnce();
   });
 
