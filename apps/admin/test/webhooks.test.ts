@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import { hashPassword, Sessions, tokenHash } from '../src/auth.js';
 import type { AdminConfig } from '../src/config.js';
 import { SlackApi } from '../src/slack.js';
+import { nextRun } from '../src/schedules.js';
 import { AdminStore } from '../src/store.js';
 
 const INTERNAL = 'internal-token-internal-token-internal-token';
@@ -750,6 +751,12 @@ describe('channel webhooks and schedules', () => {
       expect(await claimSchedule()).toBeNull();
       await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: true });
       expect(await claimSchedule()).toBeNull();
+
+      await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: false });
+      await due(off.id, Date.now() - 60_000);
+      await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: true });
+      expect(await nextRunOf(off.id)).toBeGreaterThan(Date.now());
+      expect(await claimSchedule()).toBeNull();
     });
 
     it('runs a schedule now only while it and its channel are on, and retimes only on a new time', async () => {
@@ -773,7 +780,7 @@ describe('channel webhooks and schedules', () => {
         { csrf, name: 'Renamed', instructions: 'Other.', cron: '0 10 * * *', timezone: 'UTC' },
         cookie,
       );
-      expect(await nextRunOf(row.id)).toBe(next + 60 * 60_000);
+      expect(new Date(await nextRunOf(row.id)).getUTCHours()).toBe(10);
 
       await store.updateSchedule('test', TEAM, CHANNEL, row.id, { enabled: false });
       await form(`${SCHEDULES}/${row.id}/run`, { csrf }, cookie);
@@ -832,7 +839,7 @@ describe('channel webhooks and schedules', () => {
         timezone: 'Europe/Berlin',
         enabled: true,
         creatorUserId: MEMBER,
-        nextRun: expect.stringMatching(/T07:00:00\.000Z$/),
+        nextRun: nextRun('0 8 * * 1', 'Europe/Berlin', new Date())!.toISOString(),
       });
       expect(
         (

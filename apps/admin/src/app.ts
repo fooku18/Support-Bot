@@ -1171,7 +1171,8 @@ export function createApp(deps: AppDeps): AdminApp {
     timezone: s.timezone,
     enabled: s.enabled,
     creatorUserId: s.creatorUserId,
-    nextRun: new Date(s.nextRunAt).toISOString(),
+    nextRun:
+      s.nextRunAt === Number.MAX_SAFE_INTEGER ? 'never' : new Date(s.nextRunAt).toISOString(),
   });
 
   const manageSchedules = async (b: Record<string, unknown>) => {
@@ -2195,6 +2196,16 @@ export function createApp(deps: AppDeps): AdminApp {
           await showTab();
           return;
         }
+        /** Shows a refused webhook or schedule change as a notice on its tab. */
+        const refuseOnTab = (err: unknown, path: string) => {
+          if (err instanceof SlackApiError) back(path, 'err', `Slack check failed: ${err.code}.`);
+          else if (
+            (err instanceof HttpError && err.status !== 401) ||
+            (err instanceof StoreError && err.status < 500)
+          )
+            back(path, 'err', err.message);
+          else throw err;
+        };
         if (req.method === 'POST' && tab === 'webhooks') {
           const id = parts[5];
           let created: string | null = null;
@@ -2234,18 +2245,8 @@ export function createApp(deps: AppDeps): AdminApp {
                   : `Webhook ${webhook.name} turned ${webhook.enabled ? 'on' : 'off'}.`;
             } else throw new HttpError(404, 'not found');
           } catch (err) {
-            if (err instanceof SlackApiError) {
-              back(tabPath, 'err', `Slack check failed: ${err.code}.`);
-              return;
-            }
-            if (
-              (err instanceof HttpError && err.status !== 401) ||
-              (err instanceof StoreError && err.status < 500)
-            ) {
-              back(tabPath, 'err', err.message);
-              return;
-            }
-            throw err;
+            refuseOnTab(err, tabPath);
+            return;
           }
           if (created === null) back(tabPath, 'ok', text);
           else {
@@ -2298,18 +2299,8 @@ export function createApp(deps: AppDeps): AdminApp {
                   : `Schedule ${schedule.name} turned ${schedule.enabled ? 'on' : 'off'}.`;
             } else throw new HttpError(404, 'not found');
           } catch (err) {
-            if (err instanceof SlackApiError) {
-              back(tabPath, 'err', `Slack check failed: ${err.code}.`);
-              return;
-            }
-            if (
-              (err instanceof HttpError && err.status !== 401) ||
-              (err instanceof StoreError && err.status < 500)
-            ) {
-              back(tabPath, 'err', err.message);
-              return;
-            }
-            throw err;
+            refuseOnTab(err, tabPath);
+            return;
           }
           back(tabPath, 'ok', text);
           return;

@@ -1288,10 +1288,16 @@ export class AdminStore {
       const current = await this.requireSchedule(teamId, channelId, id);
       const target = `${teamId}/${channelId}`;
       if ('enabled' in change) {
+        const now = Date.now();
+        const resumed = change.enabled && current.nextRunAt <= now;
         await this.run(
-          'UPDATE channel_schedules SET enabled = ?, updated_at = ? WHERE id = ?',
+          'UPDATE channel_schedules SET enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?',
           change.enabled ? 1 : 0,
-          Date.now(),
+          resumed
+            ? (nextRun(current.cron, current.timezone, new Date(now))?.getTime() ??
+                Number.MAX_SAFE_INTEGER)
+            : current.nextRunAt,
+          now,
           id,
         );
         await this.audit(actor, change.enabled ? 'schedule.enable' : 'schedule.disable', target, {

@@ -376,7 +376,7 @@ describe('schedule runs', () => {
 describe('channel run poller', () => {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  it('is off unless WEBHOOKS=on', () => {
+  it('claims webhook deliveries only with WEBHOOKS=on', () => {
     const env = {
       SERVICE_TOKEN: 'fixture-service-token',
       ADMIN_URL: 'http://admin:9883',
