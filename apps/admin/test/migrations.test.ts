@@ -83,6 +83,48 @@ describe('settings migrations', () => {
     }
   });
 
+  it('moves budgets of the first budget schema into the workspace and channel tables', async () => {
+    const target = file();
+    const store = await AdminStore.open({ path: target }, KEY);
+    await store.saveInstallation('fixture', {
+      teamId: 'T0123456789',
+      teamName: 'Example',
+      botUserId: 'U0BOT000001',
+      botId: 'B0BOT000002',
+      botToken: 'xoxb-budget-fixture',
+      scopes: '',
+    });
+    await store.setChannel('fixture', {
+      teamId: 'T0123456789',
+      channelId: 'C0123456789',
+      name: 'alerts',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
+    await store.close();
+    // The store as the first version of 0022 left it, with a budget of a deleted channel.
+    const db = new DatabaseSync(target);
+    db.exec(`DROP TABLE channel_budgets; DROP TABLE workspace_budgets;
+      CREATE TABLE cost_budgets (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+        monthly_cents INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (team_id, channel_id));
+      INSERT INTO cost_budgets VALUES ('T0123456789', '', 5000, 1), ('T0123456789', 'C0123456789', 29, 1),
+        ('T0123456789', 'C0UNSAVED', 7, 1);
+      DELETE FROM schema_migrations WHERE id = '0023-split-cost-budgets';`);
+    db.close();
+    const upgraded = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(await upgraded.budget('T0123456789', null)).toBe(5000);
+      expect(await upgraded.budget('T0123456789', 'C0123456789')).toBe(29);
+      expect(await upgraded.budget('T0123456789', 'C0UNSAVED')).toBeNull();
+    } finally {
+      await upgraded.close();
+    }
+    const fresh = file();
+    await (await AdminStore.open({ path: fresh }, KEY)).close();
+    expect(schema(target)).toEqual(schema(fresh));
+  });
+
   it('upgrades a store created before migrations to the schema of a new store', async () => {
     const fresh = file();
     await (await AdminStore.open({ path: fresh }, KEY)).close();
