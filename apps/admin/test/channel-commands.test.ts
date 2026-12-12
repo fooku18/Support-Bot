@@ -822,10 +822,13 @@ describe('written feedback', () => {
     await commands.feedbackOpen(grant!, 'T1', 'C1', 'U1');
     tick(30 * 60000);
     await commands.feedbackReport(grant!, 'T1', 'U1', 'still open', deadline());
-    // An opened form expires an hour after the click.
+    // An opened form expires an hour after the click. After its first 15
+    // minutes the button opens no form, so clicks cannot extend the grant.
     const opened = (await commands.execute(source('!feedback opened'))).grant!;
     await commands.feedbackOpen(opened, 'T1', 'C1', 'U1');
-    tick(61 * 60000);
+    tick(20 * 60000);
+    await expect(commands.feedbackOpen(opened, 'T1', 'C1', 'U1')).rejects.toThrow(/expired/);
+    tick(41 * 60000);
     await expect(commands.feedbackReport(opened, 'T1', 'U1', 'x', deadline())).rejects.toThrow(
       /expired/,
     );

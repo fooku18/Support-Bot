@@ -137,7 +137,7 @@ works at a channel's top level and in threads. No model run is involved.
    entry expires after 15 minutes; send the command again if it disappears.
 2. The button opens a form prefilled with the draft (at most 3,000 characters;
    a longer draft is cut, and the form says so). Opening keeps the form valid
-   for an hour.
+   for an hour; the button opens forms only during its first 15 minutes.
 3. **Send** stores one report and posts a private "Thanks, your feedback was
    sent." where the command was sent. **Cancel** stores nothing; the button
    works again until the entry expires.

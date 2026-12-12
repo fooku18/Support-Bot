@@ -144,6 +144,15 @@ CREATE TABLE feedback_reports (
 CREATE INDEX feedback_reports_by_time ON feedback_reports(created_at)`);
     },
   },
+  {
+    // The Send feedback button opens forms for 15 minutes; an opened form's
+    // expiry (expires_at) no longer extends the button's.
+    name: '0020-feedback-entry-expiry',
+    up: (db) =>
+      db.exec(
+        `ALTER TABLE feedback_grants ADD COLUMN entry_expires_at ${db.backend === 'postgres' ? 'BIGINT' : 'INTEGER'} NOT NULL DEFAULT 0`,
+      ),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

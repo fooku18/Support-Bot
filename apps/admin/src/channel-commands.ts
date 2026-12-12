@@ -320,7 +320,7 @@ export class ChannelCommands {
         const grant = randomUUID();
         await this.store.pruneFeedbackGrants(this.now());
         await this.store.run(
-          'INSERT INTO feedback_grants(grant_id,team_id,channel_id,user_id,thread_ts,draft,epoch,expires_at) VALUES(?,?,?,?,?,?,?,?)',
+          'INSERT INTO feedback_grants(grant_id,team_id,channel_id,user_id,thread_ts,draft,epoch,expires_at,entry_expires_at) VALUES(?,?,?,?,?,?,?,?,?)',
           grant,
           team,
           channel,
@@ -328,6 +328,7 @@ export class ChannelCommands {
           source.threadTs ?? null,
           command.text,
           epoch,
+          this.now() + 15 * 60000,
           this.now() + 15 * 60000,
         );
         outcome = { id, kind: 'feedback', grant };
@@ -639,7 +640,11 @@ export class ChannelCommands {
     );
     return row ? String(row.channel_id) : null;
   }
-  /** A Send feedback click: checks the grant and keeps it open for an hour. */
+  /**
+   * A Send feedback click: checks the grant and keeps the form open for an hour.
+   * Only the button's first 15 minutes open forms, so clicks cannot keep a
+   * grant alive past the button's expiry plus one hour.
+   */
   async feedbackOpen(
     grantId: string,
     team: string,
@@ -658,7 +663,7 @@ export class ChannelCommands {
         grant.user_id !== actor ||
         Number(grant.epoch) !== epoch ||
         grant.used_at !== null ||
-        Number(grant.expires_at) <= this.now()
+        Number(grant.entry_expires_at) <= this.now()
       )
         throw new StoreError(FEEDBACK_EXPIRED, 403);
       await this.store.run(
