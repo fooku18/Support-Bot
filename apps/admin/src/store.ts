@@ -107,6 +107,19 @@ export interface AnswerFeedback {
   down: number;
   lastAt: number;
 }
+/** One written `!feedback` report, as Analytics lists it. */
+export interface FeedbackReport {
+  id: string;
+  teamId: string;
+  channelId: string;
+  /** The channel's saved name, or null when it is unknown or was deleted. */
+  channelName: string | null;
+  isTest: boolean;
+  threadTs: string | null;
+  userId: string;
+  text: string;
+  createdAt: number;
+}
 export type ChannelTool = ChannelToolRow;
 
 /** One readiness report from a runtime. */
@@ -622,6 +635,8 @@ export class AdminStore {
           'channel_config_grants',
           'channel_config_sessions',
           'channel_webhooks',
+          // Reports outlive the channel: they are feedback about the bot.
+          'feedback_grants',
         ]) {
           await this.run(
             `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
@@ -2111,6 +2126,39 @@ export class AdminStore {
       down: Number(row.down),
       lastAt: Number(row.last),
     }));
+  }
+
+  /** The newest written feedback reports of every workspace and channel. */
+  async feedbackReports(limit = 50): Promise<FeedbackReport[]> {
+    const rows = await this.all(
+      `SELECT f.id, f.team_id, f.channel_id, f.thread_ts, f.user_id, f.body, f.created_at,
+         c.name AS channel_name, c.is_test
+       FROM feedback_reports f
+       LEFT JOIN channels c ON c.team_id = f.team_id AND c.channel_id = f.channel_id
+       ORDER BY f.created_at DESC, f.id LIMIT ?`,
+      limit,
+    );
+    return rows.map((row) => ({
+      id: String(row.id),
+      teamId: String(row.team_id),
+      channelId: String(row.channel_id),
+      channelName: row.channel_name === null ? null : String(row.channel_name),
+      isTest: Number(row.is_test ?? 0) === 1,
+      threadTs: row.thread_ts === null ? null : String(row.thread_ts),
+      userId: String(row.user_id),
+      text: String(row.body),
+      createdAt: Number(row.created_at),
+    }));
+  }
+
+  /** Deletes one report, audited without its text; false when the ID is unknown. */
+  async deleteFeedbackReport(actor: string, id: string): Promise<boolean> {
+    return await this.transaction(async () => {
+      const removed = await this.run('DELETE FROM feedback_reports WHERE id = ?', id);
+      if (removed === 0) return false;
+      await this.audit(actor, 'feedback.delete', id);
+      return true;
+    });
   }
 
   /** Upstream attempts grouped by the route and connection that executed each one. */

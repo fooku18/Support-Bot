@@ -246,7 +246,9 @@ Every final answer ends with **Helpful** and **Not helpful** buttons. Any channe
 member may vote; the adapter stores the click through the admin
 (`/internal/channel-commands/feedback`, table `answer_feedback`, one vote per
 user and run, a later click replaces it) and confirms it privately. The admin
-**Analytics** page lists the latest 50 voted answers with their counts.
+**Analytics** page lists the latest 50 voted answers with their counts. A vote
+cannot say what was wrong; [`!feedback`](channel-commands.md#feedback) sends
+written feedback, listed on the same page.
 
 An answer that names a concrete code fix can also have a **Create MR** button,
 where the channel can publish merge requests. Only the requester's click counts;

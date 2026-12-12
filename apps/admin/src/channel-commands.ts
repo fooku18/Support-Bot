@@ -29,9 +29,22 @@ export interface CommandSource {
 }
 export interface CommandOutcome {
   id: string;
-  kind: 'receipt' | 'configure';
+  kind: 'receipt' | 'configure' | 'feedback';
   grant?: string;
 }
+/** The draft a Send feedback click opens; the grant ID travels in the modal. */
+export interface FeedbackDraft {
+  grant: string;
+  draft: string;
+}
+/** Where the private thanks for a stored report goes. */
+export interface FeedbackReceipt {
+  channelId: string;
+  threadTs: string | null;
+}
+/** Slack's plain-text input limit, and the stored report's. */
+export const FEEDBACK_MAX_CHARS = 3000;
+const FEEDBACK_EXPIRED = 'This feedback entry expired; send `!feedback` again.';
 export interface SettingsDraft {
   session: string;
   model: string | null;
@@ -56,6 +69,10 @@ export interface Receipt {
 }
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const slackTs = /^\d{10,16}\.\d{1,6}$/;
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 function required(value: unknown, pattern: RegExp, name: string): string {
   if (typeof value !== 'string' || !pattern.test(value)) throw new StoreError(`Invalid ${name}`);
   return value;
@@ -298,6 +315,22 @@ export class ChannelCommands {
           this.now() + 15 * 60000,
         );
         outcome = { id, kind: 'configure', grant };
+      } else if (command.kind === 'feedback') {
+        // The draft stays here: a button value holds at most 2,000 characters.
+        const grant = randomUUID();
+        await this.store.run('DELETE FROM feedback_grants WHERE expires_at<=?', this.now());
+        await this.store.run(
+          'INSERT INTO feedback_grants(grant_id,team_id,channel_id,user_id,thread_ts,draft,epoch,expires_at) VALUES(?,?,?,?,?,?,?,?)',
+          grant,
+          team,
+          channel,
+          actor,
+          source.threadTs ?? null,
+          command.text,
+          epoch,
+          this.now() + 15 * 60000,
+        );
+        outcome = { id, kind: 'feedback', grant };
       } else if (command.kind === 'capabilities') {
         const assignment = (await this.store.currentDocument())?.toolAssignments.find(
           (a) => a.teamId === team && a.channelId === channel,
@@ -589,6 +622,128 @@ export class ChannelCommands {
       if (deadline <= this.now())
         throw new StoreError('Save deadline expired; retry this form.', 503);
       return outcome;
+    });
+  }
+  /**
+   * The channel of a feedback grant, for the membership check of a form
+   * submission (Slack sends no channel with it). Deliberately ignores expiry
+   * and use, so an old form gets its own message after the membership check.
+   */
+  async feedbackChannel(grantId: string, team: string, actor: string): Promise<string | null> {
+    if (!uuid.test(grantId)) return null;
+    const row = await this.get(
+      'SELECT channel_id FROM feedback_grants WHERE grant_id=? AND team_id=? AND user_id=?',
+      grantId,
+      team,
+      actor,
+    );
+    return row ? String(row.channel_id) : null;
+  }
+  /** A Send feedback click: checks the grant and keeps it open for an hour. */
+  async feedbackOpen(
+    grantId: string,
+    team: string,
+    channel: string,
+    actor: string,
+  ): Promise<FeedbackDraft> {
+    return await this.store.transaction(async () => {
+      const epoch = await this.authorize(team, channel, actor);
+      const grant = uuid.test(grantId)
+        ? await this.get('SELECT * FROM feedback_grants WHERE grant_id=?', grantId)
+        : undefined;
+      if (
+        !grant ||
+        grant.team_id !== team ||
+        grant.channel_id !== channel ||
+        grant.user_id !== actor ||
+        Number(grant.epoch) !== epoch ||
+        grant.used_at !== null ||
+        Number(grant.expires_at) <= this.now()
+      )
+        throw new StoreError(FEEDBACK_EXPIRED, 403);
+      await this.store.run(
+        'UPDATE feedback_grants SET expires_at=? WHERE grant_id=?',
+        this.now() + 60 * 60000,
+        grantId,
+      );
+      return { grant: grantId, draft: String(grant.draft) };
+    });
+  }
+  /**
+   * Stores one report and consumes its grant, atomically. A refused text
+   * leaves the grant usable; a second submit of the same grant stores nothing.
+   */
+  async feedbackReport(
+    grantId: string,
+    team: string,
+    actor: string,
+    input: unknown,
+    deadline: number,
+  ): Promise<FeedbackReceipt> {
+    return await this.store.transaction(async () => {
+      const grant = uuid.test(grantId)
+        ? await this.get(
+            'SELECT * FROM feedback_grants WHERE grant_id=? AND team_id=? AND user_id=?',
+            grantId,
+            team,
+            actor,
+          )
+        : undefined;
+      if (!grant) throw new StoreError('Invalid feedback form.', 403);
+      const channel = String(grant.channel_id);
+      const epoch = await this.authorize(team, channel, actor);
+      if (grant.used_at !== null)
+        throw new StoreError(
+          'This feedback was already sent. Send `!feedback` again to add more.',
+          409,
+        );
+      if (Number(grant.epoch) !== epoch || Number(grant.expires_at) <= this.now())
+        throw new StoreError(FEEDBACK_EXPIRED, 409);
+      const text = typeof input === 'string' ? input.replace(/\r\n?/g, '\n') : '';
+      if (!text.trim()) throw new StoreError('Write your feedback first.');
+      if (text.length > FEEDBACK_MAX_CHARS)
+        throw new StoreError(`Feedback can be at most ${FEEDBACK_MAX_CHARS} characters.`);
+      if (CONTROL.test(text) || LONE_SURROGATE.test(text))
+        throw new StoreError(
+          'Feedback cannot contain control characters other than tab and newline.',
+        );
+      if (!Number.isFinite(deadline) || deadline <= this.now())
+        throw new StoreError(
+          'Sending took too long; nothing was stored. Send the form again.',
+          503,
+        );
+      const consumed = await this.store.run(
+        'UPDATE feedback_grants SET used_at=? WHERE grant_id=? AND team_id=? AND user_id=? AND epoch=? AND used_at IS NULL AND expires_at>?',
+        this.now(),
+        grantId,
+        team,
+        actor,
+        epoch,
+        this.now(),
+      );
+      if (consumed !== 1)
+        throw new StoreError(
+          'This feedback was already sent. Send `!feedback` again to add more.',
+          409,
+        );
+      const threadTs = grant.thread_ts === null ? null : String(grant.thread_ts);
+      await this.store.run(
+        'INSERT INTO feedback_reports(id,team_id,channel_id,thread_ts,user_id,body,created_at) VALUES(?,?,?,?,?,?,?)',
+        randomUUID(),
+        team,
+        channel,
+        threadTs,
+        actor,
+        text,
+        this.now(),
+      );
+      // Roll back rather than store a report the adapter could no longer confirm.
+      if (deadline <= this.now())
+        throw new StoreError(
+          'Sending took too long; nothing was stored. Send the form again.',
+          503,
+        );
+      return { channelId: channel, threadTs };
     });
   }
   async claimReceipt(): Promise<Receipt | null> {

@@ -119,6 +119,7 @@ const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 const BOT_ID = /^B[A-Z0-9]{1,31}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Who may read which credentials. All internal callers share
  * ADMIN_INTERNAL_TOKEN, so this is defense in depth against a confused
@@ -674,13 +675,16 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'POST' && req.path.startsWith('/internal/channel-commands/')) {
       const b = req.body;
       const route = req.path.slice('/internal/channel-commands/'.length);
-      if (['execute', 'open', 'save'].includes(route)) {
+      if (['execute', 'open', 'save', 'feedback-open', 'feedback-report'].includes(route)) {
         const team = String(b.teamId),
           actor = String(b.userId);
+        // A form submission carries no channel: take it from the session or grant.
         const channel =
           route === 'save'
             ? await commands.sessionChannel(String(b.session), team, actor)
-            : String(b.channelId);
+            : route === 'feedback-report'
+              ? await commands.feedbackChannel(String(b.grant), team, actor)
+              : String(b.channelId);
         const token = await store.botToken(team);
         if (!channel || !token || !(await slack.isChannelMember(token, channel, actor)))
           throw new HttpError(403, 'You do not currently belong to this channel.');
@@ -710,6 +714,23 @@ export function createApp(deps: AppDeps): AdminApp {
               autoReplies: b.autoReplies,
               newThreads: b.newThreads,
             },
+            Math.min(Number(b.deadline), Date.now() + 1800),
+          );
+          break;
+        case 'feedback-open':
+          result = await commands.feedbackOpen(
+            String(b.grant),
+            String(b.teamId),
+            String(b.channelId),
+            String(b.userId),
+          );
+          break;
+        case 'feedback-report':
+          result = await commands.feedbackReport(
+            String(b.grant),
+            String(b.teamId),
+            String(b.userId),
+            b.text,
             Math.min(Number(b.deadline), Date.now() + 1800),
           );
           break;
@@ -2060,6 +2081,7 @@ export function createApp(deps: AppDeps): AdminApp {
             tab,
             channels: await store.listChannels(),
             feedback: await store.answerFeedback(),
+            reports: await store.feedbackReports(),
             ledger: {
               ...(await store.costLedgerStatus()),
               retentionDays: config.costRetentionDays,
@@ -2069,6 +2091,15 @@ export function createApp(deps: AppDeps): AdminApp {
           live,
         ),
       );
+      return;
+    }
+    const reportId = /^\/feedback\/([^/]+)\/delete$/.exec(req.path);
+    if (req.method === 'POST' && reportId !== null) {
+      if (session.admin === null) throw new HttpError(401, 'Only admins can delete feedback.');
+      const id = reportId[1]!;
+      if (!UUID.test(id) || !(await store.deleteFeedbackReport(actor, id)))
+        throw new HttpError(404, 'unknown feedback report');
+      back('/analytics', 'ok', 'Feedback deleted.');
       return;
     }
     if (req.method === 'GET' && req.path === '/audit') {

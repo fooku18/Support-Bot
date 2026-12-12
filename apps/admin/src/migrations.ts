@@ -116,6 +116,34 @@ CREATE INDEX channel_webhook_deliveries_by_webhook ON channel_webhook_deliveries
 ALTER TABLE admin_users ADD COLUMN last_login_at ${integer}`);
     },
   },
+  {
+    name: '0019-feedback-reports',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE feedback_grants (
+  grant_id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  thread_ts TEXT,
+  draft TEXT NOT NULL,
+  epoch ${integer} NOT NULL,
+  expires_at ${integer} NOT NULL,
+  used_at ${integer}
+);
+CREATE INDEX feedback_grants_by_expiry ON feedback_grants(expires_at);
+CREATE TABLE feedback_reports (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  thread_ts TEXT,
+  user_id TEXT NOT NULL,
+  body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 3000),
+  created_at ${integer} NOT NULL
+);
+CREATE INDEX feedback_reports_by_time ON feedback_reports(created_at)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

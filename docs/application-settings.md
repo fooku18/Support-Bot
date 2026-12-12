@@ -246,8 +246,8 @@ already stores, and everyone who can open the settings UI can open it.
 The filters are a date range (**Today**, **Last 7 days**, **Last 30 days** or two
 dates), one channel or all of them, and **Include test channels**. They are part
 of the address (`from`, `to`, `channel=<workspace ID>/<channel ID>`, `tests=1`,
-`tab=models`) and apply to every figure except the answer feedback table, the
-CSV links and the ledger line. All days are UTC.
+`tab=models`) and apply to every figure except the answer feedback and written
+feedback tables, the CSV links and the ledger line. All days are UTC.
 
 | Figure         | Meaning                                                                                                                                                                                                             |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -261,8 +261,12 @@ CSV links and the ledger line. All days are UTC.
 
 A value that 90% of the samples stay under is shown only from 20 samples.
 
-- **Overview** has the totals, runs per day, one row per channel and the latest
-  answer votes. A channel row opens the page for that channel.
+- **Overview** has the totals, runs per day, one row per channel, the latest
+  answer votes and the latest 50 [written feedback](channel-commands.md#feedback)
+  reports: time, channel, sender, a thread link when the command was sent in
+  a thread, and the text. A channel row opens the page for that channel. Admins
+  can delete a report; the audit log records `feedback.delete` without the
+  text.
 - **Cost and models** has the estimated cost per day by model, one row per model
   with its call time, the ten most expensive threads with a link to Slack, and
   the CSV exports of the date range.

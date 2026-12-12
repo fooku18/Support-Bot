@@ -655,3 +655,197 @@ describe('answer new threads setting', () => {
     ).rejects.toThrow(/Answer new threads/);
   });
 });
+
+describe('written feedback', () => {
+  // The fake clock moves forward by hours in these tests.
+  const deadline = () => Date.now() + 24 * 3600000;
+  it('classifies !feedback alone and with a literal draft', () => {
+    expect(classifyChannelCommand('<@UBOT> !feedback', 'UBOT')).toEqual({
+      kind: 'feedback',
+      text: '',
+    });
+    expect(classifyChannelCommand('<@UBOT> !FEEDBACK   \n ', 'UBOT')).toEqual({
+      kind: 'feedback',
+      text: '',
+    });
+    expect(classifyChannelCommand('<@UBOT> !feedback  two\nlines ', 'UBOT')).toEqual({
+      kind: 'feedback',
+      text: ' two\nlines ',
+    });
+    expect(classifyChannelCommand('<@UBOT> !feedbackfoo', 'UBOT')).toEqual({ kind: 'invalid' });
+    expect(isThreadCommand(classifyChannelCommand('<@UBOT> !feedback x', 'UBOT'))).toBe(false);
+  });
+  it('grants a private form, stores one report and keeps no receipt', async () => {
+    const { store, commands, source } = await setup();
+    const src = {
+      ...source('!feedback the summary skipped the pinned thread'),
+      threadTs: '1767225600.000100',
+    };
+    const outcome = await commands.execute(src);
+    expect(outcome.kind).toBe('feedback');
+    expect(await commands.claimReceipt()).toBeNull();
+    // A redelivered event returns the same grant.
+    expect((await commands.execute(src)).grant).toBe(outcome.grant);
+    expect(await commands.feedbackChannel(outcome.grant!, 'T1', 'U1')).toBe('C1');
+    expect(await commands.feedbackChannel(outcome.grant!, 'T1', 'U2')).toBeNull();
+    const draft = await commands.feedbackOpen(outcome.grant!, 'T1', 'C1', 'U1');
+    expect(draft).toEqual({
+      grant: outcome.grant,
+      draft: 'the summary skipped the pinned thread',
+    });
+    expect(
+      await commands.feedbackReport(
+        outcome.grant!,
+        'T1',
+        'U1',
+        'line one\r\nline two\rthree',
+        deadline(),
+      ),
+    ).toEqual({ channelId: 'C1', threadTs: '1767225600.000100' });
+    const reports = await store.feedbackReports();
+    expect(reports).toEqual([
+      expect.objectContaining({
+        teamId: 'T1',
+        channelId: 'C1',
+        channelName: 'test',
+        threadTs: '1767225600.000100',
+        userId: 'U1',
+        text: 'line one\nline two\nthree',
+      }),
+    ]);
+    await expect(
+      commands.feedbackReport(outcome.grant!, 'T1', 'U1', 'again', deadline()),
+    ).rejects.toThrow(/already sent/);
+    await expect(commands.feedbackOpen(outcome.grant!, 'T1', 'C1', 'U1')).rejects.toThrow(
+      /expired/,
+    );
+    expect(await store.feedbackReports()).toHaveLength(1);
+  });
+  it('stores one report for a concurrent double submit', async () => {
+    const { store, commands, source } = await setup();
+    const { grant } = await commands.execute(source('!feedback'));
+    const results = await Promise.allSettled([
+      commands.feedbackReport(grant!, 'T1', 'U1', 'once', deadline()),
+      commands.feedbackReport(grant!, 'T1', 'U1', 'once', deadline()),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await store.feedbackReports()).toHaveLength(1);
+  });
+  it('stores no thread for a top-level command', async () => {
+    const { store, commands, source } = await setup();
+    const { grant } = await commands.execute(source('!feedback'));
+    expect((await commands.feedbackOpen(grant!, 'T1', 'C1', 'U1')).draft).toBe('');
+    expect(await commands.feedbackReport(grant!, 'T1', 'U1', 'top level', deadline())).toEqual({
+      channelId: 'C1',
+      threadTs: null,
+    });
+    expect((await store.feedbackReports())[0]!.threadTs).toBeNull();
+  });
+  it('refuses empty, oversized and control-character text and keeps the grant usable', async () => {
+    const { store, commands, source } = await setup();
+    const { grant } = await commands.execute(source('!feedback'));
+    for (const [text, error] of [
+      ['', /Write your feedback/],
+      [' \n\t ', /Write your feedback/],
+      ['x'.repeat(3001), /at most 3000/],
+      ['nul\u0000here', /control characters/],
+      ['bell\u0007', /control characters/],
+      [42, /Write your feedback/],
+    ] as const)
+      await expect(commands.feedbackReport(grant!, 'T1', 'U1', text, deadline())).rejects.toThrow(
+        error,
+      );
+    expect(await store.feedbackReports()).toEqual([]);
+    await commands.feedbackReport(grant!, 'T1', 'U1', 'tab\tand\nnewline ok', deadline());
+    expect((await store.feedbackReports())[0]!.text).toBe('tab\tand\nnewline ok');
+  });
+  it('refuses another requester, another channel, an expired grant and a re-pair', async () => {
+    const { store, commands, source, tick } = await setup();
+    const { grant } = await commands.execute(source('!feedback x'));
+    await expect(commands.feedbackOpen(grant!, 'T1', 'C1', 'U2')).rejects.toThrow(/expired/);
+    await expect(commands.feedbackOpen(grant!, 'T1', 'C2', 'U1')).rejects.toThrow(/access|expired/);
+    await expect(commands.feedbackOpen('not-a-grant', 'T1', 'C1', 'U1')).rejects.toThrow(/expired/);
+    await expect(commands.feedbackReport(grant!, 'T1', 'U2', 'x', deadline())).rejects.toThrow(
+      /Invalid feedback form/,
+    );
+    // Opened: valid for an hour from the click, not 15 minutes from the command.
+    tick(14 * 60000);
+    await commands.feedbackOpen(grant!, 'T1', 'C1', 'U1');
+    tick(30 * 60000);
+    await commands.feedbackReport(grant!, 'T1', 'U1', 'still open', deadline());
+    const late = (await commands.execute(source('!feedback late'))).grant!;
+    tick(16 * 60000);
+    await expect(commands.feedbackOpen(late, 'T1', 'C1', 'U1')).rejects.toThrow(/expired/);
+    await expect(commands.feedbackReport(late, 'T1', 'U1', 'x', deadline())).rejects.toThrow(
+      /expired/,
+    );
+    const repaired = (await commands.execute(source('!feedback before re-pair'))).grant!;
+    await store.run(
+      'UPDATE installations SET installed_at=installed_at+10000 WHERE team_id=?',
+      'T1',
+    );
+    await expect(commands.feedbackOpen(repaired, 'T1', 'C1', 'U1')).rejects.toThrow(/expired/);
+    await expect(commands.feedbackReport(repaired, 'T1', 'U1', 'x', deadline())).rejects.toThrow(
+      /expired/,
+    );
+    expect((await store.feedbackReports()).map((r) => r.text)).toEqual(['still open']);
+  });
+  it('rechecks channel access and stores nothing after the deadline', async () => {
+    const { store, commands, source } = await setup();
+    const { grant } = await commands.execute(source('!feedback x'));
+    await expect(
+      commands.feedbackReport(grant!, 'T1', 'U1', 'too late', Date.now() - 1),
+    ).rejects.toThrow(/took too long/);
+    await store.setChannel('test', {
+      teamId: 'T1',
+      channelId: 'C1',
+      name: 'test',
+      isPrivate: false,
+      botMember: true,
+      enabled: false,
+    });
+    await expect(commands.feedbackOpen(grant!, 'T1', 'C1', 'U1')).rejects.toThrow(/access/);
+    await expect(commands.feedbackReport(grant!, 'T1', 'U1', 'x', deadline())).rejects.toThrow(
+      /access/,
+    );
+    expect(await store.feedbackReports()).toEqual([]);
+  });
+  it('keeps reports when the channel is deleted, drops them with the workspace, and audits a delete', async () => {
+    const { store, commands, source } = await setup();
+    const sent = (await commands.execute(source('!feedback a'))).grant!;
+    await commands.feedbackReport(sent, 'T1', 'U1', 'kept', deadline());
+    const pending = (await commands.execute(source('!feedback b'))).grant!;
+    await store.deleteChannel('test', 'T1', 'C1');
+    expect(
+      await store.get('SELECT * FROM feedback_grants WHERE grant_id=?', pending),
+    ).toBeUndefined();
+    const [report] = await store.feedbackReports();
+    expect(report).toEqual(expect.objectContaining({ text: 'kept', channelName: null }));
+    expect(await store.deleteFeedbackReport('alice', '00000000-0000-4000-8000-000000000000')).toBe(
+      false,
+    );
+    expect(await store.deleteFeedbackReport('alice', report!.id)).toBe(true);
+    const audit = (await store.listAudit(10)).find((row) => row.action === 'feedback.delete');
+    expect(audit).toEqual(expect.objectContaining({ actor: 'alice', target: report!.id }));
+    expect(JSON.stringify(audit)).not.toContain('kept');
+    await commands.feedbackReport(
+      (await (async () => {
+        await store.setChannel('test', {
+          teamId: 'T1',
+          channelId: 'C1',
+          name: 'test',
+          isPrivate: false,
+          botMember: true,
+          enabled: true,
+        });
+        return (await commands.execute(source('!feedback c'))).grant!;
+      })())!,
+      'T1',
+      'U1',
+      'gone with the workspace',
+      deadline(),
+    );
+    await store.deleteInstallation('test', 'T1');
+    expect(await store.feedbackReports()).toEqual([]);
+  });
+});

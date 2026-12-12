@@ -348,6 +348,7 @@ a.stat:hover{border-color:var(--border-strong)}
 .table td[data-label]::before{content:attr(data-label);color:var(--text-3);flex:none}
 .table td:first-child{font-weight:500;font-size:14px}
 .table td.empty{display:block;text-align:center}
+.table .wrap{white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 
 /* notices */
