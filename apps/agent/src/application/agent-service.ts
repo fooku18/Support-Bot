@@ -161,6 +161,8 @@ import type { MergeRequestKey, MergeRequestRow } from '../infrastructure/storage
 import type { MergeRequestInputs } from '../domain/publication/mr-status.js';
 import type { SandboxProvider } from '../infrastructure/sandbox/provider.js';
 import { createRunStatus, RUN_STATUS_START, toolStatus } from '../domain/delivery/run-status.js';
+import type { RunChecklist } from '../contracts/run-status.js';
+import { createUpdateStepsTool, type ChecklistOwner } from '../mastra/tools/update-steps.js';
 import { publicationLine } from '../domain/delivery/long-answer.js';
 import {
   gitlabReplyText,
@@ -760,8 +762,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           rules?: RulesMessage;
         }
       | undefined;
-    /** The run's status line, once it exists (the sandbox reports its start there). */
-    let reportStatus: ((text: string) => void) | undefined;
+    /** The run's status line and checklist controller, created before binding/runtime so early hooks buffer cleanly. */
+    const runStatus = mention ? undefined : options.status;
+    const checklistEligible = !mention && !repairing && Boolean(options.status);
+    let checklistOwner: ChecklistOwner = 'model';
+    let bufferedChecklist: RunChecklist | undefined;
+    let statusSink:
+      | { report(text: string, urgent?: boolean): void; setChecklist(c: RunChecklist): void }
+      | undefined;
+    const reportStatus = (text: string) => statusSink?.report(text, true);
+    const setRunChecklist = (checklist: RunChecklist) => {
+      if (statusSink) statusSink.setChecklist(checklist);
+      else bufferedChecklist = checklist;
+    };
+    const takeBufferedChecklist = (): RunChecklist | undefined => {
+      const next = checklistOwner === 'closed' ? undefined : bufferedChecklist;
+      bufferedChecklist = undefined;
+      return next;
+    };
     let cancelledPlan: PlanConfirmation | undefined;
     if (codingContext) {
       try {
@@ -798,7 +816,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 }
               : {}),
             sandbox,
-            status: (text) => reportStatus?.(text),
+            status: (text) => reportStatus(text),
+            ...(checklistEligible
+              ? {
+                  onPlanConfirmed: () => {
+                    checklistOwner = 'coding';
+                  },
+                  onCodingChecklist: (checklist: RunChecklist) => {
+                    if (checklistOwner === 'closed') return;
+                    checklistOwner = 'coding';
+                    setRunChecklist(checklist);
+                  },
+                  readRunPublications: () => publicationReceipts(r),
+                }
+              : {}),
             handoff: async (plan: string) => {
               if (!codingDestination || closing) return false;
               await options.pool.query(
@@ -806,6 +837,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                 [r.run_id, r.accepted.userId],
               );
               handoffs.set(r.run_id, { kind: 'plan', model: codingDestination, plan });
+              checklistOwner = 'closed';
+              bufferedChecklist = undefined;
               return true;
             },
             // An answer run of a channel with another planning model may route
@@ -832,6 +865,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                       [r.run_id, r.accepted.userId],
                     );
                     handoffs.set(r.run_id, { kind: 'route', model: planningDestination });
+                    checklistOwner = 'closed';
+                    bufferedChecklist = undefined;
                   },
                 }
               : {}),
@@ -933,6 +968,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
           });
           cancelledPlan = binding.cancelledPlan;
+          if (binding.implementing) checklistOwner = 'coding';
           coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
         } else if (!repairing)
@@ -1034,6 +1070,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       tools: reads,
       unavailableTools: mention ? [] : (binding?.unavailable ?? []).map((u) => u.tool),
       direct: {
+        ...(checklistEligible
+          ? {
+              update_steps: createUpdateStepsTool({
+                authorize: () => guard(),
+                getOwner: () => checklistOwner,
+                onUpdate: (checklist) => setRunChecklist(checklist),
+              }),
+            }
+          : {}),
         ...(trusted.skills.length > 0
           ? {
               load_skill: createLoadSkillTool({
@@ -1338,9 +1383,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       timer.unref();
       // A cancelled or timed-out segment stops its line at once.
       // A mention run shows nothing in Slack but its merge request's status message.
-      const runStatus = mention ? undefined : options.status;
       const status = createRunStatus(
-        async (text, editOnly) =>
+        async (snapshot, editOnly) =>
           runStatus?.({
             taskKey: r.task_key,
             channel: r.accepted.channelId,
@@ -1349,13 +1393,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             requesterUserId: r.accepted.userId,
             authorBotId: r.accepted.authorBotId ?? null,
             runId: r.run_id,
-            text,
+            text: snapshot.text,
+            ...(snapshot.checklist === undefined ? {} : { checklist: snapshot.checklist }),
             editOnly,
           }),
         { signal: signal.signal },
       );
-      reportStatus = (text) => status.report(text, true);
-      if (runStatus) status.report(RUN_STATUS_START);
+      statusSink = {
+        report: (text, urgent) => status.report(text, urgent),
+        setChecklist: (checklist) => status.setChecklist(checklist),
+      };
+      if (runStatus) {
+        const initial = takeBufferedChecklist();
+        if (initial !== undefined) {
+          status.setChecklist(initial);
+        } else {
+          status.report(RUN_STATUS_START);
+        }
+      }
       const result = await runNativeSegment(
         segment,
         runStatus ? (name, args) => status.report(toolStatus(name, args)) : undefined,

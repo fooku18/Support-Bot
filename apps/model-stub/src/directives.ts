@@ -13,6 +13,8 @@
  *                              the request, or STUB_NONE
  *   STUB_ASK <question>        an ask_user tool call; after the answer,
  *                              STUB_ASK_RESULT <answer text>
+ *   STUB_STEPS <a|b|…>         an update_steps tool call (2–8 titles); after
+ *                              its result, continues with later directives
  *   STUB_HOLD <seconds>        delays the reply (capped)
  *   STUB_LONG <characters>     a deterministic text of exactly <characters>
  *                              characters (capped) ending in STUB_LONG_END <n>
@@ -118,7 +120,17 @@ export type Outcome = {
 };
 
 type Name =
-  'MCP' | 'REPLY' | 'RECALL' | 'ASK' | 'HOLD' | 'LONG' | 'MODEL' | 'SYSTEM' | 'SILENT' | 'LENGTH';
+  | 'MCP'
+  | 'REPLY'
+  | 'RECALL'
+  | 'ASK'
+  | 'STEPS'
+  | 'HOLD'
+  | 'LONG'
+  | 'MODEL'
+  | 'SYSTEM'
+  | 'SILENT'
+  | 'LENGTH';
 interface Directive {
   name: Name;
   argument: string;
@@ -181,7 +193,9 @@ function parseDirectives(text: string): Directive[] {
   const [request] = text.split('\n\nThe request was made in a Slack thread. Below are ', 1);
   for (const line of (request ?? '').split(/\r?\n/)) {
     const match =
-      /\bSTUB_(MCP|REPLY|RECALL|ASK|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH)\b[ \t]*(.*)$/.exec(line);
+      /\bSTUB_(MCP|REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH)\b[ \t]*(.*)$/.exec(
+        line,
+      );
     if (match) found.push({ name: match[1] as Name, argument: (match[2] ?? '').trim() });
   }
   return found;
@@ -312,6 +326,23 @@ export async function respond(request: MessagesRequest, signal?: AbortSignal): P
       } catch {
         return text(['STUB_MCP_ERROR'], holdSeconds, names);
       }
+    }
+    if (d.name === 'STEPS') {
+      const titles = d.argument.split('|').map((s) => s.trim());
+      if (titles.length < 2 || titles.length > 8 || titles.some((s) => s.length === 0))
+        return text(['STUB_STEPS_ERROR'], holdSeconds, names);
+      const result = resultOf('update_steps');
+      if (result) continue;
+      if (calls.some((c) => c.name === 'update_steps'))
+        return text(['STUB_STEPS_ERROR'], holdSeconds, names);
+      if (!tools.some((t) => t.name === 'update_steps'))
+        return text(['STUB_STEPS_ERROR'], holdSeconds, names);
+      return toolCall('update_steps', {
+        steps: titles.map((title, i) => ({
+          title,
+          status: i === 0 ? 'in_progress' : 'pending',
+        })),
+      });
     }
     if (d.name === 'ASK') {
       if (!d.argument) return text(['STUB_ERROR STUB_ASK needs a question'], holdSeconds, names);

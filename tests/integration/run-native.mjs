@@ -508,6 +508,7 @@ async function inProcessSuite() {
     ['mr-digests', 'mr-digests-cold'],
     ['mr-status', 'mr-status-cold'],
     ['skills'],
+    ['progress'],
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is

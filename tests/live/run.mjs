@@ -369,6 +369,7 @@ export function validateScenario(value, file) {
     value.isolation?.channelSettings ||
     value.isolation?.refused ||
     value.isolation?.command ||
+    value.isolation?.statusChecklist ||
     (value.isolation && isChangeStep(value.isolation))
   )
     fail('invalid_native_scenario');
@@ -420,8 +421,18 @@ export function validateScenario(value, file) {
         'stopped',
         'followup',
         'command',
+        'statusChecklist',
       ]) ||
       (step.table !== undefined && (step.table !== true || !stub)) ||
+      (step.statusChecklist !== undefined &&
+        (step.statusChecklist !== true ||
+          !stub ||
+          step.wait === false ||
+          step.refused ||
+          step.question ||
+          step.cancel ||
+          step.steer ||
+          step.command)) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
       // Only a delivered answer has a footer.
       (step.stopped !== undefined &&
@@ -1261,6 +1272,36 @@ export function liveFileTransport(token, fetcher = fetch) {
 /** Recognize the Slack metadata marker posted by apps/slack/src/run-status.ts. */
 function isStatusLine(message) {
   return message.metadata?.event_type === 'support_agent_run_status';
+}
+/** Classify a run-status message's Block Kit structure without retaining message text. */
+export function classifyStatusBlocks(message) {
+  const blocks = Array.isArray(message?.blocks) ? message.blocks : [];
+  if (
+    blocks.length === 1 &&
+    blocks[0]?.type === 'context' &&
+    typeof blocks[0]?.elements?.[0]?.text === 'string'
+  )
+    return { kind: 'line', stepLines: 0 };
+  const header = blocks[0]?.type === 'context' ? blocks[0]?.elements?.[0]?.text : undefined;
+  const body =
+    blocks[1]?.type === 'section' && blocks[1]?.text?.type === 'mrkdwn'
+      ? blocks[1]?.text?.text
+      : undefined;
+  const footer = blocks[2]?.type === 'context' ? blocks[2]?.elements?.[0]?.text : undefined;
+  if (
+    blocks.length >= 3 &&
+    typeof header === 'string' &&
+    /^\*Working\* · \d+\/\d+ done$/.test(header) &&
+    typeof body === 'string' &&
+    typeof footer === 'string' &&
+    footer.startsWith('_') &&
+    footer.endsWith('_')
+  ) {
+    const lines = body.split('\n');
+    if (lines.length >= 2 && lines.every((line) => /^[✓▸○✕–] /.test(line)))
+      return { kind: 'checklist', stepLines: lines.length };
+  }
+  return { kind: 'invalid', stepLines: 0 };
 }
 export async function threadMessages(slack, channel, ts) {
   const messages = [],
@@ -2817,7 +2858,32 @@ export async function runScenario({
     // Polls that saw the run suspended and app messages without the question:
     // the question may still be on its way (a status line can come first).
     let unmatchedQuestionPolls = 0;
+    const checklistTrack = value.statusChecklist
+      ? { initialTs: null, checklistSeen: false, stepLines: 0 }
+      : null;
+    const observeStatusChecklist = async () => {
+      if (!checklistTrack) return;
+      const statusMsgs = (await threadMessages(slack, channel, rootTs)).filter(
+        (m) => m.user === bot && Number(m.ts) > Number(entry.messageTs) && isStatusLine(m),
+      );
+      if (statusMsgs.length > 1) throw new LiveError('status_checklist_duplicate_message');
+      if (statusMsgs.length === 1) {
+        const msg = statusMsgs[0];
+        if (checklistTrack.initialTs !== null && msg.ts !== checklistTrack.initialTs)
+          throw new LiveError('status_checklist_duplicate_message');
+        const classified = classifyStatusBlocks(msg);
+        if (classified.kind === 'invalid') throw new LiveError('status_checklist_invalid_blocks');
+        if (checklistTrack.initialTs === null) {
+          if (classified.kind !== 'line') throw new LiveError('status_initial_line_missing');
+          checklistTrack.initialTs = msg.ts;
+        } else if (classified.kind === 'checklist') {
+          checklistTrack.checklistSeen = true;
+          checklistTrack.stepLines = classified.stepLines;
+        }
+      }
+    };
     for (;;) {
+      await observeStatusChecklist();
       const current = await observe(rootTs, entry);
       // The routing run: its model requests are the scenario's too.
       const routingRunId = current?.routingRunId ?? (current?.routed ? current.runId : null);
@@ -2921,10 +2987,42 @@ export async function runScenario({
               await delay(1000);
             }
           }
+          if (checklistTrack) {
+            if (checklistTrack.initialTs === null)
+              throw new LiveError('status_initial_line_missing');
+            if (!checklistTrack.checklistSeen) throw new LiveError('status_checklist_missing');
+            const clearDeadline = Date.now() + 20000;
+            for (;;) {
+              const afterRequest = (await threadMessages(slack, channel, rootTs)).filter(
+                (m) => m.user === bot && Number(m.ts) > Number(entry.messageTs),
+              );
+              const statusLines = afterRequest.filter((m) => isStatusLine(m));
+              if (
+                statusLines.length > 1 ||
+                statusLines.some((m) => m.ts !== checklistTrack.initialTs)
+              )
+                throw new LiveError('status_checklist_duplicate_message');
+              const originalSurvived = afterRequest.some((m) => m.ts === checklistTrack.initialTs);
+              if (!originalSurvived && statusLines.length === 0) break;
+              if (Date.now() >= clearDeadline)
+                throw new LiveError('status_checklist_survived_answer');
+              await delay(1000);
+            }
+          }
           Object.assign(entry, {
             state: 'passed',
             runId: current.runId,
             answer: { ...withoutPreview(answer), ...(long ? { long } : {}) },
+            ...(checklistTrack
+              ? {
+                  statusChecklist: {
+                    observedInitialLine: true,
+                    upgradedInPlace: true,
+                    stepLines: checklistTrack.stepLines,
+                    cleared: true,
+                  },
+                }
+              : {}),
             ...(webSearch ? { webSearch } : {}),
             ...(citations ? { webCitations: citations } : {}),
             ...(webFetch ? { webFetch } : {}),
@@ -2947,7 +3045,15 @@ export async function runScenario({
       if (Date.now() >= until) throw new LiveError('native_answer_timeout_no_retry');
       // Inspection revalidates source bytes and current Slack authority. Avoid
       // exhausting Slack read limits while a tool turn is still running.
-      await delay(scenario.mode === 'tools' ? 15000 : scenario.model === 'stub' ? 2000 : 5000);
+      await delay(
+        value.statusChecklist
+          ? 1000
+          : scenario.mode === 'tools'
+            ? 15000
+            : scenario.model === 'stub'
+              ? 2000
+              : 5000,
+      );
     }
   }
   let rootTs;

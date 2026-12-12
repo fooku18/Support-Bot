@@ -2,9 +2,21 @@
 
 The adapter adds an hourglass reaction to an admitted Slack request. It
 removes the reaction after presentation or a terminal outcome. While a run
-works, one status line in the thread says what it does ("Thinking…", then
+works, one status message in the thread says what it does ("Thinking…", then
 the tool it calls); the adapter deletes it after presentation, also when
-the run ends without an answer. Every post of that line needs the request's
+the run ends without an answer. Simple questions and runs that do not report
+steps keep a single italicized `context` status line. For multi-step work, the
+model may call the direct `update_steps` tool (up to 6 updates per segment,
+2–8 steps of up to 80 plain-text characters) to upgrade the same status message
+in place into a compact Block Kit checklist card (`*Working* · N/M done`, the
+step list, and the live activity footer underneath); calling `update_steps` does
+not overwrite the footer with "Working…". The first checklist appearance in a
+segment sends immediately; later updates follow the 3 s throttle. Suspending on
+`ask_user` or `propose_plan` clears the status message, so a resumed general
+segment starts clean without the previous segment's checklist. Confirmed sandbox
+coding runs derive the same checklist card deterministically from the confirmed
+plan and workspace state instead (see [coding plan progress](sandbox.md#coding-plan-progress));
+CI repair runs keep the ordinary single-line status without a checklist. Every post of that line needs the request's
 message, checked within the run's serialized status step: a request deleted
 before a line would be posted gets none, as it gets no answer, and the
 cleanup at the run's end waits for a step still in flight. The line follows

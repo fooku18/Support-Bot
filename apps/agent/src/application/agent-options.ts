@@ -1,5 +1,6 @@
 import type { OutputCaps } from './output-budget.js';
 import type { ResolvedModel } from '../contracts/model-catalog.js';
+import type { RunChecklist } from '../contracts/run-status.js';
 import type { CodingBinding } from './bindings/coding.js';
 import type { ModelBinding } from '../integrations/providers/access.js';
 import type { Pool } from 'pg';
@@ -39,6 +40,7 @@ export interface NativeAgentOptions {
     authorBotId: string | null;
     runId: string;
     text: string;
+    checklist?: RunChecklist;
     editOnly: boolean;
   }): Promise<unknown>;
   /**

@@ -2,8 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createRunStatus,
   RUN_STATUS_POSTING_LINES,
+  type RunStatusSnapshot,
   toolStatus,
 } from '../../src/domain/delivery/run-status.js';
+import {
+  normalizeStepTitle,
+  parseRunChecklist,
+  type RunChecklist,
+} from '../../src/contracts/run-status.js';
+import {
+  createUpdateStepsTool,
+  UPDATE_STEPS_MAX_CALLS,
+  type ChecklistOwner,
+} from '../../src/mastra/tools/update-steps.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 
 /** Lets pending promise callbacks run (fake timers don't block microtasks). */
@@ -40,10 +51,11 @@ describe('run status lines', () => {
     expect(toolStatus(name, args)).toBe(line);
   });
 
-  it('shows nothing for a question to the user or a Create MR offer', () => {
+  it('shows nothing for a question, Create MR offer or update_steps', () => {
     expect(toolStatus('ask_user', {})).toBeUndefined();
     expect(toolStatus('propose_plan', {})).toBeUndefined();
     expect(toolStatus('offer_change', {})).toBeUndefined();
+    expect(toolStatus('update_steps', {})).toBeUndefined();
   });
 
   it.each([
@@ -73,7 +85,7 @@ describe('run status lines', () => {
 
   it('shows the sandbox start right after a tool’s line (urgent skips the interval only)', async () => {
     const sent: string[] = [];
-    const status = createRunStatus(async (text) => void sent.push(text), { intervalMs: 3000 });
+    const status = createRunStatus(async ({ text }) => void sent.push(text), { intervalMs: 3000 });
     status.report('Running a command in the sandbox…');
     status.report('Working…');
     await flush();
@@ -92,7 +104,7 @@ describe('run status lines', () => {
     const sent: string[] = [];
     let failB = true;
     const status = createRunStatus(
-      async (text) => {
+      async ({ text }) => {
         sent.push(text);
         if (text === 'b' && failB) {
           failB = false;
@@ -122,7 +134,7 @@ describe('run status lines', () => {
   it('keeps updating past eight lines, and lines after the eighth only edit', async () => {
     // Staging, 2026-12-04: the 8th line stayed for 30 minutes of a coding run.
     const sent: Array<[string, boolean]> = [];
-    const status = createRunStatus(async (text, editOnly) => void sent.push([text, editOnly]), {
+    const status = createRunStatus(async ({ text }, editOnly) => void sent.push([text, editOnly]), {
       intervalMs: 3000,
     });
     const steps = ['exec', 'mastra_workspace_edit_file', 'start_process', 'wait_for_port'];
@@ -141,7 +153,7 @@ describe('run status lines', () => {
 
   it('sends the latest throttled line when the interval ends', async () => {
     const sent: string[] = [];
-    const status = createRunStatus(async (text) => void sent.push(text), { intervalMs: 3000 });
+    const status = createRunStatus(async ({ text }) => void sent.push(text), { intervalMs: 3000 });
     status.report('a');
     await flush();
     await vi.advanceTimersByTimeAsync(1000);
@@ -155,7 +167,7 @@ describe('run status lines', () => {
 
   it('never sends an obsolete line', async () => {
     const sent: string[] = [];
-    const status = createRunStatus(async (text) => void sent.push(text), { intervalMs: 3000 });
+    const status = createRunStatus(async ({ text }) => void sent.push(text), { intervalMs: 3000 });
     status.report('A');
     await flush();
     status.report('B');
@@ -169,7 +181,7 @@ describe('run status lines', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const status = createRunStatus(
-      async (text) => {
+      async ({ text }) => {
         sent.push(text);
         if (text === 'a') await held;
       },
@@ -192,7 +204,7 @@ describe('run status lines', () => {
     let fail!: (error: Error) => void;
     const held = new Promise<void>((_, reject) => (fail = reject));
     const status = createRunStatus(
-      async (text) => {
+      async ({ text }) => {
         sent.push(text);
         if (text === 'a') await held;
       },
@@ -217,7 +229,7 @@ describe('run status lines', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     const status = createRunStatus(
-      async (text) => {
+      async ({ text }) => {
         sent.push(text);
         if (text === 'held') await held;
       },
@@ -238,7 +250,7 @@ describe('run status lines', () => {
 
   it('ignores reports after close, also a line whose interval was running', async () => {
     const sent: string[] = [];
-    const status = createRunStatus(async (text) => void sent.push(text), { intervalMs: 3000 });
+    const status = createRunStatus(async ({ text }) => void sent.push(text), { intervalMs: 3000 });
     status.report('a');
     await flush();
     status.report('b');
@@ -252,7 +264,7 @@ describe('run status lines', () => {
   it('stops on abort, and sends nothing for an already aborted segment', async () => {
     const sent: string[] = [];
     const running = new AbortController();
-    const status = createRunStatus(async (text) => void sent.push(text), {
+    const status = createRunStatus(async ({ text }) => void sent.push(text), {
       intervalMs: 3000,
       signal: running.signal,
     });
@@ -266,10 +278,57 @@ describe('run status lines', () => {
 
     const aborted = new AbortController();
     aborted.abort();
-    const late = createRunStatus(async (text) => void sent.push(text), { signal: aborted.signal });
+    const late = createRunStatus(async ({ text }) => void sent.push(text), {
+      signal: aborted.signal,
+    });
     late.report('Thinking…');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sent).toEqual(['Thinking…']);
+  });
+
+  it('preserves checklist across tool updates and limits urgent bypass to first checklist appearance', async () => {
+    const sent: RunStatusSnapshot[] = [];
+    const status = createRunStatus(async (snapshot) => void sent.push(snapshot), {
+      intervalMs: 3000,
+    });
+    const first: RunChecklist = {
+      steps: [
+        { title: 'Check logs', status: 'in_progress' },
+        { title: 'Check deploys', status: 'pending' },
+      ],
+    };
+    const second: RunChecklist = {
+      steps: [
+        { title: 'Check logs', status: 'done' },
+        { title: 'Check deploys', status: 'in_progress' },
+      ],
+    };
+    const allDone: RunChecklist = {
+      steps: [
+        { title: 'Check logs', status: 'done' },
+        { title: 'Check deploys', status: 'done' },
+      ],
+    };
+    status.report('Thinking…');
+    await flush();
+    // First checklist appearance bypasses the 3s interval.
+    status.setChecklist(first);
+    await flush();
+    expect(sent).toEqual([{ text: 'Thinking…' }, { text: 'Thinking…', checklist: first }]);
+
+    // Later checklist updates (including all-terminal) respect the throttle.
+    status.setChecklist(second);
+    status.setChecklist(allDone);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual({ text: 'Thinking…', checklist: allDone });
+
+    // Activity text updates keep the active checklist intact.
+    status.report('Checking Datadog…');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sent[3]).toEqual({ text: 'Checking Datadog…', checklist: allDone });
   });
 
   it('reports each tool call of a segment', async () => {
@@ -323,5 +382,94 @@ describe('run status lines', () => {
       ['edit', 0, true],
       ['read', null, true],
     ]);
+  });
+});
+
+describe('run checklist contract and update_steps tool', () => {
+  it('validates step bounds, statuses and delimiter-stripped titles', () => {
+    expect(normalizeStepTitle('  *Check* `logs`\n\t_now_ ~soon~  ')).toBe('Check logs now soon');
+    expect(
+      parseRunChecklist({
+        steps: [
+          { title: ' *Step* 1\nline ', status: 'in_progress' },
+          { title: 'Step 2', status: 'pending' },
+        ],
+      }),
+    ).toEqual({
+      steps: [
+        { title: 'Step 1 line', status: 'in_progress' },
+        { title: 'Step 2', status: 'pending' },
+      ],
+    });
+    // Rejects <2, >8, blank-after-strip, >80 chars, and invalid statuses.
+    expect(parseRunChecklist({ steps: [{ title: 'Only one', status: 'pending' }] })).toBeNull();
+    expect(
+      parseRunChecklist({
+        steps: Array.from({ length: 9 }, (_, i) => ({ title: `Step ${i}`, status: 'pending' })),
+      }),
+    ).toBeNull();
+    expect(
+      parseRunChecklist({
+        steps: [
+          { title: '***___```~~~', status: 'in_progress' },
+          { title: 'Valid', status: 'pending' },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parseRunChecklist({
+        steps: [
+          { title: 'a'.repeat(81), status: 'in_progress' },
+          { title: 'Valid', status: 'pending' },
+        ],
+      }),
+    ).toBeNull();
+    expect(
+      parseRunChecklist({
+        steps: [
+          { title: 'Valid', status: 'bogus' },
+          { title: 'Valid 2', status: 'pending' },
+        ],
+      }),
+    ).toBeNull();
+  });
+
+  it('enforces authorization, ownership transfer, validation and per-segment call cap', async () => {
+    const updates: RunChecklist[] = [];
+    let owner: ChecklistOwner = 'model';
+    const authorize = vi.fn(async () => {});
+    const tool = createUpdateStepsTool({
+      authorize,
+      getOwner: () => owner,
+      onUpdate: (checklist) => updates.push(checklist),
+    });
+    const valid = {
+      steps: [
+        { title: 'Read logs', status: 'in_progress' as const },
+        { title: 'Compare deploy', status: 'pending' as const },
+      ],
+    };
+    // Invalid input does not burn the cap.
+    const invalidRes = await tool.execute!({ steps: [{ title: '***', status: 'pending' }] }, {});
+    expect(String(invalidRes)).toMatch(/Invalid steps/);
+    expect(updates).toHaveLength(0);
+
+    for (let i = 0; i < UPDATE_STEPS_MAX_CALLS; i += 1) {
+      const res = await tool.execute!(valid, {});
+      expect(res).toBe('Checklist updated.');
+    }
+    expect(updates).toHaveLength(UPDATE_STEPS_MAX_CALLS);
+
+    // 7th call hits the cap without changing the checklist.
+    const capped = await tool.execute!(valid, {});
+    expect(String(capped)).toMatch(/limit reached/i);
+    expect(updates).toHaveLength(UPDATE_STEPS_MAX_CALLS);
+
+    // Ownership transfer returns a no-op without calling onUpdate.
+    owner = 'coding';
+    expect(await tool.execute!(valid, {})).toMatch(/tracked automatically/i);
+    owner = 'closed';
+    expect(await tool.execute!(valid, {})).toMatch(/finishing/i);
+    expect(authorize).toHaveBeenCalledTimes(UPDATE_STEPS_MAX_CALLS + 4);
   });
 });

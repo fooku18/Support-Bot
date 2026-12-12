@@ -1,4 +1,11 @@
+import type { RunChecklist } from '../../contracts/run-status.js';
+
 export const RUN_STATUS_START = 'Thinking…';
+
+export interface RunStatusSnapshot {
+  text: string;
+  checklist?: RunChecklist;
+}
 
 const JIRA_KEY = /^[A-Z][A-Z0-9]{0,19}-\d{1,9}$/;
 
@@ -43,7 +50,8 @@ const WORKSPACE_STATUS: Record<string, string> = {
 };
 
 export function toolStatus(toolName: string, args: unknown): string | undefined {
-  if (['ask_user', 'propose_plan', 'offer_change'].includes(toolName)) return undefined;
+  if (['ask_user', 'propose_plan', 'offer_change', 'update_steps'].includes(toolName))
+    return undefined;
   const sandbox = SANDBOX_STATUS[toolName];
   if (sandbox !== undefined) return sandbox;
   const workspace = WORKSPACE_STATUS[toolName];
@@ -80,28 +88,40 @@ export function toolStatus(toolName: string, args: unknown): string | undefined 
  */
 export const RUN_STATUS_POSTING_LINES = 8;
 
+function serializeSnapshot(snapshot: RunStatusSnapshot): string {
+  return JSON.stringify(
+    snapshot.checklist === undefined
+      ? { text: snapshot.text }
+      : { text: snapshot.text, checklist: snapshot.checklist },
+  );
+}
+
 /**
- * A segment's status line: at most one send in flight, one replaceable
- * pending line and one timer. Lines are throttled to one per `intervalMs`,
- * the latest line goes out when the interval ends, and nothing is capped.
- * An aborted `signal` closes the status.
+ * A segment's status line (and optional live checklist): at most one send in
+ * flight, one replaceable pending snapshot and one timer. Updates are throttled
+ * to one per `intervalMs`, the latest snapshot goes out when the interval ends,
+ * and nothing is capped. An aborted `signal` closes the status.
  */
 export function createRunStatus(
-  send: (text: string, editOnly: boolean) => Promise<unknown>,
+  send: (snapshot: RunStatusSnapshot, editOnly: boolean) => Promise<unknown>,
   { intervalMs = 3000, signal }: { intervalMs?: number; signal?: AbortSignal } = {},
 ) {
   let closed = false;
-  let last: string | undefined;
+  let currentText: string | undefined;
+  let currentChecklist: RunChecklist | undefined;
+  let checklistAppeared = false;
+  let lastKey: string | undefined;
   let at = -Infinity;
   let sent = 0;
-  let pending: string | undefined;
+  let pending: RunStatusSnapshot | undefined;
   let urgent = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<void> | undefined;
 
   function pump() {
     if (closed || inFlight || pending === undefined) return;
-    if (pending === last) {
+    const key = serializeSnapshot(pending);
+    if (key === lastKey) {
       pending = undefined;
       urgent = false;
       return;
@@ -119,26 +139,36 @@ export function createRunStatus(
     }
     clearTimeout(timer);
     timer = undefined;
-    const text = pending;
+    const snapshot = pending;
     pending = undefined;
     urgent = false;
-    last = text;
+    lastKey = key;
     at = Date.now();
     sent += 1;
     const editOnly = sent > RUN_STATUS_POSTING_LINES;
-    // Never rejects: a failed line is dropped and may be sent again.
+    // Never rejects: a failed update is dropped and may be sent again.
     inFlight = Promise.resolve()
-      .then(() => send(text, editOnly))
+      .then(() => send(snapshot, editOnly))
       .then(
         () => undefined,
         () => {
-          if (last === text) last = undefined;
+          if (lastKey === key) lastKey = undefined;
         },
       )
       .finally(() => {
         inFlight = undefined;
         pump();
       });
+  }
+
+  function queue(isUrgent: boolean) {
+    if (closed || currentText === undefined) return;
+    pending =
+      currentChecklist === undefined
+        ? { text: currentText }
+        : { text: currentText, checklist: currentChecklist };
+    urgent ||= isUrgent;
+    pump();
   }
 
   function close(): Promise<void> {
@@ -156,9 +186,18 @@ export function createRunStatus(
     /** `urgent` skips the interval: a long wait (a sandbox start) right after a tool's line. */
     report(text: string | undefined, isUrgent = false) {
       if (closed || !text) return;
-      pending = text;
-      urgent ||= isUrgent;
-      pump();
+      currentText = text;
+      queue(isUrgent);
+    },
+    /** Replaces the active checklist while keeping the current activity text.
+     * Edge-triggered urgency: only the first checklist appearance per segment bypasses the throttle. */
+    setChecklist(checklist: RunChecklist | undefined) {
+      if (closed) return;
+      const firstAppearance = checklist !== undefined && !checklistAppeared;
+      if (firstAppearance) checklistAppeared = true;
+      currentChecklist = checklist;
+      currentText ??= RUN_STATUS_START;
+      queue(firstAppearance);
     },
     /** Stops the line; resolves (never rejects) once the send in flight ends. */
     close,

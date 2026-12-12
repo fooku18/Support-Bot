@@ -130,6 +130,10 @@ export interface SandboxSessionOptions {
   pollMs?: number;
   /** Called right before an acquire starts (the run's status line). */
   onAcquire?(): void;
+  /** Called after a checkout reconciles with its accepted mirror digest (never counts as an edit). */
+  onCheckoutSeeded?(slug: string, digest: string): void;
+  /** Called after `syncLocked` accepts one or more checkout digests from the sandbox. */
+  onSync?(digests: Record<string, string>): void;
 }
 
 export interface SyncResult {
@@ -587,6 +591,8 @@ export class SandboxSession {
       for (const record of records) {
         const reported = handle.workspace.checkouts[record.slug]?.digest ?? null;
         if (await this.reconcile(client, record, reported)) restored.push(record.slug);
+        const seeded = this.mirror(record.slug).acceptedDigest();
+        if (seeded !== null) this.options.onCheckoutSeeded?.(record.slug, seeded);
       }
     } catch (error) {
       throw this.wrapUnreachable(error);
@@ -731,6 +737,8 @@ export class SandboxSession {
       } catch (error) {
         throw this.wrapUnreachable(error);
       }
+      const seeded = this.mirror(record.slug).acceptedDigest();
+      if (seeded !== null) this.options.onCheckoutSeeded?.(record.slug, seeded);
     });
     return { outcome, record };
   }
@@ -796,6 +804,7 @@ export class SandboxSession {
         result.refused[record.slug] = error.message;
       }
     }
+    if (Object.keys(result.digests).length > 0) this.options.onSync?.(result.digests);
     return result;
   }
 

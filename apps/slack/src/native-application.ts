@@ -21,6 +21,7 @@ import {
 import { nativeInputHandler } from './native-inputs.js';
 import { sendAnswerFile } from './long-answer.js';
 import { createRunStatuses, RUN_STATUS_CHARS } from './run-status.js';
+import { parseRunChecklist } from './generated/run-status.js';
 import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
@@ -806,6 +807,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           (body.authorBotId !== null && typeof body.authorBotId !== 'string')
         )
           throw new Error('status identity refused');
+        const checklist =
+          body.checklist === undefined ? undefined : parseRunChecklist(body.checklist);
+        if (checklist === null) throw new Error('status checklist refused');
         // Every post of a run's line also needs its request's message: a
         // deleted request gets no status line, as it gets no answer. The task
         // key names only the thread. The check runs inside the run's
@@ -828,6 +832,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             return installation.slack;
           },
           {
+            ...(checklist === undefined ? {} : { checklist }),
             editOnly: body.editOnly,
             recover: recoverStatus(
               body.runId,

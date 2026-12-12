@@ -48,6 +48,14 @@
  * with its own credential and uploaded as a bundle. The Compose override
  * never enters a checkout: the daemon stores it in its own directory.
  */
+import type { RunChecklist } from '../../contracts/run-status.js';
+import {
+  codingChecklist,
+  derivePublishedState,
+  validateCodingPlan,
+  type CodingActivePhase,
+  type PublicationReceiptSummary,
+} from '../../domain/sandbox/coding-progress.js';
 import type { ComparisonAnchor } from '../../domain/publication/ci-watch.js';
 import { openItemText, type PublicationItem } from '../../domain/publication/requirements.js';
 import { PublicationPhases } from '../../domain/publication/publication-phases.js';
@@ -122,6 +130,7 @@ import {
   acceptanceVerdict,
   type AcceptanceVerdict,
   describeAcceptanceCase,
+  readAcceptance,
   readConfirmedAcceptance,
   clearAcceptanceCandidate,
   recordAcceptanceBlocked,
@@ -235,6 +244,19 @@ const READ_TOOLS = new Set<string>([
 const TRANSIENT_GITLAB = new Set(['rate_limit', 'timeout', 'upstream', 'invalid_response']);
 const READ_FILE = 'mastra_workspace_read_file';
 const WRITE_TOOLS = new Set<string>(['mastra_workspace_write_file', 'mastra_workspace_edit_file']);
+const MUTATING_WORKSPACE_TOOLS = new Set<string>([
+  'mastra_workspace_write_file',
+  'mastra_workspace_edit_file',
+  'mastra_workspace_mkdir',
+  'mastra_workspace_delete',
+]);
+
+const isWorkspaceToolError = (output: unknown): boolean =>
+  typeof output === 'object' &&
+  output !== null &&
+  ((output as { isError?: unknown }).isError === true ||
+    (output as { success?: unknown }).success === false ||
+    typeof (output as { error?: unknown }).error === 'string');
 
 export const PLAN_MAX_CHARS = 2500;
 
@@ -507,6 +529,12 @@ export interface SandboxToolsContext extends CodingContext {
    */
   keepReady?: true;
   review?: { model(): ModelBinding; outputTokens: number };
+  /** Called when a single-model `propose_plan` confirmation keeps execution in this run (no handoff). */
+  onPlanConfirmed?(plan: PlanContract): void;
+  /** Emits the derived deterministic coding checklist while this run owns coding progress. */
+  onCodingChecklist?(checklist: RunChecklist): void;
+  /** Authoritative publication receipts for this thread (filtered to `context.runId`). */
+  readRunPublications?(): Promise<readonly PublicationReceiptSummary[]>;
 }
 
 const REVIEW_TIMEOUT_MS = 300_000;
@@ -518,6 +546,8 @@ const REVIEW_RULES_CHARS = 32_000;
 export interface SandboxBinding {
   cancelledPlan?: PlanConfirmation;
   confirmed(): boolean;
+  /** True when this run started already implementing a valid confirmed `PlanContract`. */
+  implementing: boolean;
   tools: ToolsInput;
   rules(maxChars: number): Promise<string | null>;
   /** Ends the run's hold on the sandbox; call once the run has stopped. */
@@ -845,6 +875,91 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   const findReferences = (text: string) =>
     searchBase(readCheckouts(paths), checkoutDir, text, context.signal);
 
+  // ---- deterministic coding checklist state -----------------------------------
+  const progressEnabled =
+    Boolean(context.onCodingChecklist) && context.fixOf === undefined && !context.mention;
+  let activePlan: PlanContract | null = null;
+  let activePlanSha256: string | null = null;
+  let activePhase: CodingActivePhase = 'none';
+  let edited = false;
+  const changedSlugs = new Set<string>();
+  const currentDigests = new Map<string, string>();
+  let publishedSlugs = new Set<string>();
+  let publishFailed = false;
+  let publishRefused = false;
+  let implementing = false;
+
+  const safeProgress = async (label: string, work: () => Promise<void> | void) => {
+    if (!progressEnabled) return;
+    try {
+      await work();
+    } catch (error) {
+      context.log.warn(
+        `coding progress ${label} failed workspace=${context.workspaceId.slice(0, 16)} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+      );
+    }
+  };
+
+  const emitProgress = () => {
+    if (!progressEnabled || activePlan === null) return;
+    const checkouts = readCheckouts(paths);
+    const rawAcceptance = readAcceptance(paths);
+    const acceptance =
+      rawAcceptance !== null &&
+      (activePlanSha256 === null || rawAcceptance.planSha256 === activePlanSha256)
+        ? rawAcceptance
+        : null;
+    context.onCodingChecklist?.(
+      codingChecklist(activePlan, {
+        publishEnabled: Boolean(context.publication),
+        activePhase,
+        edited,
+        changedSlugs,
+        currentDigests,
+        checkouts,
+        acceptance,
+        publishedSlugs,
+        publishFailed: publishFailed || publishRefused,
+      }),
+    );
+  };
+
+  const refreshPublications = async () => {
+    if (!context.readRunPublications) return;
+    const receipts = await context.readRunPublications();
+    const derived = derivePublishedState(receipts, context.runId, readCheckouts(paths));
+    publishedSlugs = derived.publishedSlugs;
+    publishFailed = derived.publishFailed;
+  };
+
+  const withActivePhase = async <T>(
+    phase: CodingActivePhase,
+    work: () => Promise<T>,
+    after?: (failed: boolean, result: T | undefined) => Promise<void> | void,
+  ): Promise<T> => {
+    if (progressEnabled && activePlan !== null && phase !== 'none') {
+      activePhase = phase;
+      await safeProgress(`enter-${phase}`, () => emitProgress());
+    }
+    let failed = false;
+    let result: T | undefined;
+    try {
+      result = await work();
+      return result;
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      if (progressEnabled && activePlan !== null) {
+        activePhase = 'none';
+        await safeProgress(`exit-${phase}`, async () => {
+          await after?.(failed, result);
+          emitProgress();
+        });
+      }
+    }
+  };
+
   let session: SandboxSession | null = null;
   const sessionFor = (provider: SandboxProvider) =>
     (session ??= new SandboxSession({
@@ -859,6 +974,24 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       signal: context.signal,
       pollMs: context.pollMs,
       onAcquire: () => context.status?.('Starting the sandbox (up to 2 min)…'),
+      onCheckoutSeeded: (slug, digest) => {
+        if (!currentDigests.has(slug)) currentDigests.set(slug, digest);
+      },
+      onSync: (digests) => {
+        if (!progressEnabled || activePlan === null) return;
+        let changed = false;
+        for (const [slug, digest] of Object.entries(digests)) {
+          const previous = currentDigests.get(slug);
+          currentDigests.set(slug, digest);
+          if (previous !== undefined && previous !== digest) {
+            changedSlugs.add(slug);
+            edited = true;
+            publishRefused = false;
+            changed = true;
+          }
+        }
+        if (changed) void safeProgress('sync', () => emitProgress());
+      },
     }));
 
   // Once per run: every origin this thread's workspace holds must still be readable.
@@ -1045,9 +1178,29 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             const refusal = await rules.beforeWrite(pathOf(input), realpath);
             if (refusal !== null) throw new SandboxRefusal(refusal);
           }
-          const output = await tool.execute(input, toolContext);
-          const text = typeof output === 'string' ? output : JSON.stringify(output);
-          return name === READ_FILE ? text + (await rules.forPath(pathOf(input), realpath)) : text;
+          const runWorkspaceTool = async () => {
+            const output = await tool.execute(input, toolContext);
+            const text = typeof output === 'string' ? output : JSON.stringify(output);
+            return {
+              output,
+              text:
+                name === READ_FILE ? text + (await rules.forPath(pathOf(input), realpath)) : text,
+            };
+          };
+          if (!MUTATING_WORKSPACE_TOOLS.has(name)) return (await runWorkspaceTool()).text;
+          const executed = await withActivePhase('editing', runWorkspaceTool, (failed, result) => {
+            if (failed || !result || isWorkspaceToolError(result.output)) return;
+            const raw = pathOf(input);
+            if (typeof raw === 'string') {
+              const slug = workspacePath(raw).split('/')[0];
+              if (slug && readCheckouts(paths).some((record) => record.slug === slug)) {
+                changedSlugs.add(slug);
+                edited = true;
+                publishRefused = false;
+              }
+            }
+          });
+          return executed.text;
         });
       },
     } as ToolsInput[string];
@@ -1302,6 +1455,33 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     });
   };
 
+  const seedProgress = async (plan: PlanContract, confirmation: PlanConfirmation) => {
+    activePlan = plan;
+    activePlanSha256 = confirmation.planSha256;
+    activePhase = 'none';
+    publishRefused = false;
+    changedSlugs.clear();
+    currentDigests.clear();
+    const checkouts = readCheckouts(paths);
+    await withMirrorLock(context.workspaceId, async () => {
+      for (const record of checkouts) {
+        const dir = checkoutDir(record.slug);
+        if (!fs.existsSync(dir)) continue;
+        currentDigests.set(record.slug, await checkoutDigest(dir, SANDBOX_TREE_POLICY));
+      }
+    });
+    const inherited = new Set(confirmation.inherited ?? []);
+    const changed = await changedInThread();
+    for (const file of changed) {
+      if (inherited.has(file)) continue;
+      const slug = file.split('/')[0];
+      if (slug) changedSlugs.add(slug);
+    }
+    edited = changedSlugs.size > 0;
+    await refreshPublications();
+    emitProgress();
+  };
+
   const beyondPlan = async (
     record: CheckoutRecord,
     deviations: PlanDeviation[],
@@ -1517,172 +1697,187 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           throw new SandboxRefusal(
             'Refused: the confirmed plan keeps this change in the sandbox. If the requester wants to publish, call propose_plan again with deliverable merge_request and wait for confirmation.',
           );
-        const media = args.media ?? [];
-        for (const name of media)
-          if (!SANDBOX_MEDIA_NAME.test(name))
-            throw new SandboxRefusal(
-              `Refused: ${name.slice(0, 100)} is not a media name screenshot or record_video returned (screenshot-….png, video-….mp4); nothing was published.`,
-            );
-        if (new Set(media).size !== media.length)
-          throw new SandboxRefusal('Refused: a media file is named twice; nothing was published.');
-        await precheck({ authorize: false });
-        const record = mirror.resolve(args.project);
-        if (context.fixOf !== undefined && record.slug !== context.fixOf)
-          throw new SandboxRefusal(
-            `Refused: this CI fix run publishes only the checkout ${context.fixOf}, whose task merge request's pipeline failed; nothing was published.`,
-          );
-        if (context.mention && record.projectId !== context.mention.projectId)
-          throw new SandboxRefusal(
-            `Refused: this run publishes only the checkout of the merge request !${context.mention.mrIid} the GitLab comment is on; nothing was published.`,
-          );
         const ciWatch = context.watch;
+        let openItems: PublicationItem[] = [];
+        const { record, published } = await withActivePhase(
+          'publishing',
+          async () => {
+            const media = args.media ?? [];
+            for (const name of media)
+              if (!SANDBOX_MEDIA_NAME.test(name))
+                throw new SandboxRefusal(
+                  `Refused: ${name.slice(0, 100)} is not a media name screenshot or record_video returned (screenshot-….png, video-….mp4); nothing was published.`,
+                );
+            if (new Set(media).size !== media.length)
+              throw new SandboxRefusal(
+                'Refused: a media file is named twice; nothing was published.',
+              );
+            await precheck({ authorize: false });
+            const record = mirror.resolve(args.project);
+            if (context.fixOf !== undefined && record.slug !== context.fixOf)
+              throw new SandboxRefusal(
+                `Refused: this CI fix run publishes only the checkout ${context.fixOf}, whose task merge request's pipeline failed; nothing was published.`,
+              );
+            if (context.mention && record.projectId !== context.mention.projectId)
+              throw new SandboxRefusal(
+                `Refused: this run publishes only the checkout of the merge request !${context.mention.mrIid} the GitLab comment is on; nothing was published.`,
+              );
+            const watchFailed = (error: unknown) =>
+              context.log.warn(
+                `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
+              );
+            // Set once this call wrote its pending record (inside the gate, after
+            // its checks, so a refused call never touches an earlier one).
+            let began = false;
+            try {
+              const published = await publication(record.project, async (beforeRemote) => {
+                const publicationId = randomUUID();
+                const phases = new PublicationPhases(
+                  paths.root,
+                  context.runId,
+                  publicationId,
+                  record.project,
+                  record.taskBranch,
+                );
+                // This run's hot sandbox: its last changes reach the mirror first.
+                const hot = session as SandboxSession | null;
+                if (hot?.started) {
+                  try {
+                    let state;
+                    try {
+                      state = readConfirmedAcceptance(paths);
+                    } catch {
+                      state = null;
+                    }
+                    const checkouts = readCheckouts(paths);
+                    const participants = state?.case.projects.flatMap((project) => {
+                      const checkout = findCheckout(checkouts, project);
+                      return checkout ? [checkout.slug] : [];
+                    });
+                    await hot.syncMirror(
+                      participants?.includes(record.slug) ? participants : [record.slug],
+                    );
+                  } catch (error) {
+                    if (error instanceof SandboxSessionError && error.kind === 'mirror')
+                      throw new SandboxRefusal(
+                        `Refused: ${error.message}\nPublication commits the mirror; nothing was published.`,
+                      );
+                    throw error;
+                  }
+                }
+                const sections = [
+                  await beyondPlan(record, args.planDeviations ?? []),
+                  context.review ? await reviewCheckout(record, context.review) : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n\n');
+                const description = sections
+                  ? [
+                      args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - sections.length - 2),
+                      sections,
+                    ]
+                      .filter(Boolean)
+                      .join('\n\n')
+                  : args.description;
+                return publishCheckout(
+                  {
+                    paths,
+                    storageDir: context.storageDir,
+                    workspaceId: context.workspaceId,
+                    gitlabHost: context.gitlabHost,
+                    gitlabToken: context.gitlabToken,
+                    gitlab: context.gitlab,
+                    assignment: context.gitlabAssignment,
+                    checkouts: mirror,
+                    run: { runId: context.runId, runSeq: context.runSeq },
+                    redact: context.redact,
+                    log: context.log,
+                    signal: context.signal,
+                    authorize: context.authorize,
+                    mirrorLock: (work) => withMirrorLock(context.workspaceId, work),
+                    fetchMedia: (acceptance) => fetchMedia(media, acceptance),
+                    // The acceptance case's evidence, under the mirror's lock.
+                    acceptance: async (current, digest) => {
+                      let state;
+                      try {
+                        state = readConfirmedAcceptance(paths);
+                      } catch (error) {
+                        return {
+                          refusal: `the acceptance evidence can't be read (${(error as Error).message})`,
+                          section: [],
+                          media: [],
+                        };
+                      }
+                      const digests = new Map<string, string>([[current.slug, digest]]);
+                      if (state === null) return acceptanceVerdict(null, current.slug, digests, []);
+                      const checkouts = readCheckouts(paths);
+                      const needed = new Set(
+                        state.candidate?.revisions.map((revision) => revision.slug),
+                      );
+                      for (const other of checkouts)
+                        if (other.slug !== current.slug && needed.has(other.slug))
+                          digests.set(
+                            other.slug,
+                            await checkoutDigest(
+                              path.join(paths.checkouts, other.slug),
+                              SANDBOX_TREE_POLICY,
+                            ),
+                          );
+                      return acceptanceVerdict(state, current.slug, digests, checkouts);
+                    },
+                    phases,
+                    begin: (items, target) => {
+                      openItems = items;
+                      if (!ciWatch) return;
+                      try {
+                        ciWatch.begin(
+                          record.slug,
+                          record.project,
+                          Date.now(),
+                          publicationId,
+                          items,
+                          target,
+                        );
+                        began = true;
+                      } catch (error) {
+                        watchFailed(error);
+                        throw new SandboxRefusal(
+                          'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
+                        );
+                      }
+                    },
+                    beforeRemote,
+                    transportUrl: context.transportUrl,
+                    draft: context.draftMergeRequests !== undefined,
+                    ...(context.mention || context.keepReady ? { keepReady: true } : {}),
+                  },
+                  { project: record.projectId, title: args.title, description },
+                );
+              });
+              return { record, published };
+            } catch (error) {
+              try {
+                if (began && !isUncertainPublication(error)) ciWatch?.abandon(record.slug);
+              } catch (cleanup) {
+                watchFailed(cleanup);
+              }
+              const notices = (session as SandboxSession | null)?.takeNotices() ?? [];
+              if (isUncertainPublication(error) && error instanceof Error)
+                error.message = `Publication outcome unconfirmed: ${error.message}. Never publish again in this thread; tell the user that a person has to check the task branch and merge request on GitLab.`;
+              throw errorWithNotices(notices, error);
+            }
+          },
+          async (failed) => {
+            publishRefused = failed;
+            await refreshPublications();
+          },
+        );
+        // Right after the receipt's confirmation; a restart before it leaves
+        // the pending record, which the poller checks against the receipt.
         const watchFailed = (error: unknown) =>
           context.log.warn(
             `ci watch not started workspace=${context.workspaceId.slice(0, 16)} slug=${record.slug} reason=${error instanceof Error ? error.message.slice(0, 200) : 'error'}`,
           );
-        // Set once this call wrote its pending record (inside the gate, after
-        // its checks, so a refused call never touches an earlier one).
-        let began = false;
-        let published: PublishRecord;
-        let openItems: PublicationItem[] = [];
-        try {
-          published = await publication(record.project, async (beforeRemote) => {
-            const publicationId = randomUUID();
-            const phases = new PublicationPhases(
-              paths.root,
-              context.runId,
-              publicationId,
-              record.project,
-              record.taskBranch,
-            );
-            // This run's hot sandbox: its last changes reach the mirror first.
-            const hot = session as SandboxSession | null;
-            if (hot?.started) {
-              try {
-                let state;
-                try {
-                  state = readConfirmedAcceptance(paths);
-                } catch {
-                  state = null;
-                }
-                const checkouts = readCheckouts(paths);
-                const participants = state?.case.projects.flatMap((project) => {
-                  const checkout = findCheckout(checkouts, project);
-                  return checkout ? [checkout.slug] : [];
-                });
-                await hot.syncMirror(
-                  participants?.includes(record.slug) ? participants : [record.slug],
-                );
-              } catch (error) {
-                if (error instanceof SandboxSessionError && error.kind === 'mirror')
-                  throw new SandboxRefusal(
-                    `Refused: ${error.message}\nPublication commits the mirror; nothing was published.`,
-                  );
-                throw error;
-              }
-            }
-            const sections = [
-              await beyondPlan(record, args.planDeviations ?? []),
-              context.review ? await reviewCheckout(record, context.review) : '',
-            ]
-              .filter(Boolean)
-              .join('\n\n');
-            const description = sections
-              ? [
-                  args.description?.slice(0, MAX_PUBLISH_DESCRIPTION - sections.length - 2),
-                  sections,
-                ]
-                  .filter(Boolean)
-                  .join('\n\n')
-              : args.description;
-            return publishCheckout(
-              {
-                paths,
-                storageDir: context.storageDir,
-                workspaceId: context.workspaceId,
-                gitlabHost: context.gitlabHost,
-                gitlabToken: context.gitlabToken,
-                gitlab: context.gitlab,
-                assignment: context.gitlabAssignment,
-                checkouts: mirror,
-                run: { runId: context.runId, runSeq: context.runSeq },
-                redact: context.redact,
-                log: context.log,
-                signal: context.signal,
-                authorize: context.authorize,
-                mirrorLock: (work) => withMirrorLock(context.workspaceId, work),
-                fetchMedia: (acceptance) => fetchMedia(media, acceptance),
-                // The acceptance case's evidence, under the mirror's lock.
-                acceptance: async (current, digest) => {
-                  let state;
-                  try {
-                    state = readConfirmedAcceptance(paths);
-                  } catch (error) {
-                    return {
-                      refusal: `the acceptance evidence can't be read (${(error as Error).message})`,
-                      section: [],
-                      media: [],
-                    };
-                  }
-                  const digests = new Map<string, string>([[current.slug, digest]]);
-                  if (state === null) return acceptanceVerdict(null, current.slug, digests, []);
-                  const checkouts = readCheckouts(paths);
-                  const needed = new Set(
-                    state.candidate?.revisions.map((revision) => revision.slug),
-                  );
-                  for (const other of checkouts)
-                    if (other.slug !== current.slug && needed.has(other.slug))
-                      digests.set(
-                        other.slug,
-                        await checkoutDigest(
-                          path.join(paths.checkouts, other.slug),
-                          SANDBOX_TREE_POLICY,
-                        ),
-                      );
-                  return acceptanceVerdict(state, current.slug, digests, checkouts);
-                },
-                phases,
-                begin: (items, target) => {
-                  openItems = items;
-                  if (!ciWatch) return;
-                  try {
-                    ciWatch.begin(
-                      record.slug,
-                      record.project,
-                      Date.now(),
-                      publicationId,
-                      items,
-                      target,
-                    );
-                    began = true;
-                  } catch (error) {
-                    watchFailed(error);
-                    throw new SandboxRefusal(
-                      'Refused: the pipeline watch could not record this publication (or an earlier publication of this checkout is still waiting for its watch), so its pipeline would go unwatched; nothing was published. Tell the user; publishing works again in a later message.',
-                    );
-                  }
-                },
-                beforeRemote,
-                transportUrl: context.transportUrl,
-                draft: context.draftMergeRequests !== undefined,
-                ...(context.mention || context.keepReady ? { keepReady: true } : {}),
-              },
-              { project: record.projectId, title: args.title, description },
-            );
-          });
-        } catch (error) {
-          try {
-            if (began && !isUncertainPublication(error)) ciWatch?.abandon(record.slug);
-          } catch (cleanup) {
-            watchFailed(cleanup);
-          }
-          const notices = (session as SandboxSession | null)?.takeNotices() ?? [];
-          if (isUncertainPublication(error) && error instanceof Error)
-            error.message = `Publication outcome unconfirmed: ${error.message}. Never publish again in this thread; tell the user that a person has to check the task branch and merge request on GitLab.`;
-          throw errorWithNotices(notices, error);
-        }
-        // Right after the receipt's confirmation; a restart before it leaves
-        // the pending record, which the poller checks against the receipt.
         let watching: string | null = null;
         try {
           watching = (await ciWatch?.confirmed(record.slug, published.created === true)) ?? null;
@@ -1908,6 +2103,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           await context.authorize();
           if (await context.handoff?.(renderPlanForImplementer(plan, searches, unchecked, request)))
             return 'The user confirmed the plan. Another model carries it out in a new run of this thread, starting now. Make no more tool calls; reply in one short sentence that the work starts.';
+          context.onPlanConfirmed?.(plan);
+          await safeProgress('confirm', () => seedProgress(plan, confirmation));
           const notes = renderCallerCheck(searches, unchecked);
           return `The user confirmed the plan. Carry it out now with the sandbox tools; the confirmation holds for this thread. ${acceptanceSteps(plan.acceptance)}${notes ? `\n\n${notes}` : ''}`;
         }
@@ -1971,16 +2168,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         timeoutSeconds: z.number().int().min(1).max(3600).optional(),
       }),
       execute: (args) =>
-        sandboxed(async (s) => {
-          const outcome = await s.exec({
-            project: args.project,
-            command: args.command,
-            cwd: args.cwd,
-            ...(args.timeoutSeconds ? { timeoutMs: args.timeoutSeconds * 1000 } : {}),
-          });
-          if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
-          return commandText('The command', outcome);
-        }),
+        sandboxed((s) =>
+          withActivePhase('none', async () => {
+            const outcome = await s.exec({
+              project: args.project,
+              command: args.command,
+              cwd: args.cwd,
+              ...(args.timeoutSeconds ? { timeoutMs: args.timeoutSeconds * 1000 } : {}),
+            });
+            if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
+            return commandText('The command', outcome);
+          }),
+        ),
     }),
 
     verify: createTool({
@@ -2009,18 +2208,21 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         preexisting,
       }),
       execute: (args) =>
-        sandboxed(async (s) => {
-          const outcome = await s.verify({
-            project: args.project,
-            command: args.command,
-            cwd: args.cwd,
-            deadlineAt: context.deadlineAt,
-            replaces: args.replaces,
-            preexisting: args.preexisting,
-          });
-          if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
-          return commandText('The check', outcome);
-        }),
+        sandboxed((s) =>
+          withActivePhase('checking', async () => {
+            const outcome = await s.verify({
+              project: args.project,
+              command: args.command,
+              cwd: args.cwd,
+              deadlineAt: context.deadlineAt,
+              replaces: args.replaces,
+              preexisting: args.preexisting,
+            });
+            publishRefused = false;
+            if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
+            return commandText('The check', outcome);
+          }),
+        ),
     }),
 
     ci_job: createTool({
@@ -2029,65 +2231,68 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         "List the GitLab CI jobs for this change, or run a named job's repository-defined scripts in the sandbox. Before editing, run jobs on the base to record any existing failure. When the base and candidate run different scripts for the same job, a preexisting declaration applies only to the base definition.",
       inputSchema: z.strictObject({ project, job: z.string().min(1).optional(), preexisting }),
       execute: (args) =>
-        sandboxed(async (s) => {
-          const record = s.checkouts.resolve(args.project);
-          if (args.preexisting && args.job === undefined)
-            throw new SandboxRefusal('Name the CI job that fails on the base in job.');
-          const inputState = async () => {
-            const digests = await s.syncMirror([record.slug]);
-            const ci = await withMirrorLock(context.workspaceId, () =>
-              checkoutCiJobs(checkoutDir(record.slug), record.baseCommit, context.signal),
-            );
-            return { ...ci, digest: digests[record.slug]! };
-          };
-          let input = await inputState();
-          const { jobs } = input;
-          if (args.job === undefined)
-            return (
-              jobs
-                .map(
-                  (job) =>
-                    `${job.name ?? '.gitlab-ci.yml'}${job.base ? ' (base definition)' : ''}: ${job.reason ?? 'runnable'}`,
-                )
-                .join('\n') || 'No CI jobs found for these changes.'
-            );
-          const selected = jobs.filter(
-            (job) => job.name === args.job && job.command && job.scriptHash,
-          );
-          if (!selected.length)
-            throw new SandboxRefusal(
-              `No runnable definition of ${args.job}. List the CI jobs to see why.`,
-            );
-          const reports = [];
-          for (const job of selected) {
-            if (job !== selected[0]) input = await inputState();
-            const timeoutMs = remainingMs();
-            if (timeoutMs < 1000)
-              throw new SandboxRefusal('The run has no time left for a CI job.');
-            const outcome = await s.checkouts.verify(
-              {
-                project: record.projectId,
-                command: job.command!,
-                timeoutMs,
-                preexisting: selected.length === 1 || job.base ? args.preexisting : undefined,
-              },
-              {
-                name: args.job,
-                scriptHash: job.scriptHash!,
-                beforeDigest: input.digest,
-                atBase: input.atBase,
-              },
-            );
-            if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
-            const label = `CI job ${args.job}${job.base ? ' (base definition)' : ''}`;
-            reports.push(commandText(label, outcome));
-            if (args.preexisting && selected.length > 1 && !job.base && !outcome.ok)
-              reports.push(
-                '[preexisting not applied: this change runs a different script for this job than the base; fix the failure or restore the base script]',
+        sandboxed((s) =>
+          withActivePhase(args.job !== undefined && edited ? 'checking' : 'none', async () => {
+            const record = s.checkouts.resolve(args.project);
+            if (args.preexisting && args.job === undefined)
+              throw new SandboxRefusal('Name the CI job that fails on the base in job.');
+            const inputState = async () => {
+              const digests = await s.syncMirror([record.slug]);
+              const ci = await withMirrorLock(context.workspaceId, () =>
+                checkoutCiJobs(checkoutDir(record.slug), record.baseCommit, context.signal),
               );
-          }
-          return reports.join('\n');
-        }),
+              return { ...ci, digest: digests[record.slug]! };
+            };
+            let input = await inputState();
+            const { jobs } = input;
+            if (args.job === undefined)
+              return (
+                jobs
+                  .map(
+                    (job) =>
+                      `${job.name ?? '.gitlab-ci.yml'}${job.base ? ' (base definition)' : ''}: ${job.reason ?? 'runnable'}`,
+                  )
+                  .join('\n') || 'No CI jobs found for these changes.'
+              );
+            const selected = jobs.filter(
+              (job) => job.name === args.job && job.command && job.scriptHash,
+            );
+            if (!selected.length)
+              throw new SandboxRefusal(
+                `No runnable definition of ${args.job}. List the CI jobs to see why.`,
+              );
+            const reports = [];
+            for (const job of selected) {
+              if (job !== selected[0]) input = await inputState();
+              const timeoutMs = remainingMs();
+              if (timeoutMs < 1000)
+                throw new SandboxRefusal('The run has no time left for a CI job.');
+              const outcome = await s.checkouts.verify(
+                {
+                  project: record.projectId,
+                  command: job.command!,
+                  timeoutMs,
+                  preexisting: selected.length === 1 || job.base ? args.preexisting : undefined,
+                },
+                {
+                  name: args.job,
+                  scriptHash: job.scriptHash!,
+                  beforeDigest: input.digest,
+                  atBase: input.atBase,
+                },
+              );
+              publishRefused = false;
+              if (outcome.failedOutput !== undefined) s.reportFailedCommand(outcome.failedOutput);
+              const label = `CI job ${args.job}${job.base ? ' (base definition)' : ''}`;
+              reports.push(commandText(label, outcome));
+              if (args.preexisting && selected.length > 1 && !job.base && !outcome.ok)
+                reports.push(
+                  '[preexisting not applied: this change runs a different script for this job than the base; fix the failure or restore the base script]',
+                );
+            }
+            return reports.join('\n');
+          }),
+        ),
     }),
 
     acceptance: createTool({
@@ -2146,6 +2351,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             throw new SandboxRefusal('Refused: phase blocked needs the reason.');
           recordAcceptanceBlocked(paths, args.reason, context.runSeq);
           context.log.info(`acceptance blocked workspace=${context.workspaceId.slice(0, 16)}`);
+          await safeProgress('acceptance-blocked', () => emitProgress());
           await context.authorize();
           return 'Recorded the acceptance case as blocked. Tell the user what is missing; publish refuses this case until it can run and is recorded again.';
         }
@@ -2168,126 +2374,130 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           throw new SandboxRefusal(
             `Refused: video must be a file in the checkout's ${SANDBOX_SCRATCH_DIR}/ directory (relative to the checkout's root, e.g. ${SANDBOX_SCRATCH_DIR}/after.webm): elsewhere the recording would be published with the change. Nothing ran.`,
           );
-        return sandboxed(async (s) => {
-          const budget = remainingMs();
-          if (budget < 1000)
-            throw new SandboxRefusal(
-              'the run has no time left for the acceptance case; report what was done so far',
-            );
-          let participants;
-          try {
-            participants = acceptance.projects.map((name) => s.checkouts.resolve(name));
-          } catch (error) {
-            if (error instanceof CheckoutError)
+        return sandboxed((s) =>
+          withActivePhase(phase === 'baseline' ? 'baseline' : 'checking', async () => {
+            const budget = remainingMs();
+            if (budget < 1000)
               throw new SandboxRefusal(
-                `Refused: a checkout of the acceptance case is missing (${error.message}); clone every project it names first.`,
+                'the run has no time left for the acceptance case; report what was done so far',
               );
-            throw error;
-          }
-          const selected = s.checkouts.resolve(args.project);
-          if (!participants.some((record) => record.slug === selected.slug))
-            throw new SandboxRefusal(
-              `Refused: ${selected.project} is not a checkout of the acceptance case (${acceptance.projects.join(', ')}); nothing was recorded.`,
-            );
-          if (relative !== undefined)
-            await s.daemon((client, signal) =>
-              client.remove(
-                { path: `${selected.slug}/${relative}`, directory: false, force: true },
-                signal,
-              ),
-            );
-          // The baseline belongs on the base revisions: what the mirrors changed
-          // against each recorded base is shown. A checkout cloned at a merge
-          // request's head has that branch's merge base as its base, so a
-          // clean status alone doesn't put it there.
-          const changed: string[] = [];
-          const before = await s.syncMirror(participants.map((record) => record.slug));
-          if (phase === 'baseline') {
-            for (const record of participants) {
-              const { changed: files } = await changedPaths(
-                checkoutDir(record.slug),
-                record.baseCommit,
-                context.signal,
-              );
-              for (const file of files.slice(0, 5)) changed.push(`${record.slug}/${file}`);
-            }
-          }
-          const run = await s.checkouts.acceptance({
-            beforeStart: phase === 'candidate' ? () => clearAcceptanceCandidate(paths) : undefined,
-            project: args.project,
-            command,
-            cwd: args.cwd,
-            timeoutMs: budget,
-            participants,
-          });
-          if ('mirrorRefusal' in run) {
-            if (run.failedOutput !== undefined) s.reportFailedCommand(run.failedOutput);
-            recordAcceptanceBlocked(paths, run.mirrorRefusal, context.runSeq);
-            throw new SandboxRefusal(
-              `Refused: the acceptance checkouts could not be mirrored: ${run.mirrorRefusal}`,
-            );
-          }
-          if (run.outcome.failedOutput !== undefined)
-            s.reportFailedCommand(run.outcome.failedOutput);
-          const modified = run.revisions.filter(
-            (revision) => before[revision.slug] !== revision.treeDigest,
-          );
-          if (modified.length) {
-            const reason = `the acceptance command changed the source tree of ${modified.map((revision) => revision.project).join(', ')}; rerun the case against the final source and write test output under .acceptance/`;
-            recordAcceptanceBlocked(paths, reason, context.runSeq);
-            throw new SandboxRefusal(`Refused: ${reason}`);
-          }
-          let video: string | null = null;
-          let videoNote = '';
-          if (relative !== undefined) {
+            let participants;
             try {
-              const imported = await s.daemon((client, signal) =>
-                client.importVideo(`${run.record.slug}/${relative}`, signal),
-              );
-              video = imported.name;
-              videoNote = ` Kept the recording as ${imported.name} (${Math.round(imported.durationMs / 1000)} s).`;
+              participants = acceptance.projects.map((name) => s.checkouts.resolve(name));
             } catch (error) {
-              if (!(error instanceof DaemonError) || !daemonRefused(error)) throw error;
-              videoNote = ` The recording ${relative.slice(0, 200)} could not be kept (${error.message.slice(0, 200)}); run the case again so that it writes one.`;
+              if (error instanceof CheckoutError)
+                throw new SandboxRefusal(
+                  `Refused: a checkout of the acceptance case is missing (${error.message}); clone every project it names first.`,
+                );
+              throw error;
             }
-          } else if (acceptance.interface === 'browser' && acceptance.comparison.applies)
-            videoNote =
-              ' No recording was kept: this browser case needs one on both sides; run it again with video.';
-          recordAcceptanceRun(paths, phase, {
-            command,
-            slug: run.record.slug,
-            cwd: run.cwd,
-            status: run.status,
-            exitCode: run.exitCode,
-            revisions: run.revisions,
-            atBase: phase === 'baseline' && changed.length === 0,
-            video,
-            runSeq: context.runSeq,
-            atMs: Date.now(),
-          });
-          context.log.info(
-            `acceptance ${phase} ${run.status} workspace=${context.workspaceId.slice(0, 16)} checkouts=${run.revisions.length} video=${video === null ? 'no' : 'yes'}`,
-          );
-          const revisions = run.revisions
-            .map(
-              (r) =>
-                `${r.slug} ${phase === 'baseline' ? `@${r.baseCommit.slice(0, 12)}` : `tree ${r.treeDigest.slice(0, 12)}`}`,
-            )
-            .join(', ');
-          const verdict =
-            phase === 'baseline'
-              ? run.status === 'passed'
-                ? 'The baseline passed: the reported behaviour was NOT reproduced on the base revisions. Check the case and its command; the merge request will say so.'
-                : 'The baseline failed as expected: the case shows the behaviour on the base revisions.'
-              : run.status === 'passed'
-                ? 'The candidate passed; publish checks that every checkout of the case is still at these trees.'
-                : 'The candidate did not pass; fix the change and run it again.';
-          const base =
-            changed.length > 0
-              ? ` These files differed from the base when it ran, so it is recorded as not on the base revisions: ${changed.join(', ').slice(0, 600)}.`
-              : '';
-          return `${commandText(`The acceptance ${phase}`, run.outcome)}\n[acceptance ${phase} ${run.status} at ${revisions}] ${verdict}${base}${videoNote}`;
-        });
+            const selected = s.checkouts.resolve(args.project);
+            if (!participants.some((record) => record.slug === selected.slug))
+              throw new SandboxRefusal(
+                `Refused: ${selected.project} is not a checkout of the acceptance case (${acceptance.projects.join(', ')}); nothing was recorded.`,
+              );
+            if (relative !== undefined)
+              await s.daemon((client, signal) =>
+                client.remove(
+                  { path: `${selected.slug}/${relative}`, directory: false, force: true },
+                  signal,
+                ),
+              );
+            // The baseline belongs on the base revisions: what the mirrors changed
+            // against each recorded base is shown. A checkout cloned at a merge
+            // request's head has that branch's merge base as its base, so a
+            // clean status alone doesn't put it there.
+            const changed: string[] = [];
+            const before = await s.syncMirror(participants.map((record) => record.slug));
+            if (phase === 'baseline') {
+              for (const record of participants) {
+                const { changed: files } = await changedPaths(
+                  checkoutDir(record.slug),
+                  record.baseCommit,
+                  context.signal,
+                );
+                for (const file of files.slice(0, 5)) changed.push(`${record.slug}/${file}`);
+              }
+            }
+            const run = await s.checkouts.acceptance({
+              beforeStart:
+                phase === 'candidate' ? () => clearAcceptanceCandidate(paths) : undefined,
+              project: args.project,
+              command,
+              cwd: args.cwd,
+              timeoutMs: budget,
+              participants,
+            });
+            if ('mirrorRefusal' in run) {
+              if (run.failedOutput !== undefined) s.reportFailedCommand(run.failedOutput);
+              recordAcceptanceBlocked(paths, run.mirrorRefusal, context.runSeq);
+              throw new SandboxRefusal(
+                `Refused: the acceptance checkouts could not be mirrored: ${run.mirrorRefusal}`,
+              );
+            }
+            if (run.outcome.failedOutput !== undefined)
+              s.reportFailedCommand(run.outcome.failedOutput);
+            const modified = run.revisions.filter(
+              (revision) => before[revision.slug] !== revision.treeDigest,
+            );
+            if (modified.length) {
+              const reason = `the acceptance command changed the source tree of ${modified.map((revision) => revision.project).join(', ')}; rerun the case against the final source and write test output under .acceptance/`;
+              recordAcceptanceBlocked(paths, reason, context.runSeq);
+              throw new SandboxRefusal(`Refused: ${reason}`);
+            }
+            let video: string | null = null;
+            let videoNote = '';
+            if (relative !== undefined) {
+              try {
+                const imported = await s.daemon((client, signal) =>
+                  client.importVideo(`${run.record.slug}/${relative}`, signal),
+                );
+                video = imported.name;
+                videoNote = ` Kept the recording as ${imported.name} (${Math.round(imported.durationMs / 1000)} s).`;
+              } catch (error) {
+                if (!(error instanceof DaemonError) || !daemonRefused(error)) throw error;
+                videoNote = ` The recording ${relative.slice(0, 200)} could not be kept (${error.message.slice(0, 200)}); run the case again so that it writes one.`;
+              }
+            } else if (acceptance.interface === 'browser' && acceptance.comparison.applies)
+              videoNote =
+                ' No recording was kept: this browser case needs one on both sides; run it again with video.';
+            recordAcceptanceRun(paths, phase, {
+              command,
+              slug: run.record.slug,
+              cwd: run.cwd,
+              status: run.status,
+              exitCode: run.exitCode,
+              revisions: run.revisions,
+              atBase: phase === 'baseline' && changed.length === 0,
+              video,
+              runSeq: context.runSeq,
+              atMs: Date.now(),
+            });
+            if (phase === 'candidate') publishRefused = false;
+            context.log.info(
+              `acceptance ${phase} ${run.status} workspace=${context.workspaceId.slice(0, 16)} checkouts=${run.revisions.length} video=${video === null ? 'no' : 'yes'}`,
+            );
+            const revisions = run.revisions
+              .map(
+                (r) =>
+                  `${r.slug} ${phase === 'baseline' ? `@${r.baseCommit.slice(0, 12)}` : `tree ${r.treeDigest.slice(0, 12)}`}`,
+              )
+              .join(', ');
+            const verdict =
+              phase === 'baseline'
+                ? run.status === 'passed'
+                  ? 'The baseline passed: the reported behaviour was NOT reproduced on the base revisions. Check the case and its command; the merge request will say so.'
+                  : 'The baseline failed as expected: the case shows the behaviour on the base revisions.'
+                : run.status === 'passed'
+                  ? 'The candidate passed; publish checks that every checkout of the case is still at these trees.'
+                  : 'The candidate did not pass; fix the change and run it again.';
+            const base =
+              changed.length > 0
+                ? ` These files differed from the base when it ran, so it is recorded as not on the base revisions: ${changed.join(', ').slice(0, 600)}.`
+                : '';
+            return `${commandText(`The acceptance ${phase}`, run.outcome)}\n[acceptance ${phase} ${run.status} at ${revisions}] ${verdict}${base}${videoNote}`;
+          }),
+        );
       },
     }),
 
@@ -2624,9 +2834,25 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   if (confirmed() && ready !== null && context.sandbox.unavailable() === null)
     await sessionFor(ready).hold();
 
+  // Seed coding progress when this run is already implementing a valid confirmed plan
+  // (e.g., two-model `plan-handoff` or resuming after `ask_user` mid-implementation).
+  if (progressEnabled) {
+    const confirmation = currentConfirmation();
+    const parsedPlan =
+      confirmation && [context.runId, context.handoffOf].includes(confirmation.runId)
+        ? planSchema.safeParse(confirmation.plan)
+        : null;
+    const validPlan = parsedPlan?.success ? validateCodingPlan(parsedPlan.data) : null;
+    if (confirmation && validPlan) {
+      implementing = true;
+      await safeProgress('seed', () => seedProgress(validPlan, confirmation));
+    }
+  }
+
   return {
     cancelledPlan,
     confirmed,
+    implementing,
     tools,
     rules: async (maxChars) => {
       // A refused mention run sees no repository's rules.

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   assertAnswer,
+  classifyStatusBlocks,
   assertWebSearch,
   assertWebFetch,
   assertExplore,
@@ -1393,6 +1394,7 @@ describe('native live driver', () => {
       'message-lifecycle.json',
       'no-answer.json',
       'output-cap.json',
+      'progress-checklist.json',
       'steer.json',
       'thread-commands.json',
       'thread-followup.json',
@@ -6572,4 +6574,259 @@ it('accepts a coding route scenario only with an alternate coding model in sandb
     { ...handoff, steps: [handoff.steps[0], { ...handoff.steps[1], handoff: 'yes' }] },
   ])
     expect(() => validateScenario(invalid)).toThrow(exactly('invalid_native_scenario'));
+});
+
+describe('statusChecklist driver checks', () => {
+  const identity = {
+    installation: {
+      teamId: 'T1',
+      botUserId: 'UB',
+      trustedBotSenders: [{ botId: 'BS', channelIds: ['C1'] }],
+    },
+    assignedTools: 0,
+  };
+  const statusMeta = { event_type: RUN_STATUS_TYPE, event_payload: { runId: 'run-1' } };
+  const lineBlock = [{ type: 'context', elements: [{ type: 'mrkdwn', text: '_Thinking…_' }] }];
+  const checklistBlocks = [
+    { type: 'context', elements: [{ type: 'mrkdwn', text: '*Working* · 0/2 done' }] },
+    {
+      type: 'section',
+      text: { type: 'mrkdwn', text: '▸ *Inspect logs*\n○ Check deploy' },
+    },
+    { type: 'context', elements: [{ type: 'mrkdwn', text: '_Thinking…_' }] },
+  ];
+
+  it('validates statusChecklist only on stub answer steps and classifies status blocks', () => {
+    const valid = {
+      name: 'stub checklist',
+      model: 'stub',
+      steps: [{ prompt: 'STUB_STEPS a|b', statusChecklist: true, contains: ['ok'] }],
+      isolation: { prompt: 'STUB_RECALL ok', contains: ['STUB_NONE'] },
+    };
+    expect(() => validateScenario(valid)).not.toThrow();
+    for (const invalid of [
+      { ...valid, model: 'gateway', covers: ['checklist'], budget: { turns: 2, modelRequests: 4 } },
+      { ...valid, steps: [{ ...valid.steps[0], statusChecklist: 'yes' }] },
+      { ...valid, steps: [{ ...valid.steps[0], wait: false }] },
+      { ...valid, isolation: { ...valid.isolation, statusChecklist: true } },
+    ])
+      expect(() => validateScenario(invalid)).toThrow(exactly('invalid_native_scenario'));
+
+    expect(classifyStatusBlocks({ blocks: lineBlock })).toEqual({ kind: 'line', stepLines: 0 });
+    expect(classifyStatusBlocks({ blocks: checklistBlocks })).toEqual({
+      kind: 'checklist',
+      stepLines: 2,
+    });
+    expect(classifyStatusBlocks({ blocks: [{ type: 'divider' }] })).toEqual({
+      kind: 'invalid',
+      stepLines: 0,
+    });
+  });
+
+  async function runChecklistCase(
+    sequence: Array<{
+      delivered?: boolean;
+      statusMsgs: Array<{ ts: string; blocks: unknown[]; metadata?: unknown }>;
+    }>,
+  ) {
+    let poll = 0;
+    let nextTs = 100;
+    const roots = new Map<string, { reqTs: string; prompt: string }>();
+    const slack = async (method: string, body: Record<string, unknown> = {}) => {
+      if (method === 'auth.test') return { bot_id: 'BS', user_id: 'US', team_id: 'T1' };
+      if (method === 'chat.postMessage') {
+        const ts = `${++nextTs}.000001`;
+        const rootTs = String(body.thread_ts ?? ts);
+        roots.set(rootTs, { reqTs: ts, prompt: String(body.text ?? '') });
+        return { channel: 'C1', ts };
+      }
+      if (method === 'conversations.replies') {
+        const rootTs = String(body.ts);
+        const rec = roots.get(rootTs)!;
+        if (rec.prompt.includes('STUB_RECALL')) {
+          return {
+            messages: [
+              { ts: rec.reqTs, user: 'US', text: rec.prompt },
+              {
+                ts: `${Number(rec.reqTs) + 1}`,
+                user: 'UB',
+                text: 'STUB_NONE',
+                metadata: {
+                  event_type: 'support_agent_delivery',
+                  event_payload: { operation_id: 'op-iso', answer: true },
+                },
+              },
+            ],
+          };
+        }
+        const frame = sequence[Math.min(poll, sequence.length - 1)]!;
+        return {
+          messages: [
+            { ts: rec.reqTs, user: 'US', text: rec.prompt },
+            ...frame.statusMsgs.map((m) => ({
+              ts: m.ts,
+              user: 'UB',
+              text: 'Working…',
+              blocks: m.blocks,
+              ...('metadata' in m
+                ? m.metadata
+                  ? { metadata: m.metadata }
+                  : {}
+                : { metadata: statusMeta }),
+            })),
+            ...(frame.delivered
+              ? [
+                  {
+                    ts: `${Number(rec.reqTs) + 5}`,
+                    user: 'UB',
+                    text: 'checklist complete',
+                    metadata: {
+                      event_type: 'support_agent_delivery',
+                      event_payload: { operation_id: 'op-1', answer: true },
+                    },
+                  },
+                ]
+              : []),
+          ],
+        };
+      }
+      return {};
+    };
+    const inspect = async (rootTs: string) => {
+      const rec = roots.get(rootTs)!;
+      if (rec.prompt.includes('STUB_RECALL')) {
+        return {
+          runId: 'run-iso',
+          messageTs: rec.reqTs,
+          active: false,
+          delivery: {
+            outcome: 'delivered',
+            operation_id: 'op-iso',
+            slack_ts: `${Number(rec.reqTs) + 1}`,
+            sha256: hash('STUB_NONE'),
+            bytes: Buffer.byteLength('STUB_NONE'),
+          },
+        };
+      }
+      const frame = sequence[Math.min(poll, sequence.length - 1)]!;
+      poll += 1;
+      return {
+        runId: 'run-1',
+        messageTs: rec.reqTs,
+        active: !frame.delivered,
+        delivery: frame.delivered
+          ? {
+              outcome: 'delivered',
+              operation_id: 'op-1',
+              slack_ts: `${Number(rec.reqTs) + 5}`,
+              sha256: hash('checklist complete'),
+              bytes: Buffer.byteLength('checklist complete'),
+            }
+          : null,
+      };
+    };
+    let now = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+      await runScenario({
+        scenario: {
+          name: 'stub-checklist-driver',
+          model: 'stub',
+          steps: [
+            {
+              prompt:
+                'STUB_HOLD 6\nSTUB_STEPS Inspect logs|Check deploy\nSTUB_REPLY checklist complete',
+              statusChecklist: true,
+              contains: ['checklist complete'],
+            },
+          ],
+          isolation: { prompt: 'STUB_RECALL checklist complete', contains: ['STUB_NONE'] },
+        },
+        slack,
+        identity,
+        report,
+        save: () => {},
+        delay: async (ms: number) => {
+          now += ms;
+        },
+        inspect,
+      });
+      return report;
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+
+  it('passes when the initial status line upgrades in place on the same ts and deletes after delivery', async () => {
+    const report = await runChecklistCase([
+      { statusMsgs: [{ ts: '101.500001', blocks: lineBlock }] },
+      { statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks }] },
+      { delivered: true, statusMsgs: [] },
+    ]);
+    expect(report.attempts[0]?.statusChecklist).toEqual({
+      observedInitialLine: true,
+      upgradedInPlace: true,
+      stepLines: 2,
+      cleared: true,
+    });
+    expect(JSON.stringify(report.attempts[0]?.statusChecklist)).not.toContain('101.500001');
+  });
+
+  it('rejects a replacement ts, duplicate status messages, missed initial line, invalid blocks and surviving status', async () => {
+    await expect(
+      runChecklistCase([
+        { statusMsgs: [{ ts: '101.500001', blocks: lineBlock }] },
+        { statusMsgs: [{ ts: '101.600001', blocks: checklistBlocks }] },
+      ]),
+    ).rejects.toThrow('status_checklist_duplicate_message');
+
+    await expect(
+      runChecklistCase([
+        {
+          statusMsgs: [
+            { ts: '101.500001', blocks: lineBlock },
+            { ts: '101.600001', blocks: checklistBlocks },
+          ],
+        },
+      ]),
+    ).rejects.toThrow('status_checklist_duplicate_message');
+
+    await expect(
+      runChecklistCase([{ statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks }] }]),
+    ).rejects.toThrow('status_initial_line_missing');
+
+    await expect(
+      runChecklistCase([{ statusMsgs: [{ ts: '101.500001', blocks: [{ type: 'divider' }] }] }]),
+    ).rejects.toThrow('status_checklist_invalid_blocks');
+
+    await expect(
+      runChecklistCase([
+        { statusMsgs: [{ ts: '101.500001', blocks: lineBlock }] },
+        { statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks }] },
+        { delivered: true, statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks }] },
+      ]),
+    ).rejects.toThrow('status_checklist_survived_answer');
+
+    // Surviving message at original ts even when its metadata was stripped must fail cleanup.
+    await expect(
+      runChecklistCase([
+        { statusMsgs: [{ ts: '101.500001', blocks: lineBlock }] },
+        { statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks }] },
+        {
+          delivered: true,
+          statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks, metadata: undefined }],
+        },
+      ]),
+    ).rejects.toThrow('status_checklist_survived_answer');
+
+    // Replacement status message appearing during cleanup must fail as duplicate.
+    await expect(
+      runChecklistCase([
+        { statusMsgs: [{ ts: '101.500001', blocks: lineBlock }] },
+        { statusMsgs: [{ ts: '101.500001', blocks: checklistBlocks }] },
+        { delivered: true, statusMsgs: [{ ts: '101.700001', blocks: checklistBlocks }] },
+      ]),
+    ).rejects.toThrow('status_checklist_duplicate_message');
+  });
 });
