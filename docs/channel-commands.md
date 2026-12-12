@@ -4,6 +4,8 @@ Mention Support Agent directly at the start of a message, then use a command:
 
 - `@Support Agent !help`
 - `@Support Agent !config`
+- `@Support Agent !feedback` or `@Support Agent !feedback <text>` (see
+  [feedback](#feedback))
 - `@Support Agent !mute`, `@Support Agent !unmute` and `@Support Agent !restart`
   (in a thread; see [thread commands](#thread-commands))
 - `@Support Agent !memory` or `@Support Agent !memory list [page]`
@@ -122,6 +124,41 @@ retries return the committed result; changing an already saved form requires
 reopening. A no-op consumes the form without a public change receipt or a
 configuration-version change. Changed settings apply through normal config
 refresh and later runs, never by switching an in-flight run.
+
+## Feedback
+
+`!feedback` sends written feedback about the bot to the people who run it,
+for example "it never checks the runbook" or what was wrong with an answer. It
+works at a channel's top level and in threads. No model run is involved.
+
+1. `!feedback`, alone or followed by text, returns a private **Send feedback**
+   button to its sender. The text after the command is a draft, kept with the
+   private entry until it expires or the form is sent, and deleted then. The
+   entry expires after 15 minutes; send the command again if it disappears.
+2. The button opens a form prefilled with the draft (at most 3,000 characters;
+   a longer draft is cut, and the form says so). Opening keeps the form valid
+   for an hour; the button opens forms only during its first 15 minutes.
+3. **Send** stores one report and posts a private "Thanks, your feedback was
+   sent." where the command was sent. **Cancel** stores nothing; the button
+   works again until the entry expires.
+
+A report contains the sender's Slack user ID, the channel, a link to the
+thread if the command was sent in one, and the text. Messages of the thread
+and run IDs are not attached. The text is stored as written, with line breaks
+normalized; empty text, more than 3,000 characters and control characters
+other than tab and newline are refused in the form, and the form stays open.
+A form can send one report: a second **Send** of the same form, an expired
+form, a form from before the workspace was paired again, or a sender who left
+the channel or lost access stores nothing.
+
+The same access checks as for the other commands run when the command is
+sent, when the form opens and when it is sent. Reports appear on the settings
+UI's [Analytics](application-settings.md#analytics) page under **Written
+feedback**. Everyone who can open Analytics, guests included, can read them,
+and the form says so; only admins can
+delete one, and the audit log records the deletion without the text. Reports
+stay when their channel is removed from the settings and are deleted with the
+workspace.
 
 ## Explicit memory
 

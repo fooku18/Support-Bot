@@ -8,8 +8,9 @@ import {
   type Priced,
 } from '../analytics.js';
 import { costPresets, type CostLedgerStatus } from '../costs.js';
-import type { AnswerFeedback } from '../store.js';
+import type { AnswerFeedback, FeedbackReport } from '../store.js';
 import {
+  confirmButton,
   count,
   html,
   icon,
@@ -27,6 +28,10 @@ export interface AnalyticsPageData {
   tab: AnalyticsTab;
   channels: AnalyticsChannelInfo[];
   feedback: AnswerFeedback[];
+  /** One page of written `!feedback` reports, newest first. */
+  reports: FeedbackReport[];
+  /** Where `reports` starts, its page size and whether older reports follow. */
+  reportPage?: { offset: number; size: number; more: boolean };
   ledger: CostLedgerStatus & { retentionDays: number };
   now: number;
 }
@@ -351,7 +356,85 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
   </div>`;
 }
 
-function overviewTab(data: AnalyticsPageData): Raw {
+/** Keeps the report's own line breaks; no whitespace of the template enters it. */
+const literal = (text: string): Raw => html`<span class="wrap">${text}</span>`;
+
+/** Newer and Older links for written feedback; they keep the page's filters. */
+function reportPager(data: AnalyticsPageData): Raw | '' {
+  const page = data.reportPage;
+  if (!page || (page.offset === 0 && !page.more)) return '';
+  const href = (offset: number) =>
+    `${analyticsHref(data.view.filter, data.tab)}${offset > 0 ? `&reports=${offset}` : ''}#written-feedback`;
+  return html`<p class="small">
+    ${page.offset > 0 ? html`<a href="${href(Math.max(0, page.offset - page.size))}">Newer</a>` : ''}
+    ${page.more ? html`<a href="${href(page.offset + page.size)}">Older</a>` : ''}
+  </p>`;
+}
+
+function reportsTable(rows: FeedbackReport[], context: PageContext): Raw {
+  const admin = context.visitor !== true;
+  return html`<div class="table">
+    <table>
+      <thead>
+        <tr>
+          <th>Sent</th>
+          <th>Channel</th>
+          <th>From</th>
+          <th>Feedback</th>
+          ${admin ? html`<th><span class="sr">Delete</span></th>` : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${
+          rows.length === 0
+            ? html`<tr>
+                <td class="empty" colspan="${admin ? 5 : 4}">No written feedback yet.</td>
+              </tr>`
+            : rows.map(
+                (row) =>
+                  html`<tr>
+                    <td data-label="Sent">${time(row.createdAt)}</td>
+                    <td data-label="Channel">
+                      <span
+                        >${row.channelName === null ? row.channelId : `#${row.channelName}`}${
+                          row.isTest ? html` <span class="badge">Test</span>` : ''
+                        }${
+                          row.threadTs === null
+                            ? ''
+                            : html`<span class="sub"
+                                ><a
+                                  href="https://slack.com/archives/${row.channelId}/p${row.threadTs.replace('.', '')}"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  >Open thread</a
+                                ></span
+                              >`
+                        }</span
+                      >
+                    </td>
+                    <td data-label="From"><span class="id">${row.userId}</span></td>
+                    <td data-label="Feedback">${literal(row.text)}</td>
+                    ${
+                      admin
+                        ? html`<td>
+                            ${confirmButton(
+                              `/feedback/${row.id}/delete`,
+                              'Delete feedback',
+                              'Deletes this report. The audit log keeps that it was deleted, not its text.',
+                              context.csrf,
+                            )}
+                          </td>`
+                        : ''
+                    }
+                  </tr>`,
+              )
+        }
+      </tbody>
+    </table>
+  </div>`;
+}
+
+function overviewTab(data: AnalyticsPageData, context: PageContext): Raw {
   const { view } = data;
   const totals = view.totals;
   const runsByDay = new Map(view.runsPerDay.map((row) => [row.day, row.runs]));
@@ -406,7 +489,12 @@ function overviewTab(data: AnalyticsPageData): Raw {
       <h2>${icon('check')}Answer feedback</h2>
       <span class="faint small">Latest votes of all channels and dates</span>
     </div>
-    ${feedbackTable(data.feedback)}`;
+    ${feedbackTable(data.feedback)}
+    <div class="section-h" id="written-feedback">
+      <h2>${icon('prompt')}Written feedback</h2>
+      <span class="faint small">!feedback reports of all channels and dates, newest first</span>
+    </div>
+    ${reportsTable(data.reports, context)}${reportPager(data)}`;
 }
 
 function costPerRunStat(view: AnalyticsView): Raw {
@@ -638,7 +726,7 @@ export function analyticsPage(
             >`,
         )}
       </nav>
-      ${data.tab === 'overview' ? overviewTab(data) : modelsTab(data)}`,
+      ${data.tab === 'overview' ? overviewTab(data, context) : modelsTab(data)}`,
     {
       section: 'analytics',
       sub: 'Runs, threads and estimated cost from the model call ledger, by UTC day. The cost estimate covers priced agent model steps; it excludes the reply decider and model-backed tools.',

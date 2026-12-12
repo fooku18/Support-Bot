@@ -113,6 +113,10 @@ async function fakeSlack(): Promise<Fake> {
         },
       });
     }
+    if (method === 'conversations.members') {
+      const members = memberChannels.has(params.get('channel') ?? '') ? ['U0ALICE'] : [];
+      return reply({ ok: true, members });
+    }
     if (method === 'bots.info') {
       await fake.botsInfoHold;
       const name = { B0SENDER: '<Sender> bot', B0SLOW: 'Slow bot' }[params.get('bot') ?? ''];
@@ -3720,7 +3724,11 @@ describe('admin app', () => {
       const vote = (userId: string, value: string, extra: Record<string, unknown> = {}) =>
         fetch(`${base}/internal/channel-commands/feedback`, {
           method: 'POST',
-          headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+          headers: {
+            authorization: `Bearer ${INTERNAL}`,
+            'x-support-agent-adapter-token': ADAPTER,
+            'content-type': 'application/json',
+          },
           body: JSON.stringify({
             teamId: 'T0TEAM1',
             channelId: 'C0GENERAL',
@@ -3744,6 +3752,17 @@ describe('admin app', () => {
           })
         ).status,
       ).toBe(401);
+      // The internal token alone cannot act for a Slack user.
+      for (const route of ['feedback', 'execute', 'feedback-report'])
+        expect(
+          (
+            await fetch(`${base}/internal/channel-commands/${route}`, {
+              method: 'POST',
+              headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+              body: JSON.stringify({ teamId: 'T0TEAM1', userId: 'U0ALICE' }),
+            })
+          ).status,
+        ).toBe(403);
       expect((await vote('U0BOB', 'maybe')).status).toBe(400);
       expect((await vote('U0BOB', 'up', { answerTs: 'x' })).status).toBe(400);
       expect(await store.answerFeedback()).toEqual([
@@ -3765,6 +3784,232 @@ describe('admin app', () => {
       expect(body).toContain('Answer feedback');
       expect(body).toContain(`run ${runId}`);
     });
+  });
+
+  describe('written feedback', () => {
+    const command = (route: string, body: Record<string, unknown>) =>
+      fetch(`${base}/internal/channel-commands/${route}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${INTERNAL}`,
+          'x-support-agent-adapter-token': ADAPTER,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ teamId: 'T0TEAM1', ...body }),
+      });
+    const signIn = async (name: string, admin: boolean): Promise<string> => {
+      await store.createAdmin('cli', name, await hashPassword('correct horse battery'));
+      if (!admin) await store.run('UPDATE admin_users SET admin = 0 WHERE name = ?', name);
+      const login = await fetch(`${base}/login`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+          'x-forwarded-proto': 'https',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({ name, password: 'correct horse battery' }).toString(),
+      });
+      return (login.headers.get('set-cookie') ?? '').split(';')[0] as string;
+    };
+
+    it('takes a report from a channel member, lists it on /analytics and lets admins delete it', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      const executed = await command('execute', {
+        channelId: 'C0GENERAL',
+        userId: 'U0ALICE',
+        messageTs: `${Math.floor(Date.now() / 1000) + 5}.000100`,
+        threadTs: '1716234567.111111',
+        text: '<@U0BOTUSER> !feedback it never checks the runbook',
+      });
+      expect(executed.status).toBe(200);
+      const { kind, grant } = (await executed.json()) as { kind: string; grant: string };
+      expect(kind).toBe('feedback');
+      // Membership comes first, also for a form submission that names no channel.
+      expect(
+        (await command('feedback-open', { channelId: 'C0GENERAL', userId: 'U0BOB', grant })).status,
+      ).toBe(403);
+      // Another sender's form names no channel for them and reads as expired.
+      const foreign = await command('feedback-report', {
+        userId: 'U0BOB',
+        grant,
+        text: 'x',
+        deadline: Date.now() + 1000,
+      });
+      expect(foreign.status).toBe(409);
+      expect(await foreign.json()).toEqual({
+        error: 'This feedback entry expired; send `!feedback` again.',
+      });
+      const opened = await command('feedback-open', {
+        channelId: 'C0GENERAL',
+        userId: 'U0ALICE',
+        grant,
+      });
+      expect(await opened.json()).toEqual({ grant, draft: 'it never checks the runbook' });
+      const empty = await command('feedback-report', {
+        userId: 'U0ALICE',
+        grant,
+        text: '  ',
+        deadline: Date.now() + 1000,
+      });
+      expect(empty.status).toBe(400);
+      expect(await empty.json()).toEqual({ error: 'Write your feedback first.' });
+      const sent = await command('feedback-report', {
+        userId: 'U0ALICE',
+        grant,
+        text: 'It never checks <the> runbook.',
+        deadline: Date.now() + 1000,
+      });
+      expect(await sent.json()).toEqual({ channelId: 'C0GENERAL', threadTs: '1716234567.111111' });
+      const again = await command('feedback-report', {
+        userId: 'U0ALICE',
+        grant,
+        text: 'twice',
+        deadline: Date.now() + 1000,
+      });
+      expect(again.status).toBe(409);
+      const [report] = await store.feedbackReports();
+      expect(report!.text).toBe('It never checks <the> runbook.');
+
+      const member = await signIn('bob', false);
+      const memberPage = await (await call('/analytics', { headers: { cookie: member } })).text();
+      expect(memberPage).toContain('It never checks &lt;the&gt; runbook.');
+      expect(memberPage).not.toContain(`/feedback/${report!.id}/delete`);
+      const remove = (cookie: string, csrf: string, id = report!.id) =>
+        form(`/feedback/${id}/delete`, { csrf }, cookie);
+      // A non-admin gets no form token for it and cannot delete.
+      expect((await remove(member, 'none')).status).toBe(403);
+
+      const admin = await signIn('alice', true);
+      const adminPage = await (await call('/analytics', { headers: { cookie: admin } })).text();
+      expect(adminPage).toContain(`action="/feedback/${report!.id}/delete"`);
+      expect(adminPage).toContain('href="https://slack.com/archives/C0GENERAL/p1716234567111111"');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(adminPage)![1]!;
+      expect((await remove(admin, 'wrong')).status).toBe(403);
+      expect((await remove(admin, csrf, '00000000-0000-4000-8000-000000000000')).status).toBe(404);
+      expect((await remove(admin, csrf, 'not-a-uuid')).status).toBe(404);
+      expect((await remove(admin, csrf)).status).toBe(303);
+      expect(await store.feedbackReports()).toEqual([]);
+      const audit = (await store.listAudit(20)).filter((row) => row.action === 'feedback.delete');
+      expect(audit).toEqual([expect.objectContaining({ actor: 'alice', target: report!.id })]);
+    });
+  });
+
+  it('pages written feedback by 50 so every report can be reached', async () => {
+    await pair();
+    for (let i = 0; i < 51; i++)
+      await store.run(
+        `INSERT INTO feedback_reports(id,team_id,channel_id,thread_ts,user_id,body,created_at)
+         VALUES (?,'T0TEAM1','C0GENERAL',NULL,'U0ALICE',?,?)`,
+        `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+        `report number ${i}.`,
+        1_000 + i,
+      );
+    await store.createAdmin('cli', 'pager', await hashPassword('correct horse battery'));
+    const login = await fetch(`${base}/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'x-forwarded-proto': 'https',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ name: 'pager', password: 'correct horse battery' }).toString(),
+    });
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] as string;
+    const first = await (await call('/analytics', { headers: { cookie } })).text();
+    expect(first).toContain('report number 50.');
+    expect(first).not.toContain('report number 0.');
+    expect(first).not.toContain('>Newer</a>');
+    const older = /href="([^"]*reports=50[^"]*)">Older<\/a>/.exec(first)?.[1];
+    expect(older).toBeDefined();
+    const second = await (
+      await call(older!.replaceAll('&amp;', '&'), { headers: { cookie } })
+    ).text();
+    expect(second).toContain('report number 0.');
+    expect(second).not.toContain('report number 1.');
+    expect(second).toContain('action="/feedback/00000000-0000-4000-8000-000000000000/delete"');
+    expect(second).toContain('>Newer</a>');
+    expect(second).not.toContain('>Older</a>');
+  });
+
+  it('refuses written feedback from a requester who left the channel', async () => {
+    await pair();
+    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+    const command = (route: string, body: Record<string, unknown>) =>
+      fetch(`${base}/internal/channel-commands/${route}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${INTERNAL}`,
+          'x-support-agent-adapter-token': ADAPTER,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ teamId: 'T0TEAM1', userId: 'U0ALICE', ...body }),
+      });
+    const grantFor = async (ts: number): Promise<string> => {
+      const executed = await command('execute', {
+        channelId: 'C0GENERAL',
+        messageTs: `${Math.floor(Date.now() / 1000) + ts}.000100`,
+        text: '<@U0BOTUSER> !feedback',
+      });
+      return ((await executed.json()) as { grant: string }).grant;
+    };
+    const report = (grant: string) =>
+      command('feedback-report', { grant, text: 'x', deadline: Date.now() + 1000 });
+    const beforeOpen = await grantFor(5);
+    const afterOpen = await grantFor(6);
+    expect(
+      (await command('feedback-open', { channelId: 'C0GENERAL', grant: afterOpen })).status,
+    ).toBe(200);
+    slack.memberChannels.delete('C0GENERAL');
+    try {
+      expect(
+        (await command('feedback-open', { channelId: 'C0GENERAL', grant: beforeOpen })).status,
+      ).toBe(403);
+      expect((await report(afterOpen)).status).toBe(403);
+      expect(await store.feedbackReports()).toEqual([]);
+      // A pruned grant reads as expired, not as a lost membership.
+      await store.run('DELETE FROM feedback_grants WHERE grant_id = ?', afterOpen);
+      const pruned = await report(afterOpen);
+      expect(pruned.status).toBe(409);
+      expect(await pruned.json()).toEqual({
+        error: 'This feedback entry expired; send `!feedback` again.',
+      });
+    } finally {
+      slack.memberChannels.add('C0GENERAL');
+    }
+  });
+
+  it('refuses a written feedback delete from a single sign-on member with 401', async () => {
+    const { idp, started, request } = await startSso();
+    try {
+      await store.run("INSERT INTO installations(team_id,updated_at) VALUES ('T0SSO',1)");
+      await store.run(
+        `INSERT INTO feedback_reports(id,team_id,channel_id,thread_ts,user_id,body,created_at)
+         VALUES ('11111111-2222-4333-8444-555555555555','T0SSO','C0X',NULL,'U0X','kept',1)`,
+      );
+      idp.claims = { email: 'jane@example.com' };
+      const start = await request('/login/oidc');
+      const location = start.headers.get('location')!;
+      const jane = cookieOf(
+        await request(
+          `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
+          cookieOf(start, '__Host-support_agent_oidc'),
+        ),
+        '__Host-support_agent_session',
+      );
+      const page = await (await request('/analytics', jane)).text();
+      expect(page).toContain('kept');
+      expect(page).not.toContain('/feedback/11111111-2222-4333-8444-555555555555/delete');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(page)![1]!;
+      const refused = await request('/feedback/11111111-2222-4333-8444-555555555555/delete', jane, {
+        csrf,
+      });
+      expect(refused.status).toBe(401);
+      expect(await store.feedbackReports()).toHaveLength(1);
+    } finally {
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close().catch(() => undefined);
+    }
   });
 
   describe('bot joins a channel', () => {

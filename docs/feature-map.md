@@ -74,6 +74,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** A public confirmation in the thread names who muted, unmuted or restarted it; while muted, unprompted replies, CI fix runs and scheduled follow-ups stay away, and controls still work; after a restart the next answer has no model-change notice.
 - **Boundaries.** No channel-wide mute (use **Automatic thread replies** in `!config`) and no mute state in `status`. A restart keeps the coding phase, a confirmed plan, the workspace, merge requests, CI watches and follow-ups. T4 cannot tell a reread thread from a remembered one; the new model conversation is proven in T3. Live acceptance (T5) of a muted thread and of a restarted conversation with a real model is not automated yet.
 
+### Send written feedback about the bot
+
+- **Ask.** Tell the people who run the bot what went wrong, in words, not only with a vote. Where does feedback about the bot go?
+- **Variants.** `!feedback` alone or with a draft, at a channel's top level or in a thread; a long draft; empty or invalid text; a second send of the same form; an expired form, a form from before a re-pair, a sender who left the channel; reading and deleting a report as an admin, member or guest.
+- **Entry point.** Mention the bot with `!feedback` and optional text, click **Send feedback** in the private reply, edit the form and send it. Reports appear in Application Settings under **Analytics → Written feedback**.
+- **Source of truth.** [Feedback](channel-commands.md#feedback).
+- **Prerequisites.** A paired workspace, an enabled channel, the sender's channel membership and current `task.start` authorization there. Deleting needs an admin session in the settings UI.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/channel-commands.test.ts -t "written feedback"` classifies the command, grants and opens the form, normalizes and validates the text, stores one report for a concurrent double submit, refuses another requester, an expired grant, a re-pair and a disabled channel, and keeps reports when the channel is deleted. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "feedback"` checks channel membership on the internal routes, the Analytics listing, and that only admins delete, with an audit entry. T1 `npm test --workspace @support-agent/admin -- test/analytics-page.test.ts` renders the section with escaped literal text and thread links. T1 `npm test --workspace @support-agent/slack -- test/channel-commands.test.ts -t "written feedback"` covers the private button, the form, the private thanks and inline refusals. T3 `settings` stores one report for a double submit from two processes on PostgreSQL. [Admin tests](../apps/admin/test/channel-commands.test.ts) · [Adapter tests](../apps/slack/test/channel-commands.test.ts) · [PostgreSQL tests](../apps/admin/test/postgres.test.ts)
+
+  **Live acceptance.** The command changes Slack intake, so the gateway suite (T5) must pass on the test instance before release; until then, live acceptance is BLOCKED. No gateway scenario covers the form itself, because the live driver cannot click buttons or send forms. Record that separately: on the test instance, send the command, open and send the form, find the row under Analytics, delete it and check the audit entry.
+
+- **Observable success.** The sender sees a private button, a prefilled form and a private thanks; the report appears once under **Analytics → Written feedback** with channel, sender, thread link and text.
+- **Boundaries.** No notification to operators in Slack or by mail, no thread content or run IDs in a report, and no rate limit beyond one report per form. The list shows the newest 50 reports and ignores the page's filters.
+
 ### Retry a run that stopped without an answer
 
 - **Ask.** Retry work after the assistant stopped or failed without an answer.
@@ -296,7 +310,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 ### See how much the bot is used and what it costs
 
-- **Ask.** How many requests did the bot handle last week, which channels use it, and what did the models cost? Why does a trial channel show up in the numbers?
+- **Ask.** How many requests did the bot handle last week, which channels use it, and what did the models cost? Why does a trial channel show up in the numbers? What written feedback came in?
 - **Variants.** All channels or one, a date range, test channels left out or included, a model or channel with unpriced steps, and an empty ledger.
 - **Entry point.** In Application Settings, open **Analytics**, set the range, the channel and **Include test channels**, then **Show**. **Cost and models** has the cost per day, the models and the most expensive threads. Mark a test channel on **Workspaces → workspace → Channels**.
 - **Source of truth.** [Analytics](application-settings.md#analytics).

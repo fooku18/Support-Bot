@@ -1,7 +1,7 @@
 import { saveMcpForm } from './mcp-forms.js';
 import { internalMcp, mcpApi } from './mcp-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
-import { ChannelCommands, type CommandSource } from './channel-commands.js';
+import { ChannelCommands, FEEDBACK_EXPIRED, type CommandSource } from './channel-commands.js';
 /**
  * HTTP surface of the admin service (plain `node:http`):
  *
@@ -10,7 +10,8 @@ import { ChannelCommands, type CommandSource } from './channel-commands.js';
  *   the runner and the tool runtimes on the frontend network only; requests
  *   that came through a proxy are refused. Tool credentials leave the service
  *   only through the audited `/internal/tool-instances/<id>/secret`.
- *   The runner posts the cost ledger to `/internal/costs`.
+ *   The runner posts the cost ledger to `/internal/costs`. Routes that act
+ *   for a Slack user also need the adapter credential (`ADMIN_ADAPTER_TOKEN`).
  * - Everything else is reached through the reverse proxy and requires
  *   `X-Forwarded-Proto: https`: the login form, the Slack OAuth
  *   callback, the session-cookie UI (CSRF token on every form), and the
@@ -119,6 +120,8 @@ const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 const BOT_ID = /^B[A-Z0-9]{1,31}$/;
+const REPORTS_PAGE = 50;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Who may read which credentials. All internal callers share
  * ADMIN_INTERNAL_TOKEN, so this is defense in depth against a confused
@@ -674,13 +677,31 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'POST' && req.path.startsWith('/internal/channel-commands/')) {
       const b = req.body;
       const route = req.path.slice('/internal/channel-commands/'.length);
-      if (['execute', 'open', 'save'].includes(route)) {
+      // These routes act for a Slack user, whose identity only the adapter
+      // knows: other holders of the internal token must not choose one.
+      if (
+        ['execute', 'open', 'save', 'feedback-open', 'feedback-report', 'feedback'].includes(route)
+      ) {
+        const adapter = req.headers['x-support-agent-adapter-token'];
+        if (
+          !config.adapterToken ||
+          typeof adapter !== 'string' ||
+          !safeEqual(adapter, config.adapterToken)
+        )
+          throw new HttpError(403, 'adapter credential required');
+      }
+      if (['execute', 'open', 'save', 'feedback-open', 'feedback-report'].includes(route)) {
         const team = String(b.teamId),
           actor = String(b.userId);
+        // A form submission carries no channel: take it from the session or grant.
         const channel =
           route === 'save'
             ? await commands.sessionChannel(String(b.session), team, actor)
-            : String(b.channelId);
+            : route === 'feedback-report'
+              ? await commands.feedbackChannel(String(b.grant), team, actor)
+              : String(b.channelId);
+        // An expired and pruned, or another sender's, feedback form names no channel.
+        if (route === 'feedback-report' && !channel) throw new HttpError(409, FEEDBACK_EXPIRED);
         const token = await store.botToken(team);
         if (!channel || !token || !(await slack.isChannelMember(token, channel, actor)))
           throw new HttpError(403, 'You do not currently belong to this channel.');
@@ -710,6 +731,23 @@ export function createApp(deps: AppDeps): AdminApp {
               autoReplies: b.autoReplies,
               newThreads: b.newThreads,
             },
+            Math.min(Number(b.deadline), Date.now() + 1800),
+          );
+          break;
+        case 'feedback-open':
+          result = await commands.feedbackOpen(
+            String(b.grant),
+            String(b.teamId),
+            String(b.channelId),
+            String(b.userId),
+          );
+          break;
+        case 'feedback-report':
+          result = await commands.feedbackReport(
+            String(b.grant),
+            String(b.teamId),
+            String(b.userId),
+            b.text,
             Math.min(Number(b.deadline), Date.now() + 1800),
           );
           break;
@@ -2051,6 +2089,11 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && req.path === '/analytics') {
       const live = liveRegion(['costs']);
       const { filter, tab } = parseAnalyticsQuery(req.query);
+      // Written feedback pages by 50, so admins reach and can delete every report.
+      const offset = /^\d{1,7}$/.test(req.query.get('reports') ?? '')
+        ? Number(req.query.get('reports'))
+        : 0;
+      const reports = await store.feedbackReports(REPORTS_PAGE + 1, offset);
       htmlPage(
         res,
         analyticsPage(
@@ -2060,6 +2103,8 @@ export function createApp(deps: AppDeps): AdminApp {
             tab,
             channels: await store.listChannels(),
             feedback: await store.answerFeedback(),
+            reports: reports.slice(0, REPORTS_PAGE),
+            reportPage: { offset, size: REPORTS_PAGE, more: reports.length > REPORTS_PAGE },
             ledger: {
               ...(await store.costLedgerStatus()),
               retentionDays: config.costRetentionDays,
@@ -2069,6 +2114,15 @@ export function createApp(deps: AppDeps): AdminApp {
           live,
         ),
       );
+      return;
+    }
+    const reportId = /^\/feedback\/([^/]+)\/delete$/.exec(req.path);
+    if (req.method === 'POST' && reportId !== null) {
+      if (session.admin === null) throw new HttpError(401, 'Only admins can delete feedback.');
+      const id = reportId[1]!;
+      if (!UUID.test(id) || !(await store.deleteFeedbackReport(actor, id)))
+        throw new HttpError(404, 'unknown feedback report');
+      back('/analytics', 'ok', 'Feedback deleted.');
       return;
     }
     if (req.method === 'GET' && req.path === '/audit') {

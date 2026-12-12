@@ -9,6 +9,8 @@ export type ChannelCommand =
   | { kind: 'remember'; text: string }
   | { kind: 'replace'; id: number; text: string }
   | { kind: 'delete'; id: number }
+  /** Written feedback to the operators; `text` is the literal draft ('' when absent). */
+  | { kind: 'feedback'; text: string }
   | ThreadCommand;
 
 /**
@@ -37,6 +39,12 @@ export function classifyChannelCommand(text: string, botUserId: string): Channel
   if (!input.startsWith('!')) return null;
   if (/^!help\s*$/i.test(input)) return { kind: 'help' };
   if (/^!config\s*$/i.test(input)) return { kind: 'configure' };
+  // One separator only: the remainder is a literal draft; a blank tail is an empty draft.
+  const feedback = /^!feedback(?:[ \t\n]([\s\S]*))?$/i.exec(input);
+  if (feedback) {
+    const text = feedback[1] ?? '';
+    return { kind: 'feedback', text: text.trim() ? text : '' };
+  }
   const thread = /^!(mute|unmute|restart)\s*$/i.exec(input);
   if (thread) return { kind: thread[1]!.toLowerCase() as ThreadCommand['kind'] };
   const list = /^!memory(?:\s+list(?:\s+([1-9][0-9]*))?)?\s*$/i.exec(input);
@@ -57,7 +65,7 @@ export function classifyChannelCommand(text: string, botUserId: string): Channel
 
 /** @public */
 export const CHANNEL_COMMAND_HELP =
-  'Commands: !help; !config (channel settings, including automatic thread replies); !mute and !unmute (in a thread: stop or resume my unprompted replies there); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !memory [list [page]]; !memory remember <text>; !memory replace <#id> <text>; !memory delete <#id>. Memory is saved only by these explicit commands. Changes apply to newly pinned runs. Deletion does not erase Slack history, earlier runs or backups.';
+  'Commands: !help; !config (channel settings, including automatic thread replies); !mute and !unmute (in a thread: stop or resume my unprompted replies there); !restart (in a thread: my next reply starts a fresh conversation that rereads the thread); !feedback [text] (send written feedback to the operators of this bot); !memory [list [page]]; !memory remember <text>; !memory replace <#id> <text>; !memory delete <#id>. Memory is saved only by these explicit commands. Changes apply to newly pinned runs. Deletion does not erase Slack history, earlier runs or backups.';
 /** @public */
 export const COMMAND_RECEIPT_TYPE = 'support_agent_command_receipt';
 export interface MemoryEntry {
