@@ -180,7 +180,7 @@ export class Sessions {
         randomBytes(24).toString('base64url'),
         Date.now() + SESSION_TTL_MS,
       );
-      return `${id}.${this.sign(id)}`;
+      return `${id}.${this.sign(`session:${id}`)}`;
     });
   }
 
@@ -190,7 +190,8 @@ export class Sessions {
   ): Promise<{ id: string; admin: AdminUser; csrf: string } | null> {
     if (cookie === undefined) return null;
     const [id, mac] = cookie.split('.');
-    if (id === undefined || mac === undefined || !safeEqual(mac, this.sign(id))) return null;
+    if (id === undefined || mac === undefined || !safeEqual(mac, this.sign(`session:${id}`)))
+      return null;
     const session = await this.store.session(id);
     return session === null ? null : { id, ...session };
   }

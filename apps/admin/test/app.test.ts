@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1017,6 +1017,14 @@ describe('admin app', () => {
       );
       const jane = cookieOf(await signIn('jane@example.com'), '__Host-support_agent_session');
       const sam = cookieOf(await signIn('sam@example.com'), '__Host-support_agent_session');
+      const samSession = sam.slice(sam.indexOf('=') + 1, sam.lastIndexOf('.'));
+      const unscoped = createHmac('sha256', config.sessionKey)
+        .update(samSession)
+        .digest('base64url');
+      expect(
+        await sso.resolveSession(`__Host-support_agent_session=${samSession}.${unscoped}`),
+      ).toBeNull();
+      expect(await sso.resolveSession(sam)).not.toBeNull();
       expect((await request('/admins', jane)).headers.get('location')).toBe('/login');
       const accounts = await (await request('/admins', alice)).text();
       expect(accounts).toContain('jane@example.com');
