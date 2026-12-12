@@ -2122,6 +2122,7 @@ describe('native source authority', () => {
       channelId: 'C1',
       rootTs,
       userId: 'U1',
+      step: true,
     };
     const check = async (extra: Record<string, unknown> = {}, sameStep = false) => {
       if (!sameStep) laterStep();
@@ -2157,6 +2158,10 @@ describe('native source authority', () => {
     expect(replies).toHaveBeenCalledTimes(3);
     expect([await check(MENTION, true), await check(MENTION, true)]).toEqual([200, 200]);
     expect(replies).toHaveBeenCalledTimes(5);
+    expect([await check({ step: false }, true), await check({ step: false }, true)]).toEqual([
+      200, 200,
+    ]);
+    expect(replies).toHaveBeenCalledTimes(7);
   });
 
   it('reuses a confirmed check no longer than the membership it rests on', async () => {

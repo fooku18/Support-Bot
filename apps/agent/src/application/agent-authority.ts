@@ -62,7 +62,11 @@ export function createNativeAgentAuthority(
         : {}),
     });
     if (!decision.allowed) fail('authorization_revoked');
-    if (externalAuthority) await options.authority?.(i);
+    if (externalAuthority)
+      await options.authority?.(
+        i,
+        !admission && (action === 'task.start' || action === 'tool.use'),
+      );
     if (capability) {
       const tool = coordinatorRunConfiguration(cfg, i.teamId, i.channelId).tools.find(
         (t) => t.kind === capability && t.ready,

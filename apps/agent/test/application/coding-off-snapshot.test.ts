@@ -232,7 +232,7 @@ it("checks a mention run's own inputs, not a file an earlier Slack run of the th
           ];
     },
   } as unknown as ReturnType<typeof createNativeAgentStorage>;
-  const authorityCheck = vi.fn(async () => {});
+  const authorityCheck = vi.fn(async (_identity: unknown, _step?: boolean) => {});
   const options = {
     instructions: 'Synthetic instructions.',
     limits,
@@ -277,4 +277,10 @@ it("checks a mention run's own inputs, not a file an earlier Slack run of the th
   authorityCheck.mockClear();
   await authority.authorize(mentionRun as never, 'task.read');
   expect(authorityCheck).toHaveBeenCalledTimes(1);
+  authorityCheck.mockClear();
+  await authority.authorize(slackRun as never, 'task.start');
+  await authority.authorize(slackRun as never, 'task.start', undefined, true);
+  await authority.authorize(slackRun as never, 'task.read');
+  await authority.authorize(slackRun as never, 'task.cancel');
+  expect(authorityCheck.mock.calls.map((call) => call[1])).toEqual([true, false, false, false]);
 });

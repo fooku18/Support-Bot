@@ -690,8 +690,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // A mention run's: a deleted request (a tombstone) has no authority
         // any more. Any other run's check passes it as before.
         const mention = typeof body?.mention === 'object' && body.mention !== null;
-        if (!mention) await stepAuthority(body);
-        else if ((await authority(body, true, true)).deleted) throw new AuthorityDenied();
+        if (mention) {
+          if ((await authority(body, true, true)).deleted) throw new AuthorityDenied();
+        } else if (body.step === true) await stepAuthority(body);
+        else await authority(body, true);
         result = { ok: true };
       } else if (req.url === '/native-authority/studio') {
         // Studio has a local conversation and no Slack source message.

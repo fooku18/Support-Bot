@@ -145,12 +145,17 @@ it("types the adapter's verified revocation (403) and keeps any other failure as
   await expect(failing('HTTP_403')({})).rejects.toBeInstanceOf(AuthorityDenied);
   for (const code of ['HTTP_503', 'HTTP_500'])
     await expect(failing(code)({})).rejects.not.toBeInstanceOf(AuthorityDenied);
-  const routes: string[] = [];
-  await adapterAuthority(async (route) => {
-    routes.push(route);
+  const calls: unknown[][] = [];
+  const check = adapterAuthority(async (route, body) => {
+    calls.push([route, body]);
     return { ok: true };
-  })({ userId: 'U1' });
-  expect(routes).toEqual(['/native-authority/check']);
+  });
+  await check({ userId: 'U1' });
+  await check({ userId: 'U1' }, true);
+  expect(calls).toEqual([
+    ['/native-authority/check', { userId: 'U1' }],
+    ['/native-authority/check', { userId: 'U1', step: true }],
+  ]);
 });
 
 it('marks an adapter call that surely did not reach the adapter, and only that', async () => {
