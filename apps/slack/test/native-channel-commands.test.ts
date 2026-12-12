@@ -395,6 +395,8 @@ describe('native startup command routing at the Socket Mode call site', () => {
     ['<@UBOT> !mute', 'mute', ':mute: Muted in this thread by <@U2>.'],
     ['<@UBOT> !UNMUTE ', 'unmute', ':loud_sound: Unmuted in this thread by <@U2>.'],
     ['<@UBOT> !restart', 'restart', ':arrows_counterclockwise: Restarted by <@U2>.'],
+    // Sent by a Slack app for the person: its attribution is not part of the command.
+    ['<@UBOT> !mute\n*Sent using* <@UAPP|Claude>', 'mute', ':mute: Muted in this thread by <@U2>.'],
   ])(
     'sends %j in a thread to the agent and confirms it once in the thread',
     async (text, command, confirmation) => {

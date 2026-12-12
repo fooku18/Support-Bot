@@ -117,6 +117,83 @@ describe('channel command grammar', () => {
     for (const text of [`help me${suffix}`, `help${suffix} please`, 'help\nSent using Claude'])
       expect(classifyChannelCommand(`<@UBOT> ${text}`, 'UBOT')).toBeNull();
   });
+  // Separators, both wordings and the mention forms Slack apps use.
+  const attributions = [' ', '\t', '\n', '\r\n'].flatMap((separator) =>
+    ['*Sent using*', 'Sent using'].flatMap((phrase) =>
+      ['<@UAPP>', '<@W0APP>', '<@UAPP|Claude>'].map(
+        (mention) => `${separator}${phrase} ${mention}`,
+      ),
+    ),
+  );
+  const classify = (text: string) => classifyChannelCommand(`<@UBOT> ${text}`, 'UBOT');
+  it('ignores a trailing Slack app attribution on every command', () => {
+    const commands = [
+      'help',
+      'what can you do here?',
+      '!help',
+      '!config',
+      '!mute',
+      '!unmute',
+      '!restart',
+      '!memory',
+      '!memory list 2',
+      '!memory delete #3',
+    ];
+    for (const command of commands) {
+      const typed = classify(command);
+      expect(typed).not.toEqual({ kind: 'invalid' });
+      for (const attribution of attributions)
+        expect(classify(`${command}${attribution}`), JSON.stringify(attribution)).toEqual(typed);
+      expect(classify(`${command}\n*Sent using* <@UAPP>  \n`)).toEqual(typed);
+    }
+  });
+  it('keeps memory text literal apart from the attribution and its one separator', () => {
+    const remember = '!memory remember  line one \nline two ';
+    const replace = '!memory replace #2 line one\n\tline two  ';
+    for (const command of [remember, replace])
+      for (const attribution of attributions)
+        expect(classify(`${command}${attribution}`)).toEqual(classify(command));
+    expect(classify(remember)).toEqual({ kind: 'remember', text: ' line one \nline two ' });
+    expect(classify(`${replace}\n\n*Sent using* <@UAPP>`)).toEqual({
+      kind: 'replace',
+      id: 2,
+      text: 'line one\n\tline two  \n',
+    });
+    // Footer-only notes are refused, not saved.
+    for (const command of ['!memory remember', '!memory replace #1'])
+      expect(classify(`${command} *Sent using* <@UAPP>`)).toEqual({ kind: 'invalid' });
+  });
+  it('accepts only one well-formed attribution at the very end', () => {
+    const malformed = [
+      ' *Sent using* <@UAPP> now',
+      ' *Sent using* <@UAPP> *Sent using* <@UAPP>',
+      '*Sent using* <@UAPP>',
+      ' *Sent using*<@UAPP>',
+      ' *Sent using* <@uapp>',
+      ' *Sent using* <!here>',
+      ' *Sent using*\n<@UAPP>',
+      ' *Sent using* <@UAPP|Cla\nude>',
+      ' *Sent using <@UAPP>',
+      ' _Sent using_ <@UAPP>',
+    ];
+    for (const suffix of malformed) {
+      expect(classify(`!mute${suffix}`), JSON.stringify(suffix)).toEqual({ kind: 'invalid' });
+      // Free text keeps whatever is not exactly one trailing attribution.
+      const kept = classify(`!memory remember note${suffix}`);
+      expect(kept, JSON.stringify(suffix)).toMatchObject({ kind: 'remember' });
+      expect((kept as { text: string }).text.startsWith('note')).toBe(true);
+    }
+    expect(classify('!memory remember a *Sent using* <@UAPP> *Sent using* <@UAPP>')).toEqual({
+      kind: 'remember',
+      text: 'a *Sent using* <@UAPP>',
+    });
+  });
+  it('classifies long whitespace runs in linear time', () => {
+    const spaces = ' '.repeat(1_000_000);
+    expect(classify(`!mute${spaces}x`)).toEqual({ kind: 'invalid' });
+    expect(classify(`!mute${spaces}*Sent using* <@UAPP> x`)).toEqual({ kind: 'invalid' });
+    expect(classify(`!mute${spaces}*Sent using* <@UAPP>`)).toEqual({ kind: 'mute' });
+  });
   it('answers both help questions from the current channel assignment', async () => {
     const { commands, source, store } = await setup();
     await commands.execute(source('help'));
