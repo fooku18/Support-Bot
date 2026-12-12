@@ -180,6 +180,20 @@ CREATE TABLE feedback_reports (
 CREATE INDEX feedback_reports_by_time ON feedback_reports(created_at)`);
     },
   },
+  {
+    // Monthly cost budgets: channel_id '' is the workspace's budget. No row, no limit.
+    name: '0022-cost-budgets',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE cost_budgets (
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  monthly_cents ${integer} NOT NULL CHECK (monthly_cents >= 0 AND monthly_cents <= 100000000),
+  updated_at ${integer} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

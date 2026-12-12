@@ -8,6 +8,7 @@ import {
   type Priced,
 } from '../analytics.js';
 import { costPresets, type CostLedgerStatus } from '../costs.js';
+import type { BudgetRow } from '../budgets.js';
 import type { AnswerFeedback, FeedbackReport } from '../store.js';
 import { FEEDBACK_REASONS } from '../generated/answer-feedback.js';
 import {
@@ -34,6 +35,8 @@ export interface AnalyticsPageData {
   /** Where `reports` starts, its page size and whether older reports follow. */
   reportPage?: { offset: number; size: number; more: boolean };
   ledger: CostLedgerStatus & { retentionDays: number };
+  /** Configured monthly budgets with this UTC month's spend; empty hides the panel. */
+  budgets?: Array<BudgetRow & { label: string }>;
   now: number;
 }
 
@@ -444,6 +447,75 @@ function reportsTable(rows: FeedbackReport[], context: PageContext): Raw {
   </div>`;
 }
 
+function budgetsPanel(rows: Array<BudgetRow & { label: string }>, now: number): Raw | '' {
+  if (rows.length === 0) return '';
+  const month = new Date(now).toISOString().slice(0, 7);
+  return html`<div class="section-h" id="budgets">
+      <h2>${icon('analytics')}This month's budgets</h2>
+      <span class="faint small"
+        >${month} (UTC), all dates and test channels; a new month starts at $0</span
+      >
+    </div>
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>Budget</th>
+            <th class="num">Spent</th>
+            <th class="num">Monthly budget</th>
+            <th class="num">Used</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => {
+            const spent = row.spentMicros / 1_000_000;
+            const used =
+              row.limitCents === 0 ? 100 : (row.spentMicros / (row.limitCents * 10_000)) * 100;
+            return html`<tr>
+              <td>
+                <span
+                  >${row.label}<span class="sub id"
+                    >${
+                      row.channelId === null
+                        ? `Workspace ${row.teamId}`
+                        : `${row.teamId}/${row.channelId}`
+                    }</span
+                  ></span
+                >
+              </td>
+              <td class="num" data-label="Spent">
+                <span
+                  >${usd(spent)}${
+                    row.pricedSteps < row.steps
+                      ? html`<span class="sub"
+                          >${coverage({ usd: spent, steps: row.steps, pricedSteps: row.pricedSteps })}</span
+                        >`
+                      : ''
+                  }</span
+                >
+              </td>
+              <td class="num" data-label="Monthly budget">${usd(row.limitCents / 100)}</td>
+              <td class="num" data-label="Used">
+                <span
+                  >${`${Math.min(999, Math.floor(used))}%`}<span class="bar" aria-hidden="true"
+                    ><i style="width:${Math.min(100, Math.round(used))}%"></i></span
+                ></span>
+              </td>
+              <td data-label="Status">
+                ${
+                  row.exhausted
+                    ? html`<span class="badge">Used up</span>`
+                    : html`<span class="faint">Open</span>`
+                }
+              </td>
+            </tr>`;
+          })}
+        </tbody>
+      </table>
+    </div>`;
+}
+
 function overviewTab(data: AnalyticsPageData, context: PageContext): Raw {
   const { view } = data;
   const totals = view.totals;
@@ -493,6 +565,7 @@ function overviewTab(data: AnalyticsPageData, context: PageContext): Raw {
         )}
       </div>
     </section>
+    ${budgetsPanel(data.budgets ?? [], data.now)}
     <div class="section-h"><h2>${icon('channels')}Channels</h2></div>
     ${channelsTable(view)}
     <div class="section-h">

@@ -26,6 +26,16 @@ import {
 } from './compile.js';
 import type { AnalyticsFilter, AnalyticsRows } from './analytics.js';
 import {
+  budgetMonth,
+  budgetReached,
+  exhaustedScope,
+  MAX_BUDGET_CENTS,
+  spentMicros,
+  type BudgetRow,
+  type BudgetStatus,
+  type ScopeBudget,
+} from './budgets.js';
+import {
   COST_GROUPS,
   EMPTY_COST_SUMS,
   utcDay,
@@ -577,6 +587,7 @@ export class AdminStore {
         await this.run('DELETE FROM channel_new_threads WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_skills WHERE team_id = ?', teamId);
         await this.run('DELETE FROM skills WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM cost_budgets WHERE team_id = ?', teamId);
         await this.run(
           'DELETE FROM tool_instance_status WHERE instance_id IN (SELECT id FROM tool_instances WHERE team_id = ?)',
           teamId,
@@ -648,6 +659,8 @@ export class AdminStore {
           'channel_skills',
           // Reports outlive the channel: they are feedback about the bot.
           'feedback_grants',
+          // The workspace budget (channel_id '') stays.
+          'cost_budgets',
         ]) {
           await this.run(
             `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
@@ -725,6 +738,168 @@ export class AdminStore {
       if (!changed) throw new StoreError('unknown channel', 404);
       await this.audit(actor, 'channel.test', `${teamId}/${channelId}`, { test: isTest });
       this.notify(['costs']);
+    });
+  }
+
+  // -- cost budgets ----------------------------------------------------------------
+
+  /** The monthly budget in cents of a workspace (`channelId` null) or a channel; null when none. */
+  async budget(teamId: string, channelId: string | null): Promise<number | null> {
+    const row = await this.get(
+      'SELECT monthly_cents FROM cost_budgets WHERE team_id = ? AND channel_id = ?',
+      teamId,
+      channelId ?? '',
+    );
+    return row === undefined ? null : Number(row.monthly_cents);
+  }
+
+  /**
+   * Sets (`cents`) or clears (`null`) a workspace or channel budget. Audited, but
+   * no configuration change: budgets are not compiled, so runs keep their
+   * conversations and the agent reads the budget on its next admission.
+   */
+  async setBudget(
+    actor: string,
+    teamId: string,
+    channelId: string | null,
+    cents: number | null,
+  ): Promise<void> {
+    if (cents !== null && (!Number.isSafeInteger(cents) || cents < 0 || cents > MAX_BUDGET_CENTS)) {
+      throw new StoreError('a budget is a whole number of cents up to 100000000', 400);
+    }
+    await this.transaction(async () => {
+      await this.requireInstallation(teamId);
+      if (channelId !== null && (await this.channel(teamId, channelId)) === null) {
+        throw new StoreError('unknown channel', 404);
+      }
+      const previous = await this.budget(teamId, channelId);
+      if (previous === cents) return;
+      if (cents === null) {
+        await this.run(
+          'DELETE FROM cost_budgets WHERE team_id = ? AND channel_id = ?',
+          teamId,
+          channelId ?? '',
+        );
+      } else {
+        await this.run(
+          `INSERT INTO cost_budgets (team_id, channel_id, monthly_cents, updated_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT (team_id, channel_id) DO UPDATE SET monthly_cents = excluded.monthly_cents,
+             updated_at = excluded.updated_at`,
+          teamId,
+          channelId ?? '',
+          cents,
+          Date.now(),
+        );
+      }
+      await this.audit(
+        actor,
+        channelId === null ? 'workspace.budget' : 'channel.budget',
+        channelId === null ? teamId : `${teamId}/${channelId}`,
+        { previousCents: previous, monthlyCents: cents },
+      );
+      this.notify(['costs']);
+    });
+  }
+
+  /**
+   * The budgets that apply to one channel in the UTC month of `now`, with the
+   * priced non-Studio spend the ledger holds for each. Both null, and no ledger
+   * scan, when neither the workspace nor the channel has a budget.
+   */
+  async budgetStatus(teamId: string, channelId: string, now = Date.now()): Promise<BudgetStatus> {
+    const month = budgetMonth(now);
+    const limits = await this.all(
+      "SELECT channel_id, monthly_cents FROM cost_budgets WHERE team_id = ? AND channel_id IN ('', ?)",
+      teamId,
+      channelId,
+    );
+    const limit = (scope: string) => {
+      const row = limits.find((entry) => String(entry.channel_id) === scope);
+      return row === undefined ? null : Number(row.monthly_cents);
+    };
+    const workspaceLimit = limit('');
+    const channelLimit = limit(channelId);
+    let workspace: ScopeBudget | null = null;
+    let channel: ScopeBudget | null = null;
+    if (workspaceLimit !== null || channelLimit !== null) {
+      const sums = await this.get(
+        `SELECT COALESCE(SUM(estimate_usd), 0) AS usd, COUNT(*) AS steps, COUNT(estimate_usd) AS priced,
+           COALESCE(SUM(CASE WHEN channel_id = ? THEN estimate_usd END), 0) AS channel_usd,
+           COALESCE(SUM(CASE WHEN channel_id = ? THEN 1 ELSE 0 END), 0) AS channel_steps,
+           COUNT(CASE WHEN channel_id = ? THEN estimate_usd END) AS channel_priced
+         FROM agent_step_estimates
+         WHERE team_id = ? AND mode <> 'studio' AND day >= ? AND day < ?`,
+        channelId,
+        channelId,
+        channelId,
+        teamId,
+        month.from,
+        month.until,
+      );
+      if (workspaceLimit !== null) {
+        workspace = {
+          limitCents: workspaceLimit,
+          spentMicros: spentMicros(Number(sums?.usd ?? 0)),
+          steps: Number(sums?.steps ?? 0),
+          pricedSteps: Number(sums?.priced ?? 0),
+        };
+      }
+      if (channelLimit !== null) {
+        channel = {
+          limitCents: channelLimit,
+          spentMicros: spentMicros(Number(sums?.channel_usd ?? 0)),
+          steps: Number(sums?.channel_steps ?? 0),
+          pricedSteps: Number(sums?.channel_priced ?? 0),
+        };
+      }
+    }
+    return {
+      month: month.month,
+      resetsAt: month.resetsAt,
+      workspace,
+      channel,
+      exhausted: exhaustedScope(workspace, channel),
+    };
+  }
+
+  /** Every configured budget with its spend in the UTC month of `now` (Analytics). */
+  async budgetRows(now = Date.now()): Promise<BudgetRow[]> {
+    const month = budgetMonth(now);
+    const budgets = await this.all(
+      'SELECT team_id, channel_id, monthly_cents FROM cost_budgets ORDER BY team_id, channel_id',
+    );
+    if (budgets.length === 0) return [];
+    // Summed by the database per scope, like `budgetStatus`, so both agree to the microdollar.
+    const sums = (columns: string) =>
+      this.all(
+        `SELECT ${columns}, COALESCE(SUM(estimate_usd), 0) AS usd, COUNT(*) AS steps,
+           COUNT(estimate_usd) AS priced
+         FROM agent_step_estimates
+         WHERE team_id IN (SELECT team_id FROM cost_budgets) AND mode <> 'studio' AND day >= ? AND day < ?
+         GROUP BY ${columns}`,
+        month.from,
+        month.until,
+      );
+    const [teams, channels] = await Promise.all([sums('team_id'), sums('team_id, channel_id')]);
+    return budgets.map((row) => {
+      const teamId = String(row.team_id);
+      const channelId = String(row.channel_id) === '' ? null : String(row.channel_id);
+      const scope = (channelId === null ? teams : channels).find(
+        (entry) =>
+          String(entry.team_id) === teamId &&
+          (channelId === null || String(entry.channel_id) === channelId),
+      );
+      const limitCents = Number(row.monthly_cents);
+      const micros = spentMicros(Number(scope?.usd ?? 0));
+      return {
+        teamId,
+        channelId,
+        limitCents,
+        spentMicros: micros,
+        steps: Number(scope?.steps ?? 0),
+        pricedSteps: Number(scope?.priced ?? 0),
+        exhausted: budgetReached(limitCents, micros),
+      };
     });
   }
 

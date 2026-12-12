@@ -367,6 +367,32 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         (await loadAnalytics(peer, analyticsFilter({ channel: testChannel }))).channels,
       ).toMatchObject([{ ...testChannel, isTest: true, runs: 1, cost: { usd: 2 } }]);
 
+      // Budgets: PostgreSQL sums 0.1 + 0.19 to the same microdollars as SQLite.
+      const month = Date.UTC(2026, 9, 20);
+      const budgetSteps = [0.1, 0.19].map((estimateUsd, index) => ({
+        ...batch.steps[0]!,
+        id: `00000000-0000-4000-8000-00000000010${index}`,
+        completedAt: month,
+        runId: `budget-run-${index}`,
+        estimateUsd,
+      }));
+      await store.recordCostRows({ requests: [], steps: budgetSteps });
+      const versionBefore = (await peer.currentDocument())?.version;
+      await store.setBudget(actor, teamId, channelId, 30);
+      await peer.setBudget(actor, teamId, null, 100_000);
+      expect(await peer.budgetStatus(teamId, channelId, month)).toMatchObject({
+        month: '2026-10',
+        channel: { limitCents: 30, spentMicros: 302_000, steps: 3, pricedSteps: 3 },
+        workspace: { limitCents: 100_000 },
+        exhausted: 'channel',
+      });
+      await peer.setBudget(actor, teamId, channelId, 31);
+      expect((await store.budgetStatus(teamId, channelId, month)).exhausted).toBeNull();
+      expect((await peer.currentDocument())?.version).toBe(versionBefore);
+      await store.setBudget(actor, teamId, channelId, null);
+      await store.setBudget(actor, teamId, null, null);
+      expect(await peer.budgetRows(month)).toEqual([]);
+
       await verifyMcpRelations(store);
       const finalDocument = await store.currentDocument();
       expect(JSON.stringify(finalDocument)).not.toContain('glpat-fixture');

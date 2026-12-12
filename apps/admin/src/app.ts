@@ -86,6 +86,7 @@ import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
 import { LIVE_CLIENT_JS } from './views/live-client.js';
 import { LiveFeed, type LiveSession } from './live.js';
+import type { BudgetRow } from './budgets.js';
 import {
   adminsPage,
   auditPage,
@@ -121,6 +122,7 @@ const UNKNOWN_HOOK_HASH = tokenHash('');
 const DAY_MS = 86_400_000;
 const TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
+const LEDGER_CHANNEL_ID = /^[CGD][A-Z0-9]{1,31}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 const BOT_ID = /^B[A-Z0-9]{1,31}$/;
@@ -659,6 +661,28 @@ export function createApp(deps: AppDeps): AdminApp {
     htmlPage(res, messagePage('Workspace installed', context, text));
   };
 
+  /** Analytics names a budget by its channel or workspace. */
+  const budgetLabels = async (rows: BudgetRow[]) =>
+    Promise.all(
+      rows.map(async (row) => {
+        const name =
+          row.channelId === null
+            ? (await store.installation(row.teamId))?.teamName
+            : (await store.channel(row.teamId, row.channelId))?.name;
+        return {
+          ...row,
+          label:
+            row.channelId === null
+              ? name
+                ? `${name} (workspace)`
+                : 'Workspace'
+              : name
+                ? `#${name}`
+                : row.channelId,
+        };
+      }),
+    );
+
   // -- internal API ----------------------------------------------------------
 
   const commands = new ChannelCommands(store, () => config.models?.keys ?? null);
@@ -922,6 +946,18 @@ export function createApp(deps: AppDeps): AdminApp {
         requests: inference.reduce((count, row) => count + row.requests, 0),
         inference,
       });
+      return;
+    }
+    if (req.method === 'GET' && req.path === '/internal/costs/budget') {
+      // The month's budgets of a channel and its workspace, read by the agent on each admission.
+      const teamId = req.query.get('teamId') ?? '';
+      const channelId = req.query.get('channelId') ?? '';
+      // Direct messages too: the ledger attributes runs to `D…` conversations as well.
+      if (!TEAM_ID.test(teamId) || !LEDGER_CHANNEL_ID.test(channelId)) {
+        throw new HttpError(400, 'teamId and channelId must be Slack IDs');
+      }
+      res.setHeader('cache-control', 'no-store');
+      json(res, 200, await store.budgetStatus(teamId, channelId));
       return;
     }
     if (req.method === 'POST' && req.path === '/internal/webhooks/claim') {
@@ -2291,6 +2327,7 @@ export function createApp(deps: AppDeps): AdminApp {
               ...(await store.costLedgerStatus()),
               retentionDays: config.costRetentionDays,
             },
+            budgets: await budgetLabels(await store.budgetRows()),
             now: Date.now(),
           },
           live,
