@@ -104,6 +104,10 @@ async function fakeSlack(): Promise<Fake> {
         },
       });
     }
+    if (method === 'bots.info') {
+      if (params.get('bot') !== 'B0SENDER') return reply({ ok: false, error: 'bot_not_found' });
+      return reply({ ok: true, bot: { id: 'B0SENDER', name: '<Sender> bot' } });
+    }
     reply({ ok: false, error: 'unknown_method' });
   });
   return {
@@ -1413,11 +1417,19 @@ describe('admin app', () => {
       { botId: 'B0FEED', channelIds: [], allChannels: true },
     ]);
     expect(saved.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
-    const listed = await (
-      await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } })
-    ).text();
+    slack.calls.length = 0;
+    const defaults = await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(defaults.status).toBe(200);
+    const listed = await defaults.text();
     for (const botId of ['B0SENDER', 'B0ALERT', 'B0FEED']) expect(listed).toContain(botId);
+    expect(listed).toContain('&lt;Sender&gt; bot <span class="id">B0SENDER</span>');
+    expect(listed).not.toContain('<Sender>');
+    expect(listed).toContain('#general');
+    expect(listed).toContain('C0ALERTS, C0OPS');
     expect(listed).toContain('all channels');
+    expect(slack.calls.filter((method) => method === 'bots.info')).toHaveLength(3);
+    await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(slack.calls.filter((method) => method === 'bots.info')).toHaveLength(3);
     const removed = await fetch(`${senders}/B0ALERT/delete`, form({ csrf }, cookie));
     expect(removed.status).toBe(303);
     expect(removed.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');

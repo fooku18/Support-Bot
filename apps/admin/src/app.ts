@@ -1465,6 +1465,17 @@ export function createApp(deps: AppDeps): AdminApp {
       const tail = parts.slice(2).join('/');
       const defaultsPath = `/workspaces/${teamId}/defaults`;
       if (req.method === 'GET' && tail === 'defaults') {
+        const names = new Map(
+          (await store.listChannels(teamId)).map((row) => [row.channelId, row.name]),
+        );
+        const botToken = await store.botToken(teamId);
+        if (botToken !== null)
+          await Promise.all(
+            installation.trustedBotSenders.map(async ({ botId }) => {
+              const name = await directory.botName(teamId, botToken, botId);
+              if (name !== null) names.set(botId, name);
+            }),
+          );
         htmlPage(
           res,
           defaultsPage(
@@ -1472,6 +1483,7 @@ export function createApp(deps: AppDeps): AdminApp {
             installation,
             await modelView(teamId, null),
             await promptView(teamId, null),
+            names,
           ),
         );
         return;

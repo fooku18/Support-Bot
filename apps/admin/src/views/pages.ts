@@ -1057,14 +1057,21 @@ export function defaultsPage(
   installation: Installation,
   model: ModelView,
   prompt: PromptView,
+  names: ReadonlyMap<string, string>,
 ): string {
   const base = `/workspaces/${installation.teamId}`;
   const admin = context.visitor !== true;
   const senders = installation.trustedBotSenders.map(
     (sender) =>
       html`<div class="row">
-        <span class="id">${sender.botId}</span>
-        <span>${sender.allChannels ? 'all channels' : sender.channelIds.join(', ')}</span>
+        <span>${names.get(sender.botId) ?? ''} <span class="id">${sender.botId}</span></span>
+        <span
+          >${
+            sender.allChannels
+              ? 'all channels'
+              : sender.channelIds.map((id) => (names.has(id) ? `#${names.get(id)}` : id)).join(', ')
+          }</span
+        >
         ${
           admin
             ? confirmButton(
