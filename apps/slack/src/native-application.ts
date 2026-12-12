@@ -165,6 +165,7 @@ export function threadCommandReply(
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
+const STEP_AUTHORITY_MS = 10_000;
 /** How long, and for how many events, a handled Slack event_id is remembered. */
 const EVENT_MEMORY_MS = 15 * 60_000;
 const EVENT_MEMORY_LIMIT = 10_000;
@@ -501,6 +502,40 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         : new Error('source/root authority unavailable');
     return { installation, source, deleted };
   }
+  const stepAuthorities = new Map<
+    string,
+    { until: number; installation: Installation; deleted: boolean }
+  >();
+  async function stepAuthority(
+    identity: TaskIdentity & { userId: string; messageTs?: string; authorBotId?: string | null },
+    strict: boolean,
+  ) {
+    const key = JSON.stringify([
+      identity.teamId,
+      identity.installationId,
+      identity.channelId,
+      identity.rootTs,
+      identity.messageTs ?? null,
+      identity.userId,
+      identity.authorBotId ?? null,
+      strict,
+    ]);
+    const now = Date.now();
+    const confirmed = stepAuthorities.get(key);
+    if (
+      confirmed &&
+      confirmed.until > now &&
+      sameInstallation(resolve(identity), confirmed.installation)
+    )
+      return confirmed;
+    stepAuthorities.delete(key);
+    const { installation, deleted } = await authority(identity, true, strict);
+    if (stepAuthorities.size >= STEP_MEMBERSHIP_ENTRIES)
+      for (const [k, entry] of stepAuthorities) if (entry.until <= now) stepAuthorities.delete(k);
+    const entry = { until: now + STEP_AUTHORITY_MS, installation, deleted };
+    stepAuthorities.set(key, entry);
+    return entry;
+  }
   function recoverStatus(
     runId: string,
     installation: Installation,
@@ -659,7 +694,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // A mention run's: a deleted request (a tombstone) has no authority
         // any more. Any other run's check passes it as before.
         const mention = typeof body?.mention === 'object' && body.mention !== null;
-        if ((await authority(body, true, mention)).deleted && mention) throw new AuthorityDenied();
+        if ((await stepAuthority(body, mention)).deleted && mention) throw new AuthorityDenied();
         result = { ok: true };
       } else if (req.url === '/native-authority/studio') {
         // Studio has a local conversation and no Slack source message.
