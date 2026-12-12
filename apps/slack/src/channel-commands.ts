@@ -189,7 +189,8 @@ const COMMAND_TEXT_MAX = 16000;
 function feedbackText(text: string, draft: string, botUserId: string): string {
   if (text.length <= COMMAND_TEXT_MAX) return text;
   const head = `<@${botUserId}> !feedback `;
-  const tail = `\nSent using <@${botUserId}>`;
+  // A space, not a line break: a draft that ends in `\r` keeps it.
+  const tail = ` Sent using <@${botUserId}>`;
   let end = COMMAND_TEXT_MAX - head.length - tail.length;
   if (draft.length > end) {
     if (/[\uD800-\uDBFF]/.test(draft[end - 1]!)) end--;

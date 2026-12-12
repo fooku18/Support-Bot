@@ -408,7 +408,7 @@ describe('written feedback', () => {
       expect(read).toMatchObject({ kind: 'feedback' });
       return { sent, draft: (read as { text: string }).text };
     };
-    const room = 16000 - '<@UBOT> !feedback '.length - '\nSent using <@UBOT>'.length;
+    const room = 16000 - '<@UBOT> !feedback '.length - ' Sent using <@UBOT>'.length;
 
     it('sends a message at the limit unchanged, attribution included', async () => {
       const atLimit = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
@@ -421,6 +421,14 @@ describe('written feedback', () => {
     it('cuts the draft, without a fragment of the app attribution', async () => {
       const { draft } = await sendLong('<@UBOT> !feedback ' + 'x'.repeat(17000) + attribution);
       expect(draft).toBe('x'.repeat(room));
+    });
+
+    it('keeps a carriage return at the end of the draft', async () => {
+      const pad = `<@UBOT>${' '.repeat(16000)}`;
+      expect((await sendLong(`${pad}!feedback hello\r`)).draft).toBe('hello\r');
+      // The cut splits a CRLF.
+      const split = 'x'.repeat(room - 1) + '\r\n' + 'y'.repeat(100);
+      expect((await sendLong(`<@UBOT> !feedback ${split}`)).draft).toBe(split.slice(0, room));
     });
 
     it('drops a lone surrogate half at the cut', async () => {
@@ -440,6 +448,9 @@ describe('written feedback', () => {
       const cut = `<@UBOT> !feedback ${ending}\r\n  ${'y'.repeat(100)}`;
       expect(cut.length).toBeGreaterThan(16000);
       expect((await sendLong(cut)).draft).toBe(ending);
+      // A literal right before the app's own attribution, in a short draft.
+      const short = `<@UBOT>${' '.repeat(16000)}!feedback slow answers${literal}${attribution}`;
+      expect((await sendLong(short)).draft).toBe(`slow answers${literal}`);
       // Two attributions: only the app's own last one goes.
       const twice = 'x'.repeat(16000) + literal;
       expect((await sendLong(`<@UBOT> !feedback ${twice}${attribution}`)).draft).toBe(
