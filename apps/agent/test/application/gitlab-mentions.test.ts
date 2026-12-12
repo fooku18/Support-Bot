@@ -702,13 +702,14 @@ describe('the GitLab mention pass', () => {
   });
 
   it("refuses with the authority reply when the requester's authority refuses, and with the unavailable reply otherwise", async () => {
-    for (const [authority, outcome, refusal] of [
-      [true, 'refused_authority', 'authority'],
-      [false, 'failed', 'unavailable'],
+    for (const [authority, outcome, refusal, reason] of [
+      [true, 'refused_authority', 'authority', 'authorization_revoked'],
+      [false, 'failed', 'unavailable', 'authorization_revoked'],
+      // A used-up budget names itself, so the requester does not ask Slack in vain.
+      [false, 'failed', 'budget', 'channel_budget_exhausted'],
+      [false, 'failed', 'budget', 'workspace_budget_exhausted'],
     ] as const) {
-      const h = harness(
-        world({ admission: { outcome: 'refused', reason: 'authorization_revoked', authority } }),
-      );
+      const h = harness(world({ admission: { outcome: 'refused', reason, authority } }));
       await h.pass();
       expect(h.events).toEqual([
         'record:queued',

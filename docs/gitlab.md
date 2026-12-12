@@ -198,6 +198,10 @@ The fixed refusals are:
   me for a change here."
 - `authority`: "I can't take this change on with the access of the request
   that opened this merge request. Ask in its Slack thread."
+- `budget`: "I can't take this change on: the monthly budget for this work
+  is used up. An admin can raise it in the settings." The channel's or the
+  workspace's [monthly budget](application-settings.md#monthly-budgets) is
+  used up.
 - `unavailable`: "I can't take this change on now. Ask in the Slack thread of
   the request that opened this merge request." Any other refused admission,
   for example while a publication in the thread is unconfirmed, or when the

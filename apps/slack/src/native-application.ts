@@ -75,6 +75,23 @@ const UNAVAILABLE_NOTICES: Record<string, string> = {
   native_agent_closing: 'I’m restarting. Try again in a minute.',
 };
 
+/**
+ * A used-up monthly budget refuses new work. The thread learns why, in public,
+ * whenever the bot was mentioned or would have answered.
+ */
+const BUDGET_REFUSALS: Record<string, string> = {
+  channel_budget_exhausted:
+    'This channel has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.',
+  workspace_budget_exhausted:
+    'This workspace has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.',
+};
+function budgetRefusal(error: unknown) {
+  return (error instanceof NativeAgentRefusal || error instanceof NativeTransportRefusal) &&
+    Object.hasOwn(BUDGET_REFUSALS, error.code)
+    ? BUDGET_REFUSALS[error.code]
+    : undefined;
+}
+
 /** Why a Create MR click started nothing. */
 const CREATE_CHANGE_REFUSALS: Record<string, string> = {
   change_requester_required:
@@ -88,6 +105,7 @@ const CREATE_CHANGE_REFUSALS: Record<string, string> = {
   thread_requires_explicit_control:
     'A question or plan in this thread still waits for an answer. Answer or cancel it first, then press Create MR again.',
   task_busy: 'I’m still working in this thread. Press Create MR again when that is done.',
+  ...BUDGET_REFUSALS,
 };
 const CREATE_CHANGE_FAILED =
   'The merge request could not be started. Try the button again later, or mention me here and ask for it.';
@@ -103,6 +121,7 @@ const REANSWER_REFUSALS: Record<string, string> = {
   origin_revoked: 'You can’t start requests in this channel.',
   authorization_revoked: 'You can’t start requests in this channel.',
   task_busy: 'I’m still working in this thread. Press the button again when that is done.',
+  ...BUDGET_REFUSALS,
 };
 const REANSWER_FAILED =
   'The answer could not be started again. Try the button later, or mention me here and ask again.';
@@ -124,6 +143,8 @@ function reanswerValue(value: string | undefined) {
 }
 
 function refusalNotice(error: unknown) {
+  const budget = budgetRefusal(error);
+  if (budget) return budget;
   if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
     return 'Only the person who asked can cancel this.';
   if (error instanceof NativeTransportRefusal && error.code === 'stop_requester_required')
@@ -1989,6 +2010,16 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         );
       }
     } catch (error) {
+      const budget = budgetRefusal(error);
+      if (budget) {
+        log.info(
+          `request refused reason=${(error as NativeAgentRefusal).code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
+        );
+        await installation.slack.webClient.chat
+          .postMessage({ channel: event.channel, thread_ts: decision.request.rootTs, text: budget })
+          .catch(() => log.warn('budget notice unconfirmed'));
+        return;
+      }
       if (
         error instanceof NativeTransportRefusal &&
         error.code === 'thread_owner_required' &&

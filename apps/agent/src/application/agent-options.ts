@@ -15,6 +15,7 @@ import type {
 import type { CoordinatorConfig } from './configuration/config.js';
 import type { AnswerFileReceipt, NativeAnswerFile } from '../domain/delivery/long-answer.js';
 import type { StageLogger } from '../infrastructure/logger.js';
+import type { BudgetCheck } from './budget-check.js';
 
 type ServiceBinding = Parameters<typeof createReadServiceTools>[0];
 export interface SearchRun {
@@ -73,6 +74,8 @@ export interface NativeAgentOptions {
   /** Current Slack installation, requester membership and source authority. */
   authority?(identity: IntakeRequest, step?: boolean): Promise<void>;
   requestText?(identity: SlackReadIdentity): Promise<string | null>;
+  /** Monthly cost budgets of the run's channel and workspace; checked when new work is admitted. */
+  budget?: BudgetCheck;
   /** Process-local provider binding. Credentials never enter durable context. */
   bindModel(
     selection: ResolvedModel,

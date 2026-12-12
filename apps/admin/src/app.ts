@@ -87,7 +87,13 @@ import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
 import { LIVE_CLIENT_JS } from './views/live-client.js';
 import { LiveFeed, type LiveSession } from './live.js';
-import type { BudgetRow } from './budgets.js';
+import {
+  BudgetInputError,
+  budgetJson,
+  centsText,
+  parseBudgetUsd,
+  type BudgetRow,
+} from './budgets.js';
 import {
   adminsPage,
   auditPage,
@@ -663,6 +669,16 @@ export function createApp(deps: AppDeps): AdminApp {
   };
 
   /** Analytics names a budget by its channel or workspace. */
+  /** A monthly budget as typed (`"50.00"`), blank or null to clear; 400 otherwise. */
+  const budgetInput = (value: unknown): number | null => {
+    try {
+      return parseBudgetUsd(value);
+    } catch (err) {
+      if (err instanceof BudgetInputError) throw new HttpError(400, err.message);
+      throw err;
+    }
+  };
+
   /** Budget rows named for the page, from names the page already loaded. */
   const budgetLabels = async (rows: BudgetRow[], channels: Channel[]) => {
     if (rows.length === 0) return [];
@@ -1411,6 +1427,21 @@ export function createApp(deps: AppDeps): AdminApp {
         });
         return;
       }
+      case 'GET /installations/:id/budget':
+      case 'PUT /installations/:id/budget':
+      case 'GET /installations/:id/channels/:id/budget':
+      case 'PUT /installations/:id/channels/:id/budget': {
+        const teamId = (await requireTeam(parts[1] as string)).teamId;
+        const channelId = parts.length === 5 ? (parts[3] as string) : null;
+        if (channelId !== null) await requireChannel(teamId, channelId);
+        if (req.method === 'PUT') {
+          if (Object.keys(req.body).some((key) => key !== 'monthlyUsd'))
+            throw new HttpError(400, 'only monthlyUsd can be changed');
+          await store.setBudget(actor, teamId, channelId, budgetInput(req.body.monthlyUsd));
+        }
+        json(res, 200, budgetJson(await store.budgetView(teamId, channelId)));
+        return;
+      }
       case 'GET /audit': {
         const limit = Math.min(Math.max(Number(req.query.get('limit') ?? 100) || 100, 1), 1000);
         json(res, 200, { entries: await store.listAudit(limit) });
@@ -1550,6 +1581,29 @@ export function createApp(deps: AppDeps): AdminApp {
     const adminOnly = (what: string): void => {
       if (session.admin === null) throw new HttpError(403, `Only admins can ${what}.`);
     };
+    /** Saves a budget form; a typing mistake returns to the form with its reason. */
+    const budgetForm = async (
+      actor: string,
+      teamId: string,
+      channelId: string | null,
+      value: unknown,
+      path: string,
+    ): Promise<void> => {
+      let cents: number | null;
+      try {
+        cents = parseBudgetUsd(typeof value === 'string' ? value : null);
+      } catch (err) {
+        if (!(err instanceof BudgetInputError)) throw err;
+        back(path, 'err', 'Enter the monthly budget in USD, for example 50 or 49.99.');
+        return;
+      }
+      await store.setBudget(actor, teamId, channelId, cents);
+      back(
+        path,
+        'ok',
+        cents === null ? 'Monthly budget removed.' : `Monthly budget set to $${centsText(cents)}.`,
+      );
+    };
     const parts = req.path.split('/').slice(1);
     if (req.method === 'GET' && req.path === '/') {
       htmlPage(res, overviewPage(await pageContext(session), await overview()));
@@ -1603,6 +1657,7 @@ export function createApp(deps: AppDeps): AdminApp {
             await modelView(teamId, null),
             await promptView(teamId, null),
             names,
+            await store.budgetView(teamId, null),
           ),
         );
         return;
@@ -1628,6 +1683,11 @@ export function createApp(deps: AppDeps): AdminApp {
           current.filter((row) => row.botId !== removed[1]),
         );
         back(defaultsPath, 'ok', 'Trusted bot sender removed.');
+        return;
+      }
+      if (req.method === 'POST' && tail === 'budget') {
+        adminOnly('change budgets');
+        await budgetForm(actor, teamId, null, req.body.monthlyUsd, `${defaultsPath}#budget`);
         return;
       }
       if (req.method === 'POST' && tail === 'delete') {
@@ -2051,6 +2111,7 @@ export function createApp(deps: AppDeps): AdminApp {
                   rows: await store.listWebhooks(teamId, channelId),
                   createdUrl: extra.createdUrl ?? null,
                 },
+                ...(tab === 'settings' && { budget: await store.budgetView(teamId, channelId) }),
                 ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
               tab,
@@ -2213,6 +2274,18 @@ export function createApp(deps: AppDeps): AdminApp {
           adminOnly('reset a channel');
           await store.deleteChannel(actor, teamId, channelId);
           back(`/workspaces/${teamId}/channels`, 'ok', 'Channel reset.');
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'budget') {
+          adminOnly('change budgets');
+          await requireChannel(teamId, channelId);
+          await budgetForm(
+            actor,
+            teamId,
+            channelId,
+            req.body.monthlyUsd,
+            `${channelPath}/settings#budget`,
+          );
           return;
         }
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'test') {

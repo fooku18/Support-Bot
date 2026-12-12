@@ -3,7 +3,8 @@ import { InMemoryStore } from '@mastra/core/storage';
 import { compileDocument } from '../../../admin/src/compile.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
-import { AuthorityDenied } from '../../src/application/errors.js';
+import { AuthorityDenied, CoordinatorError } from '../../src/application/errors.js';
+import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import {
   runWebhook,
   startWebhookPoller,
@@ -214,6 +215,34 @@ describe('webhook runs', () => {
     expect(await runWebhook(later.options, later.client, delivery)).toBe('refused');
     expect(later.model.requests).toEqual([]);
     expect(later.client.post).not.toHaveBeenCalled();
+  });
+
+  it('drops the delivery under a used-up budget and fails it when the budget is unknown', async () => {
+    const spent = await fixture([{ text: 'Never sent.' }]);
+    const scopes: unknown[] = [];
+    spent.options.budget = async (scope) => {
+      scopes.push(scope);
+      throw new CoordinatorError(409, 'workspace_budget_exhausted');
+    };
+    await webhookPass(spent.options, spent.client);
+    expect(scopes).toEqual([{ teamId: 'T0123456789', channelId: 'C0123456789' }]);
+    expect(spent.model.requests).toEqual([]);
+    expect(spent.client.post).not.toHaveBeenCalled();
+    expect(spent.logs).toEqual([
+      'native webhook budget refused webhook=webhook_1 reason=workspace_budget_exhausted',
+      'native webhook run webhook=webhook_1 outcome=refused',
+    ]);
+
+    const unknown = await fixture([{ text: 'Never sent.' }]);
+    unknown.options.budget = async () => {
+      throw new ConfigUnavailable('BUDGET_HTTP_503', true);
+    };
+    await webhookPass(unknown.options, unknown.client);
+    expect(unknown.model.requests).toEqual([]);
+    expect(unknown.client.post).not.toHaveBeenCalled();
+    expect(unknown.logs).toEqual([
+      'native webhook run webhook=webhook_1 outcome=failed reason=Error:BUDGET_HTTP_503',
+    ]);
   });
 
   it('logs each run with its webhook and outcome, and nothing without a delivery', async () => {

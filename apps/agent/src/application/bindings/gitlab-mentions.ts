@@ -73,6 +73,7 @@ import {
 import { AuthorityDenied, CoordinatorError } from '../errors.js';
 import { AnswerNotSent } from '../agent-delivery.js';
 import type { AssignedGitlab } from './task-completion.js';
+import { BUDGET_REFUSALS } from '../budget-check.js';
 
 /** The pass reads the To-Dos at most this often. */
 export const MENTION_PASS_MS = 60 * 1000;
@@ -695,7 +696,7 @@ export class GitlabMentions {
       );
       return admitted.authority
         ? refuse('refused_authority', 'authority')
-        : refuse('failed', 'unavailable');
+        : refuse('failed', BUDGET_REFUSALS.has(admitted.reason) ? 'budget' : 'unavailable');
     }
     // The admission and the initial status line come before the answer's
     // presentation starts, so its terminal edit is always the last.

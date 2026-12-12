@@ -113,3 +113,28 @@ export interface BudgetRow extends ScopeBudget {
   channelId: string | null;
   exhausted: boolean;
 }
+
+/** One scope's budget and this month's spend, for the settings pages and the REST API. */
+export interface BudgetView {
+  /** `null` when the scope has no budget. */
+  limitCents: number | null;
+  month: string;
+  resetsAt: string;
+  spentMicros: number;
+  steps: number;
+  pricedSteps: number;
+  exhausted: boolean;
+}
+
+/** The REST shape: amounts as USD, the budget as the string an admin types. */
+export function budgetJson(view: BudgetView) {
+  return {
+    monthlyUsd: view.limitCents === null ? null : centsText(view.limitCents),
+    month: view.month,
+    resetsAt: view.resetsAt,
+    spentUsd: view.spentMicros / 1_000_000,
+    steps: view.steps,
+    pricedSteps: view.pricedSteps,
+    exhausted: view.exhausted,
+  };
+}

@@ -11,6 +11,7 @@ import { nativeConfiguration } from '../application/configuration/native-configu
 import { nativeMcpBinding } from '../application/bindings/mcp.js';
 import { nativeReadServices } from '../application/bindings/read-services.js';
 import { webhookClient } from '../application/webhooks.js';
+import { createBudgetCheck } from '../application/budget-check.js';
 import { checkNativeStorage, nativeStore } from '../infrastructure/storage/native-store.js';
 import { awaitNativeMigrations } from '../infrastructure/storage/native-migrations.js';
 import { coordinatorAdminSnapshot } from '../application/configuration/config.js';
@@ -289,6 +290,7 @@ export async function startNativeAnswerProcess(
           : nativeStore(pool),
         observability: !!telemetry,
         configuration,
+        budget: createBudgetCheck({ adminUrl, adminToken }),
         limits: lengthRetries === DEFAULT_LENGTH_RETRIES ? limits : { ...limits, lengthRetries },
         bindModel: (model, identity, attribution) =>
           providers.bind(

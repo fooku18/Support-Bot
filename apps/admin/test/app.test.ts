@@ -1151,6 +1151,8 @@ describe('admin app', () => {
         [`${team}/tools/model`, { key: 'sonnet' }],
         [`${team}/tools/prompt`, { text: 'Changed.' }],
         [`${team}/channels/C0GENERAL/delete`, {}],
+        [`${team}/budget`, { monthlyUsd: '5' }],
+        [`${team}/channels/C0GENERAL/budget`, { monthlyUsd: '5' }],
       ];
       for (const cookie of [guest, member]) {
         const csrf = await csrfOf(`${team}/channels/C0GENERAL/tools`, cookie);
@@ -1187,6 +1189,9 @@ describe('admin app', () => {
         expect(defaults).toContain('<dd>opus</dd>');
         expect(defaults).toContain('B0ALERT');
         expect(defaults).not.toContain(`action="${team}/`);
+        expect(defaults).toContain('Only admins can change the budget.');
+        expect(await store.budget('T0TEAM1', null)).toBeNull();
+        expect(await store.budget('T0TEAM1', 'C0GENERAL')).toBeNull();
         expect(await (await request('/workspaces', cookie)).text()).not.toContain(
           `action="${team}/delete"`,
         );
@@ -3741,6 +3746,86 @@ describe('admin app', () => {
       expect(body).toContain('Team &lt;One&gt; (workspace)');
       expect(body).toContain('<span class="badge">Used up</span>');
       expect(body).toContain('<span class="faint">Open</span>');
+    });
+
+    it('sets, reads and clears workspace and channel budgets through the API', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await postCosts({ requests: [requestRow()], steps: [stepRow()] });
+      const version = (await store.currentDocument())?.version;
+      const workspace = '/installations/T0TEAM1/budget';
+      const channel = '/installations/T0TEAM1/channels/C0GENERAL/budget';
+      expect(await (await api(workspace)).json()).toMatchObject({
+        monthlyUsd: null,
+        spentUsd: 0.0042,
+        steps: 1,
+        pricedSteps: 1,
+        exhausted: false,
+      });
+      const set = await api(channel, 'PUT', { monthlyUsd: '$0.42' });
+      expect(set.status).toBe(200);
+      expect(await set.json()).toMatchObject({ monthlyUsd: '0.42', exhausted: false });
+      expect(await (await api(workspace, 'PUT', { monthlyUsd: '0' })).json()).toMatchObject({
+        monthlyUsd: '0.00',
+        exhausted: true,
+      });
+      for (const body of [{}, { monthlyUsd: '$' }, { monthlyUsd: 5 }, { monthlyUsd: '1.234' }]) {
+        expect((await api(channel, 'PUT', body)).status, JSON.stringify(body)).toBe(400);
+      }
+      expect((await api(channel, 'PUT', { monthlyUsd: '1', note: 'x' })).status).toBe(400);
+      expect(await store.budget('T0TEAM1', 'C0GENERAL')).toBe(42);
+      expect((await api('/installations/T0TEAM1/channels/C0UNSAVED/budget')).status).toBe(404);
+      expect((await api('/installations/T0NOPE/budget')).status).toBe(404);
+      expect(await (await api(channel, 'PUT', { monthlyUsd: null })).json()).toMatchObject({
+        monthlyUsd: null,
+      });
+      expect(await (await api(workspace, 'PUT', { monthlyUsd: '' })).json()).toMatchObject({
+        monthlyUsd: null,
+      });
+      expect((await store.currentDocument())?.version).toBe(version);
+      const audit = (await store.listAudit(10)).filter((entry) =>
+        String(entry.action).endsWith('.budget'),
+      );
+      expect(audit.map((entry) => [entry.action, entry.actor])).toEqual([
+        ['workspace.budget', 'token:harness'],
+        ['channel.budget', 'token:harness'],
+        ['workspace.budget', 'token:harness'],
+        ['channel.budget', 'token:harness'],
+      ]);
+    });
+
+    it('lets an admin edit budgets on the Defaults page and the channel Settings tab', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      const cookie = await signIn();
+      const team = '/workspaces/T0TEAM1';
+      const text = async (path: string) =>
+        (await (await call(path, { headers: { cookie } })).text()).replace(/\s+/g, ' ');
+      const csrf = /name="csrf" value="([^"]+)"/.exec(await text(`${team}/defaults`))![1]!;
+      expect(await text(`${team}/defaults`)).toContain('no budget');
+      const saved = await form(`${team}/budget`, { csrf, monthlyUsd: '25.5' }, cookie);
+      expect(saved.status).toBe(303);
+      expect(saved.headers.get('location')).toBe(`${team}/defaults#budget`);
+      expect(await store.budget('T0TEAM1', null)).toBe(2550);
+      const defaults = await text(`${team}/defaults`);
+      expect(defaults).toContain('Monthly budget set to $25.50.');
+      expect(defaults).toContain('value="25.50"');
+      expect(defaults).toContain('of $25.50 spent in');
+
+      const channel = `${team}/channels/C0GENERAL`;
+      const wrong = await form(`${channel}/budget`, { csrf, monthlyUsd: 'ten' }, cookie);
+      expect(wrong.headers.get('location')).toBe(`${channel}/settings#budget`);
+      expect(await text(`${channel}/settings`)).toContain('Enter the monthly budget in USD');
+      expect(await store.budget('T0TEAM1', 'C0GENERAL')).toBeNull();
+      await form(`${channel}/budget`, { csrf, monthlyUsd: '0' }, cookie);
+      const settings = await text(`${channel}/settings`);
+      expect(settings).toContain('of $0.00 spent in');
+      expect(settings).toContain('<span class="badge">Used up</span>');
+      expect(settings).toContain(`action="${channel}/budget"`);
+      expect(await text(`${channel}/tools`)).not.toContain('Monthly budget');
+      await form(`${channel}/budget`, { csrf, monthlyUsd: '' }, cookie);
+      expect(await store.budget('T0TEAM1', 'C0GENERAL')).toBeNull();
+      expect(await text(`${channel}/settings`)).toContain('Monthly budget removed.');
     });
 
     it('leaves a test channel out of /analytics unless it is included or chosen', async () => {

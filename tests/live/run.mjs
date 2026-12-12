@@ -242,7 +242,6 @@ export function validateScenario(value, file) {
     if (
       step.refused !== undefined &&
       (step.refused !== true ||
-        step.contains !== undefined ||
         step.wait !== undefined ||
         step.cancel ||
         step.question ||
@@ -475,11 +474,13 @@ export function validateScenario(value, file) {
         (step.sandbox !== true || !SANDBOX_CODING_MODES.includes(value.coding))) ||
       (step.publication !== undefined && !PUBLISH_CODING_MODES.includes(value.coding)) ||
       !validPrompt(step.prompt) ||
-      // A held or refused step has no answer of its own; it may only name what
-      // must never appear.
-      (step.wait === false || step.refused
+      // A held step has no answer of its own; it may only name what must never
+      // appear. A refused step may name its one public refusal notice.
+      (step.wait === false
         ? step.contains !== undefined
-        : !Array.isArray(step.contains) || !step.contains.length) ||
+        : step.refused
+          ? step.contains !== undefined && (!Array.isArray(step.contains) || !step.contains.length)
+          : !Array.isArray(step.contains) || !step.contains.length) ||
       step.contains?.length > 12 ||
       ![...(step.contains ?? []), ...(step.excludes ?? [])].every(
         (s) => typeof s === 'string' && s.length > 0 && s.length <= 300,
@@ -698,6 +699,8 @@ export const CHANNEL_SETTINGS = {
   model: (v) => v === 'alternate' || v === 'restore',
   prompt: (v) =>
     typeof v === 'string' && !!v.trim() && v.length <= 500 && !/<operator:|<@|<!/i.test(v),
+  /** The channel's monthly budget: only used up (`0`) or back to its original. */
+  budget: (v) => v === '0' || v === 'restore',
 };
 function validChannelSettings(value) {
   return (
@@ -978,7 +981,7 @@ export function slackClient(token, fetcher = fetch) {
 const instanceId = (v) => typeof v === 'string' && /^ti_[a-z0-9_-]{1,64}$/.test(v);
 /** Test settings service API for the test channel only: its tool assignments
  * (read, unassign, assign an existing instance) and, for the stub suite, its
- * enabled flag, model and prompt. Never creates an instance
+ * enabled flag, model, prompt and monthly budget. Never creates an instance
  * or sends a credential. A write is never retried after an unknown outcome. */
 export function adminClient({ origin, token, teamId, channelId }, fetcher = fetch) {
   if (!token?.trim() || /<operator:/i.test(token)) fail('missing_E2E_ADMIN_TOKEN');
@@ -1134,12 +1137,14 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         (c) => c.channelId === channelId,
       );
       const view = await call('GET', `${channel}/tools`);
+      const budget = await call('GET', `${channel}/budget`);
       if (
         typeof row?.enabled !== 'boolean' ||
         typeof view?.fingerprint !== 'string' ||
         !view.model ||
         !Array.isArray(view.model.keys) ||
-        !view.prompt
+        !view.prompt ||
+        (budget?.monthlyUsd !== null && typeof budget?.monthlyUsd !== 'string')
       )
         fail('channel_settings_unreadable');
       return {
@@ -1151,6 +1156,7 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
         effectiveLabel: view.model.labels?.[view.model.effective] ?? view.model.effective ?? null,
         keys: view.model.keys,
         prompt: view.prompt.channel ?? null,
+        budget: budget.monthlyUsd,
         fingerprint: view.fingerprint,
       };
     },
@@ -1158,6 +1164,7 @@ export function adminClient({ origin, token, teamId, channelId }, fetcher = fetc
     setModel: (key, fingerprint, codingKey, planningKey) =>
       call('PUT', `${channel}/model`, { key, codingKey, planningKey, fingerprint }),
     setPrompt: (text, fingerprint) => call('PUT', `${channel}/prompt`, { text, fingerprint }),
+    setBudget: (monthlyUsd) => call('PUT', `${channel}/budget`, { monthlyUsd }),
   };
 }
 /** Signed allocation URL and sender token never enter reports or application env. */
@@ -2217,14 +2224,18 @@ export async function runScenario({
             fail('alternate_model_required');
         }
         await admin.setModel(target, now.fingerprint);
-      } else await admin.setPrompt(v === 'restore' ? o.prompt : v, now.fingerprint);
+      } else if (key === 'budget') await admin.setBudget(v === 'restore' ? o.budget : v);
+      else await admin.setPrompt(v === 'restore' ? o.prompt : v, now.fingerprint);
       cs.current = await admin.settings();
       Object.assign(record, { after: cs.current, state: 'changed' });
       save();
     }
   }
   const sameSettings = (a, b) =>
-    a.enabled === b.enabled && a.model === b.model && a.prompt === b.prompt;
+    a.enabled === b.enabled &&
+    a.model === b.model &&
+    a.prompt === b.prompt &&
+    a.budget === b.budget;
   async function restoreSettings() {
     const cs = report.channelSettings;
     if (!cs || !Object.keys(cs.changed).length) return;
@@ -2241,6 +2252,10 @@ export async function runScenario({
         await admin.setModel(o.model, now.fingerprint);
         now = await admin.settings();
       }
+      if (now.budget !== o.budget) {
+        await admin.setBudget(o.budget);
+        now = await admin.settings();
+      }
       if (now.enabled !== o.enabled) await admin.setEnabled(o.enabled);
       cs.restoredState = await admin.settings();
       cs.restored = sameSettings(cs.restoredState, o);
@@ -2252,6 +2267,7 @@ export async function runScenario({
         enabled: o.enabled,
         model: o.model,
         prompt: o.prompt,
+        budget: o.budget,
       };
     save();
   }
@@ -2311,11 +2327,12 @@ export async function runScenario({
     return threadMessages(slack, channel, rootTs);
   }
   /**
-   * A thread command's step: the app posts one public confirmation that holds
-   * every `contains` and no `excludes`, and starts no run. It keeps watching
-   * for a few seconds after the confirmation for a second message or a run.
+   * A thread command's step, or a refused step with its notice: the app posts
+   * one public message that holds every `contains` and no `excludes`, and
+   * starts no run. It keeps watching for a few seconds after the message for
+   * a second message or a run. `code` prefixes the failures.
    */
-  async function confirmCommand(value, entry, rootTs) {
+  async function confirmNotice(value, entry, rootTs, code) {
     const known = new Set(
       report.attempts.flatMap((a) => [a.runId, a.followup?.runId]).filter(Boolean),
     );
@@ -2327,32 +2344,28 @@ export async function runScenario({
       const started = Date.now();
       await delay(2000);
       const current = await observe(rootTs);
-      if (current && !known.has(current.runId)) throw new LiveError('command_started_run');
+      if (current && !known.has(current.runId)) throw new LiveError(`${code}_started_run`);
       const thread = await threadMessages(slack, channel, rootTs);
       const own = thread.find((m) => m.ts === entry.messageTs);
       if (
         own?.reactions?.some((r) => r.name === 'hourglass_flowing_sand' && r.users?.includes(bot))
       )
-        throw new LiveError('command_started_run');
+        throw new LiveError(`${code}_started_run`);
       const fresh = thread.filter((m) => m.user === bot && !before.includes(m.ts));
-      if (fresh.length > 1) throw new LiveError('command_confirmed_twice');
+      if (fresh.length > 1) throw new LiveError(`${code}_confirmed_twice`);
       watched += Math.max(2000, Date.now() - started);
       if (fresh.length === 1 && !confirmed) {
         const text = String(fresh[0].text ?? '');
         if (!value.contains.every((x) => text.includes(x)))
-          throw new LiveError('command_confirmation_mismatch');
+          throw new LiveError(`${code}_confirmation_mismatch`);
         if ((value.excludes ?? []).some((x) => text.includes(x)))
           throw new LiveError('forbidden_answer_fact_present');
         confirmed = { ts: fresh[0].ts, sha256: hash(text), at: watched };
       }
       if (confirmed && watched - confirmed.at >= 6000) break;
-      if (!confirmed && watched >= 30000) throw new LiveError('command_confirmation_missing');
+      if (!confirmed && watched >= 30000) throw new LiveError(`${code}_confirmation_missing`);
     }
-    Object.assign(entry, {
-      state: 'passed',
-      command: { ts: confirmed.ts, sha256: confirmed.sha256 },
-    });
-    save();
+    return { ts: confirmed.ts, sha256: confirmed.sha256 };
   }
   /** Edits or deletes the sender's own message of an earlier step (stub only).
    * The message's timestamp and hash are recorded before the change. */
@@ -2711,7 +2724,18 @@ export async function runScenario({
             ? current.runId === (resumed ?? steered).runId
             : current.messageTs === entry.messageTs);
     if (value.command) {
-      await confirmCommand(value, entry, rootTs);
+      Object.assign(entry, {
+        state: 'passed',
+        command: await confirmNotice(value, entry, rootTs, 'command'),
+      });
+      save();
+      return rootTs;
+    }
+    if (value.refused && value.contains) {
+      // Refused with one public notice (a used-up budget): no run, no answer.
+      const notice = await confirmNotice(value, entry, rootTs, 'refusal_notice');
+      Object.assign(entry, { state: 'passed', refused: { ts: entry.messageTs, notice } });
+      save();
       return rootTs;
     }
     if (value.refused) {

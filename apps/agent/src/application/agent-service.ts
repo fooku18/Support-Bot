@@ -64,6 +64,7 @@ import { createLoadSkillTool } from '../mastra/tools/skills.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
 import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { AuthorityDenied, CoordinatorError } from './errors.js';
+import { BUDGET_HANDOFF_ACTION, BUDGET_REFUSALS, budgetRefusalText } from './budget-check.js';
 import type {
   IdentityRow,
   NativeAgentInput,
@@ -2158,6 +2159,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const steered = await steer(r, accepted.canonicalText, expectedOwner);
       if (steered) return steered;
     }
+    // A used-up monthly budget refuses new work before anything is consumed:
+    // offers, open stops and mute state stay. A run already running finishes.
+    await options.budget?.({ teamId: safe.teamId, channelId: safe.channelId });
     // Hold the segment lock before changing ownership. A busy refusal must
     // leave the current request usable and the new event eligible for retry.
     r.mcp_pins = fixRunSlug(safe.eventId)
@@ -2498,6 +2502,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   async function handOffRoute(r: IdentityRow) {
     const storageDir = options.coding?.storageDir;
     const paths = storageDir ? workspacePaths(storageDir, digest(r.task_key)) : null;
+    // A route a used-up budget refused is final, also when its file outlived a crash.
+    if (
+      paths !== null &&
+      (
+        await options.pool.query(
+          'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+          [r.run_id, BUDGET_HANDOFF_ACTION.route],
+        )
+      ).rowCount
+    ) {
+      removeRouteHandoff(paths, r.run_id);
+      return;
+    }
     const handoff = paths ? readRouteHandoff(paths, r.run_id) : null;
     if (paths === null || handoff === null) {
       options.log.warn(
@@ -2528,7 +2545,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     eventId: string,
     prompt: string,
     withFiles: boolean,
-  ): Promise<'admitted' | 'cancelled' | 'refused'> {
+  ): Promise<'admitted' | 'cancelled' | 'refused' | 'budget'> {
     const send = options.send;
     if (!send) return 'refused';
     try {
@@ -2597,7 +2614,44 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       options.log.warn(
         `native ${kind === 'plan' ? 'plan handoff' : 'coding route'} refused run_id=${r.run_id} reason=${reason(error)}`,
       );
+      if (error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
+        await budgetHandoffNotice(r, kind, error.code, send);
+        return 'budget';
+      }
       return 'refused';
+    }
+  }
+  /**
+   * The thread message for a coding handoff a used-up budget refused. Its
+   * action is recorded first: it sends the message once, and for an early
+   * route it is the mark that keeps recovery from starting the route later.
+   */
+  async function budgetHandoffNotice(
+    r: IdentityRow,
+    kind: 'plan' | 'route',
+    code: string,
+    send: NonNullable<NativeAgentOptions['send']>,
+  ) {
+    const action = BUDGET_HANDOFF_ACTION[kind];
+    const text = budgetRefusalText(code);
+    const recorded = await options.pool.query(
+      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+      [r.run_id, action, r.accepted.userId, digest(text)],
+    );
+    if (!recorded.rowCount) return;
+    try {
+      await send({
+        operationId: noticeOperationId(r.run_id, action),
+        taskKey: r.task_key,
+        channel: r.accepted.channelId,
+        rootTs: r.accepted.rootTs,
+        requesterUserId: r.accepted.userId,
+        text,
+      });
+    } catch (error) {
+      options.log.warn(
+        `native notice unconfirmed run_id=${r.run_id} notice=${action} reason=${reason(error)}`,
+      );
     }
   }
   /**

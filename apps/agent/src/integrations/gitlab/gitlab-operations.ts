@@ -198,6 +198,8 @@ export const MENTION_REFUSALS = {
     "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread.",
   unavailable:
     "I can't take this change on now. Ask in the Slack thread of the request that opened this merge request.",
+  budget:
+    "I can't take this change on: the monthly budget for this work is used up. An admin can raise it in the settings.",
 } as const;
 export type MentionRefusal = keyof typeof MENTION_REFUSALS;
 /** GitLab's discussion IDs: 40 hex characters. */

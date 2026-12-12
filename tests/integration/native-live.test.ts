@@ -1387,6 +1387,7 @@ describe('native live driver', () => {
     expect(names).toEqual([
       'answer-continuity.json',
       'ask-resume.json',
+      'budget.json',
       'cancel.json',
       'channel-settings.json',
       'files.json',
@@ -1944,6 +1945,8 @@ function fakeWorld(
      * confirmation (`silent`), or confirmed without muting (`unmuted`).
      */
     commands?: 'run' | 'silent' | 'unmuted';
+    /** A used-up budget that refuses without its notice (`silent`) or answers anyway (`ignored`). */
+    budget?: 'silent' | 'ignored';
   } = {},
 ) {
   let seq = 0,
@@ -1963,6 +1966,8 @@ function fakeWorld(
     enabled: true,
     model: null as string | null,
     prompt: 'Original channel prompt.' as string | null,
+    /** As the settings API returns it: `"0.00"`, or null without a budget. */
+    budget: null as string | null,
   };
   const effective = () => settings.model ?? 'fast';
   const world = {
@@ -1984,6 +1989,7 @@ function fakeWorld(
         effectiveLabel: effective(),
         keys: Object.keys(models),
         prompt: settings.prompt,
+        budget: settings.budget,
         fingerprint: `fp-${adminCalls.length}`,
       }),
       setEnabled: async (enabled: boolean) => {
@@ -1999,6 +2005,11 @@ function fakeWorld(
         if (world.failRestore && text === 'Original channel prompt.') throw Error('down');
         adminCalls.push(`prompt ${text}`);
         settings.prompt = text;
+      },
+      setBudget: async (monthlyUsd: string | null) => {
+        if (world.failRestore && monthlyUsd === null) throw Error('down');
+        adminCalls.push(`budget ${monthlyUsd}`);
+        settings.budget = monthlyUsd === null ? null : Number(monthlyUsd).toFixed(2);
       },
     },
     effective,
@@ -2056,6 +2067,17 @@ function fakeWorld(
       messages.push({ ts, user: 'USENDER', bot_id: 'BSENDER', text });
       const rootDeleted = messages[0]?.subtype === 'tombstone';
       const refused = !settings.enabled || rootDeleted;
+      if (!refused && settings.budget === '0.00' && options.budget !== 'ignored') {
+        // A used-up budget: one public notice, no run.
+        state.set(root, null);
+        if (options.budget !== 'silent')
+          messages.push({
+            ts: `${++seq}.6`,
+            user: 'UAPP',
+            text: 'This channel has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.',
+          });
+        return { ts, channel: 'CTEST' };
+      }
       if (refused) {
         // Inspection is refused under current authority.
         state.set(root, null);
@@ -2256,7 +2278,7 @@ describe('stub-suite steps', () => {
       ],
       [{ ...value, isolation: { delete: { step: 0 } } }, 'invalid_native_scenario'],
       [
-        { ...value, steps: [{ prompt: 'x', refused: true, contains: ['x'] }] },
+        { ...value, steps: [{ prompt: 'x', refused: true, contains: [] }] },
         'invalid_native_scenario',
       ],
     ];
@@ -2455,6 +2477,60 @@ describe('stub-suite steps', () => {
     expect(() => validateScenario({ ...value, isolation: command })).toThrow(
       exactly('invalid_native_scenario'),
     );
+  });
+
+  it('runs the shipped budget scenario: one public notice under a used-up budget, then restored', async () => {
+    const value = validateScenario(stubScenario('budget.json'));
+    const run = (world: ReturnType<typeof fakeWorld>, report = { attempts: [] as unknown[] }) =>
+      runScenario({
+        scenario: value,
+        slack: world.slack,
+        identity,
+        report,
+        save: () => {},
+        admin: world.admin,
+        models: world.models,
+        delay: async () => {},
+        inspect: async (root: string) => world.state.get(root) ?? null,
+      });
+    const world = fakeWorld({ answer: stubReply });
+    const report: {
+      attempts: Array<Record<string, unknown>>;
+      channelSettings?: Record<string, unknown>;
+    } = { attempts: [] };
+    await run(world, report);
+    expect(world.adminCalls).toEqual(['budget 0', 'budget null']);
+    expect(report.attempts.map((x) => x.state)).toEqual(Array(4).fill('passed'));
+    expect(report.attempts[1]).toMatchObject({
+      refused: { notice: { ts: expect.any(String), sha256: expect.any(String) } },
+    });
+    expect(report.channelSettings).toMatchObject({ restored: true });
+    expect(world.settings.budget).toBeNull();
+    // No notice, or an answer despite the budget, fails; the budget is still restored.
+    const silent = fakeWorld({ answer: stubReply, budget: 'silent' });
+    await expect(run(silent)).rejects.toThrow('refusal_notice_confirmation_missing');
+    expect(silent.settings.budget).toBeNull();
+    await expect(run(fakeWorld({ answer: stubReply, budget: 'ignored' }))).rejects.toThrow(
+      /refusal_notice_(started_run|confirmed_twice|confirmation_mismatch)/,
+    );
+    // An unconfirmed restore names the budget to restore by hand.
+    const stuck = fakeWorld({ answer: stubReply });
+    stuck.failRestore = true;
+    const unconfirmed: { attempts: unknown[]; channelSettings?: Record<string, unknown> } = {
+      attempts: [],
+    };
+    await expect(run(stuck, unconfirmed)).rejects.toThrow('channel_settings_restore_unconfirmed');
+    expect(unconfirmed.channelSettings).toMatchObject({ restoreByHand: { budget: null } });
+    for (const budget of ['5', 0, 'none'])
+      expect(() =>
+        validateScenario({
+          ...value,
+          steps: [{ ...value.steps[1], channelSettings: { budget } }],
+        }),
+      ).toThrow(exactly('invalid_native_scenario'));
+    expect(() =>
+      validateScenario({ ...value, steps: [{ ...value.steps[1], contains: [] }] }),
+    ).toThrow(exactly('invalid_native_scenario'));
   });
 
   it('runs the shipped channel settings scenario and restores the exact prior state', async () => {

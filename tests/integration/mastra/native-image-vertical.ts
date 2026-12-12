@@ -234,6 +234,18 @@ const server = http.createServer(async (req, res) => {
     json({ teamId: 'TASSEMBLED', botToken: 'xoxb-synthetic-local-only' });
     return;
   }
+  // The budget lookup carries a query: no budget is set in this fixture.
+  if (new URL(path, 'http://fixture').pathname === '/internal/costs/budget') {
+    assert.equal(req.headers.authorization, `Bearer ${secret}`);
+    json({
+      month: '2026-01',
+      resetsAt: '2026-02-01T00:00:00Z',
+      workspace: null,
+      channel: null,
+      exhausted: null,
+    });
+    return;
+  }
   if (
     path === '/internal/costs' ||
     path === '/internal/costs/batch' ||

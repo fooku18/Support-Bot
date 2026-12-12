@@ -407,10 +407,10 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
 5. **Create the API token for the driver:** on **API tokens**, create a token
    named for example `e2e-<device>` and copy the value shown once into
    `.env.e2e` as `E2E_ADMIN_TOKEN` (step 10). Both suites need it: the stub
-   suite's `channel-settings.json` changes the channel's settings with it,
+   suite's `channel-settings.json` and `budget.json` change the channel's settings with it,
    and the driver gives the test channel each scenario's tools (none for a
    stub scenario) and restores the assignment afterwards; you do not assign
-   tools by hand. Without it, `channel-settings.json` is BLOCKED; assign
+   tools by hand. Without it, `channel-settings.json` and `budget.json` are BLOCKED; assign
    tools yourself and run only the gateway scenarios that match (`--tools`).
 
 ## 10. Run the scenarios

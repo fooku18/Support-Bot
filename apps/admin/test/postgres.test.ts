@@ -399,6 +399,16 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         { teamId, channelId: null, limitCents: 100_000, spentMicros: 290_000, exhausted: false },
         { teamId, channelId, limitCents: 29, spentMicros: 290_000, exhausted: true },
       ]);
+      expect(await peer.budgetView(teamId, null, exact)).toMatchObject({
+        limitCents: 100_000,
+        spentMicros: 290_000,
+        exhausted: false,
+      });
+      expect(await peer.budgetView(teamId, channelId, exact)).toMatchObject({
+        limitCents: 29,
+        spentMicros: 290_000,
+        exhausted: true,
+      });
       await peer.setBudget(actor, teamId, channelId, 115);
       expect(await store.budgetStatus(teamId, channelId, below)).toMatchObject({
         channel: { spentMicros: 1_149_999 },

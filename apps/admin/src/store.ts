@@ -33,6 +33,7 @@ import {
   spentMicros,
   type BudgetRow,
   type BudgetStatus,
+  type BudgetView,
   type ScopeBudget,
 } from './budgets.js';
 import {
@@ -866,6 +867,35 @@ export class AdminStore {
       workspace,
       channel,
       exhausted: exhaustedScope(workspace, channel),
+    };
+  }
+
+  /** A workspace (`channelId` null) or channel budget with its spend in the UTC month of `now`. */
+  async budgetView(
+    teamId: string,
+    channelId: string | null,
+    now = Date.now(),
+  ): Promise<BudgetView> {
+    const month = budgetMonth(now);
+    const limitCents = await this.budget(teamId, channelId);
+    const sums = await this.get(
+      `SELECT COALESCE(SUM(estimate_usd), 0) AS usd, COUNT(*) AS steps, COUNT(estimate_usd) AS priced
+       FROM agent_step_estimates
+       WHERE team_id = ?${channelId === null ? '' : ' AND channel_id = ?'}
+         AND mode <> 'studio' AND day >= ? AND day < ?`,
+      ...(channelId === null ? [teamId] : [teamId, channelId]),
+      month.from,
+      month.until,
+    );
+    const micros = spentMicros(Number(sums?.usd ?? 0));
+    return {
+      limitCents,
+      month: month.month,
+      resetsAt: month.resetsAt,
+      spentMicros: micros,
+      steps: Number(sums?.steps ?? 0),
+      pricedSteps: Number(sums?.priced ?? 0),
+      exhausted: limitCents !== null && budgetReached(limitCents, micros),
     };
   }
 

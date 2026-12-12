@@ -1,0 +1,26 @@
+{
+  "name": "stub-channel-budget-used-up",
+  "model": "stub",
+  "steps": [
+    {
+      "prompt": "STUB_REPLY budget-open-answer",
+      "contains": ["budget-open-answer"]
+    },
+    {
+      "prompt": "STUB_REPLY budget-blocked-answer",
+      "channelSettings": { "budget": "0" },
+      "refused": true,
+      "contains": ["This channel has used its monthly budget"],
+      "excludes": ["budget-blocked-answer"]
+    },
+    {
+      "prompt": "STUB_REPLY budget-restored-answer",
+      "channelSettings": { "budget": "restore" },
+      "contains": ["budget-restored-answer"]
+    }
+  ],
+  "isolation": {
+    "prompt": "STUB_RECALL budget-[a-z]+-answer",
+    "contains": ["STUB_NONE"]
+  }
+}

@@ -58,6 +58,12 @@ import { transitionReply } from '../../../apps/agent/src/domain/delivery/replies
 import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
 import { recordPlanConfirmation } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
+import {
+  readRouteHandoff,
+  writeRouteHandoff,
+} from '../../../apps/agent/src/domain/sandbox/route.js';
+import { budgetRefusalText } from '../../../apps/agent/src/application/budget-check.js';
+import { CoordinatorError } from '../../../apps/agent/src/application/errors.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
 import { createNativeAgentAuthority } from '../../../apps/agent/src/application/agent-authority.js';
@@ -974,6 +980,9 @@ const stopPoller = new CiWatchPoller({
   log: stopLog,
 });
 const stopReports: string[] = [];
+/** The budget check's call from which it refuses (boundary-busy); null: never. */
+let budgetRefuseFrom: number | null = null;
+let budgetCalls = 0;
 const originalRequests = new Map<string, string>();
 const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
@@ -1064,7 +1073,7 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           storageDir: stopDir,
           prepare: async (args) => {
             codingPreparations++;
-            return args.identity.rootTs === stopHandoffInput.rootTs
+            return [stopHandoffInput.rootTs, budgetRouteInput.rootTs].includes(args.identity.rootTs)
               ? { ...(await exploreCoding.prepare(args)), storageDir: stopDir }
               : undefined;
           },
@@ -1088,6 +1097,11 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
             });
           stopReports.push(notice.text);
           return { ts: baseTs + '.190000' };
+        },
+        budget: async () => {
+          budgetCalls++;
+          if (budgetRefuseFrom !== null && budgetCalls >= budgetRefuseFrom)
+            throw new CoordinatorError(409, 'channel_budget_exhausted');
         },
       }
     : {}),
@@ -1293,6 +1307,12 @@ const makeInput = (text: string, rootTs: string, eventId: string) => ({
   authorBotId: null,
 });
 const stopHandoffInput = makeInput('STOP_HANDOFF', '1794740050.100047', 'stop-handoff');
+/** A route the coding run's used-up budget refuses (boundary-busy). */
+const budgetRouteInput = makeInput(
+  'STOP_HANDOFF BUDGET_ROUTE',
+  '1794740050.100090',
+  'budget-route',
+);
 const handoffReply = transitionReply('route', 'Synthetic Alt 2');
 const startAndWait = async (input: ReturnType<typeof makeInput>) => {
   const h = await service.start(input);
@@ -3465,6 +3485,78 @@ try {
         }),
         /no_outstanding_stop/,
       );
+    });
+    await check('budget-refused-coding-route-posts-once-and-recovery-never-starts-it', async () => {
+      // A mention under a used-up budget is refused before admission: no
+      // request, no model call. Raised, the same event starts.
+      const mention = makeInput('A budget question', '1794740050.100088', 'budget-mention');
+      budgetRefuseFrom = budgetCalls + 1;
+      await assert.rejects(service.start(mention), /channel_budget_exhausted/);
+      const admitted = async () =>
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [
+            mention.eventId,
+          ])
+        ).rowCount;
+      assert.equal(await admitted(), 0);
+      budgetRefuseFrom = null;
+      const raised = await service.start(mention);
+      await service.result(raised.runId, 'UOWNER', raised.owner);
+      assert.equal(await admitted(), 1);
+
+      const input = budgetRouteInput;
+      const text = budgetRefusalText('channel_budget_exhausted');
+      const reports = stopReports.length;
+      // The mention passes the check; the coding run the route hands to does not.
+      budgetRefuseFrom = budgetCalls + 2;
+      const { runId } = await service.start(input);
+      const paths = workspacePaths(
+        stopDir,
+        createHash('sha256').update(buildTaskKey(input)).digest('hex'),
+      );
+      // The notice is sent before the handoff file is removed: wait for both.
+      for (let i = 0; ; i++) {
+        if (stopReports.slice(reports).includes(text) && !readRouteHandoff(paths, runId)) break;
+        assert(i < 100, 'the coding route did not end with the budget notice');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const marked = async () =>
+        (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action='coding-route-budget-refused'",
+            [runId],
+          )
+        ).rowCount;
+      const routed = async () =>
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [
+            `coding-route:${runId}`,
+          ])
+        ).rowCount;
+      assert.equal(await marked(), 1);
+      assert.equal(await routed(), 0);
+      // A handoff file that outlived a crash, and a raised budget: recovery
+      // still starts nothing and removes the file.
+      budgetRefuseFrom = null;
+      writeRouteHandoff(paths, {
+        version: 1,
+        runId,
+        requestText: null,
+        restated: 'Change the fixture.',
+        summary: '',
+        atMs: Date.now(),
+      });
+      // Recovery covers what happened before its service started: a restart.
+      const restarted = createNativeAgentService(serviceOptions);
+      try {
+        await restarted.recoverInterrupted();
+      } finally {
+        await restarted.close();
+      }
+      assert.equal(await routed(), 0);
+      assert.equal(readRouteHandoff(paths, runId), null);
+      assert.equal(stopReports.slice(reports).filter((report) => report === text).length, 1);
+      return { runId };
     });
   } else if (phase === 'boundary-policy') {
     await check(
