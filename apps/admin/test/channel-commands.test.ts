@@ -125,6 +125,8 @@ describe('channel command grammar', () => {
       ),
     ),
   );
+  // Spaces and tabs between the phrase and the mention.
+  attributions.push(' *Sent using*\t<@UAPP>', '\nSent using   <@UAPP>', ' *Sent using* \t <@UAPP>');
   const classify = (text: string) => classifyChannelCommand(`<@UBOT> ${text}`, 'UBOT');
   it('ignores a trailing Slack app attribution on every command', () => {
     const commands = [
@@ -142,6 +144,7 @@ describe('channel command grammar', () => {
     ];
     for (const command of commands) {
       const typed = classify(command);
+      expect(typed).not.toBeNull();
       expect(typed).not.toEqual({ kind: 'invalid' });
       for (const attribution of attributions)
         expect(classify(`${command}${attribution}`), JSON.stringify(attribution)).toEqual(typed);
