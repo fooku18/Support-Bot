@@ -97,5 +97,14 @@ describe('Slack listings', () => {
       'B0123456789 name',
     );
     expect(calls).toHaveLength(4);
+    directory.forget('T0TEAM1');
+    expect(await directory.botName('T0TEAM2', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(calls).toHaveLength(4);
+    expect(await directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(calls).toHaveLength(5);
   });
 });

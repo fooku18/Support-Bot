@@ -20,6 +20,7 @@ import { ChannelCommands, type CommandSource } from './channel-commands.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { MAX_CHANNEL_PROMPT_CHARS } from './prompts.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   hashPassword,
   login,
@@ -105,6 +106,7 @@ import {
 } from './views/pages.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const BOT_NAME_DEADLINE_MS = 1_500;
 const HOOK_PATH = /^\/hooks\/channel\/([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{43})$/;
 const MAX_HOOK_BYTES = 64 * 1024;
 const HOOK_RATE = 30;
@@ -1469,10 +1471,14 @@ export function createApp(deps: AppDeps): AdminApp {
           (await store.listChannels(teamId)).map((row) => [row.channelId, row.name]),
         );
         const botToken = await store.botToken(teamId);
+        const deadline = sleep(BOT_NAME_DEADLINE_MS, null, { ref: false });
         if (botToken !== null)
           await Promise.all(
             installation.trustedBotSenders.map(async ({ botId }) => {
-              const name = await directory.botName(teamId, botToken, botId);
+              const name = await Promise.race([
+                directory.botName(teamId, botToken, botId),
+                deadline,
+              ]);
               if (name !== null) names.set(botId, name);
             }),
           );

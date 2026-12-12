@@ -339,6 +339,8 @@ export class SlackDirectory {
   /** Drops a workspace's listing (re-pairing, removal, channel changes). */
   forget(teamId: string): void {
     this.entries.delete(teamId);
+    for (const key of this.botNames.keys())
+      if (key.startsWith(`${teamId}/`)) this.botNames.delete(key);
   }
 
   async channels(
@@ -385,7 +387,8 @@ export class SlackDirectory {
     if (cached instanceof Promise) return await cached;
     if (cached !== undefined && this.now() < cached.expiresAt) return cached.name;
     const remember = (name: string | null, ttlMs: number) => {
-      this.botNames.set(key, { name, expiresAt: this.now() + ttlMs });
+      if (this.botNames.get(key) === lookup)
+        this.botNames.set(key, { name, expiresAt: this.now() + ttlMs });
       return name;
     };
     const lookup = this.slack.botName(botToken, botId).then(
