@@ -333,8 +333,8 @@ export function channelsPage(
         }
       </div>
       <p class="muted small">
-        A channel shows up here after someone runs <code>/invite</code> in it. Just invited?
-        <a href="?refresh=1">Refresh the list</a>
+        Inviting the assistant with <code>/invite</code> turns a channel on, except one shared
+        beyond the workspace. Just invited? <a href="?refresh=1">Refresh the list</a>
       </p>`,
     {
       ...workspaceOptions(installation, 'channels', `Channels of ${teamName(installation)}`),
