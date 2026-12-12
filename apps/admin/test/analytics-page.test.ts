@@ -7,7 +7,7 @@ import {
   type AnalyticsTab,
   type AnalyticsView,
 } from '../src/analytics.js';
-import { AdminStore } from '../src/store.js';
+import { AdminStore, type FeedbackReport } from '../src/store.js';
 import { analyticsPage } from '../src/views/analytics.js';
 import {
   ALERTS,
@@ -25,14 +25,21 @@ const CHANNELS = [
 ];
 const INLINE_SCRIPT = /<script(?! src="\/assets\/(?:admin|live)\.js")/;
 
-function render(view: AnalyticsView, tab: AnalyticsTab, channels = CHANNELS): string {
+function render(
+  view: AnalyticsView,
+  tab: AnalyticsTab,
+  channels = CHANNELS,
+  reports: FeedbackReport[] = [],
+  visitor = false,
+): string {
   return analyticsPage(
-    { adminName: 'alice', csrf: 'token' },
+    { adminName: 'alice', csrf: 'token', visitor },
     {
       view,
       tab,
       channels,
       feedback: [],
+      reports,
       ledger: {
         requestRows: 12,
         lastReceivedAt: NOW,
@@ -261,5 +268,67 @@ describe('analytics page', () => {
     const models = render(view, 'models');
     expect(models).toContain('2 min 0 s<span class="sub" >1 call</span');
     expect(models).not.toContain('1 min 60 s');
+  });
+
+  it('lists written feedback with channel, thread link and literal text, and delete for admins only', async () => {
+    const view = await loadAnalytics(store, analyticsFilter());
+    expect(render(view, 'overview', [])).toContain('No written feedback yet.');
+    const reports: FeedbackReport[] = [
+      {
+        id: '11111111-2222-4333-8444-555555555555',
+        teamId: TEAM,
+        channelId: TESTING,
+        channelName: 'bot-tests',
+        isTest: true,
+        threadTs: '1767225600.000100',
+        userId: 'U0FEEDBACK',
+        text: 'first line\n<b>second</b>',
+        createdAt: NOW,
+      },
+      {
+        id: '66666666-7777-4888-9999-000000000000',
+        teamId: TEAM,
+        channelId: 'C0GONE',
+        channelName: null,
+        isTest: false,
+        threadTs: null,
+        userId: 'U0OTHER',
+        text: 'top level',
+        createdAt: NOW - 1000,
+      },
+    ];
+    const admin = render(view, 'overview', [], reports);
+    expect(admin).toContain('Written feedback');
+    expect(admin).toContain('#bot-tests');
+    expect(admin).toContain(`href="https://slack.com/archives/${TESTING}/p1767225600000100"`);
+    // render() collapses whitespace; the line break itself is checked on the raw page below.
+    expect(admin).toContain('<span class="wrap">first line &lt;b&gt;second&lt;/b&gt;</span>');
+    expect(admin).not.toContain('<b>second</b>');
+    expect(admin).toContain('C0GONE');
+    expect(admin.match(/Open thread/g)).toHaveLength(1);
+    expect(admin).toContain('action="/feedback/11111111-2222-4333-8444-555555555555/delete"');
+    const visitor = render(view, 'overview', [], reports, true);
+    expect(visitor).toContain('#bot-tests');
+    expect(visitor).not.toContain('/feedback/11111111-2222-4333-8444-555555555555/delete');
+    expect(visitor).not.toMatch(INLINE_SCRIPT);
+    const page = analyticsPage(
+      { adminName: 'alice', csrf: 'token' },
+      {
+        view,
+        tab: 'overview',
+        channels: [],
+        feedback: [],
+        reports,
+        ledger: {
+          requestRows: 0,
+          lastReceivedAt: null,
+          firstDay: null,
+          instances: [],
+          retentionDays: 400,
+        },
+        now: NOW,
+      },
+    );
+    expect(page).toContain('<span class="wrap">first line\n&lt;b&gt;second&lt;/b&gt;</span>');
   });
 });

@@ -247,7 +247,8 @@ member may vote; the adapter stores the click through the admin
 (`/internal/channel-commands/feedback`, table `answer_feedback`, one vote per
 user and run, a later click replaces it) and confirms a Helpful vote privately.
 The admin **Analytics** page lists the latest 50 voted answers with their counts
-and reasons.
+and reasons. A vote is about one answer; [`!feedback`](channel-commands.md#feedback)
+sends written feedback about the bot, listed on the same page.
 
 **Not helpful** also opens a form: one required reason (wrong or outdated,
 incomplete, didn't answer the question, too long or hard to follow, other) and

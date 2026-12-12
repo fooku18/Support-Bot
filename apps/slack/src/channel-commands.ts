@@ -12,6 +12,14 @@ import { fetchRepliesPage, openView, postEphemeral, SlackPostError } from './sla
 
 export const CONFIGURE_ACTION = 'support_agent_configure_channel';
 export const CONFIGURE_CALLBACK = 'support_agent_channel_settings';
+export const SEND_FEEDBACK_ACTION = 'support_agent_send_feedback';
+export const FEEDBACK_FORM_CALLBACK = 'support_agent_feedback';
+/** Slack's limit for a plain-text input, and the stored report's. */
+const FEEDBACK_MAX = 3000;
+interface FeedbackDraft {
+  grant: string;
+  draft: string;
+}
 interface Draft {
   session: string;
   model: string | null;
@@ -33,7 +41,7 @@ interface Receipt {
   reconcile: boolean;
   lease: string;
 }
-class CommandError extends Error {
+export class CommandError extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -42,14 +50,23 @@ class CommandError extends Error {
   }
 }
 export class CommandClient {
+  /**
+   * `adapterToken` proves that a request comes from the adapter: the admin
+   * takes a Slack user's identity only from the holder of that credential.
+   */
   constructor(
     private readonly url: string,
     private readonly token: string,
+    private readonly adapterToken: string,
   ) {}
   async request<T>(route: string, body: unknown, timeout = 2000): Promise<T> {
     const response = await fetch(`${this.url}/internal/channel-commands/${route}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        'x-support-agent-adapter-token': this.adapterToken,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeout),
     });
@@ -159,6 +176,53 @@ export function configureModal(draft: Draft): unknown {
     ],
   };
 }
+/** The admin's limit for command text. */
+const COMMAND_TEXT_MAX = 16000;
+function boundedText(text: string): string {
+  if (text.length <= COMMAND_TEXT_MAX) return text;
+  let end = COMMAND_TEXT_MAX;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+/** An admin refusal is shown as is; an upstream failure only as a retry hint. */
+const refusal = (error: unknown): string | null =>
+  error instanceof CommandError && error.status < 500 ? error.message : null;
+
+/** The `!feedback` form, prefilled with the command's text. */
+export function feedbackModal(draft: FeedbackDraft): unknown {
+  const [text, rest] = splitPrompt(draft.draft);
+  return {
+    type: 'modal',
+    callback_id: FEEDBACK_FORM_CALLBACK,
+    private_metadata: draft.grant,
+    title: plain('Send feedback'),
+    submit: plain('Send'),
+    close: plain('Cancel'),
+    blocks: [
+      {
+        type: 'section',
+        text: plain(
+          "Your feedback is stored in this bot's settings, where its admins and everyone with access to the settings can read it. A report contains your Slack user, this channel, a link to the thread if you sent the command in one, and the text below. Messages of the thread are not attached." +
+            (rest
+              ? ` Your text was cut to ${FEEDBACK_MAX.toLocaleString('en-US')} characters.`
+              : ''),
+        ),
+      },
+      {
+        type: 'input',
+        block_id: 'feedback',
+        label: plain('Feedback'),
+        element: {
+          type: 'plain_text_input',
+          action_id: 'value',
+          multiline: true,
+          max_length: FEEDBACK_MAX,
+          ...(text.trim() ? { initial_value: text } : {}),
+        },
+      },
+    ],
+  };
+}
 export class ChannelCommandHandler {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = true;
@@ -186,7 +250,9 @@ export class ChannelCommandHandler {
         messageTs: event.ts,
         threadTs: event.thread_ts,
         eventId,
-        text: event.text,
+        // A feedback draft longer than the command limit is cut here; the form
+        // shows at most 3,000 characters of it and says that it was cut.
+        text: command.kind === 'feedback' ? boundedText(event.text ?? '') : event.text,
       });
     } catch (error) {
       if (!(error instanceof CommandError) || error.status >= 500) throw error;
@@ -216,6 +282,27 @@ export class ChannelCommandHandler {
                 type: 'button',
                 action_id: CONFIGURE_ACTION,
                 text: plain('Configure channel'),
+                value: outcome.grant,
+              },
+            ],
+          },
+        ],
+      );
+    } else if (outcome.kind === 'feedback') {
+      await this.privateReply(
+        installation,
+        event.channel,
+        event.user!,
+        'Send feedback to the people who run this bot. This private entry expires in 15 minutes; send !feedback again if it disappears.',
+        event.thread_ts,
+        [
+          {
+            type: 'actions',
+            elements: [
+              {
+                type: 'button',
+                action_id: SEND_FEEDBACK_ACTION,
+                text: plain('Send feedback'),
                 value: outcome.grant,
               },
             ],
@@ -302,13 +389,20 @@ export class ChannelCommandHandler {
         };
       };
     };
+    const feedbackAction = b.actions?.find((a) => a.action_id === SEND_FEEDBACK_ACTION);
+    const feedbackSubmission =
+      b.type === 'view_submission' && b.view?.callback_id === FEEDBACK_FORM_CALLBACK;
     const action = b.actions?.find((a) => a.action_id === CONFIGURE_ACTION);
     const submission = b.type === 'view_submission' && b.view?.callback_id === CONFIGURE_CALLBACK;
-    if (!action && !submission) return false;
+    if (!action && !submission && !feedbackAction && !feedbackSubmission) return false;
     const team = installation.identity.teamId,
       actor = b.user?.id;
     if (b.team?.id !== team || !actor) {
       await envelope.ack();
+      return true;
+    }
+    if (feedbackSubmission) {
+      await this.sendFeedback(envelope, installation, actor, b.view);
       return true;
     }
     if (submission) {
@@ -347,21 +441,32 @@ export class ChannelCommandHandler {
       return true;
     }
     const channel = b.channel?.id;
+    const clicked = action ?? feedbackAction;
+    // Only the private entry in its own channel opens a form.
     if (
       !channel ||
       b.container?.is_ephemeral !== true ||
       b.container.channel_id !== channel ||
       !b.trigger_id ||
-      !action?.value
+      !clicked?.value
     ) {
       await envelope.ack();
+      return true;
+    }
+    if (feedbackAction) {
+      await this.openFeedback(
+        envelope,
+        installation,
+        { channel, actor, grant: feedbackAction.value!, trigger: b.trigger_id },
+        b.container.thread_ts,
+      );
       return true;
     }
     let acknowledged = false;
     try {
       const draft = await this.client.request<Draft>(
         'open',
-        { teamId: team, channelId: channel, userId: actor, grant: action.value },
+        { teamId: team, channelId: channel, userId: actor, grant: clicked.value },
         1500,
       );
       await envelope.ack();
@@ -387,6 +492,88 @@ export class ChannelCommandHandler {
       );
     }
     return true;
+  }
+  private async openFeedback(
+    envelope: EnvelopeArgs,
+    installation: Installation,
+    click: { channel: string; actor: string; grant: string; trigger: string },
+    thread: string | undefined,
+  ): Promise<void> {
+    let acknowledged = false;
+    try {
+      const draft = await this.client.request<FeedbackDraft>(
+        'feedback-open',
+        {
+          teamId: installation.identity.teamId,
+          channelId: click.channel,
+          userId: click.actor,
+          grant: click.grant,
+        },
+        1500,
+      );
+      await envelope.ack();
+      acknowledged = true;
+      await openView(installation.slack, click.trigger, feedbackModal(draft));
+    } catch (error) {
+      if (!acknowledged) await envelope.ack();
+      if (error instanceof SlackPostError)
+        this.warn(
+          `Send feedback: views.open failed (${error.failure.kind}: ${error.failure.summary.slice(0, 120)})`,
+        );
+      await this.privateReply(
+        installation,
+        click.channel,
+        click.actor,
+        refusal(error) ??
+          (error instanceof SlackPostError && error.failure.kind === 'definite'
+            ? 'Slack refused the feedback form; please report this to the operator.'
+            : 'Could not open the feedback form in time; try the button again.'),
+        thread,
+      );
+    }
+  }
+  private async sendFeedback(
+    envelope: EnvelopeArgs,
+    installation: Installation,
+    actor: string,
+    view:
+      | {
+          private_metadata?: string;
+          state?: { values?: Record<string, Record<string, { value?: string | null }>> };
+        }
+      | undefined,
+  ): Promise<void> {
+    let sent: { channelId: string; threadTs: string | null };
+    try {
+      sent = await this.client.request(
+        'feedback-report',
+        {
+          teamId: installation.identity.teamId,
+          userId: actor,
+          grant: view?.private_metadata,
+          text: view?.state?.values?.feedback?.value?.value ?? '',
+          deadline: Date.now() + 1800,
+        },
+        2200,
+      );
+    } catch (error) {
+      const message =
+        refusal(error) ??
+        'Could not send your feedback in time. Send the form again; it is stored only once.';
+      await envelope.ack({
+        response_action: 'errors',
+        errors: { feedback: message.slice(0, 500) },
+      });
+      return;
+    }
+    await envelope.ack();
+    await this.privateReply(
+      installation,
+      sent.channelId,
+      actor,
+      'Thanks, your feedback was sent.',
+      sent.threadTs ?? undefined,
+    );
   }
   start(): void {
     this.stopped = false;

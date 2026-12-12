@@ -164,6 +164,44 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(JSON.parse(String(presentation?.table_json))).toMatchObject({
         rows: [['#1', 'retained memory', expect.any(String)]],
       });
+      // Written feedback: two processes submitting the same form store one report.
+      const feedback = await configure.execute({
+        ...command,
+        messageTs: (Number(command.messageTs) + 2).toFixed(6),
+        threadTs: command.messageTs,
+        eventId: 'Ev3',
+        text: '<@UBOT> !feedback slow answers',
+      });
+      expect(feedback.kind).toBe('feedback');
+      expect(await replay.feedbackOpen(feedback.grant!, teamId, channelId, 'U1')).toEqual({
+        grant: feedback.grant,
+        draft: 'slow answers',
+      });
+      const submits = await Promise.allSettled(
+        [configure, replay].map((commands) =>
+          commands.feedbackReport(
+            feedback.grant!,
+            teamId,
+            'U1',
+            'once\r\nmore',
+            Date.now() + 60_000,
+          ),
+        ),
+      );
+      expect(submits.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const reports = await peer.feedbackReports();
+      expect(reports.map((r) => [r.text, r.threadTs, r.channelName])).toEqual([
+        ['once\nmore', command.messageTs, 'test'],
+      ]);
+      await expect(
+        peer.run(
+          "INSERT INTO feedback_reports(id,team_id,channel_id,user_id,body,created_at) VALUES ('x',?,?,'U1','',1)",
+          teamId,
+          channelId,
+        ),
+      ).rejects.toThrow();
+      expect(await peer.deleteFeedbackReport(actor, reports[0]!.id)).toBe(true);
+      expect(await store.feedbackReports()).toEqual([]);
       const [rememberReceipt, listReceipt] = await Promise.all([
         configure.claimReceipt(),
         replay.claimReceipt(),

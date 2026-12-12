@@ -7,6 +7,10 @@ import {
   configureModal,
   CONFIGURE_CALLBACK,
   CONFIGURE_ACTION,
+  CommandError,
+  SEND_FEEDBACK_ACTION,
+  FEEDBACK_FORM_CALLBACK,
+  feedbackModal,
   splitPrompt,
   receiptBlocks,
 } from '../src/channel-commands.js';
@@ -34,7 +38,7 @@ function setup() {
     },
     slack: { webClient, receiptWebClient: webClient },
   } as unknown as Installation;
-  const client = new CommandClient('http://unused', 'synthetic');
+  const client = new CommandClient('http://unused', 'synthetic', 'synthetic-adapter');
   const request = vi.spyOn(client, 'request');
   const handler = new ChannelCommandHandler(client, { get: () => installation }, vi.fn());
   const event = {
@@ -220,7 +224,7 @@ describe('private Configure and deterministic routing', () => {
     const { installation, webClient } = setup();
     const warn = vi.fn();
     const handler = new ChannelCommandHandler(
-      new CommandClient('http://unused', 'synthetic'),
+      new CommandClient('http://unused', 'synthetic', 'synthetic-adapter'),
       { get: () => installation },
       warn,
     );
@@ -334,6 +338,204 @@ describe('private Configure and deterministic routing', () => {
     }
   });
 });
+describe('written feedback', () => {
+  type Modal = {
+    callback_id: string;
+    private_metadata: string;
+    title: { text: string };
+    blocks: Array<{
+      block_id?: string;
+      text?: { text: string };
+      element?: { initial_value?: string; max_length?: number; multiline?: boolean };
+    }>;
+  };
+  const click = (container: Record<string, unknown>) => ({
+    type: 'block_actions',
+    team: { id: 'T1' },
+    user: { id: 'U1' },
+    channel: { id: 'C1' },
+    container: { is_ephemeral: true, channel_id: 'C1', ...container },
+    trigger_id: 'trigger',
+    actions: [{ action_id: SEND_FEEDBACK_ACTION, value: 'grant-id' }],
+  });
+  const submission = (text: string) => ({
+    type: 'view_submission',
+    team: { id: 'T1' },
+    user: { id: 'U1' },
+    view: {
+      callback_id: FEEDBACK_FORM_CALLBACK,
+      private_metadata: 'grant-id',
+      state: { values: { feedback: { value: { value: text } } } },
+    },
+  });
+
+  it('answers !feedback with a private Send feedback button in the thread', async () => {
+    const { handler, request, installation, event, webClient } = setup();
+    const ack = vi.fn();
+    request.mockImplementation(async () => {
+      expect(ack).not.toHaveBeenCalled();
+      return { kind: 'feedback', grant: 'grant-id' };
+    });
+    await handler.mention(
+      { ...event, text: '<@UBOT> !feedback slow answers', thread_ts: '1792940000.000001' },
+      'Ev1',
+      installation,
+      ack,
+    );
+    expect(request.mock.calls[0]?.[0]).toBe('execute');
+    expect(ack).toHaveBeenCalledOnce();
+    expect(webClient.chat.postMessage).not.toHaveBeenCalled();
+    const sent = webClient.chat.postEphemeral.mock.calls[0]?.[0];
+    expect(sent).toMatchObject({ channel: 'C1', user: 'U1', thread_ts: '1792940000.000001' });
+    expect(sent.blocks[0].elements[0]).toMatchObject({
+      action_id: SEND_FEEDBACK_ACTION,
+      value: 'grant-id',
+      text: { text: 'Send feedback' },
+    });
+  });
+
+  it('cuts a draft longer than the command limit before asking the admin', async () => {
+    const { handler, request, installation, event } = setup();
+    request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
+    // The cut would split the emoji's surrogate pair; the lone half is dropped.
+    const prefix = '<@UBOT> !feedback ';
+    const text = prefix + 'x'.repeat(16000 - prefix.length - 1) + '😀' + 'y'.repeat(100);
+    await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
+    const sent = request.mock.calls[0]?.[1] as { text: string };
+    expect(sent.text).toHaveLength(15999);
+    expect(sent.text.endsWith('x')).toBe(true);
+  });
+
+  it('opens the prefilled form only from the private entry in its channel', async () => {
+    const { handler, request, installation, webClient } = setup();
+    request.mockResolvedValue({ grant: 'grant-id', draft: 'slow answers' });
+    const ack = vi.fn();
+    expect(
+      await handler.interaction({ type: 'interactive', ack, body: click({}) }, installation),
+    ).toBe(true);
+    expect(request).toHaveBeenCalledWith(
+      'feedback-open',
+      { teamId: 'T1', channelId: 'C1', userId: 'U1', grant: 'grant-id' },
+      1500,
+    );
+    expect(ack).toHaveBeenCalledOnce();
+    const view = webClient.views.open.mock.calls[0]?.[0]?.view as Modal;
+    expect(view.callback_id).toBe(FEEDBACK_FORM_CALLBACK);
+    expect(view.private_metadata).toBe('grant-id');
+    expect(view.blocks.find((b) => b.block_id === 'feedback')?.element?.initial_value).toBe(
+      'slow answers',
+    );
+    request.mockClear();
+    for (const container of [{ is_ephemeral: false }, { channel_id: 'C2' }])
+      await handler.interaction({ type: 'interactive', ack, body: click(container) }, installation);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('tells the requester privately when the entry expired', async () => {
+    const { handler, request, installation, webClient } = setup();
+    request.mockRejectedValue(
+      new CommandError(403, 'This feedback entry expired; send `!feedback` again.'),
+    );
+    const ack = vi.fn();
+    await handler.interaction(
+      { type: 'interactive', ack, body: click({ thread_ts: '1792940000.000001' }) },
+      installation,
+    );
+    expect(ack).toHaveBeenCalledOnce();
+    expect(webClient.views.open).not.toHaveBeenCalled();
+    expect(webClient.chat.postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: 'U1',
+        thread_ts: '1792940000.000001',
+        text: 'This feedback entry expired; send `!feedback` again.',
+      }),
+    );
+  });
+
+  it('cuts a long draft to Slack limits and says so; an empty draft leaves the field empty', () => {
+    const long = feedbackModal({ grant: 'g', draft: 'x'.repeat(3500) }) as Modal;
+    const field = long.blocks.find((b) => b.block_id === 'feedback')!;
+    expect(field.element).toMatchObject({ max_length: 3000, multiline: true });
+    expect(field.element?.initial_value).toHaveLength(3000);
+    expect(long.blocks[0]?.text?.text).toContain('cut to 3,000 characters');
+    expect(long.blocks[0]?.text?.text).toContain('your Slack user, this channel');
+    expect(long.title.text.length).toBeLessThanOrEqual(24);
+    const empty = feedbackModal({ grant: 'g', draft: '' }) as Modal;
+    expect(
+      empty.blocks.find((b) => b.block_id === 'feedback')?.element?.initial_value,
+    ).toBeUndefined();
+    expect(empty.blocks[0]?.text?.text).not.toContain('cut to');
+  });
+
+  it('sends the report, closes the form and thanks the sender privately where they asked', async () => {
+    const { handler, request, installation, webClient } = setup();
+    const ack = vi.fn();
+    request.mockImplementation(async () => {
+      expect(ack).not.toHaveBeenCalled();
+      return { channelId: 'C1', threadTs: '1792940000.000001' };
+    });
+    await handler.interaction(
+      { type: 'interactive', ack, body: submission('line one\nline two') },
+      installation,
+    );
+    expect(request).toHaveBeenCalledWith(
+      'feedback-report',
+      expect.objectContaining({
+        teamId: 'T1',
+        userId: 'U1',
+        grant: 'grant-id',
+        text: 'line one\nline two',
+        deadline: expect.any(Number),
+      }),
+      2200,
+    );
+    expect(ack).toHaveBeenCalledWith();
+    expect(webClient.chat.postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: 'C1',
+        user: 'U1',
+        thread_ts: '1792940000.000001',
+        text: 'Thanks, your feedback was sent.',
+      }),
+    );
+  });
+
+  it('keeps the form open with the refusal or an unknown outcome inline', async () => {
+    const { handler, request, installation, webClient } = setup();
+    const ack = vi.fn();
+    request.mockRejectedValueOnce(new CommandError(400, 'Write your feedback first.'));
+    await handler.interaction({ type: 'interactive', ack, body: submission(' ') }, installation);
+    expect(ack).toHaveBeenCalledWith({
+      response_action: 'errors',
+      errors: { feedback: 'Write your feedback first.' },
+    });
+    request.mockRejectedValueOnce(new Error('timeout'));
+    await handler.interaction({ type: 'interactive', ack, body: submission('x') }, installation);
+    expect(ack).toHaveBeenLastCalledWith({
+      response_action: 'errors',
+      errors: { feedback: expect.stringContaining('stored only once') },
+    });
+    request.mockRejectedValueOnce(new CommandError(500, 'database is locked'));
+    await handler.interaction({ type: 'interactive', ack, body: submission('x') }, installation);
+    expect(ack).toHaveBeenLastCalledWith({
+      response_action: 'errors',
+      errors: { feedback: expect.stringContaining('stored only once') },
+    });
+    expect(webClient.chat.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('shows an upstream failure on open as a retry hint, not its message', async () => {
+    const { handler, request, installation, webClient } = setup();
+    request.mockRejectedValue(new CommandError(502, 'upstream detail'));
+    await handler.interaction({ type: 'interactive', ack: vi.fn(), body: click({}) }, installation);
+    expect(webClient.chat.postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Could not open the feedback form in time; try the button again.',
+      }),
+    );
+  });
+});
+
 describe('receipt reconciliation', () => {
   it('waits for the in-flight receipt attempt when stopping the adapter worker', async () => {
     const { handler, request } = setup();
