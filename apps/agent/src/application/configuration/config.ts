@@ -8,6 +8,7 @@ import {
   type ModelEffort,
   type ResolvedModel,
 } from '../../contracts/model-catalog.js';
+import type { CompiledSkill } from '../../contracts/skills.js';
 import { parseCoordinatorAdminDocument, type CoordinatorAdminDocument } from './admin-document.js';
 
 /** Deployment-owned settings are distinct from the admin's source identity. */
@@ -145,6 +146,7 @@ export function validateCoordinatorConfig(input: CoordinatorConfig): Coordinator
 export interface CoordinatorRunConfiguration {
   config: { version: number; hash: string; adminHash: string };
   tools: import('../../contracts/dto.js').ChannelToolDto[];
+  skills: CompiledSkill[];
   /** Runtime-owned logical-run session pin, populated by the first session ACK. */
   nativeSession?: { id: string; resumed: boolean };
   channel: {
@@ -169,6 +171,11 @@ export function coordinatorRunConfiguration(
   const channel = snapshot.toolAssignments.find(
     (c) => c.teamId === teamId && c.channelId === channelId,
   );
+  const skillsById = new Map(snapshot.skills.map((skill) => [skill.id, skill]));
+  const skills = (channel?.skillIds ?? [])
+    .map((id) => skillsById.get(id))
+    .filter((skill): skill is CompiledSkill => skill !== undefined)
+    .sort((a, b) => a.slug.localeCompare(b.slug));
   return {
     config: { version: config.version, hash: config.hash, adminHash: snapshot.hash },
     channel: {
@@ -183,6 +190,7 @@ export function coordinatorRunConfiguration(
       newThreads: channel?.newThreads ?? false,
     },
     tools: structuredClone(channel?.tools ?? []),
+    skills: structuredClone(skills),
     maxInferenceInvocations: config.execution.maxInferenceInvocations,
   };
 }

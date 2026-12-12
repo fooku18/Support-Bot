@@ -77,7 +77,7 @@ describe('compileDocument', () => {
     for (const action of ['task.start', 'task.read', 'task.steer', 'task.cancel'] as const) {
       expect(allowed(document, action)).toBe(true);
     }
-    // Skills for every channel member; tools only when assigned to the channel.
+    // Tools and skills are denied by default until explicitly assigned.
     expect(
       allowed(document, 'tool.use', undefined, undefined, {
         resourceType: 'tool',
@@ -87,9 +87,9 @@ describe('compileDocument', () => {
     expect(
       allowed(document, 'skill.use', undefined, undefined, {
         resourceType: 'skill',
-        resourceId: 'mr-workflow',
+        resourceId: 'sk-0000000000000001',
       }),
-    ).toBe(true);
+    ).toBe(false);
     // Disabled channel, unknown workspace.
     expect(allowed(document, 'task.start', 'C0OFF')).toBe(false);
     expect(allowed(document, 'task.start', 'C0CHAN2', 'T0GONE')).toBe(false);
@@ -274,12 +274,11 @@ describe('compileDocument tool assignments', () => {
       },
       { workspace: 'T0TEAM1', channels: ['C0CHAN2'], roles: ['user'] },
     ]);
-    // Every person on the list has the same grants: task actions, skills and the channel's tools.
+    // Every person on the list has the same grants: task actions and the channel's tools.
     expect(document.authorizationPolicy.roles).toMatchObject({
       'user-gl-at-cm': {
         grants: [
           { actions: ['task.start', 'task.read', 'task.steer', 'task.cancel'] },
-          { actions: ['skill.use'], resourceType: 'skill', resources: ['*'] },
           {
             actions: ['tool.use'],
             resourceType: 'tool',
@@ -294,15 +293,15 @@ describe('compileDocument tool assignments', () => {
     expect(allowed(document, 'tool.use', 'C0CHAN1', undefined, tool('datadog'))).toBe(false);
     expect(allowed(document, 'mcp.use', 'C0CHAN1', undefined, mcp('atlassian'))).toBe(true);
     expect(allowed(document, 'mcp.use', 'C0CHAN1', undefined, mcp('gitlab'))).toBe(false);
-    // A channel without assignments: task actions and skills, no tool.
+    // A channel without assignments: task actions only, no tool or skill.
     expect(allowed(document, 'task.start', 'C0CHAN2')).toBe(true);
     expect(allowed(document, 'tool.use', 'C0CHAN2', undefined, tool('gitlab'))).toBe(false);
     expect(
       allowed(document, 'skill.use', 'C0CHAN2', undefined, {
         resourceType: 'skill',
-        resourceId: 'mr-workflow',
+        resourceId: 'sk-0000000000000001',
       }),
-    ).toBe(true);
+    ).toBe(false);
     // Assignments cover every enabled channel of paired workspaces, disabled channels none.
     expect(document.toolAssignments.map((row) => row.channelId)).toEqual(['C0CHAN1', 'C0CHAN2']);
     expect(document.toolAssignments[0]?.tools.map((row) => row.kind)).toEqual([
@@ -375,7 +374,7 @@ describe('compileDocument tool assignments', () => {
     // `user` plus 63 tool sets: 64 distinct sets (including the empty one) fit.
     expect(Object.keys(policyOf(compileDocument(12, rows(63))).roles)).toHaveLength(64);
     expect(() => compileDocument(13, rows(64))).toThrow(
-      /65 policy roles \(one policy role per distinct set of assigned tool kinds\).*at most 64/,
+      /65 policy roles \(shared across distinct tool-kind sets, MCP servers and distinct skill sets\).*at most 64/,
     );
   });
 
@@ -637,6 +636,7 @@ describe('document sections', () => {
       'authorizationPolicy',
       'hash',
       'installations',
+      'skills',
       'toolAssignments',
       'version',
     ]);

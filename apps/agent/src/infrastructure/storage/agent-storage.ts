@@ -159,7 +159,11 @@ export function createNativeAgentStorage(pool: Pool) {
    * accepted execution policy, which covers the model. A `!restart` hides the
    * thread's earlier conversations: the first run after it starts a new one
    * (`restarted` until a reply in it was delivered). */
-  async function recordModel(r: IdentityRow, model: ResolvedModel) {
+  async function recordModel(
+    r: IdentityRow,
+    model: ResolvedModel,
+    skillsDigest: string | null = null,
+  ) {
     await pool.query(
       'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
       [r.run_id, `model:${model.key}${model.effort ? `:${model.effort}` : ''}`, r.accepted.userId],
@@ -168,13 +172,21 @@ export function createNativeAgentStorage(pool: Pool) {
     // nor starts the thread's conversation, so it never takes a restart or a
     // model change from the thread's next Slack request.
     if (r.accepted.mention || fixRunSlug(r.accepted.eventId) !== null)
-      return { epoch: `isolated-${r.run_id}`, changed: false, restarted: false };
-    const prefix = `model-conversation:${digest(JSON.stringify(modelConversationIdentity(model)))}:`;
+      return {
+        epoch: `isolated-${r.run_id}`,
+        changed: false,
+        skillsChanged: false,
+        restarted: false,
+      };
+    const modelHash = digest(JSON.stringify(modelConversationIdentity(model)));
+    // No colons in identityPart so `split_part(action, ':', 3)` stays `${epoch}` for `inputReceipts`.
+    const identityPart = skillsDigest ? `${modelHash}+${skillsDigest}` : modelHash;
+    const prefix = `model-conversation:${identityPart}:`;
     async function epochResult(action: string) {
       const [epoch, marker] = action.slice(prefix.length).split(':');
       if (!epoch) fail('execution_policy_changed_start_fresh');
-      if (marker !== 'changed' && marker !== 'restarted')
-        return { epoch, changed: false, restarted: false };
+      if (marker !== 'changed' && marker !== 'skills' && marker !== 'restarted')
+        return { epoch, changed: false, skillsChanged: false, restarted: false };
       // Keep the notice pending across suspension and failed first attempts,
       // until a completed reply in the epoch has retained it.
       const { rowCount } = await pool.query(
@@ -187,6 +199,7 @@ export function createNativeAgentStorage(pool: Pool) {
       return {
         epoch,
         changed: marker === 'changed' && !rowCount,
+        skillsChanged: marker === 'skills' && !rowCount,
         restarted: marker === 'restarted' && !rowCount,
       };
     }
@@ -213,6 +226,10 @@ export function createNativeAgentStorage(pool: Pool) {
     );
     const last = previous.rows[0]?.action;
     const sameConversation = last?.startsWith(prefix) ?? false;
+    const sameModel =
+      Boolean(last) &&
+      (last!.startsWith(`model-conversation:${modelHash}:`) ||
+        last!.startsWith(`model-conversation:${modelHash}+`));
     // The route's answer, or the pressed Create MR button, already said what starts.
     const expected = routedFrom(r.accepted.eventId) !== null || isChangeEvent(r.accepted.eventId);
     const restarted =
@@ -225,17 +242,51 @@ export function createNativeAgentStorage(pool: Pool) {
           )
         ).rowCount,
       );
-    const nextAction = sameConversation
-      ? last!
-      : prefix +
-        r.run_id +
-        (last && !expected ? ':changed' : restarted && !expected ? ':restarted' : '');
+    const marker =
+      expected || sameConversation
+        ? ''
+        : last
+          ? sameModel
+            ? ':skills'
+            : ':changed'
+          : restarted
+            ? ':restarted'
+            : '';
+    const nextAction = sameConversation ? last! : prefix + r.run_id + marker;
     await pool.query('INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3)', [
       r.run_id,
       nextAction,
       r.accepted.userId,
     ]);
     return epochResult(nextAction);
+  }
+  async function recordLoadedSkill(
+    r: IdentityRow,
+    epoch: string,
+    skillId: string,
+    skillDigest: string,
+  ) {
+    await pool.query(
+      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+      [r.run_id, `skill-loaded:${epoch}:${skillId}:${skillDigest}`, r.accepted.userId],
+    );
+  }
+  async function listLoadedSkills(taskKey: string, epoch: string): Promise<Map<string, string>> {
+    const prefix = `skill-loaded:${epoch}:`;
+    const { rows } = await pool.query<{ action: string }>(
+      `SELECT a.action FROM native_agents.requests r
+       JOIN native_agents.actions a ON a.run_id=r.run_id
+       WHERE r.task_key=$1 AND a.action LIKE $2`,
+      [taskKey, `${prefix}%`],
+    );
+    const loaded = new Map<string, string>();
+    for (const row of rows) {
+      const rest = row.action.slice(prefix.length);
+      const sep = rest.indexOf(':');
+      if (sep <= 0) continue;
+      loaded.set(rest.slice(0, sep), rest.slice(sep + 1));
+    }
+    return loaded;
   }
   /** Whether `!mute` silences the thread's unprompted replies. */
   async function threadMuted(db: Pick<PoolClient, 'query'>, taskKey: string) {
@@ -422,6 +473,8 @@ export function createNativeAgentStorage(pool: Pool) {
     stopped,
     admit,
     recordModel,
+    recordLoadedSkill,
+    listLoadedSkills,
     threadMuted,
     threadSeenThrough,
     recordThreadSeen,

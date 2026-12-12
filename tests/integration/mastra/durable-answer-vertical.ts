@@ -60,6 +60,10 @@ import { recordPlanConfirmation } from '../../../apps/agent/src/domain/sandbox/p
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
+import { createNativeAgentAuthority } from '../../../apps/agent/src/application/agent-authority.js';
+import { createNativeStudio } from '../../../apps/agent/src/application/studio.js';
+import { NATIVE_AGENT_ID } from '../../../apps/agent/src/mastra/agents/coding.js';
+import { skillContentDigest } from '../../../apps/agent/src/contracts/skills.js';
 import {
   cancelCurrentRun,
   retryableFix,
@@ -149,6 +153,16 @@ let channelModel: string | null = null;
 let channelPrompt: string | null = null;
 let channelEffort: string | null = null;
 let globalAdmission = 5;
+let channelSkills: Array<{
+  id: string;
+  teamId: string;
+  slug: string;
+  description: string;
+  instructions: string;
+  scope: 'all_channels' | 'selected_channels';
+  enabled: boolean;
+}> = [];
+let channelSkillLinks: Array<{ teamId: string; channelId: string; skillId: string }> = [];
 function configuration() {
   const document = compileDocument(revision++, {
     installations: [
@@ -188,6 +202,7 @@ function configuration() {
     ...(phase.startsWith('mcp')
       ? { mcpAssignments: new Map([['TDURABLE/CDURABLE', mcpFixture.assigned]]) }
       : {}),
+    ...(phase === 'skills' ? { skills: channelSkills, channelSkills: channelSkillLinks } : {}),
     toolInstances: [
       ...(phase.startsWith('mcp')
         ? [
@@ -506,6 +521,57 @@ const peer = http.createServer(async (req, res) => {
         discoveryState.assigned = false;
       }
     }
+  } else if (phase === 'skills') {
+    const lastMsg = body.messages.at(-1);
+    const lastContent = Array.isArray(lastMsg?.content) ? lastMsg.content : [];
+    const toolResult = lastContent.find((part: any) => part.type === 'tool_result');
+    const lastText = JSON.stringify(lastMsg?.content ?? '');
+    if (toolResult) {
+      const resultText =
+        typeof toolResult.content === 'string'
+          ? toolResult.content
+          : JSON.stringify(toolResult.content);
+      if (
+        prompt.includes('THEN_ASK') &&
+        !prompt.includes('ANSWER_TARGET') &&
+        !prompt.includes('ask-skill-1')
+      ) {
+        content = [
+          {
+            type: 'tool_use',
+            id: 'ask-skill-1',
+            name: 'ask_user',
+            input: { question: 'Proceed with loaded skill?' },
+          },
+        ];
+        reason = 'tool_use';
+      } else {
+        content = [{ type: 'text', text: `SKILL_LOADED:${resultText}` }];
+      }
+    } else if (lastText.includes('LOAD_SKILL:')) {
+      const slug = lastText.match(/LOAD_SKILL:([a-z0-9-]+)/)?.[1] ?? 'deploy-check';
+      content = [
+        {
+          type: 'tool_use',
+          id: `skill-call-${gatewayCalls}`,
+          name: 'load_skill',
+          input: { slug },
+        },
+      ];
+      reason = 'tool_use';
+    } else if (lastText.includes('CALL_TOOL_AFTER_SKILL')) {
+      content = [
+        {
+          type: 'tool_use',
+          id: `skill-followup-tool-${gatewayCalls}`,
+          name: 'search_tools',
+          input: { query: 'get_project' },
+        },
+      ];
+      reason = 'tool_use';
+    } else {
+      content = [{ type: 'text', text: 'SKILL_PLAIN_ANSWER' }];
+    }
   } else if (phase === 'explore' && prompt.includes('EXPLORE_PLAIN')) {
     content = [{ type: 'text', text: 'PLAIN_ANSWER_115' }];
   } else if (phase === 'explore' && prompt.includes('EXPLORE_REPO')) {
@@ -731,7 +797,7 @@ const stopPoller = new CiWatchPoller({
 });
 const stopReports: string[] = [];
 const originalRequests = new Map<string, string>();
-const service = createNativeAgentService({
+const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
   ...(['interrupt', 'inspect-interrupted'].includes(phase)
     ? {
@@ -981,7 +1047,8 @@ const service = createNativeAgentService({
   limits: phase.startsWith('length-')
     ? { outputTokens: 256, maxSteps: 14, timeoutMs: 180000 }
     : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
-});
+};
+const service = createNativeAgentService(serviceOptions);
 const app = startNativeAgentServer({
   agents: service,
   host: '127.0.0.1',
@@ -4832,6 +4899,359 @@ try {
       );
       assert.equal(gatewayCalls, calls);
       return { runId: h.runId, policyChangeDenied: true };
+    });
+  } else if (phase === 'skills') {
+    const skillId = 'sk-0000000000000001';
+    const resetSkill = (instructions = 'Verify canary metrics first.', enabled = true) => {
+      channelSkills = [
+        {
+          id: skillId,
+          teamId: 'TDURABLE',
+          slug: 'deploy-check',
+          description: 'Canary checks',
+          instructions,
+          scope: 'selected_channels',
+          enabled,
+        },
+      ];
+      channelSkillLinks = [{ teamId: 'TDURABLE', channelId: 'CDURABLE', skillId }];
+    };
+
+    await check('skills-catalog-load-and-persist', async () => {
+      resetSkill();
+      channelPrompt = 'CHANNEL_PROMPT_115.';
+      try {
+        const input = makeInput('LOAD_SKILL:deploy-check', '1794740060.100001', 'skills-load');
+        const result = (await startAndWait(input)) as any;
+        assert.match(result.text, /Verify canary metrics first\./);
+        assert.match(result.text, /<skill slug="deploy-check">/);
+        const req = recorded.at(-2) as any;
+        const systemText = JSON.stringify(req.system ?? '');
+        assert(systemText.includes('<available_skills>'));
+        assert(systemText.includes('deploy-check: Canary checks'));
+        assert(
+          systemText.indexOf('CHANNEL_PROMPT_115.') < systemText.indexOf('<available_skills>'),
+        );
+        assert(
+          systemText.indexOf('<available_skills>') < systemText.indexOf('TRUSTED_CHANNEL_115'),
+        );
+        assert((req.tools ?? []).some((t: any) => t.name === 'load_skill'));
+        const actions = (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'skill-loaded:%'",
+            [result.runId],
+          )
+        ).rows.map((r: { action: string }) => r.action);
+        const expectedDigest = skillContentDigest({
+          id: skillId,
+          slug: 'deploy-check',
+          description: 'Canary checks',
+          instructions: 'Verify canary metrics first.',
+        });
+        assert.equal(actions.length, 1);
+        assert(
+          actions[0]!.endsWith(`:${skillId}:${expectedDigest}`),
+          `unexpected skill-loaded action: ${actions[0]}`,
+        );
+        return { runId: result.runId, action: actions[0] };
+      } finally {
+        channelPrompt = null;
+      }
+    });
+
+    await check('skills-mid-run-revocation-and-resume-revocation', async () => {
+      resetSkill();
+      const midCalls = gatewayCalls;
+      duringModel = () => {
+        channelSkills[0]!.enabled = false;
+      };
+      const midInput = makeInput(
+        'LOAD_SKILL:deploy-check',
+        '1794740060.100002',
+        'skills-mid-revoke',
+      );
+      const midResult = (await startAndWait(midInput)) as any;
+      assert.equal(midResult.uncertain, true, JSON.stringify(midResult));
+      assert.equal(gatewayCalls, midCalls + 1, 'must fail closed without extra model steps');
+      assert(
+        warnings.some(
+          (w) =>
+            w.includes(midResult.runId) &&
+            (w.includes('authorization_revoked') || w.includes('skill_binding_revoked')),
+        ),
+        JSON.stringify(warnings.slice(-6)),
+      );
+      assert.equal(
+        (
+          await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [
+            midResult.runId,
+          ])
+        ).rowCount,
+        0,
+      );
+
+      // Suspend after loading a skill, then edit body before resume: must fail with fresh-start.
+      resetSkill('Verify canary metrics first.');
+      const askInput = makeInput(
+        'LOAD_SKILL:deploy-check THEN_ASK',
+        '1794740060.100003',
+        'skills-resume-edit',
+      );
+      const suspended = (await startAndWait(askInput)) as any;
+      assert(suspended.suspended?.toolCallId, JSON.stringify(suspended));
+      const beforeResumeCalls = gatewayCalls;
+      resetSkill('Verify canary metrics v2.');
+      await assert.rejects(
+        () =>
+          service.resume(
+            suspended.runId,
+            'UOWNER',
+            suspended.owner,
+            suspended.suspended.toolCallId,
+            'ANSWER_TARGET',
+          ),
+        /execution_policy_changed_start_fresh/,
+      );
+      assert.equal(gatewayCalls, beforeResumeCalls);
+
+      // Resume with unchanged skill, then revoke during resumed segment before next dispatch.
+      resetSkill('Verify canary metrics first.');
+      const askInput2 = makeInput(
+        'LOAD_SKILL:deploy-check THEN_ASK',
+        '1794740060.100004',
+        'skills-resume-mid-revoke',
+      );
+      const suspended2 = (await startAndWait(askInput2)) as any;
+      assert(suspended2.suspended?.toolCallId, JSON.stringify(suspended2));
+      duringModel = () => {
+        channelSkills[0]!.enabled = false;
+      };
+      const resumeMidCalls = gatewayCalls;
+      await service.resume(
+        suspended2.runId,
+        'UOWNER',
+        suspended2.owner,
+        suspended2.suspended.toolCallId,
+        'ANSWER_TARGET',
+      );
+      await assert.rejects(
+        () => service.result(suspended2.runId, 'UOWNER', suspended2.owner),
+        /authorization_revoked|skill_binding_revoked/,
+      );
+      assert.equal(gatewayCalls, resumeMidCalls + 1);
+      assert.equal(
+        (
+          await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [
+            suspended2.runId,
+          ])
+        ).rowCount,
+        0,
+      );
+      return { midRevoked: true, resumeEditRefused: true, resumeMidRevoked: true };
+    });
+
+    await check(
+      'skills-same-epoch-followup-inherits-loaded-skill-and-enforces-revocation',
+      async () => {
+        resetSkill();
+        const first = makeInput(
+          'LOAD_SKILL:deploy-check',
+          '1794740060.100005',
+          'skills-followup-1',
+        );
+        const r1 = (await startAndWait(first)) as any;
+        assert.match(r1.text, /Verify canary metrics first\./);
+        assert.equal(((await adapter.deliver(wireArgs(r1))) as any).outcome, 'delivered');
+
+        const callsBefore = gatewayCalls;
+        duringModel = () => {
+          channelSkills[0]!.enabled = false;
+        };
+        const second = {
+          ...first,
+          eventId: 'skills-followup-2-' + caseId,
+          messageTs: baseTs + '.100006',
+          text: 'CALL_TOOL_AFTER_SKILL',
+          canonicalText: 'CALL_TOOL_AFTER_SKILL',
+        };
+        const secondResult = (await startAndWait(second)) as any;
+        assert.equal(secondResult.uncertain, true, JSON.stringify(secondResult));
+        assert.equal(
+          gatewayCalls,
+          callsBefore + 1,
+          'inherited skill revocation must block tool dispatch',
+        );
+        assert(
+          warnings.some(
+            (w) =>
+              w.includes(secondResult.runId) &&
+              (w.includes('authorization_revoked') || w.includes('skill_binding_revoked')),
+          ),
+          JSON.stringify(warnings.slice(-6)),
+        );
+        return { inheritedRevoked: true };
+      },
+    );
+
+    await check('skills-epoch-rotation-notices-and-input-receipts', async () => {
+      channelSkills = [];
+      channelSkillLinks = [];
+      channelModel = null;
+      const rootTs = '1794740060.100010';
+      const turn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, rootTs, `skills-rot-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        const r = (await startAndWait(input)) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        const actionRow = (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+            [r.runId],
+          )
+        ).rows[0] as { action: string };
+        const reqRow = (
+          await pool.query(
+            'SELECT execution_policy_hash FROM native_agents.requests WHERE run_id=$1',
+            [r.runId],
+          )
+        ).rows[0] as { execution_policy_hash: string };
+        return { input, r, action: actionRow.action, hash: reqRow.execution_policy_hash };
+      };
+
+      // 1. Baseline with zero skills: bare modelHash prefix (no '+').
+      const t1 = await turn('100010', 'BASE_TURN');
+      assert(!t1.action.includes('+'), t1.action);
+      assert(!t1.r.text.includes("channel's skills changed"));
+
+      // 2. First skill assignment -> rotates epoch with :skills notice, preserves field 3 as epoch.
+      resetSkill('Step one.');
+      const t2 = await turn('100011', 'ASSIGN_SKILL');
+      assert(t2.action.includes('+'), t2.action);
+      assert(t2.action.endsWith(':skills'), t2.action);
+      const epoch2 = t2.action.split(':')[2]!;
+      assert.notEqual(epoch2, t1.action.split(':')[2]);
+      assert(
+        t2.r.text.startsWith(
+          "This channel's skills changed. This reply starts a fresh model conversation in this thread.",
+        ),
+        t2.r.text,
+      );
+      assert(!t2.r.text.includes('selected model changed'));
+      // Verify inputReceipts' split_part(action, ':', 3) predicate extracts epoch2 cleanly on '+' prefix.
+      const epochMatch = (
+        await pool.query(
+          "SELECT split_part(action, ':', 3) AS epoch FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+          [t2.r.runId],
+        )
+      ).rows[0] as { epoch: string };
+      assert.equal(epochMatch.epoch, epoch2);
+
+      // 3. Body-only edit -> execution_policy_hash changes & rotates epoch with :skills notice.
+      resetSkill('Step one revised.');
+      const t3 = await turn('100012', 'BODY_EDIT');
+      assert.notEqual(t3.hash, t2.hash);
+      assert(t3.action.endsWith(':skills'), t3.action);
+      assert.notEqual(t3.action.split(':')[2], epoch2);
+      assert(t3.r.text.includes("This channel's skills changed."));
+
+      // 4. Simultaneous model + skill change -> :changed (model notice wins).
+      channelModel = 'alt';
+      resetSkill('Step one with alt model.');
+      const t4 = await turn('100013', 'BOTH_CHANGED');
+      assert(t4.action.endsWith(':changed'), t4.action);
+      assert(t4.r.text.includes('The selected model changed'));
+      assert(!t4.r.text.includes("channel's skills changed"));
+
+      // 5. Final skill removal -> rotates with :skills and returns to bare modelHash (no '+').
+      channelSkills = [];
+      channelSkillLinks = [];
+      const t5 = await turn('100014', 'REMOVE_FINAL');
+      assert(!t5.action.includes('+'), t5.action);
+      assert(t5.action.endsWith(':skills'), t5.action);
+      assert(t5.r.text.includes("This channel's skills changed."));
+
+      // 6. Pending !restart + skill change -> :restarted takes precedence.
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', rootTs, 'skills-rot-restart'),
+          messageTs: `${baseTs}.100015`,
+        },
+        'restart',
+      );
+      resetSkill('After restart.');
+      const t6 = await turn('100016', 'AFTER_RESTART');
+      assert(t6.action.endsWith(':restarted'), t6.action);
+      assert(!t6.r.text.includes("This channel's skills changed."));
+      channelModel = null;
+      return { rotated: 5 };
+    });
+
+    await check('skills-studio-parity-and-excluded-runs', async () => {
+      resetSkill('Studio canary procedure.');
+      let studioCfg = configuration();
+      const studioIdentity = makeInput('studio', '1794740060.100020', 'studio-skills');
+      const studio = await createNativeStudio({
+        service: {
+          ...serviceOptions,
+          configuration: async () => studioCfg,
+        },
+        identity: studioIdentity,
+        authority: async () => {},
+        port: 0,
+      });
+      try {
+        const agent = studio.mastra.getAgent(NATIVE_AGENT_ID);
+        const reply = await agent.generate('LOAD_SKILL:deploy-check');
+        assert.match(reply.text, /Studio canary procedure\./);
+        const req = recorded.at(-2) as any;
+        assert(JSON.stringify(req.system ?? '').includes('<available_skills>'));
+        assert((req.tools ?? []).some((t: any) => t.name === 'load_skill'));
+        // Live revocation in Studio fails closed.
+        channelSkills[0]!.enabled = false;
+        studioCfg = configuration();
+        await assert.rejects(() => agent.generate('LOAD_SKILL:deploy-check'));
+      } finally {
+        await studio.close();
+      }
+
+      // Excluded runs: GitLab mention and CI repair get neither catalog nor load_skill.
+      resetSkill('Excluded run procedure.');
+      const mentionInput = {
+        ...makeInput('MENTION_NO_SKILLS', '1794740060.100021', 'skills-excluded-mention'),
+        mention: {
+          host: 'gitlab.synthetic.invalid',
+          projectId: 117,
+          mrIid: 1,
+          noteId: 10,
+          discussionId: 'disc-1',
+          userId: 42,
+          username: 'dev',
+          assignmentId: 'ti_1150000000000001',
+          targetBranch: 'main',
+        },
+      };
+      const mentionDef = await createNativeAgentAuthority(serviceOptions, {} as never).definition(
+        mentionInput,
+        configuration(),
+      );
+      assert.deepEqual(mentionDef.skills, []);
+      assert.equal(mentionDef.skillsDigest, null);
+      assert(!mentionDef.instructions.includes('<available_skills>'));
+
+      const repairInput = {
+        ...makeInput('REPAIR_NO_SKILLS', '1794740060.100022', 'skills-excluded-repair'),
+        eventId: 'ci-fix:group__app:101',
+      };
+      const repairDef = await createNativeAgentAuthority(serviceOptions, {} as never).definition(
+        repairInput,
+        configuration(),
+      );
+      assert.deepEqual(repairDef.skills, []);
+      assert.equal(repairDef.skillsDigest, null);
+      assert(!repairDef.instructions.includes('<available_skills>'));
+      return { studioParity: true, excludedRuns: ['mention', 'ci-fix'] };
     });
   } else {
     await check('native-agent-answer-via-actual-app-transport-and-slack-bytes', async () => {
