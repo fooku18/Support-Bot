@@ -2155,6 +2155,20 @@ describe('native source authority', () => {
     fixtures.installation = { identity: installation.identity, slack: { ...installation.slack } };
     expect(await check({}, true)).toBe(200);
     expect(replies).toHaveBeenCalledTimes(3);
+    expect([await check(MENTION, true), await check(MENTION, true)]).toEqual([200, 200]);
+    expect(replies).toHaveBeenCalledTimes(5);
+  });
+
+  it('reuses a confirmed check no longer than the membership it rests on', async () => {
+    const { members, check } = await stepChecks(['U1']);
+    expect(await check()).toBe(200);
+    const confirmed = Date.now();
+    vi.setSystemTime(confirmed + 55_000);
+    expect(await check({}, true)).toBe(200);
+    expect(members).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(confirmed + 60_001);
+    expect(await check({}, true)).toBe(200);
+    expect(members).toHaveBeenCalledTimes(2);
   });
 
   it('admits a check across a trusted-sender update and refuses one across a new Slack client', async () => {

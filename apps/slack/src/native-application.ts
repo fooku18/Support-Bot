@@ -416,11 +416,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return { installation, channelId, userId };
   }
   const stepMembers = new Map<string, number>();
+  const memberKey = (identity: TaskIdentity & { userId: string }) =>
+    `${identity.teamId}:${identity.installationId}:${identity.channelId}:${identity.userId}`;
   async function stepMember(
     installation: Installation,
     identity: TaskIdentity & { userId: string },
   ) {
-    const key = `${identity.teamId}:${identity.installationId}:${identity.channelId}:${identity.userId}`;
+    const key = memberKey(identity);
     const now = Date.now();
     if ((stepMembers.get(key) ?? 0) > now) return true;
     stepMembers.delete(key);
@@ -502,13 +504,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         : new Error('source/root authority unavailable');
     return { installation, source, deleted };
   }
-  const stepAuthorities = new Map<
-    string,
-    { until: number; installation: Installation; deleted: boolean }
-  >();
+  const stepAuthorities = new Map<string, { until: number; installation: Installation }>();
   async function stepAuthority(
     identity: TaskIdentity & { userId: string; messageTs?: string; authorBotId?: string | null },
-    strict: boolean,
   ) {
     const key = JSON.stringify([
       identity.teamId,
@@ -518,7 +516,6 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       identity.messageTs ?? null,
       identity.userId,
       identity.authorBotId ?? null,
-      strict,
     ]);
     const now = Date.now();
     const confirmed = stepAuthorities.get(key);
@@ -527,14 +524,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       confirmed.until > now &&
       sameInstallation(resolve(identity), confirmed.installation)
     )
-      return confirmed;
+      return;
     stepAuthorities.delete(key);
-    const { installation, deleted } = await authority(identity, true, strict);
+    const { installation } = await authority(identity, true);
     if (stepAuthorities.size >= STEP_MEMBERSHIP_ENTRIES)
       for (const [k, entry] of stepAuthorities) if (entry.until <= now) stepAuthorities.delete(k);
-    const entry = { until: now + STEP_AUTHORITY_MS, installation, deleted };
-    stepAuthorities.set(key, entry);
-    return entry;
+    const until = Math.min(now + STEP_AUTHORITY_MS, stepMembers.get(memberKey(identity)) ?? now);
+    stepAuthorities.set(key, { until, installation });
   }
   function recoverStatus(
     runId: string,
@@ -694,7 +690,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // A mention run's: a deleted request (a tombstone) has no authority
         // any more. Any other run's check passes it as before.
         const mention = typeof body?.mention === 'object' && body.mention !== null;
-        if ((await stepAuthority(body, mention)).deleted && mention) throw new AuthorityDenied();
+        if (!mention) await stepAuthority(body);
+        else if ((await authority(body, true, true)).deleted) throw new AuthorityDenied();
         result = { ok: true };
       } else if (req.url === '/native-authority/studio') {
         // Studio has a local conversation and no Slack source message.

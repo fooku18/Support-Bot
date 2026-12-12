@@ -324,7 +324,8 @@ settings it was accepted with. Authorization changes apply immediately.
   input receipts. Every execution step, notice and delivery checks it again.
   An execution step's Slack check reuses a membership the adapter confirmed
   in the last 60 s and a check of the same request confirmed in the last
-  10 s, so a run's several checks per step stay under Slack's rate limit.
+  10 s, never past that membership, so a run's several checks per step stay
+  under Slack's rate limit. A mention run's check is always fresh.
   A run refused during execution posts nothing to the revoked recipient and
   retains nothing; the agent logs `native run refused run_id=… reason=<code>`.
   An answer whose recipient is refused at delivery time is **withheld** for
