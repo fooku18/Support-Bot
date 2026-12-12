@@ -130,7 +130,10 @@ model: the request turns thinking off. `web_fetch(url, question)` then returns
 the reader model's answer to one question, not the page. It fails unless the
 API itself reports the requested page as retrieved. The URL and the question go
 to Google; pages behind a login or in a private network cannot be read. Reader
-requests are not in the cost ledger. Configure either this or the web runtime.
+requests are not in the cost ledger. HTTP 429, 502 and 503 from the reader are
+retried after 1 s and 3 s, or later when `Retry-After` asks for it. The whole
+call, waits included, ends after 45 s; a wait that would pass that ends it at
+once. Configure either this or the web runtime.
 On the Compose stack, `native-deployment.mjs` selects
 `deploy/compose.web-reader.yaml` in gateway mode when `NATIVE_WEB_FETCH_MODEL`
 is set: the key comes only from `NATIVE_WEB_FETCH_API_KEY_FILE` as a Compose
