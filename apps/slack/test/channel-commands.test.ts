@@ -430,6 +430,17 @@ describe('written feedback', () => {
     const literal = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
     expect(literal).toHaveLength(16000);
     expect(await send(literal + ' more')).toBe(literal.slice(0, -1));
+    // The cut lands in the whitespace after such text, with a label and CRLF.
+    const labelled = '<@UBOT> !feedback '.padEnd(15972, 'x') + '\r\nSent using <@UAPP|App>';
+    expect(labelled).toHaveLength(15996);
+    const spaced = labelled + '\r\n  ' + 'y'.repeat(50);
+    expect(spaced.slice(0, 16000).trimEnd()).toBe(labelled);
+    expect(await send(spaced)).toBe(labelled.slice(0, -1));
+    // A message at the limit is sent unchanged, even with an attribution.
+    const atLimit = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
+    request.mockClear();
+    await handler.mention({ ...event, text: atLimit }, 'Ev1', installation, vi.fn());
+    expect((request.mock.calls[0]?.[1] as { text: string }).text).toBe(atLimit);
     // Two attributions: only the app's own last one is removed.
     const twice = '<@UBOT> !feedback '.padEnd(15970, 'x') + ' *Sent using* <@UAPP>';
     expect(await send(twice + attribution)).toBe(twice.slice(0, -1));
