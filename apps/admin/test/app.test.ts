@@ -34,6 +34,12 @@ async function listen(
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }
 
+const cookieOf = (response: Response, name: string) =>
+  response.headers
+    .getSetCookie()
+    .map((line) => line.split(';')[0]!)
+    .find((pair) => pair.startsWith(`${name}=`))!;
+
 async function fakeSlack(): Promise<Fake> {
   const calls: string[] = [];
   const memberChannels = new Set(['C0GENERAL']);
@@ -181,6 +187,31 @@ describe('admin app', () => {
         ...(etag === undefined ? {} : { 'if-none-match': etag }),
       },
     });
+
+  async function startSso() {
+    const idp = await fakeOidc();
+    config.oidc = {
+      issuer: idp.issuer,
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+      emailDomains: ['example.com'],
+    };
+    const sso = createApp({
+      config,
+      store,
+      slack: new SlackApi({ apiUrl: slack.url }),
+      log: () => undefined,
+    });
+    const started = await listen(sso);
+    const request = (path: string, cookie = '', body?: Record<string, string>) =>
+      fetch(`${started.url}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        redirect: 'manual',
+        headers: { 'x-forwarded-proto': 'https', cookie },
+        ...(body === undefined ? {} : { body: new URLSearchParams(body) }),
+      });
+    return { idp, sso, started, request };
+  }
 
   async function pair(): Promise<void> {
     const { url } = (await (await api('/installations/authorize', 'POST')).json()) as {
@@ -850,30 +881,7 @@ describe('admin app', () => {
 
   it('signs members in through single sign-on with guest rights under their email', async () => {
     await pair();
-    const idp = await fakeOidc();
-    config.oidc = {
-      issuer: idp.issuer,
-      clientId: idp.clientId,
-      clientSecret: idp.clientSecret,
-      emailDomains: ['example.com'],
-    };
-    const sso = createApp({
-      config,
-      store,
-      slack: new SlackApi({ apiUrl: slack.url }),
-      log: () => undefined,
-    });
-    const started = await listen(sso);
-    const get = (path: string, cookie = '') =>
-      fetch(`${started.url}${path}`, {
-        redirect: 'manual',
-        headers: { 'x-forwarded-proto': 'https', cookie },
-      });
-    const cookieOf = (response: Response, name: string) =>
-      response.headers
-        .getSetCookie()
-        .map((line) => line.split(';')[0]!)
-        .find((pair) => pair.startsWith(`${name}=`))!;
+    const { idp, sso, started, request: get } = await startSso();
     const begin = async () => {
       const start = await get('/login/oidc');
       expect(start.status).toBe(303);
@@ -942,9 +950,9 @@ describe('admin app', () => {
       expect((await get('/admins', cookie)).headers.get('location')).toBe('/login');
       for (const path of ['/tokens', '/workspaces/T0TEAM1/tools'])
         expect((await post(path, {})).status).toBe(401);
-      config.oidc.emailDomains = ['example.org'];
+      config.oidc!.emailDomains = ['example.org'];
       expect((await get('/workspaces', cookie)).headers.get('location')).toBe('/login');
-      config.oidc.emailDomains = ['example.com'];
+      config.oidc!.emailDomains = ['example.com'];
       const out = await post('/logout', {});
       expect(out.headers.get('location')).toBe('/login');
       expect(cookieOf(out, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
@@ -993,32 +1001,7 @@ describe('admin app', () => {
     await store.setWorkspacePrompt('test', 'T0TEAM1', 'Answer in <German>.');
     await store.setWorkspaceModel('test', 'T0TEAM1', 'opus', config.models!.keys);
     await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
-    const idp = await fakeOidc();
-    config.oidc = {
-      issuer: idp.issuer,
-      clientId: idp.clientId,
-      clientSecret: idp.clientSecret,
-      emailDomains: ['example.com'],
-    };
-    const sso = createApp({
-      config,
-      store,
-      slack: new SlackApi({ apiUrl: slack.url }),
-      log: () => undefined,
-    });
-    const started = await listen(sso);
-    const request = (path: string, cookie: string, body?: Record<string, string>) =>
-      fetch(`${started.url}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        redirect: 'manual',
-        headers: { 'x-forwarded-proto': 'https', cookie },
-        ...(body === undefined ? {} : { body: new URLSearchParams(body) }),
-      });
-    const cookieOf = (response: Response, name: string) =>
-      response.headers
-        .getSetCookie()
-        .map((line) => line.split(';')[0]!)
-        .find((pair) => pair.startsWith(`${name}=`))!;
+    const { idp, started, request } = await startSso();
     const csrfOf = async (path: string, cookie: string) =>
       /name="csrf" value="([^"]+)"/.exec(await (await request(path, cookie)).text())![1]!;
     try {
@@ -1082,9 +1065,13 @@ describe('admin app', () => {
       const page = async (path: string) => (await request(path, admin)).text();
       const defaults = await page(`${team}/defaults`);
       expect(defaults).not.toContain('Only admins can change these.');
-      for (const action of ['tools/model', 'tools/prompt', 'trusted-senders/B0ALERT/delete'])
+      for (const action of [
+        'tools/model',
+        'tools/prompt',
+        'trusted-senders',
+        'trusted-senders/B0ALERT/delete',
+      ])
         expect(defaults).toContain(`action="${team}/${action}"`);
-      expect(defaults).toMatch(/action="\/workspaces\/T0TEAM1\/trusted-senders"/);
       expect(defaults).toMatch(/href="\/workspaces\/T0TEAM1\/defaults"\s+aria-current="page"/);
       const tools = await page(`${team}/tools`);
       expect(tools).not.toContain(`action="${team}/tools/model"`);
