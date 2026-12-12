@@ -242,11 +242,11 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** Open the settings UI, choose **Sign in with single sign-on** on the sign-in page, and sign in at the identity provider.
 - **Source of truth.** [Sign in](application-settings.md#sign-in) · [Settings deployment](settings-deployment.md).
 - **Prerequisites.** An OpenID Connect client registered with the redirect URI `<ADMIN_PUBLIC_URL>/login/oidc/callback`, and the four `ADMIN_OIDC_*` variables on the settings service.
-- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/oidc.test.ts test/config.test.ts` covers the code flow against a fake identity provider, every refused token and the configuration rules. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "single sign-on"` covers sign-in, member rights, audit attribution, domain removal and sign-out. [OIDC tests](../apps/admin/test/oidc.test.ts) · [App tests](../apps/admin/test/app.test.ts)
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/oidc.test.ts test/config.test.ts` covers the code flow against a fake identity provider, every refused token and the configuration rules. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "single sign-on"` covers sign-in, member rights, audit attribution, domain removal and sign-out, promoting and disabling accounts and `ADMIN_PASSWORD_LOGIN=false`. [OIDC tests](../apps/admin/test/oidc.test.ts) · [App tests](../apps/admin/test/app.test.ts)
 
   **Live acceptance.** No gateway scenario applies. Record a manual sign-in against the deployment's identity provider.
 
-- **Observable success.** The member lands on the overview with their email in the header, can change a channel's settings, and the audit log names `sso:<email>`.
+- **Observable success.** The member lands on the overview with their email in the header, can change a channel's settings, and the audit log names `sso:<email>`. **Accounts** lists them as a member until an administrator chooses **Make admin**.
 - **Boundaries.** A failed attempt shows only "Single sign-on failed"; the settings log line `single sign-on refused reason=<reason>` names the cause. Members never manage accounts, API tokens, tool connections or MCP servers, and never change the workspace defaults or trusted bot senders, remove a workspace or reset a saved channel (`403`). [Member rights](application-settings.md#sign-in)
 
 ### Set the defaults every channel starts from

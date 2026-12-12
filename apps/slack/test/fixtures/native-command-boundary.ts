@@ -208,6 +208,7 @@ try {
     models: { keys: ['sonnet', 'opus'], defaultKey: 'sonnet' },
     studioUrl: null,
     uiLoginRequired: true,
+    passwordLogin: true,
     oidc: null,
     costRetentionDays: 400,
   };

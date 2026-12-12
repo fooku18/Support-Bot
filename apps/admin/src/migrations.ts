@@ -108,6 +108,14 @@ CREATE TABLE channel_webhook_deliveries (
 CREATE INDEX channel_webhook_deliveries_by_webhook ON channel_webhook_deliveries(webhook_id, received_at)`);
     },
   },
+  {
+    name: '0018-account-roles',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`ALTER TABLE admin_users ADD COLUMN admin ${integer} NOT NULL DEFAULT 1;
+ALTER TABLE admin_users ADD COLUMN last_login_at ${integer}`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

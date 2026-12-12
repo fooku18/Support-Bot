@@ -12,9 +12,8 @@ export const MIN_PASSWORD_LENGTH = 12;
 export const SESSION_TTL_MS = 12 * 3_600_000;
 export const LOGIN_LOCK_WINDOW_MS = 15 * 60_000;
 export const LOGIN_LOCK_FAILURES = 5;
-export const SESSION_COOKIE = 'support_agent_admin_session';
+export const SESSION_COOKIE = '__Host-support_agent_session';
 export const VISITOR_COOKIE = '__Host-support_agent_visitor';
-export const MEMBER_COOKIE = '__Host-support_agent_member';
 export const OIDC_FLOW_COOKIE = '__Host-support_agent_oidc';
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const SCRYPT = { N: 16_384, r: 8, p: 1, keylen: 64 };
@@ -166,17 +165,6 @@ export class Sessions {
     if (fields?.length !== 3) return null;
     const [state, nonce, verifier] = fields as [string, string, string];
     return { state, nonce, verifier };
-  }
-
-  createMember(email: string): string {
-    return this.signed('member', SESSION_TTL_MS, [Buffer.from(email).toString('base64url')]);
-  }
-
-  resolveMember(cookie: string | undefined) {
-    const verified = this.verified('member', cookie);
-    if (verified?.fields.length !== 1) return null;
-    const email = Buffer.from(verified.fields[0]!, 'base64url').toString();
-    return { ...this.visitorSession(verified.id), member: email };
   }
 
   /** Creates a session and returns the cookie value. */
