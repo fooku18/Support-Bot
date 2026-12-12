@@ -3475,6 +3475,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     answerable: fixAnswerable,
     senderFor: (r, send) => (r.accepted.mention ? mentionSender(r, r.accepted.mention) : send),
     changeOfferable: async (r, cfg) => (await changeRefusal(r, cfg)) === null,
+    retryAllowed: () => !closing,
   });
   const createdAt = new Date();
   let deferredRecovery: NodeJS.Timeout | undefined;

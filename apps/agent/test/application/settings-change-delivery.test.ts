@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNativeAgentDelivery } from '../../src/application/agent-delivery.js';
 import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
 import { CoordinatorError } from '../../src/application/errors.js';
@@ -11,7 +11,12 @@ const text = 'Answer under the accepted settings.';
 /** A retained answer. `recipient` scripts the current authorization per call
  * (1: before admission, 2: after admission, 3: after the send); `changed` says
  * whether the channel's settings differ from the run's accepted ones. */
-function fixture(options: { changed?: boolean; recipient?: (call: number) => Promise<unknown> }) {
+function fixture(options: {
+  changed?: boolean;
+  recipient?: (call: number) => Promise<unknown>;
+  mention?: boolean;
+  retryAllowed?: () => boolean;
+}) {
   const delivery = {
     run_id: runId,
     operation_id: '00000000-0000-4000-8000-000000000503',
@@ -23,6 +28,14 @@ function fixture(options: { changed?: boolean; recipient?: (call: number) => Pro
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     if (sql.startsWith("SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"))
       return { rows: [], rowCount: 0 };
+    if (
+      sql.startsWith(
+        "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='retained'",
+      )
+    )
+      return delivery.outcome === 'retained'
+        ? { rows: [{}], rowCount: 1 }
+        : { rows: [], rowCount: 0 };
     if (sql.startsWith('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return { rows: [{}], rowCount: 1 };
     const transition =
@@ -43,15 +56,21 @@ function fixture(options: { changed?: boolean; recipient?: (call: number) => Pro
     throw new Error(`unexpected query: ${sql}`);
   });
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000600' }));
   const row = {
     run_id: runId,
     task_key: 'task-501',
     owner,
-    accepted: { channelId: 'CCHAN', rootTs: '1794866400.000501', userId: 'UOWNER' },
+    accepted: {
+      channelId: 'CCHAN',
+      rootTs: '1794866400.000501',
+      userId: 'UOWNER',
+      ...(options.mention ? { mention: {} } : {}),
+    },
   };
   let calls = 0;
   const service = createNativeAgentDelivery(
-    { pool: { query }, log } as unknown as NativeAgentOptions,
+    { pool: { query }, log, send } as unknown as NativeAgentOptions,
     // The run executed with `alt`; the channel's current model is irrelevant.
     {
       row: async () => row,
@@ -79,13 +98,17 @@ function fixture(options: { changed?: boolean; recipient?: (call: number) => Pro
         // Inspection refuses a revoked recipient; delivery must still decide.
         throw new CoordinatorError(409, 'authorization_revoked');
       },
+      retryAllowed: options.retryAllowed,
     },
   );
-  return { service, delivery, log };
+  return { service, delivery, log, send, recipientCalls: () => calls };
 }
 const sent = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000600' }));
 const revoked = (code: string) => async () => {
   throw new CoordinatorError(409, code);
+};
+const unavailable = async () => {
+  throw new TypeError('https://adapter.example/unavailable');
 };
 
 describe('delivery after a settings change or an authorization change', () => {
@@ -153,9 +176,7 @@ describe('delivery after a settings change or an authorization change', () => {
   it('keeps the answer retained when the check fails without a decision', async () => {
     for (const call of [1, 2]) {
       const f = fixture({
-        recipient: async (n) => {
-          if (n === call) throw new TypeError('https://adapter.example/unavailable');
-        },
+        recipient: async (n) => (n === call ? unavailable() : undefined),
       });
       await expect(f.service.deliver(runId, 'UOWNER', owner, sent)).rejects.toThrow(TypeError);
       expect(f.delivery.outcome).toBe('retained');
@@ -175,5 +196,80 @@ describe('delivery after a settings change or an authorization change', () => {
     expect((await f.service.deliver(runId, 'UOWNER', owner, send)).outcome).toBe('uncertain');
     expect(f.delivery.outcome).toBe('uncertain');
     expect(send).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a recipient check that failed without a decision', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it.each([1, 2])(
+    'presents the retained answer again after 30 seconds (check %i)',
+    async (failing) => {
+      const f = fixture({
+        recipient: async (call) => (call === failing ? unavailable() : undefined),
+      });
+      await expect(f.service.deliver(runId, 'UOWNER', owner, sent)).rejects.toThrow(TypeError);
+      expect(f.delivery.outcome).toBe('retained');
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(f.send).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(f.delivery.outcome).toBe('delivered');
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it('stops after three retries and keeps the answer retained', async () => {
+    const f = fixture({ recipient: unavailable });
+    await expect(f.service.deliver(runId, 'UOWNER', owner, sent)).rejects.toThrow(TypeError);
+    for (const wait of [30_000, 60_000, 120_000]) {
+      const before = f.recipientCalls();
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(f.recipientCalls()).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.recipientCalls()).toBe(before + 1);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+    expect(f.delivery.outcome).toBe('retained');
+    expect(
+      f.log.warn.mock.calls.filter(([line]) => String(line).includes('retries exhausted')),
+    ).toEqual([[`native delivery retries exhausted run_id=${runId}`]]);
+  });
+
+  it('sends once when another presentation delivers while a retry waits', async () => {
+    const f = fixture({ recipient: async (call) => (call === 1 ? unavailable() : undefined) });
+    await expect(f.service.deliver(runId, 'UOWNER', owner, sent)).rejects.toThrow(TypeError);
+    const status = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000600' }));
+    expect((await f.service.deliver(runId, 'UOWNER', owner, status)).outcome).toBe('delivered');
+    const calls = f.recipientCalls();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(status).toHaveBeenCalledOnce();
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.recipientCalls()).toBe(calls);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('schedules nothing after a refusal, an unknown send or for a mention run', async () => {
+    const refused = fixture({ recipient: revoked('authorization_revoked') });
+    expect((await refused.service.deliver(runId, 'UOWNER', owner, sent)).outcome).toBe('withheld');
+    const unknown = fixture({});
+    const failing = vi.fn<NativeAgentSender>(async () => {
+      throw new Error('socket hang up');
+    });
+    expect((await unknown.service.deliver(runId, 'UOWNER', owner, failing)).outcome).toBe(
+      'uncertain',
+    );
+    const mention = fixture({ mention: true, recipient: unavailable });
+    await expect(mention.service.deliver(runId, 'UOWNER', owner, sent)).rejects.toThrow(TypeError);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('sends nothing once the agent is closing', async () => {
+    const f = fixture({ recipient: unavailable, retryAllowed: () => false });
+    await expect(f.service.deliver(runId, 'UOWNER', owner, sent)).rejects.toThrow(TypeError);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.recipientCalls()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
