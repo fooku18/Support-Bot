@@ -105,9 +105,63 @@ describe('budget check', () => {
         false,
       ],
       [() => new Response('{', { status: 200 }), 'BUDGET_DOCUMENT', false],
+      [
+        // Headers in time, then the body stalls until the check's timeout.
+        (init) =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                init?.signal?.addEventListener('abort', () =>
+                  controller.error(init.signal!.reason),
+                );
+              },
+            }),
+            { status: 200 },
+          ),
+        'BUDGET_TIMEOUT',
+        true,
+      ],
+      [
+        () =>
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new TypeError('socket closed'));
+              },
+            }),
+            { status: 200 },
+          ),
+        'BUDGET_FETCH',
+        true,
+      ],
+      // Amounts and the reported scope disagree: never read as "no limits".
+      [() => Response.json(status({ channel: limit(0, 0) })), 'BUDGET_DOCUMENT', false],
+      [
+        () =>
+          Response.json(
+            status({
+              channel: limit(1, 10_000),
+              workspace: limit(1, 10_000),
+              exhausted: 'workspace',
+            }),
+          ),
+        'BUDGET_DOCUMENT',
+        false,
+      ],
+      [
+        () => Response.json(status({ channel: limit(100, 999_999), exhausted: 'channel' })),
+        'BUDGET_DOCUMENT',
+        false,
+      ],
       [() => Response.json({}), 'BUDGET_DOCUMENT', false],
       [() => Response.json(status({ exhausted: 'channel' })), 'BUDGET_DOCUMENT', false],
       [() => Response.json(status({ channel: limit(-1, 0) })), 'BUDGET_DOCUMENT', false],
+      // Above the settings service's maximum, where the comparison would lose precision.
+      [
+        () => Response.json(status({ channel: limit(Number.MAX_SAFE_INTEGER, 0) })),
+        'BUDGET_DOCUMENT',
+        false,
+      ],
       [() => Response.json(status({ channel: { limitCents: 1 } })), 'BUDGET_DOCUMENT', false],
     ];
     for (const [response, code, transient] of cases) {

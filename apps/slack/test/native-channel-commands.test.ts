@@ -1519,6 +1519,8 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['change_stop_outstanding', /Press Try again or reply `cancel` first/],
       ['thread_requires_explicit_control', /still waits for an answer/],
       ['task_busy', /still working in this thread/],
+      ['channel_budget_exhausted', /^This channel has used its monthly budget/],
+      ['workspace_budget_exhausted', /^This workspace has used its monthly budget/],
       ['something_else', /could not be started/],
     ])('explains %s privately and presents nothing', async (code, notice) => {
       const { interact, calls, responses, postEphemeral, postMessage } = await setup();
@@ -1800,6 +1802,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['retry_source_unavailable', /edited or deleted/],
       ['authorization_revoked', /can’t start requests/],
       ['task_busy', /still working/],
+      ['channel_budget_exhausted', /^This channel has used its monthly budget/],
       ['something_else', /could not be started again/],
     ])('explains %s privately', async (code, notice) => {
       const { interact, calls, responses, update, postEphemeral } = await setup();

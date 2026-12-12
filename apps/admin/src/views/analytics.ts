@@ -23,7 +23,7 @@ import {
   type PageContext,
   type Raw,
 } from './html.js';
-import { grouped, percent, rangeDays, type LiveRegion } from './pages.js';
+import { grouped, percent, rangeDays, usd, type LiveRegion } from './pages.js';
 
 export interface AnalyticsPageData {
   view: AnalyticsView;
@@ -48,15 +48,6 @@ const SERIES = ['s1', 's2', 's3'] as const;
 const PLOT_PX = 180;
 const SEGMENT_GAP = (2 / PLOT_PX) * 100;
 const SEGMENT_MIN = (1 / PLOT_PX) * 100;
-
-function usd(value: number): string {
-  return value.toLocaleString('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: value > 0 && value < 1 ? 2 - Math.floor(Math.log10(value)) : 2,
-  });
-}
 
 function duration(ms: number): string {
   if (ms < 999.5) return `${Math.round(ms)} ms`;

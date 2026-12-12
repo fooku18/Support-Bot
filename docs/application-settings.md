@@ -320,7 +320,8 @@ read-only.
   a button press gets a private one, a GitLab mention a reply on the merge
   request, and a CI watch ends with the budget as its reason. Scheduled
   follow-ups, webhook deliveries and messages the assistant would not answer
-  stay silent. A webhook delivery refused this way is dropped, not retried.
+  stay silent. A follow-up due then is skipped (a recurring one moves to its
+  next time), and a webhook delivery is dropped; neither is retried.
 - **What still runs.** A run that started before the budget was reached
   finishes, with its retries, review and answers to its questions, so the
   month's spend can end above the budget. The check sees spend the settings

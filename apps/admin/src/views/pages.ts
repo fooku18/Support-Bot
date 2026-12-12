@@ -1072,7 +1072,16 @@ function promptFacts(view: PromptView): Raw {
   </section>`;
 }
 
-/** The workspace defaults: instructions, model and trusted bot senders. Only admins change them. */
+/** USD with cents, and enough digits to show an amount under a dollar. */
+export function usd(value: number): string {
+  return value.toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: value > 0 && value < 1 ? 2 - Math.floor(Math.log10(value)) : 2,
+  });
+}
+
 /** A workspace or channel monthly budget: admins edit it, everyone else reads it. */
 function budgetCard(
   context: PageContext,
@@ -1080,7 +1089,7 @@ function budgetCard(
   budget: BudgetView,
   scope: 'workspace' | 'channel',
 ): Raw {
-  const spent = `$${(budget.spentMicros / 1_000_000).toFixed(2)}`;
+  const spent = usd(budget.spentMicros / 1_000_000);
   const coverage =
     budget.pricedSteps < budget.steps
       ? ` ${budget.pricedSteps} of ${budget.steps} steps priced.`
@@ -1130,6 +1139,7 @@ function budgetCard(
   </section>`;
 }
 
+/** The workspace defaults: instructions, model and trusted bot senders. Only admins change them. */
 export function defaultsPage(
   context: PageContext,
   installation: Installation,
@@ -1694,8 +1704,8 @@ ${prompt}</textarea>
               <div class="row-main">
                 <div class="row-title">Reset this channel</div>
                 <div class="row-meta">
-                  Turns the channel off and deletes its tools, instructions, model, webhooks and the
-                  assistant's memory of it. Admins only.
+                  Turns the channel off and deletes its tools, instructions, model, webhooks,
+                  monthly budget and the assistant's memory of it. Admins only.
                 </div>
               </div>
               ${confirmButton(

@@ -668,7 +668,6 @@ export function createApp(deps: AppDeps): AdminApp {
     htmlPage(res, messagePage('Workspace installed', context, text));
   };
 
-  /** Analytics names a budget by its channel or workspace. */
   /** A monthly budget as typed (`"50.00"`), blank or null to clear; 400 otherwise. */
   const budgetInput = (value: unknown): number | null => {
     try {
@@ -1591,7 +1590,8 @@ export function createApp(deps: AppDeps): AdminApp {
     ): Promise<void> => {
       let cents: number | null;
       try {
-        cents = parseBudgetUsd(typeof value === 'string' ? value : null);
+        // A form without the field is a mistake, never a request to remove the budget.
+        cents = parseBudgetUsd(value);
       } catch (err) {
         if (!(err instanceof BudgetInputError)) throw err;
         back(path, 'err', 'Enter the monthly budget in USD, for example 50 or 49.99.');

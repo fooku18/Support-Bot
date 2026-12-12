@@ -32,6 +32,10 @@ export function budgetRefusalText(code: string): string {
 }
 
 const TIMEOUT_MS = 5_000;
+/** Microdollars per cent: spend is compared in integers, as the settings service does. */
+const MICROS_PER_CENT = 10_000;
+/** The largest budget the settings service stores: $1,000,000. */
+const MAX_BUDGET_CENTS = 100_000_000;
 
 /** Refuses (409) when a budget of the scope is used up; throws `ConfigUnavailable` when unknown. */
 export type BudgetCheck = (scope: { teamId: string; channelId: string }) => Promise<void>;
@@ -51,7 +55,12 @@ function scope(value: unknown): value is ScopeBudget | null {
   if (typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as Record<string, unknown>;
   return (
-    count(row.limitCents) && count(row.spentMicros) && count(row.steps) && count(row.pricedSteps)
+    count(row.limitCents) &&
+    // At most the settings service's own maximum, so the comparison stays exact.
+    row.limitCents <= MAX_BUDGET_CENTS &&
+    count(row.spentMicros) &&
+    count(row.steps) &&
+    count(row.pricedSteps)
   );
 }
 
@@ -67,11 +76,16 @@ export function exhaustedBudget(body: unknown): 'channel' | 'workspace' | null |
     !scope(status.channel)
   )
     return undefined;
-  const exhausted = status.exhausted;
-  if (exhausted === null) return null;
-  if (exhausted === 'channel' && status.channel !== null) return 'channel';
-  if (exhausted === 'workspace' && status.workspace !== null) return 'workspace';
-  return undefined;
+  // The reported scope must be the one the amounts give (channel first), so a
+  // contradictory answer never lets work through.
+  const reached = (budget: ScopeBudget | null) =>
+    budget !== null && budget.spentMicros >= budget.limitCents * MICROS_PER_CENT;
+  const expected = reached(status.channel as ScopeBudget | null)
+    ? 'channel'
+    : reached(status.workspace as ScopeBudget | null)
+      ? 'workspace'
+      : null;
+  return status.exhausted === expected ? expected : undefined;
 }
 
 export function createBudgetCheck(options: {
@@ -108,9 +122,19 @@ export function createBudgetCheck(options: {
         response.status >= 500 || response.status === 404,
       );
     }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      // The body stalled or the connection dropped: as transient as a failed request.
+      return unavailable(
+        error instanceof Error && error.name === 'TimeoutError' ? 'TIMEOUT' : 'FETCH',
+        true,
+      );
+    }
     let body: unknown;
     try {
-      body = await response.json();
+      body = JSON.parse(text);
     } catch {
       return unavailable('DOCUMENT', false);
     }

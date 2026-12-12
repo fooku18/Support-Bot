@@ -1181,6 +1181,8 @@ describe('admin app', () => {
           await request(`${team}/channels/C0GENERAL/settings`, cookie)
         ).text();
         expect(channelPage).not.toContain(`action="${team}/channels/C0GENERAL/delete"`);
+        expect(channelPage).toContain('Only admins can change the budget.');
+        expect(channelPage).not.toContain(`action="${team}/channels/C0GENERAL/budget"`);
         expect(channelPage).toContain(`action="${team}/channels/C0GENERAL/test"`);
 
         const defaults = await (await request(`${team}/defaults`, cookie)).text();
@@ -3812,6 +3814,10 @@ describe('admin app', () => {
       expect(defaults).toContain('value="25.50"');
       expect(defaults).toContain('of $25.50 spent in');
 
+      // A post without the field keeps the budget.
+      const missing = await form(`${team}/budget`, { csrf }, cookie);
+      expect(missing.headers.get('location')).toBe(`${team}/defaults#budget`);
+      expect(await store.budget('T0TEAM1', null)).toBe(2550);
       const channel = `${team}/channels/C0GENERAL`;
       const wrong = await form(`${channel}/budget`, { csrf, monthlyUsd: 'ten' }, cookie);
       expect(wrong.headers.get('location')).toBe(`${channel}/settings#budget`);
