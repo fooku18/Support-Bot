@@ -2142,7 +2142,9 @@ describe('admin app', () => {
       const conflict = await stale.text();
       expect(conflict).toContain('Someone changed this channel while you edited.');
       expect(conflict).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
-      expect(conflict).toMatch(new RegExp(`name="kind_gitlab"\\s+value="${gitlab.id}"\\s+checked`));
+      expect(conflict).not.toMatch(
+        new RegExp(`name="kind_gitlab"\\s+value="${gitlab.id}"\\s+checked`),
+      );
       expect(await view()).toEqual(both);
       expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toEqual([]);
       await form(ui, { csrf, fingerprint, mcpFingerprint: both.fingerprint }, cookie);
@@ -2360,7 +2362,9 @@ describe('admin app', () => {
       expect(refused.status).toBe(400);
       const channelPage = await refused.text();
       expect(channelPage).toContain('unknown model gpt');
-      expect(channelPage).toContain('Your text is kept; check and save again.');
+      expect(channelPage).toContain(
+        'Your instructions are kept; everything else shows the current',
+      );
       expect(channelPage).toContain('Typed &lt;text&gt; kept.</textarea');
       expect(await store.modelAssignment('T0TEAM1', 'C0GENERAL')).toBe('sonnet');
       expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
@@ -2441,38 +2445,90 @@ describe('admin app', () => {
         return { cookie, page, fields };
       };
 
-      it('re-renders a conflict with the typed text and current fingerprints, so the next Save works', async () => {
-        await setup();
-        const { cookie, page, fields } = await signIn();
-        const stale = fields(await page());
+      const browserBody = (html: string, prompt: string): Array<[string, string]> => {
+        const start = html.indexOf('id="channel">');
+        const form = html.slice(start, html.indexOf('</form>', start));
+        const text = (value: string) =>
+          value
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>')
+            .replaceAll('&quot;', '"')
+            .replaceAll('&#39;', "'")
+            .replaceAll('&amp;', '&');
+        const attr = (tag: string, name: string) =>
+          new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+        const body: Array<[string, string]> = [];
+        for (const [element] of form.matchAll(
+          /<input\b[^>]*>|<select\b[\s\S]*?<\/select>|<textarea\b[\s\S]*?<\/textarea>/g,
+        )) {
+          const name = attr(element, 'name');
+          if (name === undefined) continue;
+          if (element.startsWith('<textarea')) body.push([name, prompt]);
+          else if (element.startsWith('<select')) {
+            const options = [...element.matchAll(/<option\b[^>]*>/g)].map(([tag]) => tag);
+            const chosen = options.find((tag) => /\sselected\b/.test(tag)) ?? options[0]!;
+            body.push([name, text(attr(chosen, 'value')!)]);
+          } else if (attr(element, 'type') !== 'checkbox' || /\schecked\b/.test(element))
+            body.push([name, text(attr(element, 'value') ?? 'on')]);
+        }
+        return body;
+      };
+      const post = (cookie: string, body: Array<[string, string]>) =>
+        fetch(`${base}${ui}`, {
+          method: 'POST',
+          redirect: 'manual',
+          headers: { 'x-forwarded-proto': 'https', cookie },
+          body: new URLSearchParams(body),
+        });
+
+      it('re-renders a conflict with the current settings and the typed instructions, so the next Save keeps both', async () => {
+        const { gitlab } = await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page();
+        const settings = (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint;
         await store.setChannelSettings(
-          'api',
+          'other',
           'T0TEAM1',
           'C0GENERAL',
-          stale.fingerprint,
-          { newThreads: true },
-          null,
+          settings,
+          { newThreads: true, model: 'opus' },
+          config.models!.keys,
         );
-        const draft = { prompt: 'Typed while someone else saved.', autoReplies: 'off' };
-        const conflict = await form(ui, { ...stale, ...draft }, cookie);
+        await store.assignTool('other', 'T0TEAM1', 'C0GENERAL', 'gitlab', gitlab.id);
+        const typed = 'Typed while someone else saved.';
+        const body = browserBody(stale, typed);
+        expect(body).toEqual(
+          expect.arrayContaining([
+            ['newThreads', 'off'],
+            ['key', 'inherit'],
+            ['kind_gitlab', 'none'],
+            ['was_kind_gitlab', 'none'],
+            ['prompt', typed],
+          ]),
+        );
+        const conflict = await post(cookie, body);
         expect(conflict.status).toBe(409);
         const rendered = await conflict.text();
         expect(rendered).toContain(
-          'Someone changed this channel while you edited. Your text is kept; check and save again.',
+          'Someone changed this channel while you edited. Your instructions are kept; everything else shows the current settings. Check and save again.',
         );
-        expect(rendered).toContain('Typed while someone else saved.</textarea');
-        expect(rendered).toMatch(/name="autoReplies"\s+\/>/);
-        const current = fields(rendered);
-        expect(current.fingerprint).toBe(
-          (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        expect(rendered).toContain(`${typed}</textarea`);
+        expect(rendered).toMatch(/name="newThreads"\s+checked/);
+        expect(rendered).toMatch(/<option value="opus"\s+selected>/);
+        expect(rendered).toMatch(
+          new RegExp(`name="kind_gitlab"\\s+value="${gitlab.id}"\\s+checked`),
         );
         expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
-        expect((await form(ui, { ...current, ...draft }, cookie)).status).toBe(303);
+        expect((await post(cookie, browserBody(rendered, typed))).status).toBe(303);
         expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
-          prompt: 'Typed while someone else saved.',
-          autoReplies: false,
+          prompt: typed,
+          model: 'opus',
+          autoReplies: true,
           newThreads: true,
         });
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'gitlab', instanceId: gitlab.id },
+        ]);
       });
 
       it('offers one connection as a checkbox and several as a select, and keeps a turned-off one', async () => {

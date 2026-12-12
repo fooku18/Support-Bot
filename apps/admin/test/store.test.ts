@@ -524,7 +524,7 @@ describe('admin store channel form', () => {
     const fetch = await tool(store, 'webFetch');
     await store.assignTool('test', team, channel, 'webFetch', fetch);
     await store.updateToolInstance('test', fetch, { status: 'disabled' });
-    for (const kinds of [{}, { webFetch: { wanted: fetch, shown: fetch } }]) {
+    for (const kinds of [{}, { webFetch: { wanted: fetch, shown: null } }]) {
       await store.saveChannelForm(
         'test',
         team,

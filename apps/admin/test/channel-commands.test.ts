@@ -74,6 +74,8 @@ describe('channel configuration editor', () => {
       kind: 'webSearch',
       label: 'Search',
     });
+    const version = (await store.currentDocument())!.version;
+    const audit = (await store.listAudit(1000)).length;
     expect(
       await store.saveChannelForm(
         'test',
@@ -81,12 +83,23 @@ describe('channel configuration editor', () => {
         'C1',
         {
           fingerprint: (await store.channelSettings('T1', 'C1')).fingerprint,
-          settings: {},
+          settings: {
+            model: null,
+            planningModel: null,
+            codingModel: null,
+            effort: null,
+            prompt: '',
+            autoReplies: true,
+            newThreads: false,
+          },
           kinds: { webSearch: { wanted: instance.id, shown: null } },
         },
-        null,
+        ['sonnet', 'opus'],
       ),
     ).toBe(true);
+    expect((await store.currentDocument())!.version).toBe(version + 1);
+    expect(await store.listAudit(1000)).toHaveLength(audit + 1);
+    expect((await store.listAudit(1))[0]).toMatchObject({ action: 'tool.assignments' });
     expect((await save(draft.session)).changed).toBe(true);
     expect(await store.channelSettings('T1', 'C1')).toMatchObject({
       model: 'opus',

@@ -771,14 +771,17 @@ function roleSelect(
 }
 
 function effortSelect(selected: string | null, inherited: string): Raw {
+  const offered: readonly string[] = MODEL_EFFORTS;
+  const efforts =
+    selected !== null && !offered.includes(selected) ? [...offered, selected] : offered;
   return html`<label class="field"
     >Effort
     <select name="effort" aria-label="Effort">
       <option value="inherit" ${selected === null ? 'selected' : ''}>Inherit (${inherited})</option>
-      ${MODEL_EFFORTS.map(
+      ${efforts.map(
         (effort) =>
           html`<option value="${effort}" ${effort === selected ? 'selected' : ''}>
-            ${effort}
+            ${effort}${offered.includes(effort) ? '' : ' (no longer offered)'}
           </option>`,
       )}
     </select></label
@@ -1027,7 +1030,7 @@ export interface ChannelToolsView {
   }>;
   compiled: ChannelToolAssignment | null;
   webhooks?: { rows: Webhook[]; createdUrl: string | null };
-  draft?: Record<string, unknown>;
+  draftPrompt?: string;
 }
 
 function webhookRow(context: PageContext, base: string, row: Webhook, write: boolean): Raw {
@@ -1206,8 +1209,6 @@ function kindChoice(
   kind: ToolKind,
   instances: ToolInstance[],
   assigned: ChannelToolsView['tools'][number] | undefined,
-  selected: string | null,
-  connectionsPath: string,
 ): Raw {
   const options = instances.filter(
     (row) => row.kind === kind && (row.status === 'enabled' || row.id === assigned?.instanceId),
@@ -1222,15 +1223,8 @@ function kindChoice(
     name="was_${name}"
     value="${assigned?.instanceId ?? 'none'}"
   />`;
-  if (options.length === 0)
-    return html`<div class="choice">
-      <div class="choice-main">
-        ${text}
-        <span class="choice-sub"
-          >No connection yet. <a href="${connectionsPath}">Connections</a></span
-        >
-      </div>
-    </div>`;
+  if (options.length === 0) return html``;
+  const selected = assigned?.instanceId ?? null;
   const optionText = (row: ToolInstance) =>
     `${row.label}${row.host === null ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
   if (options.length === 1) {
@@ -1267,7 +1261,7 @@ function kindChoice(
   </div>`;
 }
 
-function mcpChoice(server: McpDetail, assigned: boolean, checked: boolean): Raw {
+function mcpChoice(server: McpDetail, assigned: boolean): Raw {
   const status = currentStatus(server);
   const tools =
     server.server.mode === 'custom'
@@ -1280,7 +1274,7 @@ function mcpChoice(server: McpDetail, assigned: boolean, checked: boolean): Raw 
           .map((tool) => tool.name);
   const name = `mcp_${server.server.id}`;
   return html`<div class="choice">
-    <input type="checkbox" id="${name}" name="${name}" value="on" ${checked ? 'checked' : ''} />
+    <input type="checkbox" id="${name}" name="${name}" value="on" ${assigned ? 'checked' : ''} />
     <label class="choice-main" for="${name}">
       <span class="choice-title">${server.server.label} <span class="badge">MCP</span></span>
       <span class="choice-sub">${tools.length > 0 ? tools.join(', ') : 'No tools enabled.'}</span>
@@ -1300,16 +1294,12 @@ function toggle(name: string, on: boolean, title: string, sub?: Raw): Raw {
   </div>`;
 }
 
-function channelModelCard(view: ModelView, drafted: (name: string) => string | undefined): Raw {
+function channelModelCard(view: ModelView): Raw {
   if (view.keys.length === 0) return html``;
-  const pick = (name: string, stored: string | null) => {
-    const value = drafted(name);
-    return value === undefined ? stored : value === 'inherit' || value === '' ? null : value;
-  };
   const inherit = (workspace: string | null, fallback: string) =>
     workspace === null ? fallback : `workspace default: ${modelLabel(view, workspace)}`;
-  const planning = pick('planningKey', view.channelPlanning);
-  const coding = pick('codingKey', view.channelCoding);
+  const planning = view.channelPlanning;
+  const coding = view.channelCoding;
   const fallback = view.workspace ?? view.deployment;
   return html`<section class="card" id="model">
     <div class="card-h">
@@ -1337,14 +1327,14 @@ function channelModelCard(view: ModelView, drafted: (name: string) => string | u
             view,
             'key',
             'Model',
-            pick('key', view.channel),
+            view.channel,
             inherit(view.workspace, `deployment default: ${view.deployment ?? '—'}`),
             ANSWER_HELP,
           )}
         </div>
         <div>
           ${effortSelect(
-            pick('effort', view.channelEffort),
+            view.channelEffort,
             view.workspaceEffort === null
               ? 'provider default'
               : `workspace default: ${view.workspaceEffort}`,
@@ -1386,38 +1376,17 @@ export function channelToolsPage(
 ): string {
   const workspacePath = `/workspaces/${installation.teamId}`;
   const base = `${workspacePath}/channels/${channel.channelId}`;
-  const draft = view.draft;
-  const drafted = (name: string): string | undefined =>
-    typeof draft?.[name] === 'string' ? draft[name] : undefined;
-  const toggled = (name: string, stored: boolean) =>
-    drafted(name) === undefined ? stored : drafted(name) === 'on';
   const current = new Map(view.tools.map((row) => [row.kind, row]));
-  const kinds = TOOL_KINDS.map((kind) => {
-    const assigned = current.get(kind);
-    const wanted = drafted(`kind_${kind}`);
-    return kindChoice(
-      kind,
-      instances,
-      assigned,
-      wanted === undefined ? (assigned?.instanceId ?? null) : wanted === 'none' ? null : wanted,
-      `${workspacePath}/tools`,
-    );
-  });
+  const kinds = TOOL_KINDS.map((kind) => kindChoice(kind, instances, current.get(kind)));
   const mcp = view.mcp;
   const servers =
     mcp === undefined
       ? []
       : mcp.servers.map((server) => {
           const assigned = mcp.serverIds.includes(server.server.id);
-          return mcpChoice(
-            server,
-            assigned,
-            draft?.mcpFingerprint === undefined
-              ? assigned
-              : draft[`mcp_${server.server.id}`] !== undefined,
-          );
+          return mcpChoice(server, assigned);
         });
-  const prompt = drafted('prompt') ?? view.prompt.channel ?? '';
+  const prompt = view.draftPrompt ?? view.prompt.channel ?? '';
   const name = `#${channel.name || channel.channelId}`;
   const admin = context.visitor !== true;
   return page(
@@ -1436,12 +1405,12 @@ export function channelToolsPage(
           <div class="choices one">
             ${toggle(
               'autoReplies',
-              toggled('autoReplies', view.autoReplies),
+              view.autoReplies,
               'Follow-ups in a thread where it was mentioned',
             )}
             ${toggle(
               'newThreads',
-              toggled('newThreads', view.newThreads),
+              view.newThreads,
               'Every new message in the channel',
               html`For alert channels. Messages from people always count; messages from bots only
                 for the trusted bot senders under
@@ -1458,6 +1427,9 @@ export function channelToolsPage(
             </p>
           </div>
           <div class="choices">${kinds}${servers}</div>
+          <p class="card-b muted small">
+            More tools can be added under <a href="${workspacePath}/tools">Connections</a>.
+          </p>
         </section>
         <section class="card" id="prompt">
           <div class="card-h">
@@ -1489,7 +1461,7 @@ ${prompt}</textarea>
             }
           </div>
         </section>
-        ${channelModelCard(view.model, drafted)}
+        ${channelModelCard(view.model)}
         <div class="savebar">
           <button type="submit">${icon('save')}Save changes</button>
         </div>

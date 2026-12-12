@@ -1680,7 +1680,7 @@ export function createApp(deps: AppDeps): AdminApp {
         await requireChannel(teamId, channelId);
         const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
         const channelPage = async (
-          extra: { createdUrl?: string; draft?: Record<string, unknown> } = {},
+          extra: { createdUrl?: string; draftPrompt?: string } = {},
           status = 200,
         ) =>
           htmlPage(
@@ -1702,7 +1702,7 @@ export function createApp(deps: AppDeps): AdminApp {
                   rows: await store.listWebhooks(teamId, channelId),
                   createdUrl: extra.createdUrl ?? null,
                 },
-                ...(extra.draft && { draft: extra.draft }),
+                ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
             ),
             status,
@@ -1821,9 +1821,13 @@ export function createApp(deps: AppDeps): AdminApp {
             ))
               throw err;
             const message = /[.!?]$/.test(err.message) ? err.message : `${err.message}.`;
-            flash(session, 'err', `${message} Your text is kept; check and save again.`);
+            flash(
+              session,
+              'err',
+              `${message} Your instructions are kept; everything else shows the current settings. Check and save again.`,
+            );
             await channelPage(
-              { draft: body },
+              typeof body.prompt === 'string' ? { draftPrompt: body.prompt } : {},
               err instanceof HttpError || err instanceof StoreError
                 ? err.status
                 : err instanceof CompileError
