@@ -3557,6 +3557,28 @@ try {
       budgetRefuseFrom = budgetCalls + 1;
       // A bare `continue` with nothing to continue keeps its private refusal.
       await assert.rejects(service.resumeStop(mention), /no_outstanding_stop/);
+      // Neither does a delayed `continue` sent before the requester's open stop.
+      budgetRefuseFrom = null;
+      truncateNext = true;
+      const stopped = makeInput('A budget stop', '1794740050.100087', 'budget-stop');
+      const h = await service.start(stopped);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      budgetRefuseFrom = budgetCalls + 1;
+      const resume = (messageTs: string, id: string) => ({
+        ...stopped,
+        messageTs,
+        eventId: stopped.eventId + id,
+        text: 'continue',
+        canonicalText: 'continue',
+      });
+      await assert.rejects(
+        service.resumeStop(resume(stopped.messageTs, 'stale')),
+        /no_outstanding_stop/,
+      );
+      await assert.rejects(
+        service.resumeStop(resume(((Date.now() + 1) / 1000).toFixed(6), 'fresh')),
+        /channel_budget_exhausted/,
+      );
       const calls = gatewayCalls;
       await assert.rejects(service.start(mention), /channel_budget_exhausted/);
       // Let anything the refusal might have started reach the model first.

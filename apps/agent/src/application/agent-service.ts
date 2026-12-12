@@ -259,6 +259,14 @@ function requesterPosition(input: NativeAgentInput) {
     : input.messageTs;
 }
 
+/** A typed `continue` must be newer than both the stop and the requester's latest message. */
+function staleResume(messageTs: string, stop: { accepted: NativeAgentInput; stopped_ts: string }) {
+  return (
+    !SLACK_TS_PATTERN.test(messageTs) ||
+    Number(messageTs) <= Math.max(Number(requesterPosition(stop.accepted)), Number(stop.stopped_ts))
+  );
+}
+
 const REANSWER_OFFER = 'reanswer-offer';
 const REANSWER_MODEL = 'reanswer-model:';
 interface Reanswer {
@@ -2175,6 +2183,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           (stop.accepted.authorBotId ?? null) !== safe.authorBotId
         )
           fail('stop_requester_required');
+        if (typeof resumeStop !== 'string' && staleResume(safe.messageTs, stop))
+          fail('no_outstanding_stop');
       }
       throw error;
     }
@@ -2321,12 +2331,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         stop.accepted.userId === safe.userId &&
         (stop.accepted.authorBotId ?? null) === safe.authorBotId
       ) {
-        if (
-          typeof resumeStop !== 'string' &&
-          (!SLACK_TS_PATTERN.test(safe.messageTs) ||
-            Number(safe.messageTs) <=
-              Math.max(Number(requesterPosition(stop.accepted)), Number(stop.stopped_ts)))
-        )
+        if (typeof resumeStop !== 'string' && staleResume(safe.messageTs, stop))
           fail('no_outstanding_stop');
         if (stop.accepted.files?.length) fail('retry_requires_original_files');
         // CI fixes borrow a Slack source for authority, but their instruction is generated.
@@ -2520,7 +2525,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const paths = storageDir ? workspacePaths(storageDir, digest(r.task_key)) : null;
     // A route a used-up budget refused is final, also when its file outlived a crash.
     if (
-      paths !== null &&
       (
         await options.pool.query(
           'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
@@ -2528,7 +2532,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )
       ).rowCount
     ) {
-      removeRouteHandoff(paths, r.run_id);
+      if (paths) removeRouteHandoff(paths, r.run_id);
       return;
     }
     const handoff = paths ? readRouteHandoff(paths, r.run_id) : null;
