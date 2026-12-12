@@ -287,7 +287,13 @@ export function createNativeAgentStorage(pool: Pool) {
    * The input receipts of `r`'s task, or with `ownRun` only `r`'s own (a
    * mention run sees no earlier run's Slack file).
    */
-  async function inputReceipts(r: IdentityRow, ownRun = false): Promise<NativeInputReceipt[]> {
+  /** The task's input receipts; with `epoch`, only those of runs in that model
+   * conversation (the files it has seen). */
+  async function inputReceipts(
+    r: IdentityRow,
+    ownRun = false,
+    epoch?: string,
+  ): Promise<NativeInputReceipt[]> {
     // Older acquisition could expose thread files without recording them.
     // An empty receipt array cannot distinguish that from an unreadable file.
     const rows = await pool.query<{ input_receipts: NativeInputReceipt[]; legacy: boolean }>(
@@ -295,8 +301,16 @@ export function createNativeAgentStorage(pool: Pool) {
        FROM native_agents.requests r
        LEFT JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='input-acquire'
        WHERE ${ownRun ? 'r.run_id' : 'r.task_key'}=$1
-         AND (a.run_id IS NOT NULL OR r.input_receipts <> '[]'::jsonb)`,
-      [ownRun ? r.run_id : r.task_key],
+         AND (a.run_id IS NOT NULL OR r.input_receipts <> '[]'::jsonb)
+         ${
+           epoch === undefined
+             ? ''
+             : `AND EXISTS (SELECT 1 FROM native_agents.actions c WHERE c.run_id=r.run_id
+                  AND c.action LIKE 'model-conversation:%' AND split_part(c.action, ':', 3)=$2)`
+         }`,
+      epoch === undefined
+        ? [ownRun ? r.run_id : r.task_key]
+        : [ownRun ? r.run_id : r.task_key, epoch],
     );
     if (rows.rows.some((row) => row.legacy))
       fail('input_provenance_unconfirmed_start_fresh_thread');

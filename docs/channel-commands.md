@@ -73,7 +73,8 @@ muted.", and a redelivered command changes nothing: a `!mute` or `!unmute`
 older than the message that last changed the mute never applies again, also
 after a later change. GitLab mention runs and CI fix runs keep their own
 conversation; they never take the fresh conversation a `!restart` starts for
-the thread's next request. The state lives in the
+the thread's next request. A file counts as shown only once the current
+conversation has seen it. The state lives in the
 agent store (`native_agents.thread_state`); its log lines name the actor and
 the task, never message text.
 

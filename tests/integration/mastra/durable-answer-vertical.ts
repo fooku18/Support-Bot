@@ -1588,6 +1588,71 @@ try {
       assert(!JSON.stringify(recorded.at(-1)).includes('DATA_FACT_'));
       return { isolated: true };
     });
+    await check('restart-shows-a-thread-file-its-new-conversation-never-saw', async () => {
+      const a = await attach('text/plain', '285001', Buffer.from('DATA_FACT_RESTART'));
+      await inputAnswer(a, 'Attachment facts: DATA_FACT_RESTART.');
+      await adapter.deliver(wireArgs(a.handle));
+      const thread = a.input.rootTs;
+      const turn = (suffix: string, text: string) => ({
+        ...makeInput(text, `1794740000.${suffix}`, `restart-file-${suffix}`),
+        rootTs: thread,
+      });
+      assert.deepEqual(await service.threadCommand(turn('285002', '<@UBOT> !restart'), 'restart'), {
+        outcome: 'restarted',
+      });
+      // The new conversation's first reply, delivered, saw no file (as when its
+      // thread read failed): the restart's reload is used up.
+      const taskKey = buildTaskKey(a.input);
+      const first = randomUUID();
+      const owner = (
+        await pool.query('SELECT owner FROM native_agents.tasks WHERE task_key=$1', [taskKey])
+      ).rows[0].owner;
+      await pool.query(
+        `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+        VALUES($1,$2,'restart-file-285003',$3,'{}','synthetic')`,
+        [first, taskKey, owner],
+      );
+      const prefix = (
+        await pool.query(
+          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+          [a.handle.runId],
+        )
+      ).rows[0].action
+        .split(':')
+        .slice(0, 2)
+        .join(':');
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,'UOWNER')",
+        [first, `${prefix}:${first}:restarted`],
+      );
+      await pool.query(
+        `INSERT INTO native_agents.deliveries VALUES($1,$2,'answer','synthetic',6,'delivered','1794740000.285003')`,
+        [first, randomUUID()],
+      );
+      // The next reply joins that conversation and still gets the file: the
+      // receipt from before the restart is not this conversation's.
+      threadAttachments.set(thread, [
+        {
+          userId: 'UOWNER',
+          botId: null,
+          ts: a.input.messageTs,
+          files: fileDescriptors([a.file], a.input.messageTs),
+        },
+      ]);
+      const c = await service.start(turn('285004', 'RESTART_FILE_AGAIN'));
+      const result = (await service.result(c.runId, 'UOWNER', c.owner)) as any;
+      assert.match(
+        (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+            [c.runId],
+          )
+        ).rows[0].action,
+        new RegExp(`:${first}:restarted$`),
+      );
+      assert(JSON.stringify(recorded.at(-1)).includes('DATA_FACT_RESTART'), JSON.stringify(result));
+      return { reshown: c.runId };
+    });
     await check(
       'input-private-boundary-refuses-wrong-installation-thread-and-requester',
       async () => {

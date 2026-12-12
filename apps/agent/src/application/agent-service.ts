@@ -1096,7 +1096,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           conversation.restarted ||
           routedFrom(r.accepted.eventId) !== null ||
           isChangeEvent(r.accepted.eventId);
-        const union = freshConversation ? new Map<string, SlackFileDescriptorDto>() : retained;
+        // Exposed are only the files this model conversation has seen: after a
+        // restart or model change, also when its first run read no thread, and
+        // never those of a mention or CI fix run, which keep their own memory.
+        const seen = freshConversation ? [] : await inputReceipts(r, false, conversation.epoch);
+        const union = new Map<string, SlackFileDescriptorDto>(
+          seen.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]),
+        );
         for (const file of own) {
           const key = `${file.id}:${file.sourceTs}`;
           if (union.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
