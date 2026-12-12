@@ -7,6 +7,12 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
 import { awaitSettingsMigrations, migrateSettings } from './migrations.js';
 import {
+  MAX_SCHEDULES_PER_CHANNEL,
+  SCHEDULE_GRACE_MS,
+  nextRun,
+  scheduleCheck,
+} from './schedules.js';
+import {
   CompiledDocumentSizeError,
   MAX_STATUS_DETAIL_CHARS,
   assertCompiledDocumentSize,
@@ -170,6 +176,8 @@ export interface AuditEntry {
 
 export const MAX_WEBHOOK_NAME_CHARS = 80;
 export const MAX_WEBHOOK_INSTRUCTIONS_CHARS = 4000;
+const MAX_SCHEDULE_CRON_CHARS = 100;
+const MAX_SCHEDULE_TIMEZONE_CHARS = 64;
 const CHANNEL_CHANGED = 'Someone changed this channel while you edited.';
 
 export interface Webhook {
@@ -192,12 +200,62 @@ export interface WebhookDelivery {
   webhook: Pick<Webhook, 'id' | 'teamId' | 'channelId' | 'name' | 'instructions' | 'creatorUserId'>;
 }
 
-function webhookText(value: unknown, field: string, max: number): string {
+function itemText(value: unknown, field: string, max: number): string {
   const text = typeof value === 'string' ? value.trim() : '';
-  if (text.length === 0) throw new StoreError(`The webhook ${field} must not be empty.`);
-  if (text.length > max)
-    throw new StoreError(`The webhook ${field} must be ${max} characters or fewer.`);
+  if (text.length === 0) throw new StoreError(`The ${field} must not be empty.`);
+  if (text.length > max) throw new StoreError(`The ${field} must be ${max} characters or fewer.`);
   return text;
+}
+
+export interface Schedule {
+  id: string;
+  teamId: string;
+  channelId: string;
+  name: string;
+  instructions: string;
+  cron: string;
+  timezone: string;
+  creatorUserId: string;
+  enabled: boolean;
+  nextRunAt: number;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface ScheduleRun {
+  id: string;
+  dueAt: number;
+  schedule: Pick<
+    Schedule,
+    'id' | 'teamId' | 'channelId' | 'name' | 'instructions' | 'cron' | 'timezone' | 'creatorUserId'
+  >;
+}
+
+function scheduleFromRow(row: Row): Schedule {
+  return {
+    id: String(row.id),
+    teamId: String(row.team_id),
+    channelId: String(row.channel_id),
+    name: String(row.name),
+    instructions: String(row.instructions),
+    cron: String(row.cron),
+    timezone: String(row.timezone),
+    creatorUserId: String(row.creator_user_id),
+    enabled: Number(row.enabled) === 1,
+    nextRunAt: Number(row.next_run_at),
+    createdBy: String(row.created_by),
+    createdAt: Number(row.created_at),
+  };
+}
+
+function scheduleTiming(cron: unknown, timezone: unknown, now: Date) {
+  const timing = {
+    cron: itemText(cron, 'schedule', MAX_SCHEDULE_CRON_CHARS),
+    timezone: itemText(timezone, 'time zone', MAX_SCHEDULE_TIMEZONE_CHARS),
+  };
+  const first = scheduleCheck(timing.cron, timing.timezone, now);
+  if (typeof first === 'string') throw new StoreError(first);
+  return { ...timing, nextRunAt: first.getTime() };
 }
 
 function webhookFromRow(row: Row): Webhook {
@@ -659,6 +717,7 @@ export class AdminStore {
           'channel_config_grants',
           'channel_config_sessions',
           'channel_webhooks',
+          'channel_schedules',
           'channel_skills',
           // Reports outlive the channel: they are feedback about the bot.
           'feedback_grants',
@@ -981,10 +1040,10 @@ export class AdminStore {
       secretHash: string;
     },
   ): Promise<Webhook> {
-    const name = webhookText(input.name, 'name', MAX_WEBHOOK_NAME_CHARS);
-    const instructions = webhookText(
+    const name = itemText(input.name, 'webhook name', MAX_WEBHOOK_NAME_CHARS);
+    const instructions = itemText(
       input.instructions,
-      'instructions',
+      'webhook instructions',
       MAX_WEBHOOK_INSTRUCTIONS_CHARS,
     );
     return this.transaction(async () => {
@@ -1040,10 +1099,10 @@ export class AdminStore {
           name: current.name,
         });
       } else {
-        const name = webhookText(change.name, 'name', MAX_WEBHOOK_NAME_CHARS);
-        const instructions = webhookText(
+        const name = itemText(change.name, 'webhook name', MAX_WEBHOOK_NAME_CHARS);
+        const instructions = itemText(
           change.instructions,
-          'instructions',
+          'webhook instructions',
           MAX_WEBHOOK_INSTRUCTIONS_CHARS,
         );
         await this.run(
@@ -1133,6 +1192,211 @@ export class AdminStore {
           creatorUserId: webhook.creatorUserId,
         },
       };
+    });
+  }
+
+  // -- channel schedules ---------------------------------------------------------
+
+  async listSchedules(teamId: string, channelId: string): Promise<Schedule[]> {
+    return (
+      await this.all(
+        'SELECT * FROM channel_schedules WHERE team_id = ? AND channel_id = ? ORDER BY created_at, id',
+        teamId,
+        channelId,
+      )
+    ).map(scheduleFromRow);
+  }
+
+  private async requireSchedule(teamId: string, channelId: string, id: string) {
+    const row = await this.get('SELECT * FROM channel_schedules WHERE id = ?', id);
+    const schedule = row === undefined ? null : scheduleFromRow(row);
+    if (schedule === null || schedule.teamId !== teamId || schedule.channelId !== channelId)
+      throw new StoreError('unknown schedule', 404);
+    return schedule;
+  }
+
+  async createSchedule(
+    actor: string,
+    input: {
+      teamId: string;
+      channelId: string;
+      name: unknown;
+      instructions: unknown;
+      cron: unknown;
+      timezone: unknown;
+      creatorUserId: string;
+    },
+  ): Promise<Schedule> {
+    const name = itemText(input.name, 'schedule name', MAX_WEBHOOK_NAME_CHARS);
+    const instructions = itemText(
+      input.instructions,
+      'schedule instructions',
+      MAX_WEBHOOK_INSTRUCTIONS_CHARS,
+    );
+    const timing = scheduleTiming(input.cron, input.timezone, new Date());
+    return this.transaction(async () => {
+      if ((await this.channel(input.teamId, input.channelId)) === null)
+        throw new StoreError('unknown channel', 404);
+      if (
+        (await this.listSchedules(input.teamId, input.channelId)).length >=
+        MAX_SCHEDULES_PER_CHANNEL
+      )
+        throw new StoreError(
+          `A channel can have at most ${MAX_SCHEDULES_PER_CHANNEL} schedules.`,
+          409,
+        );
+      const id = randomBytes(9).toString('base64url');
+      const now = Date.now();
+      await this.run(
+        `INSERT INTO channel_schedules (id, team_id, channel_id, name, instructions, cron, timezone,
+           creator_user_id, enabled, next_run_at, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+        id,
+        input.teamId,
+        input.channelId,
+        name,
+        instructions,
+        timing.cron,
+        timing.timezone,
+        input.creatorUserId,
+        timing.nextRunAt,
+        actor,
+        now,
+        now,
+      );
+      await this.audit(actor, 'schedule.create', `${input.teamId}/${input.channelId}`, {
+        id,
+        name,
+        cron: timing.cron,
+        timezone: timing.timezone,
+        creator: input.creatorUserId,
+      });
+      return this.requireSchedule(input.teamId, input.channelId, id);
+    });
+  }
+
+  async updateSchedule(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    id: string,
+    change:
+      | { name: unknown; instructions: unknown; cron: unknown; timezone: unknown }
+      | { enabled: boolean },
+  ): Promise<Schedule> {
+    return this.transaction(async () => {
+      const current = await this.requireSchedule(teamId, channelId, id);
+      const target = `${teamId}/${channelId}`;
+      if ('enabled' in change) {
+        await this.run(
+          'UPDATE channel_schedules SET enabled = ?, updated_at = ? WHERE id = ?',
+          change.enabled ? 1 : 0,
+          Date.now(),
+          id,
+        );
+        await this.audit(actor, change.enabled ? 'schedule.enable' : 'schedule.disable', target, {
+          id,
+          name: current.name,
+        });
+      } else {
+        const name = itemText(change.name, 'schedule name', MAX_WEBHOOK_NAME_CHARS);
+        const instructions = itemText(
+          change.instructions,
+          'schedule instructions',
+          MAX_WEBHOOK_INSTRUCTIONS_CHARS,
+        );
+        const timing = scheduleTiming(change.cron, change.timezone, new Date());
+        const retimed = timing.cron !== current.cron || timing.timezone !== current.timezone;
+        await this.run(
+          `UPDATE channel_schedules SET name = ?, instructions = ?, cron = ?, timezone = ?,
+             next_run_at = ?, updated_at = ? WHERE id = ?`,
+          name,
+          instructions,
+          timing.cron,
+          timing.timezone,
+          retimed ? timing.nextRunAt : current.nextRunAt,
+          Date.now(),
+          id,
+        );
+        await this.audit(actor, 'schedule.update', target, {
+          id,
+          name,
+          cron: timing.cron,
+          timezone: timing.timezone,
+          instructionsChars: instructions.length,
+        });
+      }
+      return this.requireSchedule(teamId, channelId, id);
+    });
+  }
+
+  /** The next claim takes it, unless it or its channel is switched off by then. */
+  async runScheduleNow(actor: string, teamId: string, channelId: string, id: string) {
+    return this.transaction(async () => {
+      const current = await this.requireSchedule(teamId, channelId, id);
+      if (!current.enabled || (await this.channel(teamId, channelId))?.enabled !== true)
+        throw new StoreError('Turn the schedule and its channel on to run it.', 409);
+      await this.run('UPDATE channel_schedules SET next_run_at = ? WHERE id = ?', Date.now(), id);
+      await this.audit(actor, 'schedule.run', `${teamId}/${channelId}`, { id, name: current.name });
+      return current;
+    });
+  }
+
+  async deleteSchedule(actor: string, teamId: string, channelId: string, id: string) {
+    await this.transaction(async () => {
+      const current = await this.requireSchedule(teamId, channelId, id);
+      await this.run('DELETE FROM channel_schedules WHERE id = ?', id);
+      await this.audit(actor, 'schedule.delete', `${teamId}/${channelId}`, {
+        id,
+        name: current.name,
+      });
+    });
+  }
+
+  /**
+   * Claims the oldest due schedule that may run now (on, in an enabled channel,
+   * not later than the grace period) and moves it to its next run. Due schedules
+   * that may not run are moved on too, so a missed run is never caught up.
+   */
+  async claimSchedule(now = Date.now()): Promise<ScheduleRun | null> {
+    return this.transaction(async () => {
+      const due = await this.all(
+        `SELECT s.*, c.enabled AS channel_enabled FROM channel_schedules s
+         LEFT JOIN channels c ON c.team_id = s.team_id AND c.channel_id = s.channel_id
+         WHERE s.next_run_at <= ? ORDER BY s.next_run_at, s.id`,
+        now,
+      );
+      let claimed: ScheduleRun | null = null;
+      for (const row of due) {
+        const schedule = scheduleFromRow(row);
+        const runs =
+          schedule.enabled &&
+          Number(row.channel_enabled) === 1 &&
+          now - schedule.nextRunAt <= SCHEDULE_GRACE_MS;
+        if (runs && claimed !== null) continue;
+        const next = nextRun(schedule.cron, schedule.timezone, new Date(now));
+        await this.run(
+          'UPDATE channel_schedules SET next_run_at = ? WHERE id = ?',
+          next?.getTime() ?? Number.MAX_SAFE_INTEGER,
+          schedule.id,
+        );
+        if (runs)
+          claimed = {
+            id: randomBytes(12).toString('base64url'),
+            dueAt: schedule.nextRunAt,
+            schedule: {
+              id: schedule.id,
+              teamId: schedule.teamId,
+              channelId: schedule.channelId,
+              name: schedule.name,
+              instructions: schedule.instructions,
+              cron: schedule.cron,
+              timezone: schedule.timezone,
+              creatorUserId: schedule.creatorUserId,
+            },
+          };
+      }
+      return claimed;
     });
   }
 

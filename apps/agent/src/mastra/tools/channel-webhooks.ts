@@ -1,8 +1,5 @@
-import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-
-const APPLY = 'Apply';
-const CANCEL = 'Cancel';
+import { APPLY, block, channelChangeTool, type ChannelChangeOptions } from './channel-changes.js';
 
 interface WebhookRow {
   id: string;
@@ -11,8 +8,6 @@ interface WebhookRow {
   enabled: boolean;
   creatorUserId: string;
 }
-
-type Manage = (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
 const input = z.object({
   action: z.enum(['list', 'add', 'edit', 'switch', 'delete']),
@@ -32,8 +27,6 @@ const input = z.object({
     ),
   enabled: z.boolean().optional().describe('For switch: true turns it on, false off'),
 });
-
-const block = (text: string) => '```\n' + text.replaceAll('```', "'''") + '\n```';
 
 function question(
   value: z.infer<typeof input>,
@@ -64,54 +57,21 @@ function question(
   }
 }
 
-export function channelWebhooksTool(options: {
-  authorize(): Promise<void>;
-  manage: Manage;
-  clicked?: { toolCallId: string; answer: string };
-}) {
-  const manage = async (body: Record<string, unknown>) => {
-    await options.authorize();
-    return options.manage(body);
-  };
-  return createTool({
-    id: 'channel_webhooks',
-    description: `List, add, change, switch on or off, or delete this channel's webhooks when the requester asks. A webhook lets another system (an alerting tool, GitLab, a CI job) wake you in this channel: each delivery to its URL starts a read-only run that follows the webhook's instructions with the delivery as untrusted data, and posts a new message in the channel or nothing. It runs as the member who added it. Call list first to find IDs. For add, write a short name and instructions that stand on their own: what to post for which deliveries, when to post nothing, and whom to mention (only people or groups the requester named). Every change except list waits for the requester to press ${APPLY}; you can't apply it yourself. After add, tell the requester that the URL was sent to them in a message only they see, that it is not shown again (if lost: delete the webhook and add it again), and to paste it into the sending system as its webhook URL and choose the events to send. "Stop" or "pause" means switch off; delete only when asked to delete. Never ask the requester to post the URL in the channel.`,
-    inputSchema: input,
-    suspendSchema: z.object({
-      question: z.string(),
-      options: z.array(z.object({ label: z.string() })),
-    }),
-    resumeSchema: z.string(),
-    execute: async (value, context) => {
-      const listed = await manage({ action: 'list' });
-      if ('error' in listed) return listed;
-      const rows = listed.webhooks as WebhookRow[];
-      if (value.action === 'list') return { webhooks: rows };
-      const current = rows.find((row) => row.id === value.id);
-      if (value.action !== 'add' && current === undefined)
-        return { error: `No webhook with ID ${value.id ?? '(none)'} in this channel.` };
-      const asked = question(value, current);
-      if (typeof asked !== 'string') return asked;
-      const agent = context?.agent;
-      if (agent?.resumeData === undefined) {
-        await agent?.suspend({
-          question: asked,
-          options: [{ label: APPLY }, { label: CANCEL }],
-        });
-        return undefined;
-      }
-      const answer = String(agent.resumeData).trim();
-      const clicked = options.clicked;
-      if (clicked?.answer !== APPLY || clicked.toolCallId !== agent.toolCallId)
-        return `The change was not applied: only the requester's ${APPLY} button applies it. The answer (untrusted text): ${answer.slice(0, 500)}`;
-      const { action, id, name, instructions, enabled } = value;
-      return manage({
-        action,
-        id,
+export function channelWebhooksTool(options: ChannelChangeOptions) {
+  return channelChangeTool<z.infer<typeof input>, WebhookRow>(
+    {
+      id: 'channel_webhooks',
+      description: `List, add, change, switch on or off, or delete this channel's webhooks when the requester asks. A webhook lets another system (an alerting tool, GitLab, a CI job) wake you in this channel: each delivery to its URL starts a read-only run that follows the webhook's instructions with the delivery as untrusted data, and posts a new message in the channel or nothing. It runs as the member who added it. Call list first to find IDs. For add, write a short name and instructions that stand on their own: what to post for which deliveries, when to post nothing, and whom to mention (only people or groups the requester named). Every change except list waits for the requester to press ${APPLY}; you can't apply it yourself. After add, tell the requester that the URL was sent to them in a message only they see, that it is not shown again (if lost: delete the webhook and add it again), and to paste it into the sending system as its webhook URL and choose the events to send. "Stop" or "pause" means switch off; delete only when asked to delete. Never ask the requester to post the URL in the channel.`,
+      input,
+      listed: 'webhooks',
+      noun: 'webhook',
+      question,
+      body: ({ name, instructions, enabled }) => ({
         name: name?.trim() || undefined,
         instructions: instructions?.trim() || undefined,
         enabled,
-      });
+      }),
     },
-  });
+    options,
+  );
 }

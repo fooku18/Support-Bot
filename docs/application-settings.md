@@ -94,7 +94,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    channel off or back on. Switching a channel off keeps the bot in it, so
    only an invitation after the bot was removed turns a channel that is not
    shared on again.
-3. Open the channel. Its page has three tabs under one header with the
+3. Open the channel. Its page has four tabs under one header with the
    channel's name, **Turn off** or **Turn on**, and a sentence that reads
    back what the channel does. Each tab saves only its own fields with its
    own **Save changes**:
@@ -109,6 +109,8 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
      answers from the thread and its instructions only.
    - **Webhooks**: the channel's webhooks (see
      [Channel webhooks](#channel-webhooks)).
+   - **Schedules**: the channel's schedules (see
+     [Channel schedules](#channel-schedules)).
 4. A Save that someone else's change to the same tab overtook, or that was
    refused, shows the tab again at the current values; on **Settings** the
    instructions you edited are kept. Check it and save again. A change on
@@ -240,6 +242,50 @@ requester, as a message in the thread that only they see; the model, the
 thread and the logs never get it. When that message can't be sent, the new
 webhook is removed again.
 
+## Channel schedules
+
+The **Schedules** tab of a channel's page runs the bot at fixed times in that
+channel: "every weekday at 9:00, list the open alerts". A channel can have up
+to 10 schedules. Each has a name, instructions (what the bot checks and
+posts, and when it posts nothing), five cron fields (minute hour day month
+weekday) and an IANA time zone. Runs must be at least one hour apart.
+
+- **Who.** The same rules as for webhooks: administrators and single sign-on
+  members whose Slack account is in the channel, checked at every write; the
+  schedule runs as that account, or as the Slack user ID an administrator
+  enters. Guests see the list only. Every change is in the audit log
+  (`schedule.*`).
+- **Times.** The tab shows each schedule's next run in its time zone. Changing
+  the cron fields or the zone moves the next run; a name or instructions edit
+  keeps it. **Run now** makes a schedule due at once, so you can see what it
+  posts; it works only while the schedule and its channel are on.
+- **Runs.** The agent takes a due schedule about every 3 seconds, one run at a
+  time, taking turns with webhook deliveries. Taking it moves the schedule to
+  its next run: a run happens at most once, and a run cut off by a restart is
+  lost. A run more than an hour late (the agent was down), and a run of a
+  schedule or channel that is off, is skipped, not caught up. The run is the
+  same as a webhook run: read-only, as the schedule's creator, with the
+  channel's read tools except web fetch, web search and Slack message reads,
+  without questions, and with the workspace and channel prompts and the
+  schedule's instructions.
+- **The message.** The answer is posted as a new message in the channel with
+  the line "⏰ Schedule _name_ · added by @creator", or nothing when the
+  instructions say so. The agent logs
+  `native schedule run schedule=<id> outcome=posted|silent|refused|failed`.
+
+Analytics counts a schedule run as a run of its channel, without a thread.
+Removing the saved channel or the workspace removes its schedules.
+
+### From a Slack thread
+
+A channel member can also ask the bot in a channel thread to list, add,
+change, switch on or off, or delete the channel's schedules (tool
+`channel_schedules`), with the same **Apply** rules as for
+[webhooks](#from-a-slack-thread): every change except a list waits for the
+requester's button under a message that shows it, and a schedule added this
+way runs as the requester. Something later in one thread only ("remind me
+tomorrow") stays a [follow-up](native-answer.md#slack-and-operations).
+
 ## Analytics
 
 **Analytics** shows how much the bot is used and what its model calls are
@@ -314,14 +360,15 @@ read-only.
   are not counted either.
 - **When it is reached.** Once the spend reaches the budget, the assistant
   starts no new run in that scope: no mention, reply, retry, re-answer, Create
-  MR, plan or early coding handoff, CI fix, scheduled follow-up, webhook or
-  GitLab merge request mention. A mention, a reply the assistant would answer
+  MR, plan or early coding handoff, CI fix, scheduled follow-up, webhook,
+  channel schedule or GitLab merge request mention. A mention, a reply the assistant would answer
   and a handoff get one thread message that names the channel or the workspace;
   a button press gets a private one, a GitLab mention a reply on the merge
   request, and a CI watch ends with the budget as its reason. Scheduled
-  follow-ups, webhook deliveries and messages the assistant would not answer
-  stay silent. A follow-up due then is skipped (a recurring one moves to its
-  next time), and a webhook delivery is dropped; neither is retried.
+  follow-ups, webhook deliveries, channel schedules and messages the assistant
+  would not answer stay silent. A follow-up due then is skipped (a recurring
+  one moves to its next time), a webhook delivery is dropped and a schedule's
+  run is skipped; none is retried.
 - **What still runs.** A run that started before the budget was reached
   finishes, with its retries, review and answers to its questions, so the
   month's spend can end above the budget. The check sees spend the settings

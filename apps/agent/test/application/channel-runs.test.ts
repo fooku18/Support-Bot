@@ -6,13 +6,15 @@ import { deriveCoordinatorConfig } from '../../src/application/configuration/con
 import { AuthorityDenied, CoordinatorError } from '../../src/application/errors.js';
 import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import {
+  channelRunPass,
+  runSchedule,
   runWebhook,
-  startWebhookPoller,
-  webhookPass,
+  startChannelRunPoller,
   webhookPrompt,
-  type WebhookClient,
+  type ChannelRunClient,
+  type ScheduleRun,
   type WebhookDelivery,
-} from '../../src/application/webhooks.js';
+} from '../../src/application/channel-runs.js';
 import { agentStartupSettings } from '../../src/bootstrap/configuration.js';
 import * as runtime from '../../src/mastra/runtime/agent.js';
 import { testSelection } from '../model-fixture.js';
@@ -58,6 +60,21 @@ const delivery: WebhookDelivery = {
   },
 };
 
+const scheduled: ScheduleRun = {
+  id: 'occurrence_1',
+  dueAt: Date.parse('2026-12-14T08:00:00Z'),
+  schedule: {
+    id: 'schedule_1',
+    teamId: 'T0123456789',
+    channelId: 'C0123456789',
+    name: 'Morning alerts',
+    instructions: 'List the open alerts; post nothing when there are none.',
+    cron: '0 9 * * 1-5',
+    timezone: 'Europe/Berlin',
+    creatorUserId: 'U0123456789',
+  },
+};
+
 const closers: Array<() => Promise<void>> = [];
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -71,10 +88,12 @@ async function fixture(replies: ScriptedReply[]) {
   const logs: string[] = [];
   const client = {
     claim: vi.fn(async (): Promise<WebhookDelivery | null> => delivery),
+    claimSchedule: vi.fn(async (): Promise<ScheduleRun | null> => scheduled),
     manage: vi.fn(async () => ({})),
+    manageSchedules: vi.fn(async () => ({})),
     authority: vi.fn(async () => {}),
     post: vi.fn(async () => ({ ts: '1792940000.100001' })),
-  } satisfies WebhookClient;
+  } satisfies ChannelRunClient;
   const handler = vi.fn(async () => ({ status: 'completed', output: '{}' }));
   const options = {
     storage: new InMemoryStore(),
@@ -119,6 +138,7 @@ describe('webhook runs', () => {
       [
         {
           ...who,
+          kind: 'webhook',
           deliveryId: 'delivery_1',
           name: 'Critical alerts',
           text: 'Checkout errors rose.',
@@ -156,6 +176,7 @@ describe('webhook runs', () => {
       'schedule_followup',
       'offer_change',
       'channel_webhooks',
+      'channel_schedules',
     ])
       expect(names).not.toContain(name);
     const prompt = JSON.stringify(request.messages);
@@ -224,7 +245,7 @@ describe('webhook runs', () => {
       scopes.push(scope);
       throw new CoordinatorError(409, 'workspace_budget_exhausted');
     };
-    await webhookPass(spent.options, spent.client);
+    await channelRunPass(spent.options, spent.client, ['webhook'])();
     expect(scopes).toEqual([{ teamId: 'T0123456789', channelId: 'C0123456789' }]);
     expect(spent.model.requests).toEqual([]);
     expect(spent.client.post).not.toHaveBeenCalled();
@@ -237,7 +258,7 @@ describe('webhook runs', () => {
     unknown.options.budget = async () => {
       throw new ConfigUnavailable('BUDGET_HTTP_503', true);
     };
-    await webhookPass(unknown.options, unknown.client);
+    await channelRunPass(unknown.options, unknown.client, ['webhook'])();
     expect(unknown.model.requests).toEqual([]);
     expect(unknown.client.post).not.toHaveBeenCalled();
     expect(unknown.logs).toEqual([
@@ -247,14 +268,16 @@ describe('webhook runs', () => {
 
   it('logs each run with its webhook and outcome, and nothing without a delivery', async () => {
     const { client, options, logs } = await fixture([{ text: 'Checkout errors rose.' }]);
-    await webhookPass(options, client);
+    const pass = channelRunPass(options, client, ['webhook']);
+    await pass();
     expect(logs).toEqual(['native webhook run webhook=webhook_1 outcome=posted']);
     client.claim.mockResolvedValueOnce(null);
-    await webhookPass(options, client);
+    await pass();
     client.claim.mockRejectedValueOnce(new TypeError('down'));
-    await webhookPass(options, client);
+    await pass();
     client.post.mockRejectedValueOnce(new TypeError('slack down'));
-    await webhookPass(options, client);
+    await pass();
+    expect(client.claimSchedule).not.toHaveBeenCalled();
     expect(logs.slice(1)).toEqual([
       'native webhook claim failed reason=TypeError',
       'native webhook run webhook=webhook_1 outcome=failed reason=TypeError',
@@ -262,7 +285,95 @@ describe('webhook runs', () => {
   });
 });
 
-describe('webhook poller', () => {
+describe('schedule runs', () => {
+  it('runs a due schedule read-only, as its creator, and posts with the schedule kind', async () => {
+    const factory = vi.spyOn(runtime, 'createNativeRuntime');
+    const { model, client, options, binds } = await fixture([{ text: 'Two alerts are open.' }]);
+    expect(await runSchedule(options, client, scheduled)).toBe('posted');
+    expect(client.post.mock.calls).toEqual([
+      [
+        {
+          installationId: 'U0BOT',
+          teamId: 'T0123456789',
+          channelId: 'C0123456789',
+          userId: 'U0123456789',
+          kind: 'schedule',
+          deliveryId: 'occurrence_1',
+          name: 'Morning alerts',
+          text: 'Two alerts are open.',
+        },
+      ],
+    ]);
+    expect(binds).toEqual([
+      expect.objectContaining({
+        identity: expect.objectContaining({ eventId: 'schedule:occurrence_1', rootTs: '' }),
+      }),
+    ]);
+    const built = factory.mock.calls[0]![0];
+    expect(Object.keys(built.direct ?? {})).toEqual(['stay_silent']);
+    expect(built.questions).toBe(false);
+    expect(built.instructions).toContain('## Scheduled run');
+    expect(built.instructions).toContain(
+      '<schedule_instructions>\nList the open alerts; post nothing when there are none.',
+    );
+    expect(built.instructions).not.toContain('webhook');
+    const prompt = JSON.stringify(model.requests[0]!.messages);
+    expect(prompt).toContain('`0 9 * * 1-5` (Europe/Berlin) was due at 2026-12-14T08:00:00.000Z');
+  });
+
+  it('skips a due schedule under a used-up budget', async () => {
+    const { client, options, logs, model } = await fixture([{ text: 'Never sent.' }]);
+    options.budget = async () => {
+      throw new CoordinatorError(409, 'channel_budget_exhausted');
+    };
+    await channelRunPass(options, client, ['schedule'])();
+    expect(model.requests).toEqual([]);
+    expect(client.post).not.toHaveBeenCalled();
+    expect(logs).toEqual([
+      'native schedule budget refused schedule=schedule_1 reason=channel_budget_exhausted',
+      'native schedule run schedule=schedule_1 outcome=refused',
+    ]);
+  });
+
+  it('posts nothing when the schedule stays silent', async () => {
+    const { client, options } = await fixture([
+      { tool: 'stay_silent', input: {} },
+      { text: 'No open alerts.' },
+    ]);
+    expect(await runSchedule(options, client, scheduled)).toBe('silent');
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  it('takes turns between webhooks and schedules after each claimed run', async () => {
+    const { client, options, logs } = await fixture([
+      { text: 'One.' },
+      { text: 'Two.' },
+      { text: 'Three.' },
+    ]);
+    const pass = channelRunPass(options, client, ['webhook', 'schedule']);
+    await pass();
+    await pass();
+    await pass();
+    expect(logs).toEqual([
+      'native webhook run webhook=webhook_1 outcome=posted',
+      'native schedule run schedule=schedule_1 outcome=posted',
+      'native webhook run webhook=webhook_1 outcome=posted',
+    ]);
+    client.claim.mockResolvedValueOnce(null);
+    client.claimSchedule.mockRejectedValueOnce(new TypeError('down'));
+    await pass();
+    expect(logs.at(-1)).toBe('native schedule claim failed reason=TypeError');
+  });
+
+  it('claims only schedules without WEBHOOKS=on', async () => {
+    const { client, options, logs } = await fixture([{ text: 'Two alerts are open.' }]);
+    await channelRunPass(options, client, ['schedule'])();
+    expect(client.claim).not.toHaveBeenCalled();
+    expect(logs).toEqual(['native schedule run schedule=schedule_1 outcome=posted']);
+  });
+});
+
+describe('channel run poller', () => {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   it('is off unless WEBHOOKS=on', () => {
@@ -296,9 +407,20 @@ describe('webhook poller', () => {
         }),
     );
     const tracked: Array<[Promise<unknown>, boolean | undefined]> = [];
-    const stop = startWebhookPoller(
-      { webhookPassMs: 5, log: { warn: vi.fn(), info: vi.fn() } } as unknown as NativeAgentOptions,
-      { claim, manage: vi.fn(), authority: vi.fn(), post: vi.fn() },
+    const stop = startChannelRunPoller(
+      {
+        channelRunPassMs: 5,
+        log: { warn: vi.fn(), info: vi.fn() },
+      } as unknown as NativeAgentOptions,
+      {
+        claim,
+        claimSchedule: vi.fn(),
+        manage: vi.fn(),
+        manageSchedules: vi.fn(),
+        authority: vi.fn(),
+        post: vi.fn(),
+      },
+      ['webhook'],
       () => halted,
       <T>(work: Promise<T>, settles?: boolean) => {
         tracked.push([work, settles]);

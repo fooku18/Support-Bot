@@ -13,9 +13,9 @@ import { composeInstructions } from '../../src/application/instruction-tiers.js'
 import { nativeInstructions } from '../../src/application/instructions.js';
 import {
   runWebhook,
-  type WebhookClient,
+  type ChannelRunClient,
   type WebhookDelivery,
-} from '../../src/application/webhooks.js';
+} from '../../src/application/channel-runs.js';
 import {
   effectiveSkillsDigest,
   formatLoadedSkill,
@@ -337,13 +337,15 @@ describe('load_skill tool & webhook parity', () => {
     const posted: string[] = [];
     const client = {
       claim: vi.fn(async () => delivery),
+      claimSchedule: vi.fn(async () => null),
       manage: vi.fn(async () => ({})),
+      manageSchedules: vi.fn(async () => ({})),
       authority: vi.fn(async () => {}),
       post: vi.fn(async (msg: { text: string }) => {
         posted.push(msg.text);
         return { ts: '1792940000.100001' };
       }),
-    } satisfies WebhookClient;
+    } satisfies ChannelRunClient;
 
     const makeOptions = (binding: unknown) =>
       ({

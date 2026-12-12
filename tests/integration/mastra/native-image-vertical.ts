@@ -278,6 +278,11 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  if (path === '/internal/schedules/claim') {
+    assert.equal(req.headers.authorization, `Bearer ${secret}`);
+    json({ run: null });
+    return;
+  }
   if (path === '/internal/channel-commands/claim-receipt') {
     assert.equal(req.headers.authorization, `Bearer ${secret}`);
     assert.equal(req.method, 'POST');

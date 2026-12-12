@@ -117,8 +117,11 @@ export interface NativeAgentOptions {
   followups?: true;
   /** The follow-up pass interval (default one minute); shorter only in tests. */
   followupPassMs?: number;
-  webhooks?: import('./webhooks.js').WebhookClient;
-  webhookPassMs?: number;
+  /** Channel schedules, and channel webhooks with `webhooks` (`WEBHOOKS=on`). */
+  channelRuns?: import('./channel-runs.js').ChannelRunClient;
+  webhooks?: true;
+  /** The channel run pass interval (default three seconds); shorter only in tests. */
+  channelRunPassMs?: number;
   reanswerLadder?: import('./reanswer.js').ReanswerLadder;
 }
 export type NativeAgentInput = IntakeRequest & {

@@ -25,10 +25,10 @@ import { nativeInstructions } from './instructions.js';
 import { outputBudget } from './output-budget.js';
 import { channelToolGranted } from './tool-grant.js';
 
-export const WEBHOOK_PASS_MS = 3_000;
+export const CHANNEL_RUN_PASS_MS = 3_000;
 const FINAL_ANSWER_MS = 90_000;
-const WEBHOOK_MAX_STEPS = 25;
-const WEBHOOK_TIMEOUT_MS = 300_000;
+const CHANNEL_RUN_MAX_STEPS = 25;
+const CHANNEL_RUN_TIMEOUT_MS = 300_000;
 const MIME_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i;
 
 export interface WebhookDelivery {
@@ -46,36 +46,73 @@ export interface WebhookDelivery {
   };
 }
 
-interface WebhookIdentity {
+export interface ScheduleRun {
+  id: string;
+  dueAt: number;
+  schedule: {
+    id: string;
+    teamId: string;
+    channelId: string;
+    name: string;
+    instructions: string;
+    cron: string;
+    timezone: string;
+    creatorUserId: string;
+  };
+}
+
+export type ChannelRunKind = 'webhook' | 'schedule';
+
+/** One run a webhook delivery or a due schedule starts in its channel. */
+interface ChannelRun {
+  kind: ChannelRunKind;
+  id: string;
+  sourceId: string;
+  teamId: string;
+  channelId: string;
+  name: string;
+  creatorUserId: string;
+  instructions: string;
+  prompt: string;
+}
+
+interface ChannelIdentity {
   installationId: string;
   teamId: string;
   channelId: string;
   userId: string;
 }
 
-export interface WebhookClient {
+export interface ChannelRunClient {
   claim(): Promise<WebhookDelivery | null>;
+  claimSchedule(): Promise<ScheduleRun | null>;
   manage(body: Record<string, unknown>): Promise<Record<string, unknown>>;
-  authority(identity: WebhookIdentity): Promise<void>;
+  manageSchedules(body: Record<string, unknown>): Promise<Record<string, unknown>>;
+  authority(identity: ChannelIdentity): Promise<void>;
   post(
-    value: WebhookIdentity & { deliveryId: string; name: string; text: string },
+    value: ChannelIdentity & {
+      kind: ChannelRunKind;
+      deliveryId: string;
+      name: string;
+      text: string;
+    },
   ): Promise<{ ts?: string }>;
 }
 
-export type WebhookOutcome = 'posted' | 'silent' | 'refused' | 'failed';
+export type ChannelRunOutcome = 'posted' | 'silent' | 'refused' | 'failed';
 
-class WebhookRefused extends Error {
+class ChannelRunRefused extends Error {
   constructor() {
-    super('webhook authority refused');
-    this.name = 'WebhookRefused';
+    super('channel run authority refused');
+    this.name = 'ChannelRunRefused';
   }
 }
 
-export function webhookClient(options: {
+export function channelRunClient(options: {
   adminUrl: string;
   adminToken: string;
   adapter(route: string, body?: unknown): Promise<unknown>;
-}): WebhookClient {
+}): ChannelRunClient {
   const adapter = async (route: string, body: unknown) => {
     try {
       return await options.adapter(route, body);
@@ -84,39 +121,47 @@ export function webhookClient(options: {
       throw error;
     }
   };
-  return {
-    async claim() {
-      const response = await fetch(`${options.adminUrl}/internal/webhooks/claim`, {
-        method: 'POST',
-        redirect: 'error',
-        headers: { authorization: `Bearer ${options.adminToken}` },
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!response.ok)
-        throw Object.assign(new Error('webhook claim refused'), {
-          code: `HTTP_${response.status}`,
-        });
-      return ((await response.json()) as { delivery: WebhookDelivery | null }).delivery;
-    },
-    async manage(body) {
-      const response = await fetch(`${options.adminUrl}/internal/webhooks/manage`, {
-        method: 'POST',
-        redirect: 'error',
-        headers: {
-          authorization: `Bearer ${options.adminToken}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(30_000),
-      });
-      const value = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-      if (response.ok) return value;
-      if (response.status < 500 || response.status === 502)
-        return { error: String(value.error ?? `HTTP ${response.status}`) };
-      throw Object.assign(new Error('webhook change failed'), {
+  const claim = async (route: string) => {
+    const response = await fetch(`${options.adminUrl}${route}`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { authorization: `Bearer ${options.adminToken}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok)
+      throw Object.assign(new Error('channel run claim refused'), {
         code: `HTTP_${response.status}`,
       });
+    return (await response.json()) as Record<string, unknown>;
+  };
+  const manage = async (route: string, body: Record<string, unknown>) => {
+    const response = await fetch(`${options.adminUrl}${route}`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        authorization: `Bearer ${options.adminToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const value = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (response.ok) return value;
+    if (response.status < 500 || response.status === 502)
+      return { error: String(value.error ?? `HTTP ${response.status}`) };
+    throw Object.assign(new Error('channel change failed'), {
+      code: `HTTP_${response.status}`,
+    });
+  };
+  return {
+    async claim() {
+      return (await claim('/internal/webhooks/claim')).delivery as WebhookDelivery | null;
     },
+    async claimSchedule() {
+      return (await claim('/internal/schedules/claim')).run as ScheduleRun | null;
+    },
+    manage: (body) => manage('/internal/webhooks/manage', body),
+    manageSchedules: (body) => manage('/internal/schedules/manage', body),
     async authority(identity) {
       await adapter('/native-authority/channel', identity);
     },
@@ -126,7 +171,7 @@ export function webhookClient(options: {
   };
 }
 
-export function webhookInstructions(webhook: WebhookDelivery['webhook']): string {
+function webhookInstructions(webhook: WebhookDelivery['webhook']): string {
   return `## Webhook run
 
 No one asked in Slack: an outside system sent a delivery to this channel's webhook "${webhook.name}", which a channel member added. Follow the webhook instructions below with the delivery as input. Your final answer is posted as a new message in the channel. When the webhook instructions say to post nothing for this delivery, call \`stay_silent\` and end without an answer. Nobody can answer a question in this run.
@@ -155,11 +200,51 @@ function mimeType(contentType: string): string {
   return MIME_TYPE.test(type) ? type : 'none';
 }
 
+function scheduleInstructions(schedule: ScheduleRun['schedule']): string {
+  return `## Scheduled run
+
+No one asked in Slack: this channel's schedule "${schedule.name}", which a channel member added, is due. Follow the schedule instructions below. Your final answer is posted as a new message in the channel. When the schedule instructions say to post nothing this time, call \`stay_silent\` and end without an answer. Nobody can answer a question in this run.
+
+<schedule_instructions>
+${schedule.instructions}
+</schedule_instructions>`;
+}
+
+export function scheduleChannelRun(run: ScheduleRun): ChannelRun {
+  const { schedule } = run;
+  return {
+    kind: 'schedule',
+    id: run.id,
+    sourceId: schedule.id,
+    teamId: schedule.teamId,
+    channelId: schedule.channelId,
+    name: schedule.name,
+    creatorUserId: schedule.creatorUserId,
+    instructions: scheduleInstructions(schedule),
+    prompt: `The schedule \`${schedule.cron}\` (${schedule.timezone}) was due at ${new Date(run.dueAt).toISOString()}; it is now ${new Date().toISOString()}. Do this run now.`,
+  };
+}
+
+export function webhookChannelRun(delivery: WebhookDelivery): ChannelRun {
+  const { webhook } = delivery;
+  return {
+    kind: 'webhook',
+    id: delivery.id,
+    sourceId: webhook.id,
+    teamId: webhook.teamId,
+    channelId: webhook.channelId,
+    name: webhook.name,
+    creatorUserId: webhook.creatorUserId,
+    instructions: webhookInstructions(webhook),
+    prompt: webhookPrompt(delivery),
+  };
+}
+
 function stayingSilent(silence: () => void) {
   return createTool({
     id: 'stay_silent',
     description:
-      'Post nothing for this webhook delivery. Call it when the webhook instructions say this delivery needs no message, then end without an answer.',
+      'Post nothing for this run. Call it when the instructions say this time needs no message, then end without an answer.',
     inputSchema: z.object({}),
     execute: async () => {
       silence();
@@ -168,34 +253,33 @@ function stayingSilent(silence: () => void) {
   });
 }
 
-export async function runWebhook(
+export async function runChannel(
   options: NativeAgentOptions,
-  client: WebhookClient,
-  delivery: WebhookDelivery,
-): Promise<WebhookOutcome> {
-  const { webhook } = delivery;
+  client: ChannelRunClient,
+  run: ChannelRun,
+): Promise<ChannelRunOutcome> {
   const limits = {
     ...options.limits,
-    maxSteps: Math.min(options.limits.maxSteps, WEBHOOK_MAX_STEPS),
-    timeoutMs: Math.min(options.limits.timeoutMs, WEBHOOK_TIMEOUT_MS),
+    maxSteps: Math.min(options.limits.maxSteps, CHANNEL_RUN_MAX_STEPS),
+    timeoutMs: Math.min(options.limits.timeoutMs, CHANNEL_RUN_TIMEOUT_MS),
   };
   const initial = await options.configuration();
   const installation = coordinatorAdminSnapshot(initial).document.installations.find(
-    (row) => row.teamId === webhook.teamId,
+    (row) => row.teamId === run.teamId,
   );
   if (!installation) return 'refused';
   const who = {
     installationId: installation.botUserId,
-    teamId: webhook.teamId,
-    channelId: webhook.channelId,
-    userId: webhook.creatorUserId,
+    teamId: run.teamId,
+    channelId: run.channelId,
+    userId: run.creatorUserId,
   };
   const identity: IntakeRequest = {
     ...who,
     authorBotId: null,
     rootTs: '',
     messageTs: '',
-    eventId: `webhook:${delivery.id}`,
+    eventId: `${run.kind}:${run.id}`,
     text: '',
     canonicalText: '',
   };
@@ -204,7 +288,7 @@ export async function runWebhook(
   const loadedSkills = new Map<string, string>();
   const guard = async (capability?: string) => {
     stop.signal.throwIfAborted();
-    if (refused) throw new WebhookRefused();
+    if (refused) throw new ChannelRunRefused();
     try {
       const cfg = await options.configuration();
       const { document, policySource } = coordinatorAdminSnapshot(cfg);
@@ -228,7 +312,7 @@ export async function runWebhook(
           { authorKind: 'human', userId: who.userId, botId: null },
         )
       )
-        throw new WebhookRefused();
+        throw new ChannelRunRefused();
       if (loadedSkills.size > 0) {
         const freshSkills = new Map(
           coordinatorRunConfiguration(cfg, who.teamId, who.channelId).skills.map((s) => [
@@ -245,13 +329,13 @@ export async function runWebhook(
             resourceId: skillId,
           });
           if (!skillDecision.allowed || freshSkills.get(skillId) !== expectedDigest) {
-            throw new WebhookRefused();
+            throw new ChannelRunRefused();
           }
         }
       }
       await client.authority(who);
     } catch (error) {
-      if (error instanceof WebhookRefused || error instanceof AuthorityDenied) refused = true;
+      if (error instanceof ChannelRunRefused || error instanceof AuthorityDenied) refused = true;
       throw error;
     }
   };
@@ -271,10 +355,10 @@ export async function runWebhook(
         (s) => s.id === skillId,
       );
       if (!decision.allowed || !fresh || skillContentDigest(fresh) !== expectedDigest) {
-        throw new WebhookRefused();
+        throw new ChannelRunRefused();
       }
     } catch (error) {
-      if (error instanceof WebhookRefused || error instanceof AuthorityDenied) refused = true;
+      if (error instanceof ChannelRunRefused || error instanceof AuthorityDenied) refused = true;
       throw error;
     }
   };
@@ -282,20 +366,20 @@ export async function runWebhook(
   timer.unref();
   try {
     await guard();
-    // A used-up monthly budget drops the delivery: nobody waits in a thread for it.
+    // A used-up monthly budget drops the run: nobody waits in a thread for it.
     try {
       await options.budget?.({ teamId: who.teamId, channelId: who.channelId });
     } catch (error) {
       if (error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
         options.log.info(
-          `native webhook budget refused webhook=${delivery.webhook.id} reason=${error.code}`,
+          `native ${run.kind} budget refused ${run.kind}=${run.sourceId} reason=${error.code}`,
         );
         return 'refused';
       }
       throw error;
     }
     const model = resolveChannelModel(initial, who);
-    if (!model) throw new Error('webhook model unavailable');
+    if (!model) throw new Error('channel run model unavailable');
     const binding = await options.services(identity, stop.signal);
     const pins = (await options.mcp?.accept(initial, identity, stop.signal)) ?? [];
     const reads = {
@@ -349,7 +433,7 @@ export async function runWebhook(
           skills,
           memory: await options.channelInstructions(identity),
         }),
-        webhookInstructions(webhook),
+        run.instructions,
       ].join('\n\n'),
       ...limits,
       outputTokens,
@@ -358,18 +442,24 @@ export async function runWebhook(
     });
     try {
       const result = await runNativeSegment(
-        await runtime.agent.stream(webhookPrompt(delivery), {
+        await runtime.agent.stream(run.prompt, {
           runId,
           abortSignal: stop.signal,
           prepareStep: answerBefore(Date.now() + limits.timeoutMs - FINAL_ANSWER_MS),
         }),
       );
       if (refused) return 'refused';
-      if (result.uncertain) throw new Error(`webhook run ended ${result.finishReason}`);
+      if (result.uncertain) throw new Error(`channel run ended ${result.finishReason}`);
       if (silent || !result.text?.trim()) return 'silent';
       await guard();
       stop.signal.throwIfAborted();
-      await client.post({ ...who, deliveryId: delivery.id, name: webhook.name, text: result.text });
+      await client.post({
+        ...who,
+        kind: run.kind,
+        deliveryId: run.id,
+        name: run.name,
+        text: result.text,
+      });
       return 'posted';
     } finally {
       await runtime.mastra.shutdown({ drainTimeout: 30000 });
@@ -382,41 +472,80 @@ export async function runWebhook(
   }
 }
 
-export async function webhookPass(
+export const runWebhook = (
   options: NativeAgentOptions,
-  client: WebhookClient,
-  track: <T>(work: Promise<T>) => Promise<T> = (work) => work,
+  client: ChannelRunClient,
+  delivery: WebhookDelivery,
+) => runChannel(options, client, webhookChannelRun(delivery));
+
+export const runSchedule = (
+  options: NativeAgentOptions,
+  client: ChannelRunClient,
+  run: ScheduleRun,
+) => runChannel(options, client, scheduleChannelRun(run));
+
+/**
+ * Claims one webhook delivery or due schedule and runs it. The kinds take turns
+ * after each claimed run, so a busy one can't starve the other.
+ */
+export function channelRunPass(
+  options: NativeAgentOptions,
+  client: ChannelRunClient,
+  kinds: readonly ChannelRunKind[],
 ) {
-  let delivery: WebhookDelivery | null;
-  try {
-    delivery = await client.claim();
-  } catch (error) {
-    options.log.warn(`native webhook claim failed reason=${reason(error)}`);
-    return;
-  }
-  if (!delivery) return;
-  const id = delivery.webhook.id;
-  try {
-    const outcome = await track(runWebhook(options, client, delivery));
-    options.log.info(`native webhook run webhook=${id} outcome=${outcome}`);
-  } catch (error) {
-    options.log.warn(`native webhook run webhook=${id} outcome=failed reason=${reason(error)}`);
-  }
+  let scheduleFirst = false;
+  const claims: Record<ChannelRunKind, () => Promise<ChannelRun | null>> = {
+    webhook: async () => {
+      const delivery = await client.claim();
+      return delivery && webhookChannelRun(delivery);
+    },
+    schedule: async () => {
+      const run = await client.claimSchedule();
+      return run && scheduleChannelRun(run);
+    },
+  };
+  return async (track: <T>(work: Promise<T>) => Promise<T> = (work) => work) => {
+    const order: ChannelRunKind[] = scheduleFirst
+      ? ['schedule', 'webhook']
+      : ['webhook', 'schedule'];
+    for (const kind of order.filter((k) => kinds.includes(k))) {
+      let run: ChannelRun | null;
+      try {
+        run = await claims[kind]();
+      } catch (error) {
+        options.log.warn(`native ${kind} claim failed reason=${reason(error)}`);
+        continue;
+      }
+      if (!run) continue;
+      scheduleFirst = kind === 'webhook';
+      try {
+        const outcome = await track(runChannel(options, client, run));
+        options.log.info(`native ${kind} run ${kind}=${run.sourceId} outcome=${outcome}`);
+      } catch (error) {
+        options.log.warn(
+          `native ${kind} run ${kind}=${run.sourceId} outcome=failed reason=${reason(error)}`,
+        );
+      }
+      return;
+    }
+  };
 }
 
-export function startWebhookPoller(
+export function startChannelRunPoller(
   options: NativeAgentOptions,
-  client: WebhookClient,
+  client: ChannelRunClient,
+  kinds: readonly ChannelRunKind[],
   halted: () => boolean,
   track: <T>(work: Promise<T>, settles?: boolean) => Promise<T>,
 ) {
+  const runPass = channelRunPass(options, client, kinds);
   let pass: Promise<void> | undefined;
   const timer = setInterval(() => {
     if (halted() || pass) return;
-    pass = track(webhookPass(options, client, track), false).finally(() => {
+    pass = track(runPass(track), false).finally(() => {
       pass = undefined;
     });
-  }, options.webhookPassMs ?? WEBHOOK_PASS_MS);
+  }, options.channelRunPassMs ?? CHANNEL_RUN_PASS_MS);
   timer.unref();
   return () => clearInterval(timer);
 }

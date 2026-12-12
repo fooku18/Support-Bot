@@ -66,6 +66,7 @@ import {
   type Installation,
   type ToolInstance,
   type ToolStatusReport,
+  type Schedule,
   type Webhook,
 } from './store.js';
 import {
@@ -994,6 +995,14 @@ export function createApp(deps: AppDeps): AdminApp {
       json(res, 200, await manageWebhooks(req.body));
       return;
     }
+    if (req.method === 'POST' && req.path === '/internal/schedules/claim') {
+      json(res, 200, { run: await store.claimSchedule() });
+      return;
+    }
+    if (req.method === 'POST' && req.path === '/internal/schedules/manage') {
+      json(res, 200, await manageSchedules(req.body));
+      return;
+    }
     if (req.method === 'POST' && req.path === '/internal/costs') {
       // Cost ledger rows from the runner: validated field by field, stored idempotently, never audited.
       const stored = await store.recordCostRows(parseCostBatch(req.body));
@@ -1035,27 +1044,27 @@ export function createApp(deps: AppDeps): AdminApp {
     json(res, 202, { ok: true });
   };
 
-  const webhookMember = async (
+  const channelMember = async (
     session: Session,
     teamId: string,
     channelId: string,
+    what: 'webhooks' | 'schedules',
   ): Promise<string | null> => {
     if (session.admin !== null) return null;
-    if (session.member === undefined) throw new HttpError(401, 'sign in to manage webhooks');
+    if (session.member === undefined) throw new HttpError(401, `sign in to manage ${what}`);
     const token = await store.botToken(teamId);
     if (token === null) throw new HttpError(409, 'the workspace has not completed pairing');
     const userId = await slack.userByEmail(token, session.member);
     if (userId === null)
       throw new HttpError(403, 'No Slack account in this workspace has your email address.');
     if (!(await slack.isChannelMember(token, channelId, userId)))
-      throw new HttpError(403, 'Only members of this channel can change its webhooks.');
+      throw new HttpError(403, `Only members of this channel can change its ${what}.`);
     return userId;
   };
 
-  const webhookCreator = async (teamId: string, channelId: string, value: unknown) => {
+  const channelCreator = async (teamId: string, channelId: string, value: unknown) => {
     const userId = String(value ?? '').trim();
-    if (!USER_ID.test(userId))
-      throw new HttpError(400, 'Enter the Slack user ID (U…) the webhook runs as.');
+    if (!USER_ID.test(userId)) throw new HttpError(400, 'Enter the Slack user ID (U…) it runs as.');
     const token = await store.botToken(teamId);
     if (token === null) throw new HttpError(409, 'the workspace has not completed pairing');
     if (!(await slack.isChannelMember(token, channelId, userId)))
@@ -1071,7 +1080,8 @@ export function createApp(deps: AppDeps): AdminApp {
     creatorUserId: w.creatorUserId,
   });
 
-  const manageWebhooks = async (b: Record<string, unknown>) => {
+  /** A thread request's requester, checked as a member of the enabled channel. */
+  const threadRequester = async (b: Record<string, unknown>, what: 'webhooks' | 'schedules') => {
     const [teamId, channelId, userId, threadTs, id] = [
       b.teamId,
       b.channelId,
@@ -1085,14 +1095,21 @@ export function createApp(deps: AppDeps): AdminApp {
       !USER_ID.test(userId) ||
       !SLACK_TS.test(threadTs)
     )
-      throw new HttpError(400, 'invalid webhook request');
+      throw new HttpError(400, `invalid ${what} request`);
     if ((await store.channel(teamId, channelId))?.enabled !== true)
       throw new HttpError(404, 'The channel is not enabled.');
     const token = await store.botToken(teamId);
     if (token === null) throw new HttpError(409, 'the workspace has not completed pairing');
     if (!(await slack.isChannelMember(token, channelId, userId)))
-      throw new HttpError(403, 'Only members of this channel can change its webhooks.');
-    const actor = `slack:${teamId}/${userId}`;
+      throw new HttpError(403, `Only members of this channel can change its ${what}.`);
+    return { teamId, channelId, userId, threadTs, id, token, actor: `slack:${teamId}/${userId}` };
+  };
+
+  const manageWebhooks = async (b: Record<string, unknown>) => {
+    const { teamId, channelId, userId, threadTs, id, token, actor } = await threadRequester(
+      b,
+      'webhooks',
+    );
     if (b.action === 'list')
       return { webhooks: (await store.listWebhooks(teamId, channelId)).map(webhookView) };
     if (b.action === 'add') {
@@ -1144,6 +1161,61 @@ export function createApp(deps: AppDeps): AdminApp {
       return { deleted: id };
     }
     throw new HttpError(400, 'unknown webhook action');
+  };
+
+  const scheduleView = (s: Schedule) => ({
+    id: s.id,
+    name: s.name,
+    instructions: s.instructions,
+    cron: s.cron,
+    timezone: s.timezone,
+    enabled: s.enabled,
+    creatorUserId: s.creatorUserId,
+    nextRun: new Date(s.nextRunAt).toISOString(),
+  });
+
+  const manageSchedules = async (b: Record<string, unknown>) => {
+    const { teamId, channelId, userId, id, actor } = await threadRequester(b, 'schedules');
+    if (b.action === 'list')
+      return { schedules: (await store.listSchedules(teamId, channelId)).map(scheduleView) };
+    if (b.action === 'add')
+      return {
+        schedule: scheduleView(
+          await store.createSchedule(actor, {
+            teamId,
+            channelId,
+            name: b.name,
+            instructions: b.instructions,
+            cron: b.cron,
+            timezone: b.timezone,
+            creatorUserId: userId,
+          }),
+        ),
+      };
+    if (b.action === 'edit') {
+      const current = (await store.listSchedules(teamId, channelId)).find((s) => s.id === id);
+      return {
+        schedule: scheduleView(
+          await store.updateSchedule(actor, teamId, channelId, id, {
+            name: b.name ?? current?.name,
+            instructions: b.instructions ?? current?.instructions,
+            cron: b.cron ?? current?.cron,
+            timezone: b.timezone ?? current?.timezone,
+          }),
+        ),
+      };
+    }
+    if (b.action === 'switch' && typeof b.enabled === 'boolean')
+      return {
+        schedule: scheduleView(
+          await store.updateSchedule(actor, teamId, channelId, id, { enabled: b.enabled }),
+        ),
+      };
+    if (b.action === 'delete') {
+      await store.deleteSchedule(actor, teamId, channelId, id);
+      return { deleted: id };
+    }
+    throw new HttpError(400, 'unknown schedule action');
   };
 
   // -- JSON API ----------------------------------------------------------------
@@ -2112,6 +2184,7 @@ export function createApp(deps: AppDeps): AdminApp {
                   createdUrl: extra.createdUrl ?? null,
                 },
                 ...(tab === 'settings' && { budget: await store.budgetView(teamId, channelId) }),
+                schedules: await store.listSchedules(teamId, channelId),
                 ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
               tab,
@@ -2127,10 +2200,10 @@ export function createApp(deps: AppDeps): AdminApp {
           let created: string | null = null;
           let text: string;
           try {
-            const member = await webhookMember(session, teamId, channelId);
+            const member = await channelMember(session, teamId, channelId, 'webhooks');
             if (id === undefined && parts.length === 5) {
               const creator =
-                member ?? (await webhookCreator(teamId, channelId, req.body.creatorUserId));
+                member ?? (await channelCreator(teamId, channelId, req.body.creatorUserId));
               const secret = randomBytes(32).toString('base64url');
               const webhook = await store.createWebhook(actor, {
                 teamId,
@@ -2179,6 +2252,66 @@ export function createApp(deps: AppDeps): AdminApp {
             flash(session, 'ok', text);
             await showTab({ createdUrl: created });
           }
+          return;
+        }
+        if (req.method === 'POST' && tab === 'schedules') {
+          const id = parts[5];
+          let text: string;
+          try {
+            const member = await channelMember(session, teamId, channelId, 'schedules');
+            if (id === undefined && parts.length === 5) {
+              const schedule = await store.createSchedule(actor, {
+                teamId,
+                channelId,
+                name: req.body.name,
+                instructions: req.body.instructions,
+                cron: req.body.cron,
+                timezone: req.body.timezone,
+                creatorUserId:
+                  member ?? (await channelCreator(teamId, channelId, req.body.creatorUserId)),
+              });
+              text = `Schedule ${schedule.name} added.`;
+            } else if (id !== undefined && parts.length === 7 && parts[6] === 'delete') {
+              await store.deleteSchedule(actor, teamId, channelId, id);
+              text = 'Schedule deleted.';
+            } else if (id !== undefined && parts.length === 7 && parts[6] === 'run') {
+              const schedule = await store.runScheduleNow(actor, teamId, channelId, id);
+              text = `Schedule ${schedule.name} runs now.`;
+            } else if (id !== undefined && parts.length === 6) {
+              const schedule = await store.updateSchedule(
+                actor,
+                teamId,
+                channelId,
+                id,
+                req.body.enabled === 'true' || req.body.enabled === 'false'
+                  ? { enabled: req.body.enabled === 'true' }
+                  : {
+                      name: req.body.name,
+                      instructions: req.body.instructions,
+                      cron: req.body.cron,
+                      timezone: req.body.timezone,
+                    },
+              );
+              text =
+                req.body.enabled === undefined
+                  ? `Schedule ${schedule.name} saved.`
+                  : `Schedule ${schedule.name} turned ${schedule.enabled ? 'on' : 'off'}.`;
+            } else throw new HttpError(404, 'not found');
+          } catch (err) {
+            if (err instanceof SlackApiError) {
+              back(tabPath, 'err', `Slack check failed: ${err.code}.`);
+              return;
+            }
+            if (
+              (err instanceof HttpError && err.status !== 401) ||
+              (err instanceof StoreError && err.status < 500)
+            ) {
+              back(tabPath, 'err', err.message);
+              return;
+            }
+            throw err;
+          }
+          back(tabPath, 'ok', text);
           return;
         }
         if (req.method === 'POST' && parts.length === 5) {

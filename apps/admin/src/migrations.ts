@@ -245,6 +245,31 @@ INSERT INTO channel_budgets (team_id, channel_id, monthly_cents, updated_at)
       await db.exec('DROP TABLE cost_budgets');
     },
   },
+  {
+    // A schedule belongs to its saved channel: deleting the channel deletes it,
+    // also when an older image deletes the channel.
+    name: '0024-channel-schedules',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE channel_schedules (
+  id TEXT PRIMARY KEY,
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  cron TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  creator_user_id TEXT NOT NULL,
+  enabled ${integer} NOT NULL DEFAULT 1,
+  next_run_at ${integer} NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at ${integer} NOT NULL,
+  updated_at ${integer} NOT NULL,
+  FOREIGN KEY (team_id, channel_id) REFERENCES channels(team_id, channel_id) ON DELETE CASCADE
+);
+CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_id)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {
