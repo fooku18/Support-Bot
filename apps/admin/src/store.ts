@@ -1289,7 +1289,7 @@ export class AdminStore {
       const target = `${teamId}/${channelId}`;
       if ('enabled' in change) {
         const now = Date.now();
-        const resumed = change.enabled && current.nextRunAt <= now;
+        const resumed = change.enabled && !current.enabled && current.nextRunAt <= now;
         await this.run(
           'UPDATE channel_schedules SET enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?',
           change.enabled ? 1 : 0,
