@@ -12,8 +12,8 @@ import { fetchRepliesPage, openView, postEphemeral, SlackPostError } from './sla
 
 export const CONFIGURE_ACTION = 'support_agent_configure_channel';
 export const CONFIGURE_CALLBACK = 'support_agent_channel_settings';
-export const FEEDBACK_ACTION = 'support_agent_send_feedback';
-export const FEEDBACK_CALLBACK = 'support_agent_feedback';
+export const SEND_FEEDBACK_ACTION = 'support_agent_send_feedback';
+export const FEEDBACK_FORM_CALLBACK = 'support_agent_feedback';
 /** Slack's limit for a plain-text input, and the stored report's. */
 const FEEDBACK_MAX = 3000;
 interface FeedbackDraft {
@@ -184,7 +184,7 @@ export function feedbackModal(draft: FeedbackDraft): unknown {
   const [text, rest] = splitPrompt(draft.draft);
   return {
     type: 'modal',
-    callback_id: FEEDBACK_CALLBACK,
+    callback_id: FEEDBACK_FORM_CALLBACK,
     private_metadata: draft.grant,
     title: plain('Send feedback'),
     submit: plain('Send'),
@@ -292,7 +292,7 @@ export class ChannelCommandHandler {
             elements: [
               {
                 type: 'button',
-                action_id: FEEDBACK_ACTION,
+                action_id: SEND_FEEDBACK_ACTION,
                 text: plain('Send feedback'),
                 value: outcome.grant,
               },
@@ -380,9 +380,9 @@ export class ChannelCommandHandler {
         };
       };
     };
-    const feedbackAction = b.actions?.find((a) => a.action_id === FEEDBACK_ACTION);
+    const feedbackAction = b.actions?.find((a) => a.action_id === SEND_FEEDBACK_ACTION);
     const feedbackSubmission =
-      b.type === 'view_submission' && b.view?.callback_id === FEEDBACK_CALLBACK;
+      b.type === 'view_submission' && b.view?.callback_id === FEEDBACK_FORM_CALLBACK;
     const action = b.actions?.find((a) => a.action_id === CONFIGURE_ACTION);
     const submission = b.type === 'view_submission' && b.view?.callback_id === CONFIGURE_CALLBACK;
     if (!action && !submission && !feedbackAction && !feedbackSubmission) return false;

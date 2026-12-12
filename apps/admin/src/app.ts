@@ -1,7 +1,7 @@
 import { saveMcpForm } from './mcp-forms.js';
 import { internalMcp, mcpApi } from './mcp-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
-import { ChannelCommands, type CommandSource } from './channel-commands.js';
+import { ChannelCommands, FEEDBACK_EXPIRED, type CommandSource } from './channel-commands.js';
 /**
  * HTTP surface of the admin service (plain `node:http`):
  *
@@ -685,6 +685,8 @@ export function createApp(deps: AppDeps): AdminApp {
             : route === 'feedback-report'
               ? await commands.feedbackChannel(String(b.grant), team, actor)
               : String(b.channelId);
+        // An expired and pruned, or another sender's, feedback form names no channel.
+        if (route === 'feedback-report' && !channel) throw new HttpError(409, FEEDBACK_EXPIRED);
         const token = await store.botToken(team);
         if (!channel || !token || !(await slack.isChannelMember(token, channel, actor)))
           throw new HttpError(403, 'You do not currently belong to this channel.');

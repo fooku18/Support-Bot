@@ -44,7 +44,7 @@ export interface FeedbackReceipt {
 }
 /** Slack's plain-text input limit, and the stored report's. */
 export const FEEDBACK_MAX_CHARS = 3000;
-const FEEDBACK_EXPIRED = 'This feedback entry expired; send `!feedback` again.';
+export const FEEDBACK_EXPIRED = 'This feedback entry expired; send `!feedback` again.';
 export interface SettingsDraft {
   session: string;
   model: string | null;

@@ -750,6 +750,7 @@ describe('written feedback', () => {
       ['x'.repeat(3001), /at most 3000/],
       ['nul\u0000here', /control characters/],
       ['bell\u0007', /control characters/],
+      ['lone \ud83d surrogate', /control characters/],
       [42, /Write your feedback/],
     ] as const)
       await expect(commands.feedbackReport(grant!, 'T1', 'U1', text, deadline())).rejects.toThrow(
@@ -781,7 +782,37 @@ describe('written feedback', () => {
     const { store, commands, source, tick } = await setup();
     const { grant } = await commands.execute(source('!feedback x'));
     await expect(commands.feedbackOpen(grant!, 'T1', 'C1', 'U2')).rejects.toThrow(/expired/);
-    await expect(commands.feedbackOpen(grant!, 'T1', 'C2', 'U1')).rejects.toThrow(/access|expired/);
+    // C2 is enabled, so the grant's own channel check refuses, not channel access.
+    await store.setChannel('test', {
+      teamId: 'T1',
+      channelId: 'C2',
+      name: 'other',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
+    await expect(commands.feedbackOpen(grant!, 'T1', 'C2', 'U1')).rejects.toThrow(/expired/);
+    await store.saveInstallation('test', {
+      teamId: 'T2',
+      teamName: 'Other team',
+      botUserId: 'UBOT2',
+      botId: 'B2',
+      botToken: 'xoxb-fake-2',
+      scopes: '',
+    });
+    await store.setChannel('test', {
+      teamId: 'T2',
+      channelId: 'C1',
+      name: 'test',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
+    await expect(commands.feedbackOpen(grant!, 'T2', 'C1', 'U1')).rejects.toThrow(/expired/);
+    expect(await commands.feedbackChannel(grant!, 'T2', 'U1')).toBeNull();
+    await expect(commands.feedbackReport(grant!, 'T2', 'U1', 'x', deadline())).rejects.toThrow(
+      /Invalid feedback form/,
+    );
     await expect(commands.feedbackOpen('not-a-grant', 'T1', 'C1', 'U1')).rejects.toThrow(/expired/);
     await expect(commands.feedbackReport(grant!, 'T1', 'U2', 'x', deadline())).rejects.toThrow(
       /Invalid feedback form/,
@@ -791,6 +822,13 @@ describe('written feedback', () => {
     await commands.feedbackOpen(grant!, 'T1', 'C1', 'U1');
     tick(30 * 60000);
     await commands.feedbackReport(grant!, 'T1', 'U1', 'still open', deadline());
+    // An opened form expires an hour after the click.
+    const opened = (await commands.execute(source('!feedback opened'))).grant!;
+    await commands.feedbackOpen(opened, 'T1', 'C1', 'U1');
+    tick(61 * 60000);
+    await expect(commands.feedbackReport(opened, 'T1', 'U1', 'x', deadline())).rejects.toThrow(
+      /expired/,
+    );
     const late = (await commands.execute(source('!feedback late'))).grant!;
     tick(16 * 60000);
     await expect(commands.feedbackOpen(late, 'T1', 'C1', 'U1')).rejects.toThrow(/expired/);

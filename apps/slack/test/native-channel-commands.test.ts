@@ -4,7 +4,12 @@ import type { Installation } from '../src/installations.js';
 import type { ReceiverDeps } from '../src/receiver.js';
 import { handleEnvelope } from '../src/receiver.js';
 import { testInstallation } from './helpers/installations.js';
-import { CONFIGURE_ACTION, CONFIGURE_CALLBACK } from '../src/channel-commands.js';
+import {
+  CONFIGURE_ACTION,
+  CONFIGURE_CALLBACK,
+  FEEDBACK_FORM_CALLBACK,
+  SEND_FEEDBACK_ACTION,
+} from '../src/channel-commands.js';
 import {
   CREATE_CHANGE_ACTION,
   FEEDBACK_ACTION,
@@ -247,6 +252,67 @@ describe('native startup command routing at the Socket Mode call site', () => {
       unrelated,
     );
     expect(unrelated).toHaveBeenCalledOnce();
+    expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+  });
+
+  it('routes !feedback to a private button, form and report without agent admission', async () => {
+    const { send, interact, calls, open, postEphemeral, responses } = await setup();
+    responses.set('/internal/channel-commands/execute', () =>
+      Response.json({ kind: 'feedback', grant: 'feedback-grant' }),
+    );
+    await send('<@UBOT> !feedback slow answers', { thread_ts: '1792940000.000001' });
+    expect(calls.find((c) => c.path.endsWith('/execute'))?.body).toMatchObject({
+      text: '<@UBOT> !feedback slow answers',
+    });
+    expect(postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'C1', user: 'U1', thread_ts: '1792940000.000001' }),
+    );
+    responses.set('/internal/channel-commands/feedback-open', () =>
+      Response.json({ grant: 'feedback-grant', draft: 'slow answers' }),
+    );
+    await interact({
+      type: 'block_actions',
+      team: { id: 'T1' },
+      user: { id: 'U1' },
+      channel: { id: 'C1' },
+      container: { is_ephemeral: true, channel_id: 'C1' },
+      trigger_id: 'trigger',
+      actions: [{ action_id: SEND_FEEDBACK_ACTION, value: 'feedback-grant' }],
+    });
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        view: expect.objectContaining({
+          callback_id: FEEDBACK_FORM_CALLBACK,
+          private_metadata: 'feedback-grant',
+        }),
+      }),
+    );
+    const ack = vi.fn();
+    responses.set('/internal/channel-commands/feedback-report', () => {
+      expect(ack).not.toHaveBeenCalled();
+      return Response.json({ channelId: 'C1', threadTs: '1792940000.000001' });
+    });
+    await interact(
+      {
+        type: 'view_submission',
+        team: { id: 'T1' },
+        user: { id: 'U1' },
+        view: {
+          callback_id: FEEDBACK_FORM_CALLBACK,
+          private_metadata: 'feedback-grant',
+          state: { values: { feedback: { value: { value: 'slow answers' } } } },
+        },
+      },
+      ack,
+    );
+    expect(ack).toHaveBeenCalledWith();
+    expect(calls.find((c) => c.path.endsWith('/feedback-report'))?.body).toMatchObject({
+      grant: 'feedback-grant',
+      text: 'slow answers',
+    });
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'Thanks, your feedback was sent.' }),
+    );
     expect(calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
   });
 

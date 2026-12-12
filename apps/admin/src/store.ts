@@ -2147,7 +2147,7 @@ export class AdminStore {
       id: String(row.id),
       teamId: String(row.team_id),
       channelId: String(row.channel_id),
-      channelName: row.channel_name === null ? null : String(row.channel_name),
+      channelName: row.channel_name ? String(row.channel_name) : null,
       isTest: Number(row.is_test ?? 0) === 1,
       threadTs: row.thread_ts === null ? null : String(row.thread_ts),
       userId: String(row.user_id),

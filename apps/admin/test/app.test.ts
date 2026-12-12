@@ -3810,16 +3810,17 @@ describe('admin app', () => {
       expect(
         (await command('feedback-open', { channelId: 'C0GENERAL', userId: 'U0BOB', grant })).status,
       ).toBe(403);
-      expect(
-        (
-          await command('feedback-report', {
-            userId: 'U0BOB',
-            grant,
-            text: 'x',
-            deadline: Date.now() + 1000,
-          })
-        ).status,
-      ).toBe(403);
+      // Another sender's form names no channel for them and reads as expired.
+      const foreign = await command('feedback-report', {
+        userId: 'U0BOB',
+        grant,
+        text: 'x',
+        deadline: Date.now() + 1000,
+      });
+      expect(foreign.status).toBe(409);
+      expect(await foreign.json()).toEqual({
+        error: 'This feedback entry expired; send `!feedback` again.',
+      });
       const opened = await command('feedback-open', {
         channelId: 'C0GENERAL',
         userId: 'U0ALICE',
@@ -3906,6 +3907,13 @@ describe('admin app', () => {
       ).toBe(403);
       expect((await report(afterOpen)).status).toBe(403);
       expect(await store.feedbackReports()).toEqual([]);
+      // A pruned grant reads as expired, not as a lost membership.
+      await store.run('DELETE FROM feedback_grants WHERE grant_id = ?', afterOpen);
+      const pruned = await report(afterOpen);
+      expect(pruned.status).toBe(409);
+      expect(await pruned.json()).toEqual({
+        error: 'This feedback entry expired; send `!feedback` again.',
+      });
     } finally {
       slack.memberChannels.add('C0GENERAL');
     }

@@ -8,8 +8,8 @@ import {
   CONFIGURE_CALLBACK,
   CONFIGURE_ACTION,
   CommandError,
-  FEEDBACK_ACTION,
-  FEEDBACK_CALLBACK,
+  SEND_FEEDBACK_ACTION,
+  FEEDBACK_FORM_CALLBACK,
   feedbackModal,
   splitPrompt,
   receiptBlocks,
@@ -356,14 +356,14 @@ describe('written feedback', () => {
     channel: { id: 'C1' },
     container: { is_ephemeral: true, channel_id: 'C1', ...container },
     trigger_id: 'trigger',
-    actions: [{ action_id: FEEDBACK_ACTION, value: 'grant-id' }],
+    actions: [{ action_id: SEND_FEEDBACK_ACTION, value: 'grant-id' }],
   });
   const submission = (text: string) => ({
     type: 'view_submission',
     team: { id: 'T1' },
     user: { id: 'U1' },
     view: {
-      callback_id: FEEDBACK_CALLBACK,
+      callback_id: FEEDBACK_FORM_CALLBACK,
       private_metadata: 'grant-id',
       state: { values: { feedback: { value: { value: text } } } },
     },
@@ -388,7 +388,7 @@ describe('written feedback', () => {
     const sent = webClient.chat.postEphemeral.mock.calls[0]?.[0];
     expect(sent).toMatchObject({ channel: 'C1', user: 'U1', thread_ts: '1792940000.000001' });
     expect(sent.blocks[0].elements[0]).toMatchObject({
-      action_id: FEEDBACK_ACTION,
+      action_id: SEND_FEEDBACK_ACTION,
       value: 'grant-id',
       text: { text: 'Send feedback' },
     });
@@ -420,7 +420,7 @@ describe('written feedback', () => {
     );
     expect(ack).toHaveBeenCalledOnce();
     const view = webClient.views.open.mock.calls[0]?.[0]?.view as Modal;
-    expect(view.callback_id).toBe(FEEDBACK_CALLBACK);
+    expect(view.callback_id).toBe(FEEDBACK_FORM_CALLBACK);
     expect(view.private_metadata).toBe('grant-id');
     expect(view.blocks.find((b) => b.block_id === 'feedback')?.element?.initial_value).toBe(
       'slow answers',
