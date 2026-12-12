@@ -199,10 +199,17 @@ export type RunPhase = 'answer' | 'planning' | 'coding';
 
 export function resolveChannelModel(
   config: CoordinatorConfig,
-  teamId: string,
-  channelId: string,
-  phase: RunPhase = 'answer',
-  boost?: { key: string; effort?: ModelEffort },
+  {
+    teamId,
+    channelId,
+    phase = 'answer',
+    boost,
+  }: {
+    teamId: string;
+    channelId: string;
+    phase?: RunPhase;
+    boost?: { key: string; effort?: ModelEffort };
+  },
 ): ResolvedModel | undefined {
   const { channel } = coordinatorRunConfiguration(config, teamId, channelId);
   const roles =

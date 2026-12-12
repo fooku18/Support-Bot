@@ -14,10 +14,7 @@ type SearchIdentity = Pick<IntakeRequest, 'teamId' | 'channelId'> & {
 
 /** The run's model (the channel's, or its coding model in a coding run) offers hosted web search. */
 export function modelOffersWebSearch(config: CoordinatorConfig, identity: SearchIdentity) {
-  return (
-    resolveChannelModel(config, identity.teamId, identity.channelId, identity.phase, identity.boost)
-      ?.webSearch === true
-  );
+  return resolveChannelModel(config, identity)?.webSearch === true;
 }
 
 /** Hosted search needs a granted assignment and a model that offers it. */

@@ -285,7 +285,7 @@ export async function createNativeStudio(options: {
   const skillsDigest = effectiveSkillsDigest(current.skills);
   const loadedSkills = new Map<string, string>();
   let skillRevoked = false;
-  const model = resolveChannelModel(initial, identity.teamId, identity.channelId);
+  const model = resolveChannelModel(initial, identity);
   if (!model) throw new Error('studio model unavailable');
   const guard = async (capability?: string) => {
     stop.signal.throwIfAborted();

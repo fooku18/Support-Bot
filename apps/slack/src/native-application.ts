@@ -25,6 +25,7 @@ import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
+import { cleanNote, FEEDBACK_NOTE_MAX, isFeedbackReason } from './generated/answer-feedback.js';
 import { postWebhookMessage } from './webhook-post.js';
 import {
   readChannelThreads,
@@ -44,10 +45,7 @@ import {
   RESUME_STOP_ACTION,
   FEEDBACK_VOTES,
   type FeedbackVote,
-  FEEDBACK_NOTE_MAX,
   FEEDBACK_REASON_CALLBACK,
-  FEEDBACK_REASONS,
-  type FeedbackReason,
   feedbackReasonModal,
   markReanswerChosen,
   openView,
@@ -109,30 +107,19 @@ const REANSWER_FAILED =
   'The answer could not be started again. Try the button later, or mention me here and ask again.';
 const REANSWER_USED = 'This answer was already answered again. See the thread for it.';
 
-/** The offer's button value: the answer run, the reason and the voter's note. */
 function reanswerValue(value: string | undefined) {
   try {
     const v = JSON.parse(value ?? '') as { r?: unknown; k?: unknown; n?: unknown };
     return typeof v.r === 'string' &&
       RUN_ID.test(v.r) &&
-      typeof v.k === 'string' &&
-      Object.hasOwn(FEEDBACK_REASONS, v.k) &&
+      isFeedbackReason(v.k) &&
       typeof v.n === 'string' &&
       v.n.length <= FEEDBACK_NOTE_MAX
-      ? { runId: v.r, reason: v.k as FeedbackReason, note: v.n }
+      ? { runId: v.r, reason: v.k, note: v.n }
       : undefined;
   } catch {
     return undefined;
   }
-}
-
-/** A note as typed into the form, without control characters but newline and tab. */
-function cleanNote(note: unknown) {
-  if (typeof note !== 'string') return '';
-  return [...note.replace(/\r\n?/g, '\n')]
-    .filter((c) => c === '\n' || c === '\t' || (c >= ' ' && c !== '\u007f'))
-    .join('')
-    .trim();
 }
 
 function refusalNotice(error: unknown) {
@@ -1498,7 +1485,6 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       !RUN_ID.test(action.value ?? '')
     )
       return true;
-    // The form answers a Not helpful vote. A `trigger_id` lasts 3 s: open it before saving.
     let asked = false;
     if (vote === 'down' && b.trigger_id)
       asked = await openView(
@@ -1540,10 +1526,6 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return true;
   }
 
-  /**
-   * The Not helpful form's reason and note: saved with the vote, and the
-   * first one on an answer posts the public offer to answer it again.
-   */
   async function feedbackReasonSubmit(envelope: EnvelopeArgs, installation: Installation) {
     const b = envelope.body as {
       type?: string;
@@ -1562,12 +1544,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     };
     if (b.type !== 'view_submission' || b.view?.callback_id !== FEEDBACK_REASON_CALLBACK)
       return false;
-    let answer: { r?: unknown; c?: unknown; t?: unknown; a?: unknown } = {};
-    try {
-      answer = JSON.parse(b.view.private_metadata ?? '') as typeof answer;
-    } catch {
-      // Checked below.
-    }
+    const answer = ((): { r?: unknown; c?: unknown; t?: unknown; a?: unknown } => {
+      try {
+        return JSON.parse(b.view.private_metadata ?? '') ?? {};
+      } catch {
+        return {};
+      }
+    })();
     const user = b.user?.id;
     const reason = b.view.state?.values?.reason?.value?.selected_option?.value;
     const note = cleanNote(b.view.state?.values?.note?.value?.value);
@@ -1578,13 +1561,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       typeof runId !== 'string' ||
       !RUN_ID.test(runId) ||
       typeof channel !== 'string' ||
-      !/^[CG][A-Z0-9]+$/.test(channel) ||
       typeof rootTs !== 'string' ||
       !SLACK_TS_PATTERN.test(rootTs) ||
       typeof answerTs !== 'string' ||
       !SLACK_TS_PATTERN.test(answerTs) ||
-      !reason ||
-      !Object.hasOwn(FEEDBACK_REASONS, reason)
+      !isFeedbackReason(reason)
     ) {
       await envelope.ack();
       return true;
@@ -1643,14 +1624,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       threadTs: rootTs,
       voter: user,
       runId,
-      reason: reason as FeedbackReason,
+      reason,
       note,
       options: offered,
     }).catch(() => log.warn(`reanswer offer not posted run_id=${runId}`));
     return true;
   }
 
-  /** A press on the public offer: answers the answer again, once, whoever presses first. */
   async function reanswerClick(envelope: EnvelopeArgs, installation: Installation) {
     const click = await runButtonClick(
       envelope,

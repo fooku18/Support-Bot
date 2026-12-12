@@ -1,6 +1,7 @@
 import { toUSVString } from 'node:util';
 import { McpServerStore } from './mcp-store.js';
 import { SkillStore } from './skills-store.js';
+import type { FeedbackReason } from './generated/answer-feedback.js';
 /** Settings data, credential encryption and atomic compiled policy updates. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
@@ -97,8 +98,7 @@ export interface AnswerVote {
   rootTs: string;
   answerTs: string;
   vote: 'up' | 'down';
-  /** A Not helpful vote's reason from the form; a Helpful vote clears it. */
-  reason?: string;
+  reason?: FeedbackReason;
 }
 
 export interface AnswerFeedback {
@@ -109,7 +109,7 @@ export interface AnswerFeedback {
   up: number;
   down: number;
   lastAt: number;
-  reasons: Array<{ reason: string; count: number }>;
+  reasons: Array<{ reason: FeedbackReason; count: number }>;
 }
 export type ChannelTool = ChannelToolRow;
 
@@ -2118,7 +2118,7 @@ export class AdminStore {
       vote.answerTs,
       vote.vote,
       Date.now(),
-      vote.vote === 'down' ? (vote.reason ?? null) : null,
+      vote.reason ?? null,
     );
   }
 
@@ -2140,6 +2140,12 @@ export class AdminStore {
           ...rows.map((row) => String(row.run_id)),
         )
       : [];
+    const byRun = new Map<string, AnswerFeedback['reasons']>();
+    for (const r of reasons) {
+      const list = byRun.get(String(r.run_id)) ?? [];
+      list.push({ reason: String(r.reason) as FeedbackReason, count: Number(r.n) });
+      byRun.set(String(r.run_id), list);
+    }
     return rows.map((row) => ({
       channelId: String(row.channel_id),
       rootTs: String(row.root_ts),
@@ -2148,9 +2154,7 @@ export class AdminStore {
       up: Number(row.up),
       down: Number(row.down),
       lastAt: Number(row.last),
-      reasons: reasons
-        .filter((r) => String(r.run_id) === String(row.run_id))
-        .map((r) => ({ reason: String(r.reason), count: Number(r.n) })),
+      reasons: byRun.get(String(row.run_id)) ?? [],
     }));
   }
 

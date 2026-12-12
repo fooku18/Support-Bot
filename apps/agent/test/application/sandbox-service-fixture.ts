@@ -59,7 +59,6 @@ export function setupSandboxService(
     clientQuery?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** Sees each configuration the service reads. */
     configured?: (cfg: object) => void;
-    /** More service options. */
     options?: Partial<NativeAgentOptions>;
   } = {},
 ) {

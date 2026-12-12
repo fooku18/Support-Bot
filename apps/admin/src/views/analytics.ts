@@ -9,6 +9,7 @@ import {
 } from '../analytics.js';
 import { costPresets, type CostLedgerStatus } from '../costs.js';
 import type { AnswerFeedback } from '../store.js';
+import { FEEDBACK_REASONS } from '../generated/answer-feedback.js';
 import {
   count,
   html,
@@ -313,16 +314,6 @@ function channelsTable(view: AnalyticsView): Raw {
   </div>`;
 }
 
-export const FEEDBACK_REASONS: Record<string, string> = {
-  wrong: 'Wrong or outdated',
-  incomplete: 'Incomplete or too shallow',
-  missed: "Didn't answer the question",
-  unclear: 'Too long or hard to follow',
-  other: 'Other',
-};
-export const isFeedbackReason = (value: unknown) =>
-  typeof value === 'string' && Object.hasOwn(FEEDBACK_REASONS, value);
-
 function feedbackTable(rows: AnswerFeedback[]): Raw {
   return html`<div class="table">
     <table>
@@ -357,7 +348,7 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
                       ${row.reasons
                         .map(
                           (r) =>
-                            `${FEEDBACK_REASONS[r.reason] ?? r.reason}${r.count > 1 ? ` (${r.count})` : ''}`,
+                            `${FEEDBACK_REASONS[r.reason]}${r.count > 1 ? ` (${r.count})` : ''}`,
                         )
                         .join(', ')}
                     </td>

@@ -1,7 +1,3 @@
-/**
- * Answering again after a Not helpful vote: the buttons per model and
- * effort, the offer claimed once, and the admission of a press.
- */
 import { describe, expect, it, onTestFinished } from 'vitest';
 import {
   parseReanswerLadder,
@@ -286,11 +282,18 @@ describe('resolveChannelModel with a boost', () => {
     onTestFinished(() => s.service.close());
     await s.service.selectedModel('T1', 'C1');
     const boost = { key: 'test', effort: 'xhigh' as const };
-    expect(resolveChannelModel(cfg!, 'T1', 'C1', 'answer', boost)).toMatchObject({
+    expect(
+      resolveChannelModel(cfg!, { teamId: 'T1', channelId: 'C1', phase: 'answer', boost: boost }),
+    ).toMatchObject({
       key: 'test',
       effort: 'xhigh',
     });
-    const coding = resolveChannelModel(cfg!, 'T1', 'C1', 'coding', boost);
+    const coding = resolveChannelModel(cfg!, {
+      teamId: 'T1',
+      channelId: 'C1',
+      phase: 'coding',
+      boost: boost,
+    });
     expect(coding?.key).toBe('coder');
     expect(coding?.effort).toBeUndefined();
   });

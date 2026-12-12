@@ -76,7 +76,8 @@ import {
   ToolKindError,
   type ToolKind,
 } from './generated/tool-kinds.js';
-import { analyticsPage, isFeedbackReason } from './views/analytics.js';
+import { analyticsPage } from './views/analytics.js';
+import { isFeedbackReason } from './generated/answer-feedback.js';
 import { currentStatus, mcpDetailPage, toolChanges } from './views/mcp.js';
 import { skillFormPage, skillsPage } from './views/skills.js';
 import { readinessMessage } from './mcp-readiness.js';

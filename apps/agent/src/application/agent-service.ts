@@ -140,16 +140,18 @@ import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { isModelEffort, sameModelConversation } from '../contracts/model-catalog.js';
 import {
   isReanswerOption,
-  isReanswerReason,
-  REANSWER_NOTE_MAX,
   reanswerLabel,
   reanswerPrompt,
   reanswerTargets,
-  cleanNote,
   type ReanswerOption,
-  type ReanswerReason,
   type ReanswerTarget,
 } from './reanswer.js';
+import {
+  cleanNote,
+  FEEDBACK_NOTE_MAX,
+  isFeedbackReason,
+  type FeedbackReason,
+} from '../contracts/answer-feedback.js';
 import type { CiWatchHooks, FixAdmission, PublishedMergeRequest } from './bindings/ci-watch.js';
 import type { MergeRequestStatusHooks } from './bindings/mr-status.js';
 import type { MergeRequestDigestHooks, MergeRequestDigests } from './bindings/mr-digests.js';
@@ -254,20 +256,16 @@ function requesterPosition(input: NativeAgentInput) {
     : input.messageTs;
 }
 
-/** The one offer per answer, and a re-answer's switch of the thread's model (`<prefix><key>`). */
 const REANSWER_OFFER = 'reanswer-offer';
 const REANSWER_MODEL = 'reanswer-model:';
 interface Reanswer {
   answerRunId: string;
   option: ReanswerOption;
-  reason: ReanswerReason;
+  reason: FeedbackReason;
   note: string;
 }
-/** One re-answer per answer, whichever button and whoever presses first. */
 export const reanswerEventId = (answerRunId: string) => `reanswer:${answerRunId}`;
 
-/** A re-answer someone other than the requester pressed: the presser's note steers it, so it
- * runs without the requester's own permissions (search token, requester-only tools, coding). */
 function foreignPress(input: NativeAgentInput) {
   return input.reanswerBy !== undefined && input.reanswerBy !== input.userId;
 }
@@ -736,13 +734,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
      * that planned hands its confirmed plan to the coding model.
      */
     const alternateModel = (phase: RunPhase) => {
-      const next = resolveChannelModel(
-        cfg,
-        r.accepted.teamId,
-        r.accepted.channelId,
-        phase,
-        r.accepted.boost,
-      );
+      const next = resolveChannelModel(cfg, { ...r.accepted, phase });
       return next && !sameModelConversation(next, model) ? next : undefined;
     };
     const otherModel = (phase: RunPhase) => {
@@ -1937,7 +1929,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     resumeStop?: true | string,
     /** A Create MR click: the answer run whose offered change it starts. */
     createChange?: string,
-    /** A press on a Not helpful offer: the answer run it answers again. */
     reanswer?: Reanswer,
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
@@ -2015,8 +2006,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ).rows[0];
       if (!source) fail(gone);
       clickedSource = source;
-      // Anyone in the channel may press a re-answer: the run keeps the
-      // requester's identity, which its Slack authority checks.
       if (reanswer) {
         safe.userId = source.accepted.userId;
         safe.authorBotId = source.accepted.authorBotId ?? null;
@@ -2034,8 +2023,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (createChange) safe.changeOf = createChange;
     }
     const admissionConfig = await authorize(r, 'task.start', undefined, true);
-    // The presser's own standing: origin rules and the policy. The receiver
-    // checked their channel membership for the click.
     if (reanswer && foreignPress(safe))
       await authorize(
         { ...r, accepted: { ...safe, userId: presser, authorBotId: null } },
@@ -2053,8 +2040,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // `!mute`: no unprompted reply. Checked again under the task row's lock.
     if (expectedOwner && (await threadMuted(options.pool, r.task_key))) fail('thread_muted');
     if (newThread && !channel.newThreads) fail('new_threads_disabled');
-    const role = (phase: RunPhase) =>
-      resolveChannelModel(admissionConfig, safe.teamId, safe.channelId, phase, safe.boost);
+    const role = (phase: RunPhase) => resolveChannelModel(admissionConfig, { ...safe, phase });
     const threadPhase = async (tx: PoolClient): Promise<RunPhase | undefined> => {
       if ((channel.codingModelKey === null && channel.planningModelKey === null) || newThread)
         return undefined;
@@ -2120,6 +2106,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           safe,
           AbortSignal.timeout(options.limits.timeoutMs),
         )) ?? []);
+    const reanswerSource =
+      reanswer &&
+      (await options
+        .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
+        .catch(() => null));
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
     let inserted;
@@ -2155,13 +2146,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.boost = target;
         if (target.key !== eligible.model.key) switchedModel = target.key;
         if (foreignPress(safe) || clickedSource!.accepted.readOnly) safe.readOnly = true;
-        const original = await options
-          .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
-          .catch(() => null);
+        const original = reanswerSource;
         const source = original && withoutAttribution(original).replace(ownMention, mention);
         if (!original || !source?.replace(mention, '').trim()) fail('retry_source_unavailable');
         prompt = reanswerPrompt(reanswer.reason, reanswer.note, original);
-      } else if (!safe.mention && fixRunSlug(safe.eventId) === null) {
+      } else if (
+        options.reanswerLadder?.length &&
+        !safe.mention &&
+        fixRunSlug(safe.eventId) === null
+      ) {
         const carried = await threadModel(tx, r.task_key);
         if (carried && admissionConfig.modelPolicy.models.some((m) => m.key === carried))
           safe.boost = { key: carried };
@@ -2619,10 +2612,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * can. Judged when an answer run may offer one, when its answer is
    * delivered and when the button is pressed.
    */
-  /**
-   * Why `answerRunId`'s answer can't be answered again, or the model it ran
-   * with. Only the thread's current, delivered answer to a plain request.
-   */
   async function reanswerEligibility(
     db: Pick<PoolClient, 'query'>,
     taskKey: string,
@@ -2654,7 +2643,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const [, key, effort] = model.action.split(':');
     return { model: { key: key!, ...(isModelEffort(effort) ? { effort } : {}) } };
   }
-  /** The model the thread switched to with its latest re-answer since `!restart`. */
   async function threadModel(db: Pick<PoolClient, 'query'>, taskKey: string) {
     const { rows } = await db.query<{ action: string }>(
       `SELECT a.action FROM native_agents.requests r
@@ -2666,10 +2654,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     return rows[0]?.action.slice(REANSWER_MODEL.length);
   }
-  /**
-   * The buttons for a Not helpful vote on `answerRunId`, claimed once per
-   * answer: none when it can't be answered again or was offered already.
-   */
   async function reanswerOffer(identity: NativeAgentInput, answerRunId: string) {
     const r: IdentityRow = {
       run_id: answerRunId,
@@ -4204,7 +4188,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         !/^[CGD][A-Z0-9]+$/.test(channelId)
       )
         fail('invalid_channel');
-      const selection = resolveChannelModel(await options.configuration(), teamId, channelId);
+      const selection = resolveChannelModel(await options.configuration(), { teamId, channelId });
       if (!selection) fail('model_unavailable');
       return selection;
     },
@@ -4263,7 +4247,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     reanswerOffer(identity: NativeAgentInput, answerRunId: string) {
       return accept(() => reanswerOffer(identity, answerRunId));
     },
-    /** A press on a Not helpful offer; `actor` is the run's requester, for its presentation. */
     async reanswer(
       accepted: NativeAgentInput,
       answerRunId: string,
@@ -4275,8 +4258,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (
         accepted.files?.length ||
         !isReanswerOption(option) ||
-        !isReanswerReason(reason) ||
-        text.length > REANSWER_NOTE_MAX
+        !isFeedbackReason(reason) ||
+        text.length > FEEDBACK_NOTE_MAX
       )
         fail('invalid_input');
       const handle = await accept(() =>

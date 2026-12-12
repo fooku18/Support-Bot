@@ -1,3 +1,8 @@
+import {
+  FEEDBACK_NOTE_MAX,
+  FEEDBACK_REASONS,
+  type FeedbackReason,
+} from './generated/answer-feedback.js';
 import { COMMAND_RECEIPT_TYPE } from './generated/channel-commands.js';
 /**
  * Typed wrappers around the Slack Web API calls the adapter makes, with
@@ -204,17 +209,7 @@ export type FeedbackVote = keyof typeof FEEDBACK_VOTES;
 
 export const REANSWER_ACTION = 'reanswer';
 export const FEEDBACK_REASON_CALLBACK = 'answer_feedback_reason';
-export const FEEDBACK_REASONS = {
-  wrong: 'Wrong or outdated',
-  incomplete: 'Incomplete or too shallow',
-  missed: "Didn't answer the question",
-  unclear: 'Too long or hard to follow',
-  other: 'Other',
-} as const;
-export type FeedbackReason = keyof typeof FEEDBACK_REASONS;
-export const FEEDBACK_NOTE_MAX = 500;
 
-/** Asked after a Not helpful vote; `metadata` names the answer. */
 export function feedbackReasonModal(metadata: string) {
   const plain = (text: string) => ({ type: 'plain_text', text, emoji: false });
   return {
@@ -255,10 +250,9 @@ export function feedbackReasonModal(metadata: string) {
   };
 }
 
-const mrkdwnEscape = (text: string) =>
+export const mrkdwnEscape = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-/** The public offer after a Not helpful vote: its reason, the note and one button per option. */
 export async function postReanswerOffer(
   deps: SlackDeps,
   args: {
@@ -298,7 +292,6 @@ export async function postReanswerOffer(
   }
 }
 
-/** The offer after a press: its buttons replaced by who chose what. */
 export async function markReanswerChosen(
   deps: SlackDeps,
   args: {
