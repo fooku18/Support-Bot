@@ -37,6 +37,7 @@ function fixture(
   },
   policyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
+  admitFailureNotice?: Parameters<typeof createNativeAgentDelivery>[3]['admitFailureNotice'],
 ) {
   const actions: unknown[][] = [];
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
@@ -91,6 +92,7 @@ function fixture(
       },
       inspect: async () => ({ delivery: null, actions: [], ...inspection }) as never,
       ...(answerable ? { answerable } : {}),
+      ...(admitFailureNotice ? { admitFailureNotice } : {}),
     },
   );
   return { service, actions, log };
@@ -128,12 +130,69 @@ describe('native presentation', () => {
       const text = send.mock.calls[0]![0].text;
       expect(text.length).toBeLessThanOrEqual(SLACK_MARKDOWN_CHARS);
       expect(text).toContain('Only the most recent');
-      expect(text).toContain('no automatic replay');
-      expect(text).toContain('until an operator settles');
+      expect(text).toContain('Something went wrong');
+      expect(text).toContain('An admin has to clear this');
       expect(text).toMatch(/group\/current — The push .* is unconfirmed/);
     } finally {
       fs.rmSync(store, { recursive: true, force: true });
     }
+  });
+
+  it('offers Try again on a failure notice when the stop is recorded with it', async () => {
+    const admit = vi.fn(
+      async (_r: unknown, _actor: string, notice: (retry: boolean) => string) => ({
+        admitted: true,
+        text: notice(true),
+        retry: true,
+      }),
+    );
+    const f = fixture({ active: false }, undefined, undefined, admit);
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      notice: 'notice:failure',
+      outcome: 'delivered',
+    });
+    expect(admit).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      text: 'Something went wrong and I couldn’t finish this. Press Try again or reply `continue` to run it again, or reply `stop` to drop it.',
+      resumeStopRunId: runId,
+    });
+    expect(f.actions).toEqual([]);
+  });
+
+  it('posts a failure notice without Try again when no stop is recorded, and nothing twice', async () => {
+    const notices: string[] = [];
+    const admit = vi.fn(async (_r: unknown, _actor: string, notice: (retry: boolean) => string) => {
+      notices.push(notice(false));
+      return { admitted: notices.length === 1, text: notice(false), retry: false };
+    });
+    const f = fixture({ active: false }, undefined, undefined, admit);
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    await f.service.present(runId, 'UOWNER', owner, send);
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      duplicate: true,
+      notice: 'notice:failure',
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0]![0].text).toBe('Something went wrong and I couldn’t finish this.');
+    expect(send.mock.calls[0]![0]).not.toHaveProperty('resumeStopRunId');
+  });
+
+  it("never records a stop for a mention run's failure notice", async () => {
+    const admit = vi.fn();
+    const f = fixture(
+      {
+        active: false,
+        mention: { host: 'gitlab.example.com', projectId: 42, mrIid: 3, noteId: 99 },
+      },
+      undefined,
+      undefined,
+      admit,
+    );
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: 'gitlab-note:1234' }));
+    await f.service.present(runId, 'UOWNER', owner, send);
+    expect(admit).not.toHaveBeenCalled();
+    expect(send.mock.calls[0]![0]).not.toHaveProperty('resumeStopRunId');
   });
 
   it("gives a mention run's failure notice its confirmed commit link and no Slack guidance", async () => {
@@ -382,7 +441,9 @@ describe('native presentation', () => {
       notice: 'notice:failure',
       outcome: 'delivered',
     });
-    expect(send.mock.calls[1]![0].text).toMatch(/^No confirmed answer\./);
+    expect(send.mock.calls[1]![0].text).toMatch(
+      /^Something went wrong and I couldn’t finish this\./,
+    );
     expect(send.mock.calls[1]![0].text).not.toContain('Which?');
     expect(send.mock.calls[1]![0].choices).toBeUndefined();
     expect(changed.actions.map((a) => a[1])).toEqual(['notice:failure']);
@@ -399,7 +460,9 @@ describe('native presentation', () => {
       notice: 'notice:failure',
       outcome: 'delivered',
     });
-    expect(send.mock.calls[0]![0].text).toMatch(/^No confirmed answer\./);
+    expect(send.mock.calls[0]![0].text).toMatch(
+      /^Something went wrong and I couldn’t finish this\./,
+    );
     expect(send.mock.calls[0]![0].text).not.toContain('Which?');
     expect(f.actions.map((a) => a[1])).toEqual(['notice:failure']);
     expect(f.log.warn.mock.calls.map(([m]) => m)).toContain(

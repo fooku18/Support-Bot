@@ -6,9 +6,8 @@
       "prompt": "STUB_LENGTH",
       "stopped": true,
       "contains": [
-        "the model's reply reached its output limit",
-        "Retries attempted: 2.",
-        "press Resume or reply “continue”"
+        "My answer hit the model’s output limit before I could finish.",
+        "Press Try again or reply `continue`"
       ],
       "excludes": ["STUB_TRUNCATED_PAYLOAD"]
     },
@@ -26,13 +25,13 @@
       "prompt": "continue",
       "mention": false,
       "stopped": true,
-      "contains": ["the model's reply reached its output limit", "Retries attempted: 2."],
+      "contains": ["My answer hit the model’s output limit before I could finish."],
       "excludes": ["STUB_TRUNCATED_PAYLOAD"]
     },
     {
       "prompt": "retry",
       "stopped": true,
-      "contains": ["the model's reply reached its output limit", "Retries attempted: 2."],
+      "contains": ["My answer hit the model’s output limit before I could finish."],
       "excludes": ["STUB_TRUNCATED_PAYLOAD"]
     }
   ],

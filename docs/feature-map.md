@@ -59,14 +59,14 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 ### Retry a run that stopped without an answer
 
-- **Ask.** Retry work after the assistant stopped without an answer.
+- **Ask.** Retry work after the assistant stopped or failed without an answer.
 - **Variants.** Slack app attribution is accepted on requester commands. A stopped automatic answer retries with read-only authority. A stopped coding run retries in its original phase.
-- **Entry point.** The original requester presses Resume on the stop notice, replies `continue` or mentions the assistant with `retry` in the same Slack thread. Other mentioned questions about the stop can use the authorized read tools. A requester `stop` or the original requester’s `cancel` ends the retry opportunity.
+- **Entry point.** The original requester presses Try again on the stop or failure notice, replies `continue` or mentions the assistant with `retry` in the same Slack thread. Other mentioned questions about the stop can use the authorized read tools. A requester `stop` or the original requester’s `cancel` ends the retry opportunity.
 - **Source of truth.** [Request progress and controls](agent-progress.md).
-- **Prerequisites.** An outstanding stop, the original requester, current thread authorization and the unchanged original Slack message.
+- **Prerequisites.** An outstanding stop, the original requester, current thread authorization and the unchanged original Slack message. A failure notice records the stop only for the thread's current Slack request without files, CI fix or follow-up origin, cancellation, open stop or unconfirmed publication in the thread; otherwise it has no button.
 - **Checks.** T1 uses scripted Vertex and Anthropic streams for discarded tool calls, retry bounds, billing and provider ambiguity. T3 `application` exercises cold resume, concurrent admission, original request recovery after memory eviction, owner changes, read-only MCP and cancellation. [Length fixtures](../apps/agent/test/runtime/length-guard.test.ts) · [Native admission checks](../tests/integration/mastra/durable-answer-vertical.ts) · [T4 Slack stop, read-only status and fresh retry](../tests/live/scenarios/stub/output-cap.json)
-- **Observable success.** One fresh run starts, even if the request is redelivered. Status questions preserve the outstanding stop. A length stop identifies the model, output budget, attempted retries and confirmed publications, and suppresses partial text.
-- **Boundaries.** Automatic intake uses read-only authority. An unmentioned reply in a thread with a confirmed plan, a planning/coding phase or an outstanding stop needs an explicit mention to start work. A pending question takes precedence over a text continuation. The Resume button can consume only the stop on its own notice.
+- **Observable success.** One fresh run starts, even if the request is redelivered. Status questions preserve the outstanding stop. A length stop names its confirmed publications and suppresses partial text; the agent log line `native length stop` records the model, output budget, retries and limit.
+- **Boundaries.** Automatic intake uses read-only authority. An unmentioned reply in a thread with a confirmed plan, a planning/coding phase or an outstanding stop needs an explicit mention to start work. A pending question takes precedence over a text continuation. The Try again button can consume only the stop on its own notice.
 
 ### Answer the bot's follow-up question
 

@@ -41,46 +41,26 @@ export function transitionReply(kind: 'route' | 'plan', model: string): string {
 export function noAnswerNotice({
   reason,
   maxSteps,
-  length,
+  publications,
 }: {
   reason: 'none' | 'step_limit' | 'deadline' | 'length';
-  length?: {
-    model: string;
-    outputTokens: number;
-    source: string;
-    retries: number;
-    limit?: string;
-    publications: string[];
-  };
+  publications?: string[];
   maxSteps: number;
 }): string {
-  const why =
+  const notice =
     reason === 'step_limit'
-      ? ` after using all of its ${maxSteps} steps`
+      ? `I used all ${maxSteps} steps before I could finish.`
       : reason === 'deadline'
-        ? ' as its time was running short'
+        ? 'I ran out of time before I could finish.'
         : reason === 'length'
-          ? " because the model's reply reached its output limit"
-          : '';
-  const notice = `This run ended without a final answer${why}. Mention me in this thread to ask for a summary or another attempt.`;
-  if (reason !== 'length' || !length) return notice;
-  const limits: Record<string, string> = {
-    step_limit: 'the step limit',
-    deadline: 'the final-answer time reserve',
-    total_retries: 'the total retry limit',
-    consecutive_retries: 'the consecutive retry limit',
-    authority: 'the current authorization',
-  };
-  return [
-    notice,
-    `Model: ${length.model}. Output cap: ${length.outputTokens} tokens including reasoning (${length.source} limit). Retries attempted: ${length.retries}.`,
-    ...(length.limit && limits[length.limit]
-      ? [`Recovery stopped at ${limits[length.limit]}.`]
-      : []),
-    length.publications.length
-      ? ['Confirmed publications:', ...length.publications].join('\n')
-      : 'No confirmed publications for this run.',
-  ].join('\n');
+          ? 'My answer hit the model’s output limit before I could finish.'
+          : 'I stopped before writing an answer.';
+  return publications?.length
+    ? [notice, 'Confirmed publications:', ...publications].join('\n')
+    : notice;
 }
 
-export const CANCEL_NOTICE = 'Stopped. Unconfirmed work will not restart or deliver.';
+export const RETRY_HINT =
+  'Press Try again or reply `continue` to run it again, or reply `stop` to drop it.';
+
+export const CANCEL_NOTICE = 'Stopped.';

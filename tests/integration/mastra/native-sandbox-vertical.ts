@@ -3666,7 +3666,7 @@ async function client() {
         .slice(from)
         .filter((p) => p.rootTs === rootTs)
         .map((p) => p.text);
-      assert(!texts.some((text) => text.includes('No confirmed answer')), JSON.stringify(texts));
+      assert(!texts.some((text) => text.includes('Something went wrong')), JSON.stringify(texts));
       assert.equal(texts.filter((text) => text === architectRoute).length, 1);
       assert.equal(texts.filter((text) => text === coderHandoff).length, 1);
       return { routingRun: routing.runId, planningRun: planner.run_id };

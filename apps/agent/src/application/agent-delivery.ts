@@ -1,4 +1,4 @@
-import { CANCEL_NOTICE } from '../domain/delivery/replies.js';
+import { CANCEL_NOTICE, RETRY_HINT } from '../domain/delivery/replies.js';
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
 import { digest, fail, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
@@ -92,6 +92,7 @@ function interruptionNotice(
   storageDir: string | undefined,
   run: IdentityRow,
   receipts: Inspection['publications'],
+  retry = false,
 ) {
   // A mention run's notice is its GitLab reply: it names each publication of
   // the run, with a confirmed one's commit link.
@@ -102,11 +103,11 @@ function interruptionNotice(
     );
   const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
   const projects = interruptedPublications(root, run.run_id, receipts ?? []);
-  let notice =
-    'No confirmed answer. Execution stopped or was refused; no automatic replay. Submit a fresh authorized request.';
+  let notice = 'Something went wrong and I couldn’t finish this.';
   if (receipts?.some((receipt) => receipt.outcome === 'uncertain'))
     notice +=
-      ' Publishing in this thread is blocked until an operator settles the unconfirmed publication receipt.';
+      ' I can’t tell whether a merge request from this thread was published, so check GitLab before asking again. An admin has to clear this before I can publish in this thread again.';
+  if (retry) notice += ` ${RETRY_HINT}`;
   const full = [notice, ...projects].join('\n\n');
   if (full.length <= SLACK_MARKDOWN_CHARS) return full;
   return answerPreview(
@@ -209,6 +210,11 @@ export function createNativeAgentDelivery(
     /** Whether `r`'s thread can still start the change its answer offers. */
     changeOfferable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
     retryAllowed?(): boolean;
+    admitFailureNotice?(
+      r: IdentityRow,
+      actor: string,
+      notice: (retry: boolean) => string,
+    ): Promise<{ admitted: boolean; text: string; retry: boolean }>;
   },
 ) {
   const { row, admit, runModel } = receipts;
@@ -221,6 +227,7 @@ export function createNativeAgentDelivery(
     senderFor = (_r: IdentityRow, send: NativeAgentSender) => send,
     changeOfferable = async () => false,
     retryAllowed = () => true,
+    admitFailureNotice,
   } = callbacks;
   /** Whether `r`'s notice `action` is a mention run's GitLab reply to send again. */
   const mentionNoticeUnsent = (r: IdentityRow, action: string) =>
@@ -416,14 +423,30 @@ export function createNativeAgentDelivery(
                 ? `notice:question:${question.toolCallId}`
                 : 'notice:failure';
           const post = async () => {
-            const admitted = await options.pool.query(
-              'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-              [runId, action, actor, digest(text)],
-            );
+            const notice =
+              action === 'notice:failure' && !r.accepted.mention && admitFailureNotice
+                ? await admitFailureNotice(r, actor, (retry) =>
+                    interruptionNotice(
+                      options.coding?.storageDir,
+                      r,
+                      inspected.publications,
+                      retry,
+                    ),
+                  )
+                : {
+                    admitted: !!(
+                      await options.pool.query(
+                        'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+                        [runId, action, actor, digest(text)],
+                      )
+                    ).rowCount,
+                    text,
+                    retry: false,
+                  };
             // A mention run's notice is its GitLab reply: one that never
             // reached GitLab gave its reply claim back, so it is sent again
             // (the claim keeps it to one send at a time).
-            if (!admitted.rowCount && !(await mentionNoticeUnsent(r, action)))
+            if (!notice.admitted && !(await mentionNoticeUnsent(r, action)))
               return { duplicate: true, notice: action };
             if (action === 'notice:failure')
               options.log.warn(
@@ -440,8 +463,9 @@ export function createNativeAgentDelivery(
                 channel: r.accepted.channelId,
                 rootTs: r.accepted.rootTs,
                 requesterUserId: r.accepted.userId,
-                text,
+                text: notice.text,
                 choices,
+                ...(notice.retry ? { resumeStopRunId: runId } : {}),
               });
               await authorize(r, 'task.read');
               if (sent.ts) await admit(r, `ack:${action}`);
