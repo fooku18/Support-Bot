@@ -460,6 +460,41 @@ describe('admin store channel form', () => {
     expect(await snapshot(store)).toEqual(before);
   });
 
+  it('saves tools alone with a stale or missing settings fingerprint and leaves settings alone', async () => {
+    const store = await open();
+    const search = await tool(store, 'webSearch');
+    const fetch = await tool(store, 'webFetch');
+    const stale = await fingerprints(store);
+    await store.setChannelSettings(
+      'other',
+      team,
+      channel,
+      stale.fingerprint,
+      { prompt: 'Theirs.' },
+      null,
+    );
+    for (const [kind, id, fingerprint] of [
+      ['webSearch', search, stale.fingerprint],
+      ['webFetch', fetch, undefined],
+    ] as const)
+      expect(
+        await store.saveChannelForm(
+          'test',
+          team,
+          channel,
+          { fingerprint, settings: {}, kinds: { [kind]: { wanted: id, shown: null } } },
+          null,
+        ),
+      ).toBe(true);
+    expect(await snapshot(store)).toMatchObject({
+      prompt: 'Theirs.',
+      tools: [
+        { kind: 'webFetch', instanceId: fetch },
+        { kind: 'webSearch', instanceId: search },
+      ],
+    });
+  });
+
   it('rolls back the instructions when the MCP selection is refused', async () => {
     const store = await open();
     await server(store, 'docs');

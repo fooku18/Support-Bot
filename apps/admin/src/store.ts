@@ -1231,23 +1231,27 @@ export class AdminStore {
     },
     allowed: readonly string[] | null,
   ): Promise<boolean> {
+    const hasSettings = Object.values(input.settings).some((value) => value !== undefined);
     return await this.transaction(async () => {
       if (
-        input.fingerprint !== (await this.channelSettings(teamId, channelId)).fingerprint ||
+        (hasSettings &&
+          input.fingerprint !== (await this.channelSettings(teamId, channelId)).fingerprint) ||
         (input.mcp !== undefined &&
           input.mcp.fingerprint !== (await this.mcp.assignmentView(teamId, channelId)).fingerprint)
       )
         throw new StoreError(CHANNEL_CHANGED, 409);
       if (input.mcp !== undefined && !(await this.mcp.enabled()))
         throw new StoreError('Remote MCP servers were switched off.', 409);
-      const settings = await this.setChannelSettings(
-        actor,
-        teamId,
-        channelId,
-        input.fingerprint,
-        input.settings,
-        allowed,
-      );
+      const settings = hasSettings
+        ? await this.setChannelSettings(
+            actor,
+            teamId,
+            channelId,
+            input.fingerprint,
+            input.settings,
+            allowed,
+          )
+        : { changed: false };
       const current = new Map(
         (await this.listChannelTools(teamId, channelId)).map((row) => [row.kind, row.instanceId]),
       );

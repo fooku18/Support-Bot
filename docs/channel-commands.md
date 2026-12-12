@@ -36,7 +36,7 @@ messages can disappear on reload or fail to arrive; invoke the command again.
 Opening the button creates a private editor valid for 60 minutes. Canceling
 or opening changes no settings.
 
-The editor writes the same settings as the channel page of the admin UI: the
+The editor writes the same settings as the **Settings** tab of the channel page in the admin UI: the
 model and system-prompt assignments, plus two checkboxes under **Answers
 without a mention**.
 **Automatic thread replies**: after the bot is mentioned in a thread it

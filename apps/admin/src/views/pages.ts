@@ -41,6 +41,7 @@ import {
   lamp,
   page,
   postButton,
+  raw,
   sparkline,
   time,
   type IconName,
@@ -303,7 +304,7 @@ export function channelsPage(
           <div class="row-title">
             ${
               row.current !== undefined
-                ? html`<a class="row-link" href="${base}/${row.id}/tools">#${row.name}</a>`
+                ? html`<a class="row-link" href="${base}/${row.id}/settings">#${row.name}</a>`
                 : html`<span>#${row.name}</span>`
             }
             ${row.current?.isTest === true ? html`<span class="badge">Test</span>` : ''}
@@ -356,11 +357,16 @@ export function channelsPage(
   );
 }
 
+type ChannelTab = 'settings' | 'tools' | 'webhooks';
+
+export const CHANNEL_TABS: readonly ChannelTab[] = ['settings', 'tools', 'webhooks'];
+
 /** The channel page header: name, on or off, and the switch. */
 function channelOptions(
   context: PageContext,
   installation: Installation,
   channel: Channel,
+  tab: ChannelTab,
 ): PageOptions {
   const channelsPath = `/workspaces/${installation.teamId}/channels`;
   return {
@@ -376,14 +382,13 @@ function channelOptions(
           `${channelsPath}/${channel.channelId}`,
           'Turn off',
           context.csrf,
-          {
-            enabled: 'false',
-          },
+          { enabled: 'false', back: tab },
           'quiet',
         )
       : channel.botMember
         ? postButton(`${channelsPath}/${channel.channelId}`, 'Turn on', context.csrf, {
             enabled: 'true',
+            back: tab,
           })
         : undefined,
   };
@@ -1340,7 +1345,7 @@ function kindChoice(
   kind: ToolKind,
   instances: ToolInstance[],
   assigned: ChannelToolsView['tools'][number] | undefined,
-): Raw {
+): Raw | null {
   const options = instances.filter(
     (row) => row.kind === kind && (row.status === 'enabled' || row.id === assigned?.instanceId),
   );
@@ -1360,7 +1365,7 @@ function kindChoice(
         ${text}<span class="choice-sub">${assigned.label}</span>${problem}
       </div>
     </div>`;
-  if (options.length === 0) return html``;
+  if (options.length === 0) return null;
   const selected = assigned?.instanceId ?? null;
   const optionText = (row: ToolInstance) =>
     `${row.label}${row.host === null || row.label.toLowerCase().includes(row.host.toLowerCase()) ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
@@ -1513,156 +1518,201 @@ function channelModelCard(view: ModelView): Raw {
   </section>`;
 }
 
-export function channelToolsPage(
+function channelTabs(base: string, tab: ChannelTab): Raw {
+  const labels: Record<ChannelTab, string> = {
+    settings: 'Settings',
+    tools: 'Tools',
+    webhooks: 'Webhooks',
+  };
+  return html`<nav class="tabs" aria-label="Channel">
+    ${CHANNEL_TABS.map(
+      (name) =>
+        html`<a href="${base}/${name}" ${name === tab ? raw('aria-current="page"') : ''}
+          >${labels[name]}</a
+        >`,
+    )}
+  </nav>`;
+}
+
+function channelSettingsTab(
+  context: PageContext,
+  workspacePath: string,
+  base: string,
+  channel: Channel,
+  view: ChannelToolsView,
+): Raw {
+  const prompt = view.draftPrompt ?? view.prompt.channel ?? '';
+  return html`<form method="post" action="${base}/settings" id="channel">
+      ${csrfField(context.csrf)}
+      <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
+      <input type="hidden" name="was_prompt" value="${view.prompt.channel ?? ''}" />
+      <section class="card" id="answers">
+        <div class="card-h">
+          <h2>${icon('bot')}When the assistant answers</h2>
+          <p>Always when someone mentions the assistant. Also:</p>
+        </div>
+        <div class="choices one">
+          ${toggle('autoReplies', view.autoReplies, 'Follow-ups in a thread where it was mentioned')}
+          ${toggle(
+            'newThreads',
+            view.newThreads,
+            'New top-level messages in the channel',
+            html`For alert channels. A new message in the channel itself, not a reply in an existing
+              thread, can start an answer without a mention. Messages from people count; messages
+              from bots only for the trusted bot senders under
+              <a href="${workspacePath}/defaults">Defaults</a>.`,
+          )}
+        </div>
+      </section>
+      <section class="card" id="prompt">
+        <div class="card-h">
+          <h2>${icon('prompt')}Instructions</h2>
+          <p>
+            What the assistant should know or do in this channel. It reads the workspace
+            instructions first, then these. At most ${view.prompt.maxChars} characters.
+          </p>
+        </div>
+        <div class="card-b stack">
+          <textarea
+            name="prompt"
+            maxlength="${view.prompt.maxChars}"
+            rows="6"
+            aria-label="Instructions"
+            placeholder="Nothing yet. The assistant follows the workspace instructions."
+          >
+${prompt}</textarea>
+          ${
+            view.prompt.workspace === null
+              ? ''
+              : html`<details class="disclose">
+                  <summary>
+                    ${icon('chevron')}Workspace instructions (${view.prompt.workspace.length}
+                    characters)
+                  </summary>
+                  <pre>${view.prompt.workspace}</pre>
+                </details>`
+          }
+        </div>
+      </section>
+      ${channelModelCard(view.model)}
+      <div class="savebar">
+        <button type="submit">${icon('save')}Save changes</button>
+      </div>
+    </form>
+    <section class="card" id="channel-admin">
+      <div class="row">
+        <div class="row-main">
+          <div class="row-title">
+            Test channel${channel.isTest ? html` <span class="badge">Test</span>` : ''}
+          </div>
+          <div class="row-meta">
+            ${
+              channel.isTest
+                ? 'Analytics leave this channel out unless asked to include it.'
+                : 'Analytics include this channel.'
+            }
+          </div>
+        </div>
+        ${postButton(
+          `${base}/test`,
+          channel.isTest ? 'Not a test channel' : 'Mark as test channel',
+          context.csrf,
+          { test: channel.isTest ? 'false' : 'true' },
+          'quiet',
+          { icon: 'test' },
+        )}
+      </div>
+      ${
+        context.visitor !== true
+          ? html`<div class="row">
+              <div class="row-main">
+                <div class="row-title">Reset this channel</div>
+                <div class="row-meta">
+                  Turns the channel off and deletes its tools, instructions, model, webhooks and the
+                  assistant's memory of it. Admins only.
+                </div>
+              </div>
+              ${confirmButton(
+                `${base}/delete`,
+                'Reset channel',
+                `Reset #${channel.name || channel.channelId}? This cannot be undone. The Slack channel is unchanged.`,
+                context.csrf,
+              )}
+            </div>`
+          : ''
+      }
+    </section>`;
+}
+
+function channelToolsTab(
+  context: PageContext,
+  workspacePath: string,
+  base: string,
+  instances: ToolInstance[],
+  view: ChannelToolsView,
+): Raw {
+  const current = new Map(view.tools.map((row) => [row.kind, row]));
+  const kinds = TOOL_KINDS.flatMap((kind) => kindChoice(kind, instances, current.get(kind)) ?? []);
+  const mcp = view.mcp;
+  const servers =
+    mcp === undefined
+      ? []
+      : mcp.servers.map((server) =>
+          mcpChoice(
+            server,
+            mcp.serverIds.includes(server.server.id),
+            view.compiled?.mcpServers?.find((row) => row.id === server.server.id),
+          ),
+        );
+  const choices = [...kinds, ...servers];
+  return html`<form method="post" action="${base}/tools" id="channel">
+    ${csrfField(context.csrf)}
+    ${mcp === undefined ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
+    <section class="card" id="tools">
+      <div class="card-h">
+        <h2>${icon('tools')}What the assistant can use</h2>
+        <p>
+          What each one may do is set on its connection under
+          <a href="${workspacePath}/tools">Connections</a>.
+        </p>
+      </div>
+      ${choices.length === 0 ? '' : html`<div class="choices">${choices}</div>`}
+      <p class="card-b muted small">
+        More tools can be added under <a href="${workspacePath}/tools">Connections</a>.
+      </p>
+    </section>
+    ${
+      choices.length === 0
+        ? ''
+        : html`<div class="savebar">
+            <button type="submit">${icon('save')}Save changes</button>
+          </div>`
+    }
+  </form>`;
+}
+
+export function channelPage(
   context: PageContext,
   installation: Installation,
   channel: Channel,
   instances: ToolInstance[],
   view: ChannelToolsView,
+  tab: ChannelTab,
 ): string {
   const workspacePath = `/workspaces/${installation.teamId}`;
   const base = `${workspacePath}/channels/${channel.channelId}`;
-  const current = new Map(view.tools.map((row) => [row.kind, row]));
-  const kinds = TOOL_KINDS.map((kind) => kindChoice(kind, instances, current.get(kind)));
-  const mcp = view.mcp;
-  const servers =
-    mcp === undefined
-      ? []
-      : mcp.servers.map((server) => {
-          const assigned = mcp.serverIds.includes(server.server.id);
-          return mcpChoice(
-            server,
-            assigned,
-            view.compiled?.mcpServers?.find((row) => row.id === server.server.id),
-          );
-        });
-  const prompt = view.draftPrompt ?? view.prompt.channel ?? '';
-  const name = `#${channel.name || channel.channelId}`;
-  const admin = context.visitor !== true;
+  const body =
+    tab === 'settings'
+      ? channelSettingsTab(context, workspacePath, base, channel, view)
+      : tab === 'tools'
+        ? channelToolsTab(context, workspacePath, base, instances, view)
+        : webhooksCard(context, base, view.webhooks ?? { rows: [], createdUrl: null });
   return page(
-    name,
+    `#${channel.name || channel.channelId}`,
     context,
     html`<p class="lead">${readBack(channel, view)}</p>
-      <form method="post" action="${base}/tools" id="channel">
-        ${csrfField(context.csrf)}
-        <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
-        <input type="hidden" name="was_prompt" value="${view.prompt.channel ?? ''}" />
-        ${mcp === undefined ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
-        <section class="card" id="answers">
-          <div class="card-h">
-            <h2>${icon('bot')}When the assistant answers</h2>
-            <p>Always when someone mentions the assistant. Also:</p>
-          </div>
-          <div class="choices one">
-            ${toggle(
-              'autoReplies',
-              view.autoReplies,
-              'Follow-ups in a thread where it was mentioned',
-            )}
-            ${toggle(
-              'newThreads',
-              view.newThreads,
-              'New top-level messages in the channel',
-              html`For alert channels. A new message in the channel itself, not a reply in an
-                existing thread, can start an answer without a mention. Messages from people count;
-                messages from bots only for the trusted bot senders under
-                <a href="${workspacePath}/defaults">Defaults</a>.`,
-            )}
-          </div>
-        </section>
-        <section class="card" id="tools">
-          <div class="card-h">
-            <h2>${icon('tools')}What the assistant can use</h2>
-            <p>
-              What each one may do is set on its connection under
-              <a href="${workspacePath}/tools">Connections</a>.
-            </p>
-          </div>
-          <div class="choices">${kinds}${servers}</div>
-          <p class="card-b muted small">
-            More tools can be added under <a href="${workspacePath}/tools">Connections</a>.
-          </p>
-        </section>
-        <section class="card" id="prompt">
-          <div class="card-h">
-            <h2>${icon('prompt')}Instructions</h2>
-            <p>
-              What the assistant should know or do in this channel. It reads the workspace
-              instructions first, then these. At most ${view.prompt.maxChars} characters.
-            </p>
-          </div>
-          <div class="card-b stack">
-            <textarea
-              name="prompt"
-              maxlength="${view.prompt.maxChars}"
-              rows="6"
-              aria-label="Instructions"
-              placeholder="Nothing yet. The assistant follows the workspace instructions."
-            >
-${prompt}</textarea>
-            ${
-              view.prompt.workspace === null
-                ? ''
-                : html`<details class="disclose">
-                    <summary>
-                      ${icon('chevron')}Workspace instructions (${view.prompt.workspace.length}
-                      characters)
-                    </summary>
-                    <pre>${view.prompt.workspace}</pre>
-                  </details>`
-            }
-          </div>
-        </section>
-        ${channelModelCard(view.model)}
-        <div class="savebar">
-          <button type="submit">${icon('save')}Save changes</button>
-        </div>
-      </form>
-      ${view.webhooks ? webhooksCard(context, base, view.webhooks) : ''}
-      <section class="card" id="channel-admin">
-        <div class="row">
-          <div class="row-main">
-            <div class="row-title">
-              Test channel${channel.isTest ? html` <span class="badge">Test</span>` : ''}
-            </div>
-            <div class="row-meta">
-              ${
-                channel.isTest
-                  ? 'Analytics leave this channel out unless asked to include it.'
-                  : 'Analytics include this channel.'
-              }
-            </div>
-          </div>
-          ${postButton(
-            `${base}/test`,
-            channel.isTest ? 'Not a test channel' : 'Mark as test channel',
-            context.csrf,
-            { test: channel.isTest ? 'false' : 'true' },
-            'quiet',
-            { icon: 'test' },
-          )}
-        </div>
-        ${
-          admin
-            ? html`<div class="row">
-                <div class="row-main">
-                  <div class="row-title">Reset this channel</div>
-                  <div class="row-meta">
-                    Turns the channel off and deletes its tools, instructions, model, webhooks and
-                    the assistant's memory of it. Admins only.
-                  </div>
-                </div>
-                ${confirmButton(
-                  `${base}/delete`,
-                  'Reset channel',
-                  `Reset ${name}? This cannot be undone. The Slack channel is unchanged.`,
-                  context.csrf,
-                )}
-              </div>`
-            : ''
-        }
-      </section>`,
-    channelOptions(context, installation, channel),
+      ${channelTabs(base, tab)}${body}`,
+    channelOptions(context, installation, channel, tab),
   );
 }
 
@@ -2049,7 +2099,7 @@ export function attentionItems(view: OverviewView): Attention[] {
       tone: 'off',
       title: `The bot left #${channel.name || channel.channelId}`,
       detail: `${names.get(channel.teamId) ?? channel.teamId} · invite it again with /invite`,
-      href: `/workspaces/${channel.teamId}/channels/${channel.channelId}/tools`,
+      href: `/workspaces/${channel.teamId}/channels/${channel.channelId}/settings`,
       action: 'Open',
     });
   }

@@ -1164,7 +1164,7 @@ describe('admin app', () => {
         expect(await store.promptAssignment('T0TEAM1', null)).toBe('Answer in <German>.');
         expect(await store.modelAssignment('T0TEAM1', null)).toBe('opus');
         expect(await store.channel('T0TEAM1', 'C0GENERAL')).not.toBeNull();
-        const saved = await request(`${team}/channels/C0GENERAL/tools`, cookie, {
+        const saved = await request(`${team}/channels/C0GENERAL/settings`, cookie, {
           csrf,
           fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
           prompt: `Channel text from ${cookie === guest ? 'a guest' : 'a member'}.`,
@@ -1172,7 +1172,7 @@ describe('admin app', () => {
         expect(saved.status).toBe(303);
         expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toContain('Channel text');
         const channelPage = await (
-          await request(`${team}/channels/C0GENERAL/tools`, cookie)
+          await request(`${team}/channels/C0GENERAL/settings`, cookie)
         ).text();
         expect(channelPage).not.toContain(`action="${team}/channels/C0GENERAL/delete"`);
         expect(channelPage).toContain(`action="${team}/channels/C0GENERAL/test"`);
@@ -1210,7 +1210,7 @@ describe('admin app', () => {
       const workspaces = await page('/workspaces');
       expect(workspaces).not.toContain('trusted-senders');
       expect(workspaces).toContain(`action="${team}/delete"`);
-      expect(await page(`${team}/channels/C0GENERAL/tools`)).toContain(
+      expect(await page(`${team}/channels/C0GENERAL/settings`)).toContain(
         `action="${team}/channels/C0GENERAL/delete"`,
       );
       const csrf = await csrfOf(`${team}/defaults`, admin);
@@ -2281,7 +2281,9 @@ describe('admin app', () => {
       );
       expect(stale.status).toBe(409);
       const conflict = await stale.text();
-      expect(conflict).toContain('Someone changed this channel while you edited.');
+      expect(conflict).toContain(
+        'Someone changed this channel while you edited. The page shows the current tools.',
+      );
       expect(conflict).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
       expect(conflict).not.toMatch(
         new RegExp(`name="kind_gitlab"\\s+value="${gitlab.id}"\\s+checked`),
@@ -2336,7 +2338,7 @@ describe('admin app', () => {
       expect(tools).toContain('Not checked yet');
       expect(await page('/workspaces')).toContain('/workspaces/T0TEAM1/tools');
       expect(await page('/workspaces/T0TEAM1/channels')).toContain(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+        '/workspaces/T0TEAM1/channels/C0GENERAL/settings',
       );
       const csrf = /name="csrf" value="([^"]+)"/.exec(tools)?.[1] ?? '';
 
@@ -2467,9 +2469,10 @@ describe('admin app', () => {
       expect(await store.toolInstance(atlassian.id)).toMatchObject({ credentialVersion: 2 });
 
       const channelPath = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
-      const save = async (body: Record<string, string>) =>
+      const settingsPath = '/workspaces/T0TEAM1/channels/C0GENERAL/settings';
+      const save = async (body: Record<string, string>, path = settingsPath) =>
         await form(
-          channelPath,
+          path,
           {
             csrf,
             fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
@@ -2477,11 +2480,14 @@ describe('admin app', () => {
           },
           cookie,
         );
-      const assign = await save({
-        kind_gitlab: gitlab.id,
-        kind_datadog: datadog?.id ?? '',
-        kind_codeMode: 'none',
-      });
+      const assign = await save(
+        {
+          kind_gitlab: gitlab.id,
+          kind_datadog: datadog?.id ?? '',
+          kind_codeMode: 'none',
+        },
+        channelPath,
+      );
       expect(assign.status).toBe(303);
       expect(assign.headers.get('location')).toBe(channelPath);
       expect((await store.listChannelTools('T0TEAM1', 'C0GENERAL')).map((row) => row.kind)).toEqual(
@@ -2521,7 +2527,9 @@ describe('admin app', () => {
         'Not assigned',
       ])
         expect(channelPage).not.toContain(gone);
-      expect(channelPage).toContain('GitLab (renamed) (gitlab.example.com)');
+      const toolsPage = await page(channelPath);
+      expect(toolsPage).toContain('GitLab (renamed) (gitlab.example.com)');
+      expect(toolsPage).toContain('switch for coding');
       const relabel = async (label: string) =>
         await form(
           `/workspaces/T0TEAM1/tools/${gitlab.id}`,
@@ -2533,7 +2541,6 @@ describe('admin app', () => {
       expect(hostOnce).toContain('GitLab (GitLab.Example.com)');
       expect(hostOnce).not.toContain('(gitlab.example.com)');
       await relabel('GitLab (renamed)');
-      expect(channelPage).toContain('switch for coding');
       expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
       await save({ autoReplies: 'off', newThreads: 'on' });
       expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
@@ -2545,7 +2552,7 @@ describe('admin app', () => {
           (row) => row.channelId === 'C0GENERAL',
         ),
       ).toMatchObject({ autoReplies: false, newThreads: true });
-      const repliesPage = await page(channelPath);
+      const repliesPage = await page(settingsPath);
       expect(repliesPage).toContain('Saved.');
       expect(repliesPage).toContain(
         'The assistant answers mentions and new top-level messages here.',
@@ -2563,7 +2570,7 @@ describe('admin app', () => {
       const defaults = await page('/workspaces/T0TEAM1/defaults');
       expect(defaults).toContain('Workspace instructions saved.');
       expect(defaults).toContain('Answer in &lt;German&gt;.');
-      let promptPage = await page(channelPath);
+      let promptPage = await page(settingsPath);
       expect(promptPage).toContain('follows the workspace instructions');
       expect(promptPage).toContain('Workspace instructions (19');
       expect(promptPage).toContain('<pre>Answer in &lt;German&gt;.</pre>');
@@ -2572,7 +2579,7 @@ describe('admin app', () => {
       const tooLong = await save({ prompt: 'x'.repeat(4001) });
       expect(tooLong.status).toBe(400);
       expect(await tooLong.text()).toContain('at most 4000 characters');
-      promptPage = await page(channelPath);
+      promptPage = await page(settingsPath);
       expect(promptPage).toContain('follows this channel&#39;s own instructions');
       expect(promptPage).not.toMatch(/>Clear<\/button>/);
       await save({ prompt: '' });
@@ -2589,7 +2596,9 @@ describe('admin app', () => {
     });
 
     describe('channel page', () => {
-      const ui = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
+      const channel = '/workspaces/T0TEAM1/channels/C0GENERAL';
+      const ui = `${channel}/settings`;
+      const toolsUi = `${channel}/tools`;
       const signIn = async () => {
         await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
         const login = await form(
@@ -2598,7 +2607,7 @@ describe('admin app', () => {
           '',
         );
         const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
-        const page = async () => (await call(ui, { headers: { cookie } })).text();
+        const page = async (path = ui) => (await call(path, { headers: { cookie } })).text();
         const fields = (html: string) => ({
           csrf: /name="csrf" value="([^"]+)"/.exec(html)![1]!,
           fingerprint: /name="fingerprint" value="([^"]+)"/.exec(html)![1]!,
@@ -2642,8 +2651,8 @@ describe('admin app', () => {
         }
         return body;
       };
-      const post = (cookie: string, body: Array<[string, string]>) =>
-        fetch(`${base}${ui}`, {
+      const post = (cookie: string, body: Array<[string, string]>, path = ui) =>
+        fetch(`${base}${path}`, {
           method: 'POST',
           redirect: 'manual',
           headers: { 'x-forwarded-proto': 'https', cookie },
@@ -2670,11 +2679,10 @@ describe('admin app', () => {
           expect.arrayContaining([
             ['newThreads', 'off'],
             ['key', 'inherit'],
-            ['kind_gitlab', 'none'],
-            ['was_kind_gitlab', 'none'],
             ['prompt', typed],
           ]),
         );
+        expect(body.some(([name]) => name.includes('kind_'))).toBe(false);
         const conflict = await post(cookie, body);
         expect(conflict.status).toBe(409);
         const rendered = await conflict.text();
@@ -2684,9 +2692,7 @@ describe('admin app', () => {
         expect(rendered).toContain(`${typed}</textarea`);
         expect(rendered).toMatch(/name="newThreads"\s+checked/);
         expect(rendered).toMatch(/<option value="opus"\s+selected>/);
-        expect(rendered).toMatch(
-          new RegExp(`name="kind_gitlab"\\s+value="${gitlab.id}"\\s+checked`),
-        );
+        expect(rendered).not.toContain('name="kind_');
         expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
         expect((await post(cookie, browserBody(rendered, typed))).status).toBe(303);
         expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
@@ -2732,24 +2738,26 @@ describe('admin app', () => {
           (await store.createToolInstance('test', 'T0TEAM1', { kind: 'webFetch', label })).instance
             .id;
         const first = await create('Fetch one');
-        let html = await page();
+        let html = await page(toolsUi);
         expect(html).toMatch(
           new RegExp(
             `name="kind_webFetch" value="none" />\\s*<input\\s+type="checkbox"\\s+id="kind_webFetch"\\s+name="kind_webFetch"\\s+value="${first}"\\s*/>`,
           ),
         );
         const second = await create('Fetch two');
-        html = await page();
+        html = await page(toolsUi);
         expect(html).toContain('<select id="kind_webFetch" name="kind_webFetch"');
         expect(html).toMatch(/<option value="none"\s+selected>None<\/option>/);
         await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'webFetch', second);
         await store.updateToolInstance('test', second, { status: 'disabled' });
-        html = await page();
+        html = await page(toolsUi);
         expect(html).toContain('Not working: instance disabled');
         expect(html).toMatch(new RegExp(`<option value="${second}"\\s+selected>`));
         expect(html).not.toContain(' disabled ');
+        expect((await post(cookie, browserBody(html), toolsUi)).status).toBe(303);
         expect(
-          (await form(ui, { ...fields(html), prompt: 'Only the instructions.' }, cookie)).status,
+          (await form(ui, { ...fields(await page()), prompt: 'Only the instructions.' }, cookie))
+            .status,
         ).toBe(303);
         expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
           { kind: 'webFetch', instanceId: second },
@@ -2769,30 +2777,129 @@ describe('admin app', () => {
         expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBe('No catalog.');
       });
 
-      it('turns the channel off and on from its page and comes back to it', async () => {
+      it('turns the channel off and on from the Tools tab and comes back to it', async () => {
         await setup();
         const { cookie, page, fields } = await signIn();
-        const { csrf } = fields(await page());
-        const path = '/workspaces/T0TEAM1/channels/C0GENERAL';
-        expect(await page()).toContain(`action="${path}"`);
-        const off = await form(path, { csrf, enabled: 'false' }, cookie);
-        expect(off.headers.get('location')).toBe(ui);
-        const html = await page();
+        const switchForm = (html: string, label: string) => {
+          const match = [
+            ...html
+              .slice(0, html.indexOf(`>${label}</button>`))
+              .matchAll(
+                /<form class="inline" method="post" action="([^"]+)">([\s\S]*?)(?=<form|$)/g,
+              ),
+          ].at(-1)!;
+          return {
+            action: match[1]!,
+            body: Object.fromEntries(
+              [...match[2]!.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map(([, n, v]) => [
+                n!,
+                v!,
+              ]),
+            ),
+          };
+        };
+        const turnOff = switchForm(await page(toolsUi), 'Turn off');
+        expect(turnOff).toMatchObject({
+          action: channel,
+          body: { enabled: 'false', back: 'tools' },
+        });
+        const off = await form(turnOff.action, turnOff.body, cookie);
+        expect(off.headers.get('location')).toBe(toolsUi);
+        const html = await page(toolsUi);
         expect(html).toContain('Channel turned off.');
         expect(html).toContain('stays quiet while it is off');
         expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(false);
-        const turnOn = [
-          ...html
-            .slice(0, html.indexOf('>Turn on</button>'))
-            .matchAll(/<form class="inline" method="post" action="([^"]+)">([\s\S]*?)(?=<form|$)/g),
-        ].at(-1)!;
-        const fieldsOf = Object.fromEntries(
-          [...turnOn[2]!.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map(([, n, v]) => [n!, v!]),
-        );
-        expect(fieldsOf).toMatchObject({ enabled: 'true' });
-        const on = await form(turnOn[1]!, fieldsOf, cookie);
-        expect(on.headers.get('location')).toBe(ui);
+        const turnOn = switchForm(html, 'Turn on');
+        expect(turnOn.body).toMatchObject({ enabled: 'true', back: 'tools' });
+        const on = await form(turnOn.action, turnOn.body, cookie);
+        expect(on.headers.get('location')).toBe(toolsUi);
         expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+        const { csrf } = fields(await page());
+        for (const back of [undefined, 'delete', '../config'])
+          expect(
+            (
+              await form(channel, { csrf, enabled: 'true', ...(back && { back }) }, cookie)
+            ).headers.get('location'),
+          ).toBe(ui);
+      });
+
+      it('gives each tab its own content and marks it in the tab row', async () => {
+        await setup();
+        const { page } = await signIn();
+        const current = (html: string) =>
+          /<nav class="tabs" aria-label="Channel">[\s\S]*?href="([^"]+)"\s+aria-current="page"/.exec(
+            html,
+          )?.[1];
+        const settings = await page(ui);
+        expect(current(settings)).toBe(ui);
+        expect(settings).toContain(`action="${ui}"`);
+        expect(settings).toContain('name="prompt"');
+        expect(settings).toContain(`action="${channel}/test"`);
+        expect(settings).not.toContain('name="kind_');
+        const tools = await page(toolsUi);
+        expect(current(tools)).toBe(toolsUi);
+        expect(tools).toContain('name="kind_gitlab"');
+        expect(tools).not.toContain('name="prompt"');
+        expect(tools).not.toContain('name="fingerprint"');
+        expect(tools).not.toContain(`action="${channel}/test"`);
+        const webhooks = await page(`${channel}/webhooks`);
+        expect(current(webhooks)).toBe(`${channel}/webhooks`);
+        expect(webhooks).toContain('id="webhooks"');
+        expect(webhooks).not.toContain('name="kind_');
+        expect(webhooks).not.toContain('name="prompt"');
+        for (const html of [settings, tools, webhooks])
+          expect(html).toContain('The assistant answers mentions and follow-ups here.');
+      });
+
+      it('saves Settings without touching tools someone changed meanwhile', async () => {
+        const { gitlab } = await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page();
+        await store.assignTool('other', 'T0TEAM1', 'C0GENERAL', 'gitlab', gitlab.id);
+        const saved = await post(cookie, browserBody(stale, 'Only settings.'));
+        expect(saved.status).toBe(303);
+        expect(saved.headers.get('location')).toBe(ui);
+        expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBe('Only settings.');
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'gitlab', instanceId: gitlab.id },
+        ]);
+      });
+
+      it('saves Tools without touching settings someone changed meanwhile', async () => {
+        const { gitlab } = await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page(toolsUi);
+        await store.setChannelSettings(
+          'other',
+          'T0TEAM1',
+          'C0GENERAL',
+          (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          { prompt: 'Their instructions.', newThreads: true },
+          null,
+        );
+        const body = browserBody(stale).map(([name, value]): [string, string] =>
+          name === 'kind_gitlab' ? [name, gitlab.id] : [name, value],
+        );
+        expect(body.map(([name]) => name)).not.toContain('fingerprint');
+        const saved = await post(cookie, body, toolsUi);
+        expect(saved.status).toBe(303);
+        expect(saved.headers.get('location')).toBe(toolsUi);
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'gitlab', instanceId: gitlab.id },
+        ]);
+        expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+          prompt: 'Their instructions.',
+          newThreads: true,
+        });
+      });
+
+      it('shows no Save on a Tools tab with nothing to choose', async () => {
+        await pair();
+        await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+        const { page } = await signIn();
+        const html = await page(toolsUi);
+        expect(html).toContain('More tools can be added under');
+        expect(html).not.toContain('Save changes');
       });
     });
   });
@@ -3032,7 +3139,7 @@ describe('admin app', () => {
       const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
       const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
       for (const [ui, answers] of [
-        ['/workspaces/T0TEAM1/channels/C0GENERAL/tools', 'Model'],
+        ['/workspaces/T0TEAM1/channels/C0GENERAL/settings', 'Model'],
         ['/workspaces/T0TEAM1/defaults', 'Model (answers)'],
       ]) {
         const page = await (await call(ui!, { headers: { cookie } })).text();
@@ -3041,7 +3148,7 @@ describe('admin app', () => {
         expect(page).toContain('aria-label="Coding model"');
         expect(page).toContain('name="planningKey"');
       }
-      const ui = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
+      const ui = '/workspaces/T0TEAM1/channels/C0GENERAL/settings';
       const page = await (await call(ui, { headers: { cookie } })).text();
       expect(page).toContain('id="roles" >');
       const csrf = /name="csrf" value="([^"]+)"/.exec(page)![1]!;
@@ -3778,9 +3885,9 @@ describe('admin app', () => {
       ]);
     });
 
-    it('links each channel to its tools page', async () => {
+    it('links each channel to its settings tab', async () => {
       const channels = await page('/workspaces/T0TEAM1/channels');
-      expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
+      expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/settings"');
     });
 
     it('marks a saved channel as a test channel without touching the configuration', async () => {
@@ -3798,13 +3905,13 @@ describe('admin app', () => {
       expect((await mark('C0OTHER', 'true')).status).toBe(404);
       expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
       expect((await mark('C0GENERAL', 'true')).headers.get('location')).toBe(
-        `${path}/C0GENERAL/tools`,
+        `${path}/C0GENERAL/settings`,
       );
       expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
         isTest: true,
         enabled: true,
       });
-      const marked = await page(`${path}/C0GENERAL/tools`);
+      const marked = await page(`${path}/C0GENERAL/settings`);
       expect(marked).toContain('Channel marked as a test channel.');
       expect(marked).toContain('<span class="badge">Test</span>');
       expect(marked).toContain('Not a test channel');
@@ -3836,7 +3943,7 @@ describe('admin app', () => {
       const path = '/workspaces/T0TEAM1/channels';
       const target = `${path}/C0GENERAL/delete`;
       slack.memberChannels.delete('C0GENERAL');
-      const listing = await page(`${path}/C0GENERAL/tools`);
+      const listing = await page(`${path}/C0GENERAL/settings`);
       expect(listing).toContain(`action="${target}"`);
       const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
       const remove = (token: string) => form(target, { csrf: token }, cookie);
@@ -3891,7 +3998,7 @@ describe('admin app', () => {
       const listed = await retried.text();
       expect(listed).not.toContain('Slack did not list');
       expect(listed).toContain(
-        'class="row-link" href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"',
+        'class="row-link" href="/workspaces/T0TEAM1/channels/C0GENERAL/settings"',
       );
       expect(slack.calls).toEqual(['users.conversations', 'users.conversations']);
 
@@ -3953,9 +4060,9 @@ describe('admin app', () => {
       let list = await page(path);
       expect(list).toContain('The assistant is in 2 channels and answers in 1.');
       expect(list).toContain('<span class="chip">No tools</span>');
-      expect(list).toContain(`<a class="row-link" href="${path}/C0GENERAL/tools">#general</a>`);
+      expect(list).toContain(`<a class="row-link" href="${path}/C0GENERAL/settings">#general</a>`);
       expect(list).toContain('<span>#&lt;script&gt;x&lt;/script&gt;</span>');
-      expect(list).not.toContain(`href="${path}/C0OTHER/tools"`);
+      expect(list).not.toContain(`href="${path}/C0OTHER/settings"`);
       expect(list).toMatch(
         /lamp idle">Off<[\s\S]*action="\/workspaces\/T0TEAM1\/channels\/C0OTHER"/,
       );
@@ -4328,7 +4435,7 @@ describe('admin app', () => {
         group: 'Channels',
         label: '#general',
         sub: 'Team <One>',
-        href: '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+        href: '/workspaces/T0TEAM1/channels/C0GENERAL/settings',
       });
       expect(items.every((item) => item.href.startsWith('/'))).toBe(true);
     });

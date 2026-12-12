@@ -13,7 +13,6 @@ const BOT_TOKEN = 'xoxb-fake-team-token';
 const TEAM = 'T0123456789';
 const CHANNEL = 'C0123456789';
 const MEMBER = 'U0123456789';
-const PAGE = `/workspaces/${TEAM}/channels/${CHANNEL}/tools`;
 const HOOKS = `/workspaces/${TEAM}/channels/${CHANNEL}/webhooks`;
 const SECRET = 'S'.repeat(43);
 
@@ -172,7 +171,7 @@ describe('channel webhooks', () => {
   const member = async (email: string) =>
     `__Host-support_agent_session=${await new Sessions(store, config.sessionKey).create(await store.ssoAccount(email))}`;
   const csrfOf = async (cookie: string) =>
-    /name="csrf" value="([^"]+)"/.exec(await (await get(PAGE, cookie)).text())![1]!;
+    /name="csrf" value="([^"]+)"/.exec(await (await get(HOOKS, cookie)).text())![1]!;
   const added = async (name = 'Alerts', enabled = true, channelId = CHANNEL) => {
     const webhook = await store.createWebhook('test', {
       teamId: TEAM,
@@ -190,16 +189,18 @@ describe('channel webhooks', () => {
   it('lets a local admin add a webhook as a channel member and shows its URL once', async () => {
     const cookie = await signIn();
     const csrf = await csrfOf(cookie);
-    const page = await (await get(PAGE, cookie)).text();
+    const page = await (await get(HOOKS, cookie)).text();
     expect(page).toContain('Webhooks');
     expect(page).toContain('name="creatorUserId"');
     const fields = { csrf, name: 'Alerts', instructions: 'Summarize the alert.' };
-    expect((await form(HOOKS, fields, cookie)).status).toBe(303);
-    expect(await (await get(PAGE, cookie)).text()).toContain('Enter the Slack user ID');
+    const refused = await form(HOOKS, fields, cookie);
+    expect(refused.status).toBe(303);
+    expect(refused.headers.get('location')).toBe(HOOKS);
+    expect(await (await get(HOOKS, cookie)).text()).toContain('Enter the Slack user ID');
     expect((await form(HOOKS, { ...fields, creatorUserId: 'U0OUTSIDER' }, cookie)).status).toBe(
       303,
     );
-    expect(await (await get(PAGE, cookie)).text()).toContain('U0OUTSIDER is not a member');
+    expect(await (await get(HOOKS, cookie)).text()).toContain('U0OUTSIDER is not a member');
     expect(await store.listWebhooks(TEAM, CHANNEL)).toEqual([]);
 
     const created = await form(HOOKS, { ...fields, creatorUserId: MEMBER }, cookie);
@@ -221,7 +222,7 @@ describe('channel webhooks', () => {
     const rows = await store.all('SELECT * FROM channel_webhooks');
     expect(rows[0]!.secret_hash).toBe(createHash('sha256').update(url[2]!).digest('hex'));
     expect(JSON.stringify(rows)).not.toContain(url[2]);
-    const later = await (await get(PAGE, cookie)).text();
+    const later = await (await get(HOOKS, cookie)).text();
     expect(later).not.toContain(url[2]);
     expect(later).toContain(`Runs as ${MEMBER}`);
     expect((await store.listAudit(5)).find((row) => row.action === 'webhook.create')).toMatchObject(
@@ -233,7 +234,7 @@ describe('channel webhooks', () => {
   it("checks a single sign-on member's channel membership on every write", async () => {
     const cookie = await member('jane@example.com');
     const csrf = await csrfOf(cookie);
-    expect(await (await get(PAGE, cookie)).text()).not.toContain('name="creatorUserId"');
+    expect(await (await get(HOOKS, cookie)).text()).not.toContain('name="creatorUserId"');
     const created = await form(
       HOOKS,
       { csrf, name: 'Alerts', instructions: 'Summarize.', creatorUserId: 'U0OTHER' },
@@ -252,7 +253,7 @@ describe('channel webhooks', () => {
     for (const write of writes) {
       const lookups = slackCalls.filter((call) => call === 'users.lookupByEmail').length;
       expect((await write()).status).toBe(303);
-      expect(await (await get(PAGE, cookie)).text()).toContain(
+      expect(await (await get(HOOKS, cookie)).text()).toContain(
         'Only members of this channel can change its webhooks.',
       );
       expect(slackCalls.filter((call) => call === 'users.lookupByEmail').length).toBe(lookups + 1);
@@ -281,14 +282,14 @@ describe('channel webhooks', () => {
 
     const stranger = await member('sam@example.com');
     await form(HOOKS, { csrf: await csrfOf(stranger), name: 'X', instructions: 'Y' }, stranger);
-    expect(await (await get(PAGE, stranger)).text()).toContain('No Slack account');
+    expect(await (await get(HOOKS, stranger)).text()).toContain('No Slack account');
     expect(await store.listWebhooks(TEAM, CHANNEL)).toEqual([]);
   });
 
   it('refuses webhook writes from guests', async () => {
     config.uiLoginRequired = false;
     config.oidc = null;
-    const page = await get(PAGE);
+    const page = await get(HOOKS);
     const cookie = (page.headers.get('set-cookie') ?? '').split(';')[0]!;
     const html = await page.text();
     expect(html).not.toContain('Add webhook');

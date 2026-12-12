@@ -100,4 +100,4 @@ use retained evidence to distinguish a verified effect from an attempted one.
 
 Each saved channel assignment grants a per-server role `mcp-<server ID>`. The permission is `mcp.use`, the resource type is `mcp`, and the resource ID is the bare server ID. The agent and Studio check this grant for both description and invocation, including the equivalent Code Mode functions. Runs pin the server binding and catalog hash and recheck them at execution and on resume. Revocation or schema drift can refuse a read during an active run.
 
-Configure permissions in the workspace and opt channels in on their channel pages. See [Remote MCP servers](mcp.md).
+Configure permissions in the workspace and opt channels in on the **Tools** tab of their channel pages. See [Remote MCP servers](mcp.md).

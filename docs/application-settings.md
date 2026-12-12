@@ -92,21 +92,27 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    channel off or back on. Switching a channel off keeps the bot in it, so
    only an invitation after the bot was removed turns a channel that is not
    shared on again.
-3. Open the channel. Its page is one form with one **Save changes**: **When
-   the assistant answers** (automatic thread replies are on, answering new
-   top-level messages is off), **What the assistant can use** (tick a connection per
-   kind and the MCP servers it needs; a kind with several connections offers
-   a list; kinds without a connection are not listed), **Instructions** and
-   **Model**. Connections are created on the workspace's **Connections**
-   page. Without tools the bot answers from the thread and its instructions
-   only. A Save that someone else's change overtook, or that was refused,
-   shows the page again with the instructions you edited kept and everything
-   else at the current settings; check it and save again. Only the tools you changed
-   are written, so a tool someone assigned meanwhile stays.
-4. The same page holds the channel's webhooks, **Turn off** or **Turn on**,
-   **Mark as test channel**, and for administrators **Reset channel**, each
-   with its own button outside the Save.
-5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready connection on the channel’s page in the settings console.
+3. Open the channel. Its page has three tabs under one header with the
+   channel's name, **Turn off** or **Turn on**, and a sentence that reads
+   back what the channel does. Each tab saves only its own fields with its
+   own **Save changes**:
+   - **Settings**: **When the assistant answers** (automatic thread replies
+     are on, answering new top-level messages is off), **Instructions** and
+     **Model**. Below the form, **Mark as test channel** and, for
+     administrators, **Reset channel**.
+   - **Tools**: **What the assistant can use** (tick a connection per kind
+     and the MCP servers it needs; a kind with several connections offers a
+     list; kinds without a connection are not listed). Connections are
+     created on the workspace's **Connections** page. Without tools the bot
+     answers from the thread and its instructions only.
+   - **Webhooks**: the channel's webhooks (see
+     [Channel webhooks](#channel-webhooks)).
+4. A Save that someone else's change to the same tab overtook, or that was
+   refused, shows the tab again at the current values; on **Settings** the
+   instructions you edited are kept. Check it and save again. A change on
+   the other tab does not block a Save. Only the tools you changed are
+   written, so a tool someone assigned meanwhile stays.
+5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready connection on the channel’s **Tools** tab in the settings console.
 
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that
@@ -171,7 +177,7 @@ Mastra Editor is not enabled as a competing configuration source. See
 
 ## Channel webhooks
 
-The **Webhooks** card on a channel's page (**Workspaces → \<workspace\> →
+The **Webhooks** tab of a channel's page (**Workspaces → \<workspace\> →
 Channels**, then the channel) lets another system wake the bot in that channel.
 A channel can have several webhooks. Each has a name and instructions: what the
 bot does with a delivery, and when it posts nothing.
