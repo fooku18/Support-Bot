@@ -40,11 +40,20 @@ export function isThreadCommand(command: ChannelCommand | null): command is Thre
 const TRAILING_ATTRIBUTION =
   /(?:\r\n|[ \t\n])(?:\*Sent using\*|Sent using)[ \t]+<@[UW][A-Z0-9]+(?:\|[^<>\r\n]*)?>\s*$/;
 
+/**
+ * `text` without one trailing Slack app attribution.
+ *
+ * @public
+ */
+export function withoutTrailingAttribution(text: string): string {
+  return text.replace(TRAILING_ATTRIBUTION, '');
+}
+
 /** @public */
 export function classifyChannelCommand(text: string, botUserId: string): ChannelCommand | null {
   const mention = /^\s*<@([A-Z0-9]+)>\s*([\s\S]*)$/.exec(text);
   if (!mention || mention[1] !== botUserId) return null;
-  const input = mention[2]!.replace(TRAILING_ATTRIBUTION, '');
+  const input = withoutTrailingAttribution(mention[2]!);
   if (/^(?:help|what can you do here)\??\s*$/i.test(input)) return { kind: 'capabilities' };
   if (!input.startsWith('!')) return null;
   if (/^!help\s*$/i.test(input)) return { kind: 'help' };

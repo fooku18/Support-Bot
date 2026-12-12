@@ -406,6 +406,26 @@ describe('written feedback', () => {
     expect(sent.text.endsWith('x')).toBe(true);
   });
 
+  it('removes the attribution before it cuts a long draft, not a fragment of it', async () => {
+    const { handler, request, installation, event } = setup();
+    request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
+    const attribution = '\n*Sent using* <@UAPP|Claude>';
+    const send = async (text: string) => {
+      request.mockClear();
+      await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
+      return (request.mock.calls[0]?.[1] as { text: string }).text;
+    };
+    // Only the attribution pushes the message over the limit: the whole draft is kept.
+    const fits = '<@UBOT> !feedback '.padEnd(15995, 'x');
+    expect(await send(fits + attribution)).toBe(fits);
+    // Over the limit without it: cut, and no part of the attribution is left.
+    const long = '<@UBOT> !feedback '.padEnd(17000, 'x');
+    expect(await send(long + attribution)).toBe(long.slice(0, 16000));
+    // Two attributions: the admin removes the last one only, so none is removed here.
+    const twice = fits + ' *Sent using* <@UAPP>' + attribution;
+    expect(await send(twice)).toBe(twice.slice(0, 16000));
+  });
+
   it('opens the prefilled form only from the private entry in its channel', async () => {
     const { handler, request, installation, webClient } = setup();
     request.mockResolvedValue({ grant: 'grant-id', draft: 'slow answers' });

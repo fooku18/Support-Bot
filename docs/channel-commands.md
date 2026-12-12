@@ -20,10 +20,12 @@ invoke this surface. Use the [request controls](agent-progress.md) to
 cancel or continue agent work.
 
 A Slack app that posts for a person (such as Claude's Slack app) ends the
-message with `*Sent using* @app`. One such attribution at the very end of a
-command, on its own line or after a space, is ignored: the command works as
-typed, and a memory note never contains the attribution. Everything else in a
-note stays literal.
+message with `*Sent using* @app` (bold or plain). One such attribution at the
+very end of a command, on its own line or after a space or tab, is ignored:
+the command works as typed, and a new memory note or feedback draft does not
+contain it. Only that last attribution and the one line break, space or tab
+before it are removed; everything else in a note stays literal. Notes saved
+before this change keep any attribution they contain.
 
 The native adapter routes these commands directly to the admin command service,
 including private configuration interactions and durable receipts; the

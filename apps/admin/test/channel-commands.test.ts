@@ -186,11 +186,19 @@ describe('channel command grammar', () => {
     ];
     for (const suffix of malformed) {
       expect(classify(`!mute${suffix}`), JSON.stringify(suffix)).toEqual({ kind: 'invalid' });
+      if (suffix.includes('<@UAPP> *Sent using*')) continue;
       // Free text keeps whatever is not exactly one trailing attribution.
-      const kept = classify(`!memory remember note${suffix}`);
-      expect(kept, JSON.stringify(suffix)).toMatchObject({ kind: 'remember' });
-      expect((kept as { text: string }).text.startsWith('note')).toBe(true);
+      expect(classify(`!memory remember note${suffix}`), JSON.stringify(suffix)).toEqual({
+        kind: 'remember',
+        text: `note${suffix}`,
+      });
+      expect(classify(`!memory replace #4 note${suffix}`), JSON.stringify(suffix)).toEqual({
+        kind: 'replace',
+        id: 4,
+        text: `note${suffix}`,
+      });
     }
+    // Of two attributions only the last one goes.
     expect(classify('!memory remember a *Sent using* <@UAPP> *Sent using* <@UAPP>')).toEqual({
       kind: 'remember',
       text: 'a *Sent using* <@UAPP>',
