@@ -8,7 +8,7 @@ import { hashPassword, newApiToken, tokenHash } from '../src/auth.js';
 import type { CompiledDocument } from '../src/compile.js';
 import type { AdminConfig } from '../src/config.js';
 import type { McpServerConfig } from '../src/generated/mcp-servers.js';
-import { ATLASSIAN_READ_OPERATIONS } from '../src/generated/tool-kinds.js';
+import { ATLASSIAN_READ_OPERATIONS, TOOL_KINDS } from '../src/generated/tool-kinds.js';
 import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
 import { fakeOidc } from './helpers/fake-oidc.js';
@@ -1039,7 +1039,7 @@ describe('admin app', () => {
         [`${team}/channels/C0GENERAL/delete`, {}],
       ];
       for (const cookie of [guest, member]) {
-        const csrf = await csrfOf(`${team}/channels`, cookie);
+        const csrf = await csrfOf(`${team}/channels/C0GENERAL/tools`, cookie);
         const version = (await store.currentDocument())!.version;
         for (const [path, body] of adminOnly) {
           const refused = await request(path, cookie, { csrf, ...body });
@@ -1047,6 +1047,7 @@ describe('admin app', () => {
           expect(await refused.text(), path).toContain('Only admins can');
         }
         expect((await store.currentDocument())!.version).toBe(version);
+        expect((await request(`${team}/tools/new?kind=gitlab`, cookie)).status).toBe(401);
         expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
           { botId: 'B0ALERT', channelIds: ['C0GENERAL'] },
         ]);
@@ -1099,7 +1100,7 @@ describe('admin app', () => {
       const workspaces = await page('/workspaces');
       expect(workspaces).not.toContain('trusted-senders');
       expect(workspaces).toContain(`action="${team}/delete"`);
-      expect(await page(`${team}/channels`)).toContain(
+      expect(await page(`${team}/channels/C0GENERAL/tools`)).toContain(
         `action="${team}/channels/C0GENERAL/delete"`,
       );
       const csrf = await csrfOf(`${team}/defaults`, admin);
@@ -1114,10 +1115,7 @@ describe('admin app', () => {
       expect(reset.headers.get('location')).toBe(`${team}/channels`);
       expect(await store.channel('T0TEAM1', 'C0GENERAL')).toBeNull();
       await store.mcp.switch('fixture', true);
-      expect(await page(`${team}/tools`)).toContain(`href="${team}/mcp-servers"`);
-      expect(await page(`${team}/mcp-servers`)).toMatch(
-        /class="crumbs"[\s\S]*?href="\/workspaces\/T0TEAM1\/tools">Connections</,
-      );
+      expect(await page(`${team}/tools`)).toContain('<option value="mcp">MCP server</option>');
       const removed = await request(`${team}/delete`, admin, { csrf });
       expect(removed.status).toBe(303);
       expect(removed.headers.get('location')).toBe('/workspaces');
@@ -1141,7 +1139,7 @@ describe('admin app', () => {
       });
     await create('surviving-server');
     const list = store.mcp.list.bind(store.mcp);
-    for (const path of ['/', '/workspaces/T0TEAM1/mcp-servers']) {
+    for (const path of ['/', '/workspaces/T0TEAM1/tools']) {
       const removed = await create('deleted-server');
       const spy = vi.spyOn(store.mcp, 'list').mockImplementationOnce(async (team) => {
         const rows = await list(team);
@@ -1391,7 +1389,7 @@ describe('admin app', () => {
     ).text();
     expect(channels).toContain('&lt;script&gt;x&lt;/script&gt;');
     expect(channels).not.toContain('<script>x</script>');
-    expect(channels).toContain('Answering');
+    expect(channels).toContain('and answers in 1.');
 
     const senderForm = { botId: 'B0SENDER', channelIds: 'C0GENERAL' };
     const senders = `${base}/workspaces/T0TEAM1/trusted-senders`;
@@ -2197,8 +2195,7 @@ describe('admin app', () => {
       let tools = await page('/workspaces/T0TEAM1/tools');
       expectNoSecret(tools);
       expect(tools).toContain('GitLab (example)');
-      expect(tools).toContain('Set (v1)');
-      expect(tools).toContain('Waiting for runtime');
+      expect(tools).toContain('Not checked yet');
       expect(await page('/workspaces')).toContain('/workspaces/T0TEAM1/tools');
       expect(await page('/workspaces/T0TEAM1/channels')).toContain(
         '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
@@ -2219,6 +2216,7 @@ describe('admin app', () => {
         cookie,
       );
       expect(created.status).toBe(303);
+      expect(created.headers.get('location')).toBe('/workspaces/T0TEAM1/tools');
       const datadog = (await store.listToolInstances('T0TEAM1')).find(
         (row) => row.kind === 'datadog',
       );
@@ -2266,20 +2264,22 @@ describe('admin app', () => {
       });
       expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('optimizely-secret-token-0001');
       // A validation error comes back as a notice, not a stored instance.
-      await form(
+      const invalid = await form(
         '/workspaces/T0TEAM1/tools',
         { csrf, kind: 'gitlab', label: 'Bad', host: 'not a host' },
         cookie,
       );
-      tools = await page('/workspaces/T0TEAM1/tools');
+      expect(invalid.headers.get('location')).toBe('/workspaces/T0TEAM1/tools/new?kind=gitlab');
+      tools = await page('/workspaces/T0TEAM1/tools/new?kind=gitlab');
       expect(tools).toContain('host must be');
       expect(tools).not.toContain('dd-secret-token-0001');
       // Edit without a credential keeps it.
-      await form(
+      const edited = await form(
         `/workspaces/T0TEAM1/tools/${gitlab.id}`,
         { csrf, label: 'GitLab (renamed)', host: 'gitlab.example.com', credential: '' },
         cookie,
       );
+      expect(edited.headers.get('location')).toBe(`/workspaces/T0TEAM1/tools/${gitlab.id}`);
       expect(await store.toolInstance(gitlab.id)).toMatchObject({
         label: 'GitLab (renamed)',
         credentialVersion: 1,
@@ -2298,7 +2298,7 @@ describe('admin app', () => {
       expect(await store.toolInstance(gitlab.id)).toMatchObject({
         note: 'Start from <the> project path.',
       });
-      tools = await page('/workspaces/T0TEAM1/tools');
+      tools = await page(`/workspaces/T0TEAM1/tools/${gitlab.id}`);
       expect(tools).toContain('name="note"');
       expect(tools).toContain('Start from &lt;the&gt; project path.');
       await form(
@@ -2429,9 +2429,14 @@ describe('admin app', () => {
       await save({ prompt: '' });
       expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
       // Delete is refused while assigned.
-      await form(`/workspaces/T0TEAM1/tools/${gitlab.id}/delete`, { csrf }, cookie);
+      const refusedDelete = await form(
+        `/workspaces/T0TEAM1/tools/${gitlab.id}/delete`,
+        { csrf },
+        cookie,
+      );
+      expect(refusedDelete.headers.get('location')).toBe(`/workspaces/T0TEAM1/tools/${gitlab.id}`);
       expect(await store.toolInstance(gitlab.id)).not.toBeNull();
-      expect(await page('/workspaces/T0TEAM1/tools')).toContain('unassign it first');
+      expect(await page(`/workspaces/T0TEAM1/tools/${gitlab.id}`)).toContain('unassign it first');
     });
 
     describe('channel page', () => {
@@ -3632,8 +3637,7 @@ describe('admin app', () => {
       const path = '/workspaces/T0TEAM1/channels';
       slack.memberChannels.add('C0OTHER');
       const listing = await page(path);
-      expect(listing).toContain(`action="${path}/C0GENERAL/test"`);
-      expect(listing).not.toContain(`action="${path}/C0OTHER/test"`);
+      expect(listing).not.toContain('/test"');
       expect(listing).not.toContain('<span class="badge">Test</span>');
       const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
       const before = (await store.currentDocument())!;
@@ -3682,7 +3686,7 @@ describe('admin app', () => {
       const path = '/workspaces/T0TEAM1/channels';
       const target = `${path}/C0GENERAL/delete`;
       slack.memberChannels.delete('C0GENERAL');
-      const listing = await page(path);
+      const listing = await page(`${path}/C0GENERAL/tools`);
       expect(listing).toContain(`action="${target}"`);
       const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
       const remove = (token: string) => form(target, { csrf: token }, cookie);
@@ -3732,7 +3736,13 @@ describe('admin app', () => {
 
       slack.calls.length = 0;
       slack.rateLimits.set('users.conversations', { remaining: 1, retryAfter: '0' });
-      expect(await page('/workspaces/T0TEAM1/channels?refresh=1')).toContain('Slack list from');
+      const retried = await call('/workspaces/T0TEAM1/channels?refresh=1', { headers: { cookie } });
+      expect(retried.status).toBe(200);
+      const listed = await retried.text();
+      expect(listed).not.toContain('Slack did not list');
+      expect(listed).toContain(
+        'class="row-link" href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"',
+      );
       expect(slack.calls).toEqual(['users.conversations', 'users.conversations']);
 
       // Too long to wait for: the refresh fails at once and the cached list stays.
@@ -3747,6 +3757,341 @@ describe('admin app', () => {
         'users.conversations',
         'users.conversations',
       ]);
+    });
+  });
+
+  describe('channel list and connections', () => {
+    const team = '/workspaces/T0TEAM1';
+    let cookie: string;
+    const page = async (path: string): Promise<string> =>
+      await (await call(path, { headers: { cookie } })).text();
+    const csrfOf = (html: string) => /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const visible = (html: string) => html.replace(/(href|action)="[^"]*"/g, '');
+    const gitlab = (label: string) =>
+      store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'gitlab',
+        label,
+        host: 'gitlab.example.com',
+        credential: 'glpat-list-secret-0001',
+      });
+    const mcpServer = (slug: string) =>
+      store.mcp.create('fixture', 'T0TEAM1', {
+        slug,
+        label: slug,
+        endpoint: 'https://example.invalid/mcp',
+        token: 'synthetic-fixture-token',
+      });
+    const allChecks = (state: 'passed' | 'failed', failed: string[] = []) =>
+      Object.fromEntries(
+        ['dns', 'publicAddress', 'tls', 'initialize', 'toolsList', 'auth'].map((key) => [
+          key,
+          failed.includes(key) ? 'failed' : state,
+        ]),
+      );
+
+    beforeEach(async () => {
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      await pair();
+      const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
+      cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    });
+
+    it('lists each channel with what it changes from the defaults, and an off one with Turn on', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      slack.memberChannels.add('C0OTHER');
+      const path = `${team}/channels`;
+      let list = await page(path);
+      expect(list).toContain('The assistant is in 2 channels and answers in 1.');
+      expect(list).toContain('<span class="chip">No tools</span>');
+      expect(list).toContain(`<a class="row-link" href="${path}/C0GENERAL/tools">#general</a>`);
+      expect(list).toContain('<span>#&lt;script&gt;x&lt;/script&gt;</span>');
+      expect(list).not.toContain(`href="${path}/C0OTHER/tools"`);
+      expect(list).toMatch(
+        /lamp idle">Off<[\s\S]*action="\/workspaces\/T0TEAM1\/channels\/C0OTHER"/,
+      );
+      expect(list).toContain('>Turn on</button>');
+      expect(list).toContain('href="?refresh=1">Refresh the list</a>');
+      for (const gone of ['/delete"', '/test"', 'C0GENERAL<', 'Public', 'Disable']) {
+        expect(list).not.toContain(gone);
+      }
+
+      const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'webFetch',
+        label: 'Fetch',
+      });
+      await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'webFetch', instance.id);
+      list = await page(path);
+      expect(list).toContain('Uses the defaults');
+      expect(list).not.toContain('class="chip"');
+
+      await store.setChannelSettings(
+        'test',
+        'T0TEAM1',
+        'C0GENERAL',
+        (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        { autoReplies: false, newThreads: true, prompt: 'Own text.', effort: 'high' },
+        null,
+      );
+      await store.setChannelTest('test', 'T0TEAM1', 'C0GENERAL', true);
+      list = await page(path);
+      for (const chip of ['No follow-ups', 'Answers new messages', 'Own instructions', 'Own model'])
+        expect(list).toContain(`<span class="chip">${chip}</span>`);
+      expect(list).toContain('<span class="badge">Test</span>');
+      expect(list).not.toContain('Uses the defaults');
+    });
+
+    it('counts an MCP server as a tool on the channel list', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await store.mcp.switch('fixture', true);
+      const server = await mcpServer('handbook');
+      const path = '/installations/T0TEAM1/channels/C0GENERAL/mcp-servers';
+      const { fingerprint } = (await (await api(path)).json()) as { fingerprint: string };
+      expect((await api(path, 'PUT', { serverIds: [server.id], fingerprint })).status).toBe(200);
+      expect(await page(`${team}/channels`)).toContain('Uses the defaults');
+    });
+
+    it('lists connections and MCP servers in one list, problems first, without technical details', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      const working = (await gitlab('A working GitLab')).instance;
+      const broken = (await gitlab('Z broken GitLab')).instance;
+      await store.recordToolStatus('cli-runtime', [
+        { instanceId: working.id, state: 'ready', toolsCount: 4, credentialVersion: 1 },
+        { instanceId: broken.id, state: 'error', detail: 'token rejected', credentialVersion: 1 },
+      ]);
+      await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'gitlab', working.id);
+      await store.createToolInstance('test', 'T0TEAM1', { kind: 'codeMode', label: 'Code Mode' });
+      await store.mcp.switch('fixture', true);
+      const server = await mcpServer('handbook');
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 1,
+        expectedEndpointRevision: 1,
+        mode: 'auto',
+      });
+      await store.mcp.report(server.id, {
+        configRevision: 2,
+        ready: true,
+        detail: null,
+        checks: allChecks('passed'),
+        inventory: [
+          {
+            name: 'search_pages',
+            classification: 'read_only',
+            schemaHash: 'a'.repeat(64),
+            inputSchemaBytes: 2,
+          },
+        ],
+      });
+      const list = await page(`${team}/tools`);
+      const order = ['Z broken GitLab', 'A working GitLab', 'Code Mode', 'handbook'].map((label) =>
+        list.indexOf(`<span class="row-title">${label}</span>`),
+      );
+      expect(order.every((index) => index > 0)).toBe(true);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(list).toContain('Not working');
+      expect(list).toContain('token rejected');
+      expect(list).toContain('1 channel<');
+      expect(list).toContain('MCP server, 1 tool<');
+      expect(list).toContain(`href="${team}/mcp-servers/${server.id}"`);
+      expect(list).toContain(`href="${team}/tools/${broken.id}"`);
+      expect(list).toContain(`action="${team}/tools/new"`);
+      expect(list).toContain('<option value="mcp">MCP server</option>');
+      expect(list.match(/>Working</g)).toBeNull();
+      for (const gone of ['ti_', 'Set (v', 'Not needed', 'by cli-runtime', 'Unassign', 'config v'])
+        expect(visible(list)).not.toContain(gone);
+      expect(list).not.toContain('glpat-list-secret-0001');
+
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 2,
+        expectedEndpointRevision: 1,
+        mode: 'custom',
+        allowed: [{ name: 'search_pages', schemaHash: 'a'.repeat(64) }],
+      });
+      await store.mcp.report(server.id, {
+        configRevision: 3,
+        ready: true,
+        detail: null,
+        checks: allChecks('passed'),
+        inventory: [
+          {
+            name: 'search_pages',
+            classification: 'read_only',
+            schemaHash: 'b'.repeat(64),
+            inputSchemaBytes: 2,
+          },
+        ],
+      });
+      const changed = await page(`${team}/tools`);
+      expect(changed).toContain('MCP server, 0 tools');
+      expect(changed).toContain('1 tool change to review');
+      expect(changed.indexOf('>handbook<')).toBeLessThan(changed.indexOf('>A working GitLab<'));
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 3,
+        expectedEndpointRevision: 1,
+        mode: 'auto',
+      });
+      const waiting = await page(`${team}/tools`);
+      expect(waiting).toContain('Waiting for discovery');
+      expect(waiting).toContain('<span class="row-meta">MCP server</span>');
+    });
+
+    it('answers the old MCP list with the Connections page while MCP is on', async () => {
+      expect((await call(`${team}/mcp-servers`, { headers: { cookie } })).status).toBe(404);
+      await store.mcp.switch('fixture', true);
+      const list = await call(`${team}/mcp-servers`, { headers: { cookie } });
+      expect(list.status).toBe(303);
+      expect(list.headers.get('location')).toBe(`${team}/tools`);
+    });
+
+    it('offers the create fields of each kind on its own page and returns there on an error', async () => {
+      for (const kind of TOOL_KINDS) {
+        const html = await page(`${team}/tools/new?kind=${kind}`);
+        expect(html).toContain(`<input type="hidden" name="kind" value="${kind}" />`);
+        expect(html).toContain(`action="${team}/tools"`);
+      }
+      expect(await page(`${team}/tools/new?kind=atlassian`)).toContain('name="credentialJira"');
+      expect(await page(`${team}/tools/new?kind=webSearch`)).not.toContain('name="credential');
+      for (const kind of ['unknown', 'mcp', ''])
+        expect((await call(`${team}/tools/new?kind=${kind}`, { headers: { cookie } })).status).toBe(
+          404,
+        );
+      expect((await call(`${team}/tools/new?kind=gitlab`)).status).not.toBe(200);
+      await store.mcp.switch('fixture', true);
+      const mcp = await page(`${team}/tools/new?kind=mcp`);
+      expect(mcp).toContain(`action="${team}/mcp-servers"`);
+      expect(mcp).toContain('name="slug"');
+      const csrf = csrfOf(mcp);
+      const refused = await form(
+        `${team}/mcp-servers`,
+        {
+          csrf,
+          label: 'Bad',
+          slug: 'Not A Slug',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'x'.repeat(16),
+        },
+        cookie,
+      );
+      expect(refused.headers.get('location')).toBe(`${team}/tools/new?kind=mcp`);
+      expect(await page(`${team}/tools/new?kind=mcp`)).toContain('invalid server slug');
+      const added = await form(
+        `${team}/mcp-servers`,
+        {
+          csrf,
+          label: 'Handbook',
+          slug: 'handbook',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'x'.repeat(16),
+        },
+        cookie,
+      );
+      expect(added.headers.get('location')).toBe(`${team}/tools`);
+      const created = await form(
+        `${team}/tools`,
+        { csrf, kind: 'webFetch', label: 'Fetch' },
+        cookie,
+      );
+      expect(created.headers.get('location')).toBe(`${team}/tools`);
+      expect(await page(`${team}/tools`)).toContain('Fetch added.');
+    });
+
+    it('edits, turns off and deletes a connection on its own page without showing its token', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      const { instance } = await gitlab('GitLab');
+      await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'gitlab', instance.id);
+      const path = `${team}/tools/${instance.id}`;
+      let html = await page(path);
+      expect(html).not.toContain('glpat-list-secret-0001');
+      expect(html).toContain('A stored token is never shown; leave empty to keep it.');
+      expect(html).toMatch(/<input name="credential" type="password" autocomplete="off"\s*\/>/);
+      expect(html).toContain('name="note"');
+      expect(html).toContain('Used by 1 channel');
+      expect(html).toContain(`href="${team}/channels/C0GENERAL/tools"`);
+      expect(html).toContain('Remove it from its channels first.');
+      expect(html).not.toContain(`action="${path}/delete"`);
+      expect(visible(html)).not.toContain('ti_');
+      const csrf = csrfOf(html);
+      const edited = await form(
+        path,
+        {
+          csrf,
+          label: 'GitLab renamed',
+          host: 'gitlab.example.com',
+          credential: '',
+          note: 'Start from the <group> path.',
+        },
+        cookie,
+      );
+      expect(edited.headers.get('location')).toBe(path);
+      expect(await store.toolInstance(instance.id)).toMatchObject({
+        label: 'GitLab renamed',
+        host: 'gitlab.example.com',
+        credentialVersion: 1,
+        note: 'Start from the <group> path.',
+      });
+      html = await page(path);
+      expect(html).toContain('GitLab renamed saved.');
+      expect(html).toContain('Start from the &lt;group&gt; path.</textarea');
+      const off = await form(`${path}/status`, { csrf, status: 'disabled' }, cookie);
+      expect(off.headers.get('location')).toBe(path);
+      html = await page(path);
+      expect(html).toContain('GitLab renamed turned off.');
+      expect(html).toContain('>Turn on</button>');
+      expect(await store.toolInstance(instance.id)).toMatchObject({
+        status: 'disabled',
+        label: 'GitLab renamed',
+        note: 'Start from the <group> path.',
+      });
+      const refused = await form(`${path}/delete`, { csrf }, cookie);
+      expect(refused.headers.get('location')).toBe(path);
+      expect(await store.toolInstance(instance.id)).not.toBeNull();
+
+      const { instance: search } = await store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'webSearch',
+        label: 'Search',
+      });
+      html = await page(`${team}/tools/${search.id}`);
+      expect(html).not.toContain('name="note"');
+      expect(html).not.toContain('A stored token');
+      expect(html).toContain(`action="${team}/tools/${search.id}/delete"`);
+      const deleted = await form(`${team}/tools/${search.id}/delete`, { csrf }, cookie);
+      expect(deleted.headers.get('location')).toBe(`${team}/tools`);
+      expect(await store.toolInstance(search.id)).toBeNull();
+      expect((await call(`${team}/tools/${search.id}`, { headers: { cookie } })).status).toBe(404);
+    });
+
+    it('shows only failed checks on an MCP server page, under Connections', async () => {
+      await store.mcp.switch('fixture', true);
+      const server = await mcpServer('handbook');
+      const url = `${team}/mcp-servers/${server.id}`;
+      const report = (ready: boolean, checks: Record<string, string>, revision = 1) =>
+        store.mcp.report(server.id, {
+          configRevision: revision,
+          ready,
+          detail: ready ? null : 'dns',
+          checks,
+          inventory: [],
+        });
+      await report(true, allChecks('passed'));
+      let html = await page(url);
+      expect(html).toMatch(
+        /class="crumbs"[\s\S]*?href="\/workspaces\/T0TEAM1\/tools">Connections</,
+      );
+      expect(html).not.toContain(`href="${team}/mcp-servers"`);
+      expect(html).toContain('fixed when added');
+      for (const gone of ['<dt>DNS</dt>', '<dt>TLS</dt>', 'Bearer token</dt>', '>passed<'])
+        expect(html).not.toContain(gone);
+      await report(false, allChecks('passed', ['dns']));
+      html = await page(url);
+      expect(html).toContain('<dt>DNS</dt>');
+      expect(html).not.toContain('<dt>TLS</dt>');
+      expect(html).toContain('DNS lookup failed');
+      const csrf = csrfOf(html);
+      const deleted = await form(
+        `${url}/delete`,
+        { csrf, expectedConfigRevision: '1', expectedEndpointRevision: '1' },
+        cookie,
+      );
+      expect(deleted.headers.get('location')).toBe(`${team}/tools`);
     });
   });
 

@@ -6,7 +6,7 @@ import {
 } from '../generated/mcp-servers.js';
 import { readinessMessage } from '../mcp-readiness.js';
 import type { McpServerStore } from '../mcp-store.js';
-import type { Channel, Installation } from '../store.js';
+import type { Channel } from '../store.js';
 import { csrfField, html, icon, lamp, page, type PageContext, type PageOptions } from './html.js';
 
 export type McpDetail = Awaited<ReturnType<McpServerStore['detail']>>;
@@ -30,13 +30,37 @@ export function toolChanges(detail: McpDetail): string[] {
     }),
   );
 }
-function connectionStatus(detail: McpDetail) {
+export interface Problem {
+  tone: 'off' | 'wait' | 'idle';
+  label: string;
+  detail: string | null;
+}
+export function mcpProblem(detail: McpDetail): Problem | null {
   const status = currentStatus(detail);
-  return status?.ready
-    ? lamp('live', 'Ready')
-    : status
-      ? lamp('off', 'Unavailable', readinessMessage(status) ?? '')
-      : lamp('wait', 'Waiting for discovery');
+  if (status === null) return { tone: 'wait', label: 'Waiting for discovery', detail: null };
+  const message = readinessMessage(status);
+  if (message !== null) return { tone: 'off', label: 'Not working', detail: message };
+  const changes = toolChanges(detail).length;
+  return changes === 0
+    ? null
+    : {
+        tone: 'wait',
+        label: `${changes} tool change${changes === 1 ? '' : 's'} to review`,
+        detail: null,
+      };
+}
+export function problemLamp(problem: Problem | null) {
+  return problem === null ? lamp('live', 'Working') : lamp(problem.tone, problem.label);
+}
+export function enabledMcpTools({ server, status }: McpDetail): string[] {
+  const pins = new Map(server.allowed.map((tool) => [tool.name, tool.schemaHash]));
+  return (status?.inventory ?? [])
+    .filter((tool) =>
+      server.mode === 'custom'
+        ? tool.schemaHash !== null && pins.get(tool.name) === tool.schemaHash
+        : tool.classification === 'read_only' && !server.denied.includes(tool.name),
+    )
+    .map((tool) => tool.name);
 }
 const checkNames = {
   dns: 'DNS',
@@ -46,66 +70,20 @@ const checkNames = {
   toolsList: 'tools/list',
   auth: 'Authentication',
 };
-export function mcpList(
-  context: PageContext,
-  workspace: Installation,
-  details: McpDetail[],
-  options: PageOptions,
-) {
-  const base = `/workspaces/${workspace.teamId}/mcp-servers`;
-  return page(
-    workspace.teamName || workspace.teamId,
-    context,
-    html` <section class="card">
-        <div class="card-h"><h2>${icon('tools')}MCP servers</h2></div>
-        ${
-          details.length
-            ? details.map(
-                (d) =>
-                  html`<div class="row">
-                    <span class="row-ic">${icon('tools')}</span>
-                    <div class="row-main">
-                      <a href="${base}/${d.server.id}">${d.server.label}</a>
-                      <div class="row-meta">
-                        ${d.server.slug} · ${d.server.mode === 'auto' ? 'Auto' : 'Custom'} ·
-                        ${d.channels.length} channels
-                      </div>
-                    </div>
-                    ${connectionStatus(d)}
-                  </div>`,
-              )
-            : html`<p class="empty">No remote MCP servers configured.</p>`
-        }
-      </section>
-      ${
-        context.visitor
-          ? null
-          : html`<details class="card">
-              <summary class="card-h">Add MCP server</summary>
-              <form method="post" class="card-b stack" action="${base}">
-                ${csrfField(context.csrf)}
-                <label>Server name<input required name="label" maxlength="80" /></label
-                ><label>Slug<input required name="slug" placeholder="org-chart" /></label>
-                <label
-                  >Endpoint<input
-                    required
-                    type="url"
-                    name="endpoint"
-                    placeholder="https://example.org/mcp"
-                /></label>
-                <label
-                  >Bearer token<input
-                    required
-                    type="password"
-                    name="token"
-                    autocomplete="new-password"
-                    minlength="16" /></label
-                ><button>Add server</button>
-              </form>
-            </details>`
-      }`,
-    options,
-  );
+export function mcpCreateFields() {
+  return html`<label>Server name<input required name="label" maxlength="80" /></label
+    ><label>Slug<input required name="slug" placeholder="org-chart" /></label>
+    <label
+      >Endpoint<input required type="url" name="endpoint" placeholder="https://example.org/mcp"
+    /></label>
+    <label
+      >Bearer token<input
+        required
+        type="password"
+        name="token"
+        autocomplete="new-password"
+        minlength="16"
+    /></label>`;
 }
 function classificationLabel(tool: McpInventoryTool) {
   if (tool.classification === 'blocked') return `Blocked · ${tool.reason ?? 'unavailable'}`;
@@ -132,9 +110,9 @@ export function mcpDetailPage(
   options: PageOptions,
 ) {
   const { server: s } = d,
-    base = `/workspaces/${s.teamId}/mcp-servers`,
-    url = `${base}/${s.id}`,
-    status = currentStatus(d);
+    url = `/workspaces/${s.teamId}/mcp-servers/${s.id}`,
+    status = currentStatus(d),
+    problem = mcpProblem(d);
   const revision = html`${csrfField(context.csrf)}<input
       type="hidden"
       name="expectedConfigRevision"
@@ -238,16 +216,22 @@ export function mcpDetailPage(
         <section class="card">
           <div class="card-h"><h2>${icon('tokens')}Connection</h2></div>
           <div class="card-b stack">
-            ${connectionStatus(d)}
+            ${
+              problem === null
+                ? ''
+                : html`<p class="notice ${problem.tone === 'off' ? 'err' : 'wait'}">
+                    ${problem.label}${problem.detail === null ? '' : `: ${problem.detail}`}.
+                  </p>`
+            }
             <dl class="kv">
               <dt>Endpoint</dt>
               <dd class="id">${s.endpoint}</dd>
-              <dt>Bearer token</dt>
-              <dd>Set</dd>
-              ${MCP_CHECKS.map(
+              <dt>Slug</dt>
+              <dd><span class="id">${s.slug}</span> · fixed when added</dd>
+              ${MCP_CHECKS.filter((key) => status?.checks[key] === 'failed').map(
                 (key) =>
                   html`<dt>${checkNames[key]}</dt>
-                    <dd>${status?.checks[key] ?? 'pending'}</dd>`,
+                    <dd>failed</dd>`,
               )}
             </dl>
             ${
@@ -297,6 +281,6 @@ export function mcpDetailPage(
         }
       </div>
     </div>`,
-    { ...options, crumbs: [...(options.crumbs ?? []), ['MCP servers', base]], sub: s.slug },
+    { ...options, windowTitle: s.label, sub: 'MCP server', badge: problemLamp(problem) },
   );
 }

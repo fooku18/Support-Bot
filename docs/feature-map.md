@@ -263,6 +263,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** A saved value shows on the page at once, and a later request in a channel without its own value uses it. A member sees the values and "Only admins can change these." without forms.
 - **Boundaries.** Channel values take precedence over the workspace defaults. Work already in flight keeps its accepted settings. The tests check markup and status codes, not the layout in a browser. [Workspace defaults](application-settings.md#workspace-defaults)
 
+### See a workspace's channels and connections
+
+- **Ask.** See which channels the assistant is in and how each differs from the workspace defaults, turn on a channel it was just invited to, find a connection that is not working, or add, change, turn off or delete a connection or an MCP server.
+- **Variants.** A channel that uses the defaults, answers every new message, has its own instructions or model, has no tools, is a test channel, is off or lost the bot; a connection that works, is not checked yet, does not work or is off; an MCP server; a kind with and without a token or note; a connection still used by channels; an administrator, a member or a guest.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Channels** or **Connections**. **Add connection** opens the fields of the chosen kind; a row opens the connection's or the MCP server's page.
+- **Source of truth.** [Channel list](application-settings.md#channel-list) · [Connections](application-settings.md#connections) · [Remote MCP servers](mcp.md).
+- **Prerequisites.** A paired workspace. Only administrators add, change or delete connections.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "channel list and connections"` covers the channel chips, **Uses the defaults**, an off row with **Turn on** and no link for an unsaved channel, an MCP server counted as a tool, problems first on Connections without instance IDs, credential versions or runtime names, `/mcp-servers` answering `303` or `404`, the create page of each kind and its error return, a connection page that never shows the token and offers the note only where the kind takes one, turning off back to the page, delete refused while used and done once unused, and only failed checks on an MCP server page. `-t "through the UI"` covers creating and editing every kind. T1 `test/overview.test.ts` covers the Overview link to a broken connection. [App tests](../apps/admin/test/app.test.ts) · [Overview tests](../apps/admin/test/overview.test.ts)
+
+  **Live acceptance.** No gateway scenario applies. Open both pages on the test instance and check a connection that is not working.
+
+- **Observable success.** Each channel row reads what the channel changes or **Uses the defaults**; Connections lists what does not work first with the reason, and a row opens the page where it is fixed.
+- **Boundaries.** The tests check markup and status codes, not the layout in a browser. The list shows whether a channel has tools, not which; the channel page shows them.
+
 ### See how much the bot is used and what it costs
 
 - **Ask.** How many requests did the bot handle last week, which channels use it, and what did the models cost? Why does a trial channel show up in the numbers?

@@ -1,7 +1,7 @@
 /** Application settings pages. Each returns a complete HTML document. */
 
 import { MODEL_EFFORTS } from '../generated/model-catalog.js';
-import { isLegacyWebSearch, LEGACY_WEB_SEARCH_DETAIL, type CompiledDocument } from '../compile.js';
+import { toolReadiness, type CompiledDocument } from '../compile.js';
 import { utcDay, type CostAggregate, type CostsView } from '../costs.js';
 import { readinessMessage } from '../mcp-readiness.js';
 import type { Listing, SlackChannel } from '../slack.js';
@@ -48,7 +48,15 @@ import {
   type PageOptions,
   type Raw,
 } from './html.js';
-import { currentStatus, type McpDetail } from './mcp.js';
+import {
+  currentStatus,
+  enabledMcpTools,
+  mcpCreateFields,
+  mcpProblem,
+  problemLamp,
+  type McpDetail,
+  type Problem,
+} from './mcp.js';
 
 const DAY_MS = 86_400_000;
 
@@ -114,9 +122,9 @@ function teamName(row: Installation): string {
 }
 
 /** The workspace pages share a header: name and the three tabs. */
-export function workspaceOptions(
+function workspaceOptions(
   installation: Installation,
-  current: 'channels' | 'tools' | 'mcp-servers' | 'defaults',
+  current: 'channels' | 'tools' | 'defaults',
   windowTitle: string,
 ): PageOptions {
   const base = `/workspaces/${installation.teamId}`;
@@ -128,7 +136,7 @@ export function workspaceOptions(
     sub: html`<span class="id">${installation.teamId}</span>`,
     tabs: [
       ['Channels', `${base}/channels`, current === 'channels'],
-      ['Connections', `${base}/tools`, current === 'tools' || current === 'mcp-servers'],
+      ['Connections', `${base}/tools`, current === 'tools'],
       ['Defaults', `${base}/defaults`, current === 'defaults'],
     ],
   };
@@ -200,37 +208,42 @@ export function workspacesPage(
   );
 }
 
-/** Whether the bot answers in a channel, and if not, the first thing to fix. */
-function channelLamp(enabled: boolean, botMember: boolean): Raw {
+/** Why the bot does not answer in a channel, or nothing when it does. */
+function channelLamp(enabled: boolean, botMember: boolean): Raw | null {
   if (!enabled) {
     return botMember
       ? lamp('idle', 'Off')
       : lamp('idle', 'Off', html`Invite the bot first: <code>/invite</code> in the channel.`);
   }
   if (!botMember) {
-    return lamp('off', 'Bot not in channel', html`Invite it again with <code>/invite</code>.`);
+    return lamp('off', 'Not in the channel', html`Invite it again with <code>/invite</code>.`);
   }
-  return lamp('live', 'Answering', 'All channel members have access');
+  return null;
 }
 
-/**
- * How old a cached Slack listing is, with a refresh link; a failed refresh
- * names the error and whether an older listing is still shown.
- */
-function listingNotice(listing: Listing<unknown>, what: string, fallback: string): Raw {
-  const refresh = html`<a href="?refresh=1">Refresh from Slack</a>`;
-  if (listing.error !== null) {
-    return html`<div class="notice err">
-      <div>
-        Slack did not list ${what} (${listing.error}).
-        ${listing.rows === null ? fallback : `Showing the list from ${time(listing.fetchedAt)}.`}
-        ${refresh}
-      </div>
-    </div>`;
-  }
-  return listing.fetchedAt === null
-    ? html``
-    : html`<p class="muted small">Slack list from ${time(listing.fetchedAt)}. ${refresh}</p>`;
+export interface ChannelSummary {
+  autoReplies: boolean;
+  newThreads: boolean;
+  ownInstructions: boolean;
+  ownModel: boolean;
+  hasTools: boolean;
+}
+
+function channelChips(summary: ChannelSummary | undefined): Raw {
+  const chips = [
+    ...(summary?.autoReplies === false ? ['No follow-ups'] : []),
+    ...(summary?.newThreads ? ['Answers new messages'] : []),
+    ...(summary?.ownInstructions ? ['Own instructions'] : []),
+    ...(summary?.ownModel ? ['Own model'] : []),
+    ...(summary?.hasTools === false ? ['No tools'] : []),
+  ];
+  return chips.length === 0
+    ? html`<span class="faint small">Uses the defaults</span>`
+    : html`${chips.map((chip) => html`<span class="chip">${chip}</span>`)}`;
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
 export function channelsPage(
@@ -238,6 +251,7 @@ export function channelsPage(
   installation: Installation,
   stored: Channel[],
   live: Listing<SlackChannel>,
+  summaries: ReadonlyMap<string, ChannelSummary>,
 ): string {
   const storedById = new Map(stored.map((row) => [row.channelId, row]));
   const ids = new Set([
@@ -266,6 +280,8 @@ export function channelsPage(
       Number(b.botMember) - Number(a.botMember) ||
       a.name.localeCompare(b.name),
   );
+  const member = channels.filter((row) => row.botMember).length;
+  const answering = channels.filter((row) => row.botMember && row.enabled).length;
   const rows = channels.map(
     (row) =>
       html`<div class="row">
@@ -274,60 +290,18 @@ export function channelsPage(
           <div class="row-title">
             ${
               row.current !== undefined
-                ? html`<a href="${base}/${row.id}/tools">#${row.name}</a>`
+                ? html`<a class="row-link" href="${base}/${row.id}/tools">#${row.name}</a>`
                 : html`<span>#${row.name}</span>`
             }
             ${row.current?.isTest === true ? html`<span class="badge">Test</span>` : ''}
           </div>
-          <div class="row-meta">
-            <span>${row.isPrivate ? 'Private' : 'Public'}</span><span class="id">${row.id}</span>
-          </div>
         </div>
-        <div class="row-side">${channelLamp(row.enabled, row.botMember)}</div>
-        <div class="row-actions">
+        <div class="row-side chips">
+          ${channelLamp(row.enabled, row.botMember) ?? channelChips(summaries.get(row.id))}
           ${
-            row.enabled
-              ? postButton(
-                  `${base}/${row.id}`,
-                  'Disable',
-                  context.csrf,
-                  { enabled: 'false' },
-                  'quiet',
-                  { icon: 'disable', iconOnly: true, tone: 'stop' },
-                )
-              : row.botMember
-                ? postButton(
-                    `${base}/${row.id}`,
-                    'Enable',
-                    context.csrf,
-                    { enabled: 'true' },
-                    'primary',
-                    { icon: 'enable', iconOnly: true, tone: 'go' },
-                  )
-                : html``
-          }
-          ${
-            row.current !== undefined
-              ? html`${postButton(
-                    `${base}/${row.id}/test`,
-                    row.current.isTest ? 'Unmark as test channel' : 'Mark as test channel',
-                    context.csrf,
-                    { test: row.current.isTest ? 'false' : 'true' },
-                    'quiet',
-                    { icon: 'test', iconOnly: true },
-                  )}
-                  <a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
-                  ${
-                    context.visitor
-                      ? ''
-                      : confirmButton(
-                          `${base}/${row.id}/delete`,
-                          'Remove saved channel',
-                          `Remove #${row.name}? This deletes its saved settings, tool assignments and memory, ends configuration sessions and cancels pending command receipts. The Slack channel is unchanged. If Slack still lists it, it will appear here as disabled.`,
-                          context.csrf,
-                        )
-                  }`
-              : html``
+            !row.enabled && row.botMember
+              ? postButton(`${base}/${row.id}`, 'Turn on', context.csrf, { enabled: 'true' })
+              : ''
           }
         </div>
       </div>`,
@@ -335,25 +309,37 @@ export function channelsPage(
   return page(
     teamName(installation),
     context,
-    html`${listingNotice(live, 'the channels', 'Only channels saved earlier are shown.')}
-      <p class="lead">
-        Channels appear here once the bot is invited to them with <code>/invite</code>. The
-        invitation enables the channel, except one shared beyond the workspace, and the bot answers
-        every member of an enabled channel. Tools are configured per workspace on
-        <a href="/workspaces/${installation.teamId}/tools">Tools</a> and assigned per channel.
-        <a href="/analytics">Analytics</a> leave out channels marked as test channels unless asked
-        to include them.
-      </p>
+    html`${
+        live.error === null
+          ? ''
+          : html`<div class="notice err">
+              <div>
+                Slack did not list the channels (${live.error}).
+                ${
+                  live.rows === null
+                    ? 'Only channels saved earlier are shown.'
+                    : `Showing the list from ${time(live.fetchedAt)}.`
+                }
+              </div>
+            </div>`
+      }
       <div class="list">
         ${
           rows.length > 0
             ? rows
             : html`<p class="empty">
-                The bot sees no channels. Invite it to one with <code>/invite</code>, then reload.
+                The assistant is in no channel yet. Invite it to one with <code>/invite</code>.
               </p>`
         }
-      </div>`,
-    workspaceOptions(installation, 'channels', `Channels of ${teamName(installation)}`),
+      </div>
+      <p class="muted small">
+        Inviting the assistant with <code>/invite</code> turns a channel on, except one shared
+        beyond the workspace. Just invited? <a href="?refresh=1">Refresh the list</a>
+      </p>`,
+    {
+      ...workspaceOptions(installation, 'channels', `Channels of ${teamName(installation)}`),
+      sub: `The assistant is in ${plural(member, 'channel')} and answers in ${answering}.`,
+    },
   );
 }
 
@@ -422,38 +408,6 @@ const KIND_SUMMARIES: Record<ToolKind, string> = {
     "Runs a short script in an isolate inside the assistant, without network or credentials, that batches the channel's other read tools and returns one combined result. It has nothing to do with coding.",
 };
 
-/** Readiness of an instance in words, as the runtimes last reported it. */
-function toolLamp(instance: ToolInstance, status: ToolStatus | undefined): Raw {
-  if (instance.status !== 'enabled') return lamp('idle', 'Disabled');
-  if (isLegacyWebSearch(instance)) return lamp('off', 'Not ready', LEGACY_WEB_SEARCH_DETAIL);
-  if (instance.kind === 'webSearch')
-    return lamp(
-      'live',
-      'Ready',
-      'The selected model provider runs hosted search when the model supports it and channel assignment permits it.',
-    );
-  if (!kindNeedsProbe(instance.kind)) return lamp('live', 'Ready', 'No runtime check needed.');
-  if (!instance.hasCredential) return lamp('off', 'No credential', 'Set one in Edit.');
-  if (status === undefined || status.credentialVersion !== instance.credentialVersion)
-    return lamp('wait', 'Waiting for runtime', 'Not checked since the last change.');
-  const when = `Checked ${time(status.reportedAt)} by ${status.reporter}`;
-  if (status.state === 'ready') {
-    return lamp(
-      'live',
-      'Ready',
-      status.toolsCount === null ? when : `${status.toolsCount} tools. ${when}`,
-    );
-  }
-  return lamp('off', status.state === 'blocked' ? 'Blocked' : 'Error', status.detail || when);
-}
-
-function credentialText(instance: ToolInstance): string {
-  if (instance.kind === 'slack')
-    return instance.hasCredential ? 'Workspace bot token' : 'No bot token (workspace not paired)';
-  if (!CREDENTIAL_KINDS.includes(instance.kind)) return 'Not needed';
-  return instance.hasCredential ? `Set (v${instance.credentialVersion})` : 'Not set';
-}
-
 /** Host and settings fields of a kind, pre-filled from an instance when editing. */
 function settingsFields(kind: ToolKind, instance: ToolInstance | null): Raw {
   const host = instance?.host ?? '';
@@ -519,14 +473,14 @@ ${(settings?.zones ?? []).join('\n')}</textarea>
     }
     case 'optimizely':
       return html`<p class="muted small">
-        Reads only: the agent can search flags and read rules, results and change history of every
-        active Feature Experimentation project the token can read (at most 10, by name). The token
-        is an Optimizely personal access token; the tool never writes.
+        Reads only: the assistant can search flags and read rules, results and change history of
+        every active Feature Experimentation project the token can read (at most 10, by name). The
+        token is an Optimizely personal access token; the tool never writes.
       </p>`;
     case 'opsgenie':
       return html`<p class="muted small">
-        Reads only: the agent can read routing rules, escalations, alert policy names and who is on
-        call, and the response to one alert. The token is an Opsgenie API key of an account on
+        Reads only: the assistant can read routing rules, escalations, alert policy names and who is
+        on call, and the response to one alert. The token is an Opsgenie API key of an account on
         api.opsgenie.com; the tool never writes or pages.
       </p>`;
     case 'webSearch':
@@ -545,161 +499,318 @@ ${(settings?.zones ?? []).join('\n')}</textarea>
   }
 }
 
-/** Write-only credential fields: never pre-filled, empty keeps the stored one. */
-function credentialFields(kind: ToolKind, instance: ToolInstance | null): Raw {
-  if (!CREDENTIAL_KINDS.includes(kind)) return html``;
-  const hint =
-    instance === null || !instance.hasCredential
-      ? ''
-      : ` (set, v${instance.credentialVersion}; leave empty to keep)`;
-  if (kind === 'atlassian') {
-    return html`<label class="field"
-        >Jira token${hint} <input name="credentialJira" type="password" autocomplete="off" /></label
-      ><label class="field"
-        >Confluence token${hint}
-        <input name="credentialConfluence" type="password" autocomplete="off"
-      /></label>`;
-  }
-  return html`<label class="field"
-    >Token${hint} <input name="credential" type="password" autocomplete="off"
-  /></label>`;
+function instanceProblem(instance: ToolInstance, status: ToolStatus | undefined): Problem | null {
+  if (instance.status !== 'enabled') return { tone: 'idle', label: 'Off', detail: null };
+  const { ready, detail } = toolReadiness(instance, status);
+  if (ready) return null;
+  return kindNeedsProbe(instance.kind) &&
+    instance.hasCredential &&
+    status?.credentialVersion !== instance.credentialVersion
+    ? { tone: 'wait', label: 'Not checked yet', detail: null }
+    : { tone: 'off', label: 'Not working', detail };
 }
 
-export function toolsPage(
+const PROBLEM_ORDER = { off: 0, wait: 1, fine: 2, idle: 3 };
+
+export function connectionsOptions(installation: Installation, title: string): PageOptions {
+  const options = workspaceOptions(installation, 'tools', title);
+  return {
+    ...options,
+    crumbs: [...options.crumbs!, ['Connections', `/workspaces/${installation.teamId}/tools`]],
+  };
+}
+
+/** Write-only credential fields: never pre-filled, empty keeps the stored one. */
+function credentialFields(kind: ToolKind, stored: boolean): Raw {
+  if (!CREDENTIAL_KINDS.includes(kind)) return html``;
+  const fields =
+    kind === 'atlassian'
+      ? html`<label class="field"
+            >Jira token <input name="credentialJira" type="password" autocomplete="off" /></label
+          ><label class="field"
+            >Confluence token <input name="credentialConfluence" type="password" autocomplete="off"
+          /></label>`
+      : html`<label class="field"
+          >Token <input name="credential" type="password" autocomplete="off"
+        /></label>`;
+  return stored
+    ? html`${fields}
+        <p class="muted small">A stored token is never shown; leave empty to keep it.</p>`
+    : fields;
+}
+
+export function connectionsPage(
   context: PageContext,
   installation: Installation,
   instances: ToolInstance[],
   statuses: ReadonlyMap<string, ToolStatus>,
   assignments: ChannelTool[],
-  channels: Channel[],
+  servers: McpDetail[] | null,
 ): string {
   const base = `/workspaces/${installation.teamId}/tools`;
-  const channelNames = new Map(channels.map((row) => [row.channelId, row.name || row.channelId]));
-  const rows = instances.map((instance) => {
-    const users = assignments.filter((row) => row.instanceId === instance.id);
-    return html`<div class="row">
-      <span class="row-ic">${icon(KIND_ICONS[instance.kind])}</span>
-      <div class="row-main">
-        <div class="row-title">${instance.label}</div>
-        <div class="row-meta">
-          <span>${TOOL_KIND_TITLES[instance.kind]}</span>
-          ${instance.host === null ? '' : html`<span>${instance.host}</span>`}
-          <span class="tag ${instance.hasCredential ? 'set' : ''}"
-            >${credentialText(instance)}</span
-          >
-          <span
-            >${
-              users.length === 0
-                ? 'No channel'
-                : users
-                    .map((row) => `#${channelNames.get(row.channelId) ?? row.channelId}`)
-                    .join(', ')
-            }</span
-          >
-          <span class="id">${instance.id}</span>
-        </div>
+  const rows = [
+    ...instances.map((instance) => ({
+      href: `${base}/${instance.id}`,
+      icon: KIND_ICONS[instance.kind],
+      label: instance.label,
+      kind: [
+        TOOL_KIND_TITLES[instance.kind],
+        ...(instance.host === null ? [] : [instance.host]),
+      ].join(' · '),
+      channels: assignments.filter((row) => row.instanceId === instance.id).length,
+      problem: instanceProblem(instance, statuses.get(instance.id)),
+    })),
+    ...(servers ?? []).map((detail) => ({
+      href: `/workspaces/${installation.teamId}/mcp-servers/${detail.server.id}`,
+      icon: 'tools' as const,
+      label: detail.server.label,
+      kind:
+        currentStatus(detail)?.ready === true
+          ? `MCP server, ${plural(enabledMcpTools(detail).length, 'tool')}`
+          : 'MCP server',
+      channels: detail.channels.length,
+      problem: mcpProblem(detail),
+    })),
+  ].sort(
+    (a, b) =>
+      PROBLEM_ORDER[a.problem?.tone ?? 'fine'] - PROBLEM_ORDER[b.problem?.tone ?? 'fine'] ||
+      a.label.localeCompare(b.label),
+  );
+  const broken = rows.filter((row) => row.problem?.tone === 'off').length;
+  return page(
+    'Connections',
+    context,
+    html`<div class="list">
+        ${
+          rows.length > 0
+            ? rows.map(
+                (row) =>
+                  html`<a class="row row-go" href="${row.href}">
+                    <span class="row-ic ${row.problem?.tone === 'off' ? 'off' : ''}"
+                      >${icon(row.problem?.tone === 'off' ? 'alert' : row.icon)}</span
+                    >
+                    <span class="row-main">
+                      <span class="row-title">${row.label}</span>
+                      <span class="row-meta">${row.kind}</span>
+                    </span>
+                    <span class="row-side">
+                      ${
+                        row.problem === null
+                          ? ''
+                          : lamp(
+                              row.problem.tone,
+                              row.problem.label,
+                              row.problem.detail ?? undefined,
+                            )
+                      }
+                      <span class="faint small">${plural(row.channels, 'channel')}</span>
+                    </span>
+                  </a>`,
+              )
+            : html`<p class="empty">No connection yet.</p>`
+        }
       </div>
-      <div class="row-side">${toolLamp(instance, statuses.get(instance.id))}</div>
+      ${context.visitor ? html`<p class="muted small">Only admins can add or change connections.</p>` : ''}`,
+    {
+      ...workspaceOptions(installation, 'tools', `Connections of ${teamName(installation)}`),
+      sub:
+        broken === 0
+          ? 'The systems the assistant can use.'
+          : `The systems the assistant can use. ${broken} not working.`,
+      ...(!context.visitor && {
+        actions: html`<form class="inline" method="get" action="${base}/new">
+          <select name="kind" aria-label="Kind">
+            ${TOOL_KINDS.map((kind) => html`<option value="${kind}">${TOOL_KIND_TITLES[kind]}</option>`)}
+            ${context.mcpEnabled ? html`<option value="mcp">MCP server</option>` : ''}
+          </select>
+          <button type="submit">${icon('plus')}Add connection</button>
+        </form>`,
+      }),
+    },
+  );
+}
+
+export function newConnectionPage(
+  context: PageContext,
+  installation: Installation,
+  kind: ToolKind | 'mcp',
+): string {
+  const workspacePath = `/workspaces/${installation.teamId}`;
+  const title = kind === 'mcp' ? 'MCP server' : TOOL_KIND_TITLES[kind];
+  return page(
+    `Add ${title}`,
+    context,
+    html`<p class="lead">
+        ${
+          kind === 'mcp'
+            ? 'Read tools of a remote MCP server over HTTPS. Use a read-only token.'
+            : KIND_SUMMARIES[kind]
+        }
+      </p>
+      <form
+        class="card"
+        method="post"
+        action="${workspacePath}/${kind === 'mcp' ? 'mcp-servers' : 'tools'}"
+      >
+        <div class="card-b stack">
+          ${csrfField(context.csrf)}
+          ${
+            kind === 'mcp'
+              ? mcpCreateFields()
+              : html`<input type="hidden" name="kind" value="${kind}" />
+                  <label class="field"
+                    >Label <input name="label" placeholder="${title}" required
+                  /></label>
+                  ${settingsFields(kind, null)} ${credentialFields(kind, false)}`
+          }
+        </div>
+        <div class="card-f">
+          <button type="submit">${icon('plus')}Add connection</button>
+        </div>
+      </form>`,
+    { ...connectionsOptions(installation, `Add ${title}`), sub: 'New connection' },
+  );
+}
+
+export function connectionPage(
+  context: PageContext,
+  installation: Installation,
+  instance: ToolInstance,
+  status: ToolStatus | undefined,
+  users: Channel[],
+): string {
+  const base = `/workspaces/${installation.teamId}`;
+  const path = `${base}/tools/${instance.id}`;
+  const problem = instanceProblem(instance, status);
+  const used = plural(users.length, 'channel');
+  const on = instance.status === 'enabled';
+  return page(
+    instance.label,
+    context,
+    html`${
+        problem?.tone === 'off'
+          ? html`<div class="notice err">
+              <div>
+                <strong>Not working:</strong> ${problem.detail ?? 'not ready'}.
+                ${
+                  users.length === 0
+                    ? ''
+                    : `Until it works, the assistant answers without it in ${used}.`
+                }
+              </div>
+            </div>`
+          : problem?.tone === 'wait'
+            ? html`<div class="notice wait">
+                <div>Not checked since the last change. The check runs within seconds.</div>
+              </div>`
+            : ''
+      }
+      ${
+        context.visitor
+          ? html`<section class="card">
+              <div class="card-b">
+                <dl class="kv">
+                  <dt>Kind</dt>
+                  <dd>${TOOL_KIND_TITLES[instance.kind]}</dd>
+                  ${
+                    instance.host === null
+                      ? ''
+                      : html`<dt>Host</dt>
+                          <dd>${instance.host}</dd>`
+                  }
+                </dl>
+                <p class="muted small">Only admins can change connections.</p>
+              </div>
+            </section>`
+          : html`<form class="card" method="post" action="${path}">
+              <div class="card-b stack">
+                ${csrfField(context.csrf)}
+                <label class="field"
+                  >Label <input name="label" value="${instance.label}" required
+                /></label>
+                ${settingsFields(instance.kind, instance)}
+                ${credentialFields(instance.kind, instance.hasCredential)}
+                ${
+                  kindTakesNote(instance.kind)
+                    ? html`<label class="field"
+                        >Note for the assistant (optional; added to this tool's descriptions)
+                        <textarea name="note" maxlength="${MAX_TOOL_NOTE_CHARS}" rows="4">
+${instance.note ?? ''}</textarea>
+                      </label>`
+                    : ''
+                }
+              </div>
+              <div class="card-f">
+                <button type="submit">${icon('save')}Save changes</button>
+              </div>
+            </form>`
+      }
+      <details class="card">
+        <summary class="card-h"><h2>${icon('channels')}Used by ${used}</h2></summary>
+        <div class="card-b stack">
+          ${
+            users.length === 0
+              ? 'No channel uses it.'
+              : users.map(
+                  (row) =>
+                    html`<a href="${base}/channels/${row.channelId}/tools"
+                      >#${row.name || row.channelId}</a
+                    >`,
+                )
+          }
+        </div>
+      </details>
       ${
         context.visitor
           ? ''
-          : html`<div class="row-actions">
-              ${postButton(
-                `${base}/${instance.id}/status`,
-                instance.status === 'enabled' ? 'Disable' : 'Enable',
-                context.csrf,
-                { status: instance.status === 'enabled' ? 'disabled' : 'enabled' },
-                instance.status === 'enabled' ? 'quiet' : 'primary',
-                instance.status === 'enabled'
-                  ? { icon: 'disable', iconOnly: true, tone: 'stop' }
-                  : { icon: 'enable', iconOnly: true, tone: 'go' },
-              )}
-              <a href="#edit-${instance.id}" ${iconAttrs('Edit')}>${icon('edit')}</a>
-              <div
-                class="modal"
-                id="edit-${instance.id}"
-                role="dialog"
-                aria-label="Edit ${instance.label}"
-              >
-                <a class="modal-bg" href="#" aria-label="Close" tabindex="-1"></a>
-                <form class="stack modal-card" method="post" action="${base}/${instance.id}">
-                  <div class="modal-head">
-                    <h2>${icon('edit')}Edit ${instance.label}</h2>
-                    <a href="#" ${iconAttrs('Close')}>${icon('close')}</a>
+          : html`<section class="card">
+              <div class="row">
+                <div class="row-main">
+                  <div class="row-title">${on ? 'Turn off' : 'Turn on'}</div>
+                  <div class="row-meta">
+                    ${
+                      on
+                        ? `The assistant stops using it in ${used}. Their settings stay.`
+                        : `The assistant uses it again in ${used}.`
+                    }
                   </div>
-                  ${csrfField(context.csrf)}
-                  <label class="field"
-                    >Label <input name="label" value="${instance.label}" required
-                  /></label>
-                  ${
-                    kindTakesNote(instance.kind)
-                      ? html`<label class="field"
-                          >Usage note (optional; added to this tool's descriptions for the model)
-                          <textarea name="note" maxlength="${MAX_TOOL_NOTE_CHARS}" rows="4">
-${instance.note ?? ''}</textarea>
-                        </label>`
-                      : ''
-                  }
-                  ${settingsFields(instance.kind, instance)}
-                  ${credentialFields(instance.kind, instance)}
-                  <div class="actions">
-                    <button type="submit">${icon('save')}Save</button>
-                    <a class="button ghost" href="#">Cancel</a>
-                  </div>
-                </form>
+                </div>
+                ${postButton(
+                  `${path}/status`,
+                  on ? 'Turn off' : 'Turn on',
+                  context.csrf,
+                  { status: on ? 'disabled' : 'enabled' },
+                  on ? 'quiet' : 'primary',
+                )}
               </div>
-              ${
-                users.length > 0
-                  ? html`<span class="sub">Unassign to delete</span>`
-                  : confirmButton(
-                      `${base}/${instance.id}/delete`,
-                      'Delete',
-                      'Deletes the instance and its stored credential.',
-                      context.csrf,
-                    )
-              }
-            </div>`
-      }
-    </div>`;
-  });
-  const createForms = TOOL_KINDS.map(
-    (kind) =>
-      html`<details>
-        <summary>${icon(KIND_ICONS[kind])}Add ${TOOL_KIND_TITLES[kind]}</summary>
-        <form class="stack" method="post" action="${base}">
-          ${csrfField(context.csrf)}<input type="hidden" name="kind" value="${kind}" />
-          <label class="field"
-            >Label <input name="label" placeholder="${TOOL_KIND_TITLES[kind]}" required
-          /></label>
-          ${settingsFields(kind, null)} ${credentialFields(kind, null)}
-          <div><button type="submit">${icon('plus')}Add ${TOOL_KIND_TITLES[kind]}</button></div>
-        </form>
-      </details>`,
-  );
-  return page(
-    teamName(installation),
-    context,
-    html`<p class="lead">
-        A tool instance belongs to this workspace. Assign it to channels on each channel's Tools
-        page; a channel uses at most one instance per kind. Credentials are write-only: they are
-        never shown again, only their version.
-      </p>
-      <div class="list">
-        ${rows.length > 0 ? rows : html`<p class="empty">No tool instance yet. Add one below.</p>`}
-      </div>
-      ${
-        context.visitor
-          ? html`<p><a href="/login">Sign in</a> to manage tool connections.</p>`
-          : html`<div class="section-h"><h2>${icon('plus')}Add a tool instance</h2></div>
-              <div class="adders">${createForms}</div>`
+              <div class="row">
+                <div class="row-main">
+                  <div class="row-title">Delete this connection</div>
+                  <div class="row-meta">
+                    ${
+                      users.length === 0
+                        ? 'Deletes the connection and its stored token.'
+                        : 'Remove it from its channels first.'
+                    }
+                  </div>
+                </div>
+                ${
+                  users.length === 0
+                    ? confirmButton(
+                        `${path}/delete`,
+                        'Delete connection',
+                        `Delete ${instance.label}? This cannot be undone.`,
+                        context.csrf,
+                      )
+                    : html`<button type="button" class="quiet" disabled>Delete connection</button>`
+                }
+              </div>
+            </section>`
       }`,
     {
-      ...workspaceOptions(installation, 'tools', `Connections of ${teamName(installation)}`),
-      ...(context.mcpEnabled && {
-        actions: html`<a class="button quiet" href="/workspaces/${installation.teamId}/mcp-servers"
-          >${icon('tools')}MCP servers</a
-        >`,
-      }),
+      ...connectionsOptions(installation, instance.label),
+      badge: problemLamp(problem),
+      sub: TOOL_KIND_TITLES[instance.kind],
     },
   );
 }
@@ -1273,15 +1384,7 @@ function mcpChoice(
   binding: { ready: boolean; detail: string | null } | undefined,
 ): Raw {
   const status = currentStatus(server);
-  const tools =
-    server.server.mode === 'custom'
-      ? server.server.allowed.map((tool) => tool.name)
-      : (server.status?.inventory ?? [])
-          .filter(
-            (tool) =>
-              tool.classification === 'read_only' && !server.server.denied.includes(tool.name),
-          )
-          .map((tool) => tool.name);
+  const tools = enabledMcpTools(server);
   const name = `mcp_${server.server.id}`;
   return html`<div class="choice">
     <input type="checkbox" id="${name}" name="${name}" value="on" ${assigned ? 'checked' : ''} />
@@ -1853,7 +1956,7 @@ export function attentionItems(view: OverviewView): Attention[] {
   for (const instance of view.instances) {
     if (instance.status !== 'enabled' || !kindNeedsProbe(instance.kind)) continue;
     const where = `${names.get(instance.teamId) ?? instance.teamId} · ${TOOL_KIND_TITLES[instance.kind]}`;
-    const href = `/workspaces/${instance.teamId}/tools`;
+    const href = `/workspaces/${instance.teamId}/tools/${instance.id}`;
     if (!instance.hasCredential && CREDENTIAL_KINDS.includes(instance.kind)) {
       items.push({
         icon: 'tokens',

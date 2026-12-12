@@ -76,7 +76,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 2. A channel shared beyond the workspace (Slack Connect or across an
    organization) is never turned on or off by an invitation. If it is off,
    the bot says so in the channel, and an administrator turns it on under
-   **Workspaces → \<workspace\> → Channels** (use **Refresh from Slack** if
+   **Workspaces → \<workspace\> → Channels** (use **Refresh the list** if
    the list is older than the invitation). The same switch turns any
    channel off or back on. Switching a channel off keeps the bot in it, so
    only an invitation after the bot was removed turns a channel that is not
@@ -100,6 +100,30 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that
 event an invitation leaves the channel off until it is switched on here.
+
+## Channel list
+
+**Workspaces → \<workspace\> → Channels** has one row per channel the bot is
+in or has saved settings for. A saved channel's row opens its page. A channel
+that is on shows what it changes from the workspace defaults: **Answers new messages** (new top-level messages), **Own instructions**, **Own model** (its own model, effort,
+planning or coding model) and **No tools** (no connection and no MCP server
+assigned), or **Uses the defaults** when it changes none of these. A test
+channel carries a **Test** badge. A channel that is off shows **Off** and, when
+the bot is in it, **Turn on**. A channel the bot left shows **Not in the
+channel** until someone invites it again.
+
+## Connections
+
+**Workspaces → \<workspace\> → Connections** lists the workspace's tool
+connections and, with remote MCP servers switched on, its MCP servers, the ones
+that are not working first. Each row names the kind (or the MCP server's
+number of enabled tools) and how many channels use it, and opens the
+connection's page. Administrators add a connection with **Add connection**:
+pick the kind, fill in its fields and save. A connection's page holds its
+settings, a token field that never shows the stored token (leave it empty to
+keep it), the note for the assistant where the kind takes one, the channels
+that use it, **Turn off** or **Turn on** and **Delete**, which stays disabled
+until no channel uses it. Members and guests see the connections read-only.
 
 ## Channel configuration
 
