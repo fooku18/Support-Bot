@@ -59,6 +59,8 @@ export function setupSandboxService(
     clientQuery?: (sql: string, values: unknown[]) => { rows: unknown[]; rowCount: number } | null;
     /** Sees each configuration the service reads. */
     configured?: (cfg: object) => void;
+    /** More service options. */
+    options?: Partial<NativeAgentOptions>;
   } = {},
 ) {
   const taskKey = buildTaskKey(request);
@@ -186,6 +188,7 @@ export function setupSandboxService(
     channelInstructions: async () => '',
     limits: { outputTokens: 100, maxSteps: 2, timeoutMs: 1000 },
     coding,
+    ...more.options,
   });
   return {
     service,

@@ -202,6 +202,130 @@ export const FEEDBACK_ACTION = 'answer_feedback';
 export const FEEDBACK_VOTES = { up: 'Helpful', down: 'Not helpful' } as const;
 export type FeedbackVote = keyof typeof FEEDBACK_VOTES;
 
+export const REANSWER_ACTION = 'reanswer';
+export const FEEDBACK_REASON_CALLBACK = 'answer_feedback_reason';
+export const FEEDBACK_REASONS = {
+  wrong: 'Wrong or outdated',
+  incomplete: 'Incomplete or too shallow',
+  missed: "Didn't answer the question",
+  unclear: 'Too long or hard to follow',
+  other: 'Other',
+} as const;
+export type FeedbackReason = keyof typeof FEEDBACK_REASONS;
+export const FEEDBACK_NOTE_MAX = 500;
+
+/** Asked after a Not helpful vote; `metadata` names the answer. */
+export function feedbackReasonModal(metadata: string) {
+  const plain = (text: string) => ({ type: 'plain_text', text, emoji: false });
+  return {
+    type: 'modal',
+    callback_id: FEEDBACK_REASON_CALLBACK,
+    private_metadata: metadata,
+    title: plain('Not helpful'),
+    submit: plain('Send'),
+    close: plain('Skip'),
+    blocks: [
+      {
+        type: 'input',
+        block_id: 'reason',
+        label: plain('What was wrong?'),
+        element: {
+          type: 'radio_buttons',
+          action_id: 'value',
+          options: (Object.keys(FEEDBACK_REASONS) as FeedbackReason[]).map((key) => ({
+            text: plain(FEEDBACK_REASONS[key]),
+            value: key,
+          })),
+        },
+      },
+      {
+        type: 'input',
+        block_id: 'note',
+        optional: true,
+        label: plain('Details'),
+        hint: plain('Shown in the thread.'),
+        element: {
+          type: 'plain_text_input',
+          action_id: 'value',
+          multiline: true,
+          max_length: FEEDBACK_NOTE_MAX,
+        },
+      },
+    ],
+  };
+}
+
+const mrkdwnEscape = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/** The public offer after a Not helpful vote: its reason, the note and one button per option. */
+export async function postReanswerOffer(
+  deps: SlackDeps,
+  args: {
+    channel: string;
+    threadTs: string;
+    voter: string;
+    runId: string;
+    reason: FeedbackReason;
+    note: string;
+    options: Array<{ option: string; label: string }>;
+  },
+): Promise<void> {
+  const quoted = args.note ? ` “${mrkdwnEscape(args.note)}”` : '';
+  const text = `<@${args.voter}> marked this answer as not helpful: *${FEEDBACK_REASONS[args.reason]}*.${quoted}`;
+  const value = JSON.stringify({ r: args.runId, k: args.reason, n: args.note });
+  try {
+    await deps.webClient.chat.postMessage({
+      channel: args.channel,
+      thread_ts: args.threadTs,
+      text,
+      blocks: [
+        { type: 'section', text: { type: 'mrkdwn', text } },
+        {
+          type: 'actions',
+          block_id: REANSWER_ACTION,
+          elements: args.options.map(({ option, label }) => ({
+            type: 'button',
+            action_id: `${REANSWER_ACTION}:${option}`,
+            text: { type: 'plain_text', text: label.slice(0, 75) },
+            value,
+          })),
+        },
+      ] as never,
+    });
+  } catch (err) {
+    throw asSlackPostError(err);
+  }
+}
+
+/** The offer after a press: its buttons replaced by who chose what. */
+export async function markReanswerChosen(
+  deps: SlackDeps,
+  args: {
+    channel: string;
+    ts: string;
+    message: { text?: string; blocks?: unknown[] };
+    choice: string;
+  },
+): Promise<void> {
+  const kept = (args.message.blocks ?? []).filter(
+    (block) => (block as { type?: unknown } | null)?.type !== 'actions',
+  );
+  try {
+    await deps.webClient.chat.update({
+      channel: args.channel,
+      ts: args.ts,
+      text: args.message.text ?? args.choice,
+      blocks: [
+        ...kept,
+        { type: 'context', elements: [{ type: 'mrkdwn', text: `✓ ${args.choice}` }] },
+      ] as never,
+    });
+  } catch (err) {
+    throw asSlackPostError(err);
+  }
+}
+
 /** An answer's buttons in one row: its vote and, when it offers a change, Create MR. */
 function answerBlock(runId: string, createChangeRunId?: string) {
   return {

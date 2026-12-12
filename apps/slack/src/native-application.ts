@@ -44,6 +44,15 @@ import {
   RESUME_STOP_ACTION,
   FEEDBACK_VOTES,
   type FeedbackVote,
+  FEEDBACK_NOTE_MAX,
+  FEEDBACK_REASON_CALLBACK,
+  FEEDBACK_REASONS,
+  type FeedbackReason,
+  feedbackReasonModal,
+  markReanswerChosen,
+  openView,
+  postReanswerOffer,
+  REANSWER_ACTION,
 } from './slackclient.js';
 import { buildTaskKey, parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from './taskkey.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
@@ -85,6 +94,46 @@ const CREATE_CHANGE_FAILED =
   'The merge request could not be started. Try the button again later, or mention me here and ask for it.';
 const CREATE_CHANGE_USED =
   'Create MR was already pressed for this answer. See the thread for its plan or result, or mention me here to ask again.';
+
+const REANSWER_REFUSALS: Record<string, string> = {
+  reanswer_superseded: 'The thread moved on since this answer. Mention me here to ask again.',
+  reanswer_unavailable:
+    'This answer can’t be answered again any more. Mention me here to ask again.',
+  retry_source_unavailable:
+    'The original message was edited or deleted, so I can’t answer it again. Mention me here with the request.',
+  origin_revoked: 'You can’t start requests in this channel.',
+  authorization_revoked: 'You can’t start requests in this channel.',
+  task_busy: 'I’m still working in this thread. Press the button again when that is done.',
+};
+const REANSWER_FAILED =
+  'The answer could not be started again. Try the button later, or mention me here and ask again.';
+const REANSWER_USED = 'This answer was already answered again. See the thread for it.';
+
+/** The offer's button value: the answer run, the reason and the voter's note. */
+function reanswerValue(value: string | undefined) {
+  try {
+    const v = JSON.parse(value ?? '') as { r?: unknown; k?: unknown; n?: unknown };
+    return typeof v.r === 'string' &&
+      RUN_ID.test(v.r) &&
+      typeof v.k === 'string' &&
+      Object.hasOwn(FEEDBACK_REASONS, v.k) &&
+      typeof v.n === 'string' &&
+      v.n.length <= FEEDBACK_NOTE_MAX
+      ? { runId: v.r, reason: v.k as FeedbackReason, note: v.n }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A note as typed into the form, without control characters but newline and tab. */
+function cleanNote(note: unknown) {
+  if (typeof note !== 'string') return '';
+  return [...note.replace(/\r\n?/g, '\n')]
+    .filter((c) => c === '\n' || c === '\t' || (c >= ' ' && c !== '\u007f'))
+    .join('')
+    .trim();
+}
 
 function refusalNotice(error: unknown) {
   if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
@@ -983,6 +1032,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               if (await resumeStopClick(envelope, installation)) return;
               if (await createChangeClick(envelope, installation)) return;
               if (await feedbackClick(envelope, installation)) return;
+              if (await feedbackReasonSubmit(envelope, installation)) return;
+              if (await reanswerClick(envelope, installation)) return;
               if (!(await questionClick(envelope, installation))) await envelope.ack();
             })(),
           ),
@@ -1306,19 +1357,28 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   async function runButtonClick(
     envelope: EnvelopeArgs,
     installation: Installation,
-    actionId: string,
+    actionId: string | ((id: string) => boolean),
     text: string,
+    runIdOf: (value: string | undefined) => string | undefined = (value) => value,
   ) {
     const b = envelope.body as {
       team?: { id?: string };
       user?: { id?: string };
       channel?: { id?: string };
       container?: { message_ts?: string; thread_ts?: string };
-      message?: { thread_ts?: string };
-      actions?: Array<{ action_id?: string; value?: string; action_ts?: string }>;
+      message?: { thread_ts?: string; text?: string; blocks?: unknown[] };
+      actions?: Array<{
+        action_id?: string;
+        value?: string;
+        action_ts?: string;
+        text?: { text?: string };
+      }>;
     };
-    const action = b.actions?.find((a) => a.action_id === actionId);
+    const action = b.actions?.find((a) =>
+      typeof actionId === 'string' ? a.action_id === actionId : actionId(a.action_id ?? ''),
+    );
     if (!action) return undefined;
+    const runId = runIdOf(action.value);
     await envelope.ack();
     const rootTs = b.container?.thread_ts ?? b.message?.thread_ts;
     const channel = b.channel?.id;
@@ -1330,8 +1390,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       !user ||
       !ts ||
       !rootTs ||
-      !action.value ||
-      !RUN_ID.test(action.value) ||
+      !runId ||
+      !RUN_ID.test(runId) ||
       !action.action_ts ||
       !SLACK_READ_TS.test(action.action_ts)
     )
@@ -1347,7 +1407,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const decision = decideMention(event, installation.identity);
     if (decision.kind !== 'accept') return null;
     return {
-      runId: action.value,
+      runId,
+      action,
+      ts,
+      message: b.message ?? {},
       event,
       user,
       request: { ...decision.request, messageTs: action.action_ts },
@@ -1414,6 +1477,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       channel?: { id?: string };
       container?: { message_ts?: string; thread_ts?: string };
       message?: { thread_ts?: string };
+      trigger_id?: string;
       actions?: Array<{ action_id?: string; value?: string }>;
     };
     const action = b.actions?.find((a) => a.action_id?.startsWith(`${FEEDBACK_ACTION}:`));
@@ -1434,6 +1498,22 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       !RUN_ID.test(action.value ?? '')
     )
       return true;
+    // The form answers a Not helpful vote. A `trigger_id` lasts 3 s: open it before saving.
+    let asked = false;
+    if (vote === 'down' && b.trigger_id)
+      asked = await openView(
+        installation.slack,
+        b.trigger_id,
+        feedbackReasonModal(
+          JSON.stringify({ r: action.value, c: channel, t: rootTs, a: answerTs }),
+        ),
+      ).then(
+        () => true,
+        () => {
+          log.warn(`answer feedback form unavailable run_id=${action.value}`);
+          return false;
+        },
+      );
     let text = `Thanks, your vote was saved: ${FEEDBACK_VOTES[vote as FeedbackVote]}.`;
     try {
       await admin.request('feedback', {
@@ -1451,10 +1531,165 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         `answer feedback refused reason=${error instanceof Error ? error.message : 'unknown'} run_id=${action.value}`,
       );
       text = 'Your vote could not be saved.';
+      asked = false;
     }
-    await postEphemeral(installation.slack, { channel, user, thread_ts: rootTs, text }).catch(() =>
-      log.warn('answer feedback notice unconfirmed'),
+    if (!asked)
+      await postEphemeral(installation.slack, { channel, user, thread_ts: rootTs, text }).catch(
+        () => log.warn('answer feedback notice unconfirmed'),
+      );
+    return true;
+  }
+
+  /**
+   * The Not helpful form's reason and note: saved with the vote, and the
+   * first one on an answer posts the public offer to answer it again.
+   */
+  async function feedbackReasonSubmit(envelope: EnvelopeArgs, installation: Installation) {
+    const b = envelope.body as {
+      type?: string;
+      team?: { id?: string };
+      user?: { id?: string };
+      view?: {
+        callback_id?: string;
+        private_metadata?: string;
+        state?: {
+          values?: Record<
+            string,
+            Record<string, { value?: string | null; selected_option?: { value?: string } }>
+          >;
+        };
+      };
+    };
+    if (b.type !== 'view_submission' || b.view?.callback_id !== FEEDBACK_REASON_CALLBACK)
+      return false;
+    let answer: { r?: unknown; c?: unknown; t?: unknown; a?: unknown } = {};
+    try {
+      answer = JSON.parse(b.view.private_metadata ?? '') as typeof answer;
+    } catch {
+      // Checked below.
+    }
+    const user = b.user?.id;
+    const reason = b.view.state?.values?.reason?.value?.selected_option?.value;
+    const note = cleanNote(b.view.state?.values?.note?.value?.value);
+    const { r: runId, c: channel, t: rootTs, a: answerTs } = answer;
+    if (
+      b.team?.id !== installation.identity.teamId ||
+      !user ||
+      typeof runId !== 'string' ||
+      !RUN_ID.test(runId) ||
+      typeof channel !== 'string' ||
+      !/^[CG][A-Z0-9]+$/.test(channel) ||
+      typeof rootTs !== 'string' ||
+      !SLACK_TS_PATTERN.test(rootTs) ||
+      typeof answerTs !== 'string' ||
+      !SLACK_TS_PATTERN.test(answerTs) ||
+      !reason ||
+      !Object.hasOwn(FEEDBACK_REASONS, reason)
+    ) {
+      await envelope.ack();
+      return true;
+    }
+    if (note.length > FEEDBACK_NOTE_MAX) {
+      await envelope.ack({
+        response_action: 'errors',
+        errors: { note: `Keep it to ${FEEDBACK_NOTE_MAX} characters.` },
+      });
+      return true;
+    }
+    await envelope.ack();
+    if (!(await isChannelMember(installation, channel, user).catch(() => false))) return true;
+    const notice = (text: string) =>
+      postEphemeral(installation.slack, { channel, user, thread_ts: rootTs, text }).catch(() =>
+        log.warn('answer feedback notice unconfirmed'),
+      );
+    try {
+      await admin.request('feedback', {
+        teamId: installation.identity.teamId,
+        channelId: channel,
+        rootTs,
+        answerTs,
+        runId,
+        userId: user,
+        vote: 'down',
+        reason,
+      });
+    } catch (error) {
+      log.warn(
+        `answer feedback reason refused reason=${error instanceof Error ? error.message : 'unknown'} run_id=${runId}`,
+      );
+      return void (await notice('Your feedback could not be saved.'));
+    }
+    const decision = decideMention(
+      { type: 'app_mention', channel, user, ts: answerTs, thread_ts: rootTs, text: 'feedback' },
+      installation.identity,
     );
+    let offered: Array<{ option: string; label: string }> = [];
+    if (decision.kind === 'accept')
+      try {
+        offered = (
+          (await transport('/agents/reanswer-offer', {
+            ...decision.request,
+            answerRunId: runId,
+          })) as { options: Array<{ option: string; label: string }> }
+        ).options;
+      } catch (error) {
+        log.info(
+          `reanswer offer unavailable run_id=${runId} reason=${error instanceof NativeTransportRefusal ? error.code : 'unavailable'}`,
+        );
+      }
+    if (!offered.length) return void (await notice('Thanks, your feedback was saved.'));
+    await postReanswerOffer(installation.slack, {
+      channel,
+      threadTs: rootTs,
+      voter: user,
+      runId,
+      reason: reason as FeedbackReason,
+      note,
+      options: offered,
+    }).catch(() => log.warn(`reanswer offer not posted run_id=${runId}`));
+    return true;
+  }
+
+  /** A press on the public offer: answers the answer again, once, whoever presses first. */
+  async function reanswerClick(envelope: EnvelopeArgs, installation: Installation) {
+    const click = await runButtonClick(
+      envelope,
+      installation,
+      (id) => id.startsWith(`${REANSWER_ACTION}:`),
+      'again',
+      (value) => reanswerValue(value)?.runId,
+    );
+    if (!click) return click === null;
+    const { runId: answerRunId, event, user, request, action } = click;
+    const option = action.action_id!.slice(REANSWER_ACTION.length + 1);
+    const { reason, note } = reanswerValue(action.value)!;
+    const key = `${REANSWER_ACTION}:${answerRunId}`;
+    if (answering.has(key)) return true;
+    answering.add(key);
+    try {
+      const handle = (await transport('/agents/reanswer', {
+        ...request,
+        answerRunId,
+        option,
+        reason,
+        note,
+      })) as { runId: string; owner: string; actor: string; duplicate?: boolean };
+      void present(handle, handle.actor, { event, installation }, { react: false });
+      if (handle.duplicate) await click.refuse(REANSWER_USED);
+      else
+        await markReanswerChosen(installation.slack, {
+          channel: event.channel,
+          ts: click.ts,
+          message: click.message,
+          choice: `<@${user}> chose ${action.text?.text ?? option}`,
+        }).catch(() => log.warn(`reanswer offer not updated answer_run_id=${answerRunId}`));
+    } catch (error) {
+      const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';
+      log.info(`reanswer refused answer_run_id=${answerRunId} reason=${code}`);
+      await click.refuse(REANSWER_REFUSALS[code] ?? REANSWER_FAILED);
+    } finally {
+      answering.delete(key);
+    }
     return true;
   }
 

@@ -3732,9 +3732,13 @@ describe('admin app', () => {
             ...extra,
           }),
         });
-      expect((await vote('U0ALICE', 'down')).status).toBe(200);
+      expect((await vote('U0ALICE', 'down', { reason: 'wrong' })).status).toBe(200);
       expect((await vote('U0ALICE', 'up')).status).toBe(200);
+      expect((await vote('U0BOB', 'down', { reason: 'incomplete' })).status).toBe(200);
+      // A plain click again keeps the reason the form gave.
       expect((await vote('U0BOB', 'down')).status).toBe(200);
+      expect((await vote('U0BOB', 'up', { reason: 'wrong' })).status).toBe(400);
+      expect((await vote('U0BOB', 'down', { reason: 'angry' })).status).toBe(400);
       expect(
         (
           await fetch(`${base}/internal/channel-commands/feedback`, {
@@ -3755,6 +3759,7 @@ describe('admin app', () => {
           up: 1,
           down: 1,
           lastAt: expect.any(Number),
+          reasons: [{ reason: 'incomplete', count: 1 }],
         },
       ]);
       const body = await (
@@ -3764,6 +3769,7 @@ describe('admin app', () => {
       ).text();
       expect(body).toContain('Answer feedback');
       expect(body).toContain(`run ${runId}`);
+      expect(body).toContain('Incomplete or too shallow');
     });
   });
 

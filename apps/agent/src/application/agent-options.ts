@@ -114,6 +114,8 @@ export interface NativeAgentOptions {
   followupPassMs?: number;
   webhooks?: import('./webhooks.js').WebhookClient;
   webhookPassMs?: number;
+  /** `REANSWER_LADDER`: model families for a re-answer's Upgrade and Try buttons. */
+  reanswerLadder?: import('./reanswer.js').ReanswerLadder;
 }
 export type NativeAgentInput = IntakeRequest & {
   files?: import('../contracts/dto.js').SlackFileDescriptorDto[];
@@ -123,6 +125,11 @@ export type NativeAgentInput = IntakeRequest & {
   contextThrough?: string;
   /** The answer run whose offered change this run carries out (a Create MR click). */
   changeOf?: string;
+  /** The answer run a Not helpful offer answers again, and who pressed the button. */
+  reanswerOf?: string;
+  reanswerBy?: string;
+  /** The model and effort a re-answer, or a thread after a model switch, runs on. */
+  boost?: { key: string; effort?: import('../contracts/model-catalog.js').ModelEffort };
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
   /**

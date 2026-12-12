@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import { configuredOutputCaps, lengthRetries } from '../application/output-budget.js';
 import path from 'node:path';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
+import { parseReanswerLadder } from '../application/reanswer.js';
 import { readSecret } from '../infrastructure/secret.js';
 import { egressProxyUrlProblem, modelFetch } from '../infrastructure/outbound.js';
 import { postgresTransport } from '../infrastructure/storage/postgres-connection.js';
@@ -238,6 +239,15 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
   const adminToken = required(env, 'ADMIN_INTERNAL_TOKEN');
   const adapterUrl = serviceUrl(required(env, 'NATIVE_ADAPTER_URL'), 'NATIVE_ADAPTER_URL');
   const providers = loadModelProviders(env);
+  let reanswerLadder;
+  try {
+    reanswerLadder = parseReanswerLadder(
+      env.REANSWER_LADDER,
+      providers.modelPolicy.models.map((model) => model.key),
+    );
+  } catch (error) {
+    throw new RuntimeConfigurationError((error as Error).message);
+  }
   const webReader = webReaderFromEnv(env, modelFetch);
   const webRuntime =
     !webReader && (env.WEB_RUNTIME_URL || env.WEB_RUNTIME_TOKEN)
@@ -275,6 +285,7 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     egressProxyUrl: proxy || undefined,
     followups: choice(env, 'FOLLOWUPS', ['off', 'on'] as const, 'off') === 'on',
     webhooks: choice(env, 'WEBHOOKS', ['off', 'on'] as const, 'off') === 'on',
+    reanswerLadder,
     bindHost: env.NATIVE_BIND_HOST ?? '0.0.0.0',
     port: tcpPort(env, 'NATIVE_APPLICATION_PORT'),
   };

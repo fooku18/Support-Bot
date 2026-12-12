@@ -116,7 +116,13 @@ export function createNativeAgentAuthority(
   }
   async function definition(identity: NativeAgentInput, cfg: CoordinatorConfig) {
     const current = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId);
-    const model = resolveChannelModel(cfg, identity.teamId, identity.channelId, identity.phase);
+    const model = resolveChannelModel(
+      cfg,
+      identity.teamId,
+      identity.channelId,
+      identity.phase,
+      identity.boost,
+    );
     if (!model) fail('model_unavailable');
     const skills = skillsEligible(identity) ? current.skills : [];
     const skillsDigest = effectiveSkillsDigest(skills);

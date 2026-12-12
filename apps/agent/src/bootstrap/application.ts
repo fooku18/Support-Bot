@@ -342,6 +342,7 @@ export async function startNativeAnswerProcess(
           : {}),
         inputs: createNativeInputClient({ baseUrl: adapterUrl, token }),
         ...(settings.followups ? { followups: true as const } : {}),
+        reanswerLadder: settings.reanswerLadder,
         ...(settings.webhooks
           ? { webhooks: webhookClient({ adminUrl, adminToken, adapter }) }
           : {}),

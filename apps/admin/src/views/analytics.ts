@@ -313,6 +313,16 @@ function channelsTable(view: AnalyticsView): Raw {
   </div>`;
 }
 
+export const FEEDBACK_REASONS: Record<string, string> = {
+  wrong: 'Wrong or outdated',
+  incomplete: 'Incomplete or too shallow',
+  missed: "Didn't answer the question",
+  unclear: 'Too long or hard to follow',
+  other: 'Other',
+};
+export const isFeedbackReason = (value: unknown) =>
+  typeof value === 'string' && Object.hasOwn(FEEDBACK_REASONS, value);
+
 function feedbackTable(rows: AnswerFeedback[]): Raw {
   return html`<div class="table">
     <table>
@@ -321,6 +331,7 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
           <th>Answer</th>
           <th class="num">Helpful</th>
           <th class="num">Not helpful</th>
+          <th>Reasons</th>
           <th>Last vote</th>
         </tr>
       </thead>
@@ -328,7 +339,7 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
         ${
           rows.length === 0
             ? html`<tr>
-                <td class="empty" colspan="4">No votes yet.</td>
+                <td class="empty" colspan="5">No votes yet.</td>
               </tr>`
             : rows.map(
                 (row) =>
@@ -342,6 +353,14 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
                     </td>
                     <td class="num" data-label="Helpful">${grouped(row.up)}</td>
                     <td class="num" data-label="Not helpful">${grouped(row.down)}</td>
+                    <td data-label="Reasons">
+                      ${row.reasons
+                        .map(
+                          (r) =>
+                            `${FEEDBACK_REASONS[r.reason] ?? r.reason}${r.count > 1 ? ` (${r.count})` : ''}`,
+                        )
+                        .join(', ')}
+                    </td>
                     <td data-label="Last vote">${time(row.lastAt)}</td>
                   </tr>`,
               )

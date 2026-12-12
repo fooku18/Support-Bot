@@ -76,7 +76,7 @@ import {
   ToolKindError,
   type ToolKind,
 } from './generated/tool-kinds.js';
-import { analyticsPage } from './views/analytics.js';
+import { analyticsPage, isFeedbackReason } from './views/analytics.js';
 import { currentStatus, mcpDetailPage, toolChanges } from './views/mcp.js';
 import { skillFormPage, skillsPage } from './views/skills.js';
 import { readinessMessage } from './mcp-readiness.js';
@@ -724,7 +724,8 @@ export function createApp(deps: AppDeps): AdminApp {
             !RUN_ID.test(String(b.runId)) ||
             !SLACK_TS.test(String(b.rootTs)) ||
             !SLACK_TS.test(String(b.answerTs)) ||
-            (b.vote !== 'up' && b.vote !== 'down')
+            (b.vote !== 'up' && b.vote !== 'down') ||
+            (b.reason !== undefined && (b.vote !== 'down' || !isFeedbackReason(b.reason)))
           )
             throw new HttpError(400, 'invalid feedback');
           await store.recordFeedback(b as unknown as AnswerVote);

@@ -202,6 +202,7 @@ export function resolveChannelModel(
   teamId: string,
   channelId: string,
   phase: RunPhase = 'answer',
+  boost?: { key: string; effort?: ModelEffort },
 ): ResolvedModel | undefined {
   const { channel } = coordinatorRunConfiguration(config, teamId, channelId);
   const roles =
@@ -210,8 +211,9 @@ export function resolveChannelModel(
       : phase === 'planning'
         ? [channel.planningModelKey, channel.codingModelKey]
         : [];
-  const key =
-    roles.find((role) => role !== null) ?? channel.modelKey ?? config.modelPolicy.defaultKey;
+  const role = roles.find((key) => key !== null);
+  const key = role ?? boost?.key ?? channel.modelKey ?? config.modelPolicy.defaultKey;
   const model = config.modelPolicy.models.find((entry) => entry.key === key);
-  return model && channel.effort ? { ...model, effort: channel.effort } : model;
+  const effort = (role === undefined ? boost?.effort : undefined) ?? channel.effort;
+  return model && effort ? { ...model, effort } : model;
 }

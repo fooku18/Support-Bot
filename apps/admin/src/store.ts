@@ -97,6 +97,8 @@ export interface AnswerVote {
   rootTs: string;
   answerTs: string;
   vote: 'up' | 'down';
+  /** A Not helpful vote's reason from the form; a Helpful vote clears it. */
+  reason?: string;
 }
 
 export interface AnswerFeedback {
@@ -107,6 +109,7 @@ export interface AnswerFeedback {
   up: number;
   down: number;
   lastAt: number;
+  reasons: Array<{ reason: string; count: number }>;
 }
 export type ChannelTool = ChannelToolRow;
 
@@ -2103,9 +2106,10 @@ export class AdminStore {
 
   async recordFeedback(vote: AnswerVote): Promise<void> {
     await this.run(
-      `INSERT INTO answer_feedback (run_id, user_id, team_id, channel_id, root_ts, answer_ts, vote, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (run_id, user_id) DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at`,
+      `INSERT INTO answer_feedback (run_id, user_id, team_id, channel_id, root_ts, answer_ts, vote, updated_at, reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (run_id, user_id) DO UPDATE SET vote = excluded.vote, updated_at = excluded.updated_at,
+         reason = CASE WHEN excluded.vote = 'up' THEN NULL ELSE COALESCE(excluded.reason, answer_feedback.reason) END`,
       vote.runId,
       vote.userId,
       vote.teamId,
@@ -2114,6 +2118,7 @@ export class AdminStore {
       vote.answerTs,
       vote.vote,
       Date.now(),
+      vote.vote === 'down' ? (vote.reason ?? null) : null,
     );
   }
 
@@ -2127,6 +2132,14 @@ export class AdminStore {
        ORDER BY last DESC LIMIT ?`,
       limit,
     );
+    const reasons = rows.length
+      ? await this.all(
+          `SELECT run_id, reason, COUNT(*) AS n FROM answer_feedback
+           WHERE reason IS NOT NULL AND run_id IN (${rows.map(() => '?').join(', ')})
+           GROUP BY run_id, reason ORDER BY n DESC, reason`,
+          ...rows.map((row) => String(row.run_id)),
+        )
+      : [];
     return rows.map((row) => ({
       channelId: String(row.channel_id),
       rootTs: String(row.root_ts),
@@ -2135,6 +2148,9 @@ export class AdminStore {
       up: Number(row.up),
       down: Number(row.down),
       lastAt: Number(row.last),
+      reasons: reasons
+        .filter((r) => String(r.run_id) === String(row.run_id))
+        .map((r) => ({ reason: String(r.reason), count: Number(r.n) })),
     }));
   }
 
