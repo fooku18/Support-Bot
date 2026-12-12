@@ -507,6 +507,7 @@ async function inProcessSuite() {
     ['gitlab-mentions', 'gitlab-mentions-cold'],
     ['mr-digests', 'mr-digests-cold'],
     ['mr-status', 'mr-status-cold'],
+    ['skills'],
   ];
   // These phases never exit: the driver kills them once their files show the
   // state to cut (a model call in flight, a suspended run). The next phase is

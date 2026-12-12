@@ -50,8 +50,8 @@ function document(planning = true) {
 }
 
 function rehash(input: ReturnType<typeof document>) {
-  const { version, installations, authorizationPolicy, toolAssignments } = input;
-  const body = { version, installations, authorizationPolicy, toolAssignments };
+  const { version, installations, authorizationPolicy, toolAssignments, skills } = input;
+  const body = { version, installations, authorizationPolicy, toolAssignments, skills };
   return { ...body, hash: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
 }
 

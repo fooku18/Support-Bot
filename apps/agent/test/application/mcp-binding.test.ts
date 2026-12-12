@@ -42,8 +42,8 @@ function config(granted = true) {
     mcpAssignments: new Map([['TTEAM/CTEST', [assigned]]]),
   });
   if (!granted) {
-    const { version, installations, authorizationPolicy, toolAssignments } = document;
-    const body = { version, installations, authorizationPolicy, toolAssignments };
+    const { version, installations, authorizationPolicy, toolAssignments, skills } = document;
+    const body = { version, installations, authorizationPolicy, toolAssignments, skills };
     const bindings = body.authorizationPolicy.bindings as { roles: string[] }[];
     bindings[0]!.roles = bindings[0]!.roles.filter((role) => !role.startsWith('mcp-'));
     document.hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');

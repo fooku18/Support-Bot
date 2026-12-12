@@ -233,6 +233,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The sentence under the title reads back what the channel does, a Save shows "Saved." or "No change.", and a refused Save shows the page again with the instructions you edited, the current settings and a notice.
 - **Boundaries.** The tests check markup and status codes, not the layout in a browser. The compiled channel configuration is on **Configuration** and in the API, not on the page.
 
+### Manage workspace and channel skills
+
+- **Ask.** Add a reusable procedural playbook for the workspace or assign one to a channel without filling the 4,000-character system prompt.
+- **Variants.** Create, edit, enable/disable, switch scope (`selected_channels` / `all_channels`) or delete a skill in the workspace library; assign or clear selected-channel skills on a channel's **Tools** tab; handle stale revisions or fingerprints; revoke or edit a loaded skill mid-run, on resume or on a follow-up turn.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Skills** (administrators manage the library; signed-in members view read-only) or a channel's **Tools** tab (`/workspaces/<team>/channels/<channel>/tools`) to assign selected-channel skills. At runtime the assistant sees `<available_skills>` and calls `load_skill`.
+- **Source of truth.** [Workspace skills](application-settings.md#workspace-skills) · [Agent skills authorization](authorization.md#agent-skills).
+- **Prerequisites.** A paired workspace and an enabled channel. Administrators manage the workspace skill library; signed-in members and administrators assign selected-channel skills per channel.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/skills.test.ts` covers normalized compilation, exact `skills-<24hex>` policy grants, 16-skill/6,000-char/64-role/1 MiB caps, migration `0019-skills`, UI RBAC, 128 KiB max-Unicode form submissions, REST API routing and `deleteChannel`/`deleteInstallation` cleanup. T1 `npm test --workspace @support-agent/agent -- test/application/skills.test.ts` covers catalog ordering and escaping, `</skill` neutralization, 8k-token context budget, strict `admin-document` validation, `load_skill` guarding and webhook parity. T3 `application` covers durable `load_skill`, mid-run/resume/follow-up revocation, `:skills` conversation rotation and Studio parity. [Admin skills tests](../apps/admin/test/skills.test.ts) · [Agent skills tests](../apps/agent/test/application/skills.test.ts) · [Native checks](../tests/integration/mastra/durable-answer-vertical.ts)
+
+  **Live acceptance.** **BLOCKED** until a gateway T5 scenario exercises skill loading on the designated test instance.
+
+- **Observable success.** Enabled skills appear in `<available_skills>` sorted by slug, `load_skill` returns the skill instructions when authorized, revoking or editing a loaded skill fails closed (`skill_binding_revoked` / `authorization_revoked`), and changing a channel's active skills starts a fresh model conversation with an accurate notice.
+- **Boundaries.** Custom markdown skills only in V1 (no bundled skills, multi-file assets, Slack `!config` skill editor or per-channel opt-outs for all-channels skills). Excluded from GitLab mention and automated CI repair runs.
+
 ### Change a channel's instructions
 
 - **Ask.** Change the channel prompt, add standing instructions, or check why the bot still uses the old prompt after `!config`.
