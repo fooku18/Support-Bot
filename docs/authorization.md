@@ -10,9 +10,10 @@ permissions.
 1. Pair the workspace through **Workspaces → Add to Slack**. Only an
    administrator can create the install link, and a paired workspace is
    served. See [Slack app setup](slack-app-setup.md).
-2. Invite the bot to the channels it should serve and enable those channels
-   in the settings service. Every member of an enabled channel may use the
-   bot there. The app checks current Slack channel membership as well as the
+2. Invite the bot to the channels it should serve. The invitation enables
+   the channel, except a channel shared beyond the workspace, which an
+   administrator enables in the settings service. Every member of an enabled
+   channel may use the bot there. The app checks current Slack channel membership as well as the
    application policy.
 3. Assign ready workspace tool instances to the channels that need them.
 

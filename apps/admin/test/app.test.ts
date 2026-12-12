@@ -38,9 +38,13 @@ async function fakeSlack(): Promise<Fake> {
   const calls: string[] = [];
   const memberChannels = new Set(['C0GENERAL']);
   const rateLimits = new Map<string, { remaining: number; retryAfter: string }>();
-  const channels: Record<string, { id: string; name: string; is_private: boolean }> = {
+  const channels: Record<
+    string,
+    { id: string; name: string; is_private: boolean; is_ext_shared?: boolean }
+  > = {
     C0GENERAL: { id: 'C0GENERAL', name: 'general', is_private: false },
     C0OTHER: { id: 'C0OTHER', name: '<script>x</script>', is_private: false },
+    C0SHARED: { id: 'C0SHARED', name: 'partners', is_private: false, is_ext_shared: true },
   };
   const { url, server } = await listen(async (req, res) => {
     const method = (req.url ?? '').split('/').pop() ?? '';
@@ -85,7 +89,13 @@ async function fakeSlack(): Promise<Fake> {
       if (channel === undefined) return reply({ ok: false, error: 'channel_not_found' });
       return reply({
         ok: true,
-        channel: { ...channel, is_member: memberChannels.has(channel.id) },
+        channel: {
+          is_ext_shared: false,
+          is_pending_ext_shared: false,
+          is_org_shared: false,
+          ...channel,
+          is_member: memberChannels.has(channel.id),
+        },
       });
     }
     reply({ ok: false, error: 'unknown_method' });
@@ -3131,6 +3141,82 @@ describe('admin app', () => {
       ).text();
       expect(body).toContain('Answer feedback');
       expect(body).toContain(`run ${runId}`);
+    });
+  });
+
+  describe('bot joins a channel', () => {
+    const joined = (body: Record<string, unknown>) =>
+      fetch(`${base}/internal/channel-commands/joined`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ teamId: 'T0TEAM1', ...body }),
+      });
+
+    it('ignores a join before the workspace is paired', async () => {
+      const response = await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await response.json()).toEqual({ outcome: 'ignored' });
+      expect(slack.calls).toEqual([]);
+    });
+
+    it('enables the channel for the inviter and returns its settings page', async () => {
+      await pair();
+      const response = await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await response.json()).toEqual({
+        outcome: 'enabled',
+        settingsUrl: 'https://admin.example.test/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+      });
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        name: 'general',
+        enabled: true,
+        botMember: true,
+      });
+      expect(await store.listAudit(10)).toContainEqual(
+        expect.objectContaining({
+          actor: 'slack:T0TEAM1/U0ALICE',
+          action: 'channel.enable',
+          target: 'T0TEAM1/C0GENERAL',
+        }),
+      );
+      const document = (await (await internalConfig()).json()) as CompiledDocument;
+      expect(JSON.stringify(document)).toContain('C0GENERAL');
+    });
+
+    it('enables a switched-off channel again and records an unknown inviter', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+      config.publicUrl = '';
+      expect(await (await joined({ channelId: 'C0GENERAL' })).json()).toEqual({
+        outcome: 'enabled',
+      });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+      expect(await store.listAudit(10)).toContainEqual(
+        expect.objectContaining({ actor: 'slack:T0TEAM1/unknown', action: 'channel.enable' }),
+      );
+    });
+
+    it('leaves a shared channel off and ignores channels the bot is not in', async () => {
+      await pair();
+      slack.memberChannels.add('C0SHARED');
+      expect(await (await joined({ channelId: 'C0SHARED', inviter: 'U0ALICE' })).json()).toEqual({
+        outcome: 'shared',
+      });
+      expect(await store.channel('T0TEAM1', 'C0SHARED')).toBeNull();
+      expect(await (await joined({ channelId: 'C0OTHER' })).json()).toEqual({ outcome: 'ignored' });
+      expect(await (await joined({ channelId: 'C0MISSING' })).json()).toEqual({
+        outcome: 'ignored',
+      });
+      expect(await store.channel('T0TEAM1', 'C0OTHER')).toBeNull();
+    });
+
+    it('refuses malformed IDs and a missing internal token', async () => {
+      expect((await joined({ channelId: 'D0DIRECT' })).status).toBe(400);
+      expect((await joined({ channelId: 'C0GENERAL', inviter: '<!channel>' })).status).toBe(400);
+      const anonymous = await fetch(`${base}/internal/channel-commands/joined`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(anonymous.status).toBe(401);
     });
   });
 

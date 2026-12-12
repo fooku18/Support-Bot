@@ -6,7 +6,7 @@ import {
 } from './generated/channel-commands.js';
 import type { Installation, InstallationLookup } from './installations.js';
 import type { MentionEvent } from './intake.js';
-import type { EnvelopeArgs } from './receiver.js';
+import type { EnvelopeArgs, JoinEvent } from './receiver.js';
 import { fetchRepliesPage, openView, postEphemeral, SlackPostError } from './slackclient.js';
 
 export const CONFIGURE_ACTION = 'support_agent_configure_channel';
@@ -222,6 +222,36 @@ export class ChannelCommandHandler {
       );
     }
     return true;
+  }
+  async joined(event: JoinEvent, installation: Installation): Promise<void> {
+    let joined: { outcome: string; settingsUrl?: string };
+    try {
+      joined = await this.client.request(
+        'joined',
+        {
+          teamId: installation.identity.teamId,
+          channelId: event.channel,
+          ...(event.inviter ? { inviter: event.inviter } : {}),
+        },
+        10_000,
+      );
+    } catch (error) {
+      if (!(error instanceof CommandError) || error.status >= 500) throw error;
+      this.warn(`Channel join refused: ${error.message.slice(0, 120)}`);
+      return;
+    }
+    const text = joinMessage(joined, installation.identity.botUserId, event.inviter);
+    if (text === null) return;
+    try {
+      await installation.slack.webClient.chat.postMessage({
+        channel: event.channel,
+        text,
+        unfurl_links: false,
+        unfurl_media: false,
+      });
+    } catch {
+      this.warn('Channel welcome could not be delivered; the channel is on.');
+    }
   }
   private async privateReply(
     installation: Installation,
@@ -460,6 +490,26 @@ export class ChannelCommandHandler {
       );
     }
   }
+}
+
+function joinMessage(
+  joined: { outcome: string; settingsUrl?: string },
+  bot: string,
+  inviter: string | undefined,
+): string | null {
+  if (joined.outcome === 'shared')
+    return 'This channel is shared beyond this workspace, so I stay off here until an administrator of this workspace turns me on.';
+  if (joined.outcome !== 'enabled') return null;
+  const settings = joined.settingsUrl
+    ? `<${joined.settingsUrl}|channel settings>`
+    : 'channel settings';
+  return [
+    `${inviter ? `Thanks for adding me, <@${inviter}>. ` : ''}I'm on in this channel now, and everyone here can use me.`,
+    `• Mention <@${bot}> with a question. By default I also answer clear follow-ups in threads where I was mentioned.`,
+    `• <@${bot}> \`!help\` lists the tools this channel has and the ones it is missing.`,
+    `• <@${bot}> \`!config\` changes the model, the channel prompt and when I answer without a mention.`,
+    `• Tools are assigned in the ${settings}.`,
+  ].join('\n');
 }
 
 /** raw_text cells keep saved notes literal, including Slack markup and mentions. */

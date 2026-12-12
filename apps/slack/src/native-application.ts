@@ -870,6 +870,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           track(once('mention', eventId, () => intake(event, eventId, installation))),
         command: (event, eventId, installation, ack) =>
           track(commands.mention(event, eventId, installation, ack)),
+        joined: (event, eventId, installation) =>
+          track(once('joined', eventId, () => commands.joined(event, installation))),
         interaction: (envelope, installation) =>
           track(
             (async () => {

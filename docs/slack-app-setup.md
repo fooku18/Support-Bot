@@ -23,7 +23,9 @@ for scopes, event subscriptions and interactivity.
    read attached inputs and attach [long answers](slack-files.md#long-answers)
    as `answer.md`.
 5. Keep Socket Mode and interactivity enabled. Subscribe to `app_mention`,
-   `message.channels` and `message.groups`. The message events support
+   `member_joined_channel`, `message.channels` and `message.groups`. The
+   join event [turns a channel on](application-settings.md#add-a-channel)
+   when the bot is invited, the message events support
    [automatic thread replies](thread-replies.md), and interactivity
    supports the private channel settings modal.
 

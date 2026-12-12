@@ -67,11 +67,20 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 
 ## Add a channel
 
-1. In Slack, a channel member invites the bot with `/invite @<bot name>`. The
-   channel appears under **Workspaces → \<workspace\> → Channels** only after
-   that; use **Refresh from Slack** if the list is older than the invite.
-2. Enable the channel there. The bot answers every member of an enabled
-   channel.
+1. In Slack, a channel member invites the bot with `/invite @<bot name>`.
+   The invitation turns the channel on: the bot answers every member of the
+   channel from then on and posts one welcome message that mentions the
+   inviter and, with `ADMIN_PUBLIC_URL` set, links to the channel's **Tools**
+   page. The audit log records
+   `channel.enable` by `slack:<team>/<inviter>`.
+2. A channel shared beyond the workspace (Slack Connect or across an
+   organization) is never turned on or off by an invitation. If it is off,
+   the bot says so in the channel, and an administrator turns it on under
+   **Workspaces → \<workspace\> → Channels** (use **Refresh from Slack** if
+   the list is older than the invitation). The same switch turns any
+   channel off or back on. Switching a channel off keeps the bot in it, so
+   only an invitation after the bot was removed turns a channel that is not
+   shared on again.
 3. Open the channel (its **Tools** page) and assign the tool instances it needs,
    one per kind. Instances are created on the workspace's **Tools** page.
    Without tools the bot answers from the thread and its instructions only.
@@ -80,8 +89,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    are on, and answering every new thread is off.
 5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready instance on the channel’s **Tools** page in the settings console.
 
-The workspace itself must be paired first
-([Slack app setup](slack-app-setup.md)).
+The workspace itself must be paired first, and the Slack app must subscribe to
+`member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that
+event an invitation leaves the channel off until it is switched on here.
 
 ## Channel configuration
 

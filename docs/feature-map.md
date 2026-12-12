@@ -188,6 +188,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 ## Application Settings
 
+### Add the bot to a channel
+
+- **Ask.** Start using the bot in our channel, or find out why it says it stays off here.
+- **Variants.** A public or private channel, an invitation with or without a recorded inviter, a channel switched off earlier, a channel shared beyond the workspace, and Slack delivering the join event twice.
+- **Entry point.** In Slack, a channel member sends `/invite @Support Agent`. The settings switch under **Workspaces → workspace → Channels** turns a channel off or a shared channel on.
+- **Source of truth.** [Add a channel](application-settings.md#add-a-channel) · [Slack app setup](slack-app-setup.md#create-the-app).
+- **Prerequisites.** A paired workspace and the `member_joined_channel` bot event on the Slack app.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "bot joins a channel"` covers enabling with the inviter's audit entry, a channel switched off earlier, a shared channel left off, unpaired workspaces, channels the bot is not in and malformed input. T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts -t "joining"` covers the bot-only filter, the single welcome on redelivery, the shared-channel note without a link, the retry after a settings failure and the acknowledgement when the welcome fails. [Admin tests](../apps/admin/test/app.test.ts) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts)
+
+  **Live acceptance.** No gateway scenario invites the bot: record a manual removal and invitation in a public and a private test channel.
+
+- **Observable success.** The channel is enabled, the audit log names `slack:<team>/<inviter>`, the channel gets one welcome message with a link to its **Tools** page, and a following mention gets an answer.
+- **Boundaries.** A lost welcome is not retried; the channel stays on. A channel shared beyond the workspace keeps its current state; when it is off, it gets a note without the settings link. Tools are never assigned by the invitation. [Add a channel](application-settings.md#add-a-channel)
+
 ### Change a channel's instructions
 
 - **Ask.** Change the channel prompt, add standing instructions, or check why the bot still uses the old prompt after `!config`.

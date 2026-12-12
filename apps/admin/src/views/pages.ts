@@ -384,9 +384,9 @@ export function channelsPage(
     context,
     html`${listingNotice(live, 'the channels', 'Only channels saved earlier are shown.')}
       <p class="lead">
-        Channels appear here once the bot is invited to them with <code>/invite</code>. The bot
-        answers every member of a channel once it is invited there and the channel is enabled. Tools
-        are configured per workspace on
+        Channels appear here once the bot is invited to them with <code>/invite</code>. The
+        invitation enables the channel, except one shared beyond the workspace, and the bot answers
+        every member of an enabled channel. Tools are configured per workspace on
         <a href="/workspaces/${installation.teamId}/tools">Tools</a> and assigned per channel.
         <a href="/analytics">Analytics</a> leave out channels marked as test channels unless asked
         to include them.

@@ -233,7 +233,10 @@ export class SlackApi {
   }
 
   /** `conversations.info`: one channel as the bot sees it; null when not visible or archived. */
-  async channel(botToken: string, channelId: string): Promise<SlackChannel | null> {
+  async channel(
+    botToken: string,
+    channelId: string,
+  ): Promise<(SlackChannel & { shared: boolean }) | null> {
     let body: Record<string, unknown>;
     try {
       body = await this.call('conversations.info', { channel: channelId }, { bearer: botToken });
@@ -244,7 +247,12 @@ export class SlackApi {
     const channel = (body.channel ?? {}) as Record<string, unknown>;
     if (channel.is_archived === true) return null;
     const parsed = parseChannel(channel);
-    return parsed === null ? null : { ...parsed, botMember: channel.is_member === true };
+    if (parsed === null) return null;
+    const shared =
+      channel.is_ext_shared !== false ||
+      channel.is_pending_ext_shared !== false ||
+      channel.is_org_shared !== false;
+    return { ...parsed, botMember: channel.is_member === true, shared };
   }
 
   private async *pages(
