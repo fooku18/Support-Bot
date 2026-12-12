@@ -18,6 +18,7 @@ import { answerSteps } from '../mastra/agents/shared.js';
 import {
   CANCEL_NOTICE,
   noAnswerNotice,
+  RETRY_HINT,
   transitionReply,
   STOPPED_NO_ANSWER,
 } from '../domain/delivery/replies.js';
@@ -1299,22 +1300,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               reason: result.cause === 'length' ? 'length' : ending.forced,
               ...(result.cause === 'length'
                 ? {
-                    length: {
-                      model: model.model,
-                      ...budget(),
-                      retries: result.lengthRetries ?? 0,
-                      limit: ending.forced !== 'none' ? ending.forced : result.retryLimit,
-                      publications: confirmedStopPublications(
-                        options.coding?.storageDir,
-                        r.task_key,
-                        publications,
-                      ),
-                    },
+                    publications: confirmedStopPublications(
+                      options.coding?.storageDir,
+                      r.task_key,
+                      publications,
+                    ),
                   }
                 : {}),
               maxSteps: options.limits.maxSteps,
             })
           : (result.text ?? '');
+      if (stopped && result.cause === 'length') {
+        const { outputTokens, source } = budget();
+        options.log.info(
+          `native length stop run_id=${r.run_id} model=${model.model} output_tokens=${outputTokens} source=${source} retries=${result.lengthRetries ?? 0} limit=${ending.forced !== 'none' ? ending.forced : (result.retryLimit ?? '-')}`,
+        );
+      }
       const remaining =
         stopped && result.cause === 'length'
           ? publications.filter((p) => p.outcome !== 'confirmed')
@@ -1354,8 +1355,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                   r.accepted.userId,
                 ],
               );
-              text +=
-                '\nThe original requester can press Resume or reply “continue” in this thread to start a fresh run. Mentioning the assistant with “retry” also works.';
+              text += `\n\n${RETRY_HINT}`;
             }
             await retain(r, text, lock);
             await lock.query('COMMIT');
@@ -1502,6 +1502,48 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )
       ).rowCount === 1
     );
+  }
+  async function admitFailureNotice(
+    r: IdentityRow,
+    actor: string,
+    notice: (retry: boolean) => string,
+  ) {
+    const tx = await options.pool.connect();
+    try {
+      await tx.query('BEGIN');
+      const retry =
+        (await threadOwner(r.task_key, tx))?.run_id === r.run_id &&
+        !r.accepted.files?.length &&
+        !fixRunSlug(r.accepted.eventId) &&
+        !followupId(r.accepted.eventId) &&
+        !(
+          await tx.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+            [r.run_id],
+          )
+        ).rowCount &&
+        !(await hasUncertainPublication(tx, r.task_key)) &&
+        !(await latestStop(tx, r.task_key))?.open;
+      const text = notice(retry);
+      const admitted = !!(
+        await tx.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,'notice:failure',$2,$3) ON CONFLICT DO NOTHING RETURNING action",
+          [r.run_id, actor, digest(text)],
+        )
+      ).rowCount;
+      if (admitted && retry)
+        await tx.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'outstanding:no_answer',$2) ON CONFLICT DO NOTHING",
+          [r.run_id, r.accepted.userId],
+        );
+      await tx.query('COMMIT');
+      return { admitted, text, retry: admitted && retry };
+    } catch (error) {
+      await tx.query('ROLLBACK');
+      throw error;
+    } finally {
+      tx.release();
+    }
   }
   async function thread(
     identity: NativeAgentInput,
@@ -3476,6 +3518,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     senderFor: (r, send) => (r.accepted.mention ? mentionSender(r, r.accepted.mention) : send),
     changeOfferable: async (r, cfg) => (await changeRefusal(r, cfg)) === null,
     retryAllowed: () => !closing,
+    admitFailureNotice,
   });
   const createdAt = new Date();
   let deferredRecovery: NodeJS.Timeout | undefined;

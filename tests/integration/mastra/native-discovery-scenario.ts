@@ -258,7 +258,7 @@ export async function discoveryScenario(c: any) {
       });
       assert.equal(slackBytes.length, posts + 1);
       const text = new URLSearchParams(slackBytes.at(-1)).get('text')!;
-      assert.match(text, /No confirmed answer/);
+      assert.match(text, /^Something went wrong and I couldn’t finish this\./);
       assert.doesNotMatch(text, /Which discovery project/);
       assert.equal(c.calls(), 0);
       return { inference: 0, changedDefinition: 'refused', question: 'withdrawn' };

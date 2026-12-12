@@ -56,7 +56,11 @@ import {
 import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
 import { SLACK_READ_TS } from './generated/slack-messages.js';
 
-const FENCED_NOTICE = 'The assistant is being updated. Try again in a few minutes.';
+const UNAVAILABLE_NOTICES: Record<string, string> = {
+  native_capacity: 'I’m handling too many requests right now. Try again in a few minutes.',
+  native_agent_fenced: 'I’m being updated. Try again in a few minutes.',
+  native_agent_closing: 'I’m restarting. Try again in a minute.',
+};
 
 /** Why a Create MR click started nothing. */
 const CREATE_CHANGE_REFUSALS: Record<string, string> = {
@@ -67,7 +71,7 @@ const CREATE_CHANGE_REFUSALS: Record<string, string> = {
   change_already_started:
     'This thread already has a confirmed plan or a merge request. Mention me here with the change you want.',
   change_stop_outstanding:
-    'An earlier request in this thread stopped without an answer. Resume or stop it first, then press Create MR again.',
+    'An earlier request in this thread stopped without an answer. Press Try again or reply `cancel` first, then press Create MR again.',
   thread_requires_explicit_control:
     'A question or plan in this thread still waits for an answer. Answer or cancel it first, then press Create MR again.',
   task_busy: 'I’m still working in this thread. Press Create MR again when that is done.',
@@ -79,11 +83,11 @@ const CREATE_CHANGE_USED =
 
 function refusalNotice(error: unknown) {
   if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
-    return 'Only the original requester can cancel this stopped request.';
+    return 'Only the person who asked can cancel this.';
   if (error instanceof NativeTransportRefusal && error.code === 'stop_requester_required')
-    return 'Only the original requester can resume this stopped request.';
+    return 'Only the person who asked can try this again.';
   if (error instanceof NativeTransportRefusal && error.code === 'no_outstanding_stop')
-    return 'This stop is no longer available to resume.';
+    return 'There’s nothing here to try again.';
   if (
     (error instanceof NativeAgentRefusal || error instanceof NativeTransportRefusal) &&
     error.code === 'retry_requires_original_files'
@@ -94,9 +98,7 @@ function refusalNotice(error: unknown) {
     error.code === 'retry_source_unavailable'
   )
     return 'I couldn’t recover the original request to retry it. Mention me in a new thread with the full request to start over.';
-  return error instanceof NativeAgentRefusal && error.code === 'native_agent_fenced'
-    ? FENCED_NOTICE
-    : undefined;
+  return error instanceof NativeAgentRefusal ? UNAVAILABLE_NOTICES[error.code] : undefined;
 }
 
 const STEP_MEMBERSHIP_MS = 60_000;
@@ -1412,7 +1414,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     channel: string,
     user: string,
     rootTs: string,
-    text = 'Request refused or unavailable. Continue, cancel, and status are available for active threads. No automatic replay.',
+    text = 'I can’t take this request right now.',
   ) {
     await postEphemeral(installation.slack, { channel, user, thread_ts: rootTs, text }).catch(() =>
       log.warn('native refusal notice unconfirmed; no automatic resend'),
@@ -1623,9 +1625,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             'A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch.',
           thread_requires_explicit_control:
             'A question is waiting in this thread. Answer it or reply `stop`.',
-          native_capacity: 'The agent is at capacity. Try again later.',
-          native_agent_fenced: FENCED_NOTICE,
-          native_agent_closing: 'The agent is stopping. Try again after it restarts.',
+          ...UNAVAILABLE_NOTICES,
         };
         if (!anyParticipant && feedback[error.code])
           await installation.slack.webClient.chat
@@ -1644,6 +1644,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             event.channel,
             decision.request.userId,
             decision.request.rootTs,
+            error.code === 'thread_requires_explicit_mention'
+              ? 'Mention me to continue in this thread.'
+              : undefined,
           );
         return;
       }

@@ -10,10 +10,7 @@
     {
       "prompt": "teal-42",
       "mention": false,
-      "contains": [
-        "This run ended without a final answer",
-        "Mention me in this thread to ask for a summary or another attempt."
-      ],
+      "contains": ["I stopped before writing an answer.", "Press Try again or reply `continue`"],
       "excludes": ["STUB_", "teal-42", "Which colour code"],
       "resume": true,
       "stopped": true

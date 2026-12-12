@@ -742,12 +742,16 @@ const service = createNativeAgentService({
         },
       }
     : {}),
-  ...(phase === 'boundary-busy'
+  ...(phase === 'boundary-busy' || phase === 'boundary-policy'
     ? {
         requestText: async (identity) =>
           originalRequests.get(
             JSON.stringify([buildTaskKey(identity), identity.userId, identity.messageTs]),
           ) ?? null,
+      }
+    : {}),
+  ...(phase === 'boundary-busy'
+    ? {
         messages: {
           thread: async (identity, after, _signal, through) => {
             threadReads.push(after);
@@ -2807,7 +2811,7 @@ try {
         await assert.rejects(service.cancelStop(control, h.runId), /cancel_requester_required/);
         const requester = { ...control, userId: 'UOWNER' };
         await service.cancelStop(requester, h.runId);
-        assert(stopReports.includes('Stopped. Unconfirmed work will not restart or deliver.'));
+        assert(stopReports.includes('Stopped.'));
         await assert.rejects(
           service.start({
             ...requester,
@@ -3154,13 +3158,19 @@ try {
         assert.deepEqual(presented, { notice: 'notice:failure', outcome: 'delivered' });
         assert.equal(gatewayCalls, calls);
         assert.equal(slackBytes.length, posts + 1);
-        assert.match(new URLSearchParams(slackBytes.at(-1)).get('text')!, /No confirmed answer/);
+        const refusedPost = new URLSearchParams(slackBytes.at(-1));
+        assert.match(
+          refusedPost.get('text')!,
+          /^Something went wrong and I couldn’t finish this\. Press Try again/,
+        );
+        assert.match(refusedPost.get('blocks')!, /resume_stopped_request/);
         const inspection = await service.inspect(h.runId, 'UOWNER', h.owner);
         assert.equal(inspection.delivery, null);
         assert.equal(inspection.messageTs, input.messageTs);
         assert.deepEqual(inspection.actions.map((a: any) => a.action).sort(), [
           'ack:notice:failure',
           'notice:failure',
+          'outstanding:no_answer',
         ]);
         const lines = warnings.slice(logged);
         assert(
@@ -3168,7 +3178,23 @@ try {
           JSON.stringify(lines),
         );
         assert(loggedFor(lines, h.runId, 'failure notice'), JSON.stringify(lines));
-        return { runId: h.runId, presented };
+        originalRequests.set(
+          JSON.stringify([buildTaskKey(input), input.userId, input.messageTs]),
+          input.canonicalText,
+        );
+        const click = {
+          ...input,
+          eventId: input.eventId + '-try-again',
+          messageTs: (Date.now() / 1000).toFixed(6),
+        };
+        const fresh = await service.resumeStop(click, h.runId);
+        assert.notEqual(fresh.runId, h.runId);
+        await service.result(fresh.runId, input.userId, fresh.owner);
+        await assert.rejects(
+          service.resumeStop({ ...click, eventId: click.eventId + '-again' }, h.runId),
+          /no_outstanding_stop/,
+        );
+        return { runId: h.runId, presented, retried: fresh.runId };
       } finally {
         afterAdmission = undefined;
         channelModel = null;
@@ -3431,7 +3457,7 @@ try {
       // This suite runs with timeoutMs 5000, under the 90 s reserved for the
       // final answer, so the deadline forces every step to answer.
       const notice =
-        'This run ended without a final answer as its time was running short. Mention me in this thread to ask for a summary or another attempt.\nThe original requester can press Resume or reply “continue” in this thread to start a fresh run. Mentioning the assistant with “retry” also works.';
+        'I ran out of time before I could finish.\n\nPress Try again or reply `continue` to run it again, or reply `cancel` to drop it.';
       assert.equal(result.text, notice);
       const retained = await pool.query(
         'SELECT text, outcome FROM native_agents.deliveries WHERE run_id=$1',
@@ -4208,7 +4234,7 @@ try {
       );
       const posts = () =>
         slackBytes.filter(
-          (b) => b.includes(`thread_ts=${input.rootTs}&`) && b.includes('No%20confirmed%20answer'),
+          (b) => b.includes(`thread_ts=${input.rootTs}&`) && b.includes('Something%20went%20wrong'),
         );
       const before = gatewayCalls;
       await service.recoverInterrupted();

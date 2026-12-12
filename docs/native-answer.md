@@ -290,7 +290,7 @@ settings it was accepted with. Authorization changes apply immediately.
   the answer footer names that model and effort, not the channel's current ones,
   for example `✅ Done · Claude Opus 5.5 High`. A run whose last step had no
   text (for example at its step limit) never delivers its step narration. Its
-  answer is a notice ("This run ended without a final answer…"), plus any
+  answer is a notice naming the cause ("I used all 150 steps before I could finish."), plus any
   publication receipts, and its footer reads `⚠️ Stopped · Claude Opus 5.5 High`
   (the run's `stopped:no-answer` action).
 - **Before execution starts**, a changed hash refuses the run. The admitted

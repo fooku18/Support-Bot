@@ -29,40 +29,18 @@ describe('answer footer', () => {
 });
 
 describe('no-answer notice', () => {
-  const ask = 'Mention me in this thread to ask for a summary or another attempt.';
   it.each([
-    ['step_limit', `This run ended without a final answer after using all of its 80 steps. ${ask}`],
-    ['deadline', `This run ended without a final answer as its time was running short. ${ask}`],
-    ['none', `This run ended without a final answer. ${ask}`],
-    [
-      'length',
-      `This run ended without a final answer because the model's reply reached its output limit. ${ask}`,
-    ],
-  ] as const)('states the facts for %s', (reason, text) => {
+    ['step_limit', 'I used all 80 steps before I could finish.'],
+    ['deadline', 'I ran out of time before I could finish.'],
+    ['none', 'I stopped before writing an answer.'],
+    ['length', 'My answer hit the model’s output limit before I could finish.'],
+  ] as const)('states the cause for %s', (reason, text) => {
     expect(noAnswerNotice({ reason, maxSteps: 80 })).toBe(text);
   });
 });
 
-it('includes the effective cap, retries, recovery budget and confirmed receipts on length', () => {
-  const notice = noAnswerNotice({
-    reason: 'length',
-    maxSteps: 3,
-    length: {
-      model: 'gemini-4-neon',
-      outputTokens: 512,
-      source: 'model',
-      retries: 0,
-      limit: 'step_limit',
-      publications: ['MR !7 confirmed'],
-    },
-  });
-  for (const text of [
-    'gemini-4-neon',
-    '512 tokens',
-    'model limit',
-    'Retries attempted: 0',
-    'the step limit',
-    'MR !7 confirmed',
-  ])
-    expect(notice).toContain(text);
+it('lists confirmed publications on length', () => {
+  expect(noAnswerNotice({ reason: 'length', maxSteps: 3, publications: ['MR !7 confirmed'] })).toBe(
+    'My answer hit the model’s output limit before I could finish.\nConfirmed publications:\nMR !7 confirmed',
+  );
 });

@@ -354,6 +354,18 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
   });
 
+  it('asks the requester for a mention when an unmentioned reply needs one', async () => {
+    const { send, postMessage, postEphemeral, responses } = await setup();
+    responses.set('/agents/followup', () =>
+      Response.json({ error: 'thread_requires_explicit_mention' }, { status: 409 }),
+    );
+    await send('do that again', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'Mention me to continue in this thread.' }),
+    );
+  });
+
   it('marks a correction the running task took and starts no presentation for it', async () => {
     const { send, calls, postMessage, responses, installation } = await setup();
     responses.set('/agents/start', () =>
@@ -616,7 +628,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
   });
 
-  it('names the deploy fence on intake and keeps other unavailable responses generic', async () => {
+  it('names the deploy fence and capacity on intake and keeps other unavailable responses generic', async () => {
     const { send, responses, postEphemeral } = await setup();
     responses.set('/agents/start', () =>
       Response.json({ error: 'native_agent_fenced' }, { status: 503 }),
@@ -624,16 +636,23 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await send('<@UBOT> check the build');
     expect(postEphemeral).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        text: 'The assistant is being updated. Try again in a few minutes.',
+        text: 'I’m being updated. Try again in a few minutes.',
+      }),
+    );
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'native_capacity' }, { status: 409 }),
+    );
+    await send('<@UBOT> check the build');
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: 'I’m handling too many requests right now. Try again in a few minutes.',
       }),
     );
     for (const body of [JSON.stringify({ error: 'native_agent_closing' }), 'bad gateway']) {
       responses.set('/agents/start', () => new Response(body, { status: 503 }));
       await send('<@UBOT> check the build');
       expect(postEphemeral).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          text: expect.stringContaining('Request refused or unavailable'),
-        }),
+        expect.objectContaining({ text: 'I can’t take this request right now.' }),
       );
     }
   });
@@ -1168,7 +1187,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postEphemeral).toHaveBeenCalledWith(
       expect.objectContaining({
         user: 'U2',
-        text: 'Only the original requester can resume this stopped request.',
+        text: 'Only the person who asked can try this again.',
       }),
     );
     expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
@@ -1246,7 +1265,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['change_offer_unavailable', /no longer offers a merge request/],
       ['change_unavailable', /can’t create merge requests in this channel/],
       ['change_already_started', /already has a confirmed plan or a merge request/],
-      ['change_stop_outstanding', /Resume or stop it first/],
+      ['change_stop_outstanding', /Press Try again or reply `cancel` first/],
       ['thread_requires_explicit_control', /still waits for an answer/],
       ['task_busy', /still working in this thread/],
       ['something_else', /could not be started/],
