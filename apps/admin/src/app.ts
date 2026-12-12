@@ -75,8 +75,7 @@ import {
   type ToolKind,
 } from './generated/tool-kinds.js';
 import { analyticsPage } from './views/analytics.js';
-import { currentStatus, mcpDetailPage, mcpList, toolChanges } from './views/mcp.js';
-import { workspaceOptions } from './views/pages.js';
+import { currentStatus, mcpDetailPage, toolChanges } from './views/mcp.js';
 import { readinessMessage } from './mcp-readiness.js';
 import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
@@ -88,13 +87,17 @@ import {
   channelsPage,
   channelToolsPage,
   configPage,
+  connectionPage,
+  connectionsOptions,
+  connectionsPage,
   defaultsPage,
   loginPage,
   messagePage,
+  newConnectionPage,
   overviewPage,
   tokensPage,
-  toolsPage,
   workspacesPage,
+  type ChannelSummary,
   type ChannelToolsView,
   type ModelView,
   type OverviewView,
@@ -1509,20 +1512,41 @@ export function createApp(deps: AppDeps): AdminApp {
           botToken === null
             ? { rows: [], fetchedAt: null, error: null }
             : await directory.channels(teamId, botToken, req.query.get('refresh') === '1');
+        const stored = await store.listChannels(teamId);
+        const withTools = new Set([
+          ...(await store.listChannelTools(teamId)).map((row) => row.channelId),
+          ...((await store.mcp.enabled()) ? await store.mcp.listDetails(teamId) : []).flatMap(
+            (detail) => detail.channels,
+          ),
+        ]);
+        const summaries = new Map<string, ChannelSummary>();
+        for (const row of stored) {
+          const settings = await store.channelSettings(teamId, row.channelId);
+          summaries.set(row.channelId, {
+            newThreads: settings.newThreads,
+            ownInstructions: settings.prompt !== null,
+            ownModel: [
+              settings.model,
+              settings.effort,
+              settings.planningModel,
+              settings.codingModel,
+            ].some((value) => value !== null),
+            hasTools: withTools.has(row.channelId),
+          });
+        }
         htmlPage(
           res,
-          channelsPage(
-            await pageContext(session),
-            installation,
-            await store.listChannels(teamId),
-            live,
-          ),
+          channelsPage(await pageContext(session), installation, stored, live, summaries),
         );
         return;
       }
       const toolsPath = `/workspaces/${teamId}/tools`;
       /** Tool forms report validation and compile refusals as a notice on the page. */
-      const toolForm = async (path: string, action: () => string | Promise<string>) => {
+      const toolForm = async (
+        path: string,
+        action: () => string | Promise<string>,
+        errorPath = path,
+      ) => {
         try {
           back(path, 'ok', await action());
         } catch (err) {
@@ -1533,7 +1557,7 @@ export function createApp(deps: AppDeps): AdminApp {
             err instanceof HttpError
           ) {
             if (err instanceof StoreError && err.status >= 500) throw err;
-            back(path, 'err', err.message);
+            back(errorPath, 'err', err.message);
             return;
           }
           throw err;
@@ -1546,23 +1570,21 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && !session.admin)
           throw new HttpError(401, 'sign in to manage MCP servers');
         await requireEnabled();
-        const base = `/workspaces/${teamId}/mcp-servers`,
-          id = parts[3],
-          url = id ? `${base}/${id}` : base;
-        const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers');
-        options.crumbs = [...options.crumbs!, ['Connections', `/workspaces/${teamId}/tools`]];
-        if (req.method === 'GET' && parts.length <= 4) {
-          const context = await pageContext(session);
+        const id = parts[3],
+          url = `/workspaces/${teamId}/mcp-servers/${id}`;
+        if (req.method === 'GET' && parts.length === 3) {
+          redirect(res, toolsPath);
+          return;
+        }
+        if (req.method === 'GET' && parts.length === 4) {
           htmlPage(
             res,
-            id
-              ? mcpDetailPage(
-                  context,
-                  await store.mcp.detail(teamId, id),
-                  await store.listChannels(teamId),
-                  options,
-                )
-              : mcpList(context, installation, await store.mcp.listDetails(teamId), options),
+            mcpDetailPage(
+              await pageContext(session),
+              await store.mcp.detail(teamId, id!),
+              await store.listChannels(teamId),
+              connectionsOptions(installation, 'MCP servers'),
+            ),
           );
           return;
         }
@@ -1574,11 +1596,11 @@ export function createApp(deps: AppDeps): AdminApp {
           const action = parts[4];
           try {
             const message = await saveMcpForm(store, actor, teamId, id, action, req.body);
-            back(action === 'delete' ? base : url, 'ok', message);
+            back(id === undefined || action === 'delete' ? toolsPath : url, 'ok', message);
           } catch (error) {
             if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
             if (error instanceof StoreError && error.status >= 500) throw error;
-            back(url, 'err', error.message);
+            back(id === undefined ? `${toolsPath}/new?kind=mcp` : url, 'err', error.message);
           }
           return;
         }
@@ -1588,13 +1610,41 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'GET' && parts.length === 3) {
           htmlPage(
             res,
-            toolsPage(
+            connectionsPage(
               await pageContext(session),
               installation,
               await store.listToolInstances(teamId),
               new Map((await store.listToolStatuses()).map((row) => [row.instanceId, row])),
               await store.listChannelTools(teamId),
-              await store.listChannels(teamId),
+              (await store.mcp.enabled()) ? await store.mcp.listDetails(teamId) : null,
+            ),
+          );
+          return;
+        }
+        if (req.method === 'GET' && parts[3] === 'new' && parts.length === 4) {
+          if (session.admin === null)
+            throw new HttpError(401, 'sign in to manage tool connections');
+          const kind = req.query.get('kind') ?? '';
+          if (!isToolKind(kind) && !(kind === 'mcp' && (await store.mcp.enabled())))
+            throw new HttpError(404, 'not found');
+          htmlPage(res, newConnectionPage(await pageContext(session), installation, kind));
+          return;
+        }
+        if (req.method === 'GET' && parts[3] !== undefined && parts.length === 4) {
+          const instance = await requireTeamInstance(teamId, parts[3]);
+          const users = new Set(
+            (await store.listChannelTools(teamId))
+              .filter((row) => row.instanceId === instance.id)
+              .map((row) => row.channelId),
+          );
+          htmlPage(
+            res,
+            connectionPage(
+              await pageContext(session),
+              installation,
+              instance,
+              (await store.listToolStatuses()).find((row) => row.instanceId === instance.id),
+              (await store.listChannels(teamId)).filter((row) => users.has(row.channelId)),
             ),
           );
           return;
@@ -1630,45 +1680,54 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && session.admin === null)
           throw new HttpError(401, 'sign in to manage tool connections');
         if (req.method === 'POST' && parts.length === 3) {
-          await toolForm(toolsPath, async () => {
-            const kind = String(req.body.kind ?? '');
-            if (!isToolKind(kind)) throw new HttpError(400, 'unknown tool kind');
-            const { instance, document } = await store.createToolInstance(actor, teamId, {
-              kind,
-              label: req.body.label,
-              host: String(req.body.host ?? '').trim() || undefined,
-              settings: settingsFromForm(kind, req.body),
-              credential: credentialFromForm(kind, req.body),
-            });
-            return `${instance.label} created (config v${document.version}).`;
-          });
+          const kind = String(req.body.kind ?? '');
+          await toolForm(
+            toolsPath,
+            async () => {
+              if (!isToolKind(kind)) throw new HttpError(400, 'unknown tool kind');
+              const { instance } = await store.createToolInstance(actor, teamId, {
+                kind,
+                label: req.body.label,
+                host: String(req.body.host ?? '').trim() || undefined,
+                settings: settingsFromForm(kind, req.body),
+                credential: credentialFromForm(kind, req.body),
+              });
+              return `${instance.label} added.`;
+            },
+            isToolKind(kind) ? `${toolsPath}/new?kind=${kind}` : toolsPath,
+          );
           return;
         }
         const id = parts[3];
         if (req.method === 'POST' && id !== undefined && parts.length <= 5) {
           const instance = await requireTeamInstance(teamId, id);
           const action = parts[4];
-          await toolForm(toolsPath, async () => {
-            if (action === 'delete') {
-              const document = await store.deleteToolInstance(actor, id);
-              return `${instance.label} deleted (config v${document.version}).`;
-            }
-            if (action === 'status') {
-              const status = req.body.status === 'enabled' ? 'enabled' : 'disabled';
-              const { document } = await store.updateToolInstance(actor, id, { status });
-              return `${instance.label} ${status} (config v${document.version}).`;
-            }
-            if (action !== undefined) throw new HttpError(404, 'not found');
-            const { document } = await store.updateToolInstance(actor, id, {
-              label: req.body.label,
-              host: String(req.body.host ?? '').trim() || null,
-              settings: settingsFromForm(instance.kind, req.body),
-              credential: credentialFromForm(instance.kind, req.body),
-              keepStoredTokens: true,
-              ...(kindTakesNote(instance.kind) ? { note: req.body.note ?? '' } : {}),
-            });
-            return `${instance.label} saved (config v${document.version}).`;
-          });
+          const instancePath = `${toolsPath}/${id}`;
+          await toolForm(
+            action === 'delete' ? toolsPath : instancePath,
+            async () => {
+              if (action === 'delete') {
+                await store.deleteToolInstance(actor, id);
+                return `${instance.label} deleted.`;
+              }
+              if (action === 'status') {
+                const status = req.body.status === 'enabled' ? 'enabled' : 'disabled';
+                await store.updateToolInstance(actor, id, { status });
+                return `${instance.label} turned ${status === 'enabled' ? 'on' : 'off'}.`;
+              }
+              if (action !== undefined) throw new HttpError(404, 'not found');
+              await store.updateToolInstance(actor, id, {
+                label: req.body.label,
+                host: String(req.body.host ?? '').trim() || null,
+                settings: settingsFromForm(instance.kind, req.body),
+                credential: credentialFromForm(instance.kind, req.body),
+                keepStoredTokens: true,
+                ...(kindTakesNote(instance.kind) ? { note: req.body.note ?? '' } : {}),
+              });
+              return `${instance.label} saved.`;
+            },
+            instancePath,
+          );
           return;
         }
       }

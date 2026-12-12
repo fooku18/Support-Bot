@@ -350,7 +350,7 @@ token is wrong, expired or revoked.
 
 ## 3. Create the instance in the admin UI
 
-On the workspace's **Connections** page, create an instance of kind **GitLab**:
+On the workspace's **Connections** page, choose **GitLab** and press **Add connection**:
 
 - a label (the model sees it, e.g. `GitLab (test group)`),
 - the host, e.g. `gitlab.example.com`, without a scheme or port,
@@ -383,8 +383,8 @@ recreating the stack and follow the
 
 ## 5. Check readiness
 
-Within seconds of saving, the workspace's Connections page shows the instance `ready`, or a
-failure category. The runtime re-probes every `TOOL_INSTANCE_PROBE_MS`
+Within seconds of saving, the workspace's Connections page shows the connection without a
+problem, or **Not working** with a failure category. The runtime re-probes every `TOOL_INSTANCE_PROBE_MS`
 (default 5 minutes) and after every change. Then ask the bot in an assigned
 channel, e.g. "@bot list the open merge requests in group/project".
 
@@ -395,7 +395,7 @@ channel, e.g. "@bot list the open merge requests in group/project".
    With `CODING_MR_MENTIONS=on`, rotate the existing token instead of
    creating another one ([why](#gitlab-mentions)). Rotation revokes the old
    token at once, so replace the credential (step 2) right after it.
-2. Replace the credential on the instance's edit form in the admin UI. The
+2. Replace the credential on the connection's page in the admin UI. The
    credential version goes up; no restart is needed.
 3. Check readiness on the workspace's Connections page, then revoke the old token in GitLab.
 

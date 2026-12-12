@@ -4,8 +4,8 @@ Use remote MCP servers to give a channel access to selected read tools over HTTP
 
 ## Connect a server
 
-1. Open the workspace's **Connections** page, select **MCP servers**, and choose **Add MCP server**. Enter a label, a stable slug for model calls, the public HTTPS endpoint on port 443, and a read-only Bearer token of at least 16 characters without whitespace.
-2. Open the server to inspect DNS, public address, TLS, authentication, initialization and tool listing. The runtime refreshes discovery periodically. A failed server offers no tools. The channel can still answer using its other resources.
+1. Open the workspace's **Connections** page, pick **MCP server** next to **Add connection** and press it. Enter a label, a stable slug for model calls, the public HTTPS endpoint on port 443, and a read-only Bearer token of at least 16 characters without whitespace.
+2. Open the server from **Connections** to see whether it works. Its page names a failed check: DNS, public address, TLS, authentication, initialization or tool listing. The slug is fixed when the server is added. The runtime refreshes discovery periodically. A failed server offers no tools. The channel can still answer using its other resources.
 3. Choose permissions and press **Save permissions**. **Custom** starts empty and lets you select exact tools, including unannotated tools. **Auto** includes current and future tools marked read-only, except those you uncheck. Auto trusts the server’s annotations. Use a token scoped to reads.
 4. Open the channel’s page, tick the server (marked **MCP**) under **What the assistant can use**, and press **Save changes**. A channel can use up to 16 servers. **Used by** on the server page shows which channels have saved that assignment. If someone else changed the channel meanwhile, the page comes back with the current selection; tick the server again and save.
 

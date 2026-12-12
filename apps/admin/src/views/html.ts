@@ -295,6 +295,10 @@ margin:-4px -6px -6px 0}
 .row-pick select{flex:1 1 200px;min-width:0}
 .empty{padding:28px 16px;text-align:center;color:var(--text-3);font-size:13px;margin:0;max-width:none}
 a.row-go{color:inherit;text-decoration:none}
+.row-link::after{content:'';position:absolute;inset:0}
+.row:has(.row-link) form{position:relative;z-index:1}
+.row-side.chips{flex:1 0 100%;flex-wrap:wrap;padding-left:44px}
+.chip{padding:1px 8px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--text-2);white-space:nowrap}
 .row-details{border-top:1px solid var(--border)}
 .row-details:first-child{border-top:0}
 .row-details>summary{border-top:0;cursor:pointer;list-style:none}
@@ -487,6 +491,7 @@ textarea{min-height:160px;font-size:13px}
 .row-title{font-size:13px}
 .row-actions{flex:none;margin:0}
 .row-side:has(.state){flex:none;padding-left:0;justify-content:flex-end;text-align:right}
+.row-side.chips{flex:0 1 auto;padding-left:0;justify-content:flex-end}
 .row-side .state{align-items:flex-end}
 .row:has(>.row-pick){flex-wrap:wrap}
 .menu-item{min-height:36px;font-size:13px}
@@ -637,7 +642,7 @@ export interface PageOptions {
   /** The workspace the page belongs to, and which of its pages it is. */
   workspace?: {
     installation: Installation;
-    page: 'channels' | 'tools' | 'mcp-servers' | 'defaults' | null;
+    page: 'channels' | 'tools' | 'defaults' | null;
   };
   /** Links above the heading, outermost first. */
   crumbs?: Array<[label: string, href: string]>;
@@ -769,9 +774,7 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
               >
               <a
                 href="/workspaces/${scope.teamId}/tools"
-                ${current(
-                  options.workspace?.page === 'tools' || options.workspace?.page === 'mcp-servers',
-                )}
+                ${current(options.workspace?.page === 'tools')}
                 class="sb-link"
                 >${icon('tools')}<span class="sb-label">Connections</span></a
               >

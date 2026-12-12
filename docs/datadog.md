@@ -98,7 +98,7 @@ a drop-in replacement: same variable, same header, no code change.
 
 ## 2. Create the instance in the admin UI
 
-On the workspace's **Connections** page, create an instance of kind **Datadog**:
+On the workspace's **Connections** page, choose **Datadog** and press **Add connection**:
 a label (the model sees it, e.g. `Datadog (prod)`), the site (e.g.
 `datadoghq.eu`; the runtime derives the endpoint, a URL or unknown site is
 refused), the toolsets (`all` by default), optional **tools to deny** (exact
@@ -130,8 +130,8 @@ For application restarts, follow the [deployment runbook](production-recovery.md
 
 ## 4. Check readiness
 
-Within seconds of saving, the workspace's Connections page shows the instance `ready` with its
-catalog size, or the failure category. The runtime's `/readyz` lists the
+Within seconds of saving, the workspace's Connections page shows the connection without a
+problem, or **Not working** with the failure category. The runtime's `/readyz` lists the
 instance with the site and endpoint, the server version, `tools` (the allowed
 names), `excludedTools`, `toolCatalogHash` and a `credentialFingerprint`.
 Readiness is re-checked after every change, every `TOOL_INSTANCE_PROBE_MS`

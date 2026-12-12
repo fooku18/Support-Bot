@@ -88,7 +88,7 @@ instance's site and reports a mismatch (`site_mismatch`).
 
 ## 4. Create the instance in the admin UI
 
-On the workspace's **Connections** page, create an instance of kind **Atlassian**:
+On the workspace's **Connections** page, choose **Jira/Confluence** and press **Add connection**:
 
 - label, e.g. `Jira/Confluence (example)` (the model sees it),
 - site: `example.atlassian.net`,
@@ -121,8 +121,8 @@ For application restarts, follow the [deployment runbook](production-recovery.md
 
 ## 6. Check readiness
 
-Within seconds of saving, the workspace's Connections page shows the instance `ready` (or the
-failing product with a category such as `invalid_auth`). The runtime re-probes
+Within seconds of saving, the workspace's Connections page shows the connection without a
+problem, or **Not working** with the failing product and a category such as `invalid_auth`. The runtime re-probes
 every `TOOL_INSTANCE_PROBE_MS` (default 5 minutes) and after every change.
 Check Jira and Confluence separately. A ready Jira probe permits Jira reads even if the Confluence spaces probe reports `insufficient_scope`. The five-turn gateway scenario needs both products and searchable fixtures.
 Then mention the bot in an assigned channel, e.g. "@bot find the Jira issue
