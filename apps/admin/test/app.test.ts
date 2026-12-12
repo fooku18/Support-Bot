@@ -2126,7 +2126,12 @@ describe('admin app', () => {
       expect(await page()).not.toContain('name="mcpFingerprint"');
       await store.mcp.switch('fixture', true);
       const rendered = await page();
-      expect(rendered.split('Same &amp; label <span class="badge">MCP</span>')).toHaveLength(3);
+      for (const slug of ['first', 'second'])
+        expect(rendered).toMatch(
+          new RegExp(
+            `Same &amp; label <span class="id muted">${slug}</span>\\s*<span class="badge">MCP</span>`,
+          ),
+        );
       const csrf = /name="csrf" value="([^"]+)"/.exec(rendered)![1]!;
       const fingerprint = (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint;
       expect(rendered).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
@@ -2393,7 +2398,9 @@ describe('admin app', () => {
       ).toMatchObject({ autoReplies: false, newThreads: true });
       const repliesPage = await page(channelPath);
       expect(repliesPage).toContain('Saved.');
-      expect(repliesPage).toContain('The assistant answers mentions and every new message here.');
+      expect(repliesPage).toContain(
+        'The assistant answers mentions and new top-level messages here.',
+      );
       expect(repliesPage).toMatch(/name="autoReplies"\s+\/>[\s\S]*name="newThreads"\s+checked/);
       expectNoSecret(channelPage);
 
@@ -2445,7 +2452,7 @@ describe('admin app', () => {
         return { cookie, page, fields };
       };
 
-      const browserBody = (html: string, prompt: string): Array<[string, string]> => {
+      const browserBody = (html: string, prompt?: string): Array<[string, string]> => {
         const start = html.indexOf('id="channel">');
         const form = html.slice(start, html.indexOf('</form>', start));
         const text = (value: string) =>
@@ -2463,7 +2470,15 @@ describe('admin app', () => {
         )) {
           const name = attr(element, 'name');
           if (name === undefined) continue;
-          if (element.startsWith('<textarea')) body.push([name, prompt]);
+          if (element.startsWith('<textarea'))
+            body.push([
+              name,
+              prompt ??
+                text(element.slice(element.indexOf('>') + 1, -'</textarea>'.length)).replace(
+                  /^\n/,
+                  '',
+                ),
+            ]);
           else if (element.startsWith('<select')) {
             const options = [...element.matchAll(/<option\b[^>]*>/g)].map(([tag]) => tag);
             const chosen = options.find((tag) => /\sselected\b/.test(tag)) ?? options[0]!;
@@ -2531,6 +2546,31 @@ describe('admin app', () => {
         ]);
       });
 
+      it('keeps instructions someone else saved when a stale Save left them unedited', async () => {
+        await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page();
+        await store.setChannelSettings(
+          'other',
+          'T0TEAM1',
+          'C0GENERAL',
+          (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          { prompt: 'Their <instructions>.' },
+          null,
+        );
+        const untick = (body: Array<[string, string]>) =>
+          body.filter(([name, value]) => !(name === 'autoReplies' && value === 'on'));
+        const conflict = await post(cookie, untick(browserBody(stale)));
+        expect(conflict.status).toBe(409);
+        const rendered = await conflict.text();
+        expect(rendered).toContain('Their &lt;instructions&gt;.</textarea');
+        expect((await post(cookie, untick(browserBody(rendered)))).status).toBe(303);
+        expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+          prompt: 'Their <instructions>.',
+          autoReplies: false,
+        });
+      });
+
       it('offers one connection as a checkbox and several as a select, and keeps a turned-off one', async () => {
         await setup();
         const { cookie, page, fields } = await signIn();
@@ -2586,8 +2626,19 @@ describe('admin app', () => {
         const html = await page();
         expect(html).toContain('Channel turned off.');
         expect(html).toContain('stays quiet while it is off');
-        expect(html).toContain('>Turn on</button>');
         expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(false);
+        const turnOn = [
+          ...html
+            .slice(0, html.indexOf('>Turn on</button>'))
+            .matchAll(/<form class="inline" method="post" action="([^"]+)">([\s\S]*?)(?=<form|$)/g),
+        ].at(-1)!;
+        const fieldsOf = Object.fromEntries(
+          [...turnOn[2]!.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map(([, n, v]) => [n!, v!]),
+        );
+        expect(fieldsOf).toMatchObject({ enabled: 'true' });
+        const on = await form(turnOn[1]!, fieldsOf, cookie);
+        expect(on.headers.get('location')).toBe(ui);
+        expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
       });
     });
   });

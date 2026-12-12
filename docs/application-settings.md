@@ -82,15 +82,15 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    only an invitation after the bot was removed turns a channel that is not
    shared on again.
 3. Open the channel. Its page is one form with one **Save changes**: **When
-   the assistant answers** (automatic thread replies are on, answering every
-   new message is off), **What the assistant can use** (tick a connection per
+   the assistant answers** (automatic thread replies are on, answering new
+   top-level messages is off), **What the assistant can use** (tick a connection per
    kind and the MCP servers it needs; a kind with several connections offers
    a list; kinds without a connection are not listed), **Instructions** and
    **Model**. Connections are created on the workspace's **Connections**
    page. Without tools the bot answers from the thread and its instructions
    only. A Save that someone else's change overtook, or that was refused,
-   shows the page again with your instructions kept and everything else at
-   the current settings; check it and save again. Only the tools you changed
+   shows the page again with the instructions you edited kept and everything
+   else at the current settings; check it and save again. Only the tools you changed
    are written, so a tool someone assigned meanwhile stays.
 4. The same page holds the channel's webhooks, **Turn off** or **Turn on**,
    **Mark as test channel**, and for administrators **Reset channel**, each

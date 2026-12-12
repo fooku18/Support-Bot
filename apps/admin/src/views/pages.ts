@@ -1180,7 +1180,7 @@ function readBack(channel: Channel, view: ChannelToolsView): string {
   const when = listed([
     'mentions',
     ...(view.autoReplies ? ['follow-ups'] : []),
-    ...(view.newThreads ? ['every new message'] : []),
+    ...(view.newThreads ? ['new top-level messages'] : []),
   ]);
   const count = view.tools.length + (view.mcp?.serverIds.length ?? 0);
   const tools = count === 0 ? 'no tools' : count === 1 ? '1 tool' : `${count} tools`;
@@ -1223,6 +1223,12 @@ function kindChoice(
     name="was_${name}"
     value="${assigned?.instanceId ?? 'none'}"
   />`;
+  if (assigned !== undefined && !options.some((row) => row.id === assigned.instanceId))
+    return html`<div class="choice">
+      <div class="choice-main">
+        ${text}<span class="choice-sub">${assigned.label}</span>${problem}
+      </div>
+    </div>`;
   if (options.length === 0) return html``;
   const selected = assigned?.instanceId ?? null;
   const optionText = (row: ToolInstance) =>
@@ -1261,7 +1267,11 @@ function kindChoice(
   </div>`;
 }
 
-function mcpChoice(server: McpDetail, assigned: boolean): Raw {
+function mcpChoice(
+  server: McpDetail,
+  assigned: boolean,
+  binding: { ready: boolean; detail: string | null } | undefined,
+): Raw {
   const status = currentStatus(server);
   const tools =
     server.server.mode === 'custom'
@@ -1276,9 +1286,22 @@ function mcpChoice(server: McpDetail, assigned: boolean): Raw {
   return html`<div class="choice">
     <input type="checkbox" id="${name}" name="${name}" value="on" ${assigned ? 'checked' : ''} />
     <label class="choice-main" for="${name}">
-      <span class="choice-title">${server.server.label} <span class="badge">MCP</span></span>
+      <span class="choice-title"
+        >${server.server.label} <span class="id muted">${server.server.slug}</span>
+        <span class="badge">MCP</span></span
+      >
       <span class="choice-sub">${tools.length > 0 ? tools.join(', ') : 'No tools enabled.'}</span>
-      ${assigned && status?.ready !== true ? choiceProblem(readinessMessage(status)) : ''}
+      ${
+        !assigned
+          ? ''
+          : binding !== undefined
+            ? binding.ready
+              ? ''
+              : choiceProblem(binding.detail)
+            : status?.ready !== true
+              ? choiceProblem(readinessMessage(status))
+              : ''
+      }
     </label>
   </div>`;
 }
@@ -1384,7 +1407,11 @@ export function channelToolsPage(
       ? []
       : mcp.servers.map((server) => {
           const assigned = mcp.serverIds.includes(server.server.id);
-          return mcpChoice(server, assigned);
+          return mcpChoice(
+            server,
+            assigned,
+            view.compiled?.mcpServers?.find((row) => row.id === server.server.id),
+          );
         });
   const prompt = view.draftPrompt ?? view.prompt.channel ?? '';
   const name = `#${channel.name || channel.channelId}`;
@@ -1396,6 +1423,7 @@ export function channelToolsPage(
       <form method="post" action="${base}/tools" id="channel">
         ${csrfField(context.csrf)}
         <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
+        <input type="hidden" name="was_prompt" value="${view.prompt.channel ?? ''}" />
         ${mcp === undefined ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
         <section class="card" id="answers">
           <div class="card-h">
@@ -1411,9 +1439,10 @@ export function channelToolsPage(
             ${toggle(
               'newThreads',
               view.newThreads,
-              'Every new message in the channel',
-              html`For alert channels. Messages from people always count; messages from bots only
-                for the trusted bot senders under
+              'New top-level messages in the channel',
+              html`For alert channels. A new message in the channel itself, not a reply in an
+                existing thread, can start an answer without a mention. Messages from people count;
+                messages from bots only for the trusted bot senders under
                 <a href="${workspacePath}/defaults">Defaults</a>.`,
             )}
           </div>

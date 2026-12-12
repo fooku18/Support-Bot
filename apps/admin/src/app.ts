@@ -543,6 +543,8 @@ export function createApp(deps: AppDeps): AdminApp {
   const parseRoleKey = (value: unknown): string | null | undefined =>
     value === undefined ? undefined : parseModelKey(value);
 
+  const lineEnds = (value: string): string => value.replace(/\r\n?/g, '\n');
+
   const parseToggle = (value: unknown): boolean | undefined =>
     value === undefined ? undefined : value === 'on';
 
@@ -1827,7 +1829,11 @@ export function createApp(deps: AppDeps): AdminApp {
               `${message} Your instructions are kept; everything else shows the current settings. Check and save again.`,
             );
             await channelPage(
-              typeof body.prompt === 'string' ? { draftPrompt: body.prompt } : {},
+              typeof body.prompt === 'string' &&
+                (typeof body.was_prompt !== 'string' ||
+                  lineEnds(body.prompt) !== lineEnds(body.was_prompt))
+                ? { draftPrompt: body.prompt }
+                : {},
               err instanceof HttpError || err instanceof StoreError
                 ? err.status
                 : err instanceof CompileError
