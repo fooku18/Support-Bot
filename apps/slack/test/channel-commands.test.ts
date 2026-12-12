@@ -14,6 +14,7 @@ import {
   splitPrompt,
   receiptBlocks,
 } from '../src/channel-commands.js';
+import { withoutTrailingAttribution } from '../src/generated/channel-commands.js';
 import type { Installation } from '../src/installations.js';
 import { handleEnvelope } from '../src/receiver.js';
 function setup() {
@@ -413,7 +414,10 @@ describe('written feedback', () => {
     const send = async (text: string) => {
       request.mockClear();
       await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
-      return (request.mock.calls[0]?.[1] as { text: string }).text;
+      const sent = (request.mock.calls[0]?.[1] as { text: string }).text;
+      // The admin classifies the sent text again: it must find nothing left to remove.
+      expect(withoutTrailingAttribution(sent)).toBe(sent);
+      return sent;
     };
     // Only the attribution pushes the message over the limit: the whole draft is kept.
     const fits = '<@UBOT> !feedback '.padEnd(15995, 'x');
@@ -421,12 +425,14 @@ describe('written feedback', () => {
     // Over the limit without it: cut, and no part of the attribution is left.
     const long = '<@UBOT> !feedback '.padEnd(17000, 'x');
     expect(await send(long + attribution)).toBe(long.slice(0, 16000));
-    // Two attributions: the admin removes the last one only, so none is removed here.
-    // The first attribution fits below the limit; only the second crosses it.
-    const twice = '<@UBOT> !feedback '.padEnd(15970, 'x') + ' *Sent using* <@UAPP>' + attribution;
-    expect(twice.length).toBeGreaterThan(16000);
-    expect(twice.indexOf(attribution)).toBeLessThan(16000);
-    expect(await send(twice)).toBe(twice.slice(0, 16000));
+    // Without an app attribution, the cut ends right after text the person
+    // wrote that looks like one: its `>` goes, so the admin keeps it as text.
+    const literal = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
+    expect(literal).toHaveLength(16000);
+    expect(await send(literal + ' more')).toBe(literal.slice(0, -1));
+    // Two attributions: only the app's own last one is removed.
+    const twice = '<@UBOT> !feedback '.padEnd(15970, 'x') + ' *Sent using* <@UAPP>';
+    expect(await send(twice + attribution)).toBe(twice.slice(0, -1));
   });
 
   it('opens the prefilled form only from the private entry in its channel', async () => {

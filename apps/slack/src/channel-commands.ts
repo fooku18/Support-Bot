@@ -181,15 +181,18 @@ export function configureModal(draft: Draft): unknown {
 const COMMAND_TEXT_MAX = 16000;
 function boundedText(text: string): string {
   if (text.length <= COMMAND_TEXT_MAX) return text;
-  // The attribution of a Slack app ends the message: remove it before the cut,
-  // which would leave a fragment of it in the draft. Keep it when the rest ends
-  // with another one, because the admin removes exactly one.
-  const body = withoutTrailingAttribution(text);
-  if (withoutTrailingAttribution(body) === body) text = body;
-  if (text.length <= COMMAND_TEXT_MAX) return text;
-  let end = COMMAND_TEXT_MAX;
-  if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
-  return text.slice(0, end);
+  // The admin classifies what is sent again and removes one trailing Slack app
+  // attribution. Remove the message's own attribution here, before the cut, so
+  // no fragment of it is left. If the cut text still ends like an attribution
+  // (text the person wrote), drop its closing `>`, so the admin removes nothing.
+  let cut = withoutTrailingAttribution(text);
+  if (cut.length > COMMAND_TEXT_MAX) {
+    let end = COMMAND_TEXT_MAX;
+    if (/[\uD800-\uDBFF]/.test(cut[end - 1]!)) end--;
+    cut = cut.slice(0, end);
+  }
+  if (withoutTrailingAttribution(cut) !== cut) cut = cut.trimEnd().slice(0, -1);
+  return cut;
 }
 /** An admin refusal is shown as is; an upstream failure only as a retry hint. */
 const refusal = (error: unknown): string | null =>
