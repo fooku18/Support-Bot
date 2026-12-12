@@ -38,6 +38,7 @@ function fixture(
   policyCurrent: () => Promise<boolean> = async () => true,
   answerable?: () => Promise<boolean>,
   admitFailureNotice?: Parameters<typeof createNativeAgentDelivery>[3]['admitFailureNotice'],
+  authorize: () => Promise<unknown> = async () => ({}),
 ) {
   const actions: unknown[][] = [];
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
@@ -81,7 +82,7 @@ function fixture(
       publicationReceipts: async () => inspection.publications ?? [],
     } as never,
     {
-      authorize: async () => ({}),
+      authorize,
       recipient: async () => ({ modelPolicy: { models: [] } }),
       policyCurrent,
     } as never,
@@ -188,6 +189,30 @@ describe('native presentation', () => {
       );
     },
   );
+
+  it('keeps the stop of a posted failure notice when the check after the post fails', async () => {
+    const admit = vi.fn(
+      async (_r: unknown, _actor: string, notice: (retry: boolean) => string) => ({
+        admitted: true,
+        text: notice(true),
+        retry: true,
+      }),
+    );
+    let posted = false;
+    const authorize = async () => {
+      if (posted) throw Object.assign(new Error('connect ECONNREFUSED'), { notSent: true });
+      return {};
+    };
+    const f = fixture({ active: false }, undefined, undefined, admit, authorize);
+    const send = vi.fn<NativeAgentSender>(async () => {
+      posted = true;
+      return { ts: '1794866400.000400' };
+    });
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      outcome: 'uncertain',
+    });
+    expect(f.actions).toEqual([]);
+  });
 
   it('posts a failure notice without Try again when no stop is recorded, and nothing twice', async () => {
     const notices: string[] = [];

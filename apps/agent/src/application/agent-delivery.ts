@@ -476,13 +476,15 @@ export function createNativeAgentDelivery(
                 text: notice.text,
                 choices,
                 ...(notice.retry ? { resumeStopRunId: runId } : {}),
+              }).catch(async (error: unknown) => {
+                if (error instanceof AnswerNotSent || notSent(error)) await unsent();
+                throw error;
               });
               await authorize(r, 'task.read');
               if (sent.ts) await admit(r, `ack:${action}`);
               else options.log.warn(`native notice unconfirmed run_id=${runId} notice=${action}`);
               return { notice: action, outcome: sent.ts ? 'delivered' : 'uncertain' };
             } catch (error) {
-              if (error instanceof AnswerNotSent || notSent(error)) await unsent();
               // Definitely not sent: a later presentation sends it again.
               if (error instanceof AnswerNotSent) {
                 options.log.warn(
