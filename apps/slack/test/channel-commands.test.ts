@@ -431,6 +431,17 @@ describe('written feedback', () => {
       expect((await sendLong(`<@UBOT> !feedback ${split}`)).draft).toBe(split.slice(0, room));
     });
 
+    it('keeps whitespace at the end of the cut draft', async () => {
+      const ending = 'x'.repeat(room - 4) + ' \t\n ';
+      const { draft } = await sendLong(`<@UBOT> !feedback ${ending}${'y'.repeat(100)}`);
+      expect(draft).toBe(ending);
+    });
+
+    it('reads a draft that is only whitespace, before or after the cut, as no draft', async () => {
+      expect((await sendLong(`<@UBOT>${' '.repeat(16000)}!feedback${attribution}`)).draft).toBe('');
+      expect((await sendLong(`<@UBOT> !feedback ${' '.repeat(16000)}x`)).draft).toBe('');
+    });
+
     it('drops a lone surrogate half at the cut', async () => {
       const text = '<@UBOT> !feedback ' + 'x'.repeat(room - 1) + '😀' + 'y'.repeat(100);
       const { draft } = await sendLong(text);

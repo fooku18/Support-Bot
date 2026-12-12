@@ -190,6 +190,8 @@ function feedbackText(text: string, draft: string, botUserId: string): string {
   if (text.length <= COMMAND_TEXT_MAX) return text;
   const head = `<@${botUserId}> !feedback `;
   // A space, not a line break: a draft that ends in `\r` keeps it.
+  // A cut draft that is only whitespace reads as no draft. Its kept part
+  // is far longer than the form shows, so the form looks the same.
   const tail = ` Sent using <@${botUserId}>`;
   let end = COMMAND_TEXT_MAX - head.length - tail.length;
   if (draft.length > end) {
