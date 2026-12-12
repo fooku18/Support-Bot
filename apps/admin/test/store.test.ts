@@ -476,16 +476,22 @@ describe('admin store channel form', () => {
     for (const [kind, id, fingerprint] of [
       ['webSearch', search, stale.fingerprint],
       ['webFetch', fetch, undefined],
-    ] as const)
-      expect(
-        await store.saveChannelForm(
+    ] as const) {
+      const save = () =>
+        store.saveChannelForm(
           'test',
           team,
           channel,
           { fingerprint, settings: {}, kinds: { [kind]: { wanted: id, shown: null } } },
           null,
-        ),
-      ).toBe(true);
+        );
+      const before = await snapshot(store);
+      expect(await save()).toBe(true);
+      const after = await snapshot(store);
+      expect(after).toMatchObject({ version: before.version + 1, audit: before.audit + 1 });
+      expect(await save()).toBe(false);
+      expect(await snapshot(store)).toEqual(after);
+    }
     expect(await snapshot(store)).toMatchObject({
       prompt: 'Theirs.',
       tools: [
