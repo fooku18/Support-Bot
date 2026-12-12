@@ -40,6 +40,8 @@ function setup(pending?: { toolName: 'ask_user' | 'propose_plan' }) {
     if (sql.includes('FROM native_agents.tasks t JOIN')) return { rows: [row], rowCount: 1 };
     if (sql.startsWith('SELECT owner FROM native_agents.tasks'))
       return { rows: [{ owner: row.owner }], rowCount: 1 };
+    if (sql.startsWith('SELECT 1 FROM native_agents.thread_state'))
+      return { rows: [], rowCount: 0 };
     if (sql.includes('native_agents.deliveries'))
       return pending ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 };
     if (pending && sql.includes('FROM native_agents.actions'))

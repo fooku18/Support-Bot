@@ -83,6 +83,9 @@ export function setupSandboxService(
       return { rows: owned ? [{}] : [], rowCount: Number(owned) };
     }
     if (sql.startsWith('SELECT r.input_receipts')) return { rows: [], rowCount: 0 };
+    // `!mute`: an unmuted thread.
+    if (sql.startsWith('SELECT 1 FROM native_agents.thread_state'))
+      return { rows: [], rowCount: 0 };
     if (sql.includes("accepted->>'phase'='coding'")) return { rows: [], rowCount: 0 };
     if (sql.startsWith('SELECT q.run_id, q.owner FROM native_agents.requests q JOIN'))
       return { rows: [], rowCount: 0 };

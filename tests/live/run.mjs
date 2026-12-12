@@ -308,6 +308,38 @@ export function validateScenario(value, file) {
         step.webFetch)
     )
       fail('invalid_native_scenario');
+    // A thread command (`!mute`, `!unmute`, `!restart`) in the thread of an
+    // earlier step: one public confirmation, no run.
+    if (
+      step.command !== undefined &&
+      (step.command !== true ||
+        index === 0 ||
+        !/^!(?:mute|unmute|restart)$/i.test(step.prompt ?? '') ||
+        step.mention === false ||
+        step.wait !== undefined ||
+        step.refused ||
+        step.cancel ||
+        step.steer ||
+        step.question ||
+        step.resume ||
+        step.working ||
+        step.stopped ||
+        step.attachments ||
+        step.messageAttachments ||
+        step.channelSettings ||
+        step.longAnswer ||
+        step.table ||
+        step.followup ||
+        step.webSearch ||
+        step.webFetch ||
+        step.publication ||
+        step.discovery ||
+        step.explore ||
+        step.sandbox ||
+        step.handoff ||
+        step.route)
+    )
+      fail('invalid_native_scenario');
     if (
       step.cancel &&
       (value.steps[index - 1]?.wait !== false ||
@@ -336,6 +368,7 @@ export function validateScenario(value, file) {
     value.isolation?.cancel ||
     value.isolation?.channelSettings ||
     value.isolation?.refused ||
+    value.isolation?.command ||
     (value.isolation && isChangeStep(value.isolation))
   )
     fail('invalid_native_scenario');
@@ -386,6 +419,7 @@ export function validateScenario(value, file) {
         'route',
         'stopped',
         'followup',
+        'command',
       ]) ||
       (step.table !== undefined && (step.table !== true || !stub)) ||
       (step.mention !== undefined && typeof step.mention !== 'boolean') ||
@@ -2235,6 +2269,50 @@ export async function runScenario({
     }
     return threadMessages(slack, channel, rootTs);
   }
+  /**
+   * A thread command's step: the app posts one public confirmation that holds
+   * every `contains` and no `excludes`, and starts no run. It keeps watching
+   * for a few seconds after the confirmation for a second message or a run.
+   */
+  async function confirmCommand(value, entry, rootTs) {
+    const known = new Set(
+      report.attempts.flatMap((a) => [a.runId, a.followup?.runId]).filter(Boolean),
+    );
+    const before = (await threadMessages(slack, channel, rootTs))
+      .filter((m) => m.user === bot && Number(m.ts) < Number(entry.messageTs))
+      .map((m) => m.ts);
+    let confirmed;
+    for (let watched = 0; ;) {
+      const started = Date.now();
+      await delay(2000);
+      const current = await observe(rootTs);
+      if (current && !known.has(current.runId)) throw new LiveError('command_started_run');
+      const thread = await threadMessages(slack, channel, rootTs);
+      const own = thread.find((m) => m.ts === entry.messageTs);
+      if (
+        own?.reactions?.some((r) => r.name === 'hourglass_flowing_sand' && r.users?.includes(bot))
+      )
+        throw new LiveError('command_started_run');
+      const fresh = thread.filter((m) => m.user === bot && !before.includes(m.ts));
+      if (fresh.length > 1) throw new LiveError('command_confirmed_twice');
+      watched += Math.max(2000, Date.now() - started);
+      if (fresh.length === 1 && !confirmed) {
+        const text = String(fresh[0].text ?? '');
+        if (!value.contains.every((x) => text.includes(x)))
+          throw new LiveError('command_confirmation_mismatch');
+        if ((value.excludes ?? []).some((x) => text.includes(x)))
+          throw new LiveError('forbidden_answer_fact_present');
+        confirmed = { ts: fresh[0].ts, sha256: hash(text), at: watched };
+      }
+      if (confirmed && watched - confirmed.at >= 6000) break;
+      if (!confirmed && watched >= 30000) throw new LiveError('command_confirmation_missing');
+    }
+    Object.assign(entry, {
+      state: 'passed',
+      command: { ts: confirmed.ts, sha256: confirmed.sha256 },
+    });
+    save();
+  }
   /** Edits or deletes the sender's own message of an earlier step (stub only).
    * The message's timestamp and hash are recorded before the change. */
   async function change(value, index) {
@@ -2485,6 +2563,7 @@ export async function runScenario({
       rootTs = retained.rootTs;
       if (value.wait === false && ['held', 'passed'].includes(retained.state)) return rootTs;
       if (value.refused && retained.state === 'passed' && retained.refused) return rootTs;
+      if (value.command && retained.state === 'passed' && retained.command) return rootTs;
       if (value.cancel && retained.state === 'passed' && retained.cancelled) return rootTs;
       if (retained.state === 'passed' && value.question && retained.question) {
         const asked = (await threadMessages(slack, channel, rootTs)).find(
@@ -2590,6 +2669,10 @@ export async function runScenario({
           : (resumed ?? steered)
             ? current.runId === (resumed ?? steered).runId
             : current.messageTs === entry.messageTs);
+    if (value.command) {
+      await confirmCommand(value, entry, rootTs);
+      return rootTs;
+    }
     if (value.refused) {
       // The request must start no run and get no answer (its refusal notice is
       // ephemeral). Only explicit later changes may restore the setting.
@@ -2910,7 +2993,13 @@ export async function runScenario({
   if (
     answered.length !==
       report.attempts.filter(
-        (a) => !a.question && !a.cancelled && !a.refused && !a.change && a.state !== 'held',
+        (a) =>
+          !a.question &&
+          !a.cancelled &&
+          !a.refused &&
+          !a.command &&
+          !a.change &&
+          a.state !== 'held',
       ).length ||
     new Set(delivered.map((a) => a.runId)).size !== delivered.length ||
     new Set(delivered.map((a) => a.answer.operationId)).size !== delivered.length

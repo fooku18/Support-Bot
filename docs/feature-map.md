@@ -57,6 +57,23 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** 👀 appears on the correction, no separate answer arrives for it, and the run's answer follows the correction or ends with the line that it arrived too late.
 - **Boundaries.** Corrections stay in process memory until the run reads them; a restart drops unread ones. A correction with files gets the busy reply. Another participant's unmentioned reply stays silent and their mention gets a private refusal. An edited or deleted correction is not withdrawn.
 
+### Quiet a thread or start its conversation over
+
+- **Ask.** Stop the bot replying in this one thread. The bot keeps answering things nobody asked it. Make the bot forget this thread's conversation and start fresh.
+- **Variants.** `!mute`, `!unmute` and `!restart`, by the requester or another channel member; a repeated `!mute` or `!unmute`; a redelivered command; at a channel's top level or in a thread without a task; `!restart` while a run works or a question waits.
+- **Entry point.** Mention the bot with `!mute`, `!unmute` or `!restart` alone inside the thread.
+- **Source of truth.** [Thread commands](channel-commands.md#thread-commands).
+- **Prerequisites.** A thread where the bot already has a task, and the sender's current `task.start` authorization in the channel. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` routes the commands to the agent before every other control, posts each public confirmation once on redelivery, sends the private hints and the busy refusal, and keeps a muted thread silent except for the requester's controls, also when the agent refuses a muted answer. T1 `npm test --workspace @support-agent/admin -- test/channel-commands.test.ts` classifies them and keeps them out of the admin command service. T3 `application` mutes as another member, refuses a muted automatic reply without a model call, unmutes on a mentioned request and on `!unmute`, starts the next request after `!restart` in a new model conversation that rereads the thread without the model-change notice, refuses a restart while a question waits, ignores a redelivered older `!mute` or `!unmute`, keeps a CI fix run out of the restarted conversation, shows a thread file again that the restarted conversation never saw, skips due one-time and recurring follow-ups in a muted thread without a run, also while a run of the thread is active and when the thread is unmuted before a pass saw them, and refuses an unmentioned correction or question answer when a `!mute` commits after the early check. T2 runs the driver's `command` step against a fake Slack. T4 mutes a thread, checks that an unmentioned follow-up gets no run and no reply, unmutes with a mention and restarts. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Native checks](../tests/integration/mastra/durable-answer-vertical.ts)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/thread-commands.json --run --switch-mode
+  ```
+
+- **Observable success.** A public confirmation in the thread names who muted, unmuted or restarted it; while muted, unprompted replies, CI fix runs and scheduled follow-ups stay away, and controls still work; after a restart the next answer has no model-change notice.
+- **Boundaries.** No channel-wide mute (use **Automatic thread replies** in `!config`) and no mute state in `status`. A restart keeps the coding phase, a confirmed plan, the workspace, merge requests, CI watches and follow-ups. T4 cannot tell a reread thread from a remembered one; the new model conversation is proven in T3. Live acceptance (T5) of a muted thread and of a restarted conversation with a real model is not automated yet.
+
 ### Retry a run that stopped without an answer
 
 - **Ask.** Retry work after the assistant stopped or failed without an answer.

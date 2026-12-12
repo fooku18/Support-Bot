@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AdminStore } from '../src/store.js';
 import { ChannelCommands } from '../src/channel-commands.js';
-import { classifyChannelCommand } from '../src/generated/channel-commands.js';
+import { classifyChannelCommand, isThreadCommand } from '../src/generated/channel-commands.js';
 const stores: AdminStore[] = [];
 afterEach(async () => {
   await Promise.all(stores.splice(0).map((store) => store.close()));
@@ -153,8 +153,29 @@ describe('channel command grammar', () => {
       id: 2,
       text: ' x\ny ',
     });
-    for (const text of ['!unknown', '!memory delete all', '!memory list 0', '!config please'])
+    for (const text of [
+      '!unknown',
+      '!memory delete all',
+      '!memory list 0',
+      '!config please',
+      '!mute please',
+      '!restart now',
+    ])
       expect(classifyChannelCommand(`<@UBOT> ${text}`, 'UBOT')).toEqual({ kind: 'invalid' });
+  });
+  it('recognizes the thread commands, alone and in any case', () => {
+    expect(classifyChannelCommand('<@UBOT> !mute', 'UBOT')).toEqual({ kind: 'mute' });
+    expect(classifyChannelCommand('<@UBOT>!UNMUTE \n', 'UBOT')).toEqual({ kind: 'unmute' });
+    expect(classifyChannelCommand('<@UBOT> !Restart', 'UBOT')).toEqual({ kind: 'restart' });
+    expect(isThreadCommand(classifyChannelCommand('<@UBOT> !mute', 'UBOT'))).toBe(true);
+    expect(isThreadCommand(classifyChannelCommand('<@UBOT> !config', 'UBOT'))).toBe(false);
+    expect(isThreadCommand(null)).toBe(false);
+  });
+  it('leaves thread commands to the agent: no receipt, no memory change', async () => {
+    const { commands, source } = await setup();
+    for (const command of ['!mute', '!unmute', '!restart'])
+      await expect(commands.execute(source(command))).rejects.toThrow('Not a channel command');
+    expect(await commands.claimReceipt()).toBeNull();
   });
 });
 describe('persistent explicit memory', () => {

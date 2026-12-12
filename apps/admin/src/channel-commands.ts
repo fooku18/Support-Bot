@@ -11,6 +11,7 @@ import {
   CHANNEL_COMMAND_HELP,
   renderChannelMemory,
   classifyChannelCommand,
+  isThreadCommand,
   type ChannelMemorySnapshot,
   type MemoryEntry,
   type CommandReceiptTable,
@@ -279,6 +280,8 @@ export class ChannelCommands {
         (await this.store.installation(team))!.botUserId,
       );
       if (command === null) throw new StoreError('Not a channel command');
+      // `!mute`, `!unmute` and `!restart` change thread state: the agent handles them.
+      if (isThreadCommand(command)) throw new StoreError('Not a channel command');
       const id = randomUUID();
       let outcome: CommandOutcome = { id, kind: 'receipt' };
       let receipt = CHANNEL_COMMAND_HELP;

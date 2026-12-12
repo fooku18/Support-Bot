@@ -1,6 +1,7 @@
 /** Deterministic commands and private Configure UI; no task/model admission. */
 import {
   classifyChannelCommand,
+  isThreadCommand,
   COMMAND_RECEIPT_TYPE,
   type CommandReceiptTable,
 } from './generated/channel-commands.js';
@@ -173,8 +174,9 @@ export class ChannelCommandHandler {
     installation: Installation,
     ack: () => Promise<void>,
   ): Promise<boolean> {
-    if (classifyChannelCommand(event.text ?? '', installation.identity.botUserId) === null)
-      return false;
+    const command = classifyChannelCommand(event.text ?? '', installation.identity.botUserId);
+    // Thread commands (`!mute`, `!unmute`, `!restart`) belong to the agent's intake.
+    if (command === null || isThreadCommand(command)) return false;
     let outcome: { kind: string; grant?: string };
     try {
       outcome = await this.client.request('execute', {

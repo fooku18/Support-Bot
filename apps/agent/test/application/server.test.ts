@@ -245,3 +245,35 @@ it('takes a Create MR click only with the answer run it names', async () => {
   expect(await response.json()).toEqual({ runId: 'r', owner: 'o' });
   expect(clicked).toEqual([[{ userId: 'U1', answerRunId }, answerRunId]]);
 });
+
+it('takes a thread command only for mute, unmute or restart', async () => {
+  const commands: unknown[][] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      threadCommand: async (...args: unknown[]) => {
+        commands.push(args);
+        return { outcome: 'muted' };
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const send = (body: object) =>
+    fetch(`http://127.0.0.1:${app.port}/agents/thread-command`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  for (const bad of [undefined, 'config', 'MUTE', 7])
+    expect((await send({ userId: 'U1', command: bad })).status).toBe(400);
+  expect(commands).toEqual([]);
+  const response = await send({ userId: 'U1', command: 'mute' });
+  expect(await response.json()).toEqual({ outcome: 'muted' });
+  expect(commands).toEqual([[{ userId: 'U1', command: 'mute' }, 'mute']]);
+});

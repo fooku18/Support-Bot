@@ -231,6 +231,31 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
     up: (client) =>
       client.query('ALTER TABLE native_agents.merge_requests ADD COLUMN digest jsonb'),
   },
+  {
+    // `!mute`, `!unmute` and `!restart`: a thread's mute and its latest
+    // restart. A new table, so the previous image runs on the migrated store.
+    name: '0012-thread-state',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.thread_state (
+          task_key text PRIMARY KEY REFERENCES native_agents.tasks,
+          muted_by text,
+          muted_at timestamptz,
+          restarted_by text,
+          restarted_at timestamptz,
+          restart_event_id text,
+          CHECK ((muted_by IS NULL) = (muted_at IS NULL)),
+          CHECK ((restarted_by IS NULL) = (restarted_at IS NULL)))`),
+  },
+  {
+    // The Slack message that last changed the mute: an older command (a
+    // redelivery after the adapter lost its event cache) never applies again.
+    name: '0013-thread-mute-position',
+    up: (client) =>
+      client.query(
+        "ALTER TABLE native_agents.thread_state ADD COLUMN mute_ts text CHECK (mute_ts ~ '^[0-9]{1,16}[.][0-9]{1,16}$')",
+      ),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

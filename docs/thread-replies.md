@@ -24,6 +24,11 @@ instead ([request progress](agent-progress.md)).
 Mentions, request controls and service outages still get a private
 refusal notice.
 
+To quiet one thread, mention the bot there with
+[`!mute`](channel-commands.md#thread-commands): it then answers only new
+mentioned requests in that thread, until someone sends one or `!unmute`.
+**Automatic thread replies** quiets every thread of the channel.
+
 Use `continue <answer>`, `cancel` and `status` for
 [request controls](agent-progress.md). These controls are available when
 automatic replies are off. Anyone in the thread can use them on the

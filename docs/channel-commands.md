@@ -4,6 +4,8 @@ Mention Support Agent directly at the start of a message, then use a command:
 
 - `@Support Agent !help`
 - `@Support Agent !config`
+- `@Support Agent !mute`, `@Support Agent !unmute` and `@Support Agent !restart`
+  (in a thread; see [thread commands](#thread-commands))
 - `@Support Agent !memory` or `@Support Agent !memory list [page]`
 - `@Support Agent !memory remember <literal text>`
 - `@Support Agent !memory replace #<id> <literal text>`
@@ -16,8 +18,9 @@ invoke this surface. Use the [request controls](agent-progress.md) to
 cancel or continue agent work.
 
 The native adapter routes these commands directly to the admin command service,
-including private configuration interactions and durable receipts. They never
-start an answer run. Keep a space after the mention so Slack sends its
+including private configuration interactions and durable receipts; the
+[thread commands](#thread-commands) go to the agent instead. No command
+starts an answer run. Keep a space after the mention so Slack sends its
 mention event. An unmentioned thread reply starting with `!` stays silent;
 mention the bot directly to invoke a command or receive usage.
 
@@ -27,6 +30,61 @@ current member of the Slack channel, that the workspace is enabled and
 paired, that the channel is enabled, and that the compiled authorization
 policy lets the requester start a task there. The internal service credential
 authenticates the controller; it does not replace these checks.
+
+## Thread commands
+
+`!mute`, `!unmute` and `!restart` change one thread. They must stand alone
+after the mention, in any case; other text after them returns usage. They
+work only in a thread where the bot already has a task. At a channel's top
+level, or in a thread without a task, nothing changes and the sender gets a
+private hint. Anyone the policy lets start a task in the channel can send
+them; the agent checks the sender's own command message. The requester has
+no extra rights.
+
+**`!mute`** stops the bot posting in that thread unless asked. While muted:
+
+- unmentioned follow-ups, corrections and answers to a pending question get
+  no reply, and the [reply decider](thread-replies.md#reply-decider) is not
+  asked;
+- a CI fix run is not started; the pipeline watch ends with its report;
+- a due [scheduled follow-up](native-answer.md#slack-and-operations) is skipped, and a recurring one
+  moves to its next time; `stop` cancels them. An occurrence that came due
+  while muted is skipped by the unmute at the latest, so it never fires late.
+
+The agent checks the mute where it accepts an unmentioned input, under the
+same task row lock `!mute` takes: a correction or an answer that arrives
+while a `!mute` commits is either accepted before it or refused silently. The
+adapter reads the mute when it starts handling a reply, so a reply it was
+already handling when the mute took effect may still go to the reply
+decider; the agent then refuses it.
+
+The requester's controls (`stop`, `cancel`, `continue`, `status`, `accept`,
+closing a merge request), question buttons, mentioned answers, plan
+handoffs, Create MR and Resume clicks, GitLab mention runs, CI-watch reports
+and merge request status messages still work, and none of them unmutes. The
+thread stays muted until someone mentions the bot there with a new request
+(also `retry`) or sends `!unmute`. A mentioned correction of a running answer
+does not unmute.
+
+**`!restart`** makes the thread's next request start a fresh model
+conversation that rereads the thread and its files, as after a change of the
+channel's model, but without the model-change notice. The coding phase, a
+confirmed plan, the sandbox workspace, merge requests, CI watches, scheduled
+follow-ups and an outstanding stop are kept. While the bot works in the
+thread, waits for an answer to a question or hands a plan over, `!restart` is
+refused privately; wait for the answer, or answer the question, then send it
+again.
+
+A real change gets a public confirmation in the thread. `!mute` in a muted
+thread answers "Already muted." privately, `!unmute` in an unmuted one "Not
+muted.", and a redelivered command changes nothing: a `!mute` or `!unmute`
+older than the message that last changed the mute never applies again, also
+after a later change. GitLab mention runs and CI fix runs keep their own
+conversation; they never take the fresh conversation a `!restart` starts for
+the thread's next request. A file counts as shown only once the current
+conversation has seen it. The state lives in the
+agent store (`native_agents.thread_state`); its log lines name the actor and
+the task, never message text.
 
 ## Configure
 

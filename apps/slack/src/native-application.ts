@@ -47,6 +47,11 @@ import {
 } from './slackclient.js';
 import { buildTaskKey, parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from './taskkey.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
+import {
+  classifyChannelCommand,
+  isThreadCommand,
+  type ThreadCommand,
+} from './generated/channel-commands.js';
 import { createNewThreadDecider, createReplyDecider, type ThreadMessage } from './reply-decider.js';
 import {
   botUserMention,
@@ -99,6 +104,63 @@ function refusalNotice(error: unknown) {
   )
     return 'I couldn’t recover the original request to retry it. Mention me in a new thread with the full request to start over.';
   return error instanceof NativeAgentRefusal ? UNAVAILABLE_NOTICES[error.code] : undefined;
+}
+
+/** Where a thread command (`!mute`, `!unmute`, `!restart`) works, said at a channel's top level. */
+function threadCommandHint(command: ThreadCommand['kind'], botUserId: string) {
+  const bot = `<@${botUserId}>`;
+  return {
+    mute: `Muting works per thread: send \`${bot} !mute\` inside the thread you mean. To stop unprompted replies in every thread, turn off Automatic thread replies in \`!config\`.`,
+    unmute: `Unmuting works per thread: send \`${bot} !unmute\` inside the muted thread.`,
+    restart: `Restarting works per thread: send \`${bot} !restart\` inside the thread you mean.`,
+  }[command];
+}
+type ThreadCommandOutcome =
+  | 'top_level'
+  | 'no_task'
+  | 'muted'
+  | 'already_muted'
+  | 'unmuted'
+  | 'not_muted'
+  | 'restarted'
+  | 'busy'
+  | 'duplicate';
+/** The thread's public confirmation of a real state change, or the sender's private notice. */
+export function threadCommandReply(
+  command: ThreadCommand['kind'],
+  outcome: ThreadCommandOutcome,
+  userId: string,
+  botUserId: string,
+): { public: string } | { private: string } | null {
+  switch (outcome) {
+    case 'top_level':
+      return { private: threadCommandHint(command, botUserId) };
+    case 'no_task':
+      return { private: 'I’m not active in this thread.' };
+    case 'muted':
+      return {
+        public: `:mute: Muted in this thread by <@${userId}>. I reply again when someone mentions me here with a new request or sends \`!unmute\`. Scheduled follow-ups here are skipped while muted; \`stop\` cancels them.`,
+      };
+    case 'unmuted':
+      return {
+        public: `:loud_sound: Unmuted in this thread by <@${userId}>. Unprompted replies and scheduled follow-ups here can run again.`,
+      };
+    case 'already_muted':
+      return { private: 'Already muted.' };
+    case 'not_muted':
+      return { private: 'Not muted.' };
+    case 'restarted':
+      return {
+        public: `:arrows_counterclockwise: Restarted by <@${userId}>. My next reply starts a fresh conversation and rereads this thread.`,
+      };
+    case 'busy':
+      return {
+        private:
+          'I’m still working or waiting for an answer in this thread. Wait for the answer, or answer the question, then send `!restart`.',
+      };
+    case 'duplicate':
+      return null;
+  }
 }
 
 const STEP_MEMBERSHIP_MS = 60_000;
@@ -173,6 +235,8 @@ type ThreadState = {
   runId: string;
   owner: string;
   autoReplies: boolean;
+  /** `!mute`: no unprompted reply in this thread. */
+  muted?: boolean;
   requester: boolean;
   requesterId: string;
   question?: string;
@@ -979,6 +1043,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               if (cancel && !decideReply && !current.requester && !current.stoppedRunId) return;
               if (bareContinue && !decideReply && !current.requester && current.question) return;
               const control = REQUEST_CONTROL.test(typed);
+              // `!mute`: only the requester's controls go on (the agent rechecks).
+              if (current.muted && !control) return;
               const plan = current.questionTool === 'propose_plan';
               if (
                 current.requester &&
@@ -995,6 +1061,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                       decision.request,
                       normalized,
                       installation,
+                      true,
                     )
                   : answerQuestion(
                       { ...current, question: current.question },
@@ -1003,6 +1070,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                       normalized,
                       installation,
                       'reply',
+                      true,
                     )));
               if (decideReply && current.autoReplies && !current.question && !control) {
                 const verdict = await decideReply(
@@ -1099,6 +1167,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     event: MentionEvent,
     installation: Installation,
     via: 'button' | 'reply',
+    /** An unmentioned reply: the agent refuses it if the thread was muted meanwhile. */
+    unprompted = false,
   ) {
     const adapter = createNativeAgentAdapter({
       baseUrl,
@@ -1108,11 +1178,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     });
     const who = { runId: current.runId, owner: current.owner, actor: current.requesterId };
     try {
-      await adapter.resume({ ...who, toolCallId: current.question, answer, via });
+      await adapter.resume({
+        ...who,
+        toolCallId: current.question,
+        answer,
+        via,
+        ...(unprompted ? { unprompted } : {}),
+      });
     } catch (error) {
       log.info(
         `question answer refused reason=${error instanceof NativeAgentRefusal ? error.code : error instanceof Error ? error.message : 'unknown'} run_id=${current.runId} message_ts=${event.ts}`,
       );
+      // Muted after the reply's thread check: the reply stays silent.
+      if (error instanceof NativeAgentRefusal && error.code === 'thread_muted') return false;
       await refuse(installation, event.channel, who.actor, rootTs, refusalNotice(error));
       return false;
     }
@@ -1132,10 +1210,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     request: AcceptedRequest,
     event: MentionEvent,
     installation: Installation,
+    unprompted = false,
   ) {
     const answer = planReply(request);
     if (answer !== undefined)
-      return answerQuestion(current, answer, request.rootTs, event, installation, 'reply');
+      return answerQuestion(
+        current,
+        answer,
+        request.rootTs,
+        event,
+        installation,
+        'reply',
+        unprompted,
+      );
     log.info(
       `question answer refused reason=plan_reply_not_forwardable run_id=${current.runId} message_ts=${event.ts}`,
     );
@@ -1445,6 +1532,41 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     // that is display text and drops the bot's mention anywhere
     // (`Confirm plan <@bot>` must not confirm).
     try {
+      const threadCommand = newThread
+        ? null
+        : classifyChannelCommand(event.text ?? '', installation.identity.botUserId);
+      if (isThreadCommand(threadCommand)) {
+        const { outcome } = (await transport('/agents/thread-command', {
+          ...decision.request,
+          eventId,
+          command: threadCommand.kind,
+        })) as { outcome: ThreadCommandOutcome };
+        const reply = threadCommandReply(
+          threadCommand.kind,
+          outcome,
+          decision.request.userId,
+          installation.identity.botUserId,
+        );
+        log.info(
+          `thread command ${threadCommand.kind} outcome=${outcome} channel=${event.channel} event_id=${eventId}`,
+        );
+        if (reply && 'public' in reply)
+          await installation.slack.webClient.chat
+            .postMessage({
+              channel: event.channel,
+              thread_ts: decision.request.rootTs,
+              text: reply.public,
+            })
+            .catch(() => log.warn('thread command confirmation unconfirmed'));
+        else if (reply)
+          await postEphemeral(installation.slack, {
+            channel: event.channel,
+            user: decision.request.userId,
+            ...(outcome === 'top_level' ? {} : { thread_ts: decision.request.rootTs }),
+            text: reply.private,
+          }).catch(() => log.warn('thread command notice unconfirmed'));
+        return;
+      }
       const stop =
         !newThread &&
         decision.request.rootTs !== decision.request.messageTs &&
@@ -1619,7 +1741,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         log.info(
           `automatic reply refused reason=${error.code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
         );
-        if (error.code === 'automatic_replies_disabled') return;
+        if (error.code === 'automatic_replies_disabled' || error.code === 'thread_muted') return;
         const feedback: Record<string, string> = {
           task_busy:
             'A run is active in this thread. Mention me to add to it, or reply `stop` to stop it and its CI watch.',

@@ -1592,6 +1592,71 @@ try {
       assert(!JSON.stringify(recorded.at(-1)).includes('DATA_FACT_'));
       return { isolated: true };
     });
+    await check('restart-shows-a-thread-file-its-new-conversation-never-saw', async () => {
+      const a = await attach('text/plain', '285001', Buffer.from('DATA_FACT_RESTART'));
+      await inputAnswer(a, 'Attachment facts: DATA_FACT_RESTART.');
+      await adapter.deliver(wireArgs(a.handle));
+      const thread = a.input.rootTs;
+      const turn = (suffix: string, text: string) => ({
+        ...makeInput(text, `1794740000.${suffix}`, `restart-file-${suffix}`),
+        rootTs: thread,
+      });
+      assert.deepEqual(await service.threadCommand(turn('285002', '<@UBOT> !restart'), 'restart'), {
+        outcome: 'restarted',
+      });
+      // The new conversation's first reply, delivered, saw no file (as when its
+      // thread read failed): the restart's reload is used up.
+      const taskKey = buildTaskKey(a.input);
+      const first = randomUUID();
+      const owner = (
+        await pool.query('SELECT owner FROM native_agents.tasks WHERE task_key=$1', [taskKey])
+      ).rows[0].owner;
+      await pool.query(
+        `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+        VALUES($1,$2,'restart-file-285003',$3,'{}','synthetic')`,
+        [first, taskKey, owner],
+      );
+      const prefix = (
+        await pool.query(
+          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+          [a.handle.runId],
+        )
+      ).rows[0].action
+        .split(':')
+        .slice(0, 2)
+        .join(':');
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,'UOWNER')",
+        [first, `${prefix}:${first}:restarted`],
+      );
+      await pool.query(
+        `INSERT INTO native_agents.deliveries VALUES($1,$2,'answer','synthetic',6,'delivered','1794740000.285003')`,
+        [first, randomUUID()],
+      );
+      // The next reply joins that conversation and still gets the file: the
+      // receipt from before the restart is not this conversation's.
+      threadAttachments.set(thread, [
+        {
+          userId: 'UOWNER',
+          botId: null,
+          ts: a.input.messageTs,
+          files: fileDescriptors([a.file], a.input.messageTs),
+        },
+      ]);
+      const c = await service.start(turn('285004', 'RESTART_FILE_AGAIN'));
+      const result = (await service.result(c.runId, 'UOWNER', c.owner)) as any;
+      assert.match(
+        (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+            [c.runId],
+          )
+        ).rows[0].action,
+        new RegExp(`:${first}:restarted$`),
+      );
+      assert(JSON.stringify(recorded.at(-1)).includes('DATA_FACT_RESTART'), JSON.stringify(result));
+      return { reshown: c.runId };
+    });
     await check(
       'input-private-boundary-refuses-wrong-installation-thread-and-requester',
       async () => {
@@ -1929,6 +1994,7 @@ try {
           'requests',
           'schema_migrations',
           'tasks',
+          'thread_state',
         ],
       );
       return { tables: tables.length, credentialsRetained: false };
@@ -2182,6 +2248,208 @@ try {
       const stopped = await row();
       assert.deepEqual([stopped.state, stopped.instruction], ['cancelled', '']);
       return { events };
+    });
+    await check('muted-thread-skips-due-followups-without-a-run', async () => {
+      const once = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_4',
+        '1794740050.100206',
+        'muted-once',
+      );
+      const recurring = makeInput(
+        'SCHEDULE_RECURRING FOLLOWUP_FACT_5',
+        '1794740050.100208',
+        'muted-recurring',
+      );
+      for (const input of [once, recurring]) {
+        const h = await service.start(input);
+        await service.result(h.runId, 'UOWNER', h.owner);
+        assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+        const mute = {
+          ...input,
+          eventId: input.eventId + '-mute',
+          messageTs: (Number(input.messageTs) + 0.000001).toFixed(6),
+          text: '<@UBOT> !mute',
+          canonicalText: '<@UBOT> !mute',
+        };
+        assert.deepEqual(await service.threadCommand(mute, 'mute'), { outcome: 'muted' });
+      }
+      // Due while a later run of the thread is still active: skipped too, so
+      // unmuting before that run ends never lets the occurrence fire late.
+      const active = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_6',
+        '1794740050.100210',
+        'muted-active',
+      );
+      const scheduled = await service.start(active);
+      await service.result(scheduled.runId, 'UOWNER', scheduled.owner);
+      assert.equal(((await adapter.deliver(wireArgs(scheduled))) as any).outcome, 'delivered');
+      const holding = new Promise<void>((resolve) => {
+        boundaryStarted = resolve;
+      });
+      const held = await service.start({
+        ...active,
+        eventId: active.eventId + '-hold',
+        messageTs: '1794740050.100211',
+        text: 'HOLD_BOUNDARY',
+        canonicalText: 'HOLD_BOUNDARY',
+      });
+      await holding;
+      assert.deepEqual(
+        await service.threadCommand(
+          { ...active, eventId: active.eventId + '-mute', messageTs: '1794740050.100212' },
+          'mute',
+        ),
+        { outcome: 'muted' },
+      );
+      const row = async (input: ReturnType<typeof makeInput>) =>
+        (
+          await pool.query(
+            'SELECT id, state, due_at, occurrences FROM native_agents.followups WHERE task_key=$1 ORDER BY created_at LIMIT 1',
+            [buildTaskKey(input)],
+          )
+        ).rows[0];
+      const sends = followupSends.length;
+      // Due first: a pass handles it before the two below, so once they are
+      // skipped it was handled while the held run is still active.
+      await pool.query(
+        "UPDATE native_agents.followups SET due_at=now() - interval '1 second' WHERE id=$1",
+        [(await row(active)).id],
+      );
+      await pool.query(
+        'UPDATE native_agents.followups SET due_at=now() WHERE task_key = ANY($1::text[])',
+        [[buildTaskKey(once), buildTaskKey(recurring)]],
+      );
+      const deadline = Date.now() + 60_000;
+      while ((await row(once)).state === 'pending' || (await row(recurring)).due_at <= new Date()) {
+        assert(Date.now() < deadline, 'a muted follow-up was never skipped');
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      assert.equal((await row(active)).state, 'skipped');
+      releaseBoundary?.();
+      await service.result(held.runId, 'UOWNER', held.owner);
+      assert.equal((await row(once)).state, 'skipped');
+      const moved = await row(recurring);
+      assert.deepEqual([moved.state, moved.occurrences], ['pending', 0]);
+      assert.equal(followupSends.length, sends, 'a muted thread got a follow-up');
+      const requests = await pool.query(
+        "SELECT 1 FROM native_agents.requests WHERE task_key = ANY($1::text[]) AND event_id LIKE 'followup:%'",
+        [[buildTaskKey(once), buildTaskKey(recurring), buildTaskKey(active)]],
+      );
+      assert.equal(requests.rowCount, 0);
+      assert(
+        infos.some((line) => /native followup skipped id=\S+ reason=thread_muted$/.test(line)),
+      );
+      // Due while muted, and unmuted before any pass saw it: the unmute skips
+      // it. A pass is held at its due-row read meanwhile, so no other starts.
+      const late = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_7',
+        '1794740050.100214',
+        'muted-late',
+      );
+      const lateRun = await service.start(late);
+      await service.result(lateRun.runId, 'UOWNER', lateRun.owner);
+      assert.equal(((await adapter.deliver(wireArgs(lateRun))) as any).outcome, 'delivered');
+      const command = (ts: string, kind: 'mute' | 'unmute') =>
+        service.threadCommand({ ...late, eventId: `${late.eventId}-${ts}`, messageTs: ts }, kind);
+      assert.deepEqual(await command('1794740050.100215', 'mute'), { outcome: 'muted' });
+      const query = pool.query.bind(pool) as (...args: any[]) => any;
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const paused = new Promise<void>((resolve) => {
+        (pool as any).query = (...args: any[]) => {
+          if (typeof args[0] === 'string' && args[0].includes('ORDER BY f.due_at LIMIT 20')) {
+            (pool as any).query = query;
+            resolve();
+            return released.then(() => query(...args));
+          }
+          return query(...args);
+        };
+      });
+      try {
+        await paused;
+        await pool.query(
+          "UPDATE native_agents.followups SET due_at=now() - interval '1 second' WHERE id=$1",
+          [(await row(late)).id],
+        );
+        assert.deepEqual(await command('1794740050.100216', 'unmute'), { outcome: 'unmuted' });
+        assert.equal((await row(late)).state, 'skipped');
+      } finally {
+        (pool as any).query = query;
+        release();
+      }
+      // Two more passes: none of them fires it.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(followupSends.length, sends, 'an unmuted thread got a skipped follow-up');
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.requests WHERE task_key=$1 AND event_id LIKE 'followup:%'",
+            [buildTaskKey(late)],
+          )
+        ).rowCount,
+        0,
+      );
+      // A pass that read the mute just before an unmute moved the recurring
+      // occurrence on: its stale skip leaves the unmute's next time alone.
+      const stale = makeInput(
+        'SCHEDULE_RECURRING FOLLOWUP_FACT_8',
+        '1794740050.100217',
+        'muted-stale',
+      );
+      const staleRun = await service.start(stale);
+      await service.result(staleRun.runId, 'UOWNER', staleRun.owner);
+      assert.equal(((await adapter.deliver(wireArgs(staleRun))) as any).outcome, 'delivered');
+      assert.deepEqual(
+        await service.threadCommand(
+          { ...stale, eventId: `${stale.eventId}-mute`, messageTs: '1794740050.100218' },
+          'mute',
+        ),
+        { outcome: 'muted' },
+      );
+      const staleId = (await row(stale)).id;
+      const unmutedNext = new Date(Date.now() + 3 * 86_400_000);
+      let read!: () => void;
+      const readMute = new Promise<void>((resolve) => (read = resolve));
+      (pool as any).query = (...args: any[]) => {
+        if (
+          typeof args[0] === 'string' &&
+          args[0].includes('FROM native_agents.thread_state WHERE task_key=$1 AND muted_at') &&
+          args[1]?.[0] === buildTaskKey(stale)
+        ) {
+          (pool as any).query = query;
+          // The pass saw the mute; the unmute then moves the occurrence on.
+          return query(...args).then(async (seen: unknown) => {
+            await query('UPDATE native_agents.followups SET due_at=$2 WHERE id=$1', [
+              staleId,
+              unmutedNext,
+            ]);
+            await query(
+              'UPDATE native_agents.thread_state SET muted_by=NULL, muted_at=NULL WHERE task_key=$1',
+              [buildTaskKey(stale)],
+            );
+            read();
+            return seen;
+          });
+        }
+        return query(...args);
+      };
+      try {
+        await pool.query(
+          "UPDATE native_agents.followups SET due_at=now() - interval '1 second' WHERE id=$1",
+          [staleId],
+        );
+        await readMute;
+        // The pass handles this row (its skip) before it reads the next one.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      } finally {
+        (pool as any).query = query;
+      }
+      const kept = await row(stale);
+      assert.deepEqual(
+        [kept.state, kept.occurrences, kept.due_at.getTime()],
+        ['pending', 0, unmutedNext.getTime()],
+      );
+      return { skipped: moved.id };
     });
   } else if (phase === 'boundary-busy') {
     await check('read-only-length-stop-survives-status-turns-and-retries-once', async () => {
@@ -2733,6 +3001,61 @@ try {
       );
       return { runId: a.runId };
     });
+    // A `!mute` that commits after an unmentioned correction passed the early
+    // mute read: the correction is refused where it would be accepted.
+    await check('mute-after-the-early-check-refuses-an-unmentioned-correction', async () => {
+      const root = makeInput('first question', '1794740050.100071', 'steer-muted');
+      const first = await service.start(root);
+      await service.result(first.runId, 'UOWNER', first.owner);
+      const unmentioned = (suffix: string, ts: string, text: string) => ({
+        ...root,
+        eventId: `${root.eventId}-${suffix}`,
+        messageTs: `${baseTs}.${ts}`,
+        text,
+        canonicalText: text,
+      });
+      const started = holdFirst();
+      const a = await service.followup(
+        unmentioned('hold', '100072', 'HOLD_BOUNDARY STEER_TARGET'),
+        first.owner,
+      );
+      await started;
+      const query = pool.query.bind(pool) as (...args: any[]) => any;
+      // `steer()` looks for an earlier receipt of this event first, after
+      // `start()` read the thread as not muted.
+      (pool as any).query = (...args: any[]) => {
+        if (typeof args[0] === 'string' && args[0].includes('a.action=$2 WHERE q.task_key=$1')) {
+          (pool as any).query = query;
+          return query(
+            `INSERT INTO native_agents.thread_state(task_key,muted_by,muted_at,mute_ts)
+             VALUES($1,'UOTHER',now(),$2)`,
+            [buildTaskKey(root), `${baseTs}.100073`],
+          ).then(() => query(...args));
+        }
+        return query(...args);
+      };
+      try {
+        await assert.rejects(
+          service.followup(unmentioned('steer', '100074', 'MUTED_CORRECTION_FACT'), a.owner),
+          /thread_muted/,
+        );
+      } finally {
+        (pool as any).query = query;
+        releaseBoundary?.();
+      }
+      const result = JSON.stringify(await service.result(a.runId, 'UOWNER', a.owner));
+      assert.doesNotMatch(result, /MUTED_CORRECTION_FACT/);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'steer:%'",
+            [a.runId],
+          )
+        ).rowCount,
+        0,
+      );
+      return { runId: a.runId };
+    });
     await check('late-correction-is-named-in-the-answer', async () => {
       const input = makeInput('HOLD_BOUNDARY LATE_TARGET', '1794740050.100064', 'steer-late');
       const started = holdFirst();
@@ -3105,6 +3428,159 @@ try {
       assert.equal(facts(), 1);
       return { threadReads };
     });
+    await check(
+      'thread-commands-mute-unprompted-replies-and-restart-the-conversation',
+      async () => {
+        const count = (fact: string) =>
+          JSON.stringify((recorded.at(-1) as any).messages).split(fact).length - 1;
+        const rootTs = makeInput('', '1794740072.100190', '').rootTs;
+        const turn = (suffix: string, text: string, userId = 'UOWNER') => ({
+          ...makeInput(text, `1794740072.${suffix}`, `thread-command-${suffix}`),
+          rootTs,
+          userId,
+        });
+        const outcome = (suffix: string, command: 'mute' | 'unmute' | 'restart', userId?: string) =>
+          service.threadCommand(turn(suffix, `<@UBOT> !${command}`, userId), command);
+        const answer = async (input: ReturnType<typeof turn>) => {
+          const h = await service.start(input);
+          const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+          assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+          return { ...h, text: result.text as string };
+        };
+        // No task in the thread yet, or a channel's top level: nothing changes.
+        assert.deepEqual(await outcome('100191', 'mute'), { outcome: 'no_task' });
+        const top = makeInput('<@UBOT> !mute', '1794740072.100192', 'thread-command-top');
+        assert.deepEqual(await service.threadCommand(top, 'mute'), { outcome: 'top_level' });
+        threadReads.length = 0;
+        const first = turn('100193', 'MUTE_BASE');
+        const a = await answer(first);
+        assert.deepEqual(threadReads, [null]);
+        // Any channel member who may start a task mutes, once.
+        assert.deepEqual(await outcome('100195', 'mute', 'UOTHER'), { outcome: 'muted' });
+        assert.deepEqual(await outcome('100197', 'mute'), { outcome: 'already_muted' });
+        assert.equal((await service.thread(first)).muted, true);
+        const calls = gatewayCalls;
+        await assert.rejects(
+          service.followup(turn('100199', 'MUTED_FOLLOW_UP'), a.owner),
+          /thread_muted/,
+        );
+        assert.equal(gatewayCalls, calls);
+        // A mentioned new request is answered and unmutes the thread.
+        const b = await answer(turn('100201', 'MENTIONED_WHILE_MUTED'));
+        assert.equal((await service.thread(first)).muted, false);
+        assert.deepEqual(await outcome('100203', 'mute'), { outcome: 'muted' });
+        assert.deepEqual(await outcome('100205', 'unmute', 'UOTHER'), { outcome: 'unmuted' });
+        assert.deepEqual(await outcome('100207', 'unmute'), { outcome: 'not_muted' });
+        // An older command redelivered (the adapter's event cache is empty
+        // after a restart) never undoes a later change.
+        assert.deepEqual(await outcome('100203', 'mute'), { outcome: 'duplicate' });
+        assert.equal((await service.thread(first)).muted, false);
+        assert.deepEqual(await outcome('100205', 'unmute', 'UOTHER'), { outcome: 'duplicate' });
+        const followed = await service.followup(turn('100209', 'UNMUTED_FOLLOW_UP'), b.owner);
+        await service.result(followed.runId, 'UOWNER', followed.owner);
+        await adapter.deliver(wireArgs(followed));
+        // Restart: once per event; the next request starts a fresh conversation
+        // that rereads the thread, without the model-change notice.
+        const restart = turn('100211', '<@UBOT> !restart', 'UOTHER');
+        assert.deepEqual(await service.threadCommand(restart, 'restart'), { outcome: 'restarted' });
+        assert.deepEqual(await service.threadCommand(restart, 'restart'), { outcome: 'duplicate' });
+        // A CI fix run in the thread keeps its own memory: even a conversation
+        // record of one after the restart never takes the fresh conversation.
+        const fixRun = randomUUID();
+        await pool.query(
+          `INSERT INTO native_agents.requests(run_id,task_key,event_id,owner,accepted,execution_policy_hash)
+          VALUES($1,$2,'ci-fix:group__app:115',$3,'{}','synthetic')`,
+          [fixRun, buildTaskKey(first), randomUUID()],
+        );
+        const slackPrefix = (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'model-conversation:%'",
+            [a.runId],
+          )
+        ).rows[0].action
+          .split(':')
+          .slice(0, 2)
+          .join(':');
+        await pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,'UOWNER')",
+          [fixRun, `${slackPrefix}:${fixRun}:restarted`],
+        );
+        const c = await answer(turn('100213', 'AFTER_RESTART'));
+        assert.equal(threadReads.at(-1), null);
+        assert.equal(count('ROOT_FACT_alert_115'), 1);
+        assert.doesNotMatch(c.text, /starts a fresh model conversation/);
+        const epochs = (
+          await pool.query(
+            `SELECT r.run_id, a.action FROM native_agents.requests r JOIN native_agents.actions a USING (run_id)
+            WHERE r.run_id = ANY($1::uuid[]) AND a.action LIKE 'model-conversation:%'`,
+            [[a.runId, followed.runId, c.runId]],
+          )
+        ).rows as Array<{ run_id: string; action: string }>;
+        const epoch = (runId: string) => epochs.find((e) => e.run_id === runId)!.action;
+        assert.equal(epoch(followed.runId), epoch(a.runId));
+        assert.notEqual(epoch(c.runId), epoch(a.runId));
+        assert.match(epoch(c.runId), new RegExp(`:${c.runId}:restarted$`));
+        // The conversation goes on after its first reply.
+        const d = await answer(turn('100215', 'AFTER_RESTART_TWO'));
+        // It remembers the thread from its first request and rereads only what came after.
+        assert.equal(threadReads.at(-1), turn('100213', '').messageTs);
+        assert.equal(count('ROOT_FACT_alert_115'), 1);
+        assert.equal(
+          (
+            await pool.query(`SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2`, [
+              d.runId,
+              epoch(c.runId),
+            ])
+          ).rowCount,
+          1,
+        );
+        // A thread whose question waits is not restarted.
+        const asking = await service.start(turn('100217', 'ASK_TARGET'));
+        assert(((await service.result(asking.runId, 'UOWNER', asking.owner)) as any).suspended);
+        assert.deepEqual(await outcome('100219', 'restart'), { outcome: 'busy' });
+        // Muted after the adapter's thread check: an unmentioned answer to the
+        // question is refused; a mentioned answer (or a button) still resumes.
+        assert.deepEqual(await outcome('100221', 'mute'), { outcome: 'muted' });
+        const question = ((await service.result(asking.runId, 'UOWNER', asking.owner)) as any)
+          .suspended.toolCallId;
+        await assert.rejects(
+          service.resume(
+            asking.runId,
+            'UOWNER',
+            asking.owner,
+            question,
+            'ANSWER_TARGET',
+            'reply',
+            true,
+          ),
+          /thread_muted/,
+        );
+        const resumed = await service.resume(
+          asking.runId,
+          'UOWNER',
+          asking.owner,
+          question,
+          'ANSWER_TARGET',
+          'reply',
+        );
+        assert.equal(
+          ((await service.result(resumed.runId, 'UOWNER', resumed.owner)) as any).suspended,
+          undefined,
+        );
+        assert.equal((await service.thread(first)).muted, true);
+        await outcome('100223', 'unmute');
+        assert.equal(
+          (
+            await pool.query(
+              'SELECT restart_event_id FROM native_agents.thread_state WHERE task_key=$1',
+              [buildTaskKey(first)],
+            )
+          ).rows[0].restart_event_id,
+          restart.eventId,
+        );
+        return { first: a.runId, restarted: c.runId };
+      },
+    );
     await check('model-change-notice-survives-clarification', async () => {
       const first = makeInput('Prior conversation', '1794740067.100067', 'model-then-ask');
       await startAndWait(first);
