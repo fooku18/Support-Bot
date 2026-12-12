@@ -631,6 +631,26 @@ reply that took the thread first) leaves the plan confirmed, and the
 requester's next message runs on the coding model. A cancelled planning run
 hands nothing off.
 
+#### Coding plan progress
+
+While the run that carries out a confirmed `PlanContract` is active (either the
+single-model resume of `propose_plan` when no handoff occurs, or the
+`plan-handoff` coding run), the harness upgrades the thread's transient status
+message into a deterministic Block Kit progress checklist (`Reproduce baseline`
+when `acceptance.comparison.applies` is true, `Implement changes`, `Verify
+changes`, and `Publish merge request(s)` when `deliverable` is not
+`sandbox_only` and publication is enabled). The confirmed `propose_plan` message
+stays untouched as the immutable approval record (`✓ Confirm plan`).
+
+Step states are derived purely from durable workspace state (`readAcceptance`,
+`verificationReadiness`, mirror tree digests, non-inherited changed checkouts,
+and current-run publication receipts) plus the active sandbox tool phase, so a
+resumed mid-coding segment after `ask_user` or a restart reconstructs its
+progress automatically. Once coding progress owns the card, `update_steps`
+returns a no-op; ordinary follow-up runs on a confirmed thread, CI repair runs,
+and legacy confirmations without a valid `PlanContract` do not seed a coding
+checklist.
+
 **Early route.** In a channel whose planning model is another model than
 its answer model, an answer run also has `route_to_coding`. The instructions send a request to
 change code there before the support model explores or plans; questions,

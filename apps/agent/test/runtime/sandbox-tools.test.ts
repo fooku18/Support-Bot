@@ -9,6 +9,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
+import type { RunChecklist } from '../../src/contracts/run-status.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest, readCheckouts } from '../../src/domain/publication/checkouts.js';
 import * as publisher from '../../src/domain/publication/publisher.js';
@@ -17,6 +18,7 @@ import {
   type PlanConfirmation,
   readPlanConfirmation,
   readPlanRun,
+  recordPlanConfirmation,
 } from '../../src/domain/sandbox/plan.js';
 import {
   acceptanceVerdict,
@@ -1105,5 +1107,306 @@ describe('the acceptance case', () => {
     await expect(
       t.call('acceptance', { phase: 'candidate', command: 'true', video: 'e2e/flow.webm' }),
     ).rejects.toThrow(/would be published with the change\. Nothing ran/);
+  });
+});
+
+describe('deterministic coding checklist hooks', () => {
+  const planArgs = (project = PROJECT, slug = SLUG) => ({
+    goal: 'Update readme text',
+    deliverable: 'merge_request' as const,
+    acceptance: { ...ACCEPTANCE, interface: 'cli' as const, projects: [project] },
+    changes: [
+      {
+        file: `${slug}/README.md`,
+        what: 'Update readme',
+        symbols: [],
+        noSymbolsBecause: 'documentation file with no exported symbols',
+      },
+    ],
+    checks: [{ cwd: slug, command: 'true' }],
+    assumptions: [],
+  });
+
+  it('seeds on single-model confirmation, suppresses on two-model handoff, and seeds the handoff run', async () => {
+    // Two-model handoff: closing planning run does NOT seed; handoff run DOES seed.
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const planningLists: RunChecklist[] = [];
+    const onPlanConfirmed = vi.fn();
+    await t.nextRun({
+      runId: 'run-plan',
+      resume: { toolCallId: 'tc-1', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      handoff: async () => true,
+      onPlanConfirmed,
+      onCodingChecklist: (list) => planningLists.push(list),
+    });
+    await t.call(
+      'propose_plan',
+      { plan: planArgs() },
+      { agent: { resumeData: CONFIRM_PLAN, toolCallId: 'tc-1' } },
+    );
+    expect(onPlanConfirmed).not.toHaveBeenCalled();
+    expect(planningLists).toEqual([]);
+
+    // Handoff implementing run seeds immediately.
+    const handoffLists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-code',
+      handoffOf: 'run-plan',
+      publication: async (_p, fn) => fn(async () => {}),
+      onCodingChecklist: (list) => handoffLists.push(list),
+      readRunPublications: async () => [],
+    });
+    expect(t.binding().implementing).toBe(true);
+    expect(handoffLists.at(-1)?.steps).toEqual([
+      { title: 'Reproduce baseline', status: 'pending' },
+      { title: 'Implement changes (1 file)', status: 'pending' },
+      { title: 'Verify changes', status: 'pending' },
+      { title: 'Publish merge request', status: 'pending' },
+    ]);
+
+    // Follow-up run on the same confirmed thread does NOT seed.
+    const followupLists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-followup',
+      onCodingChecklist: (list) => followupLists.push(list),
+    });
+    expect(t.binding().implementing).toBe(false);
+    expect(followupLists).toEqual([]);
+
+    // Single-model confirmation (handoff returns false) seeds immediately.
+    const singleLists: RunChecklist[] = [];
+    const singleConfirmed = vi.fn();
+    await t.nextRun({
+      runId: 'run-single',
+      resume: { toolCallId: 'tc-2', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      handoff: async () => false,
+      onPlanConfirmed: singleConfirmed,
+      onCodingChecklist: (list) => singleLists.push(list),
+    });
+    await t.call(
+      'propose_plan',
+      { plan: planArgs() },
+      { agent: { resumeData: CONFIRM_PLAN, toolCallId: 'tc-2' } },
+    );
+    expect(singleConfirmed).toHaveBeenCalledTimes(1);
+    expect(singleLists.at(-1)?.steps).toEqual([
+      { title: 'Reproduce baseline', status: 'pending' },
+      { title: 'Implement changes (1 file)', status: 'pending' },
+      { title: 'Verify changes', status: 'pending' },
+    ]);
+  });
+
+  it('tracks live baseline, refused writes, newly cloned checkout exec edits via syncLocked, and verification', async () => {
+    const second = { id: 77, path: 'group/second', files: { 'SECOND.md': 'second\n' } };
+    const t = await toolsFixture({ projects: [second] });
+    await t.call('clone_repository', { project: PROJECT });
+    const lists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-live',
+      resume: { toolCallId: 'tc-live', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      onCodingChecklist: (list) => lists.push(list),
+    });
+    await t.call(
+      'propose_plan',
+      { plan: planArgs() },
+      { agent: { resumeData: CONFIRM_PLAN, toolCallId: 'tc-live' } },
+    );
+    expect(lists.at(-1)?.steps[0]).toEqual({ title: 'Reproduce baseline', status: 'pending' });
+
+    // Refused write to unrecorded path must NOT mark edited (Baseline stays pending, not skipped).
+    await expect(
+      t.call('mastra_workspace_write_file', { path: 'unknown/file.txt', content: 'x' }),
+    ).rejects.toThrow();
+    expect(lists.at(-1)?.steps[0]).toEqual({ title: 'Reproduce baseline', status: 'pending' });
+
+    // Baseline fails on base -> recorded as done, Implement in_progress.
+    await t.call('acceptance', { phase: 'baseline', project: PROJECT, command: 'false' });
+    expect(lists.at(-1)?.steps.slice(0, 2)).toEqual([
+      { title: 'Reproduce baseline', status: 'done' },
+      { title: 'Implement changes (1 file)', status: 'in_progress' },
+    ]);
+
+    // Clone a second repo after confirmation: clone itself must not trigger edited,
+    // while a subsequent exec edit in that repo is detected via onCheckoutSeeded + onSync.
+    const countBeforeClone = lists.length;
+    await t.call('clone_repository', { project: second.path });
+    expect(lists.length).toBe(countBeforeClone);
+    await t.call('exec', { project: second.path, command: 'echo changed >> SECOND.md' });
+    // Now edit the primary repo too, verify only the primary repo + candidate -> Verify stays in_progress
+    // because the exec-edited second repo is still unverified.
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/README.md`,
+      content: 'updated\n',
+    });
+    await t.call('verify', { project: PROJECT, command: 'true' });
+    await t.call('acceptance', { phase: 'candidate', project: PROJECT, command: 'true' });
+    expect(lists.at(-1)?.steps[2]).toEqual({ title: 'Verify changes', status: 'in_progress' });
+    await t.call('verify', { project: second.path, command: 'true' });
+    expect(lists.at(-1)?.steps).toEqual([
+      { title: 'Reproduce baseline', status: 'done' },
+      { title: 'Implement changes (1 file)', status: 'done' },
+      { title: 'Verify changes', status: 'done' },
+    ]);
+  });
+
+  it('excludes confirmation.inherited on resume, maps current-run publication receipts, and falls back on missing/damaged plan or acceptance', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    // Write a file belonging to an earlier plan, then confirm a new plan whose inherited list includes it.
+    fs.writeFileSync(path.join(t.mirrorDir, 'README.md'), 'from earlier plan\n');
+    const plan = planArgs();
+    const sha = planSha256(JSON.stringify(plan));
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-resume',
+      planSha256: sha,
+      via: 'button',
+      plan,
+      inherited: [`${SLUG}/README.md`],
+    });
+    recordAcceptanceCase(t.paths, plan.acceptance, sha);
+
+    // Resume with a confirmed receipt for this run + an uncertain receipt from another run.
+    let receipts: Array<{ run_id: string; project: string; outcome: string }> = [
+      { run_id: 'other-run', project: PROJECT, outcome: 'uncertain' },
+      { run_id: 'run-resume', project: PROJECT, outcome: 'confirmed' },
+    ];
+    const lists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-resume',
+      publication: async (_p, fn) => fn(async () => {}),
+      onCodingChecklist: (list) => lists.push(list),
+      readRunPublications: async () => receipts,
+    });
+    // Inherited edit does NOT skip Baseline, and confirmed receipt marks Publish done.
+    expect(lists.at(-1)?.steps[0]).toEqual({ title: 'Reproduce baseline', status: 'pending' });
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'done' });
+
+    // Repeat publish replaced confirmed with uncertain -> resume shows Publish failed (never stale done).
+    receipts = [{ run_id: 'run-resume', project: PROJECT, outcome: 'uncertain' }];
+    const failedLists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-resume',
+      publication: async (_p, fn) => fn(async () => {}),
+      onCodingChecklist: (list) => failedLists.push(list),
+      readRunPublications: async () => receipts,
+    });
+    expect(failedLists.at(-1)?.steps[3]).toEqual({
+      title: 'Publish merge request',
+      status: 'failed',
+    });
+
+    // Damaged acceptance.json logs warning and never fails binding creation.
+    fs.writeFileSync(path.join(t.paths.root, 'acceptance.json'), '{broken json');
+    const damagedLists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-resume',
+      onCodingChecklist: (list) => damagedLists.push(list),
+    });
+    expect(t.binding().implementing).toBe(true);
+    expect(damagedLists).toEqual([]);
+
+    // Legacy confirmation without `plan` falls back cleanly without implementing.
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-legacy',
+      planSha256: sha,
+      via: 'button',
+    });
+    const legacyLists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-legacy',
+      onCodingChecklist: (list) => legacyLists.push(list),
+    });
+    expect(t.binding().implementing).toBe(false);
+    expect(legacyLists).toEqual([]);
+
+    // Structurally incomplete stored plan (empty changes, missing assumptions/acceptance fields)
+    // must not acquire coding ownership.
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-incomplete',
+      planSha256: sha,
+      via: 'button',
+      plan: { ...plan, changes: [], assumptions: undefined } as unknown as NonNullable<
+        PlanConfirmation['plan']
+      >,
+    });
+    const incompleteLists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-incomplete',
+      onCodingChecklist: (list) => incompleteLists.push(list),
+    });
+    expect(t.binding().implementing).toBe(false);
+    expect(incompleteLists).toEqual([]);
+  });
+
+  it('marks Verify failed immediately on a failed exec check on an unchanged verified tree, and marks Publish failed on early publish refusal then recovers', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const plan = planArgs();
+    const sha = planSha256(JSON.stringify(plan));
+    recordPlanConfirmation(t.paths, {
+      confirmedBy: 'U1',
+      confirmedAtMs: Date.now(),
+      runId: 'run-regress',
+      planSha256: sha,
+      via: 'button',
+      plan,
+    });
+    recordAcceptanceCase(t.paths, plan.acceptance, sha);
+
+    const receipts: Array<{ run_id: string; project: string; outcome: string }> = [
+      { run_id: 'run-regress', project: PROJECT, outcome: 'confirmed' },
+    ];
+    const lists: RunChecklist[] = [];
+    await t.nextRun({
+      runId: 'run-regress',
+      publication: async (_p, fn) => fn(async () => {}),
+      onCodingChecklist: (list) => lists.push(list),
+      readRunPublications: async () => receipts,
+    });
+    // Seeded with confirmed receipt -> Publish starts done.
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'done' });
+
+    // Early publish refusal (invalid media) must flip Publish from done to failed.
+    await expect(
+      t.call('publish', { project: PROJECT, title: 'Retry', media: ['../escape.png'] }),
+    ).rejects.toThrow(/is not a media name/);
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'failed' });
+
+    // Refused check calls that throw before running a check must NOT clear publishRefused.
+    await expect(t.call('ci_job', { project: PROJECT, job: 'does-not-exist' })).rejects.toThrow(
+      /No runnable definition/,
+    );
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'failed' });
+    await expect(
+      t.call('verify', { project: PROJECT, command: 'true', cwd: '../escape' }),
+    ).rejects.toThrow();
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'failed' });
+    await expect(
+      t.call('acceptance', {
+        phase: 'candidate',
+        project: PROJECT,
+        command: 'true',
+        cwd: '../escape',
+      }),
+    ).rejects.toThrow();
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'failed' });
+
+    // Subsequent edit + verify + candidate clears publishRefused and marks Verify done.
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/README.md`, content: 'v2\n' });
+    await t.call('verify', { project: PROJECT, command: 'true' });
+    await t.call('acceptance', { phase: 'candidate', project: PROJECT, command: 'true' });
+    expect(lists.at(-1)?.steps[2]).toEqual({ title: 'Verify changes', status: 'done' });
+    expect(lists.at(-1)?.steps[3]).toEqual({ title: 'Publish merge request', status: 'done' });
+
+    // Failing recognized check via exec on the unchanged verified tree must immediately mark Verify failed.
+    await t.call('exec', { project: PROJECT, command: 'npm test' });
+    expect(lists.at(-1)?.steps[2]).toEqual({ title: 'Verify changes', status: 'failed' });
   });
 });

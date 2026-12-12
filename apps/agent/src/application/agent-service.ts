@@ -817,6 +817,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
             sandbox,
             status: (text) => reportStatus(text),
+            ...(checklistEligible
+              ? {
+                  onPlanConfirmed: () => {
+                    checklistOwner = 'coding';
+                  },
+                  onCodingChecklist: (checklist: RunChecklist) => {
+                    if (checklistOwner === 'closed') return;
+                    checklistOwner = 'coding';
+                    setRunChecklist(checklist);
+                  },
+                  readRunPublications: () => publicationReceipts(r),
+                }
+              : {}),
             handoff: async (plan: string) => {
               if (!codingDestination || closing) return false;
               await options.pool.query(
@@ -955,6 +968,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
           });
           cancelledPlan = binding.cancelledPlan;
+          if (binding.implementing) checklistOwner = 'coding';
           coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
         } else if (!repairing)

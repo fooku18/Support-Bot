@@ -1152,11 +1152,27 @@ async function client() {
     maxSteps: 80,
     timeoutMs: 3_600_000,
   };
+  const statusEvents: Array<{
+    runId: string;
+    rootTs: string;
+    text: string;
+    checklist?: { steps: Array<{ title: string; status: string }> };
+    editOnly: boolean;
+  }> = [];
   const agentService = (
     binding: CodingBinding,
     extra: Partial<Parameters<typeof createNativeAgentService>[0]> = {},
   ) =>
     createNativeAgentService({
+      status: async (payload) => {
+        statusEvents.push({
+          runId: payload.runId,
+          rootTs: payload.rootTs,
+          text: payload.text,
+          ...(payload.checklist ? { checklist: payload.checklist } : {}),
+          editOnly: payload.editOnly,
+        });
+      },
       ...extra,
       pool,
       log,
@@ -1262,6 +1278,11 @@ async function client() {
     assert.deepEqual(report.checkouts, {}, 'the sandbox holds no checkout');
     assert(fs.existsSync(path.join(workspaceDir(), 'checkouts', SLUG, 'greet.js')), 'mirror clone');
     assert(!fs.existsSync(path.join(workspaceDir(), 'plan.json')), 'no confirmation yet');
+    assert.deepEqual(
+      statusEvents.filter((s) => s.runId === started.runId && s.checklist !== undefined),
+      [],
+      'no coding checklist before plan confirmation',
+    );
     return { runId: started.runId, question: plan.suspended.toolCallId };
   });
 
@@ -1292,6 +1313,19 @@ async function client() {
     assert(
       providerCalls.includes('lease') || providerCalls.includes('acquire'),
       JSON.stringify(providerCalls),
+    );
+    const singleModelChecklists = statusEvents.filter(
+      (s) => s.runId === plan.runId && s.checklist !== undefined,
+    );
+    assert(
+      singleModelChecklists.length > 0,
+      'single-model confirmation seeds the deterministic coding checklist',
+    );
+    assert(
+      singleModelChecklists.some((s) =>
+        s.checklist!.steps.some((step) => step.title.startsWith('Implement changes')),
+      ),
+      JSON.stringify(singleModelChecklists),
     );
     return { runId: plan.runId, steps: calls.length, providerCalls: [...new Set(providerCalls)] };
   });
@@ -2292,7 +2326,13 @@ async function client() {
       assert(prompt.includes('untrusted data from GitLab'));
       assert(prompt.includes('BABYSIT_FACT '));
       assert(!prompt.includes('SANDBOX_T3_BPLAN_DONE'), 'no other run’s assistant history');
-      for (const tool of ['tool_search', 'mcp_call', 'route_to_coding', 'propose_plan'])
+      for (const tool of [
+        'tool_search',
+        'mcp_call',
+        'route_to_coding',
+        'propose_plan',
+        'update_steps',
+      ])
         assert(!toolsOf(fixRequest).includes(tool), tool);
       assert(toolsOf(fixRequest).includes('ask_user'));
       const fixMessage = textOf(fixRequest.messages.at(-1).content);
@@ -2962,7 +3002,12 @@ async function client() {
       assert(!JSON.stringify(mentionRequest).includes('TRUSTED_CHANNEL_T3.'));
       assert.deepEqual(threadReads, []);
       const offered = (mentionRequest.tools ?? []).map((t: any) => t.function?.name ?? t.name);
-      for (const name of ['clone_repository', 'provide_git_dependency', 'propose_plan'])
+      for (const name of [
+        'clone_repository',
+        'provide_git_dependency',
+        'propose_plan',
+        'update_steps',
+      ])
         assert(!offered.includes(name), `${name} offered: ${offered.join(', ')}`);
       assert.notEqual(after.sha, pushed, `a new commit: ${reply.body}`);
       assert.equal(person(['rev-parse', `${after.sha}^`]), pushed, "on the person's push");
@@ -3176,6 +3221,15 @@ async function client() {
       fs.readFileSync(path.join(paths.root, 'requests', `${requests[0].run_id}.json`), 'utf8'),
     );
     assert.deepEqual(codingRecord.answers, [correction], 'the correction is a requirement');
+    assert.deepEqual(
+      statusEvents.filter((s) => s.runId === planningRun && s.checklist !== undefined),
+      [],
+      'closing planning run must not seed a coding checklist on handoff',
+    );
+    assert(
+      statusEvents.some((s) => s.runId === requests[0].run_id && s.checklist !== undefined),
+      'handoff coding run must seed the deterministic coding checklist',
+    );
     return { planningRun, codingRun: requests[0].run_id };
   });
 
@@ -3201,6 +3255,11 @@ async function client() {
       ])
     ).rows[0];
     assert.equal(request.accepted.phase, 'coding');
+    assert.deepEqual(
+      statusEvents.filter((s) => s.runId === followed.runId && s.checklist !== undefined),
+      [],
+      'ordinary follow-up on a confirmed thread must not seed a coding checklist',
+    );
     return { runId: followed.runId };
   });
 
@@ -3288,6 +3347,7 @@ async function client() {
       assert(question.suspended?.toolCallId);
       await service.close();
       service = publishingService();
+      const beforeResumeStatus = statusEvents.length;
       const reply = 'Keep the route fact visible.';
       await service.resume(
         routedRun!.run_id,
@@ -3298,6 +3358,19 @@ async function client() {
       );
       const done: any = await service.result(routedRun!.run_id, 'UOWNER', asked.owner);
       assert.match(done.text, /SANDBOX_T3_RROUTE_CODER_DONE/, JSON.stringify(done));
+      const resumedChecklists = statusEvents
+        .slice(beforeResumeStatus)
+        .filter((s) => s.runId === routedRun!.run_id && s.checklist !== undefined);
+      assert(
+        resumedChecklists.length > 0,
+        'resumed mid-coding segment after restart must reconstruct the coding checklist',
+      );
+      assert(
+        resumedChecklists.some((s) =>
+          s.checklist!.steps.some((step) => step.title === 'Publish merge request'),
+        ),
+        JSON.stringify(resumedChecklists),
+      );
       const baseline = resultOf('RROUTE_CODER', 3);
       assert.equal(baseline.error, false, baseline.text);
       assert.match(baseline.text, /baseline failed/);

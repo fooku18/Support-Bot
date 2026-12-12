@@ -8,6 +8,25 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 ## Slack
 
+### See live multi-step progress in Slack
+
+- **Ask.** Track what the assistant is doing during a long investigation or coding run. The checklist did not update or did not disappear after the answer.
+- **Variants.** A simple question keeping the single-line status; a multi-step run updating its checklist through `update_steps`; a confirmed sandbox coding run showing deterministic plan milestones across single-model resume, two-model handoff, and mid-coding `ask_user` resume.
+- **Entry point.** Mention the assistant in a Slack channel. The single transient status message starts as a single italicized line, upgrades in place on the same Slack `ts` into a Block Kit checklist card when steps are reported or a coding plan is being carried out, and deletes when the run ends.
+- **Source of truth.** [Request progress in Slack](agent-progress.md) and [Coding plan progress](sandbox.md#coding-plan-progress).
+- **Prerequisites.** An authorized channel request. Coding plan milestones require `CODING_MODE=sandbox` and a confirmed `PlanContract`. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/domain/run-status.test.ts test/domain/sandbox/coding-progress.test.ts test/runtime/sandbox-tools.test.ts`, `npm test --workspace @support-agent/slack -- test/native-run-status.test.ts`, and `npm test --workspace @support-agent/model-stub -- test/directives.test.ts` cover contract validation, escaping and 3,000-char bounds, throttling, `update_steps` capping, and deterministic coding milestones. T2 `tests/integration/native-live.test.ts` tests the driver's `statusChecklist` checks. T3 `application` phase `progress` exercises direct tool availability, CI repair exclusion, `guard()`, the 6-update cap, low `maxSteps` budgets, suspend/resume reset, handoff ownership closure, and stable `execution_policy_hash`. T3 `sandbox` verifies single-model confirmation, two-model handoff, follow-up non-seeding, and mid-coding resume reconstruction. T4 runs `stub/progress-checklist.json` to prove the same-`ts` upgrade and post-answer deletion in Slack. [Checklist contract](../apps/agent/src/contracts/run-status.ts) · [Coding progress](../apps/agent/src/domain/sandbox/coding-progress.ts) · [Progress scenario](../tests/live/scenarios/stub/progress-checklist.json)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/progress-checklist.json --run --switch-mode
+  ```
+
+  **Live acceptance.** Real-model voluntary `update_steps` calls are non-deterministic; T5 gateway regression (including `coding-publish.json`) is required before release.
+
+- **Observable success.** Simple runs keep the single italicized status line; multi-step and implementing coding runs edit that same status message in place into a checklist card with a live activity footer, then delete it when the run ends.
+- **Boundaries.** CI repair runs keep the ordinary single-line status without a checklist; GitLab mention runs post no Slack status. General checklists clear across `ask_user`/`propose_plan` suspensions; coding checklists reconstruct from durable workspace state. Re-edits strictly limited to `confirmation.inherited` paths are tracked live in-segment but cannot be distinguished from earlier-plan changes across a cold suspension until edited or checked again. [Request progress](agent-progress.md) · [Coding plan progress](sandbox.md#coding-plan-progress)
+
 ### Stop a running request
 
 - **Ask.** Stop or abort the bot. It keeps working after I cancel.
