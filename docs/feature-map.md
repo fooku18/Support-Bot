@@ -60,7 +60,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Quiet a thread or start its conversation over
 
 - **Ask.** Stop the bot replying in this one thread. The bot keeps answering things nobody asked it. Make the bot forget this thread's conversation and start fresh.
-- **Variants.** `!mute`, `!unmute` and `!restart`, by the requester or another channel member; a repeated `!mute` or `!unmute`; a redelivered command; at a channel's top level or in a thread without a task; `!restart` while a run works or a question waits.
+- **Variants.** `!mute`, `!unmute` and `!restart`, by the requester or another channel member; a repeated `!mute` or `!unmute`; a redelivered command; at a channel's top level or in a thread without a task; `!restart` while a run works or a question waits. A command sent by a Slack app for a person, ending with its "Sent using" attribution.
 - **Entry point.** Mention the bot with `!mute`, `!unmute` or `!restart` alone inside the thread.
 - **Source of truth.** [Thread commands](channel-commands.md#thread-commands).
 - **Prerequisites.** A thread where the bot already has a task, and the sender's current `task.start` authorization in the channel. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
@@ -275,7 +275,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Change a channel's instructions
 
 - **Ask.** Change the channel prompt, add standing instructions, or check why the bot still uses the old prompt after `!config`.
-- **Variants.** Set or clear an override, save or cancel the editor, and handle a stale edit. The Slack and web forms write through the same settings service.
+- **Variants.** Set or clear an override, save or cancel the editor, and handle a stale edit. `!config` sent by a Slack app for a person, ending with its "Sent using" attribution. The Slack and web forms write through the same settings service.
 - **Entry point.** In Slack, send `@Support Agent !config` and click the private **Configure channel** button. In Application Settings, open **Workspaces → workspace → Channels**, open the channel, edit **Instructions** and press **Save changes**. Then start a new request to exercise the change.
 - **Source of truth.** [Slack editor](channel-commands.md#configure) · [Application Settings](application-settings.md#channel-configuration).
 - **Prerequisites.** A paired workspace and enabled channel. Use an authorized channel member in Slack or an authorized settings operator in the web console. The T4 scenario requires `E2E_ADMIN_TOKEN` and two `MODEL_CATALOG` keys. [T4 prerequisites](testing.md#t4) · [Scenario inventory](testing.md#scenario-tables)

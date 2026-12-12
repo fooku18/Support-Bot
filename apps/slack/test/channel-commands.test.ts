@@ -14,6 +14,7 @@ import {
   splitPrompt,
   receiptBlocks,
 } from '../src/channel-commands.js';
+import { classifyChannelCommand } from '../src/generated/channel-commands.js';
 import type { Installation } from '../src/installations.js';
 import { handleEnvelope } from '../src/receiver.js';
 function setup() {
@@ -394,16 +395,79 @@ describe('written feedback', () => {
     });
   });
 
-  it('cuts a draft longer than the command limit before asking the admin', async () => {
-    const { handler, request, installation, event } = setup();
-    request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
-    // The cut would split the emoji's surrogate pair; the lone half is dropped.
-    const prefix = '<@UBOT> !feedback ';
-    const text = prefix + 'x'.repeat(16000 - prefix.length - 1) + '😀' + 'y'.repeat(100);
-    await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
-    const sent = request.mock.calls[0]?.[1] as { text: string };
-    expect(sent.text).toHaveLength(15999);
-    expect(sent.text.endsWith('x')).toBe(true);
+  describe('a message longer than the command limit', () => {
+    const attribution = '\n*Sent using* <@UAPP|Claude>';
+    // What the adapter sends, and the draft the admin reads from it.
+    const sendLong = async (text: string) => {
+      const { handler, request, installation, event } = setup();
+      request.mockResolvedValue({ kind: 'feedback', grant: 'grant-id' });
+      await handler.mention({ ...event, text }, 'Ev1', installation, vi.fn());
+      const sent = (request.mock.calls[0]?.[1] as { text: string }).text;
+      expect(sent.length).toBeLessThanOrEqual(16000);
+      const read = classifyChannelCommand(sent, 'UBOT');
+      expect(read).toMatchObject({ kind: 'feedback' });
+      return { sent, draft: (read as { text: string }).text };
+    };
+    const room = 16000 - '<@UBOT> !feedback '.length - ' Sent using <@UBOT>'.length;
+
+    it('sends a message at the limit unchanged, attribution included', async () => {
+      const atLimit = '<@UBOT> !feedback '.padEnd(15979, 'x') + ' *Sent using* <@UAPP>';
+      expect(atLimit).toHaveLength(16000);
+      const { sent, draft } = await sendLong(atLimit);
+      expect(sent).toBe(atLimit);
+      expect(draft).toBe('x'.repeat(15979 - 18));
+    });
+
+    it('cuts the draft, without a fragment of the app attribution', async () => {
+      const { draft } = await sendLong('<@UBOT> !feedback ' + 'x'.repeat(17000) + attribution);
+      expect(draft).toBe('x'.repeat(room));
+    });
+
+    it('keeps a carriage return at the end of the draft', async () => {
+      const pad = `<@UBOT>${' '.repeat(16000)}`;
+      expect((await sendLong(`${pad}!feedback hello\r`)).draft).toBe('hello\r');
+      // The cut splits a CRLF.
+      const split = 'x'.repeat(room - 1) + '\r\n' + 'y'.repeat(100);
+      expect((await sendLong(`<@UBOT> !feedback ${split}`)).draft).toBe(split.slice(0, room));
+    });
+
+    it('keeps whitespace at the end of the cut draft', async () => {
+      const ending = 'x'.repeat(room - 4) + ' \t\n ';
+      const { draft } = await sendLong(`<@UBOT> !feedback ${ending}${'y'.repeat(100)}`);
+      expect(draft).toBe(ending);
+    });
+
+    it('reads a draft that is only whitespace, before or after the cut, as no draft', async () => {
+      expect((await sendLong(`<@UBOT>${' '.repeat(16000)}!feedback${attribution}`)).draft).toBe('');
+      expect((await sendLong(`<@UBOT> !feedback ${' '.repeat(16000)}x`)).draft).toBe('');
+    });
+
+    it('drops a lone surrogate half at the cut', async () => {
+      const text = '<@UBOT> !feedback ' + 'x'.repeat(room - 1) + '😀' + 'y'.repeat(100);
+      const { draft } = await sendLong(text);
+      expect(draft).toBe('x'.repeat(room - 1));
+    });
+
+    it('keeps text the person wrote that looks like an attribution', async () => {
+      const literal = ' *Sent using* <@UAPP>';
+      // Whitespace before the command is not part of the draft and is not sent.
+      const spaced = `<@UBOT>${' '.repeat(16000)}!feedback slow answers${literal} more`;
+      expect(spaced.length).toBeGreaterThan(16000);
+      expect((await sendLong(spaced + attribution)).draft).toBe(`slow answers${literal} more`);
+      // At the very end of the cut draft, followed by whitespace with CRLF.
+      const ending = 'x'.repeat(room - literal.length) + literal;
+      const cut = `<@UBOT> !feedback ${ending}\r\n  ${'y'.repeat(100)}`;
+      expect(cut.length).toBeGreaterThan(16000);
+      expect((await sendLong(cut)).draft).toBe(ending);
+      // A literal right before the app's own attribution, in a short draft.
+      const short = `<@UBOT>${' '.repeat(16000)}!feedback slow answers${literal}${attribution}`;
+      expect((await sendLong(short)).draft).toBe(`slow answers${literal}`);
+      // Two attributions: only the app's own last one goes.
+      const twice = 'x'.repeat(16000) + literal;
+      expect((await sendLong(`<@UBOT> !feedback ${twice}${attribution}`)).draft).toBe(
+        twice.slice(0, room),
+      );
+    });
   });
 
   it('opens the prefilled form only from the private entry in its channel', async () => {

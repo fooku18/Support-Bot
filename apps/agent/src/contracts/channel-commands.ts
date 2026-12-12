@@ -28,13 +28,33 @@ export function isThreadCommand(command: ChannelCommand | null): command is Thre
   return command?.kind === 'mute' || command?.kind === 'unmute' || command?.kind === 'restart';
 }
 
+/**
+ * The attribution a Slack app appends when it posts for a person (Claude's
+ * Slack app: `*Sent using* <@U…>`), at the very end of the message. One
+ * separator before it (space, tab, `\n` or `\r\n`) belongs to it, so the text
+ * of a memory note keeps any other whitespace literally. The attribution stays
+ * on one line, and nothing repeats before `Sent using`, so long whitespace runs
+ * cost linear time. A local copy of the form `APP_ATTRIBUTION` accepts:
+ * `generate:protocol` copies this file verbatim, without its imports.
+ */
+const TRAILING_ATTRIBUTION =
+  /(?:\r\n|[ \t\n])(?:\*Sent using\*|Sent using)[ \t]+<@[UW][A-Z0-9]+(?:\|[^<>\r\n]*)?>\s*$/;
+
+/**
+ * `text` without one trailing Slack app attribution.
+ *
+ * @public
+ */
+export function withoutTrailingAttribution(text: string): string {
+  return text.replace(TRAILING_ATTRIBUTION, '');
+}
+
 /** @public */
 export function classifyChannelCommand(text: string, botUserId: string): ChannelCommand | null {
   const mention = /^\s*<@([A-Z0-9]+)>\s*([\s\S]*)$/.exec(text);
   if (!mention || mention[1] !== botUserId) return null;
-  const input = mention[2]!;
-  const helpText = input.replace(/\s+\*Sent using\* <@[UW][A-Z0-9]+(?:\|[^>\n]+)?>\s*$/, '');
-  if (/^(?:help|what can you do here)\??\s*$/i.test(helpText)) return { kind: 'capabilities' };
+  const input = withoutTrailingAttribution(mention[2]!);
+  if (/^(?:help|what can you do here)\??\s*$/i.test(input)) return { kind: 'capabilities' };
   if (!input.startsWith('!')) return null;
   if (/^!help\s*$/i.test(input)) return { kind: 'help' };
   if (/^!config\s*$/i.test(input)) return { kind: 'configure' };

@@ -178,11 +178,27 @@ export function configureModal(draft: Draft): unknown {
 }
 /** The admin's limit for command text. */
 const COMMAND_TEXT_MAX = 16000;
-function boundedText(text: string): string {
+/**
+ * The `!feedback` message the admin classifies again. A message within the
+ * admin's limit goes as it is. A longer one is rebuilt from the draft this
+ * adapter already read (its Slack app attribution removed), cut to fit, and
+ * closed with one attribution of its own. The admin removes exactly that one,
+ * so it reads the same draft, and text the person wrote at the end of the draft
+ * (even text that looks like an attribution) stays as it is.
+ */
+function feedbackText(text: string, draft: string, botUserId: string): string {
   if (text.length <= COMMAND_TEXT_MAX) return text;
-  let end = COMMAND_TEXT_MAX;
-  if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
-  return text.slice(0, end);
+  const head = `<@${botUserId}> !feedback `;
+  // A space, not a line break: a draft that ends in `\r` keeps it.
+  // A cut draft that is only whitespace reads as no draft. Its kept part
+  // is far longer than the form shows, so the form looks the same.
+  const tail = ` Sent using <@${botUserId}>`;
+  let end = COMMAND_TEXT_MAX - head.length - tail.length;
+  if (draft.length > end) {
+    if (/[\uD800-\uDBFF]/.test(draft[end - 1]!)) end--;
+    draft = draft.slice(0, end);
+  }
+  return head + draft + tail;
 }
 /** An admin refusal is shown as is; an upstream failure only as a retry hint. */
 const refusal = (error: unknown): string | null =>
@@ -252,7 +268,10 @@ export class ChannelCommandHandler {
         eventId,
         // A feedback draft longer than the command limit is cut here; the form
         // shows at most 3,000 characters of it and says that it was cut.
-        text: command.kind === 'feedback' ? boundedText(event.text ?? '') : event.text,
+        text:
+          command.kind === 'feedback'
+            ? feedbackText(event.text ?? '', command.text, installation.identity.botUserId)
+            : event.text,
       });
     } catch (error) {
       if (!(error instanceof CommandError) || error.status >= 500) throw error;
