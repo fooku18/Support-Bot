@@ -88,6 +88,7 @@ import {
   channelsPage,
   channelToolsPage,
   configPage,
+  defaultsPage,
   loginPage,
   messagePage,
   overviewPage,
@@ -1390,8 +1391,14 @@ export function createApp(deps: AppDeps): AdminApp {
         {
           group: 'Workspaces',
           label: names.get(row.teamId)!,
-          sub: 'Tools, model and prompt',
+          sub: 'Connections',
           href: `/workspaces/${row.teamId}/tools`,
+        },
+        {
+          group: 'Workspaces',
+          label: names.get(row.teamId)!,
+          sub: 'Defaults',
+          href: `/workspaces/${row.teamId}/defaults`,
         },
       ]),
       ...(await store.listChannels())
@@ -1413,6 +1420,9 @@ export function createApp(deps: AppDeps): AdminApp {
     const back = (path: string, kind: 'ok' | 'err', text: string): void => {
       flash(session, kind, text);
       redirect(res, path);
+    };
+    const adminOnly = (what: string): void => {
+      if (session.admin === null) throw new HttpError(403, `Only admins can ${what}.`);
     };
     const parts = req.path.split('/').slice(1);
     if (req.method === 'GET' && req.path === '/') {
@@ -1442,31 +1452,47 @@ export function createApp(deps: AppDeps): AdminApp {
       const installation = await requireTeam(parts[1]);
       const teamId = installation.teamId;
       const tail = parts.slice(2).join('/');
+      const defaultsPath = `/workspaces/${teamId}/defaults`;
+      if (req.method === 'GET' && tail === 'defaults') {
+        htmlPage(
+          res,
+          defaultsPage(
+            await pageContext(session),
+            installation,
+            await modelView(teamId, null),
+            await promptView(teamId, null),
+          ),
+        );
+        return;
+      }
       if (req.method === 'POST' && tail === 'trusted-senders') {
+        adminOnly('change trusted bot senders');
         const sender = parseSender({
           ...req.body,
           allChannels: req.body.allChannels === 'on' ? true : undefined,
         });
-        const document = await store.setTrustedBotSenders(actor, teamId, (current) => {
+        await store.setTrustedBotSenders(actor, teamId, (current) => {
           if (current.some((row) => row.botId === sender.botId))
             throw new StoreError(`${sender.botId} is listed already; remove it first`, 409);
           return [...current, sender];
         });
-        back('/workspaces', 'ok', `Trusted bot sender added (config v${document.version}).`);
+        back(defaultsPath, 'ok', 'Trusted bot sender added.');
         return;
       }
       const removed = /^trusted-senders\/(B[A-Z0-9]+)\/delete$/.exec(tail);
       if (req.method === 'POST' && removed !== null) {
-        const document = await store.setTrustedBotSenders(actor, teamId, (current) =>
+        adminOnly('change trusted bot senders');
+        await store.setTrustedBotSenders(actor, teamId, (current) =>
           current.filter((row) => row.botId !== removed[1]),
         );
-        back('/workspaces', 'ok', `Trusted bot sender removed (config v${document.version}).`);
+        back(defaultsPath, 'ok', 'Trusted bot sender removed.');
         return;
       }
       if (req.method === 'POST' && tail === 'delete') {
-        const document = await store.deleteInstallation(actor, teamId);
+        adminOnly('remove a workspace');
+        await store.deleteInstallation(actor, teamId);
         directory.forget(teamId);
-        back('/workspaces', 'ok', `Workspace removed (config v${document.version}).`);
+        back('/workspaces', 'ok', 'Workspace removed.');
         return;
       }
       if (req.method === 'GET' && tail === 'channels') {
@@ -1515,7 +1541,8 @@ export function createApp(deps: AppDeps): AdminApp {
         const base = `/workspaces/${teamId}/mcp-servers`,
           id = parts[3],
           url = id ? `${base}/${id}` : base;
-        const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers', true);
+        const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers');
+        options.crumbs = [...options.crumbs!, ['Connections', `/workspaces/${teamId}/tools`]];
         if (req.method === 'GET' && parts.length <= 4) {
           const context = await pageContext(session);
           htmlPage(
@@ -1560,15 +1587,14 @@ export function createApp(deps: AppDeps): AdminApp {
               new Map((await store.listToolStatuses()).map((row) => [row.instanceId, row])),
               await store.listChannelTools(teamId),
               await store.listChannels(teamId),
-              await modelView(teamId, null),
-              await promptView(teamId, null),
             ),
           );
           return;
         }
         if (req.method === 'POST' && parts[3] === 'model' && parts.length === 4) {
-          await toolForm(toolsPath, async () => {
-            const document = await store.setWorkspaceModel(
+          adminOnly('change the workspace model');
+          await toolForm(defaultsPath, async () => {
+            await store.setWorkspaceModel(
               actor,
               teamId,
               parseModelKey(req.body.key),
@@ -1577,18 +1603,19 @@ export function createApp(deps: AppDeps): AdminApp {
               parseRoleKey(req.body.codingKey),
               parseRoleKey(req.body.planningKey),
             );
-            return `Workspace model saved (config v${document.version}).`;
+            return 'Workspace model saved.';
           });
           return;
         }
         if (req.method === 'POST' && parts[3] === 'prompt' && parts.length === 4) {
-          await toolForm(toolsPath, async () => {
-            const document = await store.setWorkspacePrompt(
+          adminOnly('change the workspace instructions');
+          await toolForm(defaultsPath, async () => {
+            await store.setWorkspacePrompt(
               actor,
               teamId,
               req.body.reset === 'true' ? null : String(req.body.text ?? ''),
             );
-            return `Workspace prompt saved (config v${document.version}).`;
+            return 'Workspace instructions saved.';
           });
           return;
         }
@@ -1833,8 +1860,9 @@ export function createApp(deps: AppDeps): AdminApp {
       if (parts[2] === 'channels' && channelId !== undefined && CHANNEL_ID.test(channelId)) {
         const channelsPath = `/workspaces/${teamId}/channels`;
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
-          const document = await store.deleteChannel(actor, teamId, channelId);
-          back(channelsPath, 'ok', `Saved channel removed (config v${document.version}).`);
+          adminOnly('reset a channel');
+          await store.deleteChannel(actor, teamId, channelId);
+          back(channelsPath, 'ok', 'Saved channel removed.');
           return;
         }
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'test') {

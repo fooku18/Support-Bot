@@ -89,7 +89,7 @@ Answers are built from typed fields; no API object is passed through.
 
 ## Set up
 
-1. In the workspace's **Tools** page, add an **Optimizely** instance.
+1. In the workspace's **Connections** page, add an **Optimizely** instance.
 2. Enter an Optimizely API token
    ([personal access token](https://docs.developers.optimizely.com/feature-experimentation/docs/personal-access-tokens)).
    The agent reads with that user's access, so assign the tool only to

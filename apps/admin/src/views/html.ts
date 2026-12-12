@@ -426,7 +426,7 @@ body{font-size:14px}
 :root[data-sidebar=collapsed] .app{grid-template-columns:60px minmax(0,1fr)}
 .sidebar{display:flex;flex-direction:column;position:sticky;top:0;height:100vh;background:var(--bg-side);
 border-right:1px solid var(--border);min-width:0}
-.topbar,.tabbar{display:none}
+.topbar,.tabbar,.page-tabs{display:none}
 .main{padding:28px 32px 56px;width:100%}
 .sb-top{position:relative;padding:10px 10px 6px}
 .ws-switch>summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 8px;border-radius:8px;cursor:pointer;list-style:none}
@@ -624,7 +624,10 @@ export interface PageOptions {
   /** The browser tab title when it differs from the heading. */
   windowTitle?: string;
   /** The workspace the page belongs to, and which of its pages it is. */
-  workspace?: { installation: Installation; page: 'channels' | 'tools' | 'mcp-servers' | null };
+  workspace?: {
+    installation: Installation;
+    page: 'channels' | 'tools' | 'mcp-servers' | 'defaults' | null;
+  };
   /** Links above the heading, outermost first. */
   crumbs?: Array<[label: string, href: string]>;
   /** A narrow, centred column (sign-in and message pages). */
@@ -635,7 +638,7 @@ export interface PageOptions {
   sub?: Raw | string;
   /** Buttons on the right of the heading. */
   actions?: Raw;
-  /** Page tabs: label, href, current. */
+  /** Page tabs, shown only below 768 px where the sidebar is hidden: label, href, current. */
   tabs?: Array<[label: string, href: string, current: boolean]>;
   /**
    * a hidden "changed elsewhere" notice the client shows when
@@ -755,11 +758,18 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
               >
               <a
                 href="/workspaces/${scope.teamId}/tools"
-                ${current(options.workspace?.page === 'tools')}
+                ${current(
+                  options.workspace?.page === 'tools' || options.workspace?.page === 'mcp-servers',
+                )}
                 class="sb-link"
-                >${icon('tools')}<span class="sb-label">Tools, model and prompt</span></a
+                >${icon('tools')}<span class="sb-label">Connections</span></a
               >
-              ${context.mcpEnabled && html`<a href="/workspaces/${scope.teamId}/mcp-servers" ${current(options.workspace?.page === 'mcp-servers')} class="sb-link">${icon('tools')}<span class="sb-label">MCP servers</span></a>`}
+              <a
+                href="/workspaces/${scope.teamId}/defaults"
+                ${current(options.workspace?.page === 'defaults')}
+                class="sb-link"
+                >${icon('prompt')}<span class="sb-label">Defaults</span></a
+              >
             </div>`
       }
       <div class="sb-group">
@@ -918,7 +928,7 @@ export function page(
   const tabs =
     options.tabs === undefined
       ? html``
-      : html`<nav class="tabs" aria-label="${title}">
+      : html`<nav class="tabs page-tabs" aria-label="${title}">
           ${options.tabs.map(
             ([label, href, on]) => html`<a href="${href}" ${current(on)}>${label}</a>`,
           )}

@@ -111,12 +111,11 @@ function teamName(row: Installation): string {
   return row.teamName || row.teamId;
 }
 
-/** The workspace pages share a header: name and the two tabs. */
+/** The workspace pages share a header: name and the three tabs. */
 export function workspaceOptions(
   installation: Installation,
-  current: 'channels' | 'tools' | 'mcp-servers',
+  current: 'channels' | 'tools' | 'mcp-servers' | 'defaults',
   windowTitle: string,
-  mcpEnabled = false,
 ): PageOptions {
   const base = `/workspaces/${installation.teamId}`;
   return {
@@ -127,16 +126,8 @@ export function workspaceOptions(
     sub: html`<span class="id">${installation.teamId}</span>`,
     tabs: [
       ['Channels', `${base}/channels`, current === 'channels'],
-      ['Tools, model and prompt', `${base}/tools`, current === 'tools'],
-      ...(mcpEnabled
-        ? [
-            ['MCP servers', `${base}/mcp-servers`, current === 'mcp-servers'] as [
-              string,
-              string,
-              boolean,
-            ],
-          ]
-        : []),
+      ['Connections', `${base}/tools`, current === 'tools' || current === 'mcp-servers'],
+      ['Defaults', `${base}/defaults`, current === 'defaults'],
     ],
   };
 }
@@ -169,50 +160,21 @@ export function workspacesPage(
   const rows = installations.map((row) =>
     workspaceRow(
       row,
-      html`<a href="/workspaces/${row.teamId}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
-        ${confirmButton(
-          `/workspaces/${row.teamId}/delete`,
-          'Remove',
-          'Deletes the bot token and every channel and person of this workspace. Adding it again starts from scratch.',
-          context.csrf,
-        )}`,
-    ),
-  );
-  const senders = installations.map(
-    (row) =>
-      html`<details class="disclose" ${row.trustedBotSenders.length === 0 ? '' : 'open'}>
-        <summary>
-          ${icon('chevron')}${teamName(row)}:
-          ${
-            row.trustedBotSenders.length === 0
-              ? 'no trusted bot sender'
-              : row.trustedBotSenders.map((sender) => sender.botId).join(', ')
-          }
-        </summary>
-        ${row.trustedBotSenders.map(
-          (sender) =>
-            html`<div class="row">
-              <span class="id">${sender.botId}</span>
-              <span>${sender.allChannels ? 'all channels' : sender.channelIds.join(', ')}</span>
-              ${confirmButton(
-                `/workspaces/${row.teamId}/trusted-senders/${sender.botId}/delete`,
-                'Remove sender',
-                'The bot can no longer talk to the agent as a person.',
+      html`<a href="/workspaces/${row.teamId}/tools" ${iconAttrs('Connections')}
+          >${icon('tools')}</a
+        >
+        <a href="/workspaces/${row.teamId}/defaults" ${iconAttrs('Defaults')}>${icon('prompt')}</a>
+        ${
+          context.visitor
+            ? ''
+            : confirmButton(
+                `/workspaces/${row.teamId}/delete`,
+                'Remove',
+                'Deletes the bot token and every channel and person of this workspace. Adding it again starts from scratch.',
                 context.csrf,
-              )}
-            </div>`,
-        )}
-        <form class="fields" method="post" action="/workspaces/${row.teamId}/trusted-senders">
-          ${csrfField(context.csrf)}
-          <label class="field">Bot ID <input name="botId" required /></label>
-          <label class="field">Channel IDs, comma-separated <input name="channelIds" /></label>
-          <label class="field"
-            ><input type="checkbox" name="allChannels" /> All channels (leave channel IDs empty):
-            the bot counts as a person in every channel</label
-          >
-          <button type="submit" class="quiet">${icon('plus')}Add sender</button>
-        </form>
-      </details>`,
+              )
+        }`,
+    ),
   );
   return page(
     'Workspaces',
@@ -225,21 +187,6 @@ export function workspacesPage(
             : html`<p class="empty">No workspace yet. Use Add to Slack to install the bot.</p>`
         }
       </div>
-      ${
-        senders.length === 0
-          ? ''
-          : html`<section class="card">
-              <div class="card-h">
-                <h2>${icon('bot')}Trusted bot senders</h2>
-                <p>
-                  Bots the agent treats as a person in their listed channels: the live-test harness,
-                  or an alert or incident bot that opens threads in a channel that answers every new
-                  thread. Other bots are ignored.
-                </p>
-              </div>
-              <div class="card-b">${senders}</div>
-            </section>`
-      }
       <p class="muted small">
         The agent enforces configuration version ${document.version}.
         <a href="/config">See what it contains</a>.
@@ -368,12 +315,16 @@ export function channelsPage(
                     { icon: 'test', iconOnly: true },
                   )}
                   <a href="${base}/${row.id}/tools" ${iconAttrs('Tools')}>${icon('tools')}</a>
-                  ${confirmButton(
-                    `${base}/${row.id}/delete`,
-                    'Remove saved channel',
-                    `Remove #${row.name}? This deletes its saved settings, tool assignments and memory, ends configuration sessions and cancels pending command receipts. The Slack channel is unchanged. If Slack still lists it, it will appear here as disabled.`,
-                    context.csrf,
-                  )}`
+                  ${
+                    context.visitor
+                      ? ''
+                      : confirmButton(
+                          `${base}/${row.id}/delete`,
+                          'Remove saved channel',
+                          `Remove #${row.name}? This deletes its saved settings, tool assignments and memory, ends configuration sessions and cancels pending command receipts. The Slack channel is unchanged. If Slack still lists it, it will appear here as disabled.`,
+                          context.csrf,
+                        )
+                  }`
               : html``
           }
         </div>
@@ -400,12 +351,7 @@ export function channelsPage(
               </p>`
         }
       </div>`,
-    workspaceOptions(
-      installation,
-      'channels',
-      `Channels of ${teamName(installation)}`,
-      context.mcpEnabled,
-    ),
+    workspaceOptions(installation, 'channels', `Channels of ${teamName(installation)}`),
   );
 }
 
@@ -607,8 +553,6 @@ export function toolsPage(
   statuses: ReadonlyMap<string, ToolStatus>,
   assignments: ChannelTool[],
   channels: Channel[],
-  model: ModelView,
-  prompt: PromptView,
 ): string {
   const base = `/workspaces/${installation.teamId}/tools`;
   const channelNames = new Map(channels.map((row) => [row.channelId, row.name || row.channelId]));
@@ -729,17 +673,15 @@ ${instance.note ?? ''}</textarea>
           ? html`<p><a href="/login">Sign in</a> to manage tool connections.</p>`
           : html`<div class="section-h"><h2>${icon('plus')}Add a tool instance</h2></div>
               <div class="adders">${createForms}</div>`
-      }
-      <div class="split even">
-        <div>${modelPanel(context, `${base}/model`, model, 'workspace')}</div>
-        <div>${promptPanel(context, `${base}/prompt`, prompt, 'workspace')}</div>
-      </div>`,
-    workspaceOptions(
-      installation,
-      'tools',
-      `Tools of ${teamName(installation)}`,
-      context.mcpEnabled,
-    ),
+      }`,
+    {
+      ...workspaceOptions(installation, 'tools', `Connections of ${teamName(installation)}`),
+      ...(context.mcpEnabled && {
+        actions: html`<a class="button quiet" href="/workspaces/${installation.teamId}/mcp-servers"
+          >${icon('tools')}MCP servers</a
+        >`,
+      }),
+    },
   );
 }
 
@@ -970,6 +912,124 @@ ${stored ?? ''}</textarea>
   </section>`;
 }
 
+/** The read-only view of the workspace model for people who are not admins. */
+function modelFacts(view: ModelView): Raw {
+  if (view.keys.length === 0) return html``;
+  const deployment = `deployment default: ${view.deployment ?? '—'}`;
+  return html`<section class="card" id="model">
+    <div class="card-h">
+      <h2>${icon('model')}Model</h2>
+      <p>
+        The default models and reasoning effort of channels in this workspace that have none of
+        their own.
+      </p>
+    </div>
+    <div class="card-b">
+      <dl class="kv facts">
+        <dt>Model (answers)</dt>
+        <dd>${view.workspace ?? `Inherit (${deployment})`}</dd>
+        <dt>Effort</dt>
+        <dd>${view.workspaceEffort ?? 'Inherit (provider default)'}</dd>
+        <dt>Planning model</dt>
+        <dd>${view.workspacePlanning ?? 'Inherit (the coding model, else the answer model)'}</dd>
+        <dt>Coding model</dt>
+        <dd>${view.workspaceCoding ?? 'Inherit (the planning model, else the answer model)'}</dd>
+      </dl>
+    </div>
+  </section>`;
+}
+
+/** The workspace instructions for people who are not admins. */
+function promptFacts(view: PromptView): Raw {
+  return html`<section class="card" id="prompt">
+    <div class="card-h">
+      <h2>${icon('prompt')}Instructions</h2>
+      <p>
+        The instructions every channel in this workspace receives after the assistant's fixed rules.
+        A channel's own instructions follow them.
+      </p>
+    </div>
+    <div class="card-b">
+      ${
+        view.workspace === null
+          ? html`<p class="empty">No workspace instructions.</p>`
+          : html`<pre>${view.workspace}</pre>`
+      }
+    </div>
+  </section>`;
+}
+
+/** The workspace defaults: instructions, model and trusted bot senders. Only admins change them. */
+export function defaultsPage(
+  context: PageContext,
+  installation: Installation,
+  model: ModelView,
+  prompt: PromptView,
+): string {
+  const base = `/workspaces/${installation.teamId}`;
+  const admin = context.visitor !== true;
+  const senders = installation.trustedBotSenders.map(
+    (sender) =>
+      html`<div class="row">
+        <span class="id">${sender.botId}</span>
+        <span>${sender.allChannels ? 'all channels' : sender.channelIds.join(', ')}</span>
+        ${
+          admin
+            ? confirmButton(
+                `${base}/trusted-senders/${sender.botId}/delete`,
+                'Remove sender',
+                'That bot can no longer talk to the assistant as a person.',
+                context.csrf,
+              )
+            : ''
+        }
+      </div>`,
+  );
+  return page(
+    teamName(installation),
+    context,
+    html`${admin ? '' : html`<p class="lead">Only admins can change these.</p>`}
+      <div class="split even">
+        <div>
+          ${admin ? modelPanel(context, `${base}/tools/model`, model, 'workspace') : modelFacts(model)}
+        </div>
+        <div>
+          ${admin ? promptPanel(context, `${base}/tools/prompt`, prompt, 'workspace') : promptFacts(prompt)}
+        </div>
+      </div>
+      <section class="card" id="trusted-senders">
+        <div class="card-h">
+          <h2>${icon('bot')}Trusted bot senders</h2>
+          <p>
+            Bots the assistant treats as a person in their listed channels: the live-test harness,
+            or an alert or incident bot that opens threads in a channel that answers every new
+            thread. Other bots are ignored.
+          </p>
+        </div>
+        <div class="list">
+          ${senders.length > 0 ? senders : html`<p class="empty">No trusted bot sender.</p>`}
+        </div>
+        ${
+          admin
+            ? html`<form class="card-b fields" method="post" action="${base}/trusted-senders">
+                ${csrfField(context.csrf)}
+                <label class="field">Bot ID <input name="botId" required /></label>
+                <label class="field"
+                  >Channel IDs, comma-separated <input name="channelIds"
+                /></label>
+                <label class="field"
+                  ><input type="checkbox" name="allChannels" /> All channels (leave channel IDs
+                  empty): the bot counts as a person in every channel</label
+                >
+                <button type="submit" class="quiet">${icon('plus')}Add sender</button>
+              </form>`
+            : ''
+        }
+      </section>`,
+    workspaceOptions(installation, 'defaults', `Defaults of ${teamName(installation)}`),
+  );
+}
+
 export interface ChannelToolsView {
   mcp?: {
     fingerprint: string;
@@ -1181,7 +1241,7 @@ export function channelToolsPage(
           <p>
             Channel members may use exactly the tools assigned here, at most one instance per kind.
             Instances are managed on
-            <a href="/workspaces/${installation.teamId}/tools">the workspace's Tools page</a>.
+            <a href="/workspaces/${installation.teamId}/tools">the workspace's Connections page</a>.
           </p>
         </div>
         ${csrfField(context.csrf)}

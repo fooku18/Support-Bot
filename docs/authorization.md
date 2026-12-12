@@ -55,7 +55,7 @@ agent's authenticated operations endpoints to the public internet.
 
 ## Tools
 
-Create instances in the workspace's **Tools** page, check readiness and
+Create instances on the workspace's **Connections** page, check readiness and
 assign them per channel. The settings and CLI runtime hold credentials
 outside model context.
 
@@ -85,6 +85,12 @@ Channel values take precedence over workspace defaults, with the deployment
 default as the final model fallback. Use the settings UI or the authorized
 [channel commands](channel-commands.md). Model instructions do not alter
 the compiled permissions.
+
+Only administrators change the workspace defaults (instructions and model),
+the trusted bot senders, remove a workspace or reset a saved channel. Single
+sign-on members and guests get `403` for those requests; they can still turn
+channels on and off and change a channel's own settings. See
+[workspace defaults](application-settings.md#workspace-defaults).
 
 Check changes to these boundaries using the
 [designated test configuration](testing.md). Preserve the audit trail and

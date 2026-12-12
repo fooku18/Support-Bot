@@ -390,15 +390,15 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
 1. **Pair the workspace:** **Workspaces → Add to Slack**. Only paired
    installations reach the application.
 2. **Enable the test channel** in the workspace's channel settings.
-3. **Register the harness sender:** on **Workspaces**, under **Trusted bot
-   senders**, open the workspace and add the sender's bot ID (`B…`) and the
-   test channel ID from step 3. The application then accepts
+3. **Register the harness sender:** on **Workspaces → \<workspace\> →
+   Defaults**, under **Trusted bot senders**, add the sender's bot ID (`B…`)
+   and the test channel ID from step 3. The application then accepts
    that bot in its listed channels as if it were a person. The app's own bot
    is refused. Each bot is listed once, with its own channels. In production,
    add only bots that should open threads
    ([new threads](thread-replies.md#new-threads)), such as an alert bot.
 4. **Create tool instances (gateway suite only)** on the workspace's
-   **Tools** page, one test instance per kind you want to test, with test
+   **Connections** page, one test instance per kind you want to test, with test
    credentials. The stub suite needs none. Use [gitlab.md](gitlab.md) for the
    GitLab instance and the other tool guides as needed. Wait for `ready`.
    Keep one ready instance per kind (GitLab: one per host); if there are
