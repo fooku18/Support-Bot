@@ -212,6 +212,12 @@ export class SlackApi {
     };
   }
 
+  async botName(botToken: string, botId: string): Promise<string | null> {
+    const body = await this.call('bots.info', { bot: botId }, { bearer: botToken });
+    const name = (body.bot as { name?: unknown } | undefined)?.name;
+    return typeof name === 'string' && name !== '' ? name : null;
+  }
+
   /**
    * The public and private channels the bot is in: the only ones that can be
    * enabled. (`conversations.list` would page through every public channel of
@@ -233,7 +239,10 @@ export class SlackApi {
   }
 
   /** `conversations.info`: one channel as the bot sees it; null when not visible or archived. */
-  async channel(botToken: string, channelId: string): Promise<SlackChannel | null> {
+  async channel(
+    botToken: string,
+    channelId: string,
+  ): Promise<(SlackChannel & { shared: boolean }) | null> {
     let body: Record<string, unknown>;
     try {
       body = await this.call('conversations.info', { channel: channelId }, { bearer: botToken });
@@ -244,7 +253,12 @@ export class SlackApi {
     const channel = (body.channel ?? {}) as Record<string, unknown>;
     if (channel.is_archived === true) return null;
     const parsed = parseChannel(channel);
-    return parsed === null ? null : { ...parsed, botMember: channel.is_member === true };
+    if (parsed === null) return null;
+    const shared =
+      channel.is_ext_shared !== false ||
+      channel.is_pending_ext_shared !== false ||
+      channel.is_org_shared !== false;
+    return { ...parsed, botMember: channel.is_member === true, shared };
   }
 
   private async *pages(
@@ -288,6 +302,8 @@ export interface Listing<T> {
 }
 
 const DIRECTORY_TTL_MS = 10 * 60_000;
+const BOT_NAME_TTL_MS = 60 * 60_000;
+const BOT_NAME_FAILURE_TTL_MS = 10 * 60_000;
 
 interface Entry {
   tokenHash: string;
@@ -298,13 +314,17 @@ interface Entry {
 }
 
 /**
- * Per-workspace cache of the channel listing. Pages read it
+ * Per-workspace cache of the channel listing and bot names. Pages read it
  * instead of paging through Slack on every render; concurrent readers share
  * one fetch, and a failed refresh keeps serving the last listing with the
  * error. A re-paired workspace (new bot token) starts empty.
  */
 export class SlackDirectory {
   private readonly entries = new Map<string, Entry>();
+  private readonly botNames = new Map<
+    string,
+    Promise<string | null> | { name: string | null; expiresAt: number }
+  >();
   private readonly ttlMs: number;
   private readonly now: () => number;
 
@@ -319,6 +339,8 @@ export class SlackDirectory {
   /** Drops a workspace's listing (re-pairing, removal, channel changes). */
   forget(teamId: string): void {
     this.entries.delete(teamId);
+    for (const key of this.botNames.keys())
+      if (key.startsWith(`${teamId}/`)) this.botNames.delete(key);
   }
 
   async channels(
@@ -357,6 +379,24 @@ export class SlackDirectory {
       error = err instanceof SlackApiError ? err.code : 'error';
     }
     return { rows: current.rows, fetchedAt: current.fetchedAt, error: error ?? current.error };
+  }
+
+  async botName(teamId: string, botToken: string, botId: string): Promise<string | null> {
+    const key = `${teamId}/${botId}`;
+    const cached = this.botNames.get(key);
+    if (cached instanceof Promise) return await cached;
+    if (cached !== undefined && this.now() < cached.expiresAt) return cached.name;
+    const remember = (name: string | null, ttlMs: number) => {
+      if (this.botNames.get(key) === lookup)
+        this.botNames.set(key, { name, expiresAt: this.now() + ttlMs });
+      return name;
+    };
+    const lookup = this.slack.botName(botToken, botId).then(
+      (name) => remember(name, BOT_NAME_TTL_MS),
+      () => remember(null, BOT_NAME_FAILURE_TTL_MS),
+    );
+    this.botNames.set(key, lookup);
+    return await lookup;
   }
 }
 

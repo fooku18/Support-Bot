@@ -299,6 +299,15 @@ export class McpServerStore {
     ).map((r) => String(r.server_id));
   }
 
+  async assignedChannels(teamId: string) {
+    return (
+      await this.db.all(
+        'SELECT DISTINCT channel_id FROM channel_mcp_servers WHERE team_id=? ORDER BY channel_id',
+        teamId,
+      )
+    ).map((r) => String(r.channel_id));
+  }
+
   async assignmentView(teamId: string, channelId: string) {
     const serverIds = await this.assignments(teamId, channelId);
     const fingerprint = createHash('sha256')
@@ -314,7 +323,8 @@ export class McpServerStore {
     ids: unknown,
     fingerprint: unknown,
   ) {
-    return this.db.setChannelTools(actor, teamId, channelId, {}, { ids, fingerprint });
+    return (await this.db.setChannelTools(actor, teamId, channelId, {}, { ids, fingerprint }))
+      .document;
   }
 
   /** Called inside the channel Save transaction, before either selection is written. */
@@ -329,7 +339,7 @@ export class McpServerStore {
     const current = await this.assignmentView(teamId, channelId);
     if (fingerprint !== current.fingerprint)
       throw new StoreError(
-        'MCP assignment fingerprint missing or stale. Reload the channel Tools page before saving.',
+        'MCP assignment fingerprint missing or stale; read the assignment again before saving.',
         409,
       );
     if (

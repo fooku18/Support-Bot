@@ -109,7 +109,7 @@ No user, contact-method or notification-rule endpoint is called.
 
 ## Set up
 
-1. In the workspace's **Tools** page, add an **Opsgenie** instance.
+1. On the workspace's **Connections** page, choose **Opsgenie** and press **Add connection**.
 2. Enter an Opsgenie API key as its token. A user's key works and can write;
    an API integration key with only read access is an optional hardening step,
    since the code bounds do not depend on it.

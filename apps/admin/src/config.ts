@@ -10,6 +10,7 @@ export interface AdminConfig {
   /** Public base URL behind the reverse proxy, e.g. https://support-agent-test-admin.example. */
   publicUrl: string;
   uiLoginRequired: boolean;
+  passwordLogin: boolean;
   oidc: OidcConfig | null;
   /** Bearer credential for /internal/* (the agent and the adapter). */
   internalToken: string;
@@ -137,6 +138,11 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
       emailDomains,
     };
   })();
+  const passwordLogin = getValue('ADMIN_PASSWORD_LOGIN')?.trim() ?? 'true';
+  if (passwordLogin !== 'true' && passwordLogin !== 'false')
+    problems.push('- ADMIN_PASSWORD_LOGIN: must be true or false');
+  if (passwordLogin === 'false' && oidc === null)
+    problems.push('- ADMIN_PASSWORD_LOGIN: must not be false without ADMIN_OIDC_*');
   const internalToken = value('ADMIN_INTERNAL_TOKEN');
   if (internalToken.length > 0 && internalToken.length < 32) {
     problems.push('- ADMIN_INTERNAL_TOKEN: must have at least 32 characters');
@@ -268,6 +274,7 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
   return {
     publicUrl,
     uiLoginRequired: uiLogin !== 'false',
+    passwordLogin: passwordLogin !== 'false',
     oidc,
     internalToken,
     adapterToken,

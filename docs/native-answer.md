@@ -130,7 +130,10 @@ model: the request turns thinking off. `web_fetch(url, question)` then returns
 the reader model's answer to one question, not the page. It fails unless the
 API itself reports the requested page as retrieved. The URL and the question go
 to Google; pages behind a login or in a private network cannot be read. Reader
-requests are not in the cost ledger. Configure either this or the web runtime.
+requests are not in the cost ledger. HTTP 429, 502 and 503 from the reader are
+retried after 1 s and 3 s, or later when `Retry-After` asks for it. The whole
+call, waits included, ends after 45 s; a wait that would pass that ends it at
+once. Configure either this or the web runtime.
 On the Compose stack, `native-deployment.mjs` selects
 `deploy/compose.web-reader.yaml` in gateway mode when `NATIVE_WEB_FETCH_MODEL`
 is set: the key comes only from `NATIVE_WEB_FETCH_API_KEY_FILE` as a Compose
@@ -287,7 +290,7 @@ settings it was accepted with. Authorization changes apply immediately.
   the answer footer names that model and effort, not the channel's current ones,
   for example `✅ Done · Claude Opus 5.5 High`. A run whose last step had no
   text (for example at its step limit) never delivers its step narration. Its
-  answer is a notice ("This run ended without a final answer…"), plus any
+  answer is a notice naming the cause ("I used all 150 steps before I could finish."), plus any
   publication receipts, and its footer reads `⚠️ Stopped · Claude Opus 5.5 High`
   (the run's `stopped:no-answer` action).
 - **Before execution starts**, a changed hash refuses the run. The admitted
@@ -327,8 +330,13 @@ settings it was accepted with. Authorization changes apply immediately.
   answer no longer counts as undelivered, so the instance becomes idle, and a
   later grant does not revive it. The Slack adapter's membership, source and
   input checks answer over HTTP and cannot tell a refusal from an outage: such
-  a failure leaves the answer retained for a later presentation and is logged
-  as `native delivery refused run_id=… reason=<error class>`.
+  a failure leaves the answer retained and is logged as
+  `native delivery refused run_id=… reason=<error class>`. The agent then
+  tries to deliver a Slack run's retained answer up to three more times,
+  waiting 30, 60 and 120 seconds before each try, until the answer is no
+  longer retained or the agent shuts down. When the third retry fails it logs
+  `native delivery retries exhausted run_id=…`, and the answer waits for a
+  `status` mention or the next start.
 
 The candidate admits at most eight concurrent task segments. Admission reserves
 a slot before acquiring a task lease or changing request ownership. The pool

@@ -8,11 +8,17 @@
  * The calling model supplies a URL (validated here) and a question.
  */
 import { isIP } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { RuntimeConfigurationError } from '../../infrastructure/configuration-error.js';
 import { readSecret } from '../../infrastructure/secret.js';
+import { retryAfterMs } from '../providers/transport.js';
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
-const TIMEOUT_MS = 30_000;
+/** The whole call, retries and their waits included. */
+const TIMEOUT_MS = 45_000;
+/** Refusals that pass on their own; the request is sent again after these waits. */
+const RETRYABLE_STATUS = new Set([429, 502, 503]);
+const RETRY_DELAYS_MS = [1000, 3000];
 const MAX_URL_CHARS = 2_048;
 const MAX_RESPONSE_BYTES = 1_000_000;
 const MAX_OUTPUT_TOKENS = 2_048;
@@ -149,43 +155,54 @@ export async function readWebPage(
     throw new WebReadError(
       'the question must not contain a URL; pass the one page as url and ask about it without links',
     );
+  const started = performance.now();
   const deadline = AbortSignal.timeout(TIMEOUT_MS);
+  const callSignal = AbortSignal.any([signal, deadline]);
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
+    contents: [{ role: 'user', parts: [{ text: `Page: ${target.href}\nQuestion: ${question}` }] }],
+    tools: [{ urlContext: {} }],
+    generationConfig: {
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      temperature: 0,
+      thinkingConfig: { thinkingBudget: 0 },
+    },
+  });
   let text: string;
-  let status: number;
-  try {
-    const response = await reader.fetchImpl(
-      `${reader.baseUrl}/models/${reader.model}:generateContent`,
-      {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.any([signal, deadline]),
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': reader.apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: INSTRUCTIONS }] },
-          contents: [
-            { role: 'user', parts: [{ text: `Page: ${target.href}\nQuestion: ${question}` }] },
-          ],
-          tools: [{ urlContext: {} }],
-          generationConfig: {
-            maxOutputTokens: MAX_OUTPUT_TOKENS,
-            temperature: 0,
-            thinkingConfig: { thinkingBudget: 0 },
-          },
-        }),
-      },
-    );
-    status = response.status;
-    text = await readCapped(response);
-  } catch (error) {
-    signal.throwIfAborted();
-    if (error instanceof WebReadError) throw error;
-    throw new WebReadError(
-      deadline.aborted ? 'the page reader timed out' : 'the page reader could not be reached',
-    );
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await reader.fetchImpl(
+        `${reader.baseUrl}/models/${reader.model}:generateContent`,
+        {
+          method: 'POST',
+          redirect: 'error',
+          signal: callSignal,
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': reader.apiKey },
+          body,
+        },
+      );
+      if (response.ok) {
+        text = await readCapped(response);
+        break;
+      }
+      // Error bodies may echo the request or the gateway's configuration.
+      await response.body?.cancel().catch(() => {});
+      const delay = RETRY_DELAYS_MS[attempt];
+      const wait =
+        delay !== undefined && RETRYABLE_STATUS.has(response.status)
+          ? Math.max(delay, retryAfterMs(response.headers.get('retry-after')))
+          : undefined;
+      if (wait === undefined || performance.now() - started + wait >= TIMEOUT_MS)
+        throw new WebReadError(`the page reader refused the request (HTTP ${response.status})`);
+      await sleep(wait, undefined, { signal: callSignal });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof WebReadError) throw error;
+      throw new WebReadError(
+        deadline.aborted ? 'the page reader timed out' : 'the page reader could not be reached',
+      );
+    }
   }
-  // Error bodies may echo the request or the gateway's configuration.
-  if (status < 200 || status >= 300)
-    throw new WebReadError(`the page reader refused the request (HTTP ${status})`);
   let answer: ReaderAnswer;
   try {
     answer = JSON.parse(text) as ReaderAnswer;

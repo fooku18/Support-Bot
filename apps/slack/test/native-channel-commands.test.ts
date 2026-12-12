@@ -467,6 +467,18 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
   });
 
+  it('asks the requester for a mention when an unmentioned reply needs one', async () => {
+    const { send, postMessage, postEphemeral, responses } = await setup();
+    responses.set('/agents/followup', () =>
+      Response.json({ error: 'thread_requires_explicit_mention' }, { status: 409 }),
+    );
+    await send('do that again', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: 'Mention me to continue in this thread.' }),
+    );
+  });
+
   it('marks a correction the running task took and starts no presentation for it', async () => {
     const { send, calls, postMessage, responses, installation } = await setup();
     responses.set('/agents/start', () =>
@@ -729,7 +741,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
   });
 
-  it('names the deploy fence on intake and keeps other unavailable responses generic', async () => {
+  it('names the deploy fence and capacity on intake and keeps other unavailable responses generic', async () => {
     const { send, responses, postEphemeral } = await setup();
     responses.set('/agents/start', () =>
       Response.json({ error: 'native_agent_fenced' }, { status: 503 }),
@@ -737,16 +749,23 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await send('<@UBOT> check the build');
     expect(postEphemeral).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        text: 'The assistant is being updated. Try again in a few minutes.',
+        text: 'I’m being updated. Try again in a few minutes.',
+      }),
+    );
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'native_capacity' }, { status: 409 }),
+    );
+    await send('<@UBOT> check the build');
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: 'I’m handling too many requests right now. Try again in a few minutes.',
       }),
     );
     for (const body of [JSON.stringify({ error: 'native_agent_closing' }), 'bad gateway']) {
       responses.set('/agents/start', () => new Response(body, { status: 503 }));
       await send('<@UBOT> check the build');
       expect(postEphemeral).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          text: expect.stringContaining('Request refused or unavailable'),
-        }),
+        expect.objectContaining({ text: 'I can’t take this request right now.' }),
       );
     }
   });
@@ -1289,7 +1308,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postEphemeral).toHaveBeenCalledWith(
       expect.objectContaining({
         user: 'U2',
-        text: 'Only the original requester can resume this stopped request.',
+        text: 'Only the person who asked can try this again.',
       }),
     );
     expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
@@ -1367,7 +1386,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['change_offer_unavailable', /no longer offers a merge request/],
       ['change_unavailable', /can’t create merge requests in this channel/],
       ['change_already_started', /already has a confirmed plan or a merge request/],
-      ['change_stop_outstanding', /Resume or stop it first/],
+      ['change_stop_outstanding', /Press Try again or reply `cancel` first/],
       ['thread_requires_explicit_control', /still waits for an answer/],
       ['task_busy', /still working in this thread/],
       ['something_else', /could not be started/],
@@ -1623,6 +1642,102 @@ const planCases = (
     ),
   ) as { cases: Array<{ text: string; confirms: boolean; why: string }> }
 ).cases;
+
+describe('the bot joining a channel', () => {
+  const join = (
+    t: Awaited<ReturnType<typeof setup>>,
+    changes: Record<string, unknown> = {},
+    eventId?: string,
+  ) =>
+    t.send(
+      '',
+      {
+        type: 'member_joined_channel',
+        user: 'UBOT',
+        inviter: 'U1',
+        ...changes,
+      } as Partial<MentionEvent>,
+      eventId,
+    );
+  const joins = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.calls.filter((c) => c.path === '/internal/channel-commands/joined');
+
+  it('turns the channel on and welcomes it once, also when Slack redelivers the event', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled', settingsUrl: 'https://admin.example.com/c' }),
+    );
+    await Promise.all([join(t, {}, 'EvJoin'), join(t, {}, 'EvJoin')]);
+    expect(joins(t).map((c) => c.body)).toEqual([{ teamId: 'T1', channelId: 'C1', inviter: 'U1' }]);
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    const welcome = t.postMessage.mock.calls[0]![0] as { channel: string; text: string };
+    expect(welcome.channel).toBe('C1');
+    expect(welcome.text).toContain('Thanks for adding me, <@U1>.');
+    expect(welcome.text).toContain('<https://admin.example.com/c|channel settings>');
+    expect(welcome.text).toContain('<@UBOT> `!help`');
+    expect(t.ack).toHaveBeenCalledTimes(2);
+    expect(t.calls.filter((c) => c.path.startsWith('/agents/'))).toEqual([]);
+  });
+
+  it('tells a shared channel it stays off, and says nothing when admin ignores the join', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'shared' }),
+    );
+    await join(t, { inviter: undefined });
+    expect(joins(t).map((c) => c.body)).toEqual([{ teamId: 'T1', channelId: 'C1' }]);
+    const note = t.postMessage.mock.calls[0]![0] as { text: string };
+    expect(note.text).toContain('shared beyond this workspace');
+    expect(note.text).not.toContain('http');
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'ignored' }),
+    );
+    await join(t);
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores other members joining and keeps a failed join for redelivery', async () => {
+    const t = await setup();
+    await join(t, { user: 'U2' });
+    expect(joins(t)).toEqual([]);
+    expect(t.ack).toHaveBeenCalledOnce();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ error: 'unavailable' }, { status: 503 }),
+    );
+    await join(t, {}, 'EvRetry');
+    expect(t.ack).toHaveBeenCalledOnce();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled' }),
+    );
+    await join(t, {}, 'EvRetry');
+    expect(t.ack).toHaveBeenCalledTimes(2);
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    expect((t.postMessage.mock.calls[0]![0] as { text: string }).text).toContain(
+      'assigned in the channel settings.',
+    );
+  });
+
+  it('acknowledges a join the settings service refuses, without a welcome', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ error: 'invalid channel join' }, { status: 400 }),
+    );
+    await join(t);
+    expect(t.ack).toHaveBeenCalledOnce();
+    expect(t.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges the join even when the welcome cannot be posted', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled' }),
+    );
+    t.postMessage.mockRejectedValueOnce(new Error('channel_not_found'));
+    await join(t);
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+});
 
 /**
  * Plan confirmation from the adapter to the agent's resume: with a plan

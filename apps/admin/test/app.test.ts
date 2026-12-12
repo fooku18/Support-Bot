@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { hashPassword, newApiToken, tokenHash } from '../src/auth.js';
 import type { CompiledDocument } from '../src/compile.js';
 import type { AdminConfig } from '../src/config.js';
 import type { McpServerConfig } from '../src/generated/mcp-servers.js';
-import { ATLASSIAN_READ_OPERATIONS } from '../src/generated/tool-kinds.js';
+import { ATLASSIAN_READ_OPERATIONS, TOOL_KINDS } from '../src/generated/tool-kinds.js';
 import { SlackApi } from '../src/slack.js';
 import { AdminStore } from '../src/store.js';
 import { fakeOidc } from './helpers/fake-oidc.js';
@@ -23,6 +23,7 @@ interface Fake {
   memberChannels: Set<string>;
   /** Methods answering 429 (with this Retry-After) for their next N calls. */
   rateLimits: Map<string, { remaining: number; retryAfter: string }>;
+  botsInfoHold: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -34,13 +35,31 @@ async function listen(
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }
 
+const cookieOf = (response: Response, name: string) =>
+  response.headers
+    .getSetCookie()
+    .map((line) => line.split(';')[0]!)
+    .find((pair) => pair.startsWith(`${name}=`))!;
+
 async function fakeSlack(): Promise<Fake> {
   const calls: string[] = [];
   const memberChannels = new Set(['C0GENERAL']);
   const rateLimits = new Map<string, { remaining: number; retryAfter: string }>();
-  const channels: Record<string, { id: string; name: string; is_private: boolean }> = {
+  const fake: Fake = {
+    url: '',
+    calls,
+    memberChannels,
+    rateLimits,
+    botsInfoHold: Promise.resolve(),
+    close: async () => undefined,
+  };
+  const channels: Record<
+    string,
+    { id: string; name: string; is_private: boolean; is_ext_shared?: boolean }
+  > = {
     C0GENERAL: { id: 'C0GENERAL', name: 'general', is_private: false },
     C0OTHER: { id: 'C0OTHER', name: '<script>x</script>', is_private: false },
+    C0SHARED: { id: 'C0SHARED', name: 'partners', is_private: false, is_ext_shared: true },
   };
   const { url, server } = await listen(async (req, res) => {
     const method = (req.url ?? '').split('/').pop() ?? '';
@@ -85,18 +104,28 @@ async function fakeSlack(): Promise<Fake> {
       if (channel === undefined) return reply({ ok: false, error: 'channel_not_found' });
       return reply({
         ok: true,
-        channel: { ...channel, is_member: memberChannels.has(channel.id) },
+        channel: {
+          is_ext_shared: false,
+          is_pending_ext_shared: false,
+          is_org_shared: false,
+          ...channel,
+          is_member: memberChannels.has(channel.id),
+        },
       });
+    }
+    if (method === 'bots.info') {
+      await fake.botsInfoHold;
+      const name = { B0SENDER: '<Sender> bot', B0SLOW: 'Slow bot' }[params.get('bot') ?? ''];
+      if (name === undefined) return reply({ ok: false, error: 'bot_not_found' });
+      return reply({ ok: true, bot: { name } });
     }
     reply({ ok: false, error: 'unknown_method' });
   });
-  return {
+  Object.assign(fake, {
     url: `${url}/api/`,
-    calls,
-    memberChannels,
-    rateLimits,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
-  };
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  });
+  return fake;
 }
 
 describe('admin app', () => {
@@ -113,6 +142,7 @@ describe('admin app', () => {
     config = {
       publicUrl: 'https://admin.example.test',
       uiLoginRequired: true,
+      passwordLogin: true,
       oidc: null,
       internalToken: INTERNAL,
       adapterToken: ADAPTER,
@@ -181,6 +211,31 @@ describe('admin app', () => {
         ...(etag === undefined ? {} : { 'if-none-match': etag }),
       },
     });
+
+  async function startSso() {
+    const idp = await fakeOidc();
+    config.oidc = {
+      issuer: idp.issuer,
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+      emailDomains: ['example.com'],
+    };
+    const sso = createApp({
+      config,
+      store,
+      slack: new SlackApi({ apiUrl: slack.url }),
+      log: () => undefined,
+    });
+    const started = await listen(sso);
+    const request = (path: string, cookie = '', body?: Record<string, string>) =>
+      fetch(`${started.url}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        redirect: 'manual',
+        headers: { 'x-forwarded-proto': 'https', cookie },
+        ...(body === undefined ? {} : { body: new URLSearchParams(body) }),
+      });
+    return { idp, sso, started, request };
+  }
 
   async function pair(): Promise<void> {
     const { url } = (await (await api('/installations/authorize', 'POST')).json()) as {
@@ -737,8 +792,9 @@ describe('admin app', () => {
     const page = await call('/workspaces');
     expect(page.status).toBe(200);
     const cookie = page.headers.get('set-cookie')!.split(';')[0]!;
-    const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
     const headers = { cookie };
+    const channels = await (await call('/workspaces/T0TEAM1/channels', { headers })).text();
+    const csrf = /name="csrf" value="([^"]+)"/.exec(channels)![1]!;
     expect(await app.resolveSession(cookie)).toMatchObject({ adminId: null });
     expect(await app.resolveSession(cookie + 'x')).toBeNull();
     expect((await fetch(`${base}/`, { headers })).status).toBe(403);
@@ -849,30 +905,7 @@ describe('admin app', () => {
 
   it('signs members in through single sign-on with guest rights under their email', async () => {
     await pair();
-    const idp = await fakeOidc();
-    config.oidc = {
-      issuer: idp.issuer,
-      clientId: idp.clientId,
-      clientSecret: idp.clientSecret,
-      emailDomains: ['example.com'],
-    };
-    const sso = createApp({
-      config,
-      store,
-      slack: new SlackApi({ apiUrl: slack.url }),
-      log: () => undefined,
-    });
-    const started = await listen(sso);
-    const get = (path: string, cookie = '') =>
-      fetch(`${started.url}${path}`, {
-        redirect: 'manual',
-        headers: { 'x-forwarded-proto': 'https', cookie },
-      });
-    const cookieOf = (response: Response, name: string) =>
-      response.headers
-        .getSetCookie()
-        .map((line) => line.split(';')[0]!)
-        .find((pair) => pair.startsWith(`${name}=`))!;
+    const { idp, sso, started, request: get } = await startSso();
     const begin = async () => {
       const start = await get('/login/oidc');
       expect(start.status).toBe(303);
@@ -898,15 +931,13 @@ describe('admin app', () => {
         headers: { 'x-forwarded-proto': 'https' },
         body: new URLSearchParams({ name: 'local-admin', password: 'local-password-1' }),
       });
-      expect(cookieOf(local, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
-      const adminCookie = cookieOf(local, 'support_agent_admin_session');
+      const adminCookie = cookieOf(local, '__Host-support_agent_session');
       const done = await callback(`code=${code}&state=${state}`, `${flow}; ${adminCookie}`);
-      expect(cookieOf(done, 'support_agent_admin_session')).toBe('support_agent_admin_session=');
       expect(await sso.resolveSession(adminCookie)).toBeNull();
       expect(done.status).toBe(303);
       expect(done.headers.get('location')).toBe('/');
       expect(cookieOf(done, '__Host-support_agent_oidc')).toBe('__Host-support_agent_oidc=');
-      const cookie = cookieOf(done, '__Host-support_agent_member');
+      const cookie = cookieOf(done, '__Host-support_agent_session');
       expect((await callback(`code=${code}&state=${state}`)).status).toBe(401);
       const page = await get('/workspaces', cookie);
       expect(page.status).toBe(200);
@@ -914,7 +945,9 @@ describe('admin app', () => {
       expect(html).toContain('jane.doe@example.com');
       expect(html).toContain('action="/logout"');
       const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
-      expect(await sso.resolveSession(cookie)).toMatchObject({ adminId: null });
+      const account = (await store.adminByName('jane.doe@example.com'))!;
+      expect(account).toMatchObject({ admin: false, passwordHash: '' });
+      expect(await sso.resolveSession(cookie)).toMatchObject({ adminId: account.id });
       const analytics = await get('/analytics', cookie);
       expect(analytics.status).toBe(200);
       expect(await analytics.text()).toContain('<h1>Analytics</h1>');
@@ -941,13 +974,13 @@ describe('admin app', () => {
       expect((await get('/admins', cookie)).headers.get('location')).toBe('/login');
       for (const path of ['/tokens', '/workspaces/T0TEAM1/tools'])
         expect((await post(path, {})).status).toBe(401);
-      config.oidc.emailDomains = ['example.org'];
+      config.oidc!.emailDomains = ['example.org'];
       expect((await get('/workspaces', cookie)).headers.get('location')).toBe('/login');
-      config.oidc.emailDomains = ['example.com'];
+      config.oidc!.emailDomains = ['example.com'];
       const out = await post('/logout', {});
       expect(out.headers.get('location')).toBe('/login');
-      expect(cookieOf(out, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
-      expect(cookieOf(out, 'support_agent_admin_session')).toBe('support_agent_admin_session=');
+      expect(cookieOf(out, '__Host-support_agent_session')).toBe('__Host-support_agent_session=');
+      expect(await sso.resolveSession(cookie)).toBeNull();
       idp.claims = { email: 'eve@example.org' };
       const foreign = await begin();
       expect(
@@ -976,6 +1009,233 @@ describe('admin app', () => {
     }
   });
 
+  it('lists single sign-on accounts for admins to promote, disable and keep password sign-in off', async () => {
+    const { idp, sso, started, request } = await startSso();
+    const signIn = async (email: string) => {
+      idp.claims = { email };
+      const start = await request('/login/oidc');
+      const location = start.headers.get('location')!;
+      return request(
+        `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
+        cookieOf(start, '__Host-support_agent_oidc'),
+      );
+    };
+    const csrfOf = async (cookie: string) =>
+      /name="csrf" value="([^"]+)"/.exec(await (await request('/admins', cookie)).text())![1]!;
+    try {
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      const alice = cookieOf(
+        await request('/login', '', { name: 'alice', password: 'correct horse battery' }),
+        '__Host-support_agent_session',
+      );
+      const jane = cookieOf(await signIn('jane@example.com'), '__Host-support_agent_session');
+      const sam = cookieOf(await signIn('sam@example.com'), '__Host-support_agent_session');
+      const samSession = sam.slice(sam.indexOf('=') + 1, sam.lastIndexOf('.'));
+      const unscoped = createHmac('sha256', config.sessionKey)
+        .update(samSession)
+        .digest('base64url');
+      expect(
+        await sso.resolveSession(`__Host-support_agent_session=${samSession}.${unscoped}`),
+      ).toBeNull();
+      expect(await sso.resolveSession(sam)).not.toBeNull();
+      expect((await request('/admins', jane)).headers.get('location')).toBe('/login');
+      const accounts = await (await request('/admins', alice)).text();
+      expect(accounts).toContain('jane@example.com');
+      expect(accounts).toContain('Single sign-on');
+      expect(accounts).toContain('Make admin');
+      expect(accounts).toContain('Add a password account');
+      expect(accounts).toContain('Change your password');
+      const janeId = (await store.adminByName('jane@example.com'))!.id;
+      const samId = (await store.adminByName('sam@example.com'))!.id;
+      const aliceId = (await store.adminByName('alice'))!.id;
+      const csrf = await csrfOf(alice);
+      expect((await request(`/admins/${janeId}/role`, alice, { csrf, admin: 'true' })).status).toBe(
+        303,
+      );
+      expect(
+        (await request(`/admins/${aliceId}/role`, alice, { csrf, admin: 'false' })).status,
+      ).toBe(400);
+      const janePage = await request('/admins', jane);
+      expect(janePage.status).toBe(200);
+      const janeCsrf = await csrfOf(jane);
+      expect(
+        (await request(`/admins/${janeId}/role`, jane, { csrf: janeCsrf, admin: 'false' })).status,
+      ).toBe(400);
+      expect(
+        (await request(`/admins/${samId}`, jane, { csrf: janeCsrf, disabled: 'true' })).status,
+      ).toBe(303);
+      expect(await sso.resolveSession(sam)).toBeNull();
+      const refused = await signIn('sam@example.com');
+      expect(refused.status).toBe(401);
+      expect(await refused.text()).toContain('Your account is disabled.');
+      expect(await store.listAudit(20)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            actor: 'alice',
+            action: 'admin.grant',
+            target: 'jane@example.com',
+          }),
+          expect.objectContaining({
+            actor: 'sso:jane@example.com',
+            action: 'admin.disable',
+            target: 'sam@example.com',
+          }),
+        ]),
+      );
+
+      config.passwordLogin = false;
+      const login = await (await request('/login')).text();
+      expect(login).toContain('href="/login/oidc"');
+      expect(login).not.toContain('action="/login"');
+      expect(
+        (await request('/login', '', { name: 'alice', password: 'correct horse battery' })).status,
+      ).toBe(403);
+      expect(await sso.resolveSession(alice)).toBeNull();
+      const off = await (await request('/admins', jane)).text();
+      expect(off).toContain('Password sign-in is off');
+      expect(off).not.toContain('Add a password account');
+      expect(
+        (await request('/admins', jane, { csrf: janeCsrf, name: 'bob', password: 'x'.repeat(12) }))
+          .status,
+      ).toBe(403);
+    } finally {
+      config.passwordLogin = true;
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close();
+    }
+  });
+
+  it('lets only admins change workspace defaults, remove workspaces and reset channels', async () => {
+    await pair();
+    await store.setChannel('test', {
+      teamId: 'T0TEAM1',
+      channelId: 'C0GENERAL',
+      name: 'general',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
+    await store.setTrustedBotSenders('test', 'T0TEAM1', () => [
+      { botId: 'B0ALERT', channelIds: ['C0GENERAL'] },
+    ]);
+    await store.setWorkspacePrompt('test', 'T0TEAM1', 'Answer in <German>.');
+    await store.setWorkspaceModel('test', 'T0TEAM1', 'opus', config.models!.keys);
+    await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+    const { idp, started, request } = await startSso();
+    const csrfOf = async (path: string, cookie: string) =>
+      /name="csrf" value="([^"]+)"/.exec(await (await request(path, cookie)).text())![1]!;
+    try {
+      const start = await request('/login/oidc', '');
+      const location = start.headers.get('location')!;
+      const done = await request(
+        `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
+        cookieOf(start, '__Host-support_agent_oidc'),
+      );
+      const member = cookieOf(done, '__Host-support_agent_session');
+      config.uiLoginRequired = false;
+      const guest = cookieOf(await request('/workspaces', ''), '__Host-support_agent_visitor');
+      const login = await request('/login', '', {
+        name: 'alice',
+        password: 'correct horse battery',
+      });
+      const admin = cookieOf(login, '__Host-support_agent_session');
+      const team = '/workspaces/T0TEAM1';
+      const adminOnly: Array<[string, Record<string, string>]> = [
+        [`${team}/trusted-senders`, { botId: 'B0OTHER', channelIds: 'C0GENERAL' }],
+        [`${team}/trusted-senders/B0ALERT/delete`, {}],
+        [`${team}/delete`, {}],
+        [`${team}/tools/model`, { key: 'sonnet' }],
+        [`${team}/tools/prompt`, { text: 'Changed.' }],
+        [`${team}/channels/C0GENERAL/delete`, {}],
+      ];
+      for (const cookie of [guest, member]) {
+        const csrf = await csrfOf(`${team}/channels/C0GENERAL/tools`, cookie);
+        const version = (await store.currentDocument())!.version;
+        for (const [path, body] of adminOnly) {
+          const refused = await request(path, cookie, { csrf, ...body });
+          expect(refused.status, path).toBe(403);
+          expect(await refused.text(), path).toContain('Only admins can');
+        }
+        expect((await store.currentDocument())!.version).toBe(version);
+        expect((await request(`${team}/tools/new?kind=gitlab`, cookie)).status).toBe(401);
+        expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
+          { botId: 'B0ALERT', channelIds: ['C0GENERAL'] },
+        ]);
+        expect(await store.promptAssignment('T0TEAM1', null)).toBe('Answer in <German>.');
+        expect(await store.modelAssignment('T0TEAM1', null)).toBe('opus');
+        expect(await store.channel('T0TEAM1', 'C0GENERAL')).not.toBeNull();
+        const saved = await request(`${team}/channels/C0GENERAL/settings`, cookie, {
+          csrf,
+          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          prompt: `Channel text from ${cookie === guest ? 'a guest' : 'a member'}.`,
+        });
+        expect(saved.status).toBe(303);
+        expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toContain('Channel text');
+        const channelPage = await (
+          await request(`${team}/channels/C0GENERAL/settings`, cookie)
+        ).text();
+        expect(channelPage).not.toContain(`action="${team}/channels/C0GENERAL/delete"`);
+        expect(channelPage).toContain(`action="${team}/channels/C0GENERAL/test"`);
+
+        const defaults = await (await request(`${team}/defaults`, cookie)).text();
+        expect(defaults).toContain('Only admins can change these.');
+        expect(defaults).toContain('Answer in &lt;German&gt;.');
+        expect(defaults).toContain('<dd>opus</dd>');
+        expect(defaults).toContain('B0ALERT');
+        expect(defaults).not.toContain(`action="${team}/`);
+        expect(await (await request('/workspaces', cookie)).text()).not.toContain(
+          `action="${team}/delete"`,
+        );
+        expect(await (await request(`${team}/channels`, cookie)).text()).not.toContain(
+          `action="${team}/channels/C0GENERAL/delete"`,
+        );
+      }
+
+      const page = async (path: string) => (await request(path, admin)).text();
+      const defaults = await page(`${team}/defaults`);
+      expect(defaults).not.toContain('Only admins can change these.');
+      for (const action of [
+        'tools/model',
+        'tools/prompt',
+        'trusted-senders',
+        'trusted-senders/B0ALERT/delete',
+      ])
+        expect(defaults).toContain(`action="${team}/${action}"`);
+      expect(defaults).toMatch(/href="\/workspaces\/T0TEAM1\/defaults"\s+aria-current="page"/);
+      const tools = await page(`${team}/tools`);
+      expect(tools).not.toContain(`href="${team}/mcp-servers"`);
+      expect(tools).not.toContain(`action="${team}/tools/model"`);
+      expect(tools).not.toContain(`action="${team}/tools/prompt"`);
+      expect(tools).toMatch(/href="\/workspaces\/T0TEAM1\/tools"\s+aria-current="page"/);
+      const workspaces = await page('/workspaces');
+      expect(workspaces).not.toContain('trusted-senders');
+      expect(workspaces).toContain(`action="${team}/delete"`);
+      expect(await page(`${team}/channels/C0GENERAL/settings`)).toContain(
+        `action="${team}/channels/C0GENERAL/delete"`,
+      );
+      const csrf = await csrfOf(`${team}/defaults`, admin);
+      for (const [path, body] of adminOnly.slice(0, 2)) {
+        const response = await request(path, admin, { csrf, ...body });
+        expect(response.headers.get('location')).toBe(`${team}/defaults`);
+      }
+      expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
+        { botId: 'B0OTHER', channelIds: ['C0GENERAL'] },
+      ]);
+      const reset = await request(`${team}/channels/C0GENERAL/delete`, admin, { csrf });
+      expect(reset.headers.get('location')).toBe(`${team}/channels`);
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toBeNull();
+      await store.mcp.switch('fixture', true);
+      expect(await page(`${team}/tools`)).toContain('<option value="mcp">MCP server</option>');
+      const removed = await request(`${team}/delete`, admin, { csrf });
+      expect(removed.status).toBe(303);
+      expect(removed.headers.get('location')).toBe('/workspaces');
+      expect(await store.installation('T0TEAM1')).toBeNull();
+    } finally {
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close();
+    }
+  });
+
   it('keeps both list pages available when a listed MCP server disappears', async () => {
     await pair();
     config.uiLoginRequired = false;
@@ -989,7 +1249,7 @@ describe('admin app', () => {
       });
     await create('surviving-server');
     const list = store.mcp.list.bind(store.mcp);
-    for (const path of ['/', '/workspaces/T0TEAM1/mcp-servers']) {
+    for (const path of ['/', '/workspaces/T0TEAM1/tools']) {
       const removed = await create('deleted-server');
       const spy = vi.spyOn(store.mcp, 'list').mockImplementationOnce(async (team) => {
         const rows = await list(team);
@@ -1239,7 +1499,7 @@ describe('admin app', () => {
     ).text();
     expect(channels).toContain('&lt;script&gt;x&lt;/script&gt;');
     expect(channels).not.toContain('<script>x</script>');
-    expect(channels).toContain('Answering');
+    expect(channels).toContain('and answers in 1.');
 
     const senderForm = { botId: 'B0SENDER', channelIds: 'C0GENERAL' };
     const senders = `${base}/workspaces/T0TEAM1/trusted-senders`;
@@ -1262,11 +1522,23 @@ describe('admin app', () => {
       { botId: 'B0ALERT', channelIds: ['C0ALERTS', 'C0OPS'] },
       { botId: 'B0FEED', channelIds: [], allChannels: true },
     ]);
-    const listed = await (await call('/workspaces', { headers: { cookie } })).text();
-    expect(listed).toContain('B0SENDER, B0ALERT, B0FEED');
+    expect(saved.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
+    slack.calls.length = 0;
+    const defaults = await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(defaults.status).toBe(200);
+    const listed = await defaults.text();
+    for (const botId of ['B0SENDER', 'B0ALERT', 'B0FEED']) expect(listed).toContain(botId);
+    expect(listed).toContain('&lt;Sender&gt; bot <span class="id">B0SENDER</span>');
+    expect(listed).not.toContain('<Sender>');
+    expect(listed).toContain('#general');
+    expect(listed).toContain('C0ALERTS, C0OPS');
     expect(listed).toContain('all channels');
+    expect(slack.calls.filter((method) => method === 'bots.info')).toHaveLength(3);
+    await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(slack.calls.filter((method) => method === 'bots.info')).toHaveLength(3);
     const removed = await fetch(`${senders}/B0ALERT/delete`, form({ csrf }, cookie));
     expect(removed.status).toBe(303);
+    expect(removed.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
     expect(
       (await store.installation('T0TEAM1'))?.trustedBotSenders.map((row) => row.botId),
     ).toEqual(['B0SENDER', 'B0FEED']);
@@ -1274,6 +1546,26 @@ describe('admin app', () => {
       (entry) => entry.action === 'installation.trustedBotSenders',
     );
     expect(audit?.actor).toBe('alice');
+
+    let release = (): void => undefined;
+    slack.botsInfoHold = new Promise<void>((resolve) => (release = resolve));
+    const slowForm = { botId: 'B0SLOW', channelIds: 'C0GENERAL', csrf };
+    expect((await fetch(senders, form(slowForm, cookie))).status).toBe(303);
+    const started = Date.now();
+    const waiting = await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } });
+    expect(waiting.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(3_000);
+    const waitingText = await waiting.text();
+    expect(waitingText).toContain('B0SLOW');
+    expect(waitingText).not.toContain('Slow bot');
+    release();
+    await vi.waitFor(
+      async () =>
+        expect(
+          await (await call('/workspaces/T0TEAM1/defaults', { headers: { cookie } })).text(),
+        ).toContain('Slow bot <span class="id">B0SLOW</span>'),
+      { timeout: 5_000 },
+    );
   });
 
   describe('tool instances', () => {
@@ -1899,11 +2191,13 @@ describe('admin app', () => {
         cookie = page.headers.get('set-cookie')!.split(';')[0]!;
       const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
       const fingerprint = (await store.mcp.assignmentView(team, channel)).fingerprint;
+      const settings = (await store.channelSettings(team, channel)).fingerprint;
       const save = (selected: string[]) =>
         form(
           path,
           {
             csrf,
+            fingerprint: settings,
             mcpFingerprint: fingerprint,
             kind_gitlab: 'none',
             ...Object.fromEntries(selected.map((id) => ['mcp_' + id, 'on'])),
@@ -1969,21 +2263,41 @@ describe('admin app', () => {
       await store.mcp.switch('fixture', true);
       const rendered = await page();
       for (const slug of ['first', 'second'])
-        expect(rendered).toContain('Same &amp; label <span class="id">(' + slug + ')</span>');
+        expect(rendered).toMatch(
+          new RegExp(
+            `Same &amp; label <span class="id muted">${slug}</span>\\s*<span class="badge">MCP</span>`,
+          ),
+        );
       const csrf = /name="csrf" value="([^"]+)"/.exec(rendered)![1]!;
+      const fingerprint = (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint;
       expect(rendered).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
-      expect((await form(ui, { mcpFingerprint: both.fingerprint }, cookie)).status).toBe(403);
-      await form(ui, { csrf, mcpFingerprint: first.fingerprint, kind_gitlab: gitlab.id }, cookie);
-      expect(await page()).toContain('Reload the channel Tools page');
+      expect(
+        (await form(ui, { fingerprint, mcpFingerprint: both.fingerprint }, cookie)).status,
+      ).toBe(403);
+      const stale = await form(
+        ui,
+        { csrf, fingerprint, mcpFingerprint: first.fingerprint, kind_gitlab: gitlab.id },
+        cookie,
+      );
+      expect(stale.status).toBe(409);
+      const conflict = await stale.text();
+      expect(conflict).toContain(
+        'Someone changed this channel while you edited. The page shows the current tools.',
+      );
+      expect(conflict).toContain(`name="mcpFingerprint" value="${both.fingerprint}"`);
+      expect(conflict).not.toMatch(
+        new RegExp(`name="kind_gitlab"\\s+value="${gitlab.id}"\\s+checked`),
+      );
       expect(await view()).toEqual(both);
       expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toEqual([]);
-      await form(ui, { csrf, mcpFingerprint: both.fingerprint }, cookie);
+      await form(ui, { csrf, fingerprint, mcpFingerprint: both.fingerprint }, cookie);
       const empty = await view();
       expect(empty.serverIds).toEqual([]);
       await form(
         ui,
         {
           csrf,
+          fingerprint,
           mcpFingerprint: empty.fingerprint,
           ...Object.fromEntries(ids.map((id) => ['mcp_' + id, 'on'])),
         },
@@ -1992,6 +2306,7 @@ describe('admin app', () => {
       expect((await view()).serverIds).toEqual(both.serverIds);
       const unchanged = {
         csrf,
+        fingerprint,
         mcpFingerprint: both.fingerprint,
         ...Object.fromEntries(ids.map((id) => ['mcp_' + id, 'on'])),
       };
@@ -2020,11 +2335,10 @@ describe('admin app', () => {
       let tools = await page('/workspaces/T0TEAM1/tools');
       expectNoSecret(tools);
       expect(tools).toContain('GitLab (example)');
-      expect(tools).toContain('Set (v1)');
-      expect(tools).toContain('Waiting for runtime');
+      expect(tools).toContain('Not checked yet');
       expect(await page('/workspaces')).toContain('/workspaces/T0TEAM1/tools');
       expect(await page('/workspaces/T0TEAM1/channels')).toContain(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+        '/workspaces/T0TEAM1/channels/C0GENERAL/settings',
       );
       const csrf = /name="csrf" value="([^"]+)"/.exec(tools)?.[1] ?? '';
 
@@ -2042,6 +2356,7 @@ describe('admin app', () => {
         cookie,
       );
       expect(created.status).toBe(303);
+      expect(created.headers.get('location')).toBe('/workspaces/T0TEAM1/tools');
       const datadog = (await store.listToolInstances('T0TEAM1')).find(
         (row) => row.kind === 'datadog',
       );
@@ -2089,20 +2404,22 @@ describe('admin app', () => {
       });
       expect(await page('/workspaces/T0TEAM1/tools')).not.toContain('optimizely-secret-token-0001');
       // A validation error comes back as a notice, not a stored instance.
-      await form(
+      const invalid = await form(
         '/workspaces/T0TEAM1/tools',
         { csrf, kind: 'gitlab', label: 'Bad', host: 'not a host' },
         cookie,
       );
-      tools = await page('/workspaces/T0TEAM1/tools');
+      expect(invalid.headers.get('location')).toBe('/workspaces/T0TEAM1/tools/new?kind=gitlab');
+      tools = await page('/workspaces/T0TEAM1/tools/new?kind=gitlab');
       expect(tools).toContain('host must be');
       expect(tools).not.toContain('dd-secret-token-0001');
       // Edit without a credential keeps it.
-      await form(
+      const edited = await form(
         `/workspaces/T0TEAM1/tools/${gitlab.id}`,
         { csrf, label: 'GitLab (renamed)', host: 'gitlab.example.com', credential: '' },
         cookie,
       );
+      expect(edited.headers.get('location')).toBe(`/workspaces/T0TEAM1/tools/${gitlab.id}`);
       expect(await store.toolInstance(gitlab.id)).toMatchObject({
         label: 'GitLab (renamed)',
         credentialVersion: 1,
@@ -2121,7 +2438,7 @@ describe('admin app', () => {
       expect(await store.toolInstance(gitlab.id)).toMatchObject({
         note: 'Start from <the> project path.',
       });
-      tools = await page('/workspaces/T0TEAM1/tools');
+      tools = await page(`/workspaces/T0TEAM1/tools/${gitlab.id}`);
       expect(tools).toContain('name="note"');
       expect(tools).toContain('Start from &lt;the&gt; project path.');
       await form(
@@ -2151,63 +2468,81 @@ describe('admin app', () => {
       });
       expect(await store.toolInstance(atlassian.id)).toMatchObject({ credentialVersion: 2 });
 
-      const assign = await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
-        { csrf, kind_gitlab: gitlab.id, kind_datadog: datadog?.id ?? '', kind_codeMode: 'none' },
-        cookie,
+      const channelPath = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
+      const settingsPath = '/workspaces/T0TEAM1/channels/C0GENERAL/settings';
+      const save = async (body: Record<string, string>, path = settingsPath) =>
+        await form(
+          path,
+          {
+            csrf,
+            fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+            ...body,
+          },
+          cookie,
+        );
+      const assign = await save(
+        {
+          kind_gitlab: gitlab.id,
+          kind_datadog: datadog?.id ?? '',
+          kind_codeMode: 'none',
+        },
+        channelPath,
       );
       expect(assign.status).toBe(303);
+      expect(assign.headers.get('location')).toBe(channelPath);
       expect((await store.listChannelTools('T0TEAM1', 'C0GENERAL')).map((row) => row.kind)).toEqual(
         ['datadog', 'gitlab'],
       );
       const configPage = await page('/config');
       expect(configPage).toContain('Configuration in force');
-      await form('/workspaces/T0TEAM1/tools/model', { csrf, key: 'opus' }, cookie);
-      expect(await store.modelAssignment('T0TEAM1', null)).toBe('opus');
-      expect(await page('/workspaces/T0TEAM1/tools')).toContain('Runs use opus');
-      await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/model',
-        {
-          csrf,
-          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-          key: 'sonnet',
-          effort: 'medium',
-        },
+      const savedModel = await form(
+        '/workspaces/T0TEAM1/tools/model',
+        { csrf, key: 'opus' },
         cookie,
       );
+      expect(savedModel.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
+      expect(await store.modelAssignment('T0TEAM1', null)).toBe('opus');
+      expect(await page('/workspaces/T0TEAM1/defaults')).toContain('Runs use opus');
+      await save({ key: 'sonnet', effort: 'medium' });
       expect(await store.modelAssignment('T0TEAM1', 'C0GENERAL')).toBe('sonnet');
       expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).effort).toBe('medium');
-      expect(await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools')).toContain(
-        'Runs use sonnet · medium effort',
-      );
-      // An unknown key comes back as a notice.
-      await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/model',
-        {
-          csrf,
-          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-          key: 'gpt',
-        },
-        cookie,
-      );
-      const channelPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
+      expect(await page(channelPath)).toContain('It uses 2 tools and sonnet');
+      const refused = await save({ key: 'gpt', prompt: 'Typed <text> kept.' });
+      expect(refused.status).toBe(400);
+      const channelPage = await refused.text();
       expect(channelPage).toContain('unknown model gpt');
-      expect(channelPage).toContain('Inherit (workspace default: opus)');
-      expect(channelPage).toContain('rotates the native session');
-      expect(channelPage).toContain('&quot;modelKey&quot;: &quot;sonnet&quot;');
-      expect(channelPage).toContain('GitLab (renamed)');
-      expect(channelPage).toContain('switch for coding');
-      expect(channelPage).toMatch(/name="kind_codeMode"[\s\S]*?Not assigned/);
-      expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
-      await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/replies',
-        {
-          csrf,
-          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-          newThreads: 'on',
-        },
-        cookie,
+      expect(channelPage).toContain(
+        'Your instructions are kept; everything else shows the current',
       );
+      expect(channelPage).toContain('Typed &lt;text&gt; kept.</textarea');
+      expect(await store.modelAssignment('T0TEAM1', 'C0GENERAL')).toBe('sonnet');
+      expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
+      expect(channelPage).toContain('Inherit (workspace default: opus)');
+      for (const gone of [
+        'rotates the native session',
+        'What the agent enforces',
+        'CLAUDE_MAX_PROMPT_CHARS',
+        'config v',
+        'C0GENERAL</span>',
+        'Not assigned',
+      ])
+        expect(channelPage).not.toContain(gone);
+      const toolsPage = await page(channelPath);
+      expect(toolsPage).toContain('GitLab (renamed) (gitlab.example.com)');
+      expect(toolsPage).toContain('switch for coding');
+      const relabel = async (label: string) =>
+        await form(
+          `/workspaces/T0TEAM1/tools/${gitlab.id}`,
+          { csrf, label, host: 'gitlab.example.com' },
+          cookie,
+        );
+      expect((await relabel('GitLab (GitLab.Example.com)')).status).toBe(303);
+      const hostOnce = await page(channelPath);
+      expect(hostOnce).toContain('GitLab (GitLab.Example.com)');
+      expect(hostOnce).not.toContain('(gitlab.example.com)');
+      await relabel('GitLab (renamed)');
+      expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
+      await save({ autoReplies: 'off', newThreads: 'on' });
       expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
         autoReplies: false,
         newThreads: true,
@@ -2217,59 +2552,355 @@ describe('admin app', () => {
           (row) => row.channelId === 'C0GENERAL',
         ),
       ).toMatchObject({ autoReplies: false, newThreads: true });
-      const repliesPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
-      expect(repliesPage).toContain('Answers without a mention saved');
+      const repliesPage = await page(settingsPath);
+      expect(repliesPage).toContain('Saved.');
+      expect(repliesPage).toContain(
+        'The assistant answers mentions and new top-level messages here.',
+      );
       expect(repliesPage).toMatch(/name="autoReplies"\s+\/>[\s\S]*name="newThreads"\s+checked/);
       expectNoSecret(channelPage);
-      expect(channelPage).toContain('No channel prompt');
 
-      // Prompts: the workspace prompt, a channel prompt sent after it (CRLF
-      // from the browser is normalized), an over-long body as a notice, a clear.
-      await form('/workspaces/T0TEAM1/tools/prompt', { csrf, text: 'Answer in <German>.' }, cookie);
+      const savedPrompt = await form(
+        '/workspaces/T0TEAM1/tools/prompt',
+        { csrf, text: 'Answer in <German>.' },
+        cookie,
+      );
+      expect(savedPrompt.headers.get('location')).toBe('/workspaces/T0TEAM1/defaults');
       expect(await store.promptAssignment('T0TEAM1', null)).toBe('Answer in <German>.');
-      expect(await page('/workspaces/T0TEAM1/tools')).toContain('Answer in &lt;German&gt;.');
-      let promptPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
-      expect(promptPage).toContain('No channel prompt');
-      expect(promptPage).toContain('Workspace prompt (sent first)');
+      const defaults = await page('/workspaces/T0TEAM1/defaults');
+      expect(defaults).toContain('Workspace instructions saved.');
+      expect(defaults).toContain('Answer in &lt;German&gt;.');
+      let promptPage = await page(settingsPath);
+      expect(promptPage).toContain('follows the workspace instructions');
+      expect(promptPage).toContain('Workspace instructions (19');
       expect(promptPage).toContain('<pre>Answer in &lt;German&gt;.</pre>');
-      await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/prompt',
-        {
-          csrf,
-          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-          text: 'Line one\r\nLine two',
-        },
-        cookie,
-      );
+      await save({ prompt: 'Line one\r\nLine two' });
       expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBe('Line one\nLine two');
-      await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/prompt',
-        {
-          csrf,
-          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-          text: 'x'.repeat(4001),
-        },
-        cookie,
-      );
-      promptPage = await page('/workspaces/T0TEAM1/channels/C0GENERAL/tools');
-      expect(promptPage).toContain('at most 4000 characters');
-      expect(promptPage).toContain('after the workspace prompt');
-      expect(promptPage).toContain('&quot;systemPrompt&quot;: &quot;Line one\\nLine two&quot;');
-      expect(promptPage).toMatch(/>Clear<\/button>/);
-      await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/prompt',
-        {
-          csrf,
-          fingerprint: (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-          reset: 'true',
-        },
-        cookie,
-      );
+      const tooLong = await save({ prompt: 'x'.repeat(4001) });
+      expect(tooLong.status).toBe(400);
+      expect(await tooLong.text()).toContain('at most 4000 characters');
+      promptPage = await page(settingsPath);
+      expect(promptPage).toContain('follows this channel&#39;s own instructions');
+      expect(promptPage).not.toMatch(/>Clear<\/button>/);
+      await save({ prompt: '' });
       expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
       // Delete is refused while assigned.
-      await form(`/workspaces/T0TEAM1/tools/${gitlab.id}/delete`, { csrf }, cookie);
+      const refusedDelete = await form(
+        `/workspaces/T0TEAM1/tools/${gitlab.id}/delete`,
+        { csrf },
+        cookie,
+      );
+      expect(refusedDelete.headers.get('location')).toBe(`/workspaces/T0TEAM1/tools/${gitlab.id}`);
       expect(await store.toolInstance(gitlab.id)).not.toBeNull();
-      expect(await page('/workspaces/T0TEAM1/tools')).toContain('unassign it first');
+      expect(await page(`/workspaces/T0TEAM1/tools/${gitlab.id}`)).toContain('unassign it first');
+    });
+
+    describe('channel page', () => {
+      const channel = '/workspaces/T0TEAM1/channels/C0GENERAL';
+      const ui = `${channel}/settings`;
+      const toolsUi = `${channel}/tools`;
+      const signIn = async () => {
+        await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+        const login = await form(
+          '/login',
+          { name: 'alice', password: 'correct horse battery' },
+          '',
+        );
+        const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+        const page = async (path = ui) => (await call(path, { headers: { cookie } })).text();
+        const fields = (html: string) => ({
+          csrf: /name="csrf" value="([^"]+)"/.exec(html)![1]!,
+          fingerprint: /name="fingerprint" value="([^"]+)"/.exec(html)![1]!,
+        });
+        return { cookie, page, fields };
+      };
+
+      const browserBody = (html: string, prompt?: string): Array<[string, string]> => {
+        const start = html.indexOf('id="channel">');
+        const form = html.slice(start, html.indexOf('</form>', start));
+        const text = (value: string) =>
+          value
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>')
+            .replaceAll('&quot;', '"')
+            .replaceAll('&#39;', "'")
+            .replaceAll('&amp;', '&');
+        const attr = (tag: string, name: string) =>
+          new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+        const body: Array<[string, string]> = [];
+        for (const [element] of form.matchAll(
+          /<input\b[^>]*>|<select\b[\s\S]*?<\/select>|<textarea\b[\s\S]*?<\/textarea>/g,
+        )) {
+          const name = attr(element, 'name');
+          if (name === undefined) continue;
+          if (element.startsWith('<textarea'))
+            body.push([
+              name,
+              prompt ??
+                text(element.slice(element.indexOf('>') + 1, -'</textarea>'.length)).replace(
+                  /^\n/,
+                  '',
+                ),
+            ]);
+          else if (element.startsWith('<select')) {
+            const options = [...element.matchAll(/<option\b[^>]*>/g)].map(([tag]) => tag);
+            const chosen = options.find((tag) => /\sselected\b/.test(tag)) ?? options[0]!;
+            body.push([name, text(attr(chosen, 'value')!)]);
+          } else if (attr(element, 'type') !== 'checkbox' || /\schecked\b/.test(element))
+            body.push([name, text(attr(element, 'value') ?? 'on')]);
+        }
+        return body;
+      };
+      const post = (cookie: string, body: Array<[string, string]>, path = ui) =>
+        fetch(`${base}${path}`, {
+          method: 'POST',
+          redirect: 'manual',
+          headers: { 'x-forwarded-proto': 'https', cookie },
+          body: new URLSearchParams(body),
+        });
+
+      it('re-renders a conflict with the current settings and the typed instructions, so the next Save keeps both', async () => {
+        const { gitlab } = await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page();
+        const settings = (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint;
+        await store.setChannelSettings(
+          'other',
+          'T0TEAM1',
+          'C0GENERAL',
+          settings,
+          { newThreads: true, model: 'opus' },
+          config.models!.keys,
+        );
+        await store.assignTool('other', 'T0TEAM1', 'C0GENERAL', 'gitlab', gitlab.id);
+        const typed = 'Typed while someone else saved.';
+        const body = browserBody(stale, typed);
+        expect(body).toEqual(
+          expect.arrayContaining([
+            ['newThreads', 'off'],
+            ['key', 'inherit'],
+            ['prompt', typed],
+          ]),
+        );
+        expect(body.some(([name]) => name.includes('kind_'))).toBe(false);
+        const conflict = await post(cookie, body);
+        expect(conflict.status).toBe(409);
+        const rendered = await conflict.text();
+        expect(rendered).toContain(
+          'Someone changed this channel while you edited. Your instructions are kept; everything else shows the current settings. Check and save again.',
+        );
+        expect(rendered).toContain(`${typed}</textarea`);
+        expect(rendered).toMatch(/name="newThreads"\s+checked/);
+        expect(rendered).toMatch(/<option value="opus"\s+selected>/);
+        expect(rendered).not.toContain('name="kind_');
+        expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBeNull();
+        expect((await post(cookie, browserBody(rendered, typed))).status).toBe(303);
+        expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+          prompt: typed,
+          model: 'opus',
+          autoReplies: true,
+          newThreads: true,
+        });
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'gitlab', instanceId: gitlab.id },
+        ]);
+      });
+
+      it('keeps instructions someone else saved when a stale Save left them unedited', async () => {
+        await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page();
+        await store.setChannelSettings(
+          'other',
+          'T0TEAM1',
+          'C0GENERAL',
+          (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          { prompt: 'Their <instructions>.' },
+          null,
+        );
+        const untick = (body: Array<[string, string]>) =>
+          body.filter(([name, value]) => !(name === 'autoReplies' && value === 'on'));
+        const conflict = await post(cookie, untick(browserBody(stale)));
+        expect(conflict.status).toBe(409);
+        const rendered = await conflict.text();
+        expect(rendered).toContain('Their &lt;instructions&gt;.</textarea');
+        expect((await post(cookie, untick(browserBody(rendered)))).status).toBe(303);
+        expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+          prompt: 'Their <instructions>.',
+          autoReplies: false,
+        });
+      });
+
+      it('offers one connection as a checkbox and several as a select, and keeps a turned-off one', async () => {
+        await setup();
+        const { cookie, page, fields } = await signIn();
+        const create = async (label: string) =>
+          (await store.createToolInstance('test', 'T0TEAM1', { kind: 'webFetch', label })).instance
+            .id;
+        const first = await create('Fetch one');
+        let html = await page(toolsUi);
+        expect(html).toMatch(
+          new RegExp(
+            `name="kind_webFetch" value="none" />\\s*<input\\s+type="checkbox"\\s+id="kind_webFetch"\\s+name="kind_webFetch"\\s+value="${first}"\\s*/>`,
+          ),
+        );
+        const second = await create('Fetch two');
+        html = await page(toolsUi);
+        expect(html).toContain('<select id="kind_webFetch" name="kind_webFetch"');
+        expect(html).toMatch(/<option value="none"\s+selected>None<\/option>/);
+        await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'webFetch', second);
+        await store.updateToolInstance('test', second, { status: 'disabled' });
+        html = await page(toolsUi);
+        expect(html).toContain('Not working: instance disabled');
+        expect(html).toMatch(new RegExp(`<option value="${second}"\\s+selected>`));
+        expect(html).not.toContain(' disabled ');
+        expect((await post(cookie, browserBody(html), toolsUi)).status).toBe(303);
+        expect(
+          (await form(ui, { ...fields(await page()), prompt: 'Only the instructions.' }, cookie))
+            .status,
+        ).toBe(303);
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'webFetch', instanceId: second },
+        ]);
+      });
+
+      it('saves on a deployment without a model catalog', async () => {
+        await setup();
+        config.models = null;
+        const { cookie, page, fields } = await signIn();
+        const html = await page();
+        expect(html).not.toContain('name="key"');
+        expect(html).not.toContain('name="effort"');
+        expect((await form(ui, { ...fields(html), prompt: 'No catalog.' }, cookie)).status).toBe(
+          303,
+        );
+        expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBe('No catalog.');
+      });
+
+      it('turns the channel off and on from the Tools tab and comes back to it', async () => {
+        await setup();
+        const { cookie, page, fields } = await signIn();
+        const switchForm = (html: string, label: string) => {
+          const match = [
+            ...html
+              .slice(0, html.indexOf(`>${label}</button>`))
+              .matchAll(
+                /<form class="inline" method="post" action="([^"]+)">([\s\S]*?)(?=<form|$)/g,
+              ),
+          ].at(-1)!;
+          return {
+            action: match[1]!,
+            body: Object.fromEntries(
+              [...match[2]!.matchAll(/name="([^"]+)" value="([^"]*)"/g)].map(([, n, v]) => [
+                n!,
+                v!,
+              ]),
+            ),
+          };
+        };
+        const turnOff = switchForm(await page(toolsUi), 'Turn off');
+        expect(turnOff).toMatchObject({
+          action: channel,
+          body: { enabled: 'false', back: 'tools' },
+        });
+        const off = await form(turnOff.action, turnOff.body, cookie);
+        expect(off.headers.get('location')).toBe(toolsUi);
+        const html = await page(toolsUi);
+        expect(html).toContain('Channel turned off.');
+        expect(html).toContain('stays quiet while it is off');
+        expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(false);
+        const turnOn = switchForm(html, 'Turn on');
+        expect(turnOn.body).toMatchObject({ enabled: 'true', back: 'tools' });
+        const on = await form(turnOn.action, turnOn.body, cookie);
+        expect(on.headers.get('location')).toBe(toolsUi);
+        expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+        const { csrf } = fields(await page());
+        for (const back of [undefined, 'delete', '../config'])
+          expect(
+            (
+              await form(channel, { csrf, enabled: 'true', ...(back && { back }) }, cookie)
+            ).headers.get('location'),
+          ).toBe(ui);
+      });
+
+      it('gives each tab its own content and marks it in the tab row', async () => {
+        await setup();
+        const { page } = await signIn();
+        const current = (html: string) =>
+          /<nav class="tabs" aria-label="Channel">[\s\S]*?href="([^"]+)"\s+aria-current="page"/.exec(
+            html,
+          )?.[1];
+        const settings = await page(ui);
+        expect(current(settings)).toBe(ui);
+        expect(settings).toContain(`action="${ui}"`);
+        expect(settings).toContain('name="prompt"');
+        expect(settings).toContain(`action="${channel}/test"`);
+        expect(settings).not.toContain('name="kind_');
+        const tools = await page(toolsUi);
+        expect(current(tools)).toBe(toolsUi);
+        expect(tools).toContain('name="kind_gitlab"');
+        expect(tools).not.toContain('name="prompt"');
+        expect(tools).not.toContain('name="fingerprint"');
+        expect(tools).not.toContain(`action="${channel}/test"`);
+        const webhooks = await page(`${channel}/webhooks`);
+        expect(current(webhooks)).toBe(`${channel}/webhooks`);
+        expect(webhooks).toContain('id="webhooks"');
+        expect(webhooks).not.toContain('name="kind_');
+        expect(webhooks).not.toContain('name="prompt"');
+        for (const html of [settings, tools, webhooks])
+          expect(html).toContain('The assistant answers mentions and follow-ups here.');
+      });
+
+      it('saves Settings without touching tools someone changed meanwhile', async () => {
+        const { gitlab } = await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page();
+        await store.assignTool('other', 'T0TEAM1', 'C0GENERAL', 'gitlab', gitlab.id);
+        const saved = await post(cookie, browserBody(stale, 'Only settings.'));
+        expect(saved.status).toBe(303);
+        expect(saved.headers.get('location')).toBe(ui);
+        expect(await store.promptAssignment('T0TEAM1', 'C0GENERAL')).toBe('Only settings.');
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'gitlab', instanceId: gitlab.id },
+        ]);
+      });
+
+      it('saves Tools without touching settings someone changed meanwhile', async () => {
+        const { gitlab } = await setup();
+        const { cookie, page } = await signIn();
+        const stale = await page(toolsUi);
+        await store.setChannelSettings(
+          'other',
+          'T0TEAM1',
+          'C0GENERAL',
+          (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+          { prompt: 'Their instructions.', newThreads: true },
+          null,
+        );
+        const body = browserBody(stale).map(([name, value]): [string, string] =>
+          name === 'kind_gitlab' ? [name, gitlab.id] : [name, value],
+        );
+        expect(body.map(([name]) => name)).not.toContain('fingerprint');
+        const saved = await post(cookie, body, toolsUi);
+        expect(saved.status).toBe(303);
+        expect(saved.headers.get('location')).toBe(toolsUi);
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'gitlab', instanceId: gitlab.id },
+        ]);
+        expect(await store.channelSettings('T0TEAM1', 'C0GENERAL')).toMatchObject({
+          prompt: 'Their instructions.',
+          newThreads: true,
+        });
+      });
+
+      it('shows no Save on a Tools tab with nothing to choose', async () => {
+        await pair();
+        await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+        const { page } = await signIn();
+        const html = await page(toolsUi);
+        expect(html).toContain('More tools can be added under');
+        expect(html).not.toContain('Save changes');
+      });
     });
   });
 
@@ -2507,23 +3138,23 @@ describe('admin app', () => {
       await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
       const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
       const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
-      for (const ui of [
-        '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
-        '/workspaces/T0TEAM1/tools',
+      for (const [ui, answers] of [
+        ['/workspaces/T0TEAM1/channels/C0GENERAL/settings', 'Model'],
+        ['/workspaces/T0TEAM1/defaults', 'Model (answers)'],
       ]) {
-        const page = await (await call(ui, { headers: { cookie } })).text();
-        expect(page).toContain('aria-label="Model (answers)"');
+        const page = await (await call(ui!, { headers: { cookie } })).text();
+        expect(page).toContain(`aria-label="${answers}"`);
         expect(page).toContain('aria-label="Planning model"');
         expect(page).toContain('aria-label="Coding model"');
         expect(page).toContain('name="planningKey"');
       }
-      const page = await (
-        await call('/workspaces/T0TEAM1/channels/C0GENERAL/tools', { headers: { cookie } })
-      ).text();
+      const ui = '/workspaces/T0TEAM1/channels/C0GENERAL/settings';
+      const page = await (await call(ui, { headers: { cookie } })).text();
+      expect(page).toContain('id="roles" >');
       const csrf = /name="csrf" value="([^"]+)"/.exec(page)![1]!;
       const fingerprint = /name="fingerprint" value="([^"]+)"/.exec(page)![1]!;
       await form(
-        '/workspaces/T0TEAM1/channels/C0GENERAL/model',
+        ui,
         {
           csrf,
           fingerprint,
@@ -2535,6 +3166,7 @@ describe('admin app', () => {
         cookie,
       );
       expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).planningModel).toBe('opus');
+      expect(await (await call(ui, { headers: { cookie } })).text()).toContain('id="roles" open>');
     });
 
     it('refuses keys outside the allowlist, "default", malformed bodies and unknown channels', async () => {
@@ -2558,6 +3190,7 @@ describe('admin app', () => {
           config: {
             publicUrl: 'https://admin.example.test',
             uiLoginRequired: true,
+            passwordLogin: true,
             oidc: null,
             internalToken: INTERNAL,
             adapterToken: ADAPTER,
@@ -3134,6 +3767,82 @@ describe('admin app', () => {
     });
   });
 
+  describe('bot joins a channel', () => {
+    const joined = (body: Record<string, unknown>) =>
+      fetch(`${base}/internal/channel-commands/joined`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ teamId: 'T0TEAM1', ...body }),
+      });
+
+    it('ignores a join before the workspace is paired', async () => {
+      const response = await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await response.json()).toEqual({ outcome: 'ignored' });
+      expect(slack.calls).toEqual([]);
+    });
+
+    it('enables the channel for the inviter and returns its settings page', async () => {
+      await pair();
+      const response = await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await response.json()).toEqual({
+        outcome: 'enabled',
+        settingsUrl: 'https://admin.example.test/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+      });
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
+        name: 'general',
+        enabled: true,
+        botMember: true,
+      });
+      expect(await store.listAudit(10)).toContainEqual(
+        expect.objectContaining({
+          actor: 'slack:T0TEAM1/U0ALICE',
+          action: 'channel.enable',
+          target: 'T0TEAM1/C0GENERAL',
+        }),
+      );
+      const document = (await (await internalConfig()).json()) as CompiledDocument;
+      expect(JSON.stringify(document)).toContain('C0GENERAL');
+    });
+
+    it('enables a switched-off channel again and records an unknown inviter', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+      config.publicUrl = '';
+      expect(await (await joined({ channelId: 'C0GENERAL' })).json()).toEqual({
+        outcome: 'enabled',
+      });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+      expect(await store.listAudit(10)).toContainEqual(
+        expect.objectContaining({ actor: 'slack:T0TEAM1/unknown', action: 'channel.enable' }),
+      );
+    });
+
+    it('leaves a shared channel off and ignores channels the bot is not in', async () => {
+      await pair();
+      slack.memberChannels.add('C0SHARED');
+      expect(await (await joined({ channelId: 'C0SHARED', inviter: 'U0ALICE' })).json()).toEqual({
+        outcome: 'shared',
+      });
+      expect(await store.channel('T0TEAM1', 'C0SHARED')).toBeNull();
+      expect(await (await joined({ channelId: 'C0OTHER' })).json()).toEqual({ outcome: 'ignored' });
+      expect(await (await joined({ channelId: 'C0MISSING' })).json()).toEqual({
+        outcome: 'ignored',
+      });
+      expect(await store.channel('T0TEAM1', 'C0OTHER')).toBeNull();
+    });
+
+    it('refuses malformed IDs and a missing internal token', async () => {
+      expect((await joined({ channelId: 'D0DIRECT' })).status).toBe(400);
+      expect((await joined({ channelId: 'C0GENERAL', inviter: '<!channel>' })).status).toBe(400);
+      const anonymous = await fetch(`${base}/internal/channel-commands/joined`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(anonymous.status).toBe(401);
+    });
+  });
+
   describe('Slack rate limits', () => {
     let cookie: string;
 
@@ -3176,17 +3885,16 @@ describe('admin app', () => {
       ]);
     });
 
-    it('links each channel to its tools page', async () => {
+    it('links each channel to its settings tab', async () => {
       const channels = await page('/workspaces/T0TEAM1/channels');
-      expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"');
+      expect(channels).toContain('href="/workspaces/T0TEAM1/channels/C0GENERAL/settings"');
     });
 
     it('marks a saved channel as a test channel without touching the configuration', async () => {
       const path = '/workspaces/T0TEAM1/channels';
       slack.memberChannels.add('C0OTHER');
       const listing = await page(path);
-      expect(listing).toContain(`action="${path}/C0GENERAL/test"`);
-      expect(listing).not.toContain(`action="${path}/C0OTHER/test"`);
+      expect(listing).not.toContain('/test"');
       expect(listing).not.toContain('<span class="badge">Test</span>');
       const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
       const before = (await store.currentDocument())!;
@@ -3196,15 +3904,18 @@ describe('admin app', () => {
       expect((await mark('C0GENERAL', 'yes')).status).toBe(400);
       expect((await mark('C0OTHER', 'true')).status).toBe(404);
       expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
-      expect((await mark('C0GENERAL', 'true')).headers.get('location')).toBe(path);
+      expect((await mark('C0GENERAL', 'true')).headers.get('location')).toBe(
+        `${path}/C0GENERAL/settings`,
+      );
       expect(await store.channel('T0TEAM1', 'C0GENERAL')).toMatchObject({
         isTest: true,
         enabled: true,
       });
-      const marked = await page(path);
+      const marked = await page(`${path}/C0GENERAL/settings`);
       expect(marked).toContain('Channel marked as a test channel.');
       expect(marked).toContain('<span class="badge">Test</span>');
-      expect(marked).toContain('Unmark as test channel');
+      expect(marked).toContain('Not a test channel');
+      expect(await page(path)).toContain('<span class="badge">Test</span>');
       expect((await store.listAudit(1))[0]).toMatchObject({
         actor: 'alice',
         action: 'channel.test',
@@ -3232,7 +3943,7 @@ describe('admin app', () => {
       const path = '/workspaces/T0TEAM1/channels';
       const target = `${path}/C0GENERAL/delete`;
       slack.memberChannels.delete('C0GENERAL');
-      const listing = await page(path);
+      const listing = await page(`${path}/C0GENERAL/settings`);
       expect(listing).toContain(`action="${target}"`);
       const csrf = /name="csrf" value="([^"]+)"/.exec(listing)![1]!;
       const remove = (token: string) => form(target, { csrf: token }, cookie);
@@ -3282,7 +3993,13 @@ describe('admin app', () => {
 
       slack.calls.length = 0;
       slack.rateLimits.set('users.conversations', { remaining: 1, retryAfter: '0' });
-      expect(await page('/workspaces/T0TEAM1/channels?refresh=1')).toContain('Slack list from');
+      const retried = await call('/workspaces/T0TEAM1/channels?refresh=1', { headers: { cookie } });
+      expect(retried.status).toBe(200);
+      const listed = await retried.text();
+      expect(listed).not.toContain('Slack did not list');
+      expect(listed).toContain(
+        'class="row-link" href="/workspaces/T0TEAM1/channels/C0GENERAL/settings"',
+      );
       expect(slack.calls).toEqual(['users.conversations', 'users.conversations']);
 
       // Too long to wait for: the refresh fails at once and the cached list stays.
@@ -3297,6 +4014,341 @@ describe('admin app', () => {
         'users.conversations',
         'users.conversations',
       ]);
+    });
+  });
+
+  describe('channel list and connections', () => {
+    const team = '/workspaces/T0TEAM1';
+    let cookie: string;
+    const page = async (path: string): Promise<string> =>
+      await (await call(path, { headers: { cookie } })).text();
+    const csrfOf = (html: string) => /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const visible = (html: string) => html.replace(/(href|action)="[^"]*"/g, '');
+    const gitlab = (label: string) =>
+      store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'gitlab',
+        label,
+        host: 'gitlab.example.com',
+        credential: 'glpat-list-secret-0001',
+      });
+    const mcpServer = (slug: string) =>
+      store.mcp.create('fixture', 'T0TEAM1', {
+        slug,
+        label: slug,
+        endpoint: 'https://example.invalid/mcp',
+        token: 'synthetic-fixture-token',
+      });
+    const allChecks = (state: 'passed' | 'failed', failed: string[] = []) =>
+      Object.fromEntries(
+        ['dns', 'publicAddress', 'tls', 'initialize', 'toolsList', 'auth'].map((key) => [
+          key,
+          failed.includes(key) ? 'failed' : state,
+        ]),
+      );
+
+    beforeEach(async () => {
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      await pair();
+      const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
+      cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    });
+
+    it('lists each channel with what it changes from the defaults, and an off one with Turn on', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      slack.memberChannels.add('C0OTHER');
+      const path = `${team}/channels`;
+      let list = await page(path);
+      expect(list).toContain('The assistant is in 2 channels and answers in 1.');
+      expect(list).toContain('<span class="chip">No tools</span>');
+      expect(list).toContain(`<a class="row-link" href="${path}/C0GENERAL/settings">#general</a>`);
+      expect(list).toContain('<span>#&lt;script&gt;x&lt;/script&gt;</span>');
+      expect(list).not.toContain(`href="${path}/C0OTHER/settings"`);
+      expect(list).toMatch(
+        /lamp idle">Off<[\s\S]*action="\/workspaces\/T0TEAM1\/channels\/C0OTHER"/,
+      );
+      expect(list).toContain('>Turn on</button>');
+      expect(list).toContain('href="?refresh=1">Refresh the list</a>');
+      for (const gone of ['/delete"', '/test"', 'C0GENERAL<', 'Public', 'Disable']) {
+        expect(list).not.toContain(gone);
+      }
+
+      const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'webFetch',
+        label: 'Fetch',
+      });
+      await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'webFetch', instance.id);
+      list = await page(path);
+      expect(list).toContain('Uses the defaults');
+      expect(list).not.toContain('class="chip"');
+
+      await store.setChannelSettings(
+        'test',
+        'T0TEAM1',
+        'C0GENERAL',
+        (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
+        { autoReplies: false, newThreads: true, prompt: 'Own text.', effort: 'high' },
+        null,
+      );
+      await store.setChannelTest('test', 'T0TEAM1', 'C0GENERAL', true);
+      list = await page(path);
+      for (const chip of ['No follow-ups', 'Answers new messages', 'Own instructions', 'Own model'])
+        expect(list).toContain(`<span class="chip">${chip}</span>`);
+      expect(list).toContain('<span class="badge">Test</span>');
+      expect(list).not.toContain('Uses the defaults');
+    });
+
+    it('counts an MCP server as a tool on the channel list', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await store.mcp.switch('fixture', true);
+      const server = await mcpServer('handbook');
+      const path = '/installations/T0TEAM1/channels/C0GENERAL/mcp-servers';
+      const { fingerprint } = (await (await api(path)).json()) as { fingerprint: string };
+      expect((await api(path, 'PUT', { serverIds: [server.id], fingerprint })).status).toBe(200);
+      expect(await page(`${team}/channels`)).toContain('Uses the defaults');
+    });
+
+    it('lists connections and MCP servers in one list, problems first, without technical details', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      const working = (await gitlab('A working GitLab')).instance;
+      const broken = (await gitlab('Z broken GitLab')).instance;
+      await store.recordToolStatus('cli-runtime', [
+        { instanceId: working.id, state: 'ready', toolsCount: 4, credentialVersion: 1 },
+        { instanceId: broken.id, state: 'error', detail: 'token rejected', credentialVersion: 1 },
+      ]);
+      await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'gitlab', working.id);
+      await store.createToolInstance('test', 'T0TEAM1', { kind: 'codeMode', label: 'Code Mode' });
+      await store.mcp.switch('fixture', true);
+      const server = await mcpServer('handbook');
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 1,
+        expectedEndpointRevision: 1,
+        mode: 'auto',
+      });
+      await store.mcp.report(server.id, {
+        configRevision: 2,
+        ready: true,
+        detail: null,
+        checks: allChecks('passed'),
+        inventory: [
+          {
+            name: 'search_pages',
+            classification: 'read_only',
+            schemaHash: 'a'.repeat(64),
+            inputSchemaBytes: 2,
+          },
+        ],
+      });
+      const list = await page(`${team}/tools`);
+      const order = ['Z broken GitLab', 'A working GitLab', 'Code Mode', 'handbook'].map((label) =>
+        list.indexOf(`<span class="row-title">${label}</span>`),
+      );
+      expect(order.every((index) => index > 0)).toBe(true);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(list).toContain('Not working');
+      expect(list).toContain('token rejected');
+      expect(list).toContain('1 channel<');
+      expect(list).toContain('MCP server, 1 tool<');
+      expect(list).toContain(`href="${team}/mcp-servers/${server.id}"`);
+      expect(list).toContain(`href="${team}/tools/${broken.id}"`);
+      expect(list).toContain(`action="${team}/tools/new"`);
+      expect(list).toContain('<option value="mcp">MCP server</option>');
+      expect(list.match(/>Working</g)).toBeNull();
+      for (const gone of ['ti_', 'Set (v', 'Not needed', 'by cli-runtime', 'Unassign', 'config v'])
+        expect(visible(list)).not.toContain(gone);
+      expect(list).not.toContain('glpat-list-secret-0001');
+
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 2,
+        expectedEndpointRevision: 1,
+        mode: 'custom',
+        allowed: [{ name: 'search_pages', schemaHash: 'a'.repeat(64) }],
+      });
+      await store.mcp.report(server.id, {
+        configRevision: 3,
+        ready: true,
+        detail: null,
+        checks: allChecks('passed'),
+        inventory: [
+          {
+            name: 'search_pages',
+            classification: 'read_only',
+            schemaHash: 'b'.repeat(64),
+            inputSchemaBytes: 2,
+          },
+        ],
+      });
+      const changed = await page(`${team}/tools`);
+      expect(changed).toContain('MCP server, 0 tools');
+      expect(changed).toContain('1 tool change to review');
+      expect(changed.indexOf('>handbook<')).toBeLessThan(changed.indexOf('>A working GitLab<'));
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 3,
+        expectedEndpointRevision: 1,
+        mode: 'auto',
+      });
+      const waiting = await page(`${team}/tools`);
+      expect(waiting).toContain('Waiting for discovery');
+      expect(waiting).toContain('<span class="row-meta">MCP server</span>');
+    });
+
+    it('answers the old MCP list with the Connections page while MCP is on', async () => {
+      expect((await call(`${team}/mcp-servers`, { headers: { cookie } })).status).toBe(404);
+      await store.mcp.switch('fixture', true);
+      const list = await call(`${team}/mcp-servers`, { headers: { cookie } });
+      expect(list.status).toBe(303);
+      expect(list.headers.get('location')).toBe(`${team}/tools`);
+    });
+
+    it('offers the create fields of each kind on its own page and returns there on an error', async () => {
+      for (const kind of TOOL_KINDS) {
+        const html = await page(`${team}/tools/new?kind=${kind}`);
+        expect(html).toContain(`<input type="hidden" name="kind" value="${kind}" />`);
+        expect(html).toContain(`action="${team}/tools"`);
+      }
+      expect(await page(`${team}/tools/new?kind=atlassian`)).toContain('name="credentialJira"');
+      expect(await page(`${team}/tools/new?kind=webSearch`)).not.toContain('name="credential');
+      for (const kind of ['unknown', 'mcp', ''])
+        expect((await call(`${team}/tools/new?kind=${kind}`, { headers: { cookie } })).status).toBe(
+          404,
+        );
+      expect((await call(`${team}/tools/new?kind=gitlab`)).status).not.toBe(200);
+      await store.mcp.switch('fixture', true);
+      const mcp = await page(`${team}/tools/new?kind=mcp`);
+      expect(mcp).toContain(`action="${team}/mcp-servers"`);
+      expect(mcp).toContain('name="slug"');
+      const csrf = csrfOf(mcp);
+      const refused = await form(
+        `${team}/mcp-servers`,
+        {
+          csrf,
+          label: 'Bad',
+          slug: 'Not A Slug',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'x'.repeat(16),
+        },
+        cookie,
+      );
+      expect(refused.headers.get('location')).toBe(`${team}/tools/new?kind=mcp`);
+      expect(await page(`${team}/tools/new?kind=mcp`)).toContain('invalid server slug');
+      const added = await form(
+        `${team}/mcp-servers`,
+        {
+          csrf,
+          label: 'Handbook',
+          slug: 'handbook',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'x'.repeat(16),
+        },
+        cookie,
+      );
+      expect(added.headers.get('location')).toBe(`${team}/tools`);
+      const created = await form(
+        `${team}/tools`,
+        { csrf, kind: 'webFetch', label: 'Fetch' },
+        cookie,
+      );
+      expect(created.headers.get('location')).toBe(`${team}/tools`);
+      expect(await page(`${team}/tools`)).toContain('Fetch added.');
+    });
+
+    it('edits, turns off and deletes a connection on its own page without showing its token', async () => {
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      const { instance } = await gitlab('GitLab');
+      await store.assignTool('test', 'T0TEAM1', 'C0GENERAL', 'gitlab', instance.id);
+      const path = `${team}/tools/${instance.id}`;
+      let html = await page(path);
+      expect(html).not.toContain('glpat-list-secret-0001');
+      expect(html).toContain('A stored token is never shown; leave empty to keep it.');
+      expect(html).toMatch(/<input name="credential" type="password" autocomplete="off"\s*\/>/);
+      expect(html).toContain('name="note"');
+      expect(html).toContain('Used by 1 channel');
+      expect(html).toContain(`href="${team}/channels/C0GENERAL/tools"`);
+      expect(html).toContain('Remove it from its channels first.');
+      expect(html).not.toContain(`action="${path}/delete"`);
+      expect(visible(html)).not.toContain('ti_');
+      const csrf = csrfOf(html);
+      const edited = await form(
+        path,
+        {
+          csrf,
+          label: 'GitLab renamed',
+          host: 'gitlab.example.com',
+          credential: '',
+          note: 'Start from the <group> path.',
+        },
+        cookie,
+      );
+      expect(edited.headers.get('location')).toBe(path);
+      expect(await store.toolInstance(instance.id)).toMatchObject({
+        label: 'GitLab renamed',
+        host: 'gitlab.example.com',
+        credentialVersion: 1,
+        note: 'Start from the <group> path.',
+      });
+      html = await page(path);
+      expect(html).toContain('GitLab renamed saved.');
+      expect(html).toContain('Start from the &lt;group&gt; path.</textarea');
+      const off = await form(`${path}/status`, { csrf, status: 'disabled' }, cookie);
+      expect(off.headers.get('location')).toBe(path);
+      html = await page(path);
+      expect(html).toContain('GitLab renamed turned off.');
+      expect(html).toContain('>Turn on</button>');
+      expect(await store.toolInstance(instance.id)).toMatchObject({
+        status: 'disabled',
+        label: 'GitLab renamed',
+        note: 'Start from the <group> path.',
+      });
+      const refused = await form(`${path}/delete`, { csrf }, cookie);
+      expect(refused.headers.get('location')).toBe(path);
+      expect(await store.toolInstance(instance.id)).not.toBeNull();
+
+      const { instance: search } = await store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'webSearch',
+        label: 'Search',
+      });
+      html = await page(`${team}/tools/${search.id}`);
+      expect(html).not.toContain('name="note"');
+      expect(html).not.toContain('A stored token');
+      expect(html).toContain(`action="${team}/tools/${search.id}/delete"`);
+      const deleted = await form(`${team}/tools/${search.id}/delete`, { csrf }, cookie);
+      expect(deleted.headers.get('location')).toBe(`${team}/tools`);
+      expect(await store.toolInstance(search.id)).toBeNull();
+      expect((await call(`${team}/tools/${search.id}`, { headers: { cookie } })).status).toBe(404);
+    });
+
+    it('shows only failed checks on an MCP server page, under Connections', async () => {
+      await store.mcp.switch('fixture', true);
+      const server = await mcpServer('handbook');
+      const url = `${team}/mcp-servers/${server.id}`;
+      const report = (ready: boolean, checks: Record<string, string>, revision = 1) =>
+        store.mcp.report(server.id, {
+          configRevision: revision,
+          ready,
+          detail: ready ? null : 'dns',
+          checks,
+          inventory: [],
+        });
+      await report(true, allChecks('passed'));
+      let html = await page(url);
+      expect(html).toMatch(
+        /class="crumbs"[\s\S]*?href="\/workspaces\/T0TEAM1\/tools">Connections</,
+      );
+      expect(html).not.toContain(`href="${team}/mcp-servers"`);
+      expect(html).toContain('fixed when added');
+      for (const gone of ['<dt>DNS</dt>', '<dt>TLS</dt>', 'Bearer token</dt>', '>passed<'])
+        expect(html).not.toContain(gone);
+      await report(false, allChecks('passed', ['dns']));
+      html = await page(url);
+      expect(html).toContain('<dt>DNS</dt>');
+      expect(html).not.toContain('<dt>TLS</dt>');
+      expect(html).toContain('DNS lookup failed');
+      const csrf = csrfOf(html);
+      const deleted = await form(
+        `${url}/delete`,
+        { csrf, expectedConfigRevision: '1', expectedEndpointRevision: '1' },
+        cookie,
+      );
+      expect(deleted.headers.get('location')).toBe(`${team}/tools`);
     });
   });
 
@@ -3370,14 +4422,20 @@ describe('admin app', () => {
       expect(items).toContainEqual({
         group: 'Workspaces',
         label: 'Team <One>',
-        sub: 'Tools, model and prompt',
+        sub: 'Connections',
         href: '/workspaces/T0TEAM1/tools',
+      });
+      expect(items).toContainEqual({
+        group: 'Workspaces',
+        label: 'Team <One>',
+        sub: 'Defaults',
+        href: '/workspaces/T0TEAM1/defaults',
       });
       expect(items).toContainEqual({
         group: 'Channels',
         label: '#general',
         sub: 'Team <One>',
-        href: '/workspaces/T0TEAM1/channels/C0GENERAL/tools',
+        href: '/workspaces/T0TEAM1/channels/C0GENERAL/settings',
       });
       expect(items.every((item) => item.href.startsWith('/'))).toBe(true);
     });

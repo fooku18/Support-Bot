@@ -1762,7 +1762,7 @@ describe('native live driver', () => {
         threads.get(root)!.push({
           ts: `${seq}.5`,
           user: 'UAPP',
-          text: 'Stopped. Unconfirmed work will not restart or deliver.',
+          text: 'Stopped.',
         });
       } else deliver(root, `run-${seq}`, 'attachment noted', ts);
       return { ts, channel: 'CTEST' };
@@ -2582,8 +2582,7 @@ describe('stub-suite steps', () => {
   });
 
   it('requires the Stopped footer exactly on a step that expects it', async () => {
-    const notice =
-      'This run ended without a final answer. Mention me in this thread to ask for a summary or another attempt.';
+    const notice = 'I stopped before writing an answer.';
     const answer = (p: string, w: ReturnType<typeof fakeWorld>, m: string[]) =>
       p === 'STUB_SILENT' ? notice : stubReply(p, w, m);
     const run = async (stopped: boolean, footer: string) => {
@@ -2591,7 +2590,7 @@ describe('stub-suite steps', () => {
         answer,
         footer: (full, label) => (full === notice ? `${footer} · *${label}*` : undefined),
       });
-      const step = { prompt: 'STUB_SILENT', contains: ['This run ended without a final answer'] };
+      const step = { prompt: 'STUB_SILENT', contains: ['I stopped before writing an answer'] };
       const value = validateScenario({
         ...stubScenario('no-answer.json'),
         steps: [stopped ? { ...step, stopped: true } : step],

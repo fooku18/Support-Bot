@@ -125,7 +125,9 @@ export interface AdminUser {
   name: string;
   passwordHash: string;
   disabled: boolean;
-  createdAt: number;
+  admin: boolean;
+  sso: boolean;
+  lastLoginAt: number | null;
 }
 
 export interface AuditEntry {
@@ -140,6 +142,7 @@ export interface AuditEntry {
 
 export const MAX_WEBHOOK_NAME_CHARS = 80;
 export const MAX_WEBHOOK_INSTRUCTIONS_CHARS = 4000;
+const CHANNEL_CHANGED = 'Someone changed this channel while you edited.';
 
 export interface Webhook {
   id: string;
@@ -1174,7 +1177,7 @@ export class AdminStore {
   }
 
   /**
-   * Sets several kinds of a channel at once (the channel Tools form): an
+   * Sets several kinds of a channel at once (the channel page's Save): an
    * instance ID assigns, `null` unassigns; one transaction, one version.
    */
   async setChannelTools(
@@ -1183,7 +1186,7 @@ export class AdminStore {
     channelId: string,
     change: Partial<Record<ToolKind, string | null>>,
     mcp?: { ids: unknown; fingerprint: unknown },
-  ): Promise<CompiledDocument> {
+  ): Promise<{ document: CompiledDocument; changed: boolean }> {
     for (const kind of Object.keys(change))
       if (!isToolKind(kind)) throw new StoreError('unknown tool kind');
     return this.transaction(async () => {
@@ -1191,28 +1194,78 @@ export class AdminStore {
         ? await this.mcp.assignmentChange(teamId, channelId, mcp.ids, mcp.fingerprint)
         : null;
       const builtins = Object.keys(change).length > 0;
-      if (mcp && !remote && !builtins) return (await this.currentDocument())!;
-      return (
-        await this.mutate(
-          actor,
-          remote && !builtins ? 'mcp.assign' : 'tool.assignments',
-          `${teamId}/${channelId}`,
-          {
-            ...(builtins || !remote ? { change } : {}),
-            ...(remote ? { serverIds: remote.ids } : {}),
-          },
-          async () => {
-            await this.requireInstallation(teamId);
-            for (const [kind, instanceId] of Object.entries(change) as Array<
-              [ToolKind, string | null]
-            >) {
-              if (instanceId === null) await this.unassignInTransaction(teamId, channelId, kind);
-              else await this.assignInTransaction(teamId, channelId, kind, instanceId);
-            }
-            if (remote) await this.mcp.replaceAssignments(teamId, channelId, remote);
-          },
-        )
-      ).document;
+      if (mcp && !remote && !builtins)
+        return { document: (await this.currentDocument())!, changed: false };
+      const { document } = await this.mutate(
+        actor,
+        remote && !builtins ? 'mcp.assign' : 'tool.assignments',
+        `${teamId}/${channelId}`,
+        {
+          ...(builtins || !remote ? { change } : {}),
+          ...(remote ? { serverIds: remote.ids } : {}),
+        },
+        async () => {
+          await this.requireInstallation(teamId);
+          for (const [kind, instanceId] of Object.entries(change) as Array<
+            [ToolKind, string | null]
+          >) {
+            if (instanceId === null) await this.unassignInTransaction(teamId, channelId, kind);
+            else await this.assignInTransaction(teamId, channelId, kind, instanceId);
+          }
+          if (remote) await this.mcp.replaceAssignments(teamId, channelId, remote);
+        },
+      );
+      return { document, changed: true };
+    });
+  }
+
+  async saveChannelForm(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    input: {
+      fingerprint: unknown;
+      settings: Parameters<AdminStore['setChannelSettings']>[4];
+      kinds: Partial<Record<ToolKind, { wanted: string | null; shown?: string | null }>>;
+      mcp?: { ids: unknown; fingerprint: unknown };
+    },
+    allowed: readonly string[] | null,
+  ): Promise<boolean> {
+    const hasSettings = Object.values(input.settings).some((value) => value !== undefined);
+    return await this.transaction(async () => {
+      if (
+        (hasSettings &&
+          input.fingerprint !== (await this.channelSettings(teamId, channelId)).fingerprint) ||
+        (input.mcp !== undefined &&
+          input.mcp.fingerprint !== (await this.mcp.assignmentView(teamId, channelId)).fingerprint)
+      )
+        throw new StoreError(CHANNEL_CHANGED, 409);
+      if (input.mcp !== undefined && !(await this.mcp.enabled()))
+        throw new StoreError('Remote MCP servers were switched off.', 409);
+      const settings = hasSettings
+        ? await this.setChannelSettings(
+            actor,
+            teamId,
+            channelId,
+            input.fingerprint,
+            input.settings,
+            allowed,
+          )
+        : { changed: false };
+      const current = new Map(
+        (await this.listChannelTools(teamId, channelId)).map((row) => [row.kind, row.instanceId]),
+      );
+      const change: Partial<Record<ToolKind, string | null>> = {};
+      for (const [kind, { wanted, shown }] of Object.entries(input.kinds) as Array<
+        [ToolKind, { wanted: string | null; shown?: string | null }]
+      >)
+        if (wanted !== (current.get(kind) ?? null) && (shown === undefined || wanted !== shown))
+          change[kind] = wanted;
+      const tools =
+        input.mcp !== undefined || Object.keys(change).length > 0
+          ? (await this.setChannelTools(actor, teamId, channelId, change, input.mcp)).changed
+          : false;
+      return settings.changed || tools;
     });
   }
 
@@ -2093,7 +2146,9 @@ export class AdminStore {
   // -- admin accounts, sessions, tokens ---------------------------------------
 
   async adminCount(): Promise<number> {
-    return Number((await this.get('SELECT COUNT(*) AS n FROM admin_users'))?.n ?? 0);
+    return Number(
+      (await this.get('SELECT COUNT(*) AS n FROM admin_users WHERE admin = 1'))?.n ?? 0,
+    );
   }
 
   async adminByName(name: string): Promise<AdminUser | null> {
@@ -2107,7 +2162,38 @@ export class AdminStore {
   }
 
   async listAdmins(): Promise<AdminUser[]> {
-    return (await this.all('SELECT * FROM admin_users ORDER BY name')).map(adminFromRow);
+    return (
+      await this.all(
+        'SELECT * FROM admin_users ORDER BY admin DESC, COALESCE(last_login_at, 0) DESC, name',
+      )
+    ).map(adminFromRow);
+  }
+
+  async ssoAccount(email: string): Promise<AdminUser> {
+    const now = Date.now();
+    await this.run(
+      `INSERT INTO admin_users (name, password_hash, created_at, updated_at, admin)
+       VALUES (?, '', ?, ?, 0) ON CONFLICT (name) DO NOTHING`,
+      email,
+      now,
+      now,
+    );
+    return (await this.adminByName(email))!;
+  }
+
+  async setAdminRole(actor: string, id: number, admin: boolean): Promise<void> {
+    await this.transaction(async () => {
+      const account = await this.adminById(id);
+      if (account === null) throw new StoreError('unknown account', 404);
+      if (!account.sso) throw new StoreError('only single sign-on accounts can change role', 400);
+      await this.run(
+        'UPDATE admin_users SET admin = ?, updated_at = ? WHERE id = ?',
+        admin ? 1 : 0,
+        Date.now(),
+        id,
+      );
+      await this.audit(actor, admin ? 'admin.grant' : 'admin.revoke', account.name);
+    });
   }
 
   async createAdmin(actor: string, name: string, passwordHash: string): Promise<void> {
@@ -2193,6 +2279,7 @@ export class AdminStore {
 
   async createSession(id: string, userId: number, csrf: string, expiresAt: number): Promise<void> {
     await this.run('DELETE FROM sessions WHERE expires_at < ?', Date.now());
+    await this.run('UPDATE admin_users SET last_login_at = ? WHERE id = ?', Date.now(), userId);
     await this.run(
       'INSERT INTO sessions (id, user_id, csrf, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)',
       id,
@@ -2447,6 +2534,8 @@ function adminFromRow(row: Row): AdminUser {
     name: String(row.name),
     passwordHash: String(row.password_hash),
     disabled: Number(row.disabled) === 1,
-    createdAt: Number(row.created_at),
+    admin: Number(row.admin) === 1,
+    sso: String(row.name).includes('@'),
+    lastLoginAt: row.last_login_at == null ? null : Number(row.last_login_at),
   };
 }

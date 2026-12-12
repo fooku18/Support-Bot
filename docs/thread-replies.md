@@ -4,7 +4,7 @@ Mention the bot in an enabled Slack channel to start a conversation.
 Once a run has settled, the same requester can continue in the original
 thread without another mention when **Automatic thread replies** is
 enabled, also after a run that failed or whose answer was not delivered (a
-plain "try again" works). Configure the setting on the channel page of the admin UI or with
+plain "try again" works). Configure the setting on the **Settings** tab of the channel page in the admin UI or with
 [`!config`](channel-commands.md#configure). Changes apply at admission,
 including to existing threads. Already admitted work continues.
 
@@ -65,7 +65,7 @@ needs none, which it should for status updates on alerts (acknowledged,
 closed, note or responder added), announcements, greetings and thanks;
 see below. Off by
 default; configure it on the
-channel page of the admin UI, with [`!config`](channel-commands.md#configure)
+**Settings** tab of the channel page in the admin UI, with [`!config`](channel-commands.md#configure)
 or the channel API (`PUT …/channels/<id>/replies` with `newThreads`).
 
 The [Slack app manifest](../deploy/slack-app-settings.json) includes the

@@ -273,7 +273,7 @@ describe('answer footer', () => {
             elements: [
               {
                 type: 'button',
-                text: { type: 'plain_text', text: 'Resume' },
+                text: { type: 'plain_text', text: 'Try again' },
                 action_id: RESUME_STOP_ACTION,
                 value: 'stopped-run',
               },

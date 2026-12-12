@@ -1,6 +1,6 @@
-import { CANCEL_NOTICE } from '../domain/delivery/replies.js';
+import { CANCEL_NOTICE, RETRY_HINT } from '../domain/delivery/replies.js';
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
-import { digest, fail, reason } from './agent-support.js';
+import { digest, fail, notSent, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
 import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
 import type { createNativeAgentAuthority } from './agent-authority.js';
@@ -23,6 +23,8 @@ import {
   SLACK_MARKDOWN_CHARS,
   splitLongAnswer,
 } from '../domain/delivery/long-answer.js';
+
+const RETRY_DELAYS_MS = [30_000, 60_000, 120_000];
 
 /**
  * A sender's definite "nothing was sent": the request never left (a GitLab
@@ -90,6 +92,7 @@ function interruptionNotice(
   storageDir: string | undefined,
   run: IdentityRow,
   receipts: Inspection['publications'],
+  retry = false,
 ) {
   // A mention run's notice is its GitLab reply: it names each publication of
   // the run, with a confirmed one's commit link.
@@ -100,11 +103,11 @@ function interruptionNotice(
     );
   const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
   const projects = interruptedPublications(root, run.run_id, receipts ?? []);
-  let notice =
-    'No confirmed answer. Execution stopped or was refused; no automatic replay. Submit a fresh authorized request.';
+  let notice = 'Something went wrong and I couldn’t finish this.';
   if (receipts?.some((receipt) => receipt.outcome === 'uncertain'))
     notice +=
-      ' Publishing in this thread is blocked until an operator settles the unconfirmed publication receipt.';
+      ' I can’t tell whether a merge request from this thread was published, so check GitLab before asking again. An admin has to clear this before I can publish in this thread again.';
+  if (retry) notice += ` ${RETRY_HINT}`;
   const full = [notice, ...projects].join('\n\n');
   if (full.length <= SLACK_MARKDOWN_CHARS) return full;
   return answerPreview(
@@ -206,6 +209,12 @@ export function createNativeAgentDelivery(
     senderFor?(r: IdentityRow, send: NativeAgentSender): NativeAgentSender;
     /** Whether `r`'s thread can still start the change its answer offers. */
     changeOfferable?(r: IdentityRow, cfg: CoordinatorConfig): Promise<boolean>;
+    retryAllowed?(): boolean;
+    admitFailureNotice?(
+      r: IdentityRow,
+      actor: string,
+      notice: (retry: boolean) => string,
+    ): Promise<{ admitted: boolean; text: string; retry: boolean }>;
   },
 ) {
   const { row, admit, runModel } = receipts;
@@ -217,6 +226,8 @@ export function createNativeAgentDelivery(
     answerable = async () => true,
     senderFor = (_r: IdentityRow, send: NativeAgentSender) => send,
     changeOfferable = async () => false,
+    retryAllowed = () => true,
+    admitFailureNotice,
   } = callbacks;
   /** Whether `r`'s notice `action` is a mention run's GitLab reply to send again. */
   const mentionNoticeUnsent = (r: IdentityRow, action: string) =>
@@ -227,7 +238,7 @@ export function createNativeAgentDelivery(
    * admission, `uncertain` after it, nothing sent yet either way). A refusal is
    * final: the answer is withheld, never retained forever, and the run ID and
    * code are logged. Any other error (transport, timeout) is no decision: the
-   * answer stays retained for a later presentation. */
+   * answer stays retained, and a Slack run's is presented again later. */
   async function currentRecipient(r: IdentityRow, outcome: 'retained' | 'uncertain') {
     try {
       return { cfg: await recipient(r) };
@@ -241,14 +252,50 @@ export function createNativeAgentDelivery(
           options.log.warn(`native delivery withheld run_id=${r.run_id} reason=${error.code}`);
           return { withheld: error.code };
         }
-      } else if (outcome === 'uncertain')
-        await options.pool.query(
-          "UPDATE native_agents.deliveries SET outcome='retained' WHERE run_id=$1 AND outcome='uncertain'",
-          [r.run_id],
-        );
+      } else {
+        if (outcome === 'uncertain')
+          await options.pool.query(
+            "UPDATE native_agents.deliveries SET outcome='retained' WHERE run_id=$1 AND outcome='uncertain'",
+            [r.run_id],
+          );
+        if (!r.accepted.mention) retryLater(r);
+      }
       options.log.warn(`native delivery refused run_id=${r.run_id} reason=${reason(error)}`);
       throw error;
     }
+  }
+  const retries = new Map<string, { attempt: number; timer?: NodeJS.Timeout }>();
+  function retryLater({ run_id: runId, owner, accepted }: IdentityRow) {
+    const send = options.send;
+    if (!send) return;
+    const entry = retries.get(runId) ?? { attempt: 0 };
+    retries.set(runId, entry);
+    if (entry.timer) return;
+    const delay = RETRY_DELAYS_MS[entry.attempt++];
+    if (delay === undefined) {
+      options.log.warn(`native delivery retries exhausted run_id=${runId}`);
+      return;
+    }
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      void track(
+        (async () => {
+          if (!retryAllowed()) return;
+          const retained = await options.pool.query(
+            "SELECT 1 FROM native_agents.deliveries WHERE run_id=$1 AND outcome='retained'",
+            [runId],
+          );
+          if (retained.rowCount) await delivery.deliver(runId, accepted.userId, owner, send);
+        })(),
+      )
+        .catch((error: unknown) =>
+          options.log.warn(`native delivery retry failed run_id=${runId} reason=${reason(error)}`),
+        )
+        .finally(() => {
+          if (!entry.timer && retries.get(runId) === entry) retries.delete(runId);
+        });
+    }, delay);
+    entry.timer.unref();
   }
   /**
    * This process's answer sends, per run: those that took the `retained`
@@ -262,7 +309,7 @@ export function createNativeAgentDelivery(
   const sending = new Map<string, number>();
   const claims = new Map<string, Set<Promise<boolean>>>();
   const observers = new Map<string, Set<{ sent: boolean; claims: Promise<boolean>[] }>>();
-  return {
+  const delivery = {
     /**
      * Watches `runId` for a send until `end()`, which says whether one was
      * under way at the start or took the answer since: a claim in flight
@@ -376,14 +423,30 @@ export function createNativeAgentDelivery(
                 ? `notice:question:${question.toolCallId}`
                 : 'notice:failure';
           const post = async () => {
-            const admitted = await options.pool.query(
-              'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-              [runId, action, actor, digest(text)],
-            );
+            const notice =
+              action === 'notice:failure' && !r.accepted.mention && admitFailureNotice
+                ? await admitFailureNotice(r, actor, (retry) =>
+                    interruptionNotice(
+                      options.coding?.storageDir,
+                      r,
+                      inspected.publications,
+                      retry,
+                    ),
+                  )
+                : {
+                    admitted: !!(
+                      await options.pool.query(
+                        'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+                        [runId, action, actor, digest(text)],
+                      )
+                    ).rowCount,
+                    text,
+                    retry: false,
+                  };
             // A mention run's notice is its GitLab reply: one that never
             // reached GitLab gave its reply claim back, so it is sent again
             // (the claim keeps it to one send at a time).
-            if (!admitted.rowCount && !(await mentionNoticeUnsent(r, action)))
+            if (!notice.admitted && !(await mentionNoticeUnsent(r, action)))
               return { duplicate: true, notice: action };
             if (action === 'notice:failure')
               options.log.warn(
@@ -391,7 +454,17 @@ export function createNativeAgentDelivery(
                   ? `native failure notice run_id=${runId}; question withdrawn reason=${current ? 'ci_fix_assignment_revoked' : 'execution_policy_changed_start_fresh'}`
                   : `native failure notice run_id=${runId}; no retained answer`,
               );
-            await authorize(r, 'task.read');
+            const unsent = async () => {
+              if (notice.retry)
+                await options.pool.query(
+                  'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                  [runId, 'outstanding-consumed', actor],
+                );
+            };
+            await authorize(r, 'task.read').catch(async (error: unknown) => {
+              await unsent();
+              throw error;
+            });
             try {
               const sent = await send({
                 operationId: noticeOperationId(runId, action),
@@ -400,8 +473,12 @@ export function createNativeAgentDelivery(
                 channel: r.accepted.channelId,
                 rootTs: r.accepted.rootTs,
                 requesterUserId: r.accepted.userId,
-                text,
+                text: notice.text,
                 choices,
+                ...(notice.retry ? { resumeStopRunId: runId } : {}),
+              }).catch(async (error: unknown) => {
+                if (error instanceof AnswerNotSent || notSent(error)) await unsent();
+                throw error;
               });
               await authorize(r, 'task.read');
               if (sent.ts) await admit(r, `ack:${action}`);
@@ -635,6 +712,7 @@ export function createNativeAgentDelivery(
       );
     },
   };
+  return delivery;
 }
 
 /** A notice's one-shot delivery identity (UUID-shaped). */

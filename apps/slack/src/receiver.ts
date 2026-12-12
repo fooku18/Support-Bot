@@ -25,6 +25,11 @@ export interface ReceiverDeps {
     installation: Installation,
     ack: () => Promise<void>,
   ) => Promise<boolean>;
+  joined?: (
+    event: JoinEvent,
+    eventId: string | undefined,
+    installation: Installation,
+  ) => Promise<void>;
   /** Records or ignores an ordinary thread reply before acknowledging Slack. */
   reply?: (
     event: MentionEvent,
@@ -56,6 +61,11 @@ export interface ReceiverDeps {
   clientOptions?: { slackApiUrl?: string };
   /** The egress proxy's CONNECT dispatcher, for apps.connections.open and the websocket alike. */
   dispatcher?: Dispatcher;
+}
+
+export interface JoinEvent {
+  channel: string;
+  inviter?: string;
 }
 
 export interface ReceiverHandle {
@@ -171,6 +181,20 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
           : undefined;
   const installation = resolveInstallation(eventTeam, 'event', deps);
   if (installation === undefined) {
+    await args.ack();
+    return;
+  }
+  if (event.type === 'member_joined_channel') {
+    if (deps.joined !== undefined && event.user === installation.identity.botUserId) {
+      try {
+        await deps.joined(event as JoinEvent, eventId, installation);
+      } catch (err) {
+        deps.log.error(
+          `channel join not recorded; envelope not acknowledged event_id=${eventId ?? 'n/a'}: ${safeSummary(err)}`,
+        );
+        return;
+      }
+    }
     await args.ack();
     return;
   }

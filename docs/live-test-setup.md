@@ -299,9 +299,9 @@ isolated web runtime, never both.
   network.
 
 Either way, the agent offers `web_fetch` only in a channel with a `webFetch`
-tool instance assigned. Create one **Web fetch** instance in the settings UI
-and enable it. It has no credential or settings and no runtime probe, so it is
-ready as soon as it is enabled. With `E2E_ADMIN_TOKEN` the driver assigns it
+tool instance assigned. Create one **Web fetch** connection with **Add
+connection** on the workspace's **Connections** page. It has no credential or
+settings and no runtime probe, so it is ready as soon as it is enabled. With `E2E_ADMIN_TOKEN` the driver assigns it
 for `web-fetch.json` and restores the channel afterwards; without it, assign
 it yourself.
 For hosted search, enable `"webSearch":true` on the selected model's catalog
@@ -390,17 +390,18 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
 1. **Pair the workspace:** **Workspaces → Add to Slack**. Only paired
    installations reach the application.
 2. **Enable the test channel** in the workspace's channel settings.
-3. **Register the harness sender:** on **Workspaces**, under **Trusted bot
-   senders**, open the workspace and add the sender's bot ID (`B…`) and the
-   test channel ID from step 3. The application then accepts
+3. **Register the harness sender:** on **Workspaces → \<workspace\> →
+   Defaults**, under **Trusted bot senders**, add the sender's bot ID (`B…`)
+   and the test channel ID from step 3. The application then accepts
    that bot in its listed channels as if it were a person. The app's own bot
    is refused. Each bot is listed once, with its own channels. In production,
    add only bots that should open threads
    ([new threads](thread-replies.md#new-threads)), such as an alert bot.
 4. **Create tool instances (gateway suite only)** on the workspace's
-   **Tools** page, one test instance per kind you want to test, with test
+   **Connections** page, one test instance per kind you want to test, with test
    credentials. The stub suite needs none. Use [gitlab.md](gitlab.md) for the
-   GitLab instance and the other tool guides as needed. Wait for `ready`.
+   GitLab instance and the other tool guides as needed. Wait until **Connections**
+   no longer shows a problem for it.
    Keep one ready instance per kind (GitLab: one per host); if there are
    more, assign the one to use to the test channel.
 5. **Create the API token for the driver:** on **API tokens**, create a token

@@ -20,7 +20,7 @@ Slack message metadata. It reads up to ten pages of the original thread. If
 Slack cannot return the line, it may remain visible after the run ends.
 
 During a deployment fence, a requester who mentions the bot or tries to resume
-work sees “The assistant is being updated. Try again in a few minutes.”
+work sees “I’m being updated. Try again in a few minutes.”
 
 Use `cancel` to stop work or `continue <answer>` to answer the agent's
 outstanding question. Anyone in the original thread can use these controls if their own

@@ -223,6 +223,13 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       await store.createSession('fixture-session', admin.id, 'csrf', Date.now() + 60_000);
       await peer.setAdminDisabled(actor, admin.id, true);
       expect(await store.session('fixture-session')).toBeNull();
+      const [member, again] = await Promise.all([
+        store.ssoAccount('member@example.com'),
+        peer.ssoAccount('member@example.com'),
+      ]);
+      expect(again.id).toBe(member.id);
+      await peer.setAdminRole(actor, member.id, true);
+      expect((await store.adminById(member.id))!.admin).toBe(true);
       await store.saveOauthState('fixture-state', Date.now() + 60_000);
       const consumed = await Promise.all([
         store.consumeOauthState('fixture-state'),

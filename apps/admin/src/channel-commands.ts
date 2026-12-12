@@ -318,7 +318,7 @@ export class ChannelCommands {
             : []),
           ...(missing.length
             ? [
-                `Unavailable here: ${missing.map((k) => TOOL_KIND_TITLES[k]).join(', ')}. Ask a settings admin to assign a ready tool on this channel's Tools page in the settings console.`,
+                `Unavailable here: ${missing.map((k) => TOOL_KIND_TITLES[k]).join(', ')}. Ask a settings admin to assign a ready tool on this channel's Tools tab in the settings console.`,
               ]
             : []),
           ...examples.map((q) => `• ${q}`),

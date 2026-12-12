@@ -71,7 +71,7 @@ Set `SLACK_CLIENT_ID` to the app's OAuth client ID and `ADMIN_PUBLIC_URL`
 to the HTTPS origin for the settings UI. Register that origin's
 `/slack/oauth/callback` with Slack and keep `/internal/*` private to
 authorized workloads. Create and rotate per-tool credentials on the
-workspace's **Tools** page, then assign ready instances to the channels
+workspace's **Connections** page, then assign ready instances to the channels
 that need them. The settings database holds those encrypted credentials.
 On startup the service removes stored instances and channel assignments of
 tool kinds it no longer knows, such as the former `files` and `localExec`,

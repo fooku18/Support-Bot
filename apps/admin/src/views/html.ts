@@ -132,6 +132,9 @@ button.ghost,.button.ghost{background:transparent;box-shadow:none;color:var(--te
 button.ghost:hover,.button.ghost:hover{background:var(--hover);color:var(--text)}
 button.danger{background:var(--err);color:#fff}
 button.danger:hover{background:color-mix(in srgb,var(--err) 88%,#000);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:disabled:hover{background:var(--accent)}
+button.quiet:disabled:hover{background:var(--surface)}
 .icon-btn,button.icon-btn,details.confirm>summary{position:relative;display:inline-grid;place-items:center;width:44px;
 height:44px;min-height:0;padding:0;border-radius:8px;border:1px solid transparent;background:transparent;box-shadow:none;
 color:var(--text-2);cursor:pointer;list-style:none;text-decoration:none}
@@ -240,6 +243,15 @@ text-decoration:none;font-size:13px;font-weight:500;border-radius:6px}
 .ph-sub{margin-top:4px;color:var(--text-2);font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .ph-actions{display:flex;gap:8px;flex-wrap:wrap}
 .lead{color:var(--text-2);font-size:14px;margin:0 0 16px}
+.choices{display:grid;gap:14px 24px;padding:14px}
+.choice{display:grid;grid-template-columns:18px minmax(0,1fr);gap:0 10px;align-items:start}
+.choice>input[type=checkbox]{margin-top:2px}
+.choice-main{grid-column:2;display:grid;gap:2px;font-size:13px;font-weight:400;color:var(--text-2)}
+.choice-main select{margin-top:6px}
+.choice-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--text)}
+.choice-problem{color:var(--err)}
+.savebar{position:sticky;bottom:calc(56px + env(safe-area-inset-bottom));z-index:1;display:flex;justify-content:flex-end;padding:12px 0;margin:0 0 16px;
+background:var(--bg);border-top:1px solid var(--border)}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto;scrollbar-width:none}
 .mcp-mode{display:flex;gap:14px;align-items:center;margin:0;border:1px solid var(--border);border-radius:8px;padding:8px 12px}.mcp-mode legend{font-size:13px;color:var(--text-2)}.mcp-permissions .row-main{display:grid;justify-items:start;gap:4px}
 .mcp-permissions:has(input[value="auto"]:checked) .mcp-custom,.mcp-permissions:has(input[value="custom"]:checked) .mcp-auto{display:none}
@@ -286,6 +298,10 @@ margin:-4px -6px -6px 0}
 .row-pick select{flex:1 1 200px;min-width:0}
 .empty{padding:28px 16px;text-align:center;color:var(--text-3);font-size:13px;margin:0;max-width:none}
 a.row-go{color:inherit;text-decoration:none}
+.row-link::after{content:'';position:absolute;inset:0}
+.row:has(.row-link) form{position:relative;z-index:1}
+.row-side.chips{flex:1 0 100%;flex-wrap:wrap;padding-left:44px}
+.chip{padding:1px 8px;border:1px solid var(--border);border-radius:999px;font-size:12px;color:var(--text-2);white-space:nowrap}
 .row-details{border-top:1px solid var(--border)}
 .row-details:first-child{border-top:0}
 .row-details>summary{border-top:0;cursor:pointer;list-style:none}
@@ -321,14 +337,6 @@ a.stat:hover{border-color:var(--border-strong)}
 .spark .area{fill:var(--accent-soft);stroke:none}
 .mini-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;gap:2px;margin-top:8px;background:var(--surface-2)}
 .mini-bar i{display:block}
-.adders{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0 0 16px}
-.adders>details{background:var(--surface);border:1px solid var(--border);border-radius:8px}
-.adders>details[open]{grid-column:1/-1}
-.adders>details>summary{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 12px;cursor:pointer;list-style:none;
-font-weight:500;font-size:14px}
-.adders>details>summary::-webkit-details-marker{display:none}
-.adders>details>summary .icon{color:var(--text-3)}
-.adders>details>form{padding:4px 12px 14px}
 
 /* tables: label/value rows on phones, a table from 768px */
 .table{background:var(--surface);border:1px solid var(--border);border-radius:8px;margin:0 0 16px}
@@ -382,15 +390,6 @@ font:12px/1.6 var(--mono);overflow:auto;white-space:pre;color:var(--text)}
 vertical-align:middle;margin-left:8px}
 .bar>i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--accent)}
 
-/* dialogs: CSS only (:target), so no script is needed */
-.modal{position:fixed;inset:0;z-index:50;display:none;align-items:flex-end;justify-content:center}
-.modal:target{display:flex}
-.modal-bg{position:fixed;inset:0;background:var(--backdrop)}
-.modal-card{position:relative;width:100%;max-height:92vh;overflow:auto;padding:16px 16px calc(16px + env(safe-area-inset-bottom));
-border-radius:14px 14px 0 0;background:var(--surface);box-shadow:var(--shadow-lg);text-align:left;white-space:normal;
-font-weight:400;animation:sheetUp .2s ease-out}
-.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-
 /* command palette (admin.js) */
 dialog{color:var(--text);padding:0;border:0}
 dialog::backdrop{background:var(--backdrop)}
@@ -426,7 +425,8 @@ body{font-size:14px}
 :root[data-sidebar=collapsed] .app{grid-template-columns:60px minmax(0,1fr)}
 .sidebar{display:flex;flex-direction:column;position:sticky;top:0;height:100vh;background:var(--bg-side);
 border-right:1px solid var(--border);min-width:0}
-.topbar,.tabbar{display:none}
+.topbar,.tabbar,.page-tabs{display:none}
+.savebar{bottom:0}
 .main{padding:28px 32px 56px;width:100%}
 .sb-top{position:relative;padding:10px 10px 6px}
 .ws-switch>summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 8px;border-radius:8px;cursor:pointer;list-style:none}
@@ -477,6 +477,7 @@ textarea{min-height:160px;font-size:13px}
 .row-title{font-size:13px}
 .row-actions{flex:none;margin:0}
 .row-side:has(.state){flex:none;padding-left:0;justify-content:flex-end;text-align:right}
+.row-side.chips{flex:0 1 auto;padding-left:0;justify-content:flex-end}
 .row-side .state{align-items:flex-end}
 .row:has(>.row-pick){flex-wrap:wrap}
 .menu-item{min-height:36px;font-size:13px}
@@ -485,7 +486,6 @@ textarea{min-height:160px;font-size:13px}
 .stat{padding:14px}
 .fields{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:end}
 .fields>button{justify-self:start;align-self:end}
-.adders{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
 .table thead{display:table-header-group}
 .table tbody tr{display:table-row;padding:0}
 .table th{padding:8px 12px;text-align:left;font-size:12px;font-weight:600;color:var(--text-3);border-bottom:1px solid var(--border);
@@ -496,8 +496,6 @@ white-space:nowrap}
 .table td:first-child{font-size:13px}
 .table tbody tr:hover td{background:var(--hover)}
 .table th.num,.table td.num{text-align:right;white-space:nowrap}
-.modal{align-items:center;padding:24px}
-.modal-card{width:min(520px,100%);max-height:86vh;border-radius:12px;padding:18px 20px 20px;animation-name:pop}
 dialog.palette{margin-top:12vh}
 .pal-o{min-height:38px}
 .pal-foot{display:flex}
@@ -513,6 +511,7 @@ dialog.palette{margin-top:12vh}
 .row-pick select{flex:0 0 290px}
 .split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
 .split.even{grid-template-columns:1fr 1fr}
+.choices:not(.one){grid-template-columns:1fr 1fr}
 .main{padding:32px 40px 64px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -624,7 +623,10 @@ export interface PageOptions {
   /** The browser tab title when it differs from the heading. */
   windowTitle?: string;
   /** The workspace the page belongs to, and which of its pages it is. */
-  workspace?: { installation: Installation; page: 'channels' | 'tools' | 'mcp-servers' | null };
+  workspace?: {
+    installation: Installation;
+    page: 'channels' | 'tools' | 'defaults' | null;
+  };
   /** Links above the heading, outermost first. */
   crumbs?: Array<[label: string, href: string]>;
   /** A narrow, centred column (sign-in and message pages). */
@@ -635,7 +637,7 @@ export interface PageOptions {
   sub?: Raw | string;
   /** Buttons on the right of the heading. */
   actions?: Raw;
-  /** Page tabs: label, href, current. */
+  /** Page tabs, shown only below 768 px where the sidebar is hidden: label, href, current. */
   tabs?: Array<[label: string, href: string, current: boolean]>;
   /**
    * a hidden "changed elsewhere" notice the client shows when
@@ -757,9 +759,14 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
                 href="/workspaces/${scope.teamId}/tools"
                 ${current(options.workspace?.page === 'tools')}
                 class="sb-link"
-                >${icon('tools')}<span class="sb-label">Tools, model and prompt</span></a
+                >${icon('tools')}<span class="sb-label">Connections</span></a
               >
-              ${context.mcpEnabled && html`<a href="/workspaces/${scope.teamId}/mcp-servers" ${current(options.workspace?.page === 'mcp-servers')} class="sb-link">${icon('tools')}<span class="sb-label">MCP servers</span></a>`}
+              <a
+                href="/workspaces/${scope.teamId}/defaults"
+                ${current(options.workspace?.page === 'defaults')}
+                class="sb-link"
+                >${icon('prompt')}<span class="sb-label">Defaults</span></a
+              >
             </div>`
       }
       <div class="sb-group">
@@ -918,7 +925,7 @@ export function page(
   const tabs =
     options.tabs === undefined
       ? html``
-      : html`<nav class="tabs" aria-label="${title}">
+      : html`<nav class="tabs page-tabs" aria-label="${title}">
           ${options.tabs.map(
             ([label, href, on]) => html`<a href="${href}" ${current(on)}>${label}</a>`,
           )}

@@ -9,8 +9,8 @@ workspace. Directory listing and posting are outside the tool catalog.
    [Slack app configuration](slack-app-setup.md). Message search also needs
    the **Agents & AI Apps** feature and `search:read.public`. Reinstall through
    **Add to Slack** after scope changes.
-2. Create a **Slack** instance on the workspace's **Tools** page and assign
-   it to the intended channel. The instance uses that workspace's installed
+2. On the workspace's **Connections** page, choose **Slack**, press **Add
+   connection**, and assign it to the intended channel. The instance uses that workspace's installed
    token and requires no additional credential.
 3. Check readiness in the admin UI. If the token is invalid or belongs to a
    different workspace, reinstall it through that workspace's settings.

@@ -12,9 +12,8 @@ export const MIN_PASSWORD_LENGTH = 12;
 export const SESSION_TTL_MS = 12 * 3_600_000;
 export const LOGIN_LOCK_WINDOW_MS = 15 * 60_000;
 export const LOGIN_LOCK_FAILURES = 5;
-export const SESSION_COOKIE = 'support_agent_admin_session';
+export const SESSION_COOKIE = '__Host-support_agent_session';
 export const VISITOR_COOKIE = '__Host-support_agent_visitor';
-export const MEMBER_COOKIE = '__Host-support_agent_member';
 export const OIDC_FLOW_COOKIE = '__Host-support_agent_oidc';
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const SCRYPT = { N: 16_384, r: 8, p: 1, keylen: 64 };
@@ -168,17 +167,6 @@ export class Sessions {
     return { state, nonce, verifier };
   }
 
-  createMember(email: string): string {
-    return this.signed('member', SESSION_TTL_MS, [Buffer.from(email).toString('base64url')]);
-  }
-
-  resolveMember(cookie: string | undefined) {
-    const verified = this.verified('member', cookie);
-    if (verified?.fields.length !== 1) return null;
-    const email = Buffer.from(verified.fields[0]!, 'base64url').toString();
-    return { ...this.visitorSession(verified.id), member: email };
-  }
-
   /** Creates a session and returns the cookie value. */
   async create(admin: AdminUser): Promise<string | null> {
     const id = randomBytes(32).toString('base64url');
@@ -192,7 +180,7 @@ export class Sessions {
         randomBytes(24).toString('base64url'),
         Date.now() + SESSION_TTL_MS,
       );
-      return `${id}.${this.sign(id)}`;
+      return `${id}.${this.sign(`session:${id}`)}`;
     });
   }
 
@@ -202,7 +190,8 @@ export class Sessions {
   ): Promise<{ id: string; admin: AdminUser; csrf: string } | null> {
     if (cookie === undefined) return null;
     const [id, mac] = cookie.split('.');
-    if (id === undefined || mac === undefined || !safeEqual(mac, this.sign(id))) return null;
+    if (id === undefined || mac === undefined || !safeEqual(mac, this.sign(`session:${id}`)))
+      return null;
     const session = await this.store.session(id);
     return session === null ? null : { id, ...session };
   }

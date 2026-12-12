@@ -72,15 +72,16 @@ Confirm the token has only the requested Read permissions before saving it.
 
 ## 2. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **Cloudflare**:
+On the workspace's **Connections** page, choose **Cloudflare** and press **Add connection**:
 a label (the model sees it, e.g. `Cloudflare (prod)`), an optional **account
 ID** (32 hex characters; account-level datasets are then limited to it), an
 optional **zone list** (one zone name per line; empty exposes every zone the
 token can see, at most 200) and the token. The host is always
 `api.cloudflare.com`. Paste the token only into this form, never into chat,
-tickets or commits; afterwards the form shows only `set (v1)`.
+tickets or commits. The connection's page never shows a stored token; leave
+the field empty to keep it.
 
-Assign the instance on the **Tools** page of each channel that should use it.
+Assign the instance on the page of each channel that should use it.
 The compiled policy grants `tool.use` and `mcp.use` on `cloudflare` in those
 channels only (see [authorization.md](authorization.md)).
 
@@ -105,8 +106,8 @@ addresses need no re-resolution timer.
 
 ## 4. Check readiness
 
-Within seconds of saving, the Tools page shows the instance `ready`, or the
-failure category. The runtime's `/readyz` lists it with the endpoint, adapter
+Within seconds of saving, the workspace's Connections page shows the connection without a
+problem, or **Not working** with the failure category. The runtime's `/readyz` lists it with the endpoint, adapter
 `cloudflare-api-v1`, contract `cloudflare-read-v1`, the account ID, the zones
 (ID, name, status, plan), `zoneSetHash` and a `credentialFingerprint`.
 Readiness is re-checked after every change, every `TOOL_INSTANCE_PROBE_MS`

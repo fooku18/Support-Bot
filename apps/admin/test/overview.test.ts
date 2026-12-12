@@ -121,7 +121,9 @@ describe('overview', () => {
       'The bot left #c0left',
     ]);
     expect(items[0]!.detail).toContain('401 Unauthorized');
-    expect(items[2]!.href).toBe('/workspaces/T0ONE/channels/C0LEFT/tools');
+    expect(items[0]!.href).toBe('/workspaces/T0ONE/tools/failing');
+    expect(items[1]!.href).toBe('/workspaces/T0ONE/tools/missing');
+    expect(items[2]!.href).toBe('/workspaces/T0ONE/channels/C0LEFT/settings');
   });
 
   it('renders the week with an empty ledger and escapes workspace names', () => {

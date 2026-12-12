@@ -98,16 +98,16 @@ a drop-in replacement: same variable, same header, no code change.
 
 ## 2. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **Datadog**:
+On the workspace's **Connections** page, choose **Datadog** and press **Add connection**:
 a label (the model sees it, e.g. `Datadog (prod)`), the site (e.g.
 `datadoghq.eu`; the runtime derives the endpoint, a URL or unknown site is
 refused), the toolsets (`all` by default), optional **tools to deny** (exact
 upstream names without the `datadog_` prefix, e.g.
 `search_datadog_rum_events`) and the token. Paste the token only into this
-form, never into chat, tickets or commits; afterwards the form shows only
-`set (v1)`.
+form, never into chat, tickets or commits. The connection's page never shows
+a stored token; leave the field empty to keep it.
 
-Assign the instance on the **Tools** page of each channel that should use it.
+Assign the instance on the page of each channel that should use it.
 The compiled policy grants `tool.use` and `mcp.use` on `datadog` in those
 channels only (see [authorization.md](authorization.md)).
 
@@ -130,8 +130,8 @@ For application restarts, follow the [deployment runbook](production-recovery.md
 
 ## 4. Check readiness
 
-Within seconds of saving, the Tools page shows the instance `ready` with its
-catalog size, or the failure category. The runtime's `/readyz` lists the
+Within seconds of saving, the workspace's Connections page shows the connection without a
+problem, or **Not working** with the failure category. The runtime's `/readyz` lists the
 instance with the site and endpoint, the server version, `tools` (the allowed
 names), `excludedTools`, `toolCatalogHash` and a `credentialFingerprint`.
 Readiness is re-checked after every change, every `TOOL_INSTANCE_PROBE_MS`

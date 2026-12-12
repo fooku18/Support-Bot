@@ -10,9 +10,10 @@ permissions.
 1. Pair the workspace through **Workspaces → Add to Slack**. Only an
    administrator can create the install link, and a paired workspace is
    served. See [Slack app setup](slack-app-setup.md).
-2. Invite the bot to the channels it should serve and enable those channels
-   in the settings service. Every member of an enabled channel may use the
-   bot there. The app checks current Slack channel membership as well as the
+2. Invite the bot to the channels it should serve. The invitation enables
+   the channel, except a channel shared beyond the workspace, which an
+   administrator enables in the settings service. Every member of an enabled
+   channel may use the bot there. The app checks current Slack channel membership as well as the
    application policy.
 3. Assign ready workspace tool instances to the channels that need them.
 
@@ -54,7 +55,7 @@ agent's authenticated operations endpoints to the public internet.
 
 ## Tools
 
-Create instances in the workspace's **Tools** page, check readiness and
+Create instances on the workspace's **Connections** page, check readiness and
 assign them per channel. The settings and CLI runtime hold credentials
 outside model context.
 
@@ -85,6 +86,12 @@ default as the final model fallback. Use the settings UI or the authorized
 [channel commands](channel-commands.md). Model instructions do not alter
 the compiled permissions.
 
+Only administrators change the workspace defaults (instructions and model),
+the trusted bot senders, remove a workspace or reset a saved channel. Single
+sign-on members and guests get `403` for those requests; they can still turn
+channels on and off and change a channel's own settings. See
+[workspace defaults](application-settings.md#workspace-defaults).
+
 Check changes to these boundaries using the
 [designated test configuration](testing.md). Preserve the audit trail and
 use retained evidence to distinguish a verified effect from an attempted one.
@@ -93,4 +100,4 @@ use retained evidence to distinguish a verified effect from an attempted one.
 
 Each saved channel assignment grants a per-server role `mcp-<server ID>`. The permission is `mcp.use`, the resource type is `mcp`, and the resource ID is the bare server ID. The agent and Studio check this grant for both description and invocation, including the equivalent Code Mode functions. Runs pin the server binding and catalog hash and recheck them at execution and on resume. Revocation or schema drift can refuse a read during an active run.
 
-Configure permissions in the workspace and opt channels in on their Tools pages. See [Remote MCP servers](mcp.md).
+Configure permissions in the workspace and opt channels in on the **Tools** tab of their channel pages. See [Remote MCP servers](mcp.md).

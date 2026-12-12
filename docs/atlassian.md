@@ -88,17 +88,17 @@ instance's site and reports a mismatch (`site_mismatch`).
 
 ## 4. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **Atlassian**:
+On the workspace's **Connections** page, choose **Jira/Confluence** and press **Add connection**:
 
 - label, e.g. `Jira/Confluence (example)` (the model sees it),
 - site: `example.atlassian.net`,
 - cloud ID from step 3 and the token account's email,
 - the operations the channels may use (all by default),
 - the Jira and/or Confluence token. Paste them only into this form; never
-  into chat, tickets or commits. After saving, the form shows only
-  `set (v1)`.
+  into chat, tickets or commits. The connection's page never shows a stored
+  token; leave the field empty to keep it.
 
-Then assign the instance on the **Tools** page of each channel that should
+Then assign the instance on the page of each channel that should
 use it. The compiled policy grants `tool.use` and `mcp.use` on `atlassian`
 in those channels only (see [authorization.md](authorization.md)). Each
 environment has its own admin service: production's instance points at the
@@ -121,8 +121,8 @@ For application restarts, follow the [deployment runbook](production-recovery.md
 
 ## 6. Check readiness
 
-Within seconds of saving, the Tools page shows the instance `ready` (or the
-failing product with a category such as `invalid_auth`). The runtime re-probes
+Within seconds of saving, the workspace's Connections page shows the connection without a
+problem, or **Not working** with the failing product and a category such as `invalid_auth`. The runtime re-probes
 every `TOOL_INSTANCE_PROBE_MS` (default 5 minutes) and after every change.
 Check Jira and Confluence separately. A ready Jira probe permits Jira reads even if the Confluence spaces probe reports `insufficient_scope`. The five-turn gateway scenario needs both products and searchable fixtures.
 Then mention the bot in an assigned channel, e.g. "@bot find the Jira issue
@@ -134,7 +134,7 @@ about the release checklist".
 2. Replace the credential on the instance's edit form in the admin UI (the
    credential version goes up; no restart). A new Atlassian credential
    replaces both product tokens, so enter both.
-3. Check readiness on the Tools page, then revoke the old token at
+3. Check readiness on the workspace's Connections page, then revoke the old token at
    <https://id.atlassian.com/manage-profile/security/api-tokens>.
 
 A token change starts fresh agent sessions in existing threads; the thread

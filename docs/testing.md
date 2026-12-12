@@ -146,7 +146,7 @@ Without it, the driver checks the channel as it is.
 **2. Tool instances (gateway suite only).** Once, the operator creates one
 test instance per tool kind the gateway suite should cover, with its test
 credentials, on the
-workspace's **Tools** page of the test settings service (see
+workspace's **Connections** page of the test settings service (see
 [gitlab.md](gitlab.md), [atlassian.md](atlassian.md),
 [datadog.md](datadog.md), [cloudflare.md](cloudflare.md),
 [slack-tool.md](slack-tool.md), [opsgenie.md](opsgenie.md)), and waits for `ready`.

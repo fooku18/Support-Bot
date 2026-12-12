@@ -66,6 +66,47 @@ async function setup(dbPath = ':memory:') {
     },
   };
 }
+describe('channel configuration editor', () => {
+  it('saves a session opened before a tools-only Save of the channel page', async () => {
+    const { store, open, save } = await setup();
+    const draft = await open();
+    const { instance } = await store.createToolInstance('test', 'T1', {
+      kind: 'webSearch',
+      label: 'Search',
+    });
+    const version = (await store.currentDocument())!.version;
+    const audit = (await store.listAudit(1000)).length;
+    expect(
+      await store.saveChannelForm(
+        'test',
+        'T1',
+        'C1',
+        {
+          fingerprint: (await store.channelSettings('T1', 'C1')).fingerprint,
+          settings: {
+            model: null,
+            planningModel: null,
+            codingModel: null,
+            effort: null,
+            prompt: '',
+            autoReplies: true,
+            newThreads: false,
+          },
+          kinds: { webSearch: { wanted: instance.id, shown: null } },
+        },
+        ['sonnet', 'opus'],
+      ),
+    ).toBe(true);
+    expect((await store.currentDocument())!.version).toBe(version + 1);
+    expect(await store.listAudit(1000)).toHaveLength(audit + 1);
+    expect((await store.listAudit(1))[0]).toMatchObject({ action: 'tool.assignments' });
+    expect((await save(draft.session)).changed).toBe(true);
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      model: 'opus',
+      prompt: 'Use TypeScript.',
+    });
+  });
+});
 describe('channel command grammar', () => {
   it('accepts only a trailing Slack app attribution on help questions', () => {
     const suffix = '\n*Sent using* <@UAPP>';
@@ -83,7 +124,7 @@ describe('channel command grammar', () => {
     expect(first.body).toContain('chart');
     expect(first.body).toMatch(/unavailable here: .*Web search/i);
     expect(first.body).toContain(
-      "Ask a settings admin to assign a ready tool on this channel's Tools page in the settings console.",
+      "Ask a settings admin to assign a ready tool on this channel's Tools tab in the settings console.",
     );
     await commands.reportReceipt(first.id, first.lease, 'delivered', '1792940000.123456');
     const { instance } = await store.createToolInstance('test', 'T1', {

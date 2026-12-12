@@ -46,4 +46,65 @@ describe('Slack listings', () => {
     });
     expect(calls).toHaveLength(40);
   });
+
+  it('caches bot names for an hour and failed lookups for ten minutes, sharing one call', async () => {
+    const calls: string[] = [];
+    let failing = false;
+    server = http.createServer(async (req, res) => {
+      let raw = '';
+      for await (const chunk of req) raw += String(chunk);
+      const bot = new URLSearchParams(raw).get('bot') ?? '';
+      calls.push(bot);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify(
+          failing
+            ? { ok: false, error: 'bot_not_found' }
+            : { ok: true, bot: { name: `${bot} name` } },
+        ),
+      );
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const slack = new SlackApi({
+      apiUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/`,
+    });
+    let now = 0;
+    const directory = new SlackDirectory(slack, { now: () => now });
+    const [first, second] = await Promise.all([
+      directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789'),
+      directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789'),
+    ]);
+    expect([first, second]).toEqual(['B0123456789 name', 'B0123456789 name']);
+    expect(calls).toEqual(['B0123456789']);
+    now = 59 * 60_000;
+    expect(await directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(calls).toHaveLength(1);
+    now = 60 * 60_000;
+    failing = true;
+    expect(await directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789')).toBeNull();
+    expect(calls).toHaveLength(2);
+    now += 9 * 60_000;
+    expect(await directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789')).toBeNull();
+    expect(calls).toHaveLength(2);
+    now += 60_000;
+    failing = false;
+    expect(await directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(await directory.botName('T0TEAM2', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(calls).toHaveLength(4);
+    directory.forget('T0TEAM1');
+    expect(await directory.botName('T0TEAM2', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(calls).toHaveLength(4);
+    expect(await directory.botName('T0TEAM1', 'xoxb-token', 'B0123456789')).toBe(
+      'B0123456789 name',
+    );
+    expect(calls).toHaveLength(5);
+  });
 });

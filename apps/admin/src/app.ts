@@ -20,10 +20,10 @@ import { ChannelCommands, type CommandSource } from './channel-commands.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { MAX_CHANNEL_PROMPT_CHARS } from './prompts.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   hashPassword,
   login,
-  MEMBER_COOKIE,
   MIN_PASSWORD_LENGTH,
   newApiToken,
   OIDC_FLOW_COOKIE,
@@ -75,8 +75,7 @@ import {
   type ToolKind,
 } from './generated/tool-kinds.js';
 import { analyticsPage } from './views/analytics.js';
-import { currentStatus, mcpDetailPage, mcpList, toolChanges } from './views/mcp.js';
-import { workspaceOptions } from './views/pages.js';
+import { currentStatus, mcpDetailPage, toolChanges } from './views/mcp.js';
 import { readinessMessage } from './mcp-readiness.js';
 import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
@@ -85,15 +84,21 @@ import { LiveFeed, type LiveSession } from './live.js';
 import {
   adminsPage,
   auditPage,
+  channelPage,
   channelsPage,
-  channelToolsPage,
   configPage,
+  connectionPage,
+  connectionsOptions,
+  connectionsPage,
+  defaultsPage,
   loginPage,
   messagePage,
+  newConnectionPage,
   overviewPage,
   tokensPage,
-  toolsPage,
   workspacesPage,
+  CHANNEL_TABS,
+  type ChannelSummary,
   type ChannelToolsView,
   type ModelView,
   type OverviewView,
@@ -101,6 +106,7 @@ import {
 } from './views/pages.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const BOT_NAME_DEADLINE_MS = 1_500;
 const HOOK_PATH = /^\/hooks\/channel\/([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{43})$/;
 const MAX_HOOK_BYTES = 64 * 1024;
 const HOOK_RATE = 30;
@@ -165,9 +171,15 @@ interface Request {
   body: Record<string, unknown>;
 }
 
-type Session = { id: string; admin: AdminUser | null; csrf: string; member?: string };
+type Session = {
+  id: string;
+  admin: AdminUser | null;
+  csrf: string;
+  account?: AdminUser;
+  member?: string;
+};
 const actorName = (session: Session) =>
-  session.admin?.name ?? (session.member === undefined ? 'ui:anonymous' : `sso:${session.member}`);
+  session.member === undefined ? (session.admin?.name ?? 'ui:anonymous') : `sso:${session.member}`;
 
 export function createApp(deps: AppDeps): AdminApp {
   const { config, store, slack } = deps;
@@ -189,17 +201,27 @@ export function createApp(deps: AppDeps): AdminApp {
     config.oidc === null
       ? null
       : new OidcClient(config.oidc, `${config.publicUrl}/login/oidc/callback`);
-  const sso = oidc !== null;
-  const resolveMember = (cookie: string | undefined): Session | null => {
-    if (config.oidc === null) return null;
-    const member = sessions.resolveMember(cookie);
-    return member !== null && emailAllowed(member.member, config.oidc.emailDomains) ? member : null;
+  const signIn = () => ({ sso: oidc !== null, passwordLogin: config.passwordLogin });
+  const resolveAccount = async (cookie: string | undefined): Promise<Session | null> => {
+    const found = await sessions.resolve(cookie);
+    if (found === null) return null;
+    const account = found.admin;
+    const allowed = account.sso
+      ? config.oidc !== null && emailAllowed(account.name, config.oidc.emailDomains)
+      : config.passwordLogin;
+    if (!allowed) return null;
+    return {
+      id: found.id,
+      csrf: found.csrf,
+      account,
+      admin: account.admin ? account : null,
+      ...(account.sso && { member: account.name }),
+    };
   };
   const resolveSession = async (header: string | undefined): Promise<Session | null> => {
     const jar = cookies(header);
     return (
-      (await sessions.resolve(jar[SESSION_COOKIE])) ??
-      resolveMember(jar[MEMBER_COOKIE]) ??
+      (await resolveAccount(jar[SESSION_COOKIE])) ??
       (config.uiLoginRequired === false ? sessions.resolveVisitor(jar[VISITOR_COOKIE]) : null)
     );
   };
@@ -297,6 +319,43 @@ export function createApp(deps: AppDeps): AdminApp {
     });
   };
 
+  const channelJoined = async (
+    teamId: string,
+    channelId: string,
+    inviter: unknown,
+  ): Promise<{ outcome: 'enabled' | 'shared' | 'ignored'; settingsUrl?: string }> => {
+    if (
+      !TEAM_ID.test(teamId) ||
+      !CHANNEL_ID.test(channelId) ||
+      (inviter !== undefined && !USER_ID.test(String(inviter)))
+    )
+      throw new HttpError(400, 'invalid channel join');
+    const token = await store.botToken(teamId);
+    if (token === null) return { outcome: 'ignored' };
+    const live = await slack.channel(token, channelId);
+    if (live === null || !live.botMember) return { outcome: 'ignored' };
+    if (live.shared)
+      return { outcome: (await store.channel(teamId, channelId))?.enabled ? 'ignored' : 'shared' };
+    await store.setChannel(
+      `slack:${teamId}/${inviter === undefined ? 'unknown' : String(inviter)}`,
+      {
+        teamId,
+        channelId,
+        name: live.name,
+        isPrivate: live.isPrivate,
+        botMember: true,
+        enabled: true,
+      },
+    );
+    directory.forget(teamId);
+    return {
+      outcome: 'enabled',
+      ...(config.publicUrl
+        ? { settingsUrl: `${config.publicUrl}/workspaces/${teamId}/channels/${channelId}/tools` }
+        : {}),
+    };
+  };
+
   const parseSender = (value: unknown): TrustedBotSender => {
     const body = (value ?? {}) as Record<string, unknown>;
     const botId = String(body.botId ?? '').trim();
@@ -392,7 +451,7 @@ export function createApp(deps: AppDeps): AdminApp {
 
   type ChannelSettings = Awaited<ReturnType<AdminStore['channelSettings']>>;
 
-  /** A channel's tools as the admin sees them and as the agent enforces them. */
+  /** A channel's settings and tools as its page shows them. */
   const channelToolsView = async (
     teamId: string,
     channelId: string,
@@ -504,6 +563,14 @@ export function createApp(deps: AppDeps): AdminApp {
 
   const parseRoleKey = (value: unknown): string | null | undefined =>
     value === undefined ? undefined : parseModelKey(value);
+
+  const lineEnds = (value: string): string => value.replace(/\r\n?/g, '\n');
+
+  const parseToggle = (value: unknown): boolean | undefined =>
+    value === undefined ? undefined : value === 'on';
+
+  const parseInstanceChoice = (value: unknown): string | null =>
+    value === 'none' || value === '' ? null : String(value);
 
   const parseEffort = (value: unknown): string | null | undefined => {
     if (value === undefined) return undefined;
@@ -663,6 +730,9 @@ export function createApp(deps: AppDeps): AdminApp {
         }
         case 'snapshot':
           result = await commands.snapshot(String(b.teamId), String(b.channelId));
+          break;
+        case 'joined':
+          result = await channelJoined(String(b.teamId), String(b.channelId), b.inviter);
           break;
         case 'claim-receipt':
           result = await commands.claimReceipt();
@@ -1350,8 +1420,14 @@ export function createApp(deps: AppDeps): AdminApp {
         {
           group: 'Workspaces',
           label: names.get(row.teamId)!,
-          sub: 'Tools, model and prompt',
+          sub: 'Connections',
           href: `/workspaces/${row.teamId}/tools`,
+        },
+        {
+          group: 'Workspaces',
+          label: names.get(row.teamId)!,
+          sub: 'Defaults',
+          href: `/workspaces/${row.teamId}/defaults`,
         },
       ]),
       ...(await store.listChannels())
@@ -1360,7 +1436,7 @@ export function createApp(deps: AppDeps): AdminApp {
           group: 'Channels',
           label: `#${row.name || row.channelId}`,
           sub: names.get(row.teamId)!,
-          href: `/workspaces/${row.teamId}/channels/${row.channelId}/tools`,
+          href: `/workspaces/${row.teamId}/channels/${row.channelId}/settings`,
         })),
     ];
   };
@@ -1373,6 +1449,9 @@ export function createApp(deps: AppDeps): AdminApp {
     const back = (path: string, kind: 'ok' | 'err', text: string): void => {
       flash(session, kind, text);
       redirect(res, path);
+    };
+    const adminOnly = (what: string): void => {
+      if (session.admin === null) throw new HttpError(403, `Only admins can ${what}.`);
     };
     const parts = req.path.split('/').slice(1);
     if (req.method === 'GET' && req.path === '/') {
@@ -1402,31 +1481,63 @@ export function createApp(deps: AppDeps): AdminApp {
       const installation = await requireTeam(parts[1]);
       const teamId = installation.teamId;
       const tail = parts.slice(2).join('/');
+      const defaultsPath = `/workspaces/${teamId}/defaults`;
+      if (req.method === 'GET' && tail === 'defaults') {
+        const names = new Map(
+          (await store.listChannels(teamId)).map((row) => [row.channelId, row.name]),
+        );
+        const botToken = await store.botToken(teamId);
+        const deadline = sleep(BOT_NAME_DEADLINE_MS, null, { ref: false });
+        if (botToken !== null)
+          await Promise.all(
+            installation.trustedBotSenders.map(async ({ botId }) => {
+              const name = await Promise.race([
+                directory.botName(teamId, botToken, botId),
+                deadline,
+              ]);
+              if (name !== null) names.set(botId, name);
+            }),
+          );
+        htmlPage(
+          res,
+          defaultsPage(
+            await pageContext(session),
+            installation,
+            await modelView(teamId, null),
+            await promptView(teamId, null),
+            names,
+          ),
+        );
+        return;
+      }
       if (req.method === 'POST' && tail === 'trusted-senders') {
+        adminOnly('change trusted bot senders');
         const sender = parseSender({
           ...req.body,
           allChannels: req.body.allChannels === 'on' ? true : undefined,
         });
-        const document = await store.setTrustedBotSenders(actor, teamId, (current) => {
+        await store.setTrustedBotSenders(actor, teamId, (current) => {
           if (current.some((row) => row.botId === sender.botId))
             throw new StoreError(`${sender.botId} is listed already; remove it first`, 409);
           return [...current, sender];
         });
-        back('/workspaces', 'ok', `Trusted bot sender added (config v${document.version}).`);
+        back(defaultsPath, 'ok', 'Trusted bot sender added.');
         return;
       }
       const removed = /^trusted-senders\/(B[A-Z0-9]+)\/delete$/.exec(tail);
       if (req.method === 'POST' && removed !== null) {
-        const document = await store.setTrustedBotSenders(actor, teamId, (current) =>
+        adminOnly('change trusted bot senders');
+        await store.setTrustedBotSenders(actor, teamId, (current) =>
           current.filter((row) => row.botId !== removed[1]),
         );
-        back('/workspaces', 'ok', `Trusted bot sender removed (config v${document.version}).`);
+        back(defaultsPath, 'ok', 'Trusted bot sender removed.');
         return;
       }
       if (req.method === 'POST' && tail === 'delete') {
-        const document = await store.deleteInstallation(actor, teamId);
+        adminOnly('remove a workspace');
+        await store.deleteInstallation(actor, teamId);
         directory.forget(teamId);
-        back('/workspaces', 'ok', `Workspace removed (config v${document.version}).`);
+        back('/workspaces', 'ok', 'Workspace removed.');
         return;
       }
       if (req.method === 'GET' && tail === 'channels') {
@@ -1435,20 +1546,40 @@ export function createApp(deps: AppDeps): AdminApp {
           botToken === null
             ? { rows: [], fetchedAt: null, error: null }
             : await directory.channels(teamId, botToken, req.query.get('refresh') === '1');
+        const stored = await store.listChannels(teamId);
+        const withTools = new Set([
+          ...(await store.listChannelTools(teamId)).map((row) => row.channelId),
+          ...((await store.mcp.enabled()) ? await store.mcp.assignedChannels(teamId) : []),
+        ]);
+        const summaries = new Map<string, ChannelSummary>();
+        for (const row of stored) {
+          const settings = await store.channelSettings(teamId, row.channelId);
+          summaries.set(row.channelId, {
+            autoReplies: settings.autoReplies,
+            newThreads: settings.newThreads,
+            ownInstructions: settings.prompt !== null,
+            ownModel: [
+              settings.model,
+              settings.effort,
+              settings.planningModel,
+              settings.codingModel,
+            ].some((value) => value !== null),
+            hasTools: withTools.has(row.channelId),
+          });
+        }
         htmlPage(
           res,
-          channelsPage(
-            await pageContext(session),
-            installation,
-            await store.listChannels(teamId),
-            live,
-          ),
+          channelsPage(await pageContext(session), installation, stored, live, summaries),
         );
         return;
       }
       const toolsPath = `/workspaces/${teamId}/tools`;
       /** Tool forms report validation and compile refusals as a notice on the page. */
-      const toolForm = async (path: string, action: () => string | Promise<string>) => {
+      const toolForm = async (
+        path: string,
+        action: () => string | Promise<string>,
+        errorPath = path,
+      ) => {
         try {
           back(path, 'ok', await action());
         } catch (err) {
@@ -1459,7 +1590,7 @@ export function createApp(deps: AppDeps): AdminApp {
             err instanceof HttpError
           ) {
             if (err instanceof StoreError && err.status >= 500) throw err;
-            back(path, 'err', err.message);
+            back(errorPath, 'err', err.message);
             return;
           }
           throw err;
@@ -1472,22 +1603,21 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && !session.admin)
           throw new HttpError(401, 'sign in to manage MCP servers');
         await requireEnabled();
-        const base = `/workspaces/${teamId}/mcp-servers`,
-          id = parts[3],
-          url = id ? `${base}/${id}` : base;
-        const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers', true);
-        if (req.method === 'GET' && parts.length <= 4) {
-          const context = await pageContext(session);
+        const id = parts[3],
+          url = `/workspaces/${teamId}/mcp-servers/${id}`;
+        if (req.method === 'GET' && parts.length === 3) {
+          redirect(res, toolsPath);
+          return;
+        }
+        if (req.method === 'GET' && parts.length === 4) {
           htmlPage(
             res,
-            id
-              ? mcpDetailPage(
-                  context,
-                  await store.mcp.detail(teamId, id),
-                  await store.listChannels(teamId),
-                  options,
-                )
-              : mcpList(context, installation, await store.mcp.listDetails(teamId), options),
+            mcpDetailPage(
+              await pageContext(session),
+              await store.mcp.detail(teamId, id!),
+              await store.listChannels(teamId),
+              connectionsOptions(installation, 'MCP servers'),
+            ),
           );
           return;
         }
@@ -1499,11 +1629,11 @@ export function createApp(deps: AppDeps): AdminApp {
           const action = parts[4];
           try {
             const message = await saveMcpForm(store, actor, teamId, id, action, req.body);
-            back(action === 'delete' ? base : url, 'ok', message);
+            back(id === undefined || action === 'delete' ? toolsPath : url, 'ok', message);
           } catch (error) {
             if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
             if (error instanceof StoreError && error.status >= 500) throw error;
-            back(url, 'err', error.message);
+            back(id === undefined ? `${toolsPath}/new?kind=mcp` : url, 'err', error.message);
           }
           return;
         }
@@ -1513,22 +1643,49 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'GET' && parts.length === 3) {
           htmlPage(
             res,
-            toolsPage(
+            connectionsPage(
               await pageContext(session),
               installation,
               await store.listToolInstances(teamId),
               new Map((await store.listToolStatuses()).map((row) => [row.instanceId, row])),
               await store.listChannelTools(teamId),
-              await store.listChannels(teamId),
-              await modelView(teamId, null),
-              await promptView(teamId, null),
+              (await store.mcp.enabled()) ? await store.mcp.listDetails(teamId) : null,
+            ),
+          );
+          return;
+        }
+        if (req.method === 'GET' && parts[3] === 'new' && parts.length === 4) {
+          if (session.admin === null)
+            throw new HttpError(401, 'sign in to manage tool connections');
+          const kind = req.query.get('kind') ?? '';
+          if (!isToolKind(kind) && !(kind === 'mcp' && (await store.mcp.enabled())))
+            throw new HttpError(404, 'not found');
+          htmlPage(res, newConnectionPage(await pageContext(session), installation, kind));
+          return;
+        }
+        if (req.method === 'GET' && parts[3] !== undefined && parts.length === 4) {
+          const instance = await requireTeamInstance(teamId, parts[3]);
+          const users = new Set(
+            (await store.listChannelTools(teamId))
+              .filter((row) => row.instanceId === instance.id)
+              .map((row) => row.channelId),
+          );
+          htmlPage(
+            res,
+            connectionPage(
+              await pageContext(session),
+              installation,
+              instance,
+              (await store.listToolStatuses()).find((row) => row.instanceId === instance.id),
+              (await store.listChannels(teamId)).filter((row) => users.has(row.channelId)),
             ),
           );
           return;
         }
         if (req.method === 'POST' && parts[3] === 'model' && parts.length === 4) {
-          await toolForm(toolsPath, async () => {
-            const document = await store.setWorkspaceModel(
+          adminOnly('change the workspace model');
+          await toolForm(defaultsPath, async () => {
+            await store.setWorkspaceModel(
               actor,
               teamId,
               parseModelKey(req.body.key),
@@ -1537,83 +1694,93 @@ export function createApp(deps: AppDeps): AdminApp {
               parseRoleKey(req.body.codingKey),
               parseRoleKey(req.body.planningKey),
             );
-            return `Workspace model saved (config v${document.version}).`;
+            return 'Workspace model saved.';
           });
           return;
         }
         if (req.method === 'POST' && parts[3] === 'prompt' && parts.length === 4) {
-          await toolForm(toolsPath, async () => {
-            const document = await store.setWorkspacePrompt(
+          adminOnly('change the workspace instructions');
+          await toolForm(defaultsPath, async () => {
+            await store.setWorkspacePrompt(
               actor,
               teamId,
               req.body.reset === 'true' ? null : String(req.body.text ?? ''),
             );
-            return `Workspace prompt saved (config v${document.version}).`;
+            return 'Workspace instructions saved.';
           });
           return;
         }
         if (req.method === 'POST' && session.admin === null)
           throw new HttpError(401, 'sign in to manage tool connections');
         if (req.method === 'POST' && parts.length === 3) {
-          await toolForm(toolsPath, async () => {
-            const kind = String(req.body.kind ?? '');
-            if (!isToolKind(kind)) throw new HttpError(400, 'unknown tool kind');
-            const { instance, document } = await store.createToolInstance(actor, teamId, {
-              kind,
-              label: req.body.label,
-              host: String(req.body.host ?? '').trim() || undefined,
-              settings: settingsFromForm(kind, req.body),
-              credential: credentialFromForm(kind, req.body),
-            });
-            return `${instance.label} created (config v${document.version}).`;
-          });
+          const kind = String(req.body.kind ?? '');
+          await toolForm(
+            toolsPath,
+            async () => {
+              if (!isToolKind(kind)) throw new HttpError(400, 'unknown tool kind');
+              const { instance } = await store.createToolInstance(actor, teamId, {
+                kind,
+                label: req.body.label,
+                host: String(req.body.host ?? '').trim() || undefined,
+                settings: settingsFromForm(kind, req.body),
+                credential: credentialFromForm(kind, req.body),
+              });
+              return `${instance.label} added.`;
+            },
+            isToolKind(kind) ? `${toolsPath}/new?kind=${kind}` : toolsPath,
+          );
           return;
         }
         const id = parts[3];
         if (req.method === 'POST' && id !== undefined && parts.length <= 5) {
           const instance = await requireTeamInstance(teamId, id);
           const action = parts[4];
-          await toolForm(toolsPath, async () => {
-            if (action === 'delete') {
-              const document = await store.deleteToolInstance(actor, id);
-              return `${instance.label} deleted (config v${document.version}).`;
-            }
-            if (action === 'status') {
-              const status = req.body.status === 'enabled' ? 'enabled' : 'disabled';
-              const { document } = await store.updateToolInstance(actor, id, { status });
-              return `${instance.label} ${status} (config v${document.version}).`;
-            }
-            if (action !== undefined) throw new HttpError(404, 'not found');
-            const { document } = await store.updateToolInstance(actor, id, {
-              label: req.body.label,
-              host: String(req.body.host ?? '').trim() || null,
-              settings: settingsFromForm(instance.kind, req.body),
-              credential: credentialFromForm(instance.kind, req.body),
-              keepStoredTokens: true,
-              ...(kindTakesNote(instance.kind) ? { note: req.body.note ?? '' } : {}),
-            });
-            return `${instance.label} saved (config v${document.version}).`;
-          });
+          const instancePath = `${toolsPath}/${id}`;
+          await toolForm(
+            action === 'delete' ? toolsPath : instancePath,
+            async () => {
+              if (action === 'delete') {
+                await store.deleteToolInstance(actor, id);
+                return `${instance.label} deleted.`;
+              }
+              if (action === 'status') {
+                const status = req.body.status === 'enabled' ? 'enabled' : 'disabled';
+                await store.updateToolInstance(actor, id, { status });
+                return `${instance.label} turned ${status === 'enabled' ? 'on' : 'off'}.`;
+              }
+              if (action !== undefined) throw new HttpError(404, 'not found');
+              const { instance: saved } = await store.updateToolInstance(actor, id, {
+                label: req.body.label,
+                host: String(req.body.host ?? '').trim() || null,
+                settings: settingsFromForm(instance.kind, req.body),
+                credential: credentialFromForm(instance.kind, req.body),
+                keepStoredTokens: true,
+                ...(kindTakesNote(instance.kind) ? { note: req.body.note ?? '' } : {}),
+              });
+              return `${saved.label} saved.`;
+            },
+            instancePath,
+          );
           return;
         }
       }
       const channelId = parts[3];
+      const tab = CHANNEL_TABS.find((name) => name === parts[4]);
       if (
         parts[2] === 'channels' &&
         channelId !== undefined &&
         CHANNEL_ID.test(channelId) &&
-        (parts[4] === 'tools' ||
-          parts[4] === 'model' ||
-          parts[4] === 'prompt' ||
-          parts[4] === 'replies' ||
-          parts[4] === 'webhooks')
+        tab !== undefined
       ) {
         await requireChannel(teamId, channelId);
-        const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
-        const channelPage = async (createdWebhookUrl: string | null) =>
+        const tabPath = `/workspaces/${teamId}/channels/${channelId}/${tab}`;
+        const showTab = async (
+          extra: { createdUrl?: string; draftPrompt?: string } = {},
+          status = 200,
+        ) =>
           htmlPage(
             res,
-            channelToolsPage(
+            channelPage(
               await pageContext(session),
               installation,
               (await store.channel(teamId, channelId))!,
@@ -1623,22 +1790,24 @@ export function createApp(deps: AppDeps): AdminApp {
                 ...((await store.mcp.enabled()) && {
                   mcp: {
                     ...(await store.mcp.assignmentView(teamId, channelId)),
-                    servers: await store.mcp.list(teamId),
+                    servers: await store.mcp.listDetails(teamId),
                   },
                 }),
                 webhooks: {
                   rows: await store.listWebhooks(teamId, channelId),
-                  createdUrl: createdWebhookUrl,
+                  createdUrl: extra.createdUrl ?? null,
                 },
+                ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
+              tab,
             ),
+            status,
           );
-        if (req.method === 'GET' && parts[4] === 'tools' && parts.length === 5) {
-          await channelPage(null);
+        if (req.method === 'GET' && parts.length === 5) {
+          await showTab();
           return;
         }
-        if (req.method === 'POST' && parts[4] === 'webhooks') {
-          const webhooksPath = `${channelToolsPath}#webhooks`;
+        if (req.method === 'POST' && tab === 'webhooks') {
           const id = parts[5];
           let created: string | null = null;
           let text: string;
@@ -1678,123 +1847,105 @@ export function createApp(deps: AppDeps): AdminApp {
             } else throw new HttpError(404, 'not found');
           } catch (err) {
             if (err instanceof SlackApiError) {
-              back(webhooksPath, 'err', `Slack check failed: ${err.code}.`);
+              back(tabPath, 'err', `Slack check failed: ${err.code}.`);
               return;
             }
             if (
               (err instanceof HttpError && err.status !== 401) ||
               (err instanceof StoreError && err.status < 500)
             ) {
-              back(webhooksPath, 'err', err.message);
+              back(tabPath, 'err', err.message);
               return;
             }
             throw err;
           }
-          if (created === null) back(webhooksPath, 'ok', text);
+          if (created === null) back(tabPath, 'ok', text);
           else {
             flash(session, 'ok', text);
-            await channelPage(created);
+            await showTab({ createdUrl: created });
           }
           return;
         }
-        if (req.method === 'POST' && parts[4] === 'tools' && parts.length === 5) {
-          await toolForm(channelToolsPath, () =>
-            store.transaction(async () => {
-              const current = new Map(
-                (await store.listChannelTools(teamId, channelId)).map((row) => [
-                  row.kind,
-                  row.instanceId,
-                ]),
-              );
-              const change: Partial<Record<ToolKind, string | null>> = {};
-              for (const kind of TOOL_KINDS) {
-                const value = req.body[`kind_${kind}`];
-                if (value === undefined) continue;
-                const wanted = value === 'none' || value === '' ? null : String(value);
-                if (wanted !== (current.get(kind) ?? null)) change[kind] = wanted;
-              }
-              const mcpKeys = Object.keys(req.body).filter((key) => key.startsWith('mcp_'));
-              if (req.body.mcpFingerprint !== undefined || mcpKeys.length) {
-                if (!(await store.mcp.enabled()))
-                  throw new StoreError(
-                    'Remote MCP servers are switched off. Reload the channel Tools page.',
-                    409,
-                  );
-                const document = await store.setChannelTools(actor, teamId, channelId, change, {
-                  ids: mcpKeys.map((key) => key.slice(4)),
-                  fingerprint: req.body.mcpFingerprint,
-                });
-                return `Tools saved (config v${document.version}).`;
-              }
-              if (Object.keys(change).length === 0) return 'No change.';
-              const document = await store.setChannelTools(actor, teamId, channelId, change);
-              return `Tools saved (config v${document.version}).`;
-            }),
-          );
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'model' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const document = (
-              await store.setChannelSettings(
-                actor,
-                teamId,
-                channelId,
-                req.body.fingerprint,
-                {
-                  model: parseModelKey(req.body.key),
-                  codingModel: parseRoleKey(req.body.codingKey),
-                  planningModel: parseRoleKey(req.body.planningKey),
-                  effort: parseEffort(req.body.effort),
-                },
-                config.models?.keys ?? null,
-              )
-            ).document;
-            return `Model saved (config v${document.version}).`;
-          });
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'prompt' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const document = (
-              await store.setChannelSettings(
-                actor,
-                teamId,
-                channelId,
-                req.body.fingerprint,
-                { prompt: req.body.reset === 'true' ? null : String(req.body.text ?? '') },
-                config.models?.keys ?? null,
-              )
-            ).document;
-            return `Prompt saved (config v${document.version}).`;
-          });
-          return;
-        }
-        if (req.method === 'POST' && parts[4] === 'replies' && parts.length === 5) {
-          await toolForm(channelToolsPath, async () => {
-            const result = await store.setChannelSettings(
+        if (req.method === 'POST' && parts.length === 5) {
+          const body = req.body;
+          try {
+            const kinds: Partial<
+              Record<ToolKind, { wanted: string | null; shown?: string | null }>
+            > = {};
+            for (const kind of TOOL_KINDS) {
+              const wanted = body[`kind_${kind}`];
+              const shown = body[`was_kind_${kind}`];
+              if (wanted !== undefined)
+                kinds[kind] = {
+                  wanted: parseInstanceChoice(wanted),
+                  ...(shown !== undefined && { shown: parseInstanceChoice(shown) }),
+                };
+            }
+            const mcpIds = Object.keys(body)
+              .filter((key) => key.startsWith('mcp_'))
+              .map((key) => key.slice(4));
+            const changed = await store.saveChannelForm(
               actor,
               teamId,
               channelId,
-              req.body.fingerprint,
               {
-                autoReplies: req.body.autoReplies === 'on',
-                newThreads: req.body.newThreads === 'on',
+                fingerprint: body.fingerprint,
+                settings: {
+                  model: parseRoleKey(body.key),
+                  planningModel: parseRoleKey(body.planningKey),
+                  codingModel: parseRoleKey(body.codingKey),
+                  effort: parseEffort(body.effort),
+                  prompt: body.prompt,
+                  autoReplies: parseToggle(body.autoReplies),
+                  newThreads: parseToggle(body.newThreads),
+                },
+                kinds,
+                ...((body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
+                  mcp: { ids: mcpIds, fingerprint: body.mcpFingerprint },
+                }),
               },
               config.models?.keys ?? null,
             );
-            return result.changed
-              ? `Answers without a mention saved (config v${result.document.version}).`
-              : 'No change.';
-          });
+            back(tabPath, 'ok', changed ? 'Saved.' : 'No change.');
+          } catch (err) {
+            if (!(
+              err instanceof ToolKindError ||
+              err instanceof CompileError ||
+              err instanceof HttpError ||
+              (err instanceof StoreError && err.status < 500)
+            ))
+              throw err;
+            const message = /[.!?]$/.test(err.message) ? err.message : `${err.message}.`;
+            flash(
+              session,
+              'err',
+              tab === 'settings'
+                ? `${message} Your instructions are kept; everything else shows the current settings. Check and save again.`
+                : `${message} The page shows the current tools. Check and save again.`,
+            );
+            await showTab(
+              tab === 'settings' &&
+                typeof body.prompt === 'string' &&
+                (typeof body.was_prompt !== 'string' ||
+                  lineEnds(body.prompt) !== lineEnds(body.was_prompt))
+                ? { draftPrompt: body.prompt }
+                : {},
+              err instanceof HttpError || err instanceof StoreError
+                ? err.status
+                : err instanceof CompileError
+                  ? 409
+                  : 400,
+            );
+          }
           return;
         }
       }
       if (parts[2] === 'channels' && channelId !== undefined && CHANNEL_ID.test(channelId)) {
-        const channelsPath = `/workspaces/${teamId}/channels`;
+        const channelPath = `/workspaces/${teamId}/channels/${channelId}`;
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
-          const document = await store.deleteChannel(actor, teamId, channelId);
-          back(channelsPath, 'ok', `Saved channel removed (config v${document.version}).`);
+          adminOnly('reset a channel');
+          await store.deleteChannel(actor, teamId, channelId);
+          back(`/workspaces/${teamId}/channels`, 'ok', 'Channel reset.');
           return;
         }
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'test') {
@@ -1803,7 +1954,7 @@ export function createApp(deps: AppDeps): AdminApp {
           const isTest = req.body.test === 'true';
           await store.setChannelTest(actor, teamId, channelId, isTest);
           back(
-            channelsPath,
+            `${channelPath}/settings`,
             'ok',
             isTest ? 'Channel marked as a test channel.' : 'Channel is no longer a test channel.',
           );
@@ -1812,11 +1963,8 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
-          back(
-            channelsPath,
-            'ok',
-            `Channel ${enabled ? 'enabled' : 'disabled'} (config v${(await store.currentDocument())?.version}).`,
-          );
+          const backTab = CHANNEL_TABS.find((name) => name === req.body.back) ?? 'settings';
+          back(`${channelPath}/${backTab}`, 'ok', `Channel turned ${enabled ? 'on' : 'off'}.`);
           return;
         }
       }
@@ -1830,11 +1978,15 @@ export function createApp(deps: AppDeps): AdminApp {
       if (req.method === 'GET' && req.path === '/admins') {
         htmlPage(
           res,
-          adminsPage(await pageContext(session), await store.listAdmins(), session.admin.id),
+          adminsPage(await pageContext(session), await store.listAdmins(), session.admin.id, {
+            ssoDomains: config.oidc?.emailDomains ?? null,
+            passwordLogin: config.passwordLogin,
+          }),
         );
         return;
       }
       if (req.method === 'POST' && req.path === '/admins') {
+        if (!config.passwordLogin) throw new HttpError(403, 'Password sign-in is turned off.');
         const name = String(req.body.name ?? '').trim();
         if (!validAdminName(name)) throw new HttpError(400, 'invalid admin name');
         const password = String(req.body.password ?? '');
@@ -1865,7 +2017,15 @@ export function createApp(deps: AppDeps): AdminApp {
         const id = Number(adminId[1]);
         if (id === session.admin.id) throw new HttpError(400, 'you cannot disable yourself');
         await store.setAdminDisabled(actor, id, req.body.disabled === 'true');
-        back('/admins', 'ok', 'Admin updated.');
+        back('/admins', 'ok', 'Account updated.');
+        return;
+      }
+      const roleId = /^\/admins\/(\d+)\/role$/.exec(req.path);
+      if (req.method === 'POST' && roleId !== null) {
+        const id = Number(roleId[1]);
+        if (id === session.admin.id) throw new HttpError(400, 'you cannot change your own role');
+        await store.setAdminRole(actor, id, req.body.admin === 'true');
+        back('/admins', 'ok', 'Account updated.');
         return;
       }
       if (req.method === 'GET' && req.path === '/tokens') {
@@ -2021,31 +2181,36 @@ export function createApp(deps: AppDeps): AdminApp {
           throw new OidcError(`provider_${/^[a-z_]{1,64}$/.test(error) ? error : 'no_code'}`);
         }
         const email = await oidc.finish(code, flow);
+        const account = await store.ssoAccount(email);
+        const cookie = await sessions.create(account);
+        if (cookie === null) throw new OidcError('account_disabled');
         const local = await sessions.resolve(jar[SESSION_COOKIE]);
         if (local !== null) await sessions.destroy(local.id);
         await store.audit(`sso:${email}`, 'admin.login.oidc', email);
         redirect(res, '/', {
-          'set-cookie': [
-            clearFlow,
-            browserCookie(SESSION_COOKIE, '', 0),
-            browserCookie(MEMBER_COOKIE, sessions.createMember(email)),
-          ],
+          'set-cookie': [clearFlow, browserCookie(SESSION_COOKIE, cookie)],
         });
       } catch (err) {
         if (!(err instanceof OidcError)) throw err;
         log(`single sign-on refused reason=${err.reason}`);
         res.setHeader('set-cookie', clearFlow);
-        const notice = { kind: 'err' as const, text: 'Single sign-on failed. Try again.' };
-        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, false, sso), 401);
+        const text =
+          err.reason === 'account_disabled'
+            ? 'Your account is disabled. Ask an admin to enable it.'
+            : 'Single sign-on failed. Try again.';
+        const notice = { kind: 'err' as const, text };
+        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, signIn()), 401);
       }
       return;
     }
     if (req.path === '/login') {
       if (req.method === 'GET') {
-        htmlPage(res, loginPage(await pageContext(null), (await store.adminCount()) === 0, sso));
+        const bootstrap = config.passwordLogin && (await store.adminCount()) === 0;
+        htmlPage(res, loginPage(await pageContext(null), { ...signIn(), bootstrap }));
         return;
       }
       if (req.method === 'POST') {
+        if (!config.passwordLogin) throw new HttpError(403, 'Password sign-in is turned off.');
         const result = await login(
           store,
           String(req.body.name ?? ''),
@@ -2060,19 +2225,14 @@ export function createApp(deps: AppDeps): AdminApp {
                 : 'Wrong name or password.';
           htmlPage(
             res,
-            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, false, sso),
+            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, signIn()),
             401,
           );
           return;
         }
         const cookie = await sessions.create(result.admin);
         if (cookie === null) throw new HttpError(401, 'Sign in again.');
-        redirect(res, '/', {
-          'set-cookie': [
-            browserCookie(SESSION_COOKIE, cookie),
-            browserCookie(MEMBER_COOKIE, '', 0),
-          ],
-        });
+        redirect(res, '/', { 'set-cookie': browserCookie(SESSION_COOKIE, cookie) });
         return;
       }
     }
@@ -2089,13 +2249,11 @@ export function createApp(deps: AppDeps): AdminApp {
       throw new HttpError(401, 'sign in first');
     }
     if (req.path === '/logout' && req.method === 'POST') {
-      if (!session.admin && session.member === undefined) throw new HttpError(401, 'sign in first');
+      if (session.account === undefined) throw new HttpError(401, 'sign in first');
       if (!safeEqual(String(req.body.csrf ?? ''), session.csrf))
         throw new HttpError(403, 'invalid form token');
-      if (session.admin) {
-        await sessions.destroy(session.id);
-        await store.audit(session.admin.name, 'admin.logout', session.admin.name);
-      }
+      await sessions.destroy(session.id);
+      await store.audit(actorName(session), 'admin.logout', session.account.name);
       redirect(res, '/login', { 'set-cookie': clearCookies() });
       return;
     }
@@ -2187,7 +2345,7 @@ export function createApp(deps: AppDeps): AdminApp {
   return Object.assign(handler, {
     resolveSession: async (cookieHeader: string | undefined) => {
       const session = await resolveSession(cookieHeader);
-      return session === null ? null : { id: session.id, adminId: session.admin?.id ?? null };
+      return session === null ? null : { id: session.id, adminId: session.account?.id ?? null };
     },
   });
 }
@@ -2196,8 +2354,8 @@ function loggedPath(path: string): string {
   return path.replace(/^(\/hooks\/channel\/[A-Za-z0-9_-]{0,12}|\/hooks).*$/s, '$1');
 }
 
-function clearCookies(): string[] {
-  return [browserCookie(SESSION_COOKIE, '', 0), browserCookie(MEMBER_COOKIE, '', 0)];
+function clearCookies(): string {
+  return browserCookie(SESSION_COOKIE, '', 0);
 }
 
 function browserCookie(name: string, value: string, maxAge = SESSION_TTL_MS / 1000): string {

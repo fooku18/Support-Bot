@@ -76,14 +76,14 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 ### Retry a run that stopped without an answer
 
-- **Ask.** Retry work after the assistant stopped without an answer.
+- **Ask.** Retry work after the assistant stopped or failed without an answer.
 - **Variants.** Slack app attribution is accepted on requester commands. A stopped automatic answer retries with read-only authority. A stopped coding run retries in its original phase.
-- **Entry point.** The original requester presses Resume on the stop notice, replies `continue` or mentions the assistant with `retry` in the same Slack thread. Other mentioned questions about the stop can use the authorized read tools. A requester `stop` or the original requester’s `cancel` ends the retry opportunity.
+- **Entry point.** The original requester presses Try again on the stop or failure notice, replies `continue` or mentions the assistant with `retry` in the same Slack thread. Other mentioned questions about the stop can use the authorized read tools. A requester `stop` or the original requester’s `cancel` ends the retry opportunity.
 - **Source of truth.** [Request progress and controls](agent-progress.md).
-- **Prerequisites.** An outstanding stop, the original requester, current thread authorization and the unchanged original Slack message.
+- **Prerequisites.** An outstanding stop, the original requester, current thread authorization and the unchanged original Slack message. A failure notice records the stop only for the thread's current Slack request without files, CI fix or follow-up origin, cancellation, open stop or unconfirmed publication in the thread; otherwise it has no button.
 - **Checks.** T1 uses scripted Vertex and Anthropic streams for discarded tool calls, retry bounds, billing and provider ambiguity. T3 `application` exercises cold resume, concurrent admission, original request recovery after memory eviction, owner changes, read-only MCP and cancellation. [Length fixtures](../apps/agent/test/runtime/length-guard.test.ts) · [Native admission checks](../tests/integration/mastra/durable-answer-vertical.ts) · [T4 Slack stop, read-only status and fresh retry](../tests/live/scenarios/stub/output-cap.json)
-- **Observable success.** One fresh run starts, even if the request is redelivered. Status questions preserve the outstanding stop. A length stop identifies the model, output budget, attempted retries and confirmed publications, and suppresses partial text.
-- **Boundaries.** Automatic intake uses read-only authority. An unmentioned reply in a thread with a confirmed plan, a planning/coding phase or an outstanding stop needs an explicit mention to start work. A pending question takes precedence over a text continuation. The Resume button can consume only the stop on its own notice.
+- **Observable success.** One fresh run starts, even if the request is redelivered. Status questions preserve the outstanding stop. A length stop names its confirmed publications and suppresses partial text; the agent log line `native length stop` records the model, output budget, retries and limit.
+- **Boundaries.** Automatic intake uses read-only authority. An unmentioned reply in a thread with a confirmed plan, a planning/coding phase or an outstanding stop needs an explicit mention to start work. A pending question takes precedence over a text continuation. The Try again button can consume only the stop on its own notice.
 
 ### Answer the bot's follow-up question
 
@@ -205,11 +205,39 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 ## Application Settings
 
+### Add the bot to a channel
+
+- **Ask.** Start using the bot in our channel, or find out why it says it stays off here.
+- **Variants.** A public or private channel, an invitation with or without a recorded inviter, a channel switched off earlier, a channel shared beyond the workspace, and Slack delivering the join event twice.
+- **Entry point.** In Slack, a channel member sends `/invite @Support Agent`. The settings switch under **Workspaces → workspace → Channels** turns a channel off or a shared channel on.
+- **Source of truth.** [Add a channel](application-settings.md#add-a-channel) · [Slack app setup](slack-app-setup.md#create-the-app).
+- **Prerequisites.** A paired workspace and the `member_joined_channel` bot event on the Slack app.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "bot joins a channel"` covers enabling with the inviter's audit entry, a channel switched off earlier, a shared channel left off, unpaired workspaces, channels the bot is not in and malformed input. T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts -t "joining"` covers the bot-only filter, the single welcome on redelivery, the shared-channel note without a link, the retry after a settings failure and the acknowledgement when the welcome fails. [Admin tests](../apps/admin/test/app.test.ts) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts)
+
+  **Live acceptance.** No gateway scenario invites the bot: record a manual removal and invitation in a public and a private test channel.
+
+- **Observable success.** The channel is enabled, the audit log names `slack:<team>/<inviter>`, the channel gets one welcome message with a link to its **Tools** page, and a following mention gets an answer.
+- **Boundaries.** A lost welcome is not retried; the channel stays on. A channel shared beyond the workspace keeps its current state; when it is off, it gets a note without the settings link. Tools are never assigned by the invitation. [Add a channel](application-settings.md#add-a-channel)
+
+### Set up a channel on its page
+
+- **Ask.** Choose when the assistant answers in a channel, which connections and MCP servers it can use, its instructions and model, or find out why a Save came back with a notice.
+- **Variants.** The **Settings**, **Tools** and **Webhooks** tabs, each saving only its own fields; a kind with one connection (a checkbox) or several (a list with None), an assigned connection that is turned off or not ready ("Not working"), a Tools tab with nothing to choose (no Save), MCP servers, a deployment without a model catalog, a Save that someone else's change to the same tab overtook, an invalid value, and the separate buttons for webhooks, **Turn off**/**Turn on** (back to the same tab), **Mark as test channel** and the administrator's **Reset channel**.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Channels** and open the channel (`/channels/<id>/settings`; Tools at `/tools`, Webhooks at `/webhooks`), change a tab and press **Save changes**.
+- **Source of truth.** [Add a channel](application-settings.md#add-a-channel) · [Remote MCP servers](mcp.md).
+- **Prerequisites.** A paired workspace and a saved channel. Members and administrators save; only administrators reset.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/store.test.ts -t "channel form"` covers one Save writing settings, tools and MCP servers as two configuration versions, each stale fingerprint refused with nothing written, the rollback of a refused MCP selection, an unchanged Save without an audit row, unticking the last MCP server, a turned-off assigned connection kept, a tool someone assigned meanwhile kept, and a tools-only Save with a stale or missing settings fingerprint. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "channel page"` covers each tab's own content and the marked tab, the Settings conflict page with the typed instructions and the current settings from a browser-shaped Save, someone else's instructions kept when the stale Save left them unedited, a Settings Save that keeps tools changed meanwhile and a Tools Save that keeps settings changed meanwhile, checkbox and list, a Tools tab with nothing to choose, a Save without a model catalog and Turn off and Turn on back to the Tools tab; `-t "MCP assignment fingerprint"` covers a stale MCP selection refused on the Tools tab; `-t "through the UI"` covers the sections, an invalid model and prompt with the typed instructions kept, and the removed technical details; `-t "test channel"` covers the mark. T1 `test/channel-commands.test.ts` covers a `!config` editor opened before a tools-only Save that echoes the unchanged settings. [Store tests](../apps/admin/test/store.test.ts) · [App tests](../apps/admin/test/app.test.ts)
+
+  **Live acceptance.** No gateway scenario applies. Open a channel page on the test instance, save a change and check the audit log.
+
+- **Observable success.** The sentence under the title reads back what the channel does, a Save shows "Saved." or "No change.", and a refused Save shows the page again with the instructions you edited, the current settings and a notice.
+- **Boundaries.** The tests check markup and status codes, not the layout in a browser. The compiled channel configuration is on **Configuration** and in the API, not on the page.
+
 ### Change a channel's instructions
 
 - **Ask.** Change the channel prompt, add standing instructions, or check why the bot still uses the old prompt after `!config`.
 - **Variants.** Set or clear an override, save or cancel the editor, and handle a stale edit. The Slack and web forms write through the same settings service.
-- **Entry point.** In Slack, send `@Support Agent !config` and click the private **Configure channel** button. In Application Settings, open **Workspaces → workspace → Channels**, open the channel, and edit its prompt. Save, then start a new request to exercise the change.
+- **Entry point.** In Slack, send `@Support Agent !config` and click the private **Configure channel** button. In Application Settings, open **Workspaces → workspace → Channels**, open the channel, edit **Instructions** and press **Save changes**. Then start a new request to exercise the change.
 - **Source of truth.** [Slack editor](channel-commands.md#configure) · [Application Settings](application-settings.md#channel-configuration).
 - **Prerequisites.** A paired workspace and enabled channel. Use an authorized channel member in Slack or an authorized settings operator in the web console. The T4 scenario requires `E2E_ADMIN_TOKEN` and two `MODEL_CATALOG` keys. [T4 prerequisites](testing.md#t4) · [Scenario inventory](testing.md#scenario-tables)
 - **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts` tests the private button and mocked modal open/save. T1 `npm test --workspace @support-agent/admin -- test/channel-commands.test.ts` covers saved overrides and stale edits. T4 applies settings via the API, checks the model and prompt in later runs, and restores them. Use the [documented editor steps](channel-commands.md#configure) for a manual Slack UI check. [Adapter tests](../apps/slack/test/native-channel-commands.test.ts) · [Admin tests](../apps/admin/test/channel-commands.test.ts) · [Settings scenario](../tests/live/scenarios/stub/channel-settings.json)
@@ -231,12 +259,40 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** Open the settings UI, choose **Sign in with single sign-on** on the sign-in page, and sign in at the identity provider.
 - **Source of truth.** [Sign in](application-settings.md#sign-in) · [Settings deployment](settings-deployment.md).
 - **Prerequisites.** An OpenID Connect client registered with the redirect URI `<ADMIN_PUBLIC_URL>/login/oidc/callback`, and the four `ADMIN_OIDC_*` variables on the settings service.
-- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/oidc.test.ts test/config.test.ts` covers the code flow against a fake identity provider, every refused token and the configuration rules. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "single sign-on"` covers sign-in, member rights, audit attribution, domain removal and sign-out. [OIDC tests](../apps/admin/test/oidc.test.ts) · [App tests](../apps/admin/test/app.test.ts)
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/oidc.test.ts test/config.test.ts` covers the code flow against a fake identity provider, every refused token and the configuration rules. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "single sign-on"` covers sign-in, member rights, audit attribution, domain removal and sign-out, promoting and disabling accounts and `ADMIN_PASSWORD_LOGIN=false`. [OIDC tests](../apps/admin/test/oidc.test.ts) · [App tests](../apps/admin/test/app.test.ts)
 
   **Live acceptance.** No gateway scenario applies. Record a manual sign-in against the deployment's identity provider.
 
-- **Observable success.** The member lands on the overview with their email in the header, can change a channel's settings, and the audit log names `sso:<email>`.
-- **Boundaries.** A failed attempt shows only "Single sign-on failed"; the settings log line `single sign-on refused reason=<reason>` names the cause. Members never manage accounts, API tokens, tool connections or MCP servers. [Member rights](application-settings.md#sign-in)
+- **Observable success.** The member lands on the overview with their email in the header, can change a channel's settings, and the audit log names `sso:<email>`. **Accounts** lists them as a member until an administrator chooses **Make admin**.
+- **Boundaries.** A failed attempt shows only "Single sign-on failed"; the settings log line `single sign-on refused reason=<reason>` names the cause. Members never manage accounts, API tokens, tool connections or MCP servers, and never change the workspace defaults or trusted bot senders, remove a workspace or reset a saved channel (`403`). [Member rights](application-settings.md#sign-in)
+
+### Set the defaults every channel starts from
+
+- **Ask.** Give every channel of a workspace the same standing instructions or model, let an alert bot open threads like a person, or find out why a member cannot change these.
+- **Variants.** Set or clear the workspace instructions, choose or inherit the workspace model, effort, planning and coding models, add or remove a trusted bot sender, and open the page as an administrator, a single sign-on member or a guest.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Defaults**.
+- **Source of truth.** [Workspace defaults](application-settings.md#workspace-defaults) · [Authorization](authorization.md#model-and-instructions).
+- **Prerequisites.** A paired workspace and an administrator account; members and guests only read the page.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "only admins"` covers the `403` for guests and members on the six administrator-only forms with the store unchanged, a member's channel save, the read-only page and the administrator's forms and redirects. `-t "escapes Slack names"` covers trusted senders shown with their bot and channel names, the ID where Slack fails or the channel is unknown, and one `bots.info` call per sender within the cache time. [App tests](../apps/admin/test/app.test.ts) · [Slack tests](../apps/admin/test/slack.test.ts)
+
+  **Live acceptance.** No gateway scenario applies. Open the page on the test instance as an administrator and as a member.
+
+- **Observable success.** A saved value shows on the page at once, and a later request in a channel without its own value uses it. A member sees the values and "Only admins can change these." without forms.
+- **Boundaries.** Channel values take precedence over the workspace defaults. Work already in flight keeps its accepted settings. The tests check markup and status codes, not the layout in a browser. [Workspace defaults](application-settings.md#workspace-defaults)
+
+### See a workspace's channels and connections
+
+- **Ask.** See which channels the assistant is in and how each differs from the workspace defaults, turn on a channel it was just invited to, find a connection that is not working, or add, change, turn off or delete a connection or an MCP server.
+- **Variants.** A channel that uses the defaults, answers every new message, has its own instructions or model, has no tools, is a test channel, is off or lost the bot; a connection that works, is not checked yet, does not work or is off; an MCP server; a kind with and without a token or note; a connection still used by channels; an administrator, a member or a guest.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Channels** or **Connections**. **Add connection** opens the fields of the chosen kind; a row opens the connection's or the MCP server's page.
+- **Source of truth.** [Channel list](application-settings.md#channel-list) · [Connections](application-settings.md#connections) · [Remote MCP servers](mcp.md).
+- **Prerequisites.** A paired workspace. Only administrators add, change or delete connections.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "channel list and connections"` covers the channel chips, **Uses the defaults**, an off row with **Turn on** and no link for an unsaved channel, an MCP server counted as a tool, problems first on Connections without instance IDs, credential versions or runtime names, `/mcp-servers` answering `303` or `404`, the create page of each kind and its error return, a connection page that never shows the token and offers the note only where the kind takes one, turning off back to the page, delete refused while used and done once unused, and only failed checks on an MCP server page. `-t "through the UI"` covers creating and editing every kind. T1 `test/overview.test.ts` covers the Overview link to a broken connection. [App tests](../apps/admin/test/app.test.ts) · [Overview tests](../apps/admin/test/overview.test.ts)
+
+  **Live acceptance.** No gateway scenario applies. Open both pages on the test instance and check a connection that is not working.
+
+- **Observable success.** Each channel row reads what the channel changes or **Uses the defaults**; Connections lists what does not work first with the reason, and a row opens the page where it is fixed.
+- **Boundaries.** The tests check markup and status codes, not the layout in a browser. The list shows whether a channel has tools, not which; the channel page shows them.
 
 ### See how much the bot is used and what it costs
 
@@ -256,7 +312,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
 - **Ask.** Post a summary here whenever our alerting system fires, or tell us about each new merge request another tool reports, without anyone mentioning the bot.
 - **Variants.** Several webhooks per channel, a delivery of any content type, instructions that stay silent for some deliveries, a webhook switched off, edited or deleted, a creator who left the channel, and the same changes asked of the bot in a channel thread (each applied only on the requester's **Apply**).
-- **Entry point.** In Application Settings, open **Workspaces → workspace → Channels**, open the channel, and add a webhook on the **Webhooks** card. Paste the URL shown once into the sending system. Or ask the bot in a channel thread ("add a webhook that posts each failed deploy"), press **Apply**, and take the URL from the message only you see.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Channels**, open the channel, and add a webhook on its **Webhooks** tab. Paste the URL shown once into the sending system. Or ask the bot in a channel thread ("add a webhook that posts each failed deploy"), press **Apply**, and take the URL from the message only you see.
 - **Source of truth.** [Channel webhooks](application-settings.md#channel-webhooks).
 - **Prerequisites.** `WEBHOOKS=on` on the agent, an enabled channel, and an administrator or a single sign-on member whose Slack account is in the channel; from a thread, only membership of the channel.
 - **Checks.** T1 `npm test --workspace @support-agent/admin -- test/webhooks.test.ts` covers the shown-once URL and stored hash, the membership check on every member write and on an administrator's chosen creator, the uniform `404`, `413`, both `429` limits, any content type, the log redaction, and the claim's order, filter and single use. T1 `npm test --workspace @support-agent/agent -- test/application/webhooks.test.ts` runs a scripted model: the read tool set without web, Slack message, question, follow-up or change tools, the fenced delivery, silence by tool and by empty answer, refusals that drop the delivery, the log line, and a poller that is off without `WEBHOOKS=on` and idle while fenced. T1 `npm test --workspace @support-agent/agent -- test/application/channel-webhooks.test.ts` checks the thread tool: a list at once, every write asked first and applied only on **Apply**, refusals without a question, and the run guard; the admin test also covers `/internal/webhooks/manage` (membership, enabled channel, the Slack actor, the URL sent only to the requester in the thread, the removal when it can't be sent, a partial edit, another channel's webhook). T1 `npm test --workspace @support-agent/slack -- test/native-webhooks.test.ts` checks the threadless membership check and the root message with its footer and without channel-wide mentions. [Admin tests](../apps/admin/test/webhooks.test.ts) · [Agent tests](../apps/agent/test/application/webhooks.test.ts) · [Tool tests](../apps/agent/test/application/channel-webhooks.test.ts) · [Adapter tests](../apps/slack/test/native-webhooks.test.ts)

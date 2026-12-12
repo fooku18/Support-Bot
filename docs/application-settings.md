@@ -23,18 +23,30 @@ instructions or exposed in Studio telemetry.
 
 ## Sign in
 
-Administrators sign in with a local account (name and password). They manage
-everything, including accounts, API tokens, tool connections and MCP servers.
-Create the first account with `node apps/admin/dist/cli.js create-admin <name>`
-inside the settings container.
+Administrators sign in with a password account (name and password) or with
+single sign-on. They manage everything, including accounts, API tokens, tool
+connections and MCP servers. Create the first password account with
+`node apps/admin/dist/cli.js create-admin <name>` inside the settings container.
 
 With single sign-on configured, the sign-in page also offers **Sign in with
-single sign-on**. Anyone whose identity provider reports a verified email in one
-of the allowed domains becomes a member for 12 hours. Members change Slack
-installations, trusted senders, channel tools and channel settings, and the
-workspace model and prompt. Their changes appear in the audit log as
-`sso:<email>`. Accounts, API tokens, tool connections and MCP servers stay with
-administrators.
+single sign-on**. The first sign-in of a verified email in one of the allowed
+domains creates a member account; each sign-in lasts 12 hours. Members turn
+channels on and off and change channel tools, channel settings and webhooks.
+Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
+tool connections, MCP servers, the workspace defaults, trusted bot senders,
+removing a workspace and resetting a saved channel stay with administrators; the
+settings service refuses those changes from members and guests with `403`.
+
+**Accounts** lists every account with its sign-in method and last sign-in. An
+administrator makes a single sign-on account an admin or a member again, and
+disables or enables any account but their own. A change applies from the
+account's next request, and a disabled account cannot sign in. To make the first
+single sign-on admin, sign in with a password account and choose **Make admin**.
+
+Set `ADMIN_PASSWORD_LOGIN=false` to turn password sign-in off once a single
+sign-on admin exists. The sign-in page then offers only single sign-on, and
+signed-in password accounts are signed out. It requires the `ADMIN_OIDC_*`
+variables. To get back in without single sign-on, set it to `true` again.
 
 To configure single sign-on, register a confidential OpenID Connect client with
 your identity provider:
@@ -67,21 +79,68 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 
 ## Add a channel
 
-1. In Slack, a channel member invites the bot with `/invite @<bot name>`. The
-   channel appears under **Workspaces → \<workspace\> → Channels** only after
-   that; use **Refresh from Slack** if the list is older than the invite.
-2. Enable the channel there. The bot answers every member of an enabled
-   channel.
-3. Open the channel (its **Tools** page) and assign the tool instances it needs,
-   one per kind. Instances are created on the workspace's **Tools** page.
-   Without tools the bot answers from the thread and its instructions only.
-4. On the same page, change the model, the channel prompt or **Answers
-   without a mention** if the defaults do not fit: automatic thread replies
-   are on, and answering every new thread is off.
-5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready instance on the channel’s **Tools** page in the settings console.
+1. In Slack, a channel member invites the bot with `/invite @<bot name>`.
+   The invitation turns the channel on: the bot answers every member of the
+   channel from then on and posts one welcome message that mentions the
+   inviter and, with `ADMIN_PUBLIC_URL` set, links to the channel's page. The audit log records
+   `channel.enable` by `slack:<team>/<inviter>`.
+2. A channel shared beyond the workspace (Slack Connect or across an
+   organization) is never turned on or off by an invitation. If it is off,
+   the bot says so in the channel, and an administrator turns it on under
+   **Workspaces → \<workspace\> → Channels** (use **Refresh the list** if
+   the list is older than the invitation). The same switch turns any
+   channel off or back on. Switching a channel off keeps the bot in it, so
+   only an invitation after the bot was removed turns a channel that is not
+   shared on again.
+3. Open the channel. Its page has three tabs under one header with the
+   channel's name, **Turn off** or **Turn on**, and a sentence that reads
+   back what the channel does. Each tab saves only its own fields with its
+   own **Save changes**:
+   - **Settings**: **When the assistant answers** (automatic thread replies
+     are on, answering new top-level messages is off), **Instructions** and
+     **Model**. Below the form, **Mark as test channel** and, for
+     administrators, **Reset channel**.
+   - **Tools**: **What the assistant can use** (tick a connection per kind
+     and the MCP servers it needs; a kind with several connections offers a
+     list; kinds without a connection are not listed). Connections are
+     created on the workspace's **Connections** page. Without tools the bot
+     answers from the thread and its instructions only.
+   - **Webhooks**: the channel's webhooks (see
+     [Channel webhooks](#channel-webhooks)).
+4. A Save that someone else's change to the same tab overtook, or that was
+   refused, shows the tab again at the current values; on **Settings** the
+   instructions you edited are kept. Check it and save again. A change on
+   the other tab does not block a Save. Only the tools you changed are
+   written, so a tool someone assigned meanwhile stays.
+5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready connection on the channel’s **Tools** tab in the settings console.
 
-The workspace itself must be paired first
-([Slack app setup](slack-app-setup.md)).
+The workspace itself must be paired first, and the Slack app must subscribe to
+`member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that
+event an invitation leaves the channel off until it is switched on here.
+
+## Channel list
+
+**Workspaces → \<workspace\> → Channels** has one row per channel the bot is
+in or has saved settings for. A saved channel's row opens its page. A channel
+that is on shows what it changes from the workspace defaults: **Answers new messages** (new top-level messages), **Own instructions**, **Own model** (its own model, effort,
+planning or coding model) and **No tools** (no connection and no MCP server
+assigned), or **Uses the defaults** when it changes none of these. A test
+channel carries a **Test** badge. A channel that is off shows **Off** and, when
+the bot is in it, **Turn on**. A channel the bot left shows **Not in the
+channel** until someone invites it again.
+
+## Connections
+
+**Workspaces → \<workspace\> → Connections** lists the workspace's tool
+connections and, with remote MCP servers switched on, its MCP servers, the ones
+that are not working first. Each row names the kind (or the MCP server's
+number of enabled tools) and how many channels use it, and opens the
+connection's page. Administrators add a connection with **Add connection**:
+pick the kind, fill in its fields and save. A connection's page holds its
+settings, a token field that never shows the stored token (leave it empty to
+keep it), the note for the assistant where the kind takes one, the channels
+that use it, **Turn off** or **Turn on** and **Delete**, which stays disabled
+until no channel uses it. Members and guests see the connections read-only.
 
 ## Channel configuration
 
@@ -96,6 +155,20 @@ start work without a mention ([new threads](thread-replies.md#new-threads)).
 Explicit mentions and commands remain available. Current authorization is
 checked when settings are opened and saved, and when new agent work is admitted.
 
+## Workspace defaults
+
+**Workspaces → \<workspace\> → Defaults** holds what every channel of the
+workspace starts from: the workspace instructions, which every channel receives
+before its own, and the workspace model, effort, planning and coding models,
+which a channel without its own uses. The same page lists the trusted bot
+senders: bots the assistant treats as a person in their listed channels, such
+as the live-test harness or an alert bot that opens threads in a channel that
+answers every new thread. Their bot and channel names come from Slack; an ID
+shows where a name is unknown.
+
+Anyone who can open the settings UI can read the page. Only administrators
+change it; members and guests see the values read-only.
+
 Agent templates and their baseline execution options are defined with Mastra in
 code. Channel instructions and model choices are application-specific overrides.
 Mastra Editor is not enabled as a competing configuration source. See
@@ -104,7 +177,7 @@ Mastra Editor is not enabled as a competing configuration source. See
 
 ## Channel webhooks
 
-The **Webhooks** card on a channel's page (**Workspaces → \<workspace\> →
+The **Webhooks** tab of a channel's page (**Workspaces → \<workspace\> →
 Channels**, then the channel) lets another system wake the bot in that channel.
 A channel can have several webhooks. Each has a name and instructions: what the
 bot does with a delivery, and when it posts nothing.
@@ -200,8 +273,8 @@ unpriced. The estimate excludes the Slack reply decider and model-backed tools.
 Mastra Studio shows the sum for a fully priced generation when diagnostics are
 enabled.
 
-To keep a channel used for trials out of the figures, mark it on
-**Workspaces → \<workspace\> → Channels** with **Mark as test channel**. Analytics
+To keep a channel used for trials out of the figures, mark it on its page
+under **Workspaces → \<workspace\> → Channels** with **Mark as test channel**. Analytics
 leaves test channels out unless **Include test channels** is on or the channel
 itself is chosen. The mark is available for a saved channel, is written to the
 audit log, changes no configuration version and stays when the channel is
