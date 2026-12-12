@@ -2383,7 +2383,18 @@ describe('admin app', () => {
         'Not assigned',
       ])
         expect(channelPage).not.toContain(gone);
-      expect(channelPage).toContain('GitLab (renamed)');
+      expect(channelPage).toContain('GitLab (renamed) (gitlab.example.com)');
+      const relabel = async (label: string) =>
+        await form(
+          `/workspaces/T0TEAM1/tools/${gitlab.id}`,
+          { csrf, label, host: 'gitlab.example.com' },
+          cookie,
+        );
+      expect((await relabel('GitLab (GitLab.Example.com)')).status).toBe(303);
+      const hostOnce = await page(channelPath);
+      expect(hostOnce).toContain('GitLab (GitLab.Example.com)');
+      expect(hostOnce).not.toContain('(gitlab.example.com)');
+      await relabel('GitLab (renamed)');
       expect(channelPage).toContain('switch for coding');
       expect(channelPage).toMatch(/name="autoReplies"\s+checked[\s\S]*name="newThreads"\s+\/>/);
       await save({ autoReplies: 'off', newThreads: 'on' });

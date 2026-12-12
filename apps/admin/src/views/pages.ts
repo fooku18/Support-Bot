@@ -1343,7 +1343,7 @@ function kindChoice(
   if (options.length === 0) return html``;
   const selected = assigned?.instanceId ?? null;
   const optionText = (row: ToolInstance) =>
-    `${row.label}${row.host === null ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
+    `${row.label}${row.host === null || row.label.toLowerCase().includes(row.host.toLowerCase()) ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
   if (options.length === 1) {
     const only = options[0]!;
     return html`<div class="choice">
