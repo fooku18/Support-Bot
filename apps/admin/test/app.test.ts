@@ -3895,6 +3895,43 @@ describe('admin app', () => {
     });
   });
 
+  it('pages written feedback by 50 so every report can be reached', async () => {
+    await pair();
+    for (let i = 0; i < 51; i++)
+      await store.run(
+        `INSERT INTO feedback_reports(id,team_id,channel_id,thread_ts,user_id,body,created_at)
+         VALUES (?,'T0TEAM1','C0GENERAL',NULL,'U0ALICE',?,?)`,
+        `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+        `report number ${i}.`,
+        1_000 + i,
+      );
+    await store.createAdmin('cli', 'pager', await hashPassword('correct horse battery'));
+    const login = await fetch(`${base}/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'x-forwarded-proto': 'https',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ name: 'pager', password: 'correct horse battery' }).toString(),
+    });
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] as string;
+    const first = await (await call('/analytics', { headers: { cookie } })).text();
+    expect(first).toContain('report number 50.');
+    expect(first).not.toContain('report number 0.');
+    expect(first).not.toContain('>Newer</a>');
+    const older = /href="([^"]*reports=50[^"]*)">Older<\/a>/.exec(first)?.[1];
+    expect(older).toBeDefined();
+    const second = await (
+      await call(older!.replaceAll('&amp;', '&'), { headers: { cookie } })
+    ).text();
+    expect(second).toContain('report number 0.');
+    expect(second).not.toContain('report number 1.');
+    expect(second).toContain('action="/feedback/00000000-0000-4000-8000-000000000000/delete"');
+    expect(second).toContain('>Newer</a>');
+    expect(second).not.toContain('>Older</a>');
+  });
+
   it('refuses written feedback from a requester who left the channel', async () => {
     await pair();
     await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });

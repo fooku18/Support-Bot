@@ -2133,15 +2133,16 @@ export class AdminStore {
     return await this.run('DELETE FROM feedback_grants WHERE expires_at <= ?', now);
   }
 
-  /** The newest written feedback reports of every workspace and channel. */
-  async feedbackReports(limit = 50): Promise<FeedbackReport[]> {
+  /** Written feedback reports of every workspace and channel, newest first. */
+  async feedbackReports(limit = 50, offset = 0): Promise<FeedbackReport[]> {
     const rows = await this.all(
       `SELECT f.id, f.team_id, f.channel_id, f.thread_ts, f.user_id, f.body, f.created_at,
          c.name AS channel_name, c.is_test
        FROM feedback_reports f
        LEFT JOIN channels c ON c.team_id = f.team_id AND c.channel_id = f.channel_id
-       ORDER BY f.created_at DESC, f.id LIMIT ?`,
+       ORDER BY f.created_at DESC, f.id LIMIT ? OFFSET ?`,
       limit,
+      offset,
     );
     return rows.map((row) => ({
       id: String(row.id),

@@ -28,8 +28,10 @@ export interface AnalyticsPageData {
   tab: AnalyticsTab;
   channels: AnalyticsChannelInfo[];
   feedback: AnswerFeedback[];
-  /** Written `!feedback` reports, newest first. */
+  /** One page of written `!feedback` reports, newest first. */
   reports: FeedbackReport[];
+  /** Where `reports` starts, its page size and whether older reports follow. */
+  reportPage?: { offset: number; size: number; more: boolean };
   ledger: CostLedgerStatus & { retentionDays: number };
   now: number;
 }
@@ -357,6 +359,18 @@ function feedbackTable(rows: AnswerFeedback[]): Raw {
 /** Keeps the report's own line breaks; no whitespace of the template enters it. */
 const literal = (text: string): Raw => html`<span class="wrap">${text}</span>`;
 
+/** Newer and Older links for written feedback; they keep the page's filters. */
+function reportPager(data: AnalyticsPageData): Raw | '' {
+  const page = data.reportPage;
+  if (!page || (page.offset === 0 && !page.more)) return '';
+  const href = (offset: number) =>
+    `${analyticsHref(data.view.filter, data.tab)}${offset > 0 ? `&reports=${offset}` : ''}#written-feedback`;
+  return html`<p class="small">
+    ${page.offset > 0 ? html`<a href="${href(Math.max(0, page.offset - page.size))}">Newer</a>` : ''}
+    ${page.more ? html`<a href="${href(page.offset + page.size)}">Older</a>` : ''}
+  </p>`;
+}
+
 function reportsTable(rows: FeedbackReport[], context: PageContext): Raw {
   const admin = context.visitor !== true;
   return html`<div class="table">
@@ -476,11 +490,11 @@ function overviewTab(data: AnalyticsPageData, context: PageContext): Raw {
       <span class="faint small">Latest votes of all channels and dates</span>
     </div>
     ${feedbackTable(data.feedback)}
-    <div class="section-h">
+    <div class="section-h" id="written-feedback">
       <h2>${icon('prompt')}Written feedback</h2>
-      <span class="faint small">Latest !feedback reports of all channels and dates</span>
+      <span class="faint small">!feedback reports of all channels and dates, newest first</span>
     </div>
-    ${reportsTable(data.reports, context)}`;
+    ${reportsTable(data.reports, context)}${reportPager(data)}`;
 }
 
 function costPerRunStat(view: AnalyticsView): Raw {

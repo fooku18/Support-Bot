@@ -120,6 +120,7 @@ const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 const BOT_ID = /^B[A-Z0-9]{1,31}$/;
+const REPORTS_PAGE = 50;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Who may read which credentials. All internal callers share
@@ -2088,6 +2089,11 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && req.path === '/analytics') {
       const live = liveRegion(['costs']);
       const { filter, tab } = parseAnalyticsQuery(req.query);
+      // Written feedback pages by 50, so admins reach and can delete every report.
+      const offset = /^\d{1,7}$/.test(req.query.get('reports') ?? '')
+        ? Number(req.query.get('reports'))
+        : 0;
+      const reports = await store.feedbackReports(REPORTS_PAGE + 1, offset);
       htmlPage(
         res,
         analyticsPage(
@@ -2097,7 +2103,8 @@ export function createApp(deps: AppDeps): AdminApp {
             tab,
             channels: await store.listChannels(),
             feedback: await store.answerFeedback(),
-            reports: await store.feedbackReports(),
+            reports: reports.slice(0, REPORTS_PAGE),
+            reportPage: { offset, size: REPORTS_PAGE, more: reports.length > REPORTS_PAGE },
             ledger: {
               ...(await store.costLedgerStatus()),
               retentionDays: config.costRetentionDays,

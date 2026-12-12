@@ -262,9 +262,9 @@ feedback tables, the CSV links and the ledger line. All days are UTC.
 A value that 90% of the samples stay under is shown only from 20 samples.
 
 - **Overview** has the totals, runs per day, one row per channel, the latest
-  answer votes and the latest 50 [written feedback](channel-commands.md#feedback)
-  reports: time, channel, sender, a thread link when the command was sent in
-  a thread, and the text. A channel row opens the page for that channel. Admins
+  answer votes and the [written feedback](channel-commands.md#feedback)
+  reports, 50 per page with **Newer** and **Older** links: time, channel,
+  sender, a thread link when the command was sent in a thread, and the text. A channel row opens the page for that channel. Admins
   can delete a report; the audit log records `feedback.delete` without the
   text.
 - **Cost and models** has the estimated cost per day by model, one row per model
