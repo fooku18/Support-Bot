@@ -105,8 +105,7 @@ event an invitation leaves the channel off until it is switched on here.
 
 **Workspaces → \<workspace\> → Channels** has one row per channel the bot is
 in or has saved settings for. A saved channel's row opens its page. A channel
-that is on shows what it changes from the workspace defaults: **Answers every
-new message**, **Own instructions**, **Own model** (its own model, effort,
+that is on shows what it changes from the workspace defaults: **Answers new messages** (new top-level messages), **Own instructions**, **Own model** (its own model, effort,
 planning or coding model) and **No tools** (no connection and no MCP server
 assigned), or **Uses the defaults** when it changes none of these. A test
 channel carries a **Test** badge. A channel that is off shows **Off** and, when

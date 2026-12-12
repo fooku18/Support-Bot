@@ -3830,12 +3830,7 @@ describe('admin app', () => {
       );
       await store.setChannelTest('test', 'T0TEAM1', 'C0GENERAL', true);
       list = await page(path);
-      for (const chip of [
-        'No follow-ups',
-        'Answers every new message',
-        'Own instructions',
-        'Own model',
-      ])
+      for (const chip of ['No follow-ups', 'Answers new messages', 'Own instructions', 'Own model'])
         expect(list).toContain(`<span class="chip">${chip}</span>`);
       expect(list).toContain('<span class="badge">Test</span>');
       expect(list).not.toContain('Uses the defaults');

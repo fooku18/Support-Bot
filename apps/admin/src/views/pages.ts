@@ -232,7 +232,7 @@ export interface ChannelSummary {
 function channelChips(summary: ChannelSummary | undefined): Raw {
   const chips = [
     ...(summary?.autoReplies === false ? ['No follow-ups'] : []),
-    ...(summary?.newThreads ? ['Answers every new message'] : []),
+    ...(summary?.newThreads ? ['Answers new messages'] : []),
     ...(summary?.ownInstructions ? ['Own instructions'] : []),
     ...(summary?.ownModel ? ['Own model'] : []),
     ...(summary?.hasTools === false ? ['No tools'] : []),
