@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -129,6 +129,7 @@ describe('admin app', () => {
     config = {
       publicUrl: 'https://admin.example.test',
       uiLoginRequired: true,
+      passwordLogin: true,
       oidc: null,
       internalToken: INTERNAL,
       adapterToken: ADAPTER,
@@ -917,15 +918,13 @@ describe('admin app', () => {
         headers: { 'x-forwarded-proto': 'https' },
         body: new URLSearchParams({ name: 'local-admin', password: 'local-password-1' }),
       });
-      expect(cookieOf(local, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
-      const adminCookie = cookieOf(local, 'support_agent_admin_session');
+      const adminCookie = cookieOf(local, '__Host-support_agent_session');
       const done = await callback(`code=${code}&state=${state}`, `${flow}; ${adminCookie}`);
-      expect(cookieOf(done, 'support_agent_admin_session')).toBe('support_agent_admin_session=');
       expect(await sso.resolveSession(adminCookie)).toBeNull();
       expect(done.status).toBe(303);
       expect(done.headers.get('location')).toBe('/');
       expect(cookieOf(done, '__Host-support_agent_oidc')).toBe('__Host-support_agent_oidc=');
-      const cookie = cookieOf(done, '__Host-support_agent_member');
+      const cookie = cookieOf(done, '__Host-support_agent_session');
       expect((await callback(`code=${code}&state=${state}`)).status).toBe(401);
       const page = await get('/workspaces', cookie);
       expect(page.status).toBe(200);
@@ -933,7 +932,9 @@ describe('admin app', () => {
       expect(html).toContain('jane.doe@example.com');
       expect(html).toContain('action="/logout"');
       const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
-      expect(await sso.resolveSession(cookie)).toMatchObject({ adminId: null });
+      const account = (await store.adminByName('jane.doe@example.com'))!;
+      expect(account).toMatchObject({ admin: false, passwordHash: '' });
+      expect(await sso.resolveSession(cookie)).toMatchObject({ adminId: account.id });
       const analytics = await get('/analytics', cookie);
       expect(analytics.status).toBe(200);
       expect(await analytics.text()).toContain('<h1>Analytics</h1>');
@@ -965,8 +966,8 @@ describe('admin app', () => {
       config.oidc!.emailDomains = ['example.com'];
       const out = await post('/logout', {});
       expect(out.headers.get('location')).toBe('/login');
-      expect(cookieOf(out, '__Host-support_agent_member')).toBe('__Host-support_agent_member=');
-      expect(cookieOf(out, 'support_agent_admin_session')).toBe('support_agent_admin_session=');
+      expect(cookieOf(out, '__Host-support_agent_session')).toBe('__Host-support_agent_session=');
+      expect(await sso.resolveSession(cookie)).toBeNull();
       idp.claims = { email: 'eve@example.org' };
       const foreign = await begin();
       expect(
@@ -992,6 +993,102 @@ describe('admin app', () => {
     } finally {
       await new Promise<void>((resolve) => started.server.close(() => resolve()));
       await idp.close().catch(() => undefined);
+    }
+  });
+
+  it('lists single sign-on accounts for admins to promote, disable and keep password sign-in off', async () => {
+    const { idp, sso, started, request } = await startSso();
+    const signIn = async (email: string) => {
+      idp.claims = { email };
+      const start = await request('/login/oidc');
+      const location = start.headers.get('location')!;
+      return request(
+        `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
+        cookieOf(start, '__Host-support_agent_oidc'),
+      );
+    };
+    const csrfOf = async (cookie: string) =>
+      /name="csrf" value="([^"]+)"/.exec(await (await request('/admins', cookie)).text())![1]!;
+    try {
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      const alice = cookieOf(
+        await request('/login', '', { name: 'alice', password: 'correct horse battery' }),
+        '__Host-support_agent_session',
+      );
+      const jane = cookieOf(await signIn('jane@example.com'), '__Host-support_agent_session');
+      const sam = cookieOf(await signIn('sam@example.com'), '__Host-support_agent_session');
+      const samSession = sam.slice(sam.indexOf('=') + 1, sam.lastIndexOf('.'));
+      const unscoped = createHmac('sha256', config.sessionKey)
+        .update(samSession)
+        .digest('base64url');
+      expect(
+        await sso.resolveSession(`__Host-support_agent_session=${samSession}.${unscoped}`),
+      ).toBeNull();
+      expect(await sso.resolveSession(sam)).not.toBeNull();
+      expect((await request('/admins', jane)).headers.get('location')).toBe('/login');
+      const accounts = await (await request('/admins', alice)).text();
+      expect(accounts).toContain('jane@example.com');
+      expect(accounts).toContain('Single sign-on');
+      expect(accounts).toContain('Make admin');
+      expect(accounts).toContain('Add a password account');
+      expect(accounts).toContain('Change your password');
+      const janeId = (await store.adminByName('jane@example.com'))!.id;
+      const samId = (await store.adminByName('sam@example.com'))!.id;
+      const aliceId = (await store.adminByName('alice'))!.id;
+      const csrf = await csrfOf(alice);
+      expect((await request(`/admins/${janeId}/role`, alice, { csrf, admin: 'true' })).status).toBe(
+        303,
+      );
+      expect(
+        (await request(`/admins/${aliceId}/role`, alice, { csrf, admin: 'false' })).status,
+      ).toBe(400);
+      const janePage = await request('/admins', jane);
+      expect(janePage.status).toBe(200);
+      const janeCsrf = await csrfOf(jane);
+      expect(
+        (await request(`/admins/${janeId}/role`, jane, { csrf: janeCsrf, admin: 'false' })).status,
+      ).toBe(400);
+      expect(
+        (await request(`/admins/${samId}`, jane, { csrf: janeCsrf, disabled: 'true' })).status,
+      ).toBe(303);
+      expect(await sso.resolveSession(sam)).toBeNull();
+      const refused = await signIn('sam@example.com');
+      expect(refused.status).toBe(401);
+      expect(await refused.text()).toContain('Your account is disabled.');
+      expect(await store.listAudit(20)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            actor: 'alice',
+            action: 'admin.grant',
+            target: 'jane@example.com',
+          }),
+          expect.objectContaining({
+            actor: 'sso:jane@example.com',
+            action: 'admin.disable',
+            target: 'sam@example.com',
+          }),
+        ]),
+      );
+
+      config.passwordLogin = false;
+      const login = await (await request('/login')).text();
+      expect(login).toContain('href="/login/oidc"');
+      expect(login).not.toContain('action="/login"');
+      expect(
+        (await request('/login', '', { name: 'alice', password: 'correct horse battery' })).status,
+      ).toBe(403);
+      expect(await sso.resolveSession(alice)).toBeNull();
+      const off = await (await request('/admins', jane)).text();
+      expect(off).toContain('Password sign-in is off');
+      expect(off).not.toContain('Add a password account');
+      expect(
+        (await request('/admins', jane, { csrf: janeCsrf, name: 'bob', password: 'x'.repeat(12) }))
+          .status,
+      ).toBe(403);
+    } finally {
+      config.passwordLogin = true;
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close();
     }
   });
 
@@ -1021,14 +1118,14 @@ describe('admin app', () => {
         `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
         cookieOf(start, '__Host-support_agent_oidc'),
       );
-      const member = cookieOf(done, '__Host-support_agent_member');
+      const member = cookieOf(done, '__Host-support_agent_session');
       config.uiLoginRequired = false;
       const guest = cookieOf(await request('/workspaces', ''), '__Host-support_agent_visitor');
       const login = await request('/login', '', {
         name: 'alice',
         password: 'correct horse battery',
       });
-      const admin = cookieOf(login, 'support_agent_admin_session');
+      const admin = cookieOf(login, '__Host-support_agent_session');
       const team = '/workspaces/T0TEAM1';
       const adminOnly: Array<[string, Record<string, string>]> = [
         [`${team}/trusted-senders`, { botId: 'B0OTHER', channelIds: 'C0GENERAL' }],
@@ -2934,6 +3031,7 @@ describe('admin app', () => {
           config: {
             publicUrl: 'https://admin.example.test',
             uiLoginRequired: true,
+            passwordLogin: true,
             oidc: null,
             internalToken: INTERNAL,
             adapterToken: ADAPTER,

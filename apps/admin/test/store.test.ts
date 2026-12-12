@@ -580,3 +580,25 @@ describe('admin store channel form', () => {
     ]);
   });
 });
+
+describe('admin store accounts', () => {
+  it('creates a single sign-on member once, records sign-ins and changes only its role', async () => {
+    const store = await AdminStore.open({ path: ':memory:' }, Buffer.alloc(32, 7));
+    await store.createAdmin('cli', 'alice', 'hash');
+    const first = await store.ssoAccount('jane@example.com');
+    expect(first).toMatchObject({ admin: false, passwordHash: '', lastLoginAt: null });
+    expect((await store.ssoAccount('jane@example.com')).id).toBe(first.id);
+    expect(await store.adminCount()).toBe(1);
+    await store.createSession('sess-1', first.id, 'csrf', Date.now() + 60_000);
+    expect((await store.adminById(first.id))!.lastLoginAt).not.toBeNull();
+    await store.setAdminRole('alice', first.id, true);
+    expect(await store.adminCount()).toBe(2);
+    expect((await store.listAdmins()).map((row) => row.name)).toEqual([
+      'jane@example.com',
+      'alice',
+    ]);
+    const alice = (await store.adminByName('alice'))!;
+    await expect(store.setAdminRole('cli', alice.id, false)).rejects.toThrow(/single sign-on/);
+    await store.close();
+  });
+});

@@ -125,7 +125,9 @@ export interface AdminUser {
   name: string;
   passwordHash: string;
   disabled: boolean;
-  createdAt: number;
+  admin: boolean;
+  sso: boolean;
+  lastLoginAt: number | null;
 }
 
 export interface AuditEntry {
@@ -2140,7 +2142,9 @@ export class AdminStore {
   // -- admin accounts, sessions, tokens ---------------------------------------
 
   async adminCount(): Promise<number> {
-    return Number((await this.get('SELECT COUNT(*) AS n FROM admin_users'))?.n ?? 0);
+    return Number(
+      (await this.get('SELECT COUNT(*) AS n FROM admin_users WHERE admin = 1'))?.n ?? 0,
+    );
   }
 
   async adminByName(name: string): Promise<AdminUser | null> {
@@ -2154,7 +2158,38 @@ export class AdminStore {
   }
 
   async listAdmins(): Promise<AdminUser[]> {
-    return (await this.all('SELECT * FROM admin_users ORDER BY name')).map(adminFromRow);
+    return (
+      await this.all(
+        'SELECT * FROM admin_users ORDER BY admin DESC, COALESCE(last_login_at, 0) DESC, name',
+      )
+    ).map(adminFromRow);
+  }
+
+  async ssoAccount(email: string): Promise<AdminUser> {
+    const now = Date.now();
+    await this.run(
+      `INSERT INTO admin_users (name, password_hash, created_at, updated_at, admin)
+       VALUES (?, '', ?, ?, 0) ON CONFLICT (name) DO NOTHING`,
+      email,
+      now,
+      now,
+    );
+    return (await this.adminByName(email))!;
+  }
+
+  async setAdminRole(actor: string, id: number, admin: boolean): Promise<void> {
+    await this.transaction(async () => {
+      const account = await this.adminById(id);
+      if (account === null) throw new StoreError('unknown account', 404);
+      if (!account.sso) throw new StoreError('only single sign-on accounts can change role', 400);
+      await this.run(
+        'UPDATE admin_users SET admin = ?, updated_at = ? WHERE id = ?',
+        admin ? 1 : 0,
+        Date.now(),
+        id,
+      );
+      await this.audit(actor, admin ? 'admin.grant' : 'admin.revoke', account.name);
+    });
   }
 
   async createAdmin(actor: string, name: string, passwordHash: string): Promise<void> {
@@ -2240,6 +2275,7 @@ export class AdminStore {
 
   async createSession(id: string, userId: number, csrf: string, expiresAt: number): Promise<void> {
     await this.run('DELETE FROM sessions WHERE expires_at < ?', Date.now());
+    await this.run('UPDATE admin_users SET last_login_at = ? WHERE id = ?', Date.now(), userId);
     await this.run(
       'INSERT INTO sessions (id, user_id, csrf, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)',
       id,
@@ -2494,6 +2530,8 @@ function adminFromRow(row: Row): AdminUser {
     name: String(row.name),
     passwordHash: String(row.password_hash),
     disabled: Number(row.disabled) === 1,
-    createdAt: Number(row.created_at),
+    admin: Number(row.admin) === 1,
+    sso: String(row.name).includes('@'),
+    lastLoginAt: row.last_login_at == null ? null : Number(row.last_login_at),
   };
 }

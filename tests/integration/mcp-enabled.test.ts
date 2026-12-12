@@ -187,6 +187,7 @@ it.each(discoveryModes)(
       config: {
         publicUrl: 'https://admin.example',
         uiLoginRequired: true,
+        passwordLogin: true,
         oidc: null,
         internalToken,
         adapterToken: 'a'.repeat(32),

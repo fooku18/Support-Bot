@@ -9,7 +9,9 @@ stored model call ledger. `/api/costs`, `/costs.csv` and the internal
 
 Login is required by default. Members can also sign in through an OpenID Connect
 provider with the `ADMIN_OIDC_*` variables; they get the guest rights below under
-their own email. See [Sign in](../../docs/application-settings.md#sign-in).
+their own email until an admin makes them admins on **Accounts**.
+`ADMIN_PASSWORD_LOGIN=false` leaves single sign-on as the only way in. See
+[Sign in](../../docs/application-settings.md#sign-in).
 
 To allow anyone who can reach the HTTPS admin
 ingress to view and edit operational settings, set `ADMIN_UI_LOGIN_REQUIRED=false`

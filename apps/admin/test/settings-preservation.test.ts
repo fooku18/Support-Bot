@@ -120,7 +120,7 @@ it('reopens SQLite without changing settings, auth, memory or encrypted bindings
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const id = 'fixture-session';
-    const mac = createHmac('sha256', config.sessionKey).update(id).digest('base64url');
+    const mac = createHmac('sha256', config.sessionKey).update(`session:${id}`).digest('base64url');
     const headers = { 'x-forwarded-proto': 'https', cookie: `${SESSION_COOKIE}=${id}.${mac}` };
     const page = await fetch(`${base}/config`, { headers, redirect: 'manual' });
     expect(page.status).toBe(200);

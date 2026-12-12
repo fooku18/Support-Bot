@@ -23,19 +23,30 @@ instructions or exposed in Studio telemetry.
 
 ## Sign in
 
-Administrators sign in with a local account (name and password). They manage
-everything, including accounts, API tokens, tool connections and MCP servers.
-Create the first account with `node apps/admin/dist/cli.js create-admin <name>`
-inside the settings container.
+Administrators sign in with a password account (name and password) or with
+single sign-on. They manage everything, including accounts, API tokens, tool
+connections and MCP servers. Create the first password account with
+`node apps/admin/dist/cli.js create-admin <name>` inside the settings container.
 
 With single sign-on configured, the sign-in page also offers **Sign in with
-single sign-on**. Anyone whose identity provider reports a verified email in one
-of the allowed domains becomes a member for 12 hours. Members turn channels on
-and off and change channel tools, channel settings and webhooks. Their changes
-appear in the audit log as `sso:<email>`. Accounts, API tokens, tool
-connections, MCP servers, the workspace defaults, trusted bot senders, removing
-a workspace and resetting a saved channel stay with administrators; the settings
-service refuses those changes from members and guests with `403`.
+single sign-on**. The first sign-in of a verified email in one of the allowed
+domains creates a member account; each sign-in lasts 12 hours. Members turn
+channels on and off and change channel tools, channel settings and webhooks.
+Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
+tool connections, MCP servers, the workspace defaults, trusted bot senders,
+removing a workspace and resetting a saved channel stay with administrators; the
+settings service refuses those changes from members and guests with `403`.
+
+**Accounts** lists every account with its sign-in method and last sign-in. An
+administrator makes a single sign-on account an admin or a member again, and
+disables or enables any account but their own. A change applies from the
+account's next request, and a disabled account cannot sign in. To make the first
+single sign-on admin, sign in with a password account and choose **Make admin**.
+
+Set `ADMIN_PASSWORD_LOGIN=false` to turn password sign-in off once a single
+sign-on admin exists. The sign-in page then offers only single sign-on, and
+signed-in password accounts are signed out. It requires the `ADMIN_OIDC_*`
+variables. To get back in without single sign-on, set it to `true` again.
 
 To configure single sign-on, register a confidential OpenID Connect client with
 your identity provider:

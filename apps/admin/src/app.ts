@@ -23,7 +23,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   hashPassword,
   login,
-  MEMBER_COOKIE,
   MIN_PASSWORD_LENGTH,
   newApiToken,
   OIDC_FLOW_COOKIE,
@@ -169,9 +168,15 @@ interface Request {
   body: Record<string, unknown>;
 }
 
-type Session = { id: string; admin: AdminUser | null; csrf: string; member?: string };
+type Session = {
+  id: string;
+  admin: AdminUser | null;
+  csrf: string;
+  account?: AdminUser;
+  member?: string;
+};
 const actorName = (session: Session) =>
-  session.admin?.name ?? (session.member === undefined ? 'ui:anonymous' : `sso:${session.member}`);
+  session.member === undefined ? (session.admin?.name ?? 'ui:anonymous') : `sso:${session.member}`;
 
 export function createApp(deps: AppDeps): AdminApp {
   const { config, store, slack } = deps;
@@ -193,17 +198,27 @@ export function createApp(deps: AppDeps): AdminApp {
     config.oidc === null
       ? null
       : new OidcClient(config.oidc, `${config.publicUrl}/login/oidc/callback`);
-  const sso = oidc !== null;
-  const resolveMember = (cookie: string | undefined): Session | null => {
-    if (config.oidc === null) return null;
-    const member = sessions.resolveMember(cookie);
-    return member !== null && emailAllowed(member.member, config.oidc.emailDomains) ? member : null;
+  const signIn = () => ({ sso: oidc !== null, passwordLogin: config.passwordLogin });
+  const resolveAccount = async (cookie: string | undefined): Promise<Session | null> => {
+    const found = await sessions.resolve(cookie);
+    if (found === null) return null;
+    const account = found.admin;
+    const allowed = account.sso
+      ? config.oidc !== null && emailAllowed(account.name, config.oidc.emailDomains)
+      : config.passwordLogin;
+    if (!allowed) return null;
+    return {
+      id: found.id,
+      csrf: found.csrf,
+      account,
+      admin: account.admin ? account : null,
+      ...(account.sso && { member: account.name }),
+    };
   };
   const resolveSession = async (header: string | undefined): Promise<Session | null> => {
     const jar = cookies(header);
     return (
-      (await sessions.resolve(jar[SESSION_COOKIE])) ??
-      resolveMember(jar[MEMBER_COOKIE]) ??
+      (await resolveAccount(jar[SESSION_COOKIE])) ??
       (config.uiLoginRequired === false ? sessions.resolveVisitor(jar[VISITOR_COOKIE]) : null)
     );
   };
@@ -1939,11 +1954,15 @@ export function createApp(deps: AppDeps): AdminApp {
       if (req.method === 'GET' && req.path === '/admins') {
         htmlPage(
           res,
-          adminsPage(await pageContext(session), await store.listAdmins(), session.admin.id),
+          adminsPage(await pageContext(session), await store.listAdmins(), session.admin.id, {
+            ssoDomains: config.oidc?.emailDomains ?? null,
+            passwordLogin: config.passwordLogin,
+          }),
         );
         return;
       }
       if (req.method === 'POST' && req.path === '/admins') {
+        if (!config.passwordLogin) throw new HttpError(403, 'Password sign-in is turned off.');
         const name = String(req.body.name ?? '').trim();
         if (!validAdminName(name)) throw new HttpError(400, 'invalid admin name');
         const password = String(req.body.password ?? '');
@@ -1974,7 +1993,15 @@ export function createApp(deps: AppDeps): AdminApp {
         const id = Number(adminId[1]);
         if (id === session.admin.id) throw new HttpError(400, 'you cannot disable yourself');
         await store.setAdminDisabled(actor, id, req.body.disabled === 'true');
-        back('/admins', 'ok', 'Admin updated.');
+        back('/admins', 'ok', 'Account updated.');
+        return;
+      }
+      const roleId = /^\/admins\/(\d+)\/role$/.exec(req.path);
+      if (req.method === 'POST' && roleId !== null) {
+        const id = Number(roleId[1]);
+        if (id === session.admin.id) throw new HttpError(400, 'you cannot change your own role');
+        await store.setAdminRole(actor, id, req.body.admin === 'true');
+        back('/admins', 'ok', 'Account updated.');
         return;
       }
       if (req.method === 'GET' && req.path === '/tokens') {
@@ -2130,31 +2157,36 @@ export function createApp(deps: AppDeps): AdminApp {
           throw new OidcError(`provider_${/^[a-z_]{1,64}$/.test(error) ? error : 'no_code'}`);
         }
         const email = await oidc.finish(code, flow);
+        const account = await store.ssoAccount(email);
+        const cookie = await sessions.create(account);
+        if (cookie === null) throw new OidcError('account_disabled');
         const local = await sessions.resolve(jar[SESSION_COOKIE]);
         if (local !== null) await sessions.destroy(local.id);
         await store.audit(`sso:${email}`, 'admin.login.oidc', email);
         redirect(res, '/', {
-          'set-cookie': [
-            clearFlow,
-            browserCookie(SESSION_COOKIE, '', 0),
-            browserCookie(MEMBER_COOKIE, sessions.createMember(email)),
-          ],
+          'set-cookie': [clearFlow, browserCookie(SESSION_COOKIE, cookie)],
         });
       } catch (err) {
         if (!(err instanceof OidcError)) throw err;
         log(`single sign-on refused reason=${err.reason}`);
         res.setHeader('set-cookie', clearFlow);
-        const notice = { kind: 'err' as const, text: 'Single sign-on failed. Try again.' };
-        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, false, sso), 401);
+        const text =
+          err.reason === 'account_disabled'
+            ? 'Your account is disabled. Ask an admin to enable it.'
+            : 'Single sign-on failed. Try again.';
+        const notice = { kind: 'err' as const, text };
+        htmlPage(res, loginPage({ adminName: null, csrf: null, notice }, signIn()), 401);
       }
       return;
     }
     if (req.path === '/login') {
       if (req.method === 'GET') {
-        htmlPage(res, loginPage(await pageContext(null), (await store.adminCount()) === 0, sso));
+        const bootstrap = config.passwordLogin && (await store.adminCount()) === 0;
+        htmlPage(res, loginPage(await pageContext(null), { ...signIn(), bootstrap }));
         return;
       }
       if (req.method === 'POST') {
+        if (!config.passwordLogin) throw new HttpError(403, 'Password sign-in is turned off.');
         const result = await login(
           store,
           String(req.body.name ?? ''),
@@ -2169,19 +2201,14 @@ export function createApp(deps: AppDeps): AdminApp {
                 : 'Wrong name or password.';
           htmlPage(
             res,
-            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, false, sso),
+            loginPage({ adminName: null, csrf: null, notice: { kind: 'err', text } }, signIn()),
             401,
           );
           return;
         }
         const cookie = await sessions.create(result.admin);
         if (cookie === null) throw new HttpError(401, 'Sign in again.');
-        redirect(res, '/', {
-          'set-cookie': [
-            browserCookie(SESSION_COOKIE, cookie),
-            browserCookie(MEMBER_COOKIE, '', 0),
-          ],
-        });
+        redirect(res, '/', { 'set-cookie': browserCookie(SESSION_COOKIE, cookie) });
         return;
       }
     }
@@ -2198,13 +2225,11 @@ export function createApp(deps: AppDeps): AdminApp {
       throw new HttpError(401, 'sign in first');
     }
     if (req.path === '/logout' && req.method === 'POST') {
-      if (!session.admin && session.member === undefined) throw new HttpError(401, 'sign in first');
+      if (session.account === undefined) throw new HttpError(401, 'sign in first');
       if (!safeEqual(String(req.body.csrf ?? ''), session.csrf))
         throw new HttpError(403, 'invalid form token');
-      if (session.admin) {
-        await sessions.destroy(session.id);
-        await store.audit(session.admin.name, 'admin.logout', session.admin.name);
-      }
+      await sessions.destroy(session.id);
+      await store.audit(actorName(session), 'admin.logout', session.account.name);
       redirect(res, '/login', { 'set-cookie': clearCookies() });
       return;
     }
@@ -2296,7 +2321,7 @@ export function createApp(deps: AppDeps): AdminApp {
   return Object.assign(handler, {
     resolveSession: async (cookieHeader: string | undefined) => {
       const session = await resolveSession(cookieHeader);
-      return session === null ? null : { id: session.id, adminId: session.admin?.id ?? null };
+      return session === null ? null : { id: session.id, adminId: session.account?.id ?? null };
     },
   });
 }
@@ -2305,8 +2330,8 @@ function loggedPath(path: string): string {
   return path.replace(/^(\/hooks\/channel\/[A-Za-z0-9_-]{0,12}|\/hooks).*$/s, '$1');
 }
 
-function clearCookies(): string[] {
-  return [browserCookie(SESSION_COOKIE, '', 0), browserCookie(MEMBER_COOKIE, '', 0)];
+function clearCookies(): string {
+  return browserCookie(SESSION_COOKIE, '', 0);
 }
 
 function browserCookie(name: string, value: string, maxAge = SESSION_TTL_MS / 1000): string {

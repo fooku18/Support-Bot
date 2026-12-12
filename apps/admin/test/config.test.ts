@@ -46,6 +46,12 @@ describe('settings database configuration', () => {
     expect(() => load({ ...oidc, ADMIN_UI_LOGIN_REQUIRED: 'false' })).toThrow(
       /ADMIN_UI_LOGIN_REQUIRED/,
     );
+    expect(() => load({ ADMIN_PASSWORD_LOGIN: 'false' })).toThrow(/ADMIN_PASSWORD_LOGIN/);
+    expect(() => load({ ...oidc, ADMIN_PASSWORD_LOGIN: 'no' })).toThrow(/ADMIN_PASSWORD_LOGIN/);
+    expect(
+      loadConfig((name) => ({ ...settings, ...oidc, ADMIN_PASSWORD_LOGIN: 'false' })[name])
+        .passwordLogin,
+    ).toBe(false);
     expect(() => load({ ...oidc, ADMIN_OIDC_ISSUER: 'http://idp.example.test' })).toThrow(
       /ADMIN_OIDC_ISSUER/,
     );

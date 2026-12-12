@@ -114,37 +114,22 @@ describe('single sign-on client', () => {
 describe('single sign-on cookies', () => {
   const sessions = new Sessions({} as AdminStore, Buffer.alloc(32, 3));
 
-  it('round-trips the flow and the member and refuses tampering', () => {
+  it('round-trips the flow and refuses tampering', () => {
     const flow = { state: 's'.repeat(43), nonce: 'n'.repeat(43), verifier: 'v'.repeat(43) };
     const cookie = sessions.createOidcFlow(flow);
     expect(sessions.resolveOidcFlow(cookie)).toEqual(flow);
-    expect(sessions.resolveMember(cookie)).toBeNull();
     expect(sessions.resolveOidcFlow(cookie.replace('oidc:', 'oidc:9'))).toBeNull();
-    const member = sessions.createMember('jane@example.com');
-    expect(sessions.resolveMember(member)).toMatchObject({
-      admin: null,
-      member: 'jane@example.com',
-    });
-    expect(sessions.resolveOidcFlow(member)).toBeNull();
-    const [value, mac] = member.split('.');
-    const forged = value!.replace(/[^:]+$/, Buffer.from('eve@example.com').toString('base64url'));
-    expect(sessions.resolveMember(`${forged}.${mac}`)).toBeNull();
-    expect(sessions.resolveVisitor(member)).toBeNull();
+    expect(sessions.resolveVisitor(cookie)).toBeNull();
   });
 
-  it('expires the flow after 10 minutes and the member after 12 hours', () => {
+  it('expires the flow after 10 minutes', () => {
     vi.useFakeTimers();
     try {
       const flow = sessions.createOidcFlow({ state: 's', nonce: 'n', verifier: 'v' });
-      const member = sessions.createMember('jane@example.com');
       vi.advanceTimersByTime(10 * 60_000 - 1);
       expect(sessions.resolveOidcFlow(flow)).not.toBeNull();
       vi.advanceTimersByTime(1);
       expect(sessions.resolveOidcFlow(flow)).toBeNull();
-      vi.advanceTimersByTime(12 * 3_600_000 - 10 * 60_000 - 1);
-      expect(sessions.resolveMember(member)).not.toBeNull();
-      vi.advanceTimersByTime(1);
-      expect(sessions.resolveMember(member)).toBeNull();
     } finally {
       vi.useRealTimers();
     }

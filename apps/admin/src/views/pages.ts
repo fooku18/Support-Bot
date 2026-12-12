@@ -60,44 +60,57 @@ import {
 
 const DAY_MS = 86_400_000;
 
-export function loginPage(context: PageContext, bootstrap: boolean, sso = false): string {
+export function loginPage(
+  context: PageContext,
+  {
+    bootstrap = false,
+    sso,
+    passwordLogin,
+  }: { bootstrap?: boolean; sso: boolean; passwordLogin: boolean },
+): string {
   return page(
     'Sign in',
     context,
     html`${
-        sso
-          ? html`<div class="card">
-              <div class="card-b stack">
-                <div>
-                  <a class="button" href="/login/oidc"
-                    >${icon('login')}Sign in with single sign-on</a
-                  >
-                </div>
-                <p class="muted small">Administrators sign in with their account below.</p>
+      sso
+        ? html`<div class="card">
+            <div class="card-b stack">
+              <div>
+                <a class="button" href="/login/oidc">${icon('login')}Sign in with single sign-on</a>
               </div>
-            </div>`
-          : html``
-      }
-      <form class="card" method="post" action="/login">
-        <div class="card-b stack">
-          <label class="field"
-            >Name <input name="name" autocomplete="username" required autofocus
-          /></label>
-          <label class="field"
-            >Password
-            <input name="password" type="password" autocomplete="current-password" required
-          /></label>
-          <div><button type="submit">${icon('login')}Sign in</button></div>
-        </div>
-      </form>
-      ${
-        bootstrap
-          ? html`<p class="muted small">
-              No admin exists yet. Create the first one inside the container:
-              <code>node dist/cli.js create-admin &lt;name&gt;</code>
-            </p>`
-          : html``
-      }`,
+              ${
+                passwordLogin
+                  ? html`<p class="muted small">Password accounts sign in below.</p>`
+                  : html``
+              }
+            </div>
+          </div>`
+        : html``
+    }
+    ${
+      passwordLogin
+        ? html`<form class="card" method="post" action="/login">
+            <div class="card-b stack">
+              <label class="field"
+                >Name <input name="name" autocomplete="username" required autofocus
+              /></label>
+              <label class="field"
+                >Password
+                <input name="password" type="password" autocomplete="current-password" required
+              /></label>
+              <div><button type="submit">${icon('login')}Sign in</button></div>
+            </div>
+          </form>`
+        : html``
+    }
+    ${
+      bootstrap
+        ? html`<p class="muted small">
+            No admin exists yet. Create the first one inside the container:
+            <code>node dist/cli.js create-admin &lt;name&gt;</code>
+          </p>`
+        : html``
+    }`,
     { narrow: true },
   );
 }
@@ -1646,46 +1659,70 @@ ${prompt}</textarea>
   );
 }
 
-export function adminsPage(context: PageContext, admins: AdminUser[], selfId: number): string {
-  const rows = admins.map(
-    (row) =>
-      html`<div class="row">
-        <span class="row-ic">${initials(row.name)}</span>
-        <div class="row-main">
-          <div class="row-title">
-            ${row.name}${row.id === selfId ? html` <span class="tag set">You</span>` : ''}
-          </div>
-          <div class="row-meta"><span>Created ${time(row.createdAt)}</span></div>
+export function adminsPage(
+  context: PageContext,
+  accounts: AdminUser[],
+  selfId: number,
+  signIn: { ssoDomains: string[] | null; passwordLogin: boolean },
+): string {
+  const self = accounts.find((row) => row.id === selfId);
+  const rows = accounts.map((row) => {
+    const own = row.id === selfId;
+    const actions = own
+      ? []
+      : [
+          row.sso && !row.disabled
+            ? postButton(
+                `/admins/${row.id}/role`,
+                row.admin ? 'Remove admin' : 'Make admin',
+                context.csrf,
+                { admin: row.admin ? 'false' : 'true' },
+                'quiet',
+              )
+            : null,
+          postButton(
+            `/admins/${row.id}`,
+            row.disabled ? 'Enable' : 'Disable',
+            context.csrf,
+            { disabled: row.disabled ? 'false' : 'true' },
+            row.disabled ? 'primary' : 'quiet',
+            row.disabled
+              ? { icon: 'enable', iconOnly: true, tone: 'go' }
+              : { icon: 'disable', iconOnly: true, tone: 'stop' },
+          ),
+        ].filter((action) => action !== null);
+    return html`<div class="row">
+      <span class="row-ic">${initials(row.name)}</span>
+      <div class="row-main">
+        <div class="row-title">
+          ${row.name}${own ? html` <span class="tag set">You</span>` : ''}
         </div>
-        <div class="row-side">
-          ${row.disabled ? lamp('off', 'Disabled') : lamp('live', 'Active')}
+        <div class="row-meta">
+          <span
+            >${row.sso ? 'Single sign-on' : signIn.passwordLogin ? 'Password' : 'Password sign-in is off'}</span
+          >
+          <span
+            >${row.lastLoginAt === null ? 'Never signed in' : `Last signed in ${time(row.lastLoginAt)}`}</span
+          >
         </div>
-        <div class="row-actions">
-          ${
-            row.id === selfId
-              ? html``
-              : postButton(
-                  `/admins/${row.id}`,
-                  row.disabled ? 'Enable' : 'Disable',
-                  context.csrf,
-                  { disabled: row.disabled ? 'false' : 'true' },
-                  row.disabled ? 'primary' : 'quiet',
-                  row.disabled
-                    ? { icon: 'enable', iconOnly: true, tone: 'go' }
-                    : { icon: 'disable', iconOnly: true, tone: 'stop' },
-                )
-          }
-        </div>
-      </div>`,
-  );
-  return page(
-    'Accounts',
-    context,
-    html`<div class="list">${rows}</div>
-      <div class="split even">
-        <form class="card" method="post" action="/admins">
-          <div class="card-h"><h2>${icon('userPlus')}Add an admin</h2></div>
-          <div class="card-b stack">
+      </div>
+      <div class="row-side">
+        ${
+          row.disabled
+            ? lamp('off', 'Disabled')
+            : html`<span class="tag${row.admin ? ' set' : ''}"
+                >${row.admin ? 'Admin' : 'Member'}</span
+              >`
+        }
+      </div>
+      <div class="row-actions">${actions}</div>
+    </div>`;
+  });
+  const forms = [
+    signIn.passwordLogin
+      ? html`<details class="disclose">
+          <summary>${icon('userPlus')}Add a password account</summary>
+          <form class="stack" method="post" action="/admins">
             ${csrfField(context.csrf)}
             <label class="field">Name <input name="name" autocomplete="off" required /></label>
             <label class="field"
@@ -1697,12 +1734,14 @@ export function adminsPage(context: PageContext, admins: AdminUser[], selfId: nu
                 autocomplete="new-password"
                 required
             /></label>
-          </div>
-          <div class="card-f"><button type="submit">${icon('userPlus')}Add admin</button></div>
-        </form>
-        <form class="card" method="post" action="/admins/password">
-          <div class="card-h"><h2>${icon('tokens')}Change your password</h2></div>
-          <div class="card-b stack">
+            <div><button type="submit">${icon('userPlus')}Add admin</button></div>
+          </form>
+        </details>`
+      : null,
+    self !== undefined && !self.sso && signIn.passwordLogin
+      ? html`<details class="disclose">
+          <summary>${icon('tokens')}Change your password</summary>
+          <form class="stack" method="post" action="/admins/password">
             ${csrfField(context.csrf)}
             <label class="field"
               >Current password
@@ -1717,12 +1756,24 @@ export function adminsPage(context: PageContext, admins: AdminUser[], selfId: nu
                 autocomplete="new-password"
                 required
             /></label>
-          </div>
-          <div class="card-f">
-            <button type="submit" class="quiet">${icon('save')}Change password</button>
-          </div>
-        </form>
-      </div>`,
+            <div><button type="submit" class="quiet">${icon('save')}Change password</button></div>
+          </form>
+        </details>`
+      : null,
+  ].filter((form) => form !== null);
+  return page(
+    'Accounts',
+    context,
+    html`<p class="lead">
+        ${
+          signIn.ssoDomains === null
+            ? 'Single sign-on is off.'
+            : `Everyone from ${listed(signIn.ssoDomains)} who signs in with single sign-on gets a member account. Members change channels; admins also manage accounts, API tokens, connections and workspace defaults.`
+        }
+        Password sign-in is ${signIn.passwordLogin ? 'on' : 'off'}.
+      </p>
+      <div class="list">${rows}</div>
+      ${forms.length > 0 ? html`<section class="card"><div class="card-b">${forms}</div></section>` : ''}`,
     { section: 'admins' },
   );
 }

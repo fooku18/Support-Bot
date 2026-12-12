@@ -72,6 +72,7 @@ describe('channel webhooks', () => {
     config = {
       publicUrl: 'https://admin.example.com',
       uiLoginRequired: true,
+      passwordLogin: true,
       oidc: {
         issuer: 'https://accounts.example.com',
         clientId: 'client',
@@ -168,8 +169,8 @@ describe('channel webhooks', () => {
     const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
     return (login.headers.get('set-cookie') ?? '').split(';')[0]!;
   };
-  const member = (email: string) =>
-    `__Host-support_agent_member=${new Sessions(store, config.sessionKey).createMember(email)}`;
+  const member = async (email: string) =>
+    `__Host-support_agent_session=${await new Sessions(store, config.sessionKey).create(await store.ssoAccount(email))}`;
   const csrfOf = async (cookie: string) =>
     /name="csrf" value="([^"]+)"/.exec(await (await get(PAGE, cookie)).text())![1]!;
   const added = async (name = 'Alerts', enabled = true, channelId = CHANNEL) => {
@@ -230,7 +231,7 @@ describe('channel webhooks', () => {
   });
 
   it("checks a single sign-on member's channel membership on every write", async () => {
-    const cookie = member('jane@example.com');
+    const cookie = await member('jane@example.com');
     const csrf = await csrfOf(cookie);
     expect(await (await get(PAGE, cookie)).text()).not.toContain('name="creatorUserId"');
     const created = await form(
@@ -278,7 +279,7 @@ describe('channel webhooks', () => {
       ['sso:jane@example.com', 'webhook.create'],
     ]);
 
-    const stranger = member('sam@example.com');
+    const stranger = await member('sam@example.com');
     await form(HOOKS, { csrf: await csrfOf(stranger), name: 'X', instructions: 'Y' }, stranger);
     expect(await (await get(PAGE, stranger)).text()).toContain('No Slack account');
     expect(await store.listWebhooks(TEAM, CHANNEL)).toEqual([]);
