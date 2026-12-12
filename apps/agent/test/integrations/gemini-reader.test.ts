@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   publicWebUrl,
   readWebPage,
@@ -6,6 +6,13 @@ import {
   webReaderFromEnv,
   type WebReader,
 } from '../../src/integrations/web/gemini-reader.js';
+
+const sleep = vi.hoisted(() =>
+  vi.fn(async (_ms: number, _value?: unknown, options?: { signal?: AbortSignal }) =>
+    options?.signal?.throwIfAborted(),
+  ),
+);
+vi.mock('node:timers/promises', () => ({ setTimeout: sleep }));
 
 const KEY = 'reader-secret-key';
 const TARGET = new URL('https://docs.example.com/page');
@@ -264,6 +271,119 @@ describe('page reads', () => {
       expect((error as Error).message).toMatch(/question must not contain a URL/);
     }
     expect(f.seen).toHaveLength(0);
+  });
+
+  const refused = (status: number, retryAfter?: string) => () =>
+    new Response('{"error":{"message":"busy"}}', {
+      status,
+      ...(retryAfter === undefined ? {} : { headers: { 'retry-after': retryAfter } }),
+    });
+  const waits = () => sleep.mock.calls.map(([ms]) => ms);
+
+  it.each([429, 502, 503])('reads the page after a %i', async (status) => {
+    sleep.mockClear();
+    const replies = [refused(status), refused(status), () => json(answer('The port is 8123.'))];
+    const f = reader(() => replies.shift()!());
+    expect(await read(f.value)).toContain('The port is 8123.');
+    expect(f.seen).toHaveLength(3);
+    expect(waits()).toEqual([1000, 3000]);
+  });
+
+  it('gives up after two more attempts with the message of the last refusal', async () => {
+    sleep.mockClear();
+    const f = reader(refused(503));
+    await expect(read(f.value)).rejects.toThrow(
+      new WebReadError('the page reader refused the request (HTTP 503)'),
+    );
+    expect(f.seen).toHaveLength(3);
+    expect(waits()).toEqual([1000, 3000]);
+  });
+
+  it.each([400, 401, 404, 408, 500, 504])('does not retry a %i', async (status) => {
+    sleep.mockClear();
+    const f = reader(refused(status));
+    await expect(read(f.value)).rejects.toThrow(`HTTP ${status}`);
+    expect(f.seen).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a failed connection or an invalid answer', async () => {
+    sleep.mockClear();
+    const unreachable = reader(() => {
+      throw new TypeError('fetch failed');
+    });
+    await expect(read(unreachable.value)).rejects.toThrow('could not be reached');
+    expect(unreachable.seen).toHaveLength(1);
+    const invalid = reader(() => new Response('<html>'));
+    await expect(read(invalid.value)).rejects.toThrow('invalid answer');
+    expect(invalid.seen).toHaveLength(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('follows Retry-After only while it fits into the 45 seconds', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:00:00Z'), toFake: ['Date'] });
+    try {
+      for (const [header, wait] of [
+        ['30', 30_000],
+        ['Thu, 01 Jan 2026 00:00:20 GMT', 20_000],
+        ['0', 1000],
+        ['soon', 1000],
+      ] as const) {
+        sleep.mockClear();
+        const replies = [refused(429, header), () => json(answer('Fact.'))];
+        await read(reader(() => replies.shift()!()).value);
+        expect(waits()).toEqual([wait]);
+      }
+      for (const header of ['45', '120', 'Thu, 01 Jan 2026 00:01:00 GMT']) {
+        sleep.mockClear();
+        const f = reader(refused(429, header));
+        await expect(read(f.value)).rejects.toThrow('HTTP 429');
+        expect(f.seen).toHaveLength(1);
+        expect(sleep).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts no attempt that would end after 45 seconds', async () => {
+    const clock = vi.spyOn(performance, 'now');
+    try {
+      let now = 0;
+      clock.mockImplementation(() => now);
+      sleep.mockClear();
+      const f = reader(() => {
+        now += 44_500;
+        return refused(503)();
+      });
+      await expect(read(f.value)).rejects.toThrow('HTTP 503');
+      // 44.5 s + 1 s does not fit.
+      expect(f.seen).toHaveLength(1);
+      expect(sleep).not.toHaveBeenCalled();
+
+      now = 0;
+      const late = reader(() => {
+        now += 22_000;
+        return refused(503)();
+      });
+      await expect(read(late.value)).rejects.toThrow('HTTP 503');
+      // 22 s + 1 s fits, 44 s + 3 s does not.
+      expect(late.seen).toHaveLength(2);
+      expect(waits()).toEqual([1000]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('stops waiting for the next attempt when the run is cancelled', async () => {
+    sleep.mockClear();
+    const controller = new AbortController();
+    const f = reader(() => {
+      controller.abort(new Error('canceled'));
+      return refused(503)();
+    });
+    await expect(read(f.value, controller.signal)).rejects.toThrow('canceled');
+    expect(f.seen).toHaveLength(1);
   });
 
   it('stops when the run is cancelled', async () => {

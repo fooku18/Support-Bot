@@ -46,7 +46,7 @@ const MAX_RETRY_AFTER_MS = 30_000;
 const STATUS_RETRY_WINDOW_MS = 120_000;
 
 /** The wait a `Retry-After` header asks for (seconds or an HTTP date); 0 without a valid one. */
-function retryAfterMs(header: string | null) {
+export function retryAfterMs(header: string | null) {
   const value = header?.trim();
   if (!value) return 0;
   if (/^\d+$/.test(value)) return Number(value) * 1000;
