@@ -587,7 +587,9 @@ export class AdminStore {
         await this.run('DELETE FROM channel_new_threads WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_skills WHERE team_id = ?', teamId);
         await this.run('DELETE FROM skills WHERE team_id = ?', teamId);
-        await this.run('DELETE FROM cost_budgets WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM channel_budgets WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM workspace_budgets WHERE team_id = ?', teamId);
+        this.notify(['costs']);
         await this.run(
           'DELETE FROM tool_instance_status WHERE instance_id IN (SELECT id FROM tool_instances WHERE team_id = ?)',
           teamId,
@@ -659,8 +661,7 @@ export class AdminStore {
           'channel_skills',
           // Reports outlive the channel: they are feedback about the bot.
           'feedback_grants',
-          // The workspace budget (channel_id '') stays.
-          'cost_budgets',
+          'channel_budgets',
         ]) {
           await this.run(
             `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
@@ -668,6 +669,7 @@ export class AdminStore {
             channelId,
           );
         }
+        this.notify(['costs']);
         await this.run(
           "DELETE FROM channel_command_receipts WHERE team_id = ? AND channel_id = ? AND state IN ('pending','posting','uncertain')",
           teamId,
@@ -745,11 +747,14 @@ export class AdminStore {
 
   /** The monthly budget in cents of a workspace (`channelId` null) or a channel; null when none. */
   async budget(teamId: string, channelId: string | null): Promise<number | null> {
-    const row = await this.get(
-      'SELECT monthly_cents FROM cost_budgets WHERE team_id = ? AND channel_id = ?',
-      teamId,
-      channelId ?? '',
-    );
+    const row =
+      channelId === null
+        ? await this.get('SELECT monthly_cents FROM workspace_budgets WHERE team_id = ?', teamId)
+        : await this.get(
+            'SELECT monthly_cents FROM channel_budgets WHERE team_id = ? AND channel_id = ?',
+            teamId,
+            channelId,
+          );
     return row === undefined ? null : Number(row.monthly_cents);
   }
 
@@ -774,19 +779,30 @@ export class AdminStore {
       }
       const previous = await this.budget(teamId, channelId);
       if (previous === cents) return;
-      if (cents === null) {
+      if (cents === null && channelId === null) {
+        await this.run('DELETE FROM workspace_budgets WHERE team_id = ?', teamId);
+      } else if (cents === null) {
         await this.run(
-          'DELETE FROM cost_budgets WHERE team_id = ? AND channel_id = ?',
+          'DELETE FROM channel_budgets WHERE team_id = ? AND channel_id = ?',
           teamId,
-          channelId ?? '',
+          channelId,
+        );
+      } else if (channelId === null) {
+        await this.run(
+          `INSERT INTO workspace_budgets (team_id, monthly_cents, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT (team_id) DO UPDATE SET monthly_cents = excluded.monthly_cents,
+             updated_at = excluded.updated_at`,
+          teamId,
+          cents,
+          Date.now(),
         );
       } else {
         await this.run(
-          `INSERT INTO cost_budgets (team_id, channel_id, monthly_cents, updated_at) VALUES (?, ?, ?, ?)
+          `INSERT INTO channel_budgets (team_id, channel_id, monthly_cents, updated_at) VALUES (?, ?, ?, ?)
            ON CONFLICT (team_id, channel_id) DO UPDATE SET monthly_cents = excluded.monthly_cents,
              updated_at = excluded.updated_at`,
           teamId,
-          channelId ?? '',
+          channelId,
           cents,
           Date.now(),
         );
@@ -808,17 +824,8 @@ export class AdminStore {
    */
   async budgetStatus(teamId: string, channelId: string, now = Date.now()): Promise<BudgetStatus> {
     const month = budgetMonth(now);
-    const limits = await this.all(
-      "SELECT channel_id, monthly_cents FROM cost_budgets WHERE team_id = ? AND channel_id IN ('', ?)",
-      teamId,
-      channelId,
-    );
-    const limit = (scope: string) => {
-      const row = limits.find((entry) => String(entry.channel_id) === scope);
-      return row === undefined ? null : Number(row.monthly_cents);
-    };
-    const workspaceLimit = limit('');
-    const channelLimit = limit(channelId);
+    const workspaceLimit = await this.budget(teamId, null);
+    const channelLimit = await this.budget(teamId, channelId);
     let workspace: ScopeBudget | null = null;
     let channel: ScopeBudget | null = null;
     if (workspaceLimit !== null || channelLimit !== null) {
@@ -866,7 +873,9 @@ export class AdminStore {
   async budgetRows(now = Date.now()): Promise<BudgetRow[]> {
     const month = budgetMonth(now);
     const budgets = await this.all(
-      'SELECT team_id, channel_id, monthly_cents FROM cost_budgets ORDER BY team_id, channel_id',
+      `SELECT team_id, '' AS channel_id, monthly_cents FROM workspace_budgets
+       UNION ALL SELECT team_id, channel_id, monthly_cents FROM channel_budgets
+       ORDER BY team_id, channel_id`,
     );
     if (budgets.length === 0) return [];
     // Summed by the database per scope, like `budgetStatus`, so both agree to the microdollar.
@@ -875,7 +884,7 @@ export class AdminStore {
         `SELECT ${columns}, COALESCE(SUM(estimate_usd), 0) AS usd, COUNT(*) AS steps,
            COUNT(estimate_usd) AS priced
          FROM agent_step_estimates
-         WHERE team_id IN (SELECT team_id FROM cost_budgets) AND mode <> 'studio' AND day >= ? AND day < ?
+         WHERE team_id IN (SELECT team_id FROM workspace_budgets UNION SELECT team_id FROM channel_budgets) AND mode <> 'studio' AND day >= ? AND day < ?
          GROUP BY ${columns}`,
         month.from,
         month.until,

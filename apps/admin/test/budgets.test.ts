@@ -8,6 +8,7 @@ import {
   spentMicros,
 } from '../src/budgets.js';
 import type { CostStepRow } from '../src/costs.js';
+import type { SettingsDatabase } from '../src/database.js';
 import { AdminStore } from '../src/store.js';
 
 const TEAM = 'T0123456789';
@@ -228,13 +229,27 @@ describe('budget store', () => {
     }
   });
 
-  it('deletes budgets with their channel and workspace', async () => {
+  it('deletes budgets with their channel and workspace and tells Analytics', async () => {
     await store.setBudget('alice', TEAM, null, 100);
     await store.setBudget('alice', TEAM, ALERTS, 50);
+    await store.setBudget('alice', TEAM, TESTING, 0);
+    const topics: string[][] = [];
+    store.onCommitted = (changed) => topics.push(changed);
     await store.deleteChannel('alice', TEAM, ALERTS);
+    expect(topics.flat()).toContain('costs');
     expect(await store.budget(TEAM, ALERTS)).toBeNull();
     expect(await store.budget(TEAM, null)).toBe(100);
+    // An older image deletes only the channel row; the database drops its budget.
+    const database = (store as unknown as { database: SettingsDatabase }).database;
+    await database.query(
+      'DELETE FROM channels WHERE team_id = ? AND channel_id = ?',
+      TEAM,
+      TESTING,
+    );
+    expect(await store.budget(TEAM, TESTING)).toBeNull();
+    topics.length = 0;
     await store.deleteInstallation('alice', TEAM);
+    expect(topics.flat()).toContain('costs');
     expect(await store.budget(TEAM, null)).toBeNull();
   });
 });

@@ -19,7 +19,8 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0022-cost-budgets',
   ];
   await db.transaction(async () => {
-    await db.exec('DROP TABLE cost_budgets');
+    await db.exec('DROP TABLE channel_budgets');
+    await db.exec('DROP TABLE workspace_budgets');
     await db.exec('DROP TABLE feedback_reports');
     await db.exec('DROP TABLE feedback_grants');
     await db.exec('ALTER TABLE answer_feedback DROP COLUMN reason');
