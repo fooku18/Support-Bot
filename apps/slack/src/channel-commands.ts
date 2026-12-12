@@ -50,14 +50,23 @@ export class CommandError extends Error {
   }
 }
 export class CommandClient {
+  /**
+   * `adapterToken` proves that a request comes from the adapter: the admin
+   * takes a Slack user's identity only from the holder of that credential.
+   */
   constructor(
     private readonly url: string,
     private readonly token: string,
+    private readonly adapterToken: string,
   ) {}
   async request<T>(route: string, body: unknown, timeout = 2000): Promise<T> {
     const response = await fetch(`${this.url}/internal/channel-commands/${route}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        'x-support-agent-adapter-token': this.adapterToken,
+        'content-type': 'application/json',
+      },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeout),
     });

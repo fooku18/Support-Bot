@@ -313,6 +313,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   const admin = new CommandClient(
     privateUrl(required(env, 'ADMIN_URL')),
     required(env, 'ADMIN_INTERNAL_TOKEN'),
+    required(env, 'ADMIN_ADAPTER_TOKEN'),
   );
   const commands = new ChannelCommandHandler(admin, installations, (message) => log.warn(message));
   const pending = new Set<Promise<unknown>>();

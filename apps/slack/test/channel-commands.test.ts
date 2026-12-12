@@ -38,7 +38,7 @@ function setup() {
     },
     slack: { webClient, receiptWebClient: webClient },
   } as unknown as Installation;
-  const client = new CommandClient('http://unused', 'synthetic');
+  const client = new CommandClient('http://unused', 'synthetic', 'synthetic-adapter');
   const request = vi.spyOn(client, 'request');
   const handler = new ChannelCommandHandler(client, { get: () => installation }, vi.fn());
   const event = {
@@ -224,7 +224,7 @@ describe('private Configure and deterministic routing', () => {
     const { installation, webClient } = setup();
     const warn = vi.fn();
     const handler = new ChannelCommandHandler(
-      new CommandClient('http://unused', 'synthetic'),
+      new CommandClient('http://unused', 'synthetic', 'synthetic-adapter'),
       { get: () => installation },
       warn,
     );

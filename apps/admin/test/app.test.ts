@@ -3724,7 +3724,11 @@ describe('admin app', () => {
       const vote = (userId: string, value: string, extra: Record<string, unknown> = {}) =>
         fetch(`${base}/internal/channel-commands/feedback`, {
           method: 'POST',
-          headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+          headers: {
+            authorization: `Bearer ${INTERNAL}`,
+            'x-support-agent-adapter-token': ADAPTER,
+            'content-type': 'application/json',
+          },
           body: JSON.stringify({
             teamId: 'T0TEAM1',
             channelId: 'C0GENERAL',
@@ -3748,6 +3752,17 @@ describe('admin app', () => {
           })
         ).status,
       ).toBe(401);
+      // The internal token alone cannot act for a Slack user.
+      for (const route of ['feedback', 'execute', 'feedback-report'])
+        expect(
+          (
+            await fetch(`${base}/internal/channel-commands/${route}`, {
+              method: 'POST',
+              headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+              body: JSON.stringify({ teamId: 'T0TEAM1', userId: 'U0ALICE' }),
+            })
+          ).status,
+        ).toBe(403);
       expect((await vote('U0BOB', 'maybe')).status).toBe(400);
       expect((await vote('U0BOB', 'up', { answerTs: 'x' })).status).toBe(400);
       expect(await store.answerFeedback()).toEqual([
@@ -3775,7 +3790,11 @@ describe('admin app', () => {
     const command = (route: string, body: Record<string, unknown>) =>
       fetch(`${base}/internal/channel-commands/${route}`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+        headers: {
+          authorization: `Bearer ${INTERNAL}`,
+          'x-support-agent-adapter-token': ADAPTER,
+          'content-type': 'application/json',
+        },
         body: JSON.stringify({ teamId: 'T0TEAM1', ...body }),
       });
     const signIn = async (name: string, admin: boolean): Promise<string> => {
@@ -3882,7 +3901,11 @@ describe('admin app', () => {
     const command = (route: string, body: Record<string, unknown>) =>
       fetch(`${base}/internal/channel-commands/${route}`, {
         method: 'POST',
-        headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+        headers: {
+          authorization: `Bearer ${INTERNAL}`,
+          'x-support-agent-adapter-token': ADAPTER,
+          'content-type': 'application/json',
+        },
         body: JSON.stringify({ teamId: 'T0TEAM1', userId: 'U0ALICE', ...body }),
       });
     const grantFor = async (ts: number): Promise<string> => {

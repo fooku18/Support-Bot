@@ -10,7 +10,8 @@ import { ChannelCommands, FEEDBACK_EXPIRED, type CommandSource } from './channel
  *   the runner and the tool runtimes on the frontend network only; requests
  *   that came through a proxy are refused. Tool credentials leave the service
  *   only through the audited `/internal/tool-instances/<id>/secret`.
- *   The runner posts the cost ledger to `/internal/costs`.
+ *   The runner posts the cost ledger to `/internal/costs`. Routes that act
+ *   for a Slack user also need the adapter credential (`ADMIN_ADAPTER_TOKEN`).
  * - Everything else is reached through the reverse proxy and requires
  *   `X-Forwarded-Proto: https`: the login form, the Slack OAuth
  *   callback, the session-cookie UI (CSRF token on every form), and the
@@ -675,6 +676,19 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'POST' && req.path.startsWith('/internal/channel-commands/')) {
       const b = req.body;
       const route = req.path.slice('/internal/channel-commands/'.length);
+      // These routes act for a Slack user, whose identity only the adapter
+      // knows: other holders of the internal token must not choose one.
+      if (
+        ['execute', 'open', 'save', 'feedback-open', 'feedback-report', 'feedback'].includes(route)
+      ) {
+        const adapter = req.headers['x-support-agent-adapter-token'];
+        if (
+          !config.adapterToken ||
+          typeof adapter !== 'string' ||
+          !safeEqual(adapter, config.adapterToken)
+        )
+          throw new HttpError(403, 'adapter credential required');
+      }
       if (['execute', 'open', 'save', 'feedback-open', 'feedback-report'].includes(route)) {
         const team = String(b.teamId),
           actor = String(b.userId);
