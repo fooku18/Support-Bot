@@ -127,6 +127,59 @@ describe('analytics page', () => {
     expect(body).not.toContain('nput tokens');
   });
 
+  it('lists the month budgets with exact percentages, coverage and a capped figure', async () => {
+    const view = await loadAnalytics(store, analyticsFilter());
+    const row = (channelId: string | null, limitCents: number, spentMicros: number, steps = 2) => ({
+      teamId: TEAM,
+      channelId,
+      label: channelId === null ? 'Fixture (workspace)' : `#${channelId}`,
+      limitCents,
+      spentMicros,
+      steps,
+      pricedSteps: 2,
+      exhausted: spentMicros >= limitCents * 10_000,
+    });
+    const page = analyticsPage(
+      { adminName: 'alice', csrf: 'token' },
+      {
+        view,
+        tab: 'overview',
+        channels: CHANNELS,
+        feedback: [],
+        reports: [],
+        ledger: {
+          requestRows: 0,
+          lastReceivedAt: null,
+          firstDay: null,
+          instances: [],
+          retentionDays: 400,
+        },
+        budgets: [
+          row(null, 100, 290_000),
+          row(ALERTS, 29, 290_000),
+          row(TESTING, 0, 0, 5),
+          row(UNSAVED, 1, 1_000_000),
+        ],
+        now: NOW,
+      },
+    ).replace(/\s+/g, ' ');
+    expect(page).toContain("This month's budgets");
+    expect(page).toContain('2026-11 (UTC)');
+    const panel = page.slice(page.indexOf('id="budgets"'));
+    const rows = panel.slice(0, panel.indexOf('</tbody>')).split('<tr>').slice(-4);
+    // 290000 / 1000000 * 100 is 28.999999999999996 in floats; the page shows 29%.
+    expect(rows[0]).toContain('>29%<');
+    expect(rows[0]).toContain('Open');
+    expect(rows[1]).toContain('>100%<');
+    expect(rows[1]).toContain('Used up');
+    expect(rows[2]).toContain('2 of 5 steps priced');
+    expect(rows[2]).toContain('>100%<');
+    expect(rows[2]).toContain('Used up');
+    expect(rows[3]).toContain('>999%<');
+    expect(rows[3]).toContain('width:100%');
+    expect(render(view, 'overview')).not.toContain("This month's budgets");
+  });
+
   it('badges a test channel and keeps the filters in every link and form control', async () => {
     const body = render(
       await seeded({ includeTests: true, channel: { teamId: TEAM, channelId: TESTING } }),

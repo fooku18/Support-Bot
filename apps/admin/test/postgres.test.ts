@@ -368,30 +368,48 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       ).toMatchObject([{ ...testChannel, isTest: true, runs: 1, cost: { usd: 2 } }]);
 
       // Budgets: PostgreSQL sums 0.1 + 0.19 to the same microdollars as SQLite.
-      const month = Date.UTC(2026, 9, 20);
-      const budgetSteps = [0.1, 0.19].map((estimateUsd, index) => ({
+      // Each case has a month to itself, so only its own steps count.
+      const budgetStep = (index: number, completedAt: number, estimateUsd: number) => ({
         ...batch.steps[0]!,
         id: `00000000-0000-4000-8000-00000000010${index}`,
-        completedAt: month,
+        completedAt,
         runId: `budget-run-${index}`,
         estimateUsd,
-      }));
-      await store.recordCostRows({ requests: [], steps: budgetSteps });
+      });
+      const exact = Date.UTC(2027, 2, 20);
+      const below = Date.UTC(2027, 3, 20);
+      await store.recordCostRows({
+        requests: [],
+        steps: [
+          budgetStep(0, exact, 0.1),
+          budgetStep(1, exact, 0.19),
+          budgetStep(2, below, 1.149999),
+        ],
+      });
       const versionBefore = (await peer.currentDocument())?.version;
-      await store.setBudget(actor, teamId, channelId, 30);
+      await store.setBudget(actor, teamId, channelId, 29);
       await peer.setBudget(actor, teamId, null, 100_000);
-      expect(await peer.budgetStatus(teamId, channelId, month)).toMatchObject({
-        month: '2026-10',
-        channel: { limitCents: 30, spentMicros: 302_000, steps: 3, pricedSteps: 3 },
-        workspace: { limitCents: 100_000 },
+      expect(await peer.budgetStatus(teamId, channelId, exact)).toMatchObject({
+        month: '2027-03',
+        channel: { limitCents: 29, spentMicros: 290_000, steps: 2, pricedSteps: 2 },
+        workspace: { limitCents: 100_000, spentMicros: 290_000 },
         exhausted: 'channel',
       });
-      await peer.setBudget(actor, teamId, channelId, 31);
-      expect((await store.budgetStatus(teamId, channelId, month)).exhausted).toBeNull();
+      expect(await peer.budgetRows(exact)).toMatchObject([
+        { teamId, channelId: null, limitCents: 100_000, spentMicros: 290_000, exhausted: false },
+        { teamId, channelId, limitCents: 29, spentMicros: 290_000, exhausted: true },
+      ]);
+      await peer.setBudget(actor, teamId, channelId, 115);
+      expect(await store.budgetStatus(teamId, channelId, below)).toMatchObject({
+        channel: { spentMicros: 1_149_999 },
+        exhausted: null,
+      });
+      await peer.setBudget(actor, teamId, channelId, 30);
+      expect((await store.budgetStatus(teamId, channelId, exact)).exhausted).toBeNull();
       expect((await peer.currentDocument())?.version).toBe(versionBefore);
       await store.setBudget(actor, teamId, channelId, null);
       await store.setBudget(actor, teamId, null, null);
-      expect(await peer.budgetRows(month)).toEqual([]);
+      expect(await peer.budgetRows(exact)).toEqual([]);
 
       await verifyMcpRelations(store);
       const finalDocument = await store.currentDocument();

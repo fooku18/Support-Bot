@@ -15,14 +15,16 @@ export class BudgetInputError extends Error {
 
 /**
  * A budget in USD as an admin types it (`50`, `50.5`, `50.00`) to integer cents,
- * without floating point. Blank or `null` clears the budget. `0` is a budget that
+ * without floating point. Only `null` or a blank string clears the budget. `0` is a budget that
  * is used up at once.
  */
 export function parseBudgetUsd(value: unknown): number | null {
-  if (value === null || value === undefined) return null;
+  if (value === null) return null;
   if (typeof value !== 'string') throw new BudgetInputError('monthlyUsd must be a string or null');
-  const text = value.trim().replace(/^\$/, '');
-  if (text === '') return null;
+  // Blank clears; only an explicit blank does, never a lone currency sign.
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  const text = trimmed.replace(/^\$/, '');
   const match = USD.exec(text);
   if (match === null) {
     throw new BudgetInputError('monthlyUsd must be a USD amount with at most two decimals');

@@ -32,9 +32,11 @@ describe('budget amounts', () => {
     expect(parseBudgetUsd('')).toBeNull();
     expect(parseBudgetUsd('  ')).toBeNull();
     expect(parseBudgetUsd(null)).toBeNull();
-    for (const bad of ['-1', '1.234', '1,000', 'ten', '1e3', '1000000.01', '.5']) {
+    for (const bad of ['-1', '1.234', '1,000', 'ten', '1e3', '1000000.01', '.5', '$', ' $ ']) {
       expect(() => parseBudgetUsd(bad), bad).toThrow(BudgetInputError);
     }
+    // A missing field never clears a budget by accident.
+    expect(() => parseBudgetUsd(undefined)).toThrow(BudgetInputError);
     expect(() => parseBudgetUsd(50)).toThrow(BudgetInputError);
   });
 

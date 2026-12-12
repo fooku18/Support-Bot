@@ -470,8 +470,7 @@ function budgetsPanel(rows: Array<BudgetRow & { label: string }>, now: number): 
         <tbody>
           ${rows.map((row) => {
             const spent = row.spentMicros / 1_000_000;
-            const used =
-              row.limitCents === 0 ? 100 : (row.spentMicros / (row.limitCents * 10_000)) * 100;
+            const used = row.limitCents === 0 ? 100 : row.spentMicros / (row.limitCents * 100);
             return html`<tr>
               <td>
                 <span

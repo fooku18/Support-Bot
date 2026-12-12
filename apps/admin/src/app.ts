@@ -62,6 +62,7 @@ import {
   type AdminStore,
   type AdminUser,
   type AnswerVote,
+  type Channel,
   type Installation,
   type ToolInstance,
   type ToolStatusReport,
@@ -662,26 +663,36 @@ export function createApp(deps: AppDeps): AdminApp {
   };
 
   /** Analytics names a budget by its channel or workspace. */
-  const budgetLabels = async (rows: BudgetRow[]) =>
-    Promise.all(
-      rows.map(async (row) => {
-        const name =
-          row.channelId === null
-            ? (await store.installation(row.teamId))?.teamName
-            : (await store.channel(row.teamId, row.channelId))?.name;
-        return {
-          ...row,
-          label:
-            row.channelId === null
-              ? name
-                ? `${name} (workspace)`
-                : 'Workspace'
-              : name
-                ? `#${name}`
-                : row.channelId,
-        };
-      }),
+  /** Budget rows named for the page, from names the page already loaded. */
+  const budgetLabels = async (rows: BudgetRow[], channels: Channel[]) => {
+    if (rows.length === 0) return [];
+    const teams = new Map(
+      (await store.listInstallations()).map((installation) => [
+        installation.teamId,
+        installation.teamName,
+      ]),
     );
+    const names = new Map(
+      channels.map((channel) => [`${channel.teamId}/${channel.channelId}`, channel.name]),
+    );
+    return rows.map((row) => {
+      const name =
+        row.channelId === null
+          ? teams.get(row.teamId)
+          : names.get(`${row.teamId}/${row.channelId}`);
+      return {
+        ...row,
+        label:
+          row.channelId === null
+            ? name
+              ? `${name} (workspace)`
+              : 'Workspace'
+            : name
+              ? `#${name}`
+              : row.channelId,
+      };
+    });
+  };
 
   // -- internal API ----------------------------------------------------------
 
@@ -2312,6 +2323,9 @@ export function createApp(deps: AppDeps): AdminApp {
         ? Number(req.query.get('reports'))
         : 0;
       const reports = await store.feedbackReports(REPORTS_PAGE + 1, offset);
+      // One clock for the panel's month and its label, and budgets only where they show.
+      const now = Date.now();
+      const channels = await store.listChannels();
       htmlPage(
         res,
         analyticsPage(
@@ -2319,7 +2333,7 @@ export function createApp(deps: AppDeps): AdminApp {
           {
             view: await loadAnalytics(store, filter),
             tab,
-            channels: await store.listChannels(),
+            channels,
             feedback: await store.answerFeedback(),
             reports: reports.slice(0, REPORTS_PAGE),
             reportPage: { offset, size: REPORTS_PAGE, more: reports.length > REPORTS_PAGE },
@@ -2327,8 +2341,9 @@ export function createApp(deps: AppDeps): AdminApp {
               ...(await store.costLedgerStatus()),
               retentionDays: config.costRetentionDays,
             },
-            budgets: await budgetLabels(await store.budgetRows()),
-            now: Date.now(),
+            budgets:
+              tab === 'overview' ? await budgetLabels(await store.budgetRows(now), channels) : [],
+            now,
           },
           live,
         ),
