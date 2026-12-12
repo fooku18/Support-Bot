@@ -66,6 +66,34 @@ async function setup(dbPath = ':memory:') {
     },
   };
 }
+describe('channel configuration editor', () => {
+  it('saves a session opened before a tools-only Save of the channel page', async () => {
+    const { store, open, save } = await setup();
+    const draft = await open();
+    const { instance } = await store.createToolInstance('test', 'T1', {
+      kind: 'webSearch',
+      label: 'Search',
+    });
+    expect(
+      await store.saveChannelForm(
+        'test',
+        'T1',
+        'C1',
+        {
+          fingerprint: (await store.channelSettings('T1', 'C1')).fingerprint,
+          settings: {},
+          kinds: { webSearch: { wanted: instance.id, shown: null } },
+        },
+        null,
+      ),
+    ).toBe(true);
+    expect((await save(draft.session)).changed).toBe(true);
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      model: 'opus',
+      prompt: 'Use TypeScript.',
+    });
+  });
+});
 describe('channel command grammar', () => {
   it('accepts only a trailing Slack app attribution on help questions', () => {
     const suffix = '\n*Sent using* <@UAPP>';
@@ -83,7 +111,7 @@ describe('channel command grammar', () => {
     expect(first.body).toContain('chart');
     expect(first.body).toMatch(/unavailable here: .*Web search/i);
     expect(first.body).toContain(
-      "Ask a settings admin to assign a ready tool on this channel's Tools page in the settings console.",
+      "Ask a settings admin to assign a ready tool on this channel's page in the settings console.",
     );
     await commands.reportReceipt(first.id, first.lease, 'delivered', '1792940000.123456');
     const { instance } = await store.createToolInstance('test', 'T1', {

@@ -71,8 +71,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 1. In Slack, a channel member invites the bot with `/invite @<bot name>`.
    The invitation turns the channel on: the bot answers every member of the
    channel from then on and posts one welcome message that mentions the
-   inviter and, with `ADMIN_PUBLIC_URL` set, links to the channel's **Tools**
-   page. The audit log records
+   inviter and, with `ADMIN_PUBLIC_URL` set, links to the channel's page. The audit log records
    `channel.enable` by `slack:<team>/<inviter>`.
 2. A channel shared beyond the workspace (Slack Connect or across an
    organization) is never turned on or off by an invitation. If it is off,
@@ -82,13 +81,20 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    channel off or back on. Switching a channel off keeps the bot in it, so
    only an invitation after the bot was removed turns a channel that is not
    shared on again.
-3. Open the channel (its **Tools** page) and assign the tool instances it needs,
-   one per kind. Instances are created on the workspace's **Connections** page.
-   Without tools the bot answers from the thread and its instructions only.
-4. On the same page, change the model, the channel prompt or **Answers
-   without a mention** if the defaults do not fit: automatic thread replies
-   are on, and answering every new thread is off.
-5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready instance on the channel’s **Tools** page in the settings console.
+3. Open the channel. Its page is one form with one **Save changes**: **When
+   the assistant answers** (automatic thread replies are on, answering every
+   new message is off), **What the assistant can use** (tick a connection per
+   kind and the MCP servers it needs; a kind with several connections offers
+   a list), **Instructions** and **Model**. Connections are created on the
+   workspace's **Connections** page. Without tools the bot answers from the
+   thread and its instructions only. A Save that someone else's change
+   overtook shows the page again with your input and the current values;
+   check it and save again. Only what you changed is written, so a tool
+   someone assigned meanwhile stays.
+4. The same page holds the channel's webhooks, **Turn off** or **Turn on**,
+   **Mark as test channel**, and for administrators **Reset channel**, each
+   with its own button outside the Save.
+5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready connection on the channel’s page in the settings console.
 
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that
@@ -224,8 +230,8 @@ unpriced. The estimate excludes the Slack reply decider and model-backed tools.
 Mastra Studio shows the sum for a fully priced generation when diagnostics are
 enabled.
 
-To keep a channel used for trials out of the figures, mark it on
-**Workspaces → \<workspace\> → Channels** with **Mark as test channel**. Analytics
+To keep a channel used for trials out of the figures, mark it on its page
+under **Workspaces → \<workspace\> → Channels** with **Mark as test channel**. Analytics
 leaves test channels out unless **Include test channels** is on or the channel
 itself is chosen. The mark is available for a saved channel, is written to the
 audit log, changes no configuration version and stays when the channel is

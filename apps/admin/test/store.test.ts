@@ -353,3 +353,230 @@ describe('admin store tool notes', () => {
     await store.close();
   });
 });
+
+describe('admin store channel form', () => {
+  const team = 'T0TEAM1',
+    channel = 'C0CHAN1';
+  const stores: AdminStore[] = [];
+  afterEach(async () => {
+    await Promise.all(stores.splice(0).map((store) => store.close()));
+  });
+  const open = async () => {
+    const store = await AdminStore.open({ path: ':memory:' }, KEY);
+    stores.push(store);
+    await configure(store);
+    return store;
+  };
+  const tool = async (store: AdminStore, kind: string, label = kind) =>
+    (await store.createToolInstance('test', team, { kind, label })).instance.id;
+  const server = async (store: AdminStore, slug: string) => {
+    await store.mcp.switch('test', true);
+    return (
+      await store.mcp.create('test', team, {
+        slug,
+        label: slug,
+        endpoint: 'https://example.invalid/mcp',
+        token: 'synthetic-fixture-token',
+      })
+    ).id;
+  };
+  const fingerprints = async (store: AdminStore) => ({
+    fingerprint: (await store.channelSettings(team, channel)).fingerprint,
+    mcp: (await store.mcp.assignmentView(team, channel)).fingerprint,
+  });
+  const snapshot = async (store: AdminStore) => ({
+    version: (await store.currentDocument())!.version,
+    audit: (await store.listAudit(1000)).length,
+    prompt: await store.promptAssignment(team, channel),
+    tools: await store.listChannelTools(team, channel),
+    mcp: await store.mcp.assignments(team, channel),
+  });
+
+  it('saves instructions, a tool and an MCP server in one call as two config versions', async () => {
+    const store = await open();
+    const search = await tool(store, 'webSearch');
+    const docs = await server(store, 'docs');
+    const before = await snapshot(store);
+    const { fingerprint, mcp } = await fingerprints(store);
+    expect(
+      await store.saveChannelForm(
+        'test',
+        team,
+        channel,
+        {
+          fingerprint,
+          settings: { prompt: 'Be brief.' },
+          kinds: { webSearch: { wanted: search, shown: null } },
+          mcp: { ids: [docs], fingerprint: mcp },
+        },
+        null,
+      ),
+    ).toBe(true);
+    expect(await snapshot(store)).toMatchObject({
+      version: before.version + 2,
+      audit: before.audit + 2,
+      prompt: 'Be brief.',
+      tools: [{ kind: 'webSearch', instanceId: search }],
+      mcp: [docs],
+    });
+  });
+
+  it('refuses each stale fingerprint and writes nothing', async () => {
+    const store = await open();
+    const search = await tool(store, 'webSearch');
+    const docs = await server(store, 'docs');
+    const stale = await fingerprints(store);
+    const save = (input: { fingerprint: string; mcp: string }) =>
+      store.saveChannelForm(
+        'test',
+        team,
+        channel,
+        {
+          fingerprint: input.fingerprint,
+          settings: { prompt: 'Mine.' },
+          kinds: { webSearch: { wanted: search, shown: null } },
+          mcp: { ids: [docs], fingerprint: input.mcp },
+        },
+        null,
+      );
+    await store.setChannelSettings(
+      'other',
+      team,
+      channel,
+      stale.fingerprint,
+      { newThreads: true },
+      null,
+    );
+    let before = await snapshot(store);
+    await expect(save({ ...stale, mcp: (await fingerprints(store)).mcp })).rejects.toMatchObject({
+      status: 409,
+      message: 'Someone changed this channel while you edited.',
+    });
+    expect(await snapshot(store)).toEqual(before);
+    const current = await fingerprints(store);
+    await store.mcp.assign('other', team, channel, [docs], current.mcp);
+    before = await snapshot(store);
+    await expect(save(current)).rejects.toMatchObject({ status: 409 });
+    expect(await snapshot(store)).toEqual(before);
+  });
+
+  it('rolls back the instructions when the MCP selection is refused', async () => {
+    const store = await open();
+    await server(store, 'docs');
+    const before = await snapshot(store);
+    const { fingerprint, mcp } = await fingerprints(store);
+    await expect(
+      store.saveChannelForm(
+        'test',
+        team,
+        channel,
+        {
+          fingerprint,
+          settings: { prompt: 'Lost.' },
+          kinds: {},
+          mcp: { ids: ['nope'], fingerprint: mcp },
+        },
+        null,
+      ),
+    ).rejects.toThrow('invalid server selection');
+    expect(await snapshot(store)).toEqual(before);
+  });
+
+  it('writes nothing for an unchanged save, and unticks the last MCP server', async () => {
+    const store = await open();
+    const search = await tool(store, 'webSearch');
+    const docs = await server(store, 'docs');
+    await store.assignTool('test', team, channel, 'webSearch', search);
+    await store.mcp.assign('test', team, channel, [docs], (await fingerprints(store)).mcp);
+    await store.setChannelSettings(
+      'test',
+      team,
+      channel,
+      (await fingerprints(store)).fingerprint,
+      { prompt: 'Same.' },
+      null,
+    );
+    const before = await snapshot(store);
+    const unchanged = async (ids: string[]) => {
+      const { fingerprint, mcp } = await fingerprints(store);
+      return await store.saveChannelForm(
+        'test',
+        team,
+        channel,
+        {
+          fingerprint,
+          settings: { prompt: 'Same.', autoReplies: true, newThreads: false },
+          kinds: { webSearch: { wanted: search, shown: search } },
+          mcp: { ids, fingerprint: mcp },
+        },
+        null,
+      );
+    };
+    expect(await unchanged([docs])).toBe(false);
+    expect(await snapshot(store)).toEqual(before);
+    expect(await unchanged([])).toBe(true);
+    expect(await store.mcp.assignments(team, channel)).toEqual([]);
+    expect(await store.listChannelTools(team, channel)).toEqual(before.tools);
+  });
+
+  it('keeps a turned-off assigned connection on an instructions-only save', async () => {
+    const store = await open();
+    const fetch = await tool(store, 'webFetch');
+    await store.assignTool('test', team, channel, 'webFetch', fetch);
+    await store.updateToolInstance('test', fetch, { status: 'disabled' });
+    for (const kinds of [{}, { webFetch: { wanted: fetch, shown: fetch } }]) {
+      await store.saveChannelForm(
+        'test',
+        team,
+        channel,
+        {
+          fingerprint: (await fingerprints(store)).fingerprint,
+          settings: { prompt: `Prompt ${Object.keys(kinds).length}.` },
+          kinds,
+        },
+        null,
+      );
+      expect(await store.listChannelTools(team, channel)).toMatchObject([
+        { kind: 'webFetch', instanceId: fetch },
+      ]);
+    }
+  });
+
+  it('does not revert a tool someone assigned after the page was shown', async () => {
+    const store = await open();
+    const first = await tool(store, 'webFetch', 'First');
+    const second = await tool(store, 'webFetch', 'Second');
+    const search = await tool(store, 'webSearch');
+    const { fingerprint } = await fingerprints(store);
+    await store.assignTool('other', team, channel, 'webFetch', first);
+    await store.saveChannelForm(
+      'test',
+      team,
+      channel,
+      {
+        fingerprint,
+        settings: {},
+        kinds: {
+          webFetch: { wanted: null, shown: null },
+          webSearch: { wanted: search, shown: null },
+        },
+      },
+      null,
+    );
+    expect(await store.listChannelTools(team, channel)).toMatchObject([
+      { kind: 'webFetch', instanceId: first },
+      { kind: 'webSearch', instanceId: search },
+    ]);
+    await store.saveChannelForm(
+      'test',
+      team,
+      channel,
+      { fingerprint, settings: {}, kinds: { webFetch: { wanted: second, shown: null } } },
+      null,
+    );
+    expect(await store.listChannelTools(team, channel)).toMatchObject([
+      { kind: 'webFetch', instanceId: second },
+      { kind: 'webSearch', instanceId: search },
+    ]);
+  });
+});

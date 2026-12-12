@@ -240,6 +240,15 @@ text-decoration:none;font-size:13px;font-weight:500;border-radius:6px}
 .ph-sub{margin-top:4px;color:var(--text-2);font-size:13px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .ph-actions{display:flex;gap:8px;flex-wrap:wrap}
 .lead{color:var(--text-2);font-size:14px;margin:0 0 16px}
+.choices{display:grid;gap:14px 24px;padding:14px}
+.choice{display:grid;grid-template-columns:18px minmax(0,1fr);gap:0 10px;align-items:start}
+.choice>input[type=checkbox]{margin-top:2px}
+.choice-main{grid-column:2;display:grid;gap:2px;font-size:13px;font-weight:400;color:var(--text-2)}
+.choice-main select{margin-top:6px}
+.choice-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--text)}
+.choice-problem{color:var(--err)}
+.savebar{position:sticky;bottom:0;z-index:1;display:flex;justify-content:flex-end;padding:12px 0;margin:0 0 16px;
+background:var(--bg);border-top:1px solid var(--border)}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto;scrollbar-width:none}
 .mcp-mode{display:flex;gap:14px;align-items:center;margin:0;border:1px solid var(--border);border-radius:8px;padding:8px 12px}.mcp-mode legend{font-size:13px;color:var(--text-2)}.mcp-permissions .row-main{display:grid;justify-items:start;gap:4px}
 .mcp-permissions:has(input[value="auto"]:checked) .mcp-custom,.mcp-permissions:has(input[value="custom"]:checked) .mcp-auto{display:none}
@@ -513,6 +522,7 @@ dialog.palette{margin-top:12vh}
 .row-pick select{flex:0 0 290px}
 .split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
 .split.even{grid-template-columns:1fr 1fr}
+.choices:not(.one){grid-template-columns:1fr 1fr}
 .main{padding:32px 40px 64px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

@@ -3,6 +3,7 @@
 import { MODEL_EFFORTS } from '../generated/model-catalog.js';
 import { isLegacyWebSearch, LEGACY_WEB_SEARCH_DETAIL, type CompiledDocument } from '../compile.js';
 import { utcDay, type CostAggregate, type CostsView } from '../costs.js';
+import { readinessMessage } from '../mcp-readiness.js';
 import type { Listing, SlackChannel } from '../slack.js';
 import type {
   AdminUser,
@@ -47,6 +48,7 @@ import {
   type PageOptions,
   type Raw,
 } from './html.js';
+import { currentStatus, type McpDetail } from './mcp.js';
 
 const DAY_MS = 86_400_000;
 
@@ -355,19 +357,36 @@ export function channelsPage(
   );
 }
 
-/** The channel page header: name and privacy. */
-function channelOptions(installation: Installation, channel: Channel): PageOptions {
+/** The channel page header: name, on or off, and the switch. */
+function channelOptions(
+  context: PageContext,
+  installation: Installation,
+  channel: Channel,
+): PageOptions {
   const channelsPath = `/workspaces/${installation.teamId}/channels`;
   return {
     section: 'workspaces',
-    workspace: { installation, page: null },
+    workspace: { installation, page: 'channels' },
     crumbs: [
       ['Workspaces', '/workspaces'],
       [teamName(installation), channelsPath],
     ],
-    badge: channel.enabled ? lamp('live', 'Enabled') : lamp('idle', 'Off'),
-    sub: html`<span>${channel.isPrivate ? 'Private' : 'Public'}</span
-      ><span class="id">${channel.channelId}</span>`,
+    badge: channel.enabled ? lamp('live', 'On') : lamp('idle', 'Off'),
+    actions: channel.enabled
+      ? postButton(
+          `${channelsPath}/${channel.channelId}`,
+          'Turn off',
+          context.csrf,
+          {
+            enabled: 'false',
+          },
+          'quiet',
+        )
+      : channel.botMember
+        ? postButton(`${channelsPath}/${channel.channelId}`, 'Turn on', context.csrf, {
+            enabled: 'true',
+          })
+        : undefined,
   };
 }
 
@@ -388,19 +407,19 @@ const KIND_ICONS: Record<ToolKind, IconName> = {
 
 const KIND_SUMMARIES: Record<ToolKind, string> = {
   gitlab:
-    "Reads projects, issues, merge requests, pipelines, job logs and files. It is also the channel's switch for coding: when the deployment enables coding, the agent can clone repositories and, in sandbox mode, change code and, with publishing on, open a merge request.",
+    "Reads projects, issues, merge requests, pipelines, job logs and files. It is also the channel's switch for coding: when the deployment enables coding, the assistant can clone repositories and, in sandbox mode, change code and, with publishing on, open a merge request.",
   atlassian: 'Searches and reads Jira issues with their comments and Confluence pages.',
   datadog: "Reads logs, metrics, monitors and other data through Datadog's read-only tools.",
   cloudflare: 'Reads traffic, cache and firewall analytics and zone settings such as DNS records.',
   slack:
     'Reads linked messages and their threads, searches messages in public channels and looks up users. It never posts.',
   webSearch: "Searches the web through the model provider's hosted search, on models that have it.",
-  webFetch: 'Reads one public web page for the agent.',
+  webFetch: 'Reads one public web page for the assistant.',
   optimizely: 'Reads Feature Experimentation flags, rules, results and change history.',
   opsgenie:
     'Reads who is on call, how alerts are routed and escalated, and who responded to an alert.',
   codeMode:
-    "Runs a short script in an isolate inside the agent, without network or credentials, that batches the channel's other read tools and returns one combined result. It has nothing to do with coding.",
+    "Runs a short script in an isolate inside the assistant, without network or credentials, that batches the channel's other read tools and returns one combined result. It has nothing to do with coding.",
 };
 
 /** Readiness of an instance in words, as the runtimes last reported it. */
@@ -710,112 +729,99 @@ export interface ModelView {
   webSearch?: boolean;
 }
 
-/**
- * The model select of a channel (inherit = the workspace default) or of a
- * workspace (inherit = the deployment default). Hidden without an allowlist.
- */
-function modelPanel(
-  context: PageContext,
-  action: string,
+const ANSWER_HELP = 'Answers questions, investigates and diagnoses.';
+const PLANNING_HELP =
+  'Explores the code and proposes the plan for a requested code change (sandbox coding). A different model than the answer model takes the request over in a new run of the thread.';
+const CODING_HELP =
+  'Carries out a confirmed plan. A different model than the planning model takes over in a new run of the thread.';
+const PLANNING_FALLBACK = 'the coding model, else the answer model';
+const CODING_FALLBACK = 'the planning model, else the answer model';
+
+function modelLabel(view: ModelView, key: string): string {
+  return view.labels?.[key] ? `${view.labels[key]} (${key})` : key;
+}
+
+function roleSelect(
   view: ModelView,
-  level: 'channel' | 'workspace',
+  name: string,
+  label: string,
+  selected: string | null,
+  inherited: string,
+  help: string,
 ): Raw {
+  const keys =
+    selected !== null && !view.keys.includes(selected) ? [...view.keys, selected] : view.keys;
+  return html`<label class="field"
+      >${label}
+      <select name="${name}" aria-label="${label}">
+        <option value="inherit" ${selected === null ? 'selected' : ''}>
+          Inherit (${inherited})
+        </option>
+        ${keys.map(
+          (key) =>
+            html`<option value="${key}" ${key === selected ? 'selected' : ''}>
+              ${modelLabel(view, key)}${key === view.deployment ? ' (deployment default)' : ''}${
+                view.keys.includes(key) ? '' : ' (no longer offered)'
+              }
+            </option>`,
+        )}
+      </select></label
+    >
+    <p class="muted small">${help}</p>`;
+}
+
+function effortSelect(selected: string | null, inherited: string): Raw {
+  return html`<label class="field"
+    >Effort
+    <select name="effort" aria-label="Effort">
+      <option value="inherit" ${selected === null ? 'selected' : ''}>Inherit (${inherited})</option>
+      ${MODEL_EFFORTS.map(
+        (effort) =>
+          html`<option value="${effort}" ${effort === selected ? 'selected' : ''}>
+            ${effort}
+          </option>`,
+      )}
+    </select></label
+  >`;
+}
+
+/** The workspace's default models and effort. Hidden without an allowlist. */
+function modelPanel(context: PageContext, action: string, view: ModelView): Raw {
   if (view.keys.length === 0) return html``;
-  const storedEffort = level === 'channel' ? view.channelEffort : view.workspaceEffort;
-  const inheritedEffort =
-    level === 'channel' && view.workspaceEffort !== null
-      ? `workspace default: ${view.workspaceEffort}`
-      : 'provider default';
-  const choices = (selected: string | null) =>
-    (selected !== null && !view.keys.includes(selected) ? [...view.keys, selected] : view.keys).map(
-      (key) =>
-        html`<option value="${key}" ${key === selected ? 'selected' : ''}>
-          ${view.labels?.[key] ? `${view.labels[key]} (${key})` : key}${
-            key === view.deployment ? ' (deployment default)' : ''
-          }${view.keys.includes(key) ? '' : ' (no longer offered)'}
-        </option>`,
-    );
-  const roleSelect = (
-    name: string,
-    label: string,
-    channel: string | null,
-    workspace: string | null,
-    fallback: string,
-    help: string,
-  ) => {
-    const stored = level === 'channel' ? channel : workspace;
-    const inherited =
-      level === 'channel' && workspace !== null ? `workspace default: ${workspace}` : fallback;
-    return html`<label class="field"
-        >${label}
-        <select name="${name}" aria-label="${label}">
-          <option value="inherit" ${stored === null ? 'selected' : ''}>
-            Inherit (${inherited})
-          </option>
-          ${choices(stored)}
-        </select></label
-      >
-      <p class="muted small">${help}</p>`;
-  };
   return html`<form class="card" method="post" action="${action}" id="model">
     <div class="card-h">
       <h2>${icon('model')}Model</h2>
       <p>
-        ${
-          level === 'channel'
-            ? 'The models and reasoning effort new runs in this channel use. A route, connection or model change starts a fresh model conversation in the same Slack thread. More effort answers slower and costs more.'
-            : 'The default models and reasoning effort of channels in this workspace that have none of their own.'
-        }
+        The default models and reasoning effort of channels in this workspace that have none of
+        their own.
       </p>
     </div>
     <div class="card-b stack">
-      <input type="hidden" name="fingerprint" value="${view.fingerprint ?? ''}" />
       ${csrfField(context.csrf)}
-      ${
-        view.route
-          ? html`<p class="muted small">
-              ${view.route} · ${view.modelId} · Hosted search
-              ${view.webSearch ? 'configured' : 'unavailable'}
-            </p>`
-          : html``
-      }
       ${roleSelect(
+        view,
         'key',
         'Model (answers)',
-        view.channel,
         view.workspace,
         `deployment default: ${view.deployment ?? '—'}`,
-        'Answers questions, investigates and diagnoses.',
+        ANSWER_HELP,
       )}
-      <label class="field"
-        >Effort
-        <select name="effort" aria-label="Effort">
-          <option value="inherit" ${storedEffort === null ? 'selected' : ''}>
-            Inherit (${inheritedEffort})
-          </option>
-          ${MODEL_EFFORTS.map(
-            (effort) =>
-              html`<option value="${effort}" ${effort === storedEffort ? 'selected' : ''}>
-                ${effort}
-              </option>`,
-          )}
-        </select></label
-      >
+      ${effortSelect(view.workspaceEffort, 'provider default')}
       ${roleSelect(
+        view,
         'planningKey',
         'Planning model',
-        view.channelPlanning,
         view.workspacePlanning,
-        'the coding model, else the answer model',
-        'Explores the code and proposes the plan for a requested code change (sandbox coding). A different model than the answer model takes the request over in a new run of the thread.',
+        PLANNING_FALLBACK,
+        PLANNING_HELP,
       )}
       ${roleSelect(
+        view,
         'codingKey',
         'Coding model',
-        view.channelCoding,
         view.workspaceCoding,
-        'the planning model, else the answer model',
-        'Carries out a confirmed plan. A different model than the planning model takes over in a new run of the thread.',
+        CODING_FALLBACK,
+        CODING_HELP,
       )}
       <p class="muted small">The effort applies to all three models.</p>
       <div>
@@ -823,7 +829,7 @@ function modelPanel(
           view.available
             ? lamp(
                 'live',
-                `Runs use ${view.effective ?? '—'} · ${view.channelEffort ?? view.workspaceEffort ?? 'provider default'} effort`,
+                `Runs use ${view.effective ?? '—'} · ${view.workspaceEffort ?? 'provider default'} effort`,
                 `model from the ${view.source}`,
               )
             : lamp(
@@ -846,65 +852,37 @@ export interface PromptView {
   maxChars: number;
 }
 
-/**
- * The system prompt of a workspace or of a channel. Runs receive the
- * workspace prompt, then the channel prompt.
- */
-function promptPanel(
-  context: PageContext,
-  action: string,
-  view: PromptView,
-  level: 'channel' | 'workspace',
-): Raw {
-  const stored = level === 'channel' ? view.channel : view.workspace;
-  const following =
-    level === 'channel' && view.workspace !== null ? 'after the workspace prompt' : undefined;
-  const status =
-    stored === null
-      ? lamp('idle', level === 'channel' ? 'No channel prompt' : 'No workspace prompt')
-      : lamp('live', `${stored.length} characters`, following);
+/** The workspace instructions every channel receives before its own. */
+function promptPanel(context: PageContext, action: string, view: PromptView): Raw {
   return html`<section class="card" id="prompt">
     <div class="card-h">
       <h2>${icon('prompt')}System prompt</h2>
       <p>
-        ${
-          level === 'channel'
-            ? "Runs in this channel receive these instructions after the assistant's fixed rules and the workspace prompt. Changing them rotates the native session of every active coding thread in this channel at its next run."
-            : "The instructions every channel in this workspace receives after the assistant's fixed rules. A channel prompt follows them."
-        }
-        At most ${view.maxChars} characters; a long prompt leaves less room for the thread
-        (CLAUDE_MAX_PROMPT_CHARS).
+        The instructions every channel in this workspace receives after the assistant's fixed rules.
+        A channel prompt follows them. At most ${view.maxChars} characters.
       </p>
     </div>
     <form class="card-b stack" method="post" action="${action}" id="prompt-form">
-      <input type="hidden" name="fingerprint" value="${view.fingerprint ?? ''}" />
       ${csrfField(context.csrf)}
       <label class="field"
         >Instructions
         <textarea name="text" maxlength="${view.maxChars}" rows="8" aria-label="System prompt">
-${stored ?? ''}</textarea>
+${view.workspace ?? ''}</textarea>
       </label>
-      <div>${status}</div>
-      ${
-        level === 'channel' && view.workspace !== null
-          ? html`<details class="disclose">
-              <summary>${icon('chevron')}Workspace prompt (sent first)</summary>
-              <pre>${view.workspace ?? ''}</pre>
-            </details>`
-          : html``
-      }
+      <div>
+        ${
+          view.workspace === null
+            ? lamp('idle', 'No workspace prompt')
+            : lamp('live', `${view.workspace.length} characters`)
+        }
+      </div>
     </form>
     <div class="card-f">
       ${
-        stored !== null
-          ? postButton(
-              action,
-              'Clear',
-              context.csrf,
-              { reset: 'true', fingerprint: view.fingerprint ?? '' },
-              'quiet',
-              { icon: 'reset' },
-            )
+        view.workspace !== null
+          ? postButton(action, 'Clear', context.csrf, { reset: 'true' }, 'quiet', {
+              icon: 'reset',
+            })
           : html``
       }
       <button type="submit" form="prompt-form">${icon('save')}Save prompt</button>
@@ -931,9 +909,9 @@ function modelFacts(view: ModelView): Raw {
         <dt>Effort</dt>
         <dd>${view.workspaceEffort ?? 'Inherit (provider default)'}</dd>
         <dt>Planning model</dt>
-        <dd>${view.workspacePlanning ?? 'Inherit (the coding model, else the answer model)'}</dd>
+        <dd>${view.workspacePlanning ?? `Inherit (${PLANNING_FALLBACK})`}</dd>
         <dt>Coding model</dt>
-        <dd>${view.workspaceCoding ?? 'Inherit (the planning model, else the answer model)'}</dd>
+        <dd>${view.workspaceCoding ?? `Inherit (${CODING_FALLBACK})`}</dd>
       </dl>
     </div>
   </section>`;
@@ -990,11 +968,9 @@ export function defaultsPage(
     context,
     html`${admin ? '' : html`<p class="lead">Only admins can change these.</p>`}
       <div class="split even">
+        <div>${admin ? modelPanel(context, `${base}/tools/model`, model) : modelFacts(model)}</div>
         <div>
-          ${admin ? modelPanel(context, `${base}/tools/model`, model, 'workspace') : modelFacts(model)}
-        </div>
-        <div>
-          ${admin ? promptPanel(context, `${base}/tools/prompt`, prompt, 'workspace') : promptFacts(prompt)}
+          ${admin ? promptPanel(context, `${base}/tools/prompt`, prompt) : promptFacts(prompt)}
         </div>
       </div>
       <section class="card" id="trusted-senders">
@@ -1034,7 +1010,7 @@ export interface ChannelToolsView {
   mcp?: {
     fingerprint: string;
     serverIds: string[];
-    servers: { id: string; label: string; slug: string }[];
+    servers: McpDetail[];
   };
   fingerprint: string;
   model: ModelView;
@@ -1051,6 +1027,7 @@ export interface ChannelToolsView {
   }>;
   compiled: ChannelToolAssignment | null;
   webhooks?: { rows: Webhook[]; createdUrl: string | null };
+  draft?: Record<string, unknown>;
 }
 
 function webhookRow(context: PageContext, base: string, row: Webhook, write: boolean): Raw {
@@ -1152,7 +1129,9 @@ function webhooksCard(
     </div>
     ${
       write
-        ? html`<form class="card-b stack" method="post" action="${base}/webhooks" id="webhook-add">
+        ? html`<details class="disclose card-b">
+            <summary>${icon('plus')}Add webhook</summary>
+            <form class="stack" method="post" action="${base}/webhooks">
               ${csrfField(context.csrf)}
               <label class="field"
                 >Name
@@ -1180,12 +1159,221 @@ function webhooksCard(
                     /></label>`
                   : html``
               }
+              <div><button type="submit">${icon('plus')}Add webhook</button></div>
             </form>
-            <div class="card-f">
-              <button type="submit" form="webhook-add">${icon('plus')}Add webhook</button>
-            </div>`
+          </details>`
         : html``
     }
+  </section>`;
+}
+
+function listed(items: string[]): string {
+  return items.length < 2
+    ? items.join('')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+function readBack(channel: Channel, view: ChannelToolsView): string {
+  const when = listed([
+    'mentions',
+    ...(view.autoReplies ? ['follow-ups'] : []),
+    ...(view.newThreads ? ['every new message'] : []),
+  ]);
+  const count = view.tools.length + (view.mcp?.serverIds.length ?? 0);
+  const tools = count === 0 ? 'no tools' : count === 1 ? '1 tool' : `${count} tools`;
+  if (!channel.enabled)
+    return channel.botMember
+      ? `The assistant is in this channel and stays quiet while it is off. Turned on, it answers ${when} with ${tools}.`
+      : 'The assistant is not in this channel. Invite it with /invite, then turn the channel on.';
+  const model =
+    view.model.keys.length > 0 && view.model.effective !== null
+      ? ` and ${view.model.labels?.[view.model.effective] ?? view.model.effective}`
+      : '';
+  const instructions =
+    view.prompt.channel !== null
+      ? ", and follows this channel's own instructions"
+      : view.prompt.workspace !== null
+        ? ', and follows the workspace instructions'
+        : '';
+  return `The assistant answers ${when} here. It uses ${tools}${model}${instructions}.`;
+}
+
+function choiceProblem(detail: string | null): Raw {
+  return html`<span class="choice-problem">Not working: ${detail ?? 'not ready'}</span>`;
+}
+
+function kindChoice(
+  kind: ToolKind,
+  instances: ToolInstance[],
+  assigned: ChannelToolsView['tools'][number] | undefined,
+  selected: string | null,
+  connectionsPath: string,
+): Raw {
+  const options = instances.filter(
+    (row) => row.kind === kind && (row.status === 'enabled' || row.id === assigned?.instanceId),
+  );
+  const name = `kind_${kind}`;
+  const title = TOOL_KIND_TITLES[kind];
+  const text = html`<span class="choice-title">${title}</span>
+    <span class="choice-sub">${KIND_SUMMARIES[kind]}</span>`;
+  const problem = assigned !== undefined && !assigned.ready ? choiceProblem(assigned.detail) : '';
+  const shown = html`<input
+    type="hidden"
+    name="was_${name}"
+    value="${assigned?.instanceId ?? 'none'}"
+  />`;
+  if (options.length === 0)
+    return html`<div class="choice">
+      <div class="choice-main">
+        ${text}
+        <span class="choice-sub"
+          >No connection yet. <a href="${connectionsPath}">Connections</a></span
+        >
+      </div>
+    </div>`;
+  const optionText = (row: ToolInstance) =>
+    `${row.label}${row.host === null ? '' : ` (${row.host})`}${row.status === 'enabled' ? '' : ' (turned off)'}`;
+  if (options.length === 1) {
+    const only = options[0]!;
+    return html`<div class="choice">
+      ${shown}<input type="hidden" name="${name}" value="none" />
+      <input
+        type="checkbox"
+        id="${name}"
+        name="${name}"
+        value="${only.id}"
+        ${selected === only.id ? 'checked' : ''}
+      />
+      <label class="choice-main" for="${name}">
+        ${text}<span class="choice-sub">${optionText(only)}</span>${problem}
+      </label>
+    </div>`;
+  }
+  return html`<div class="choice">
+    ${shown}
+    <div class="choice-main">
+      <label for="${name}">${text}</label>
+      <select id="${name}" name="${name}" aria-label="${title} connection">
+        <option value="none" ${selected === null ? 'selected' : ''}>None</option>
+        ${options.map(
+          (row) =>
+            html`<option value="${row.id}" ${row.id === selected ? 'selected' : ''}>
+              ${optionText(row)}
+            </option>`,
+        )}
+      </select>
+      ${problem}
+    </div>
+  </div>`;
+}
+
+function mcpChoice(server: McpDetail, assigned: boolean, checked: boolean): Raw {
+  const status = currentStatus(server);
+  const tools =
+    server.server.mode === 'custom'
+      ? server.server.allowed.map((tool) => tool.name)
+      : (server.status?.inventory ?? [])
+          .filter(
+            (tool) =>
+              tool.classification === 'read_only' && !server.server.denied.includes(tool.name),
+          )
+          .map((tool) => tool.name);
+  const name = `mcp_${server.server.id}`;
+  return html`<div class="choice">
+    <input type="checkbox" id="${name}" name="${name}" value="on" ${checked ? 'checked' : ''} />
+    <label class="choice-main" for="${name}">
+      <span class="choice-title">${server.server.label} <span class="badge">MCP</span></span>
+      <span class="choice-sub">${tools.length > 0 ? tools.join(', ') : 'No tools enabled.'}</span>
+      ${assigned && status?.ready !== true ? choiceProblem(readinessMessage(status)) : ''}
+    </label>
+  </div>`;
+}
+
+function toggle(name: string, on: boolean, title: string, sub?: Raw): Raw {
+  return html`<div class="choice">
+    <input type="hidden" name="${name}" value="off" />
+    <input type="checkbox" id="${name}" name="${name}" ${on ? 'checked' : ''} />
+    <label class="choice-main" for="${name}">
+      <span class="choice-title">${title}</span>
+      ${sub === undefined ? '' : html`<span class="choice-sub">${sub}</span>`}
+    </label>
+  </div>`;
+}
+
+function channelModelCard(view: ModelView, drafted: (name: string) => string | undefined): Raw {
+  if (view.keys.length === 0) return html``;
+  const pick = (name: string, stored: string | null) => {
+    const value = drafted(name);
+    return value === undefined ? stored : value === 'inherit' || value === '' ? null : value;
+  };
+  const inherit = (workspace: string | null, fallback: string) =>
+    workspace === null ? fallback : `workspace default: ${modelLabel(view, workspace)}`;
+  const planning = pick('planningKey', view.channelPlanning);
+  const coding = pick('codingKey', view.channelCoding);
+  const fallback = view.workspace ?? view.deployment;
+  return html`<section class="card" id="model">
+    <div class="card-h">
+      <h2>${icon('model')}Model</h2>
+      <p>
+        ${fallback === null ? '' : `The workspace default is ${modelLabel(view, fallback)}. `}More
+        effort answers slower and costs more. A new model starts a fresh conversation in running
+        threads.
+      </p>
+    </div>
+    <div class="card-b stack">
+      ${
+        view.available
+          ? ''
+          : html`<div class="notice err" role="status">
+              <div>
+                ${view.effective ?? '—'} is no longer offered. Choose another model to allow new
+                runs.
+              </div>
+            </div>`
+      }
+      <div class="fields">
+        <div>
+          ${roleSelect(
+            view,
+            'key',
+            'Model',
+            pick('key', view.channel),
+            inherit(view.workspace, `deployment default: ${view.deployment ?? '—'}`),
+            ANSWER_HELP,
+          )}
+        </div>
+        <div>
+          ${effortSelect(
+            pick('effort', view.channelEffort),
+            view.workspaceEffort === null
+              ? 'provider default'
+              : `workspace default: ${view.workspaceEffort}`,
+          )}
+          <p class="muted small">Applies to all three models.</p>
+        </div>
+      </div>
+      <details class="disclose" id="roles" ${planning !== null || coding !== null ? 'open' : ''}>
+        <summary>${icon('chevron')}Planning and coding models</summary>
+        <div class="stack">
+          ${roleSelect(
+            view,
+            'planningKey',
+            'Planning model',
+            planning,
+            inherit(view.workspacePlanning, PLANNING_FALLBACK),
+            PLANNING_HELP,
+          )}
+          ${roleSelect(
+            view,
+            'codingKey',
+            'Coding model',
+            coding,
+            inherit(view.workspaceCoding, CODING_FALLBACK),
+            CODING_HELP,
+          )}
+        </div>
+      </details>
+    </div>
   </section>`;
 }
 
@@ -1196,108 +1384,161 @@ export function channelToolsPage(
   instances: ToolInstance[],
   view: ChannelToolsView,
 ): string {
-  const base = `/workspaces/${installation.teamId}/channels/${channel.channelId}`;
+  const workspacePath = `/workspaces/${installation.teamId}`;
+  const base = `${workspacePath}/channels/${channel.channelId}`;
+  const draft = view.draft;
+  const drafted = (name: string): string | undefined =>
+    typeof draft?.[name] === 'string' ? draft[name] : undefined;
+  const toggled = (name: string, stored: boolean) =>
+    drafted(name) === undefined ? stored : drafted(name) === 'on';
   const current = new Map(view.tools.map((row) => [row.kind, row]));
-  const rows = TOOL_KINDS.map((kind) => {
+  const kinds = TOOL_KINDS.map((kind) => {
     const assigned = current.get(kind);
-    const options = instances.filter(
-      (row) => row.kind === kind && (row.status === 'enabled' || row.id === assigned?.instanceId),
+    const wanted = drafted(`kind_${kind}`);
+    return kindChoice(
+      kind,
+      instances,
+      assigned,
+      wanted === undefined ? (assigned?.instanceId ?? null) : wanted === 'none' ? null : wanted,
+      `${workspacePath}/tools`,
     );
-    return html`<div class="row">
-      <span class="row-ic">${icon(KIND_ICONS[kind])}</span>
-      <div class="row-main">
-        <div class="row-title">${TOOL_KIND_TITLES[kind]}</div>
-        <div class="row-meta">${KIND_SUMMARIES[kind]}</div>
-      </div>
-      <div class="row-pick">
-        <select name="kind_${kind}" aria-label="${TOOL_KIND_TITLES[kind]} instance">
-          <option value="none" ${assigned === undefined ? 'selected' : ''}>None</option>
-          ${options.map(
-            (row) =>
-              html`<option value="${row.id}" ${row.id === assigned?.instanceId ? 'selected' : ''}>
-                ${row.label}${row.host === null ? '' : ` (${row.host})`}${
-                  row.status === 'enabled' ? '' : ' (disabled)'
-                }
-              </option>`,
-          )}
-        </select>
-        ${
-          assigned === undefined
-            ? lamp('idle', 'Not assigned')
-            : assigned.ready
-              ? lamp('live', 'Ready')
-              : lamp('wait', 'Not ready', assigned.detail ?? '')
-        }
-      </div>
-    </div>`;
   });
+  const mcp = view.mcp;
+  const servers =
+    mcp === undefined
+      ? []
+      : mcp.servers.map((server) => {
+          const assigned = mcp.serverIds.includes(server.server.id);
+          return mcpChoice(
+            server,
+            assigned,
+            draft?.mcpFingerprint === undefined
+              ? assigned
+              : draft[`mcp_${server.server.id}`] !== undefined,
+          );
+        });
+  const prompt = drafted('prompt') ?? view.prompt.channel ?? '';
   const name = `#${channel.name || channel.channelId}`;
+  const admin = context.visitor !== true;
   return page(
     name,
     context,
-    html`<form class="card" method="post" action="${base}/tools">
-        <div class="card-h">
-          <h2>${icon('tools')}Tools</h2>
-          <p>
-            Channel members may use exactly the tools assigned here, at most one instance per kind.
-            Instances are managed on
-            <a href="/workspaces/${installation.teamId}/tools">the workspace's Connections page</a>.
-          </p>
-        </div>
+    html`<p class="lead">${readBack(channel, view)}</p>
+      <form method="post" action="${base}/tools" id="channel">
         ${csrfField(context.csrf)}
-        <div class="list">${rows}</div>
-        ${
-          view.mcp &&
-          html`<section>
-            <div class="card-h"><h2>${icon('tools')}Remote MCP servers</h2></div>
-            <div class="card-b stack">
-              <input type="hidden" name="mcpFingerprint" value="${view.mcp.fingerprint}" />
-              ${view.mcp.servers.length ? view.mcp.servers.map((server) => html`<label><input type="checkbox" name="mcp_${server.id}" value="on" ${view.mcp!.serverIds.includes(server.id) ? 'checked' : ''} /> ${server.label} <span class="id">(${server.slug})</span></label>`) : html`<p>No MCP servers configured.</p>`}
+        <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
+        ${mcp === undefined ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
+        <section class="card" id="answers">
+          <div class="card-h">
+            <h2>${icon('bot')}When the assistant answers</h2>
+            <p>Always when someone mentions the assistant. Also:</p>
+          </div>
+          <div class="choices one">
+            ${toggle(
+              'autoReplies',
+              toggled('autoReplies', view.autoReplies),
+              'Follow-ups in a thread where it was mentioned',
+            )}
+            ${toggle(
+              'newThreads',
+              toggled('newThreads', view.newThreads),
+              'Every new message in the channel',
+              html`For alert channels. Messages from people always count; messages from bots only
+                for the trusted bot senders under
+                <a href="${workspacePath}/defaults">Defaults</a>.`,
+            )}
+          </div>
+        </section>
+        <section class="card" id="tools">
+          <div class="card-h">
+            <h2>${icon('tools')}What the assistant can use</h2>
+            <p>
+              What each one may do is set on its connection under
+              <a href="${workspacePath}/tools">Connections</a>.
+            </p>
+          </div>
+          <div class="choices">${kinds}${servers}</div>
+        </section>
+        <section class="card" id="prompt">
+          <div class="card-h">
+            <h2>${icon('prompt')}Instructions</h2>
+            <p>
+              What the assistant should know or do in this channel. It reads the workspace
+              instructions first, then these. At most ${view.prompt.maxChars} characters.
+            </p>
+          </div>
+          <div class="card-b stack">
+            <textarea
+              name="prompt"
+              maxlength="${view.prompt.maxChars}"
+              rows="6"
+              aria-label="Instructions"
+              placeholder="Nothing yet. The assistant follows the workspace instructions."
+            >
+${prompt}</textarea>
+            ${
+              view.prompt.workspace === null
+                ? ''
+                : html`<details class="disclose">
+                    <summary>
+                      ${icon('chevron')}Workspace instructions (${view.prompt.workspace.length}
+                      characters)
+                    </summary>
+                    <pre>${view.prompt.workspace}</pre>
+                  </details>`
+            }
+          </div>
+        </section>
+        ${channelModelCard(view.model, drafted)}
+        <div class="savebar">
+          <button type="submit">${icon('save')}Save changes</button>
+        </div>
+      </form>
+      ${view.webhooks ? webhooksCard(context, base, view.webhooks) : ''}
+      <section class="card" id="channel-admin">
+        <div class="row">
+          <div class="row-main">
+            <div class="row-title">
+              Test channel${channel.isTest ? html` <span class="badge">Test</span>` : ''}
             </div>
-          </section>`
+            <div class="row-meta">
+              ${
+                channel.isTest
+                  ? 'Analytics leave this channel out unless asked to include it.'
+                  : 'Analytics include this channel.'
+              }
+            </div>
+          </div>
+          ${postButton(
+            `${base}/test`,
+            channel.isTest ? 'Not a test channel' : 'Mark as test channel',
+            context.csrf,
+            { test: channel.isTest ? 'false' : 'true' },
+            'quiet',
+            { icon: 'test' },
+          )}
+        </div>
+        ${
+          admin
+            ? html`<div class="row">
+                <div class="row-main">
+                  <div class="row-title">Reset this channel</div>
+                  <div class="row-meta">
+                    Turns the channel off and deletes its tools, instructions, model, webhooks and
+                    the assistant's memory of it. Admins only.
+                  </div>
+                </div>
+                ${confirmButton(
+                  `${base}/delete`,
+                  'Reset channel',
+                  `Reset ${name}? This cannot be undone. The Slack channel is unchanged.`,
+                  context.csrf,
+                )}
+              </div>`
+            : ''
         }
-        <div class="card-f"><button type="submit">${icon('save')}Save tools</button></div>
-      </form>
-      <div class="split even">
-        <div>${modelPanel(context, `${base}/model`, view.model, 'channel')}</div>
-        <div>${promptPanel(context, `${base}/prompt`, view.prompt, 'channel')}</div>
-      </div>
-      <form class="card" method="post" action="${base}/replies" id="replies">
-        <div class="card-h">
-          <h2>${icon('bot')}Answers without a mention</h2>
-          <p>Mentions always work. Both settings apply to later messages.</p>
-        </div>
-        <div class="card-b stack">
-          <input type="hidden" name="fingerprint" value="${view.fingerprint}" />
-          ${csrfField(context.csrf)}
-          <label
-            ><input type="checkbox" name="autoReplies" ${view.autoReplies ? 'checked' : ''} />
-            Automatic thread replies: after a mention, answer clear follow-ups in that thread</label
-          >
-          <label
-            ><input type="checkbox" name="newThreads" ${view.newThreads ? 'checked' : ''} /> Answer
-            every new thread: each new top-level message starts an answer</label
-          >
-        </div>
-        <div class="card-f"><button type="submit">${icon('save')}Save</button></div>
-      </form>
-      <section class="card">
-        <div class="card-h"><h2>${icon('shield')}What the agent enforces</h2></div>
-        <div class="card-b">
-          ${
-            view.compiled === null
-              ? html`<div class="notice wait">
-                  <div>Not in the current configuration: the channel is not enabled.</div>
-                </div>`
-              : html`<details class="disclose">
-                  <summary>${icon('chevron')}Compiled channel configuration</summary>
-                  <pre>${JSON.stringify(view.compiled, null, 2)}</pre>
-                </details>`
-          }
-        </div>
-      </section>
-      ${view.webhooks ? webhooksCard(context, base, view.webhooks) : html``}`,
-    channelOptions(installation, channel),
+      </section>`,
+    channelOptions(context, installation, channel),
   );
 }
 

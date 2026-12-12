@@ -314,7 +314,8 @@ export class McpServerStore {
     ids: unknown,
     fingerprint: unknown,
   ) {
-    return this.db.setChannelTools(actor, teamId, channelId, {}, { ids, fingerprint });
+    return (await this.db.setChannelTools(actor, teamId, channelId, {}, { ids, fingerprint }))
+      .document;
   }
 
   /** Called inside the channel Save transaction, before either selection is written. */
@@ -329,7 +330,7 @@ export class McpServerStore {
     const current = await this.assignmentView(teamId, channelId);
     if (fingerprint !== current.fingerprint)
       throw new StoreError(
-        'MCP assignment fingerprint missing or stale. Reload the channel Tools page before saving.',
+        'MCP assignment fingerprint missing or stale; read the assignment again before saving.',
         409,
       );
     if (
