@@ -14,6 +14,14 @@ import {
   parseAuthorizationPolicy,
 } from './generated/authorization-policy.js';
 import {
+  MAX_CHANNEL_SKILLS,
+  MAX_SKILLS_CATALOG_CHARS,
+  renderAvailableSkillsCatalog,
+  skillRoleName,
+  type CompiledSkill,
+  type SkillScope,
+} from './generated/skills.js';
+import {
   ATLASSIAN_READ_OPERATIONS,
   CHANNEL_NAME,
   kindNeedsProbe,
@@ -123,6 +131,22 @@ export interface PromptAssignmentRow {
   text: string;
 }
 
+export interface SkillRow {
+  id: string;
+  teamId: string;
+  slug: string;
+  description: string;
+  instructions: string;
+  scope: SkillScope;
+  enabled: boolean;
+}
+
+export interface ChannelSkillRow {
+  teamId: string;
+  channelId: string;
+  skillId: string;
+}
+
 export interface CompileRows {
   mcpAssignments?: Map<string, NonNullable<ChannelToolAssignment['mcpServers']>> | undefined;
   installations: InstallationRow[];
@@ -138,6 +162,8 @@ export interface CompileRows {
   /** channels that saved "Automatic thread replies" (absent: on). */
   replySettings?: ReplySettingRow[];
   newThreadChannels?: Array<{ teamId: string; channelId: string }>;
+  skills?: SkillRow[];
+  channelSkills?: ChannelSkillRow[];
 }
 
 export interface CompiledDocument {
@@ -146,6 +172,7 @@ export interface CompiledDocument {
   installations: CompiledInstallation[];
   authorizationPolicy: Record<string, unknown>;
   toolAssignments: ChannelToolAssignment[];
+  skills: CompiledSkill[];
 }
 
 export class CompileError extends Error {
@@ -184,14 +211,16 @@ const TASK_ACTIONS = ['task.start', 'task.read', 'task.steer', 'task.cancel'];
 const BASE_ROLE = 'user';
 
 /**
- * There is one kind of user; roles exist only to carry a channel's tool set
- * to the agent's `tool.use`/`mcp.use` check. One role is generated per distinct
- * set of assigned tool kinds: the base role `user` grants task actions
- * and skills only; a channel whose enabled assigned instances have kinds K
- * binds `user-<codes>`, which adds `tool.use` for exactly those kinds and
- * `mcp.use` for the MCP kinds among them. The agent's role pattern
- * (`[a-z][a-z0-9-]*`) rules out per-channel names such as `user@C…`.
- * Readiness never changes the policy, so a flapping probe cannot churn it.
+ * There is one kind of user; roles exist only to carry a channel's tool, MCP
+ * and skill sets to the agent's `tool.use`/`mcp.use`/`skill.use` checks. One
+ * tool role is generated per distinct set of assigned tool kinds: the base role
+ * `user` grants task actions only; a channel whose enabled assigned instances
+ * have kinds K binds `user-<codes>`, which adds `tool.use` for exactly those
+ * kinds and `mcp.use` for the MCP kinds among them. Distinct non-empty channel
+ * skill sets bind an independent `skills-<24hex>` role granting exact
+ * `skill.use` resource IDs. The agent's role pattern (`[a-z][a-z0-9-]*`) rules
+ * out per-channel names such as `user@C…`. Readiness never changes the policy,
+ * so a flapping probe cannot churn it.
  */
 export function policyRoleName(kinds: readonly ToolKind[]): string {
   const ordered = TOOL_KINDS.filter((kind) => kinds.includes(kind));
@@ -203,10 +232,7 @@ export function policyRoleName(kinds: readonly ToolKind[]): string {
 export function policyRole(kinds: readonly ToolKind[]): Record<string, unknown> {
   const ordered = TOOL_KINDS.filter((kind) => kinds.includes(kind));
   const mcp = ordered.filter((kind) => MCP_KINDS.includes(kind));
-  const grants: Array<Record<string, unknown>> = [
-    { actions: TASK_ACTIONS },
-    { actions: ['skill.use'], resourceType: 'skill', resources: ['*'] },
-  ];
+  const grants: Array<Record<string, unknown>> = [{ actions: TASK_ACTIONS }];
   if (ordered.length > 0)
     grants.push({ actions: ['tool.use'], resourceType: 'tool', resources: ordered });
   if (mcp.length > 0) grants.push({ actions: ['mcp.use'], resourceType: 'mcp', resources: mcp });
@@ -364,6 +390,69 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     if (instance.kind !== row.kind) continue;
     assigned.set(key, [...(assigned.get(key) ?? []), instance]);
   }
+  const enabledSkillsById = new Map<string, SkillRow>();
+  const workspaceAllSkills = new Map<string, SkillRow[]>();
+  for (const skill of rows.skills ?? []) {
+    if (!skill.enabled || !teams.has(skill.teamId)) continue;
+    enabledSkillsById.set(skill.id, skill);
+    if (skill.scope === 'all_channels') {
+      workspaceAllSkills.set(skill.teamId, [
+        ...(workspaceAllSkills.get(skill.teamId) ?? []),
+        skill,
+      ]);
+    }
+  }
+  const selectedChannelSkills = new Map<string, Map<string, SkillRow>>();
+  for (const row of rows.channelSkills ?? []) {
+    const key = `${row.teamId}/${row.channelId}`;
+    const skill = enabledSkillsById.get(row.skillId);
+    if (!enabled.has(key) || skill === undefined) continue;
+    if (skill.teamId !== row.teamId || skill.scope !== 'selected_channels') continue;
+    const map = selectedChannelSkills.get(key) ?? new Map<string, SkillRow>();
+    map.set(skill.id, skill);
+    selectedChannelSkills.set(key, map);
+  }
+  const referencedSkills = new Map<string, CompiledSkill>();
+  const channelSkillIds = new Map<string, string[]>();
+  for (const row of enabledChannels) {
+    const key = `${row.teamId}/${row.channelId}`;
+    const effective = new Map<string, SkillRow>();
+    for (const skill of workspaceAllSkills.get(row.teamId) ?? []) effective.set(skill.id, skill);
+    for (const skill of selectedChannelSkills.get(key)?.values() ?? [])
+      effective.set(skill.id, skill);
+    const list = [...effective.values()].sort((a, b) => a.id.localeCompare(b.id));
+    if (list.length > MAX_CHANNEL_SKILLS) {
+      throw new CompileError(
+        `channel ${row.channelId} has ${list.length} active skills; at most ${MAX_CHANNEL_SKILLS} are allowed per channel`,
+      );
+    }
+    const catalog = renderAvailableSkillsCatalog(list);
+    if (catalog.length > MAX_SKILLS_CATALOG_CHARS) {
+      throw new CompileError(
+        `channel ${row.channelId} rendered skills catalog has ${catalog.length} characters; at most ${MAX_SKILLS_CATALOG_CHARS} are allowed`,
+      );
+    }
+    if (list.length > 0) {
+      channelSkillIds.set(
+        key,
+        list.map((skill) => skill.id),
+      );
+      for (const skill of list) {
+        if (!referencedSkills.has(skill.id)) {
+          referencedSkills.set(skill.id, {
+            id: skill.id,
+            teamId: skill.teamId,
+            slug: skill.slug,
+            description: skill.description,
+            instructions: skill.instructions,
+          });
+        }
+      }
+    }
+  }
+  const compiledSkills = [...referencedSkills.values()].sort(
+    (a, b) => a.teamId.localeCompare(b.teamId) || a.id.localeCompare(b.id),
+  );
   const kindOrder = (kind: ToolKind): number => TOOL_KINDS.indexOf(kind);
   const toolAssignments: ChannelToolAssignment[] = enabledChannels.map((row) => {
     const key = `${row.teamId}/${row.channelId}`;
@@ -371,6 +460,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind))
       .map((instance) => assignedTool(instance, statuses.get(instance.id)));
     const planningKey = planningModels.get(key) ?? planningModels.get(row.teamId);
+    const skillIds = channelSkillIds.get(key);
     return {
       teamId: row.teamId,
       channelId: row.channelId,
@@ -387,6 +477,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       ...(rows.mcpAssignments?.get(key)?.length
         ? { mcpServers: rows.mcpAssignments.get(key)! }
         : {}),
+      ...(skillIds?.length ? { skillIds } : {}),
     };
   });
   const channelKinds = new Map(
@@ -398,6 +489,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
 
   const bindings: Array<Record<string, unknown>> = [];
   const roles: Record<string, Record<string, unknown>> = { [BASE_ROLE]: policyRole([]) };
+  const skillRoleSets = new Map<string, string>();
   const bindRole = (key: string): string => {
     const kinds = channelKinds.get(key) ?? [];
     const name = policyRoleName(kinds);
@@ -414,6 +506,20 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       };
       bound.push(role);
     }
+    const skillIds = channelSkillIds.get(key);
+    if (skillIds?.length) {
+      const role = skillRoleName(skillIds);
+      const signature = skillIds.join(',');
+      const prior = skillRoleSets.get(role);
+      if (prior !== undefined && prior !== signature) {
+        throw new CompileError(`skill policy role name collision for ${role}`);
+      }
+      skillRoleSets.set(role, signature);
+      roles[role] ??= {
+        grants: [{ actions: ['skill.use'], resourceType: 'skill', resources: skillIds }],
+      };
+      bound.push(role);
+    }
     bindings.push({ workspace, channels: [channel], roles: bound });
   }
   if (bindings.length > MAX_BINDINGS) {
@@ -424,7 +530,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   const roleCount = Object.keys(roles).length;
   if (roleCount > MAX_ROLES) {
     throw new CompileError(
-      `the configuration needs ${roleCount} policy roles (one policy role per distinct set of assigned tool kinds); the agent accepts at most ${MAX_ROLES}. Use fewer distinct tool combinations across channels.`,
+      `the configuration needs ${roleCount} policy roles (shared across distinct tool-kind sets, MCP servers and distinct skill sets); the agent accepts at most ${MAX_ROLES}. Use fewer distinct tool, MCP or skill combinations across channels.`,
     );
   }
   const sortedRoles = Object.fromEntries(
@@ -439,11 +545,8 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     roles: sortedRoles,
     bindings: bindings.length > 0 ? bindings : [DENY_ALL_BINDING],
   };
-  const hasMcp = toolAssignments.some((channel) => channel.mcpServers?.length);
   const maxVersion = Number.MAX_SAFE_INTEGER;
-  const admissionPolicy = hasMcp
-    ? { ...authorizationPolicy, policyId: `admin-v${maxVersion}` }
-    : authorizationPolicy;
+  const admissionPolicy = { ...authorizationPolicy, policyId: `admin-v${maxVersion}` };
   if (Buffer.byteLength(JSON.stringify(admissionPolicy)) > MAX_POLICY_BYTES) {
     throw new CompileError(`the compiled policy exceeds ${MAX_POLICY_BYTES} bytes`);
   }
@@ -470,38 +573,39 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
     installations,
     authorizationPolicy,
     toolAssignments,
+    skills: compiledSkills,
   };
   const candidate = { ...body, hash: documentHash(body) };
-  if (hasMcp) {
-    const largest = {
-      ...candidate,
-      version: maxVersion,
-      authorizationPolicy: admissionPolicy,
-      toolAssignments: toolAssignments.map((channel) => ({
-        ...channel,
-        tools: channel.tools.map((tool) =>
-          kindNeedsProbe(tool.kind) ? { ...tool, ready: false, detail: maxProbeDetail } : tool,
-        ),
-        mcpServers: channel.mcpServers?.map((server) => ({
-          ...server,
-          ready: false,
-          detail: longestMcpDetail,
-        })),
+  const largest = {
+    ...candidate,
+    version: maxVersion,
+    authorizationPolicy: admissionPolicy,
+    toolAssignments: toolAssignments.map((channel) => ({
+      ...channel,
+      tools: channel.tools.map((tool) =>
+        kindNeedsProbe(tool.kind) ? { ...tool, ready: false, detail: maxProbeDetail } : tool,
+      ),
+      mcpServers: channel.mcpServers?.map((server) => ({
+        ...server,
+        ready: false,
+        detail: longestMcpDetail,
       })),
-    };
-    assertCompiledDocumentSize(JSON.stringify(largest));
-  }
+    })),
+  };
+  assertCompiledDocumentSize(JSON.stringify(largest));
   return candidate;
 }
 
 /**
  * Content hash of everything but the version, so a no-op mutation keeps the
- * document; tool assignments (including readiness) are part of the content.
+ * document; tool assignments (including readiness) and compiled skills are part
+ * of the content.
  */
 export function contentHash(document: {
   installations: CompiledInstallation[];
   authorizationPolicy: Record<string, unknown>;
   toolAssignments?: ChannelToolAssignment[];
+  skills?: CompiledSkill[];
 }): string {
   const policy = { ...document.authorizationPolicy, policyId: undefined };
   return sha256(
@@ -509,6 +613,7 @@ export function contentHash(document: {
       installations: document.installations,
       policy,
       toolAssignments: document.toolAssignments ?? [],
+      skills: document.skills ?? [],
     }),
   );
 }
@@ -518,6 +623,7 @@ function documentHash(body: {
   installations: CompiledInstallation[];
   authorizationPolicy: Record<string, unknown>;
   toolAssignments: ChannelToolAssignment[];
+  skills: CompiledSkill[];
 }): string {
   return sha256(JSON.stringify(body));
 }

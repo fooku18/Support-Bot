@@ -83,6 +83,7 @@ function fakeAdmin() {
     configRequests: [] as Array<{ ifNoneMatch: string | undefined; status: number }>,
     tokenRequests: [] as string[],
     toolAssignments: [] as unknown[],
+    skills: [] as unknown[],
   };
   const hash = (): string => `h${state.version}`;
   const handler: http.RequestListener = (req, res) => {
@@ -112,6 +113,7 @@ function fakeAdmin() {
             installations: state.teams,
             authorizationPolicy: { version: 1, bindings: [] },
             toolAssignments: state.toolAssignments,
+            skills: state.skills,
           }),
         );
         return;
@@ -582,5 +584,30 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
       teamId: 'TAAA',
       userId: 'WEXTERNAL',
     });
+  });
+
+  it('ignores compiled skills and skillIds in the admin document', async () => {
+    reset([TEAM_A], 1);
+    admin.state.toolAssignments = [
+      {
+        teamId: 'TAAA',
+        channelId: 'CAAA',
+        tools: [],
+        skillIds: ['sk-0000000000000001'],
+      },
+    ];
+    admin.state.skills = [
+      {
+        id: 'sk-0000000000000001',
+        teamId: 'TAAA',
+        slug: 'triage',
+        description: 'Triage checklist',
+        instructions: 'Check metrics first.',
+      },
+    ];
+    const { registry: reg, sync } = registry();
+    await sync();
+    expect(reg.synced).toBe(true);
+    expect(reg.get('TAAA')?.identity.teamId).toBe('TAAA');
   });
 });

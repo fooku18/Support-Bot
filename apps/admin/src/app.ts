@@ -1,6 +1,8 @@
 import { saveMcpForm } from './mcp-forms.js';
 import { internalMcp, mcpApi } from './mcp-api.js';
+import { skillApi } from './skills-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
+import { SKILL_WRITE_BODY_BYTES, SkillError } from './generated/skills.js';
 import { ChannelCommands, type CommandSource } from './channel-commands.js';
 /**
  * HTTP surface of the admin service (plain `node:http`):
@@ -76,6 +78,7 @@ import {
 } from './generated/tool-kinds.js';
 import { analyticsPage } from './views/analytics.js';
 import { currentStatus, mcpDetailPage, toolChanges } from './views/mcp.js';
+import { skillFormPage, skillsPage } from './views/skills.js';
 import { readinessMessage } from './mcp-readiness.js';
 import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
@@ -1242,6 +1245,7 @@ export function createApp(deps: AppDeps): AdminApp {
       return;
     }
     if (await mcpApi(req, store, actor, (code, body) => json(res, code, body))) return;
+    if (await skillApi(req, store, actor, (code, body) => json(res, code, body))) return;
     if (await toolApi(req, res, actor)) return;
     const parts = req.path.split('/').slice(2);
     const route = `${req.method} /${parts
@@ -1429,6 +1433,12 @@ export function createApp(deps: AppDeps): AdminApp {
           sub: 'Defaults',
           href: `/workspaces/${row.teamId}/defaults`,
         },
+        {
+          group: 'Workspaces',
+          label: names.get(row.teamId)!,
+          sub: 'Skills',
+          href: `/workspaces/${row.teamId}/skills`,
+        },
       ]),
       ...(await store.listChannels())
         .filter((row) => names.has(row.teamId))
@@ -1596,6 +1606,159 @@ export function createApp(deps: AppDeps): AdminApp {
           throw err;
         }
       };
+      if (parts[2] === 'skills') {
+        const skillsPath = `/workspaces/${teamId}/skills`;
+        const parseFormRevision = (value: unknown): number => {
+          const parsed = Number(value);
+          if (!Number.isSafeInteger(parsed) || parsed < 1) {
+            throw new StoreError('expectedRevision must be a positive integer', 400);
+          }
+          return parsed;
+        };
+        const parseFormEnabled = (value: unknown): boolean => value === 'true' || value === 'on';
+        if (req.method === 'GET' && parts.length === 3) {
+          htmlPage(
+            res,
+            skillsPage(
+              await pageContext(session),
+              installation,
+              await store.skills.list(teamId),
+              await store.skills.channelCounts(teamId),
+              session.admin !== null,
+            ),
+          );
+          return;
+        }
+        if (req.method === 'GET' && parts[3] === 'new' && parts.length === 4) {
+          adminOnly('create skills');
+          htmlPage(res, skillFormPage(await pageContext(session), installation, null, true));
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 3) {
+          adminOnly('create skills');
+          try {
+            const { skill } = await store.skills.create(actor, teamId, {
+              slug: req.body.slug,
+              description: req.body.description,
+              instructions: req.body.instructions,
+              scope: req.body.scope,
+              enabled: parseFormEnabled(req.body.enabled),
+            });
+            back(`${skillsPath}/${skill.id}`, 'ok', `Skill ${skill.slug} created.`);
+          } catch (err) {
+            if (!(
+              err instanceof StoreError ||
+              err instanceof CompileError ||
+              err instanceof SkillError
+            )) {
+              throw err;
+            }
+            if (err instanceof StoreError && err.status >= 500) throw err;
+            flash(session, 'err', err.message);
+            htmlPage(
+              res,
+              skillFormPage(await pageContext(session), installation, null, true, {
+                slug: typeof req.body.slug === 'string' ? req.body.slug : '',
+                description: typeof req.body.description === 'string' ? req.body.description : '',
+                instructions:
+                  typeof req.body.instructions === 'string' ? req.body.instructions : '',
+                scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
+                enabled: parseFormEnabled(req.body.enabled),
+              }),
+              err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
+            );
+          }
+          return;
+        }
+        const skillId = parts[3];
+        if (skillId === undefined) throw new HttpError(404, 'not found');
+        if (req.method === 'GET' && parts.length === 4) {
+          const skill = await store.skills.get(teamId, skillId);
+          htmlPage(
+            res,
+            skillFormPage(await pageContext(session), installation, skill, session.admin !== null),
+          );
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 4) {
+          adminOnly('manage skills');
+          const toggle = req.body.action === 'toggle';
+          if (toggle) {
+            await toolForm(
+              skillsPath,
+              async () => {
+                const { skill } = await store.skills.update(actor, teamId, skillId, {
+                  enabled: parseFormEnabled(req.body.enabled),
+                  expectedRevision: parseFormRevision(req.body.expectedRevision),
+                });
+                return `Skill ${skill.slug} turned ${skill.enabled ? 'on' : 'off'}.`;
+              },
+              skillsPath,
+            );
+            return;
+          }
+          try {
+            const { skill } = await store.skills.update(actor, teamId, skillId, {
+              slug: req.body.slug,
+              description: req.body.description,
+              instructions: req.body.instructions,
+              scope: req.body.scope,
+              enabled: parseFormEnabled(req.body.enabled),
+              expectedRevision: parseFormRevision(req.body.expectedRevision),
+            });
+            back(`${skillsPath}/${skillId}`, 'ok', `Skill ${skill.slug} saved.`);
+          } catch (err) {
+            if (!(
+              err instanceof StoreError ||
+              err instanceof CompileError ||
+              err instanceof SkillError
+            )) {
+              throw err;
+            }
+            if (err instanceof StoreError && (err.status >= 500 || err.status === 404)) throw err;
+            const current = await store.skills.get(teamId, skillId);
+            flash(session, 'err', err.message);
+            const submittedRevision = parseFormRevision(req.body.expectedRevision);
+            htmlPage(
+              res,
+              skillFormPage(await pageContext(session), installation, current, true, {
+                slug: typeof req.body.slug === 'string' ? req.body.slug : current.slug,
+                description:
+                  typeof req.body.description === 'string'
+                    ? req.body.description
+                    : current.description,
+                instructions:
+                  typeof req.body.instructions === 'string'
+                    ? req.body.instructions
+                    : current.instructions,
+                scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
+                enabled: parseFormEnabled(req.body.enabled),
+                expectedRevision: submittedRevision ?? current.revision,
+              }),
+              err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
+            );
+          }
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
+          adminOnly('delete skills');
+          await toolForm(
+            skillsPath,
+            async () => {
+              await store.skills.remove(
+                actor,
+                teamId,
+                skillId,
+                parseFormRevision(req.body.expectedRevision),
+              );
+              return 'Skill deleted.';
+            },
+            `${skillsPath}/${skillId}`,
+          );
+          return;
+        }
+        throw new HttpError(404, 'not found');
+      }
       if (parts[2] === 'mcp-servers') {
         const requireEnabled = async () => {
           if (!(await store.mcp.enabled())) throw new HttpError(404, 'not found');
@@ -1793,6 +1956,10 @@ export function createApp(deps: AppDeps): AdminApp {
                     servers: await store.mcp.listDetails(teamId),
                   },
                 }),
+                skills: {
+                  ...(await store.skills.assignmentView(teamId, channelId)),
+                  canAssign: session.admin !== null || session.member !== undefined,
+                },
                 webhooks: {
                   rows: await store.listWebhooks(teamId, channelId),
                   createdUrl: extra.createdUrl ?? null,
@@ -1868,6 +2035,16 @@ export function createApp(deps: AppDeps): AdminApp {
         }
         if (req.method === 'POST' && parts.length === 5) {
           const body = req.body;
+          const skillIds = Object.keys(body)
+            .filter((key) => key.startsWith('skill_'))
+            .map((key) => key.slice(6));
+          if (
+            (body.skillsFingerprint !== undefined || skillIds.length > 0) &&
+            session.admin === null &&
+            session.member === undefined
+          ) {
+            throw new HttpError(403, 'sign in to assign skills');
+          }
           try {
             const kinds: Partial<
               Record<ToolKind, { wanted: string | null; shown?: string | null }>
@@ -1902,6 +2079,9 @@ export function createApp(deps: AppDeps): AdminApp {
                 kinds,
                 ...((body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
                   mcp: { ids: mcpIds, fingerprint: body.mcpFingerprint },
+                }),
+                ...((body.skillsFingerprint !== undefined || skillIds.length > 0) && {
+                  skills: { ids: skillIds, fingerprint: body.skillsFingerprint },
                 }),
               },
               config.models?.keys ?? null,
@@ -2305,7 +2485,17 @@ export function createApp(deps: AppDeps): AdminApp {
                         url.pathname,
                       )
                     ? 512 * 1024
-                    : MAX_BODY_BYTES,
+                    : (incoming.method === 'POST' &&
+                          (/^\/workspaces\/T[A-Z0-9]+\/skills(?:\/sk-[a-f0-9]{16})?\/?$/.test(
+                            url.pathname,
+                          ) ||
+                            /^\/api\/installations\/T[A-Z0-9]+\/skills\/?$/.test(url.pathname))) ||
+                        (incoming.method === 'PATCH' &&
+                          /^\/api\/installations\/T[A-Z0-9]+\/skills\/sk-[a-f0-9]{16}\/?$/.test(
+                            url.pathname,
+                          ))
+                      ? SKILL_WRITE_BODY_BYTES
+                      : MAX_BODY_BYTES,
           ),
         };
         await handle(request, res);
@@ -2313,7 +2503,9 @@ export function createApp(deps: AppDeps): AdminApp {
         const status =
           err instanceof HttpError || err instanceof StoreError
             ? err.status
-            : err instanceof ToolKindError || err instanceof CostInputError
+            : err instanceof ToolKindError ||
+                err instanceof CostInputError ||
+                err instanceof SkillError
               ? 400
               : err instanceof CompileError
                 ? 409

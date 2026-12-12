@@ -535,6 +535,7 @@ export interface ChannelToolAssignment {
   newThreads: boolean;
   tools: AssignedTool[];
   mcpServers?: AssignedMcpServer[];
+  skillIds?: string[];
 }
 
 /**

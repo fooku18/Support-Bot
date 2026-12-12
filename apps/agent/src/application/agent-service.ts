@@ -52,11 +52,15 @@ import {
   NativeInputEncodingError,
 } from '../mastra/runtime/native-inputs.js';
 import {
+  coordinatorAdminSnapshot,
   coordinatorRunConfiguration,
   type CoordinatorConfig,
   resolveChannelModel,
   type RunPhase,
 } from './configuration/config.js';
+import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
+import { skillContentDigest } from '../contracts/skills.js';
+import { createLoadSkillTool } from '../mastra/tools/skills.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
 import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { AuthorityDenied, CoordinatorError } from './errors.js';
@@ -289,6 +293,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     stopped,
     admit,
     recordModel,
+    recordLoadedSkill,
+    listLoadedSkills,
     threadMuted,
     threadSeenThrough,
     recordThreadSeen,
@@ -299,7 +305,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     retain,
   } = receipts;
   const authority = createNativeAgentAuthority(options, receipts);
-  const { authorize, authorizeInputSource, definition, inputIdentity, checkInputs } = authority;
+  const {
+    authorize,
+    authorizeSkill,
+    authorizeInputSource,
+    definition,
+    inputIdentity,
+    checkInputs,
+  } = authority;
   const active = new Map<string, ActiveRun>();
   const carried = new Map<string, string[]>();
   const actionTokens = createActionTokenMemory();
@@ -571,9 +584,34 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const pins = new Map(
       current.tools.filter((t) => t.ready).map((t) => [t.kind as string, JSON.stringify(t)]),
     );
+    const loadedSkills = new Map<string, string>();
+    let conversationEpoch: string | undefined;
+    let skillRevoked: string | undefined;
+    const verifyLoadedSkills = (fresh: CoordinatorConfig) => {
+      if (loadedSkills.size === 0) return;
+      const { policySource } = coordinatorAdminSnapshot(fresh);
+      const policy = parseAuthorizationPolicy(policySource);
+      const freshSkills = new Map(
+        coordinatorRunConfiguration(fresh, r.accepted.teamId, r.accepted.channelId).skills.map(
+          (skill) => [skill.id, skillContentDigest(skill)],
+        ),
+      );
+      for (const [skillId, expectedDigest] of loadedSkills) {
+        const decision = evaluateAuthorization(policy, {
+          workspace: r.accepted.teamId,
+          channel: r.accepted.channelId,
+          action: 'skill.use',
+          resourceType: 'skill',
+          resourceId: skillId,
+        });
+        if (!decision.allowed) fail('authorization_revoked');
+        if (freshSkills.get(skillId) !== expectedDigest) fail('skill_binding_revoked');
+      }
+    };
     const inputSourceCheck = atMostEvery(INPUT_RECHECK_MS);
     const checkAuthority = async (capability?: string) => {
       if (signal.signal.aborted) fail('cancelled_no_replay');
+      if (skillRevoked) fail(skillRevoked);
       await stopped(r);
       const fresh = await authorize(
         r,
@@ -595,6 +633,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (!tool || pins.get(capability) !== JSON.stringify(tool)) fail('service_binding_revoked');
       }
       await checkInputs(r, signal.signal, inputSourceCheck, admitted);
+      if (loadedSkills.size > 0) {
+        verifyLoadedSkills(await options.configuration());
+      }
       if (
         capability === 'gitlab' &&
         ciWatch &&
@@ -612,6 +653,33 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         );
         throw error;
       });
+    const guardSkill = async (skillId: string, expectedDigest: string) => {
+      try {
+        if (signal.signal.aborted) fail('cancelled_no_replay');
+        await stopped(r);
+        const fresh = await authorizeSkill(r, skillId, false, false);
+        await fixAssigned(fresh);
+        if (!admitted && (await definition(r.accepted, fresh)).hash !== r.execution_policy_hash)
+          fail('execution_policy_changed_start_fresh');
+        const skill = coordinatorRunConfiguration(
+          fresh,
+          r.accepted.teamId,
+          r.accepted.channelId,
+        ).skills.find((entry) => entry.id === skillId);
+        if (!skill || skillContentDigest(skill) !== expectedDigest) fail('skill_binding_revoked');
+        verifyLoadedSkills(fresh);
+        await checkInputs(r, signal.signal, inputSourceCheck, admitted);
+      } catch (error: unknown) {
+        const code = reason(error);
+        if (code === 'authorization_revoked' || code === 'skill_binding_revoked') {
+          skillRevoked = code;
+        }
+        options.log.warn(
+          `native guard refused run_id=${r.run_id} capability=skill:${skillId} reason=${code}`,
+        );
+        throw error;
+      }
+    };
     const { model } = trusted;
     const stop = r.accepted.outstandingStop;
     const stoppedPublications = stop
@@ -934,6 +1002,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       tools: reads,
       unavailableTools: mention ? [] : (binding?.unavailable ?? []).map((u) => u.tool),
       direct: {
+        ...(trusted.skills.length > 0
+          ? {
+              load_skill: createLoadSkillTool({
+                skills: trusted.skills,
+                beforeLookup: () => guard(),
+                load: async (skill) => {
+                  const skillDigest = skillContentDigest(skill);
+                  await guardSkill(skill.id, skillDigest);
+                  if (!conversationEpoch) fail('skill_binding_revoked');
+                  await recordLoadedSkill(r, conversationEpoch, skill.id, skillDigest);
+                  loadedSkills.set(skill.id, skillDigest);
+                },
+              }),
+            }
+          : {}),
         ...(followupSend &&
         !mention &&
         !r.accepted.phase &&
@@ -993,7 +1076,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const beganAt = performance.now();
     const logger = runtime.mastra.getLogger();
     try {
-      const conversation = await recordModel(r, model);
+      const conversation = await recordModel(r, model, trusted.skillsDigest);
+      conversationEpoch = conversation.epoch;
+      for (const [skillId, skillDigest] of await listLoadedSkills(r.task_key, conversation.epoch)) {
+        loadedSkills.set(skillId, skillDigest);
+      }
       await guard();
       const memory = {
         // A mention run's model conversation is its own: the reply on GitLab
@@ -1097,6 +1184,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const retained = new Map(prior.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]));
         const freshConversation =
           conversation.changed ||
+          conversation.skillsChanged ||
           conversation.restarted ||
           routedFrom(r.accepted.eventId) !== null ||
           isChangeEvent(r.accepted.eventId);
@@ -1342,7 +1430,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const withConversationNotice = (answer: string) =>
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
-          : answer;
+          : conversation.skillsChanged
+            ? `This channel's skills changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
+            : answer;
       // A handoff's answer is its fixed line, also when the closing step failed.
       if (!result.suspended && (!result.uncertain || handoff) && text.trim()) {
         text = mention

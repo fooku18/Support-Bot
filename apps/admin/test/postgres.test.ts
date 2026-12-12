@@ -211,6 +211,29 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         ).rows[0]?.credential_enc,
       ).toMatch(/^v1:/);
 
+      const { skill } = await store.skills.create(actor, teamId, {
+        slug: 'pg-triage',
+        description: 'PostgreSQL triage checklist',
+        instructions: 'Check metrics before replying.',
+      });
+      const skillView = await peer.skills.assignmentView(teamId, channelId);
+      const assignedSkills = await store.skills.assign(
+        actor,
+        teamId,
+        channelId,
+        [skill.id],
+        skillView.fingerprint,
+      );
+      expect(assignedSkills.changed).toBe(true);
+      expect(assignedSkills.document.skills.map((s) => s.slug)).toEqual(['pg-triage']);
+      const updatedSkill = await peer.skills.update(actor, teamId, skill.id, {
+        instructions: 'Check metrics and logs before replying.',
+        expectedRevision: skill.revision,
+      });
+      expect(updatedSkill.skill.revision).toBe(2);
+      await store.skills.remove(actor, teamId, skill.id, updatedSkill.skill.revision);
+      expect((await peer.currentDocument())!.skills).toEqual([]);
+
       await store.createAdmin(actor, 'operator', 'synthetic-hash');
       const admin = (await store.adminByName('operator'))!;
       const [failed, concurrentFailure] = await Promise.all([

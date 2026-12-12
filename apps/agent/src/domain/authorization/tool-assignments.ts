@@ -8,6 +8,7 @@
  */
 
 import { MCP_CHANNEL_LIMIT, validAssignedMcpServer } from '../../contracts/mcp-servers.js';
+import { MAX_CHANNEL_SKILLS, SKILL_ID } from '../../contracts/skills.js';
 import type { ChannelToolDto } from '../../contracts/dto.js';
 import { MAX_CHANNEL_PROMPT_CHARS, MODEL_KEY_PATTERN } from '../../contracts/protocol.js';
 import { isModelEffort, validModelKey } from '../../contracts/model-catalog.js';
@@ -222,6 +223,19 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
         new Set(servers.map((server) => server.id)).size !== servers.length)
     )
       fail(`${where}.mcpServers is invalid`);
+    const skillIds = entry.skillIds;
+    if (skillIds !== undefined) {
+      if (
+        !Array.isArray(skillIds) ||
+        skillIds.length === 0 ||
+        skillIds.length > MAX_CHANNEL_SKILLS ||
+        !skillIds.every((id): id is string => typeof id === 'string' && SKILL_ID.test(id)) ||
+        new Set(skillIds).size !== skillIds.length
+      )
+        fail(`${where}.skillIds is invalid`);
+      const sorted = [...skillIds].sort();
+      if (skillIds.some((id, idx) => id !== sorted[idx])) fail(`${where}.skillIds must be sorted`);
+    }
     return {
       teamId: entry.teamId,
       channelId: entry.channelId,
@@ -236,6 +250,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       newThreads,
       tools,
       ...(servers ? { mcpServers: servers } : {}),
+      ...(skillIds ? { skillIds: skillIds as string[] } : {}),
     };
   });
 }

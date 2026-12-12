@@ -18,6 +18,8 @@ import {
 } from '../mastra/agents/coding.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
 import { channelToolGranted } from './tool-grant.js';
+import { effectiveSkillsDigest, skillContentDigest } from '../contracts/skills.js';
+import { createLoadSkillTool } from '../mastra/tools/skills.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
 import {
@@ -280,10 +282,16 @@ export async function createNativeStudio(options: {
   const policyKey = studioPolicyKey(initial);
   const instructions = await service.channelInstructions(identity);
   const current = coordinatorRunConfiguration(initial, identity.teamId, identity.channelId);
+  const skillsDigest = effectiveSkillsDigest(current.skills);
+  const loadedSkills = new Map<string, string>();
+  let skillRevoked = false;
   const model = resolveChannelModel(initial, identity.teamId, identity.channelId);
   if (!model) throw new Error('studio model unavailable');
   const guard = async (capability?: string) => {
     stop.signal.throwIfAborted();
+    if (skillRevoked) {
+      throw new Error('Studio skill authorization revoked; restart Studio and start a fresh chat');
+    }
     const cfg = await service.configuration();
     const { document, policySource } = coordinatorAdminSnapshot(cfg);
     if (
@@ -302,7 +310,8 @@ export async function createNativeStudio(options: {
       )
     )
       throw new Error('studio identity revoked');
-    const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
+    const policy = parseAuthorizationPolicy(policySource);
+    const decision = evaluateAuthorization(policy, {
       workspace: identity.teamId,
       channel: identity.channelId,
       action: capability && capability !== 'gitlab' ? 'tool.use' : 'task.start',
@@ -311,12 +320,53 @@ export async function createNativeStudio(options: {
         : {}),
     });
     if (!decision.allowed) throw new Error('studio authorization revoked');
+    if (loadedSkills.size > 0) {
+      const freshSkills = new Map(
+        coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId).skills.map((s) => [
+          s.id,
+          skillContentDigest(s),
+        ]),
+      );
+      for (const [skillId, expectedDigest] of loadedSkills) {
+        const skillDecision = evaluateAuthorization(policy, {
+          workspace: identity.teamId,
+          channel: identity.channelId,
+          action: 'skill.use',
+          resourceType: 'skill',
+          resourceId: skillId,
+        });
+        if (!skillDecision.allowed || freshSkills.get(skillId) !== expectedDigest) {
+          throw new Error(
+            'Studio skill authorization revoked; restart Studio and start a fresh chat',
+          );
+        }
+      }
+    }
     if (
       (cfg.hash !== initial.hash && studioPolicyKey(cfg) !== policyKey) ||
       (await service.channelInstructions(identity)) !== instructions
     )
       throw new Error('Studio test policy changed; restart Studio and start a fresh chat');
     await options.authority();
+  };
+  const guardSkill = async (skillId: string, expectedDigest: string) => {
+    await guard();
+    const cfg = await service.configuration();
+    const { policySource } = coordinatorAdminSnapshot(cfg);
+    const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
+      workspace: identity.teamId,
+      channel: identity.channelId,
+      action: 'skill.use',
+      resourceType: 'skill',
+      resourceId: skillId,
+    });
+    const fresh = coordinatorRunConfiguration(cfg, identity.teamId, identity.channelId).skills.find(
+      (s) => s.id === skillId,
+    );
+    if (!decision.allowed || !fresh || skillContentDigest(fresh) !== expectedDigest) {
+      skillRevoked = true;
+      throw new Error('Studio skill authorization revoked; restart Studio and start a fresh chat');
+    }
   };
   await guard();
   const binding = await service.services(identity, stop.signal);
@@ -347,10 +397,26 @@ export async function createNativeStudio(options: {
       : {}),
     tools: reads,
     codeMode,
+    ...(current.skills.length > 0
+      ? {
+          direct: {
+            load_skill: createLoadSkillTool({
+              skills: current.skills,
+              beforeLookup: () => guard(),
+              load: async (skill) => {
+                const skillDigest = skillContentDigest(skill);
+                await guardSkill(skill.id, skillDigest);
+                loadedSkills.set(skill.id, skillDigest);
+              },
+            }),
+          },
+        }
+      : {}),
     instructions: [
       composeInstructions(nativeInstructions(service.limits), {
         workspace: current.channel.workspacePrompt,
         channel: current.channel.systemPrompt,
+        skills: current.skills,
         memory: instructions,
       }),
       'This is a local Studio test session. Do not post or upload to Slack.',
@@ -360,7 +426,7 @@ export async function createNativeStudio(options: {
     resolveOutputTokens: () => outputTokens,
     contextTokens: modelBinding.selection.contextTokens,
   });
-  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : [])]))}`;
+  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : []), ...(skillsDigest ? [skillsDigest] : [])]))}`;
   const middleware: Middleware = async (c, next) => {
     // Native request context ownership checks also fence cold resumes from an
     // older trusted definition. UI-selected resource IDs never confer authority.

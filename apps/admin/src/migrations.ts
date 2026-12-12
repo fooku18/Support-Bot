@@ -116,6 +116,37 @@ CREATE INDEX channel_webhook_deliveries_by_webhook ON channel_webhook_deliveries
 ALTER TABLE admin_users ADD COLUMN last_login_at ${integer}`);
     },
   },
+  {
+    name: '0019-skills',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE skills (
+  id TEXT PRIMARY KEY NOT NULL,
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  slug TEXT NOT NULL,
+  description TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  scope TEXT NOT NULL CHECK (scope IN ('all_channels', 'selected_channels')),
+  enabled ${integer} NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  revision ${integer} NOT NULL DEFAULT 1,
+  created_at ${integer} NOT NULL,
+  updated_at ${integer} NOT NULL,
+  created_by TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  UNIQUE (team_id, id),
+  UNIQUE (team_id, slug)
+);
+CREATE TABLE channel_skills (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  PRIMARY KEY (team_id, channel_id, skill_id),
+  FOREIGN KEY (team_id, channel_id) REFERENCES channels(team_id, channel_id) ON DELETE CASCADE,
+  FOREIGN KEY (team_id, skill_id) REFERENCES skills(team_id, id) ON DELETE CASCADE
+);
+CREATE INDEX channel_skills_by_skill ON channel_skills(team_id, skill_id)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

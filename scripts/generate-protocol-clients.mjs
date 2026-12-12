@@ -275,11 +275,17 @@ async function main() {
     (await formatJavascript(readFileSync(path.join(REPO_ROOT, citationSource), 'utf8')));
   const addressContract = 'apps/agent/src/contracts/model-address.ts';
   const mcpContract = 'apps/agent/src/contracts/mcp-servers.ts';
+  const skillsContract = 'apps/agent/src/contracts/skills.ts';
   const mirrors = [
     [
       'apps/admin/src/generated/mcp-servers.ts',
       `/** GENERATED from ${mcpContract}. Run npm run generate:protocol. */\n` +
         readFileSync(path.join(REPO_ROOT, mcpContract), 'utf8'),
+    ],
+    [
+      'apps/admin/src/generated/skills.ts',
+      `/** GENERATED from ${skillsContract}. Run npm run generate:protocol. */\n` +
+        readFileSync(path.join(REPO_ROOT, skillsContract), 'utf8'),
     ],
     [
       'apps/egress/src/generated/model-address.ts',

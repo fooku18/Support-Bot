@@ -8,7 +8,8 @@ execution, metrics, traces and logs.
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | Pair a Slack workspace; enable channels                                     | Application settings                                              |
 | Configure service instances and their credentials                           | Application settings                                              |
-| Assign tools to a channel                                                   | Application settings                                              |
+| Assign tools or skills to a channel                                         | Application settings                                              |
+| Manage reusable workspace skills                                            | Application settings                                              |
 | Set a channel's model, additional instructions or answers without a mention | Application settings, or `@Support Agent !config` where permitted |
 | Inspect configuration changes, usage and estimated cost                     | Application settings                                              |
 | Let another system wake the bot in a channel with a webhook                 | Application settings                                              |
@@ -31,11 +32,12 @@ connections and MCP servers. Create the first password account with
 With single sign-on configured, the sign-in page also offers **Sign in with
 single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
-channels on and off and change channel tools, channel settings and webhooks.
+channels on and off and change channel tools, channel skills, channel settings and webhooks.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
-tool connections, MCP servers, the workspace defaults, trusted bot senders,
+tool connections, MCP servers, the workspace skill library, the workspace defaults, trusted bot senders,
 removing a workspace and resetting a saved channel stay with administrators; the
 settings service refuses those changes from members and guests with `403`.
+Bearer API tokens (which only administrators can create) act with administrator authority across all `/api/*` routes, including workspace skills.
 
 **Accounts** lists every account with its sign-in method and last sign-in. An
 administrator makes a single sign-on account an admin or a member again, and
@@ -284,6 +286,19 @@ earlier runs then count again until the channel is saved and marked once more.
 `GET /api/costs` and `/costs.csv` return the ledger grouped by `day`, `channel`,
 `mode`, `model` or `route` for a date range. They ignore the channel and test
 channel filters.
+
+## Workspace skills
+
+Manage reusable procedural playbooks under **Workspaces → \<workspace\> → Skills**. Each skill has a lowercase `slug` (1–64 chars), a single-line `description` (up to 256 chars), markdown `instructions` (up to 8,000 chars), an `enabled` toggle, and a `scope`:
+
+- **Selected channels** (default): assign the skill on each channel's **Tools** tab. Turning a skill off preserves its channel assignments while excluding it from compiled runs.
+- **All channels**: applies automatically to every enabled channel in the workspace and clears per-channel selections. Editing or disabling an all-channels skill changes the execution policy hash for every channel in the workspace, which withdraws pending questions and starts a fresh model conversation on the next turn in active threads (matching edits to workspace instructions).
+
+Limits: up to 50 skills per workspace, up to 16 active skills per channel, and at most 6,000 characters for a channel's rendered `<available_skills>` catalog.
+
+In the browser UI, only administrators create, edit, change scope, turn on/off or delete skills; signed-in members view the library read-only and assign approved selected-channel skills on channels. API bearer tokens (created by administrators only) act with administrator authority across `/api/installations/<teamId>/skills` and `/api/installations/<teamId>/channels/<channelId>/skills`.
+
+Skills are ordinary non-secret configuration delivered inside `/internal/config` to the agent, Slack adapter and tool runtime, and retained in audit and configuration history. Never store credentials or confidential data in a skill. Skills never grant extra tool permissions.
 
 ## Configuration retention
 

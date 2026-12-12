@@ -1,5 +1,6 @@
 import { toUSVString } from 'node:util';
 import { McpServerStore } from './mcp-store.js';
+import { SkillStore } from './skills-store.js';
 /** Settings data, credential encryption and atomic compiled policy updates. */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { SettingsDatabase, type Row, type SettingsDatabaseConfig } from './database.js';
@@ -211,6 +212,7 @@ export class AdminStore {
   }
 
   readonly mcp: McpServerStore;
+  readonly skills: SkillStore;
 
   private constructor(
     private readonly database: SettingsDatabase,
@@ -226,6 +228,7 @@ export class AdminStore {
         if (!(await this.mcp.enabled())) await this.compileCandidate(true);
       },
     );
+    this.skills = new SkillStore(this);
   }
 
   static async open(
@@ -382,6 +385,8 @@ export class AdminStore {
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
       newThreadChannels: await this.listNewThreadChannels(),
+      skills: await this.skills.list(),
+      channelSkills: await this.skills.listChannelMappings(),
     };
     const candidate = compileDocument((current?.version ?? 0) + 1, rows);
     const hash = contentHash(candidate);
@@ -554,6 +559,8 @@ export class AdminStore {
         await this.run('DELETE FROM prompt_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_reply_settings WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_new_threads WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM channel_skills WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM skills WHERE team_id = ?', teamId);
         await this.run(
           'DELETE FROM tool_instance_status WHERE instance_id IN (SELECT id FROM tool_instances WHERE team_id = ?)',
           teamId,
@@ -622,6 +629,7 @@ export class AdminStore {
           'channel_config_grants',
           'channel_config_sessions',
           'channel_webhooks',
+          'channel_skills',
         ]) {
           await this.run(
             `DELETE FROM ${table} WHERE team_id = ? AND channel_id = ?`,
@@ -1228,6 +1236,7 @@ export class AdminStore {
       settings: Parameters<AdminStore['setChannelSettings']>[4];
       kinds: Partial<Record<ToolKind, { wanted: string | null; shown?: string | null }>>;
       mcp?: { ids: unknown; fingerprint: unknown };
+      skills?: { ids: unknown; fingerprint: unknown };
     },
     allowed: readonly string[] | null,
   ): Promise<boolean> {
@@ -1237,7 +1246,11 @@ export class AdminStore {
         (hasSettings &&
           input.fingerprint !== (await this.channelSettings(teamId, channelId)).fingerprint) ||
         (input.mcp !== undefined &&
-          input.mcp.fingerprint !== (await this.mcp.assignmentView(teamId, channelId)).fingerprint)
+          input.mcp.fingerprint !==
+            (await this.mcp.assignmentView(teamId, channelId)).fingerprint) ||
+        (input.skills !== undefined &&
+          input.skills.fingerprint !==
+            (await this.skills.assignmentView(teamId, channelId)).fingerprint)
       )
         throw new StoreError(CHANNEL_CHANGED, 409);
       if (input.mcp !== undefined && !(await this.mcp.enabled()))
@@ -1265,7 +1278,19 @@ export class AdminStore {
         input.mcp !== undefined || Object.keys(change).length > 0
           ? (await this.setChannelTools(actor, teamId, channelId, change, input.mcp)).changed
           : false;
-      return settings.changed || tools;
+      const skillsChanged =
+        input.skills !== undefined
+          ? (
+              await this.skills.assign(
+                actor,
+                teamId,
+                channelId,
+                input.skills.ids,
+                input.skills.fingerprint,
+              )
+            ).changed
+          : false;
+      return settings.changed || tools || skillsChanged;
     });
   }
 

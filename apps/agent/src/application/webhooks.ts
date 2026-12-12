@@ -8,6 +8,8 @@ import { answerBefore } from '../mastra/agents/shared.js';
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
+import { skillContentDigest } from '../contracts/skills.js';
+import { createLoadSkillTool } from '../mastra/tools/skills.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import type { NativeAgentOptions } from './agent-options.js';
 import { reason } from './agent-support.js';
@@ -198,12 +200,16 @@ export async function runWebhook(
   };
   const stop = new AbortController();
   let refused = false;
+  const loadedSkills = new Map<string, string>();
   const guard = async (capability?: string) => {
     stop.signal.throwIfAborted();
+    if (refused) throw new WebhookRefused();
     try {
-      const { document, policySource } = coordinatorAdminSnapshot(await options.configuration());
+      const cfg = await options.configuration();
+      const { document, policySource } = coordinatorAdminSnapshot(cfg);
       const tool = capability !== undefined && capability !== 'gitlab';
-      const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
+      const policy = parseAuthorizationPolicy(policySource);
+      const decision = evaluateAuthorization(policy, {
         workspace: who.teamId,
         channel: who.channelId,
         action: tool ? 'tool.use' : 'task.start',
@@ -222,7 +228,50 @@ export async function runWebhook(
         )
       )
         throw new WebhookRefused();
+      if (loadedSkills.size > 0) {
+        const freshSkills = new Map(
+          coordinatorRunConfiguration(cfg, who.teamId, who.channelId).skills.map((s) => [
+            s.id,
+            skillContentDigest(s),
+          ]),
+        );
+        for (const [skillId, expectedDigest] of loadedSkills) {
+          const skillDecision = evaluateAuthorization(policy, {
+            workspace: who.teamId,
+            channel: who.channelId,
+            action: 'skill.use',
+            resourceType: 'skill',
+            resourceId: skillId,
+          });
+          if (!skillDecision.allowed || freshSkills.get(skillId) !== expectedDigest) {
+            throw new WebhookRefused();
+          }
+        }
+      }
       await client.authority(who);
+    } catch (error) {
+      if (error instanceof WebhookRefused || error instanceof AuthorityDenied) refused = true;
+      throw error;
+    }
+  };
+  const guardSkill = async (skillId: string, expectedDigest: string) => {
+    await guard();
+    try {
+      const cfg = await options.configuration();
+      const { policySource } = coordinatorAdminSnapshot(cfg);
+      const decision = evaluateAuthorization(parseAuthorizationPolicy(policySource), {
+        workspace: who.teamId,
+        channel: who.channelId,
+        action: 'skill.use',
+        resourceType: 'skill',
+        resourceId: skillId,
+      });
+      const fresh = coordinatorRunConfiguration(cfg, who.teamId, who.channelId).skills.find(
+        (s) => s.id === skillId,
+      );
+      if (!decision.allowed || !fresh || skillContentDigest(fresh) !== expectedDigest) {
+        throw new WebhookRefused();
+      }
     } catch (error) {
       if (error instanceof WebhookRefused || error instanceof AuthorityDenied) refused = true;
       throw error;
@@ -252,7 +301,9 @@ export async function runWebhook(
     const runId = randomUUID();
     const modelBinding = options.bindModel(model, identity, { runId, runSeq: 1 });
     const outputTokens = outputBudget(limits, 'answer', modelBinding.selection).outputTokens;
-    const channel = coordinatorRunConfiguration(initial, who.teamId, who.channelId).channel;
+    const runConfig = coordinatorRunConfiguration(initial, who.teamId, who.channelId);
+    const channel = runConfig.channel;
+    const skills = runConfig.skills;
     let silent = false;
     const runtime = createNativeRuntime({
       storage: options.storage,
@@ -261,12 +312,28 @@ export async function runWebhook(
       questions: false,
       tools: reads,
       codeMode,
-      direct: { stay_silent: stayingSilent(() => (silent = true)) },
+      direct: {
+        stay_silent: stayingSilent(() => (silent = true)),
+        ...(skills.length > 0
+          ? {
+              load_skill: createLoadSkillTool({
+                skills,
+                beforeLookup: () => guard(),
+                load: async (skill) => {
+                  const skillDigest = skillContentDigest(skill);
+                  await guardSkill(skill.id, skillDigest);
+                  loadedSkills.set(skill.id, skillDigest);
+                },
+              }),
+            }
+          : {}),
+      },
       unavailableTools: binding.unavailable.map((row) => row.tool),
       instructions: [
         composeInstructions(nativeInstructions(limits), {
           workspace: channel.workspacePrompt,
           channel: channel.systemPrompt,
+          skills,
           memory: await options.channelInstructions(identity),
         }),
         webhookInstructions(webhook),
