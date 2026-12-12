@@ -327,8 +327,13 @@ settings it was accepted with. Authorization changes apply immediately.
   answer no longer counts as undelivered, so the instance becomes idle, and a
   later grant does not revive it. The Slack adapter's membership, source and
   input checks answer over HTTP and cannot tell a refusal from an outage: such
-  a failure leaves the answer retained for a later presentation and is logged
-  as `native delivery refused run_id=… reason=<error class>`.
+  a failure leaves the answer retained and is logged as
+  `native delivery refused run_id=… reason=<error class>`. The agent then
+  tries to deliver a Slack run's retained answer up to three more times,
+  waiting 30, 60 and 120 seconds before each try, until the answer is no
+  longer retained or the agent shuts down. When the third retry fails it logs
+  `native delivery retries exhausted run_id=…`, and the answer waits for a
+  `status` mention or the next start.
 
 The candidate admits at most eight concurrent task segments. Admission reserves
 a slot before acquiring a task lease or changing request ownership. The pool
