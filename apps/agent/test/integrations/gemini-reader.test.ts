@@ -346,7 +346,7 @@ describe('page reads', () => {
     }
   });
 
-  it('starts no attempt that would end after 45 seconds', async () => {
+  it('starts no wait that would end after 45 seconds', async () => {
     const clock = vi.spyOn(performance, 'now');
     try {
       let now = 0;
