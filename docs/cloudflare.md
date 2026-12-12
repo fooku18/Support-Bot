@@ -72,7 +72,7 @@ Confirm the token has only the requested Read permissions before saving it.
 
 ## 2. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **Cloudflare**:
+On the workspace's **Connections** page, create an instance of kind **Cloudflare**:
 a label (the model sees it, e.g. `Cloudflare (prod)`), an optional **account
 ID** (32 hex characters; account-level datasets are then limited to it), an
 optional **zone list** (one zone name per line; empty exposes every zone the

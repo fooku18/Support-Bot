@@ -88,7 +88,7 @@ instance's site and reports a mismatch (`site_mismatch`).
 
 ## 4. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **Atlassian**:
+On the workspace's **Connections** page, create an instance of kind **Atlassian**:
 
 - label, e.g. `Jira/Confluence (example)` (the model sees it),
 - site: `example.atlassian.net`,

@@ -98,7 +98,7 @@ a drop-in replacement: same variable, same header, no code change.
 
 ## 2. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **Datadog**:
+On the workspace's **Connections** page, create an instance of kind **Datadog**:
 a label (the model sees it, e.g. `Datadog (prod)`), the site (e.g.
 `datadoghq.eu`; the runtime derives the endpoint, a URL or unknown site is
 refused), the toolsets (`all` by default), optional **tools to deny** (exact

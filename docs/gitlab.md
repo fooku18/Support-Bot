@@ -350,7 +350,7 @@ token is wrong, expired or revoked.
 
 ## 3. Create the instance in the admin UI
 
-On the workspace's **Tools** page, create an instance of kind **GitLab**:
+On the workspace's **Connections** page, create an instance of kind **GitLab**:
 
 - a label (the model sees it, e.g. `GitLab (test group)`),
 - the host, e.g. `gitlab.example.com`, without a scheme or port,

@@ -390,9 +390,9 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
 1. **Pair the workspace:** **Workspaces → Add to Slack**. Only paired
    installations reach the application.
 2. **Enable the test channel** in the workspace's channel settings.
-3. **Register the harness sender:** on **Workspaces**, under **Trusted bot
-   senders**, open the workspace and add the sender's bot ID (`B…`) and the
-   test channel ID from step 3. The application then accepts
+3. **Register the harness sender:** on **Workspaces → \<workspace\> →
+   Defaults**, under **Trusted bot senders**, add the sender's bot ID (`B…`)
+   and the test channel ID from step 3. The application then accepts
    that bot in its listed channels as if it were a person. The app's own bot
    is refused. Each bot is listed once, with its own channels. In production,
    add only bots that should open threads

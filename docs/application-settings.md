@@ -30,11 +30,12 @@ inside the settings container.
 
 With single sign-on configured, the sign-in page also offers **Sign in with
 single sign-on**. Anyone whose identity provider reports a verified email in one
-of the allowed domains becomes a member for 12 hours. Members change Slack
-installations, trusted senders, channel tools and channel settings, and the
-workspace model and prompt. Their changes appear in the audit log as
-`sso:<email>`. Accounts, API tokens, tool connections and MCP servers stay with
-administrators.
+of the allowed domains becomes a member for 12 hours. Members turn channels on
+and off and change channel tools, channel settings and webhooks. Their changes
+appear in the audit log as `sso:<email>`. Accounts, API tokens, tool
+connections, MCP servers, the workspace defaults, trusted bot senders, removing
+a workspace and resetting a saved channel stay with administrators; the settings
+service refuses those changes from members and guests with `403`.
 
 To configure single sign-on, register a confidential OpenID Connect client with
 your identity provider:
@@ -73,7 +74,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 2. Enable the channel there. The bot answers every member of an enabled
    channel.
 3. Open the channel (its **Tools** page) and assign the tool instances it needs,
-   one per kind. Instances are created on the workspace's **Tools** page.
+   one per kind. Instances are created on the workspace's **Connections** page.
    Without tools the bot answers from the thread and its instructions only.
 4. On the same page, change the model, the channel prompt or **Answers
    without a mention** if the defaults do not fit: automatic thread replies
@@ -95,6 +96,19 @@ work. Turning on **Answer every new thread** makes each new top-level message
 start work without a mention ([new threads](thread-replies.md#new-threads)).
 Explicit mentions and commands remain available. Current authorization is
 checked when settings are opened and saved, and when new agent work is admitted.
+
+## Workspace defaults
+
+**Workspaces → \<workspace\> → Defaults** holds what every channel of the
+workspace starts from: the workspace instructions, which every channel receives
+before its own, and the workspace model, effort, planning and coding models,
+which a channel without its own uses. The same page lists the trusted bot
+senders: bots the assistant treats as a person in their listed channels, such
+as the live-test harness or an alert bot that opens threads in a channel that
+answers every new thread.
+
+Everyone signed in can open the page. Only administrators change it; members
+and guests see the values read-only.
 
 Agent templates and their baseline execution options are defined with Mastra in
 code. Channel instructions and model choices are application-specific overrides.

@@ -219,7 +219,21 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** No gateway scenario applies. Record a manual sign-in against the deployment's identity provider.
 
 - **Observable success.** The member lands on the overview with their email in the header, can change a channel's settings, and the audit log names `sso:<email>`.
-- **Boundaries.** A failed attempt shows only "Single sign-on failed"; the settings log line `single sign-on refused reason=<reason>` names the cause. Members never manage accounts, API tokens, tool connections or MCP servers. [Member rights](application-settings.md#sign-in)
+- **Boundaries.** A failed attempt shows only "Single sign-on failed"; the settings log line `single sign-on refused reason=<reason>` names the cause. Members never manage accounts, API tokens, tool connections or MCP servers, and never change the workspace defaults or trusted bot senders, remove a workspace or reset a saved channel (`403`). [Member rights](application-settings.md#sign-in)
+
+### Set the defaults every channel starts from
+
+- **Ask.** Give every channel of a workspace the same standing instructions or model, let an alert bot open threads like a person, or find out why a member cannot change these.
+- **Variants.** Set or clear the workspace instructions, choose or inherit the workspace model, effort, planning and coding models, add or remove a trusted bot sender, and open the page as an administrator, a single sign-on member or a guest.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Defaults**.
+- **Source of truth.** [Workspace defaults](application-settings.md#workspace-defaults) · [Authorization](authorization.md#model-and-instructions).
+- **Prerequisites.** A paired workspace and an administrator account; members and guests only read the page.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "only admins"` covers the `403` for guests and members on the six administrator-only forms with the store unchanged, a member's channel save, the read-only page and the administrator's forms and redirects. [App tests](../apps/admin/test/app.test.ts)
+
+  **Live acceptance.** No gateway scenario applies. Open the page on the test instance as an administrator and as a member.
+
+- **Observable success.** A saved value shows on the page at once, and a later request in a channel without its own value uses it. A member sees the values and "Only admins can change these." without forms.
+- **Boundaries.** Channel values take precedence over the workspace defaults. Work already in flight keeps its accepted settings. The tests check markup and status codes, not the layout in a browser. [Workspace defaults](application-settings.md#workspace-defaults)
 
 ### See how much the bot is used and what it costs
 
