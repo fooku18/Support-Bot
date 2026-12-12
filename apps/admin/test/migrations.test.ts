@@ -117,6 +117,19 @@ describe('settings migrations', () => {
       expect(await upgraded.budget('T0123456789', null)).toBe(5000);
       expect(await upgraded.budget('T0123456789', 'C0123456789')).toBe(29);
       expect(await upgraded.budget('T0123456789', 'C0UNSAVED')).toBeNull();
+      const audit = (await upgraded.listAudit(20)).filter(
+        (entry) => entry.action === 'channel.budget.drop',
+      );
+      expect(audit.map((entry) => [entry.actor, entry.target, entry.detail])).toEqual([
+        [
+          'migration',
+          'T0123456789',
+          {
+            migration: '0023-split-cost-budgets',
+            budgets: [{ channelId: 'C0UNSAVED', monthlyCents: 7 }],
+          },
+        ],
+      ]);
     } finally {
       await upgraded.close();
     }

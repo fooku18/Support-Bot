@@ -219,8 +219,30 @@ INSERT INTO workspace_budgets (team_id, monthly_cents, updated_at)
 INSERT INTO channel_budgets (team_id, channel_id, monthly_cents, updated_at)
   SELECT b.team_id, b.channel_id, b.monthly_cents, b.updated_at FROM cost_budgets b
   JOIN channels c ON c.team_id = b.team_id AND c.channel_id = b.channel_id
-  WHERE b.channel_id <> '';
-DROP TABLE cost_budgets`);
+  WHERE b.channel_id <> ''`);
+      const dropped = (
+        await db.query(`SELECT b.team_id, b.channel_id, b.monthly_cents FROM cost_budgets b
+          WHERE b.channel_id <> '' AND NOT EXISTS (SELECT 1 FROM channels c
+            WHERE c.team_id = b.team_id AND c.channel_id = b.channel_id)
+          ORDER BY b.team_id, b.channel_id`)
+      ).rows;
+      const teams = new Map<string, { channelId: string; monthlyCents: number }[]>();
+      for (const row of dropped) {
+        const team = String(row.team_id);
+        teams.set(team, [
+          ...(teams.get(team) ?? []),
+          { channelId: String(row.channel_id), monthlyCents: Number(row.monthly_cents) },
+        ]);
+      }
+      for (const [team, budgets] of teams)
+        await auditMigration(
+          db,
+          '0023-split-cost-budgets',
+          'channel.budget.drop',
+          { budgets },
+          team,
+        );
+      await db.exec('DROP TABLE cost_budgets');
     },
   },
 ];
