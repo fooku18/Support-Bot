@@ -2385,6 +2385,66 @@ try {
         ).rowCount,
         0,
       );
+      // A pass that read the mute just before an unmute moved the recurring
+      // occurrence on: its stale skip leaves the unmute's next time alone.
+      const stale = makeInput(
+        'SCHEDULE_RECURRING FOLLOWUP_FACT_8',
+        '1794740050.100217',
+        'muted-stale',
+      );
+      const staleRun = await service.start(stale);
+      await service.result(staleRun.runId, 'UOWNER', staleRun.owner);
+      assert.equal(((await adapter.deliver(wireArgs(staleRun))) as any).outcome, 'delivered');
+      assert.deepEqual(
+        await service.threadCommand(
+          { ...stale, eventId: `${stale.eventId}-mute`, messageTs: '1794740050.100218' },
+          'mute',
+        ),
+        { outcome: 'muted' },
+      );
+      const staleId = (await row(stale)).id;
+      const unmutedNext = new Date(Date.now() + 3 * 86_400_000);
+      let read!: () => void;
+      const readMute = new Promise<void>((resolve) => (read = resolve));
+      (pool as any).query = (...args: any[]) => {
+        if (
+          typeof args[0] === 'string' &&
+          args[0].includes('FROM native_agents.thread_state WHERE task_key=$1 AND muted_at') &&
+          args[1]?.[0] === buildTaskKey(stale)
+        ) {
+          (pool as any).query = query;
+          // The pass saw the mute; the unmute then moves the occurrence on.
+          return query(...args).then(async (seen: unknown) => {
+            await query('UPDATE native_agents.followups SET due_at=$2 WHERE id=$1', [
+              staleId,
+              unmutedNext,
+            ]);
+            await query(
+              'UPDATE native_agents.thread_state SET muted_by=NULL, muted_at=NULL WHERE task_key=$1',
+              [buildTaskKey(stale)],
+            );
+            read();
+            return seen;
+          });
+        }
+        return query(...args);
+      };
+      try {
+        await pool.query(
+          "UPDATE native_agents.followups SET due_at=now() - interval '1 second' WHERE id=$1",
+          [staleId],
+        );
+        await readMute;
+        // The pass handles this row (its skip) before it reads the next one.
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      } finally {
+        (pool as any).query = query;
+      }
+      const kept = await row(stale);
+      assert.deepEqual(
+        [kept.state, kept.occurrences, kept.due_at.getTime()],
+        ['pending', 0, unmutedNext.getTime()],
+      );
       return { skipped: moved.id };
     });
   } else if (phase === 'boundary-busy') {

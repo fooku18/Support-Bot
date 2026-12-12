@@ -2464,16 +2464,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     id: string,
     why: string,
     db: Pick<PoolClient, 'query'> = options.pool,
+    /** Only while the occurrence is still due at this time. */
+    dueAt?: Date,
   ) {
-    await db.query(
-      "UPDATE native_agents.followups SET state='skipped', instruction='' WHERE id=$1 AND state='pending'",
-      [id],
+    const skipped = await db.query(
+      `UPDATE native_agents.followups SET state='skipped', instruction='' WHERE id=$1 AND state='pending'${dueAt ? " AND date_trunc('milliseconds', due_at)=$2" : ''}`,
+      dueAt ? [id, dueAt] : [id],
     );
-    options.log.info(`native followup skipped id=${id} reason=${why}`);
+    if (skipped.rowCount) options.log.info(`native followup skipped id=${id} reason=${why}`);
   }
   /**
    * A due occurrence in a muted thread: skipped, never retried. A recurring
-   * follow-up moves to its next time while that is before its end.
+   * follow-up moves to its next time while that is before its end. Only the
+   * occurrence seen (`due_at`): a pass that read the mute before an unmute
+   * moved it on never overwrites the unmute's next time.
    */
   async function skipMutedOccurrence(
     f: {
@@ -2482,20 +2486,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       timezone: string;
       expires_at: Date;
       occurrences: number;
+      due_at: Date;
     },
     db: Pick<PoolClient, 'query'> = options.pool,
   ) {
     const next = f.cron && nextOccurrence(f.cron, f.timezone, new Date());
     if (next && next < f.expires_at) {
       const moved = await db.query(
-        "UPDATE native_agents.followups SET due_at=$2 WHERE id=$1 AND state='pending' AND occurrences=$3",
-        [f.id, next, f.occurrences],
+        "UPDATE native_agents.followups SET due_at=$2 WHERE id=$1 AND state='pending' AND occurrences=$3 AND date_trunc('milliseconds', due_at)=$4",
+        [f.id, next, f.occurrences, f.due_at],
       );
       if (moved.rowCount)
         options.log.info(
           `native followup skipped id=${f.id} reason=thread_muted next=${next.toISOString()}`,
         );
-    } else await skipFollowup(f.id, 'thread_muted', db);
+    } else await skipFollowup(f.id, 'thread_muted', db, f.due_at);
   }
   /**
    * In an unmute's transaction (task row locked): the occurrences that came
@@ -2508,9 +2513,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       timezone: string;
       expires_at: Date;
       occurrences: number;
+      due_at: Date;
     }>(
-      `SELECT id, cron, timezone, expires_at, occurrences FROM native_agents.followups
-        WHERE task_key=$1 AND state='pending' AND due_at <= now() FOR UPDATE`,
+      // The clock after the task row's lock, not the transaction's start: an
+      // occurrence that came due while the unmute waited is skipped too.
+      `SELECT id, cron, timezone, expires_at, occurrences, due_at FROM native_agents.followups
+        WHERE task_key=$1 AND state='pending' AND due_at <= clock_timestamp() FOR UPDATE`,
       [taskKey],
     );
     for (const f of due.rows) await skipMutedOccurrence(f, tx);
