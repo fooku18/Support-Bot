@@ -76,7 +76,8 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 2. A channel shared beyond the workspace (Slack Connect or across an
    organization) is never turned on or off by an invitation. If it is off,
    the bot says so in the channel, and an administrator turns it on under
-   **Workspaces → \<workspace\> → Channels**. The same switch turns any
+   **Workspaces → \<workspace\> → Channels** (use **Refresh from Slack** if
+   the list is older than the invitation). The same switch turns any
    channel off or back on. Switching a channel off keeps the bot in it, so
    only an invitation after the bot was removed turns a channel that is not
    shared on again.
