@@ -2039,6 +2039,15 @@ describe('plan confirmation from the Slack reply to the resume', () => {
 });
 
 describe('native source authority', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const STEP_AUTHORITY_MS = 10_000;
+  const laterStep = () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + STEP_AUTHORITY_MS + 1);
+  };
+
   it('refuses a thread whose root is gone and admits it while the root and source exist', async () => {
     const { installation } = await setup();
     const rootTs = '1792940000.100001',
@@ -2054,12 +2063,14 @@ describe('native source authority', () => {
       }),
       replies: async () => ({ ok: true, messages, response_metadata: {} }),
     });
-    const check = (body: Record<string, unknown>, route = 'check') =>
-      realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/${route}`, {
+    const check = (body: Record<string, unknown>, route = 'check') => {
+      laterStep();
+      return realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/${route}`, {
         method: 'POST',
         headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+    };
     const identity = {
       installationId: 'UBOT',
       teamId: 'T1',
@@ -2111,9 +2122,11 @@ describe('native source authority', () => {
       channelId: 'C1',
       rootTs,
       userId: 'U1',
+      step: true,
     };
-    const check = async (extra: Record<string, unknown> = {}) =>
-      (
+    const check = async (extra: Record<string, unknown> = {}, sameStep = false) => {
+      if (!sameStep) laterStep();
+      return (
         await realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/check`, {
           method: 'POST',
           headers: {
@@ -2123,8 +2136,45 @@ describe('native source authority', () => {
           body: JSON.stringify({ ...identity, ...extra }),
         })
       ).status;
+    };
     return { members, check, installation };
   }
+
+  it('reuses a confirmed check of the same request within one step window, never a refused one', async () => {
+    const { check, installation } = await stepChecks(['U1']);
+    const conversations = installation.slack.webClient.conversations;
+    const replies = vi.spyOn(conversations, 'replies');
+    const info = vi.spyOn(conversations, 'info');
+    expect([await check(), await check({}, true), await check({}, true)]).toEqual([200, 200, 200]);
+    expect([replies.mock.calls.length, info.mock.calls.length]).toEqual([1, 1]);
+    expect(await check({ userId: 'U2' }, true)).toBe(503);
+    expect(await check({ userId: 'U2' }, true)).toBe(503);
+    expect(replies).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledTimes(3);
+    expect(await check()).toBe(200);
+    expect(replies).toHaveBeenCalledTimes(2);
+    fixtures.installation = { identity: installation.identity, slack: { ...installation.slack } };
+    expect(await check({}, true)).toBe(200);
+    expect(replies).toHaveBeenCalledTimes(3);
+    expect([await check(MENTION, true), await check(MENTION, true)]).toEqual([200, 200]);
+    expect(replies).toHaveBeenCalledTimes(5);
+    expect([await check({ step: false }, true), await check({ step: false }, true)]).toEqual([
+      200, 200,
+    ]);
+    expect(replies).toHaveBeenCalledTimes(7);
+  });
+
+  it('reuses a confirmed check no longer than the membership it rests on', async () => {
+    const { members, check } = await stepChecks(['U1']);
+    expect(await check()).toBe(200);
+    const confirmed = Date.now();
+    vi.setSystemTime(confirmed + 55_000);
+    expect(await check({}, true)).toBe(200);
+    expect(members).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(confirmed + 60_001);
+    expect(await check({}, true)).toBe(200);
+    expect(members).toHaveBeenCalledTimes(2);
+  });
 
   it('admits a check across a trusted-sender update and refuses one across a new Slack client', async () => {
     const { check, installation } = await stepChecks(['U1']);
@@ -2144,17 +2194,12 @@ describe('native source authority', () => {
   });
 
   it('pages the channel roster once per minute for per-step checks of one requester', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    try {
-      const { members, check } = await stepChecks(['U1']);
-      expect([await check(), await check(), await check()]).toEqual([200, 200, 200]);
-      expect(members).toHaveBeenCalledTimes(1);
-      vi.setSystemTime(Date.now() + 60_001);
-      expect(await check()).toBe(200);
-      expect(members).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    const { members, check } = await stepChecks(['U1']);
+    expect([await check(), await check(), await check()]).toEqual([200, 200, 200]);
+    expect(members).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 60_001);
+    expect(await check()).toBe(200);
+    expect(members).toHaveBeenCalledTimes(2);
   });
 
   it('checks the roster again on every step while the requester is not a member', async () => {

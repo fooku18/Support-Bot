@@ -165,6 +165,7 @@ export function threadCommandReply(
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
+const STEP_AUTHORITY_MS = 10_000;
 /** How long, and for how many events, a handled Slack event_id is remembered. */
 const EVENT_MEMORY_MS = 15 * 60_000;
 const EVENT_MEMORY_LIMIT = 10_000;
@@ -421,13 +422,14 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   ) {
     const key = `${identity.teamId}:${identity.installationId}:${identity.channelId}:${identity.userId}`;
     const now = Date.now();
-    if ((stepMembers.get(key) ?? 0) > now) return true;
+    const confirmed = stepMembers.get(key) ?? 0;
+    if (confirmed > now) return confirmed;
     stepMembers.delete(key);
-    if (!(await isChannelMember(installation, identity.channelId, identity.userId))) return false;
+    if (!(await isChannelMember(installation, identity.channelId, identity.userId))) return 0;
     if (stepMembers.size >= STEP_MEMBERSHIP_ENTRIES)
       for (const [k, until] of stepMembers) if (until <= now) stepMembers.delete(k);
     stepMembers.set(key, now + STEP_MEMBERSHIP_MS);
-    return true;
+    return now + STEP_MEMBERSHIP_MS;
   }
   /**
    * `strict` (a mention run's check): a tombstone is a deleted request, and a
@@ -499,7 +501,40 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       throw strict && (deleted || complete)
         ? new AuthorityDenied()
         : new Error('source/root authority unavailable');
-    return { installation, source, deleted };
+    return {
+      installation,
+      source,
+      deleted,
+      memberUntil: typeof member === 'number' ? member : undefined,
+    };
+  }
+  const stepAuthorities = new Map<string, { until: number; installation: Installation }>();
+  async function stepAuthority(
+    identity: TaskIdentity & { userId: string; messageTs?: string; authorBotId?: string | null },
+  ) {
+    const key = JSON.stringify([
+      identity.teamId,
+      identity.installationId,
+      identity.channelId,
+      identity.rootTs,
+      identity.messageTs ?? null,
+      identity.userId,
+      identity.authorBotId ?? null,
+    ]);
+    const now = Date.now();
+    const confirmed = stepAuthorities.get(key);
+    if (
+      confirmed &&
+      confirmed.until > now &&
+      sameInstallation(resolve(identity), confirmed.installation)
+    )
+      return;
+    stepAuthorities.delete(key);
+    const { installation, memberUntil } = await authority(identity, true);
+    if (stepAuthorities.size >= STEP_MEMBERSHIP_ENTRIES)
+      for (const [k, entry] of stepAuthorities) if (entry.until <= now) stepAuthorities.delete(k);
+    const until = Math.min(now + STEP_AUTHORITY_MS, memberUntil ?? now);
+    stepAuthorities.set(key, { until, installation });
   }
   function recoverStatus(
     runId: string,
@@ -659,7 +694,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         // A mention run's: a deleted request (a tombstone) has no authority
         // any more. Any other run's check passes it as before.
         const mention = typeof body?.mention === 'object' && body.mention !== null;
-        if ((await authority(body, true, mention)).deleted && mention) throw new AuthorityDenied();
+        if (mention) {
+          if ((await authority(body, true, true)).deleted) throw new AuthorityDenied();
+        } else if (body.step === true) await stepAuthority(body);
+        else await authority(body, true);
         result = { ok: true };
       } else if (req.url === '/native-authority/studio') {
         // Studio has a local conversation and no Slack source message.

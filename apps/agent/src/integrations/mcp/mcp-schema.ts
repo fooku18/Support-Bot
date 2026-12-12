@@ -11,7 +11,7 @@ import type { jsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/t
 
 const MAX_ARGUMENT_BYTES = 64_000;
 const MAX_COMPILED_SCHEMAS = 2_000;
-const VALIDATION_TIMEOUT_MS = 50;
+const VALIDATION_TIMEOUT_MS = 1_000;
 const UNCOMPILABLE = 'the pinned upstream schema cannot be compiled';
 
 export class McpArgumentError extends Error {}

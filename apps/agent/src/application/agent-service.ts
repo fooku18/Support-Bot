@@ -579,6 +579,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         r,
         capability && capability !== 'gitlab' ? 'tool.use' : 'task.start',
         capability,
+        false,
+        true,
+        admitted,
       );
       await fixAssigned(fresh);
       if (!admitted && (await definition(r.accepted, fresh)).hash !== r.execution_policy_hash)
@@ -591,7 +594,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).tools.find((t) => t.kind === capability);
         if (!tool || pins.get(capability) !== JSON.stringify(tool)) fail('service_binding_revoked');
       }
-      await checkInputs(r, signal.signal, inputSourceCheck);
+      await checkInputs(r, signal.signal, inputSourceCheck, admitted);
       if (
         capability === 'gitlab' &&
         ciWatch &&
