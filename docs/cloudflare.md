@@ -78,7 +78,8 @@ ID** (32 hex characters; account-level datasets are then limited to it), an
 optional **zone list** (one zone name per line; empty exposes every zone the
 token can see, at most 200) and the token. The host is always
 `api.cloudflare.com`. Paste the token only into this form, never into chat,
-tickets or commits; afterwards the form shows only `set (v1)`.
+tickets or commits. The connection's page never shows a stored token; leave
+the field empty to keep it.
 
 Assign the instance on the page of each channel that should use it.
 The compiled policy grants `tool.use` and `mcp.use` on `cloudflare` in those

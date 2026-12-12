@@ -39,17 +39,28 @@ export function mcpProblem(detail: McpDetail): Problem | null {
   const status = currentStatus(detail);
   if (status === null) return { tone: 'wait', label: 'Waiting for discovery', detail: null };
   const message = readinessMessage(status);
-  return message === null ? null : { tone: 'off', label: 'Not working', detail: message };
+  if (message !== null) return { tone: 'off', label: 'Not working', detail: message };
+  const changes = toolChanges(detail).length;
+  return changes === 0
+    ? null
+    : {
+        tone: 'wait',
+        label: `${changes} tool change${changes === 1 ? '' : 's'} to review`,
+        detail: null,
+      };
 }
 export function problemLamp(problem: Problem | null) {
   return problem === null ? lamp('live', 'Working') : lamp(problem.tone, problem.label);
 }
 export function enabledMcpTools({ server, status }: McpDetail): string[] {
-  return server.mode === 'custom'
-    ? server.allowed.map((tool) => tool.name)
-    : (status?.inventory ?? [])
-        .filter((tool) => tool.classification === 'read_only' && !server.denied.includes(tool.name))
-        .map((tool) => tool.name);
+  const pins = new Map(server.allowed.map((tool) => [tool.name, tool.schemaHash]));
+  return (status?.inventory ?? [])
+    .filter((tool) =>
+      server.mode === 'custom'
+        ? tool.schemaHash !== null && pins.get(tool.name) === tool.schemaHash
+        : tool.classification === 'read_only' && !server.denied.includes(tool.name),
+    )
+    .map((tool) => tool.name);
 }
 const checkNames = {
   dns: 'DNS',
@@ -270,6 +281,6 @@ export function mcpDetailPage(
         }
       </div>
     </div>`,
-    { ...options, sub: 'MCP server', badge: problemLamp(problem) },
+    { ...options, windowTitle: s.label, sub: 'MCP server', badge: problemLamp(problem) },
   );
 }

@@ -222,6 +222,7 @@ function channelLamp(enabled: boolean, botMember: boolean): Raw | null {
 }
 
 export interface ChannelSummary {
+  autoReplies: boolean;
   newThreads: boolean;
   ownInstructions: boolean;
   ownModel: boolean;
@@ -230,6 +231,7 @@ export interface ChannelSummary {
 
 function channelChips(summary: ChannelSummary | undefined): Raw {
   const chips = [
+    ...(summary?.autoReplies === false ? ['No follow-ups'] : []),
     ...(summary?.newThreads ? ['Answers every new message'] : []),
     ...(summary?.ownInstructions ? ['Own instructions'] : []),
     ...(summary?.ownModel ? ['Own model'] : []),
@@ -471,14 +473,14 @@ ${(settings?.zones ?? []).join('\n')}</textarea>
     }
     case 'optimizely':
       return html`<p class="muted small">
-        Reads only: the agent can search flags and read rules, results and change history of every
-        active Feature Experimentation project the token can read (at most 10, by name). The token
-        is an Optimizely personal access token; the tool never writes.
+        Reads only: the assistant can search flags and read rules, results and change history of
+        every active Feature Experimentation project the token can read (at most 10, by name). The
+        token is an Optimizely personal access token; the tool never writes.
       </p>`;
     case 'opsgenie':
       return html`<p class="muted small">
-        Reads only: the agent can read routing rules, escalations, alert policy names and who is on
-        call, and the response to one alert. The token is an Opsgenie API key of an account on
+        Reads only: the assistant can read routing rules, escalations, alert policy names and who is
+        on call, and the response to one alert. The token is an Opsgenie API key of an account on
         api.opsgenie.com; the tool never writes or pages.
       </p>`;
     case 'webSearch':
@@ -712,12 +714,6 @@ export function connectionPage(
                       ? ''
                       : html`<dt>Host</dt>
                           <dd>${instance.host}</dd>`
-                  }
-                  ${
-                    instance.note
-                      ? html`<dt>Note</dt>
-                          <dd>${instance.note}</dd>`
-                      : ''
                   }
                 </dl>
                 <p class="muted small">Only admins can change connections.</p>
@@ -1385,15 +1381,7 @@ function mcpChoice(
   binding: { ready: boolean; detail: string | null } | undefined,
 ): Raw {
   const status = currentStatus(server);
-  const tools =
-    server.server.mode === 'custom'
-      ? server.server.allowed.map((tool) => tool.name)
-      : (server.status?.inventory ?? [])
-          .filter(
-            (tool) =>
-              tool.classification === 'read_only' && !server.server.denied.includes(tool.name),
-          )
-          .map((tool) => tool.name);
+  const tools = enabledMcpTools(server);
   const name = `mcp_${server.server.id}`;
   return html`<div class="choice">
     <input type="checkbox" id="${name}" name="${name}" value="on" ${assigned ? 'checked' : ''} />

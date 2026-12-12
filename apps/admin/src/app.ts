@@ -1523,6 +1523,7 @@ export function createApp(deps: AppDeps): AdminApp {
         for (const row of stored) {
           const settings = await store.channelSettings(teamId, row.channelId);
           summaries.set(row.channelId, {
+            autoReplies: settings.autoReplies,
             newThreads: settings.newThreads,
             ownInstructions: settings.prompt !== null,
             ownModel: [
@@ -1716,7 +1717,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 return `${instance.label} turned ${status === 'enabled' ? 'on' : 'off'}.`;
               }
               if (action !== undefined) throw new HttpError(404, 'not found');
-              await store.updateToolInstance(actor, id, {
+              const { instance: saved } = await store.updateToolInstance(actor, id, {
                 label: req.body.label,
                 host: String(req.body.host ?? '').trim() || null,
                 settings: settingsFromForm(instance.kind, req.body),
@@ -1724,7 +1725,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 keepStoredTokens: true,
                 ...(kindTakesNote(instance.kind) ? { note: req.body.note ?? '' } : {}),
               });
-              return `${instance.label} saved.`;
+              return `${saved.label} saved.`;
             },
             instancePath,
           );

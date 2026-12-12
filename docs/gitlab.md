@@ -355,7 +355,8 @@ On the workspace's **Connections** page, choose **GitLab** and press **Add conne
 - a label (the model sees it, e.g. `GitLab (test group)`),
 - the host, e.g. `gitlab.example.com`, without a scheme or port,
 - the token. Paste it only into this form, never into chat, tickets or
-  commits. After saving, the form shows only `set (v1)`.
+  commits. The connection's page never shows a stored token; leave the field
+  empty to keep it.
 
 Then assign the instance on the page of each channel that should
 use it. A channel has at most one GitLab instance; assigning another replaces

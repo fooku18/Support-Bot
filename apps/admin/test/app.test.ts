@@ -1047,6 +1047,7 @@ describe('admin app', () => {
           expect(await refused.text(), path).toContain('Only admins can');
         }
         expect((await store.currentDocument())!.version).toBe(version);
+        expect((await request(`${team}/tools/new?kind=gitlab`, cookie)).status).toBe(401);
         expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
           { botId: 'B0ALERT', channelIds: ['C0GENERAL'] },
         ]);
@@ -3824,12 +3825,17 @@ describe('admin app', () => {
         'T0TEAM1',
         'C0GENERAL',
         (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint,
-        { newThreads: true, prompt: 'Own text.', effort: 'high' },
+        { autoReplies: false, newThreads: true, prompt: 'Own text.', effort: 'high' },
         null,
       );
       await store.setChannelTest('test', 'T0TEAM1', 'C0GENERAL', true);
       list = await page(path);
-      for (const chip of ['Answers every new message', 'Own instructions', 'Own model'])
+      for (const chip of [
+        'No follow-ups',
+        'Answers every new message',
+        'Own instructions',
+        'Own model',
+      ])
         expect(list).toContain(`<span class="chip">${chip}</span>`);
       expect(list).toContain('<span class="badge">Test</span>');
       expect(list).not.toContain('Uses the defaults');
@@ -3894,6 +3900,31 @@ describe('admin app', () => {
       for (const gone of ['ti_', 'Set (v', 'Not needed', 'by cli-runtime', 'Unassign', 'config v'])
         expect(visible(list)).not.toContain(gone);
       expect(list).not.toContain('glpat-list-secret-0001');
+
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 2,
+        expectedEndpointRevision: 1,
+        mode: 'custom',
+        allowed: [{ name: 'search_pages', schemaHash: 'a'.repeat(64) }],
+      });
+      await store.mcp.report(server.id, {
+        configRevision: 3,
+        ready: true,
+        detail: null,
+        checks: allChecks('passed'),
+        inventory: [
+          {
+            name: 'search_pages',
+            classification: 'read_only',
+            schemaHash: 'b'.repeat(64),
+            inputSchemaBytes: 2,
+          },
+        ],
+      });
+      const changed = await page(`${team}/tools`);
+      expect(changed).toContain('MCP server, 0 tools');
+      expect(changed).toContain('1 tool change to review');
+      expect(changed.indexOf('>handbook<')).toBeLessThan(changed.indexOf('>A working GitLab<'));
     });
 
     it('answers the old MCP list with the Connections page while MCP is on', async () => {
@@ -3972,12 +4003,37 @@ describe('admin app', () => {
       expect(html).not.toContain(`action="${path}/delete"`);
       expect(visible(html)).not.toContain('ti_');
       const csrf = csrfOf(html);
+      const edited = await form(
+        path,
+        {
+          csrf,
+          label: 'GitLab renamed',
+          host: 'gitlab.example.com',
+          credential: '',
+          note: 'Start from the <group> path.',
+        },
+        cookie,
+      );
+      expect(edited.headers.get('location')).toBe(path);
+      expect(await store.toolInstance(instance.id)).toMatchObject({
+        label: 'GitLab renamed',
+        host: 'gitlab.example.com',
+        credentialVersion: 1,
+        note: 'Start from the <group> path.',
+      });
+      html = await page(path);
+      expect(html).toContain('GitLab renamed saved.');
+      expect(html).toContain('Start from the &lt;group&gt; path.</textarea');
       const off = await form(`${path}/status`, { csrf, status: 'disabled' }, cookie);
       expect(off.headers.get('location')).toBe(path);
       html = await page(path);
-      expect(html).toContain('GitLab turned off.');
+      expect(html).toContain('GitLab renamed turned off.');
       expect(html).toContain('>Turn on</button>');
-      expect((await store.toolInstance(instance.id))?.status).toBe('disabled');
+      expect(await store.toolInstance(instance.id)).toMatchObject({
+        status: 'disabled',
+        label: 'GitLab renamed',
+        note: 'Start from the <group> path.',
+      });
       const refused = await form(`${path}/delete`, { csrf }, cookie);
       expect(refused.headers.get('location')).toBe(path);
       expect(await store.toolInstance(instance.id)).not.toBeNull();

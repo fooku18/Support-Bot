@@ -95,8 +95,8 @@ On the workspace's **Connections** page, choose **Jira/Confluence** and press **
 - cloud ID from step 3 and the token account's email,
 - the operations the channels may use (all by default),
 - the Jira and/or Confluence token. Paste them only into this form; never
-  into chat, tickets or commits. After saving, the form shows only
-  `set (v1)`.
+  into chat, tickets or commits. The connection's page never shows a stored
+  token; leave the field empty to keep it.
 
 Then assign the instance on the page of each channel that should
 use it. The compiled policy grants `tool.use` and `mcp.use` on `atlassian`

@@ -104,8 +104,8 @@ a label (the model sees it, e.g. `Datadog (prod)`), the site (e.g.
 refused), the toolsets (`all` by default), optional **tools to deny** (exact
 upstream names without the `datadog_` prefix, e.g.
 `search_datadog_rum_events`) and the token. Paste the token only into this
-form, never into chat, tickets or commits; afterwards the form shows only
-`set (v1)`.
+form, never into chat, tickets or commits. The connection's page never shows
+a stored token; leave the field empty to keep it.
 
 Assign the instance on the page of each channel that should use it.
 The compiled policy grants `tool.use` and `mcp.use` on `datadog` in those
