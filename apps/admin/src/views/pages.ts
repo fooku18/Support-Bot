@@ -564,7 +564,10 @@ export function connectionsPage(
       href: `/workspaces/${installation.teamId}/mcp-servers/${detail.server.id}`,
       icon: 'tools' as const,
       label: detail.server.label,
-      kind: `MCP server, ${plural(enabledMcpTools(detail).length, 'tool')}`,
+      kind:
+        currentStatus(detail)?.ready === true
+          ? `MCP server, ${plural(enabledMcpTools(detail).length, 'tool')}`
+          : 'MCP server',
       channels: detail.channels.length,
       problem: mcpProblem(detail),
     })),

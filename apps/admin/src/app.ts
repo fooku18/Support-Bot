@@ -1515,9 +1515,7 @@ export function createApp(deps: AppDeps): AdminApp {
         const stored = await store.listChannels(teamId);
         const withTools = new Set([
           ...(await store.listChannelTools(teamId)).map((row) => row.channelId),
-          ...((await store.mcp.enabled()) ? await store.mcp.listDetails(teamId) : []).flatMap(
-            (detail) => detail.channels,
-          ),
+          ...((await store.mcp.enabled()) ? await store.mcp.assignedChannels(teamId) : []),
         ]);
         const summaries = new Map<string, ChannelSummary>();
         for (const row of stored) {

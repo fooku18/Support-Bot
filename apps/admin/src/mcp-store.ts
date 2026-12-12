@@ -299,6 +299,15 @@ export class McpServerStore {
     ).map((r) => String(r.server_id));
   }
 
+  async assignedChannels(teamId: string) {
+    return (
+      await this.db.all(
+        'SELECT DISTINCT channel_id FROM channel_mcp_servers WHERE team_id=? ORDER BY channel_id',
+        teamId,
+      )
+    ).map((r) => String(r.channel_id));
+  }
+
   async assignmentView(teamId: string, channelId: string) {
     const serverIds = await this.assignments(teamId, channelId);
     const fingerprint = createHash('sha256')

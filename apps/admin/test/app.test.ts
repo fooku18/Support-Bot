@@ -3736,8 +3736,12 @@ describe('admin app', () => {
 
       slack.calls.length = 0;
       slack.rateLimits.set('users.conversations', { remaining: 1, retryAfter: '0' });
-      expect(await page('/workspaces/T0TEAM1/channels?refresh=1')).not.toContain(
-        'Slack did not list',
+      const retried = await call('/workspaces/T0TEAM1/channels?refresh=1', { headers: { cookie } });
+      expect(retried.status).toBe(200);
+      const listed = await retried.text();
+      expect(listed).not.toContain('Slack did not list');
+      expect(listed).toContain(
+        'class="row-link" href="/workspaces/T0TEAM1/channels/C0GENERAL/tools"',
       );
       expect(slack.calls).toEqual(['users.conversations', 'users.conversations']);
 
@@ -3920,6 +3924,14 @@ describe('admin app', () => {
       expect(changed).toContain('MCP server, 0 tools');
       expect(changed).toContain('1 tool change to review');
       expect(changed.indexOf('>handbook<')).toBeLessThan(changed.indexOf('>A working GitLab<'));
+      await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+        expectedConfigRevision: 3,
+        expectedEndpointRevision: 1,
+        mode: 'auto',
+      });
+      const waiting = await page(`${team}/tools`);
+      expect(waiting).toContain('Waiting for discovery');
+      expect(waiting).toContain('<span class="row-meta">MCP server</span>');
     });
 
     it('answers the old MCP list with the Connections page while MCP is on', async () => {
