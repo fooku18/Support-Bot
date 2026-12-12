@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testInstallation } from './helpers/installations.js';
 import { buildTaskKey } from '../src/taskkey.js';
-import { createRunStatuses } from '../src/run-status.js';
+import { blocks, createRunStatuses, escapeStatusText, fallbackText } from '../src/run-status.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
 vi.mock('../src/receiver.js', async (original) => ({
@@ -505,5 +505,102 @@ describe('run statuses', () => {
         expect(chat.update).not.toHaveBeenCalled();
       }
     }
+  });
+
+  it('renders checklist blocks with escaping, verbatim mrkdwn, safe bounds and model-text-free fallback', () => {
+    const worst = '&'.repeat(80);
+    const rendered = blocks({
+      text: 'Checking *Datadog* <@U1>…',
+      checklist: {
+        steps: [
+          { title: 'Done step', status: 'done' },
+          { title: 'Check <!here> <https://evil.example|spoof> *bold*', status: 'in_progress' },
+          { title: 'Blocked step', status: 'failed' },
+          { title: 'Skipped step', status: 'skipped' },
+          { title: worst, status: 'pending' },
+          { title: worst, status: 'pending' },
+          { title: worst, status: 'pending' },
+          { title: worst, status: 'pending' },
+        ],
+      },
+    });
+    expect(rendered).toHaveLength(3);
+    const header = (rendered[0] as { elements: Array<{ text: string; verbatim: boolean }> })
+      .elements[0]!;
+    const body = (rendered[1] as { text: { text: string; verbatim: boolean } }).text;
+    const footer = (rendered[2] as { elements: Array<{ text: string; verbatim: boolean }> })
+      .elements[0]!;
+    expect(header).toEqual({ type: 'mrkdwn', text: '*Working* · 1/8 done', verbatim: true });
+    expect(body.verbatim).toBe(true);
+    expect(body.text.length).toBeLessThan(3000);
+    expect(body.text).toContain('✓ Done step');
+    expect(body.text).toContain('▸ *Check &lt;!here&gt; &lt;https://evil.example|spoof&gt; bold*');
+    expect(body.text).toContain('✕ Blocked step');
+    expect(body.text).toContain('– Skipped step');
+    expect(footer).toEqual({
+      type: 'mrkdwn',
+      text: '_Checking Datadog &lt;@U1&gt;…_',
+      verbatim: true,
+    });
+    // Truncation never splits an HTML entity, and 8 worst-case 80-char `&` titles stay strictly below Slack's 3,000-char section limit.
+    expect(escapeStatusText('&'.repeat(80), 12)).toBe('&amp;&amp;…');
+    const allWorst = blocks({
+      text: 'Working…',
+      checklist: {
+        steps: Array.from({ length: 8 }, (_, index) => ({
+          title: worst,
+          status: index === 0 ? 'in_progress' : 'pending',
+        })),
+      },
+    });
+    const allWorstBody = (allWorst[1] as { text: { text: string; verbatim: boolean } }).text;
+    expect(allWorstBody.verbatim).toBe(true);
+    expect(allWorstBody.text.length).toBeLessThan(3000);
+    expect(allWorstBody.text).not.toMatch(/&(?!amp;|lt;|gt;)/);
+    expect(
+      fallbackText({
+        text: 'Thinking…',
+        checklist: {
+          steps: [
+            { title: '<!here> secret', status: 'done' },
+            { title: 'next', status: 'in_progress' },
+          ],
+        },
+      }),
+    ).toBe('Working (1/2 steps)…');
+  });
+
+  it('validates checklist on /native-status and sets unfurl flags on postMessage only', async () => {
+    const chat = slackChat();
+    const { status } = await setup(chat);
+    const bad = await status('Thinking…', {
+      checklist: { steps: [{ title: '***', status: 'in_progress' }] },
+    });
+    expect(bad.status).toBe(503);
+    expect(chat.postMessage).not.toHaveBeenCalled();
+
+    const first = await status('Thinking…');
+    expect(first.status).toBe(200);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(chat.postMessage.mock.calls[0]![0]).toMatchObject({
+      unfurl_links: false,
+      unfurl_media: false,
+    });
+
+    const upgraded = await status('Checking Datadog…', {
+      checklist: {
+        steps: [
+          { title: 'Check metrics', status: 'in_progress' },
+          { title: 'Check deploy', status: 'pending' },
+        ],
+      },
+    });
+    expect(upgraded.status).toBe(200);
+    expect(chat.postMessage).toHaveBeenCalledTimes(1);
+    expect(chat.update).toHaveBeenCalledTimes(1);
+    const updateArgs = chat.update.mock.calls[0]![0];
+    expect(updateArgs.text).toBe('Working (0/2 steps)…');
+    expect('unfurl_links' in updateArgs).toBe(false);
+    expect('unfurl_media' in updateArgs).toBe(false);
   });
 });

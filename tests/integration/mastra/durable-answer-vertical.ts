@@ -138,7 +138,15 @@ async function check(name: string, work: () => Promise<unknown>) {
 }
 let revision = 1;
 let autoReplies = true;
-let phaseAssignments = phase === 'boundary-busy';
+let phaseAssignments = phase === 'boundary-busy' || phase === 'progress';
+const progressStatuses: Array<{
+  runId: string;
+  rootTs: string;
+  text: string;
+  checklist?: unknown;
+  editOnly: boolean;
+}> = [];
+const progressRouteRootTs = `${baseTs}.100066`;
 let truncateNext = false;
 let failServicesOnce = false;
 let lengthScript: ('length' | 'load' | 'read' | 'ask' | 'hold')[] = [];
@@ -572,6 +580,176 @@ const peer = http.createServer(async (req, res) => {
     } else {
       content = [{ type: 'text', text: 'SKILL_PLAIN_ANSWER' }];
     }
+  } else if (phase === 'progress') {
+    const lastMsg = body.messages.at(-1);
+    const lastContent = Array.isArray(lastMsg?.content) ? lastMsg.content : [];
+    const toolResults = lastContent.filter((part: any) => part.type === 'tool_result');
+    const allResultsText = JSON.stringify(body.messages);
+    if (prompt.includes('PROGRESS_BATCH')) {
+      if (toolResults.length === 0) {
+        content = [
+          {
+            type: 'tool_use',
+            id: `prog-steps-1-${gatewayCalls}`,
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: 'Find project tool', status: 'in_progress' },
+                { title: 'Inspect project', status: 'pending' },
+              ],
+            },
+          },
+          {
+            type: 'tool_use',
+            id: `prog-search-${gatewayCalls}`,
+            name: 'search_tools',
+            input: { query: 'get_project' },
+          },
+        ];
+        reason = 'tool_use';
+      } else if (!allResultsText.includes('prog-read-')) {
+        content = [
+          {
+            type: 'tool_use',
+            id: `prog-steps-2-${gatewayCalls}`,
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: 'Find project tool', status: 'done' },
+                { title: 'Inspect project', status: 'in_progress' },
+              ],
+            },
+          },
+          {
+            type: 'tool_use',
+            id: `prog-read-${gatewayCalls}`,
+            name: 'get_project',
+            input: { project: 'synthetic/fixture' },
+          },
+        ];
+        reason = 'tool_use';
+      } else {
+        content = [{ type: 'text', text: 'PROGRESS_BATCH_DONE' }];
+      }
+    } else if (prompt.includes('PROGRESS_CAP')) {
+      if (toolResults.length === 0) {
+        content = [
+          {
+            type: 'tool_use',
+            id: 'cap-invalid',
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: '***___', status: 'in_progress' },
+                { title: 'Valid step', status: 'pending' },
+              ],
+            },
+          },
+          ...[1, 2, 3, 4].map((n) => ({
+            type: 'tool_use',
+            id: `cap-${n}`,
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: `Step A ${n}`, status: 'done' },
+                { title: `Step B ${n}`, status: 'in_progress' },
+              ],
+            },
+          })),
+        ];
+        reason = 'tool_use';
+      } else if (!allResultsText.includes('cap-7')) {
+        content = [5, 6, 7].map((n) => ({
+          type: 'tool_use',
+          id: `cap-${n}`,
+          name: 'update_steps',
+          input: {
+            steps: [
+              { title: `Step A ${n}`, status: 'done' },
+              { title: `Step B ${n}`, status: 'in_progress' },
+            ],
+          },
+        }));
+        reason = 'tool_use';
+      } else {
+        content = [{ type: 'text', text: `CAP_RESULTS:${JSON.stringify(toolResults)}` }];
+      }
+    } else if (prompt.includes('PROGRESS_REVOKE')) {
+      if (toolResults.length === 0) {
+        content = [
+          {
+            type: 'tool_use',
+            id: `prog-revoke-${gatewayCalls}`,
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: 'Check status', status: 'in_progress' },
+                { title: 'Respond', status: 'pending' },
+              ],
+            },
+          },
+        ];
+        reason = 'tool_use';
+      } else {
+        content = [{ type: 'text', text: 'UNEXPECTED_AFTER_REVOKE' }];
+      }
+    } else if (prompt.includes('PROGRESS_SUSPEND')) {
+      if (prompt.includes('RESUME_NOW')) {
+        content = [{ type: 'text', text: 'PROGRESS_RESUMED_CLEAN' }];
+      } else if (toolResults.length === 0) {
+        content = [
+          {
+            type: 'tool_use',
+            id: `prog-susp-steps-${gatewayCalls}`,
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: 'Gather context', status: 'in_progress' },
+                { title: 'Confirm scope', status: 'pending' },
+              ],
+            },
+          },
+        ];
+        reason = 'tool_use';
+      } else {
+        content = [
+          {
+            type: 'tool_use',
+            id: `prog-susp-ask-${gatewayCalls}`,
+            name: 'ask_user',
+            input: { question: 'Proceed?' },
+          },
+        ];
+        reason = 'tool_use';
+      }
+    } else if (prompt.includes('PROGRESS_ROUTE')) {
+      if (toolResults.length === 0) {
+        content = [
+          {
+            type: 'tool_use',
+            id: `prog-route-${gatewayCalls}`,
+            name: 'route_to_coding',
+            input: { request: 'Fix the bug', summary: 'Needs coding workspace.' },
+          },
+          {
+            type: 'tool_use',
+            id: 'prog-after-route',
+            name: 'update_steps',
+            input: {
+              steps: [
+                { title: 'Should not update', status: 'in_progress' },
+                { title: 'Closed owner', status: 'pending' },
+              ],
+            },
+          },
+        ];
+        reason = 'tool_use';
+      } else {
+        content = [{ type: 'text', text: `ROUTE_RESULT:${JSON.stringify(toolResults)}` }];
+      }
+    } else {
+      content = [{ type: 'text', text: 'PROGRESS_PLAIN_DONE' }];
+    }
   } else if (phase === 'explore' && prompt.includes('EXPLORE_PLAIN')) {
     content = [{ type: 'text', text: 'PLAIN_ANSWER_115' }];
   } else if (phase === 'explore' && prompt.includes('EXPLORE_REPO')) {
@@ -806,6 +984,44 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           storageDir: root + '/crash-store',
           prepare: async () => undefined,
         },
+      }
+    : {}),
+  ...(phase === 'progress'
+    ? {
+        status: async (payload: {
+          runId: string;
+          rootTs: string;
+          text: string;
+          checklist?: unknown;
+          editOnly: boolean;
+        }) => {
+          progressStatuses.push({
+            runId: payload.runId,
+            rootTs: payload.rootTs,
+            text: payload.text,
+            checklist: payload.checklist,
+            editOnly: payload.editOnly,
+          });
+        },
+        coding: {
+          mode: 'sandbox' as const,
+          publish: false,
+          version: 'progress-fixture',
+          storageDir: `${root}/progress-store`,
+          prepare: async (args: { identity: { rootTs: string }; authorize(): Promise<void> }) =>
+            args.identity.rootTs === progressRouteRootTs
+              ? { ...(await exploreCoding.prepare(args)), storageDir: `${root}/progress-store` }
+              : undefined,
+          sandbox: new SandboxRuntime({
+            provider: () => {
+              throw new Error('test without provider');
+            },
+            log: stopLog,
+            commandTimeoutMs: 1000,
+          }),
+          watch: { poller: stopPoller, maxAttempts: 1, recheck() {}, assigned: async () => true },
+        },
+        send: async () => ({ ts: `${baseTs}.190009` }),
       }
     : {}),
   ...(phase === 'boundary-busy' || phase === 'boundary-policy'
@@ -5252,6 +5468,176 @@ try {
       assert.equal(repairDef.skillsDigest, null);
       assert(!repairDef.instructions.includes('<available_skills>'));
       return { studioParity: true, excludedRuns: ['mention', 'ci-fix'] };
+    });
+  } else if (phase === 'progress') {
+    await check('progress-batch-low-budget-and-policy-hash', async () => {
+      progressStatuses.length = 0;
+      const input = makeInput('PROGRESS_BATCH', `${baseTs}.100061`, 'progress-batch');
+      const result = (await startAndWait(input)) as any;
+      assert.equal(result.text, 'PROGRESS_BATCH_DONE');
+      const firstReq = recorded.find((r: any) =>
+        JSON.stringify(r.messages).includes('PROGRESS_BATCH'),
+      ) as any;
+      assert((firstReq?.tools ?? []).some((t: any) => t.name === 'update_steps'));
+      const runEvents = progressStatuses.filter((s) => s.runId === result.runId);
+      assert(
+        runEvents.some((s) => s.checklist !== undefined),
+        `expected checklist status update: ${JSON.stringify(runEvents)}`,
+      );
+      const withStatusHash = (
+        await pool.query(
+          'SELECT execution_policy_hash FROM native_agents.requests WHERE run_id=$1',
+          [result.runId],
+        )
+      ).rows[0]?.execution_policy_hash;
+
+      // Without options.status, update_steps is omitted while execution_policy_hash stays identical.
+      const noStatusService = createNativeAgentService({
+        ...serviceOptions,
+        status: undefined,
+      });
+      const plainInput = makeInput('PROGRESS_PLAIN', `${baseTs}.100062`, 'progress-no-status');
+      const started = (await noStatusService.start(plainInput)) as any;
+      const plainResult = (await noStatusService.result(
+        started.runId,
+        'UOWNER',
+        started.owner,
+      )) as any;
+      assert.equal(plainResult.text, 'PROGRESS_PLAIN_DONE');
+      const plainReq = recorded.find((r: any) =>
+        JSON.stringify(r.messages).includes('PROGRESS_PLAIN'),
+      ) as any;
+      assert(!(plainReq?.tools ?? []).some((t: any) => t.name === 'update_steps'));
+      const withoutStatusHash = (
+        await pool.query(
+          'SELECT execution_policy_hash FROM native_agents.requests WHERE run_id=$1',
+          [plainResult.runId],
+        )
+      ).rows[0]?.execution_policy_hash;
+      assert.equal(withStatusHash, withoutStatusHash);
+      return { runId: result.runId, policyHashStable: true, updates: runEvents.length };
+    });
+
+    await check('progress-six-update-cap-and-invalid-input', async () => {
+      progressStatuses.length = 0;
+      const input = makeInput('PROGRESS_CAP', `${baseTs}.100063`, 'progress-cap');
+      const result = (await startAndWait(input)) as any;
+      const capTurn2Results = JSON.parse(result.text.replace(/^CAP_RESULTS:/, '')) as Array<{
+        tool_use_id: string;
+        content: string;
+      }>;
+      const resultById = new Map(capTurn2Results.map((r) => [r.tool_use_id, r.content]));
+      assert.match(String(resultById.get('cap-5')), /Checklist updated/);
+      assert.match(String(resultById.get('cap-6')), /Checklist updated/);
+      assert.match(
+        String(resultById.get('cap-7')),
+        /Step update limit reached for this segment; continue without updating the checklist\./,
+      );
+      const reqWithFirstResults = recorded.find(
+        (r: any) =>
+          JSON.stringify(r.messages).includes('cap-invalid') &&
+          JSON.stringify(r.messages).includes('tool_result'),
+      ) as any;
+      const serialized = JSON.stringify(reqWithFirstResults?.messages ?? []);
+      assert.match(serialized, /Invalid steps:/);
+      assert(!serialized.includes('Step update limit reached'));
+      const runEvents = progressStatuses.filter((s) => s.runId === result.runId);
+      assert(runEvents.some((s) => s.checklist !== undefined));
+      assert(
+        runEvents.every((s) => s.text !== 'Working…'),
+        `update_steps must not overwrite footer with Working…: ${JSON.stringify(runEvents)}`,
+      );
+      return { runId: result.runId, cappedAt: 6 };
+    });
+
+    await check('progress-ci-repair-keeps-ordinary-status', async () => {
+      progressStatuses.length = 0;
+      const input = {
+        ...makeInput('PROGRESS_CI_FIX', `${baseTs}.100064`, 'progress-ci-fix'),
+        eventId: 'ci-fix:group__app:101',
+      };
+      const result = (await startAndWait(input)) as any;
+      assert.equal(result.text, 'PROGRESS_PLAIN_DONE');
+      const req = recorded.find((r: any) =>
+        JSON.stringify(r.messages).includes('PROGRESS_CI_FIX'),
+      ) as any;
+      assert(!(req?.tools ?? []).some((t: any) => t.name === 'update_steps'));
+      const runEvents = progressStatuses.filter((s) => s.runId === result.runId);
+      assert(runEvents.length >= 1, 'CI repair run must still emit ordinary status');
+      assert(
+        runEvents.every((s) => s.checklist === undefined),
+        `CI repair must not emit checklist: ${JSON.stringify(runEvents)}`,
+      );
+      return { runId: result.runId, statusCount: runEvents.length };
+    });
+
+    await check('progress-guard-revokes-update-steps', async () => {
+      progressStatuses.length = 0;
+      duringModel = () => {
+        channelEnabled = false;
+      };
+      try {
+        const input = makeInput('PROGRESS_REVOKE', `${baseTs}.100065`, 'progress-revoke');
+        await assert.rejects(() => startAndWait(input), /authorization_revoked/);
+        assert(
+          warnings.some((w) => w.includes('authorization_revoked')),
+          JSON.stringify(warnings.slice(-6)),
+        );
+        assert(progressStatuses.every((s) => s.checklist === undefined));
+        return { revoked: true };
+      } finally {
+        channelEnabled = true;
+      }
+    });
+
+    await check('progress-suspend-resume-resets-checklist', async () => {
+      progressStatuses.length = 0;
+      const input = makeInput('PROGRESS_SUSPEND', `${baseTs}.100067`, 'progress-suspend');
+      const suspended = (await startAndWait(input)) as any;
+      assert(suspended.suspended?.toolCallId, JSON.stringify(suspended));
+      const beforeResumeCount = progressStatuses.filter((s) => s.runId === suspended.runId).length;
+      assert(
+        progressStatuses.some((s) => s.runId === suspended.runId && s.checklist !== undefined),
+      );
+      await service.resume(
+        suspended.runId,
+        'UOWNER',
+        suspended.owner,
+        suspended.suspended.toolCallId,
+        'RESUME_NOW',
+      );
+      const resumed = (await service.result(suspended.runId, 'UOWNER', suspended.owner)) as any;
+      assert.equal(resumed.text, 'PROGRESS_RESUMED_CLEAN');
+      const resumedEvents = progressStatuses
+        .filter((s) => s.runId === suspended.runId)
+        .slice(beforeResumeCount);
+      assert(resumedEvents.length >= 1, 'resumed segment must emit status');
+      assert(
+        resumedEvents.every((s) => s.checklist === undefined),
+        `resumed segment must start without stale checklist: ${JSON.stringify(resumedEvents)}`,
+      );
+      return { runId: suspended.runId, resumedEvents: resumedEvents.length };
+    });
+
+    await check('progress-handoff-closes-checklist-owner', async () => {
+      progressStatuses.length = 0;
+      const input = makeInput('PROGRESS_ROUTE', progressRouteRootTs, 'progress-route');
+      const result = (await startAndWait(input)) as any;
+      const closingReq = recorded.find(
+        (r: any) =>
+          JSON.stringify(r.messages).includes('prog-after-route') &&
+          JSON.stringify(r.messages).includes('tool_result'),
+      ) as any;
+      assert.match(
+        JSON.stringify(closingReq?.messages ?? []),
+        /Run is finishing; checklist not updated\./,
+      );
+      const runEvents = progressStatuses.filter((s) => s.runId === result.runId);
+      assert(
+        runEvents.every((s) => s.checklist === undefined),
+        `checklist must stay closed after route_to_coding: ${JSON.stringify(runEvents)}`,
+      );
+      return { runId: result.runId, closedAfterRoute: true };
     });
   } else {
     await check('native-agent-answer-via-actual-app-transport-and-slack-bytes', async () => {

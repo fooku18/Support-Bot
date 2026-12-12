@@ -1,0 +1,15 @@
+{
+  "name": "stub-progress-checklist-upgrades-status-in-place",
+  "model": "stub",
+  "steps": [
+    {
+      "prompt": "STUB_HOLD 6\nSTUB_STEPS Inspect logs|Check recent release\nSTUB_REPLY checklist complete",
+      "statusChecklist": true,
+      "contains": ["checklist complete"]
+    }
+  ],
+  "isolation": {
+    "prompt": "STUB_RECALL checklist complete",
+    "contains": ["STUB_NONE"]
+  }
+}

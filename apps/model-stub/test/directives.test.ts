@@ -233,6 +233,49 @@ describe('respond', () => {
       'STUB_ASK_ERROR no ask_user tool',
     );
   });
+
+  it('calls update_steps with STUB_STEPS, retains holdSeconds on both turns and continues after tool_result', async () => {
+    const withSteps = [...tools, { name: 'update_steps' }];
+    const prompt = user('STUB_HOLD 6\nSTUB_STEPS Inspect logs|Check deploy\nSTUB_REPLY done');
+    const first = await respond({ messages: [prompt], tools: withSteps });
+    expect(first.holdSeconds).toBe(6);
+    const call = toolUse(first);
+    expect(call.name).toBe('update_steps');
+    expect(call.input).toEqual({
+      steps: [
+        { title: 'Inspect logs', status: 'in_progress' },
+        { title: 'Check deploy', status: 'pending' },
+      ],
+    });
+    // Missing tool_result after call is terminal error.
+    expect(
+      replyText(
+        await respond({
+          messages: [prompt, { role: 'assistant', content: [call] }],
+          tools: withSteps,
+        }),
+      ),
+    ).toBe('STUB_STEPS_ERROR');
+    // After tool_result, continues to STUB_REPLY with holdSeconds retained.
+    const second = await respond({
+      messages: [
+        prompt,
+        { role: 'assistant', content: [call] },
+        result(call.id, 'Checklist updated.'),
+      ],
+      tools: withSteps,
+    });
+    expect(second.holdSeconds).toBe(6);
+    expect(replyText(second)).toBe('STUB_HELD 6\ndone');
+    // Missing tool, invalid count, or empty pipe segment returns STUB_STEPS_ERROR.
+    expect(replyText(await respond({ messages: [prompt], tools }))).toBe('STUB_STEPS_ERROR');
+    expect(
+      replyText(await respond({ messages: [user('STUB_STEPS Only one')], tools: withSteps })),
+    ).toBe('STUB_STEPS_ERROR');
+    expect(
+      replyText(await respond({ messages: [user('STUB_STEPS A||B')], tools: withSteps })),
+    ).toBe('STUB_STEPS_ERROR');
+  });
 });
 
 it('discovers and invokes MCP once and renders only a structural result', async () => {

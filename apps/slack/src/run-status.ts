@@ -1,16 +1,25 @@
+import { normalizeStepTitle, type RunChecklist, type RunStep } from './generated/run-status.js';
 import { RUN_STATUS_TYPE, type SlackDeps } from './slackclient.js';
 
 export const RUN_STATUS_CHARS = 120;
+const STATUS_STEP_ESCAPED_MAX = 300;
+const STATUS_ACTIVITY_ESCAPED_MAX = 200;
 
 type Shown = { slack: SlackDeps; channel: string; ts: string };
 
 type Recover = () => Promise<Shown | undefined>;
+
+export interface RunStatusContent {
+  text: string;
+  checklist?: RunChecklist;
+}
 
 type Line = {
   recover?: Recover;
   channel: string;
   rootTs: string;
   text: string;
+  checklist?: RunChecklist;
   editOnly: boolean;
   authorizePost: () => Promise<SlackDeps>;
   resolve: (shown: Shown | undefined) => void;
@@ -20,8 +29,78 @@ type Line = {
 /** A run's line: at most one Slack operation in flight and one pending line. */
 type Run = { shown?: Shown; inFlight?: Promise<void>; pending?: Line };
 
-function blocks(text: string) {
-  return [{ type: 'context', elements: [{ type: 'mrkdwn', text: `_${text}_` }] }];
+/**
+ * Sanitizes text for Slack `mrkdwn` status blocks: strips formatting delimiters,
+ * collapses whitespace, escapes `&<>`, and truncates to `maxChars` without
+ * splitting an HTML entity.
+ */
+export function escapeStatusText(raw: string, maxChars = STATUS_STEP_ESCAPED_MAX): string {
+  const escaped = normalizeStepTitle(raw)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+  if (escaped.length <= maxChars) return escaped;
+  const cut = escaped.slice(0, Math.max(0, maxChars - 1)).replace(/&(?:a(?:mp?)?|l|g|lt|gt)?$/, '');
+  return `${cut}…`;
+}
+
+function stepLine(step: RunStep): string {
+  const safe = escapeStatusText(step.title, STATUS_STEP_ESCAPED_MAX);
+  switch (step.status) {
+    case 'done':
+      return `✓ ${safe}`;
+    case 'in_progress':
+      return `▸ *${safe}*`;
+    case 'failed':
+      return `✕ ${safe}`;
+    case 'skipped':
+      return `– ${safe}`;
+    case 'pending':
+      return `○ ${safe}`;
+  }
+}
+
+/**
+ * Renders the Slack Block Kit blocks for a run status message.
+ * Named object input keeps composition with future action blocks (e.g. Cancel)
+ * cleanly additive.
+ */
+export function blocks({ text, checklist }: RunStatusContent) {
+  const activity = escapeStatusText(text, STATUS_ACTIVITY_ESCAPED_MAX);
+  if (!checklist) {
+    return [
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `_${activity}_`, verbatim: true }] },
+    ];
+  }
+  const doneCount = checklist.steps.filter((s) => s.status === 'done').length;
+  const total = checklist.steps.length;
+  return [
+    {
+      type: 'context',
+      elements: [
+        { type: 'mrkdwn', text: `*Working* · ${doneCount}/${total} done`, verbatim: true },
+      ],
+    },
+    {
+      type: 'section',
+      text: {
+        type: 'mrkdwn',
+        text: checklist.steps.map(stepLine).join('\n'),
+        verbatim: true,
+      },
+    },
+    {
+      type: 'context',
+      elements: [{ type: 'mrkdwn', text: `_${activity}_`, verbatim: true }],
+    },
+  ];
+}
+
+/** Top-level notification fallback text; never contains model-authored step titles. */
+export function fallbackText({ text, checklist }: RunStatusContent): string {
+  if (!checklist) return text;
+  const doneCount = checklist.steps.filter((s) => s.status === 'done').length;
+  return `Working (${doneCount}/${checklist.steps.length} steps)…`;
 }
 
 /**
@@ -49,14 +128,20 @@ export function createRunStatuses() {
       }
     }
     const metadata = { event_type: RUN_STATUS_TYPE, event_payload: { runId } };
+    const content: RunStatusContent =
+      line.checklist === undefined
+        ? { text: line.text }
+        : { text: line.text, checklist: line.checklist };
+    const renderedBlocks = blocks(content);
+    const plainFallback = fallbackText(content);
     if (run.shown) {
       await run.shown.slack.webClient.chat
         .update({
           channel: line.channel,
           ts: run.shown.ts,
           metadata,
-          text: line.text,
-          blocks: blocks(line.text) as never,
+          text: plainFallback,
+          blocks: renderedBlocks as never,
         })
         .catch(() => undefined);
       return run.shown;
@@ -68,8 +153,10 @@ export function createRunStatuses() {
         channel: line.channel,
         thread_ts: line.rootTs,
         metadata,
-        text: line.text,
-        blocks: blocks(line.text) as never,
+        text: plainFallback,
+        blocks: renderedBlocks as never,
+        unfurl_links: false,
+        unfurl_media: false,
       })
       .catch(() => undefined);
     if (typeof posted?.ts === 'string') run.shown = { slack, channel: line.channel, ts: posted.ts };
@@ -100,7 +187,11 @@ export function createRunStatuses() {
       rootTs: string,
       text: string,
       authorizePost: () => Promise<SlackDeps>,
-      { editOnly = false, recover }: { editOnly?: boolean; recover?: Recover } = {},
+      {
+        checklist,
+        editOnly = false,
+        recover,
+      }: { checklist?: RunChecklist; editOnly?: boolean; recover?: Recover } = {},
     ): Promise<Shown | undefined> {
       let run = runs.get(runId);
       if (!run) {
@@ -114,6 +205,7 @@ export function createRunStatuses() {
           channel,
           rootTs,
           text,
+          ...(checklist === undefined ? {} : { checklist }),
           editOnly,
           authorizePost,
           recover,
