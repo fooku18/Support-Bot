@@ -422,7 +422,10 @@ describe('written feedback', () => {
     const long = '<@UBOT> !feedback '.padEnd(17000, 'x');
     expect(await send(long + attribution)).toBe(long.slice(0, 16000));
     // Two attributions: the admin removes the last one only, so none is removed here.
-    const twice = fits + ' *Sent using* <@UAPP>' + attribution;
+    // The first attribution fits below the limit; only the second crosses it.
+    const twice = '<@UBOT> !feedback '.padEnd(15970, 'x') + ' *Sent using* <@UAPP>' + attribution;
+    expect(twice.length).toBeGreaterThan(16000);
+    expect(twice.indexOf(attribution)).toBeLessThan(16000);
     expect(await send(twice)).toBe(twice.slice(0, 16000));
   });
 
