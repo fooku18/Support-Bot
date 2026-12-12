@@ -69,7 +69,7 @@ export interface NativeAgentOptions {
   /** Current trusted config, not a retained run's settings. No model-supplied config. */
   configuration(): Promise<CoordinatorConfig>;
   /** Current Slack installation, requester membership and source authority. */
-  authority?(identity: IntakeRequest): Promise<void>;
+  authority?(identity: IntakeRequest, step?: boolean): Promise<void>;
   requestText?(identity: SlackReadIdentity): Promise<string | null>;
   /** Process-local provider binding. Credentials never enter durable context. */
   bindModel(

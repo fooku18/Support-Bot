@@ -617,6 +617,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         r,
         capability && capability !== 'gitlab' ? 'tool.use' : 'task.start',
         capability,
+        false,
+        true,
+        admitted,
       );
       await fixAssigned(fresh);
       if (!admitted && (await definition(r.accepted, fresh)).hash !== r.execution_policy_hash)
@@ -629,7 +632,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).tools.find((t) => t.kind === capability);
         if (!tool || pins.get(capability) !== JSON.stringify(tool)) fail('service_binding_revoked');
       }
-      await checkInputs(r, signal.signal, inputSourceCheck);
+      await checkInputs(r, signal.signal, inputSourceCheck, admitted);
       if (loadedSkills.size > 0) {
         verifyLoadedSkills(await options.configuration());
       }
@@ -665,7 +668,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ).skills.find((entry) => entry.id === skillId);
         if (!skill || skillContentDigest(skill) !== expectedDigest) fail('skill_binding_revoked');
         verifyLoadedSkills(fresh);
-        await checkInputs(r, signal.signal, inputSourceCheck);
+        await checkInputs(r, signal.signal, inputSourceCheck, admitted);
       } catch (error: unknown) {
         const code = reason(error);
         if (code === 'authorization_revoked' || code === 'skill_binding_revoked') {

@@ -40,6 +40,7 @@ export function createNativeAgentAuthority(
     capability?: string,
     admission = false,
     externalAuthority = true,
+    step = false,
   ) {
     const currentOwner = (
       await options.pool.query('SELECT owner FROM native_agents.tasks WHERE task_key=$1', [
@@ -68,7 +69,7 @@ export function createNativeAgentAuthority(
         : {}),
     });
     if (!decision.allowed) fail('authorization_revoked');
-    if (externalAuthority) await options.authority?.(i);
+    if (externalAuthority) await options.authority?.(i, step);
     if (capability) {
       const tool = coordinatorRunConfiguration(cfg, i.teamId, i.channelId).tools.find(
         (t) => t.kind === capability && t.ready,
@@ -82,6 +83,7 @@ export function createNativeAgentAuthority(
     skillId: string,
     admission = false,
     externalAuthority = true,
+    step = false,
   ) {
     const currentOwner = (
       await options.pool.query('SELECT owner FROM native_agents.tasks WHERE task_key=$1', [
@@ -109,7 +111,7 @@ export function createNativeAgentAuthority(
       resourceId: skillId,
     });
     if (!decision.allowed) fail('authorization_revoked');
-    if (externalAuthority) await options.authority?.(i);
+    if (externalAuthority) await options.authority?.(i, step);
     return cfg;
   }
   async function definition(identity: NativeAgentInput, cfg: CoordinatorConfig) {
@@ -203,6 +205,7 @@ export function createNativeAgentAuthority(
     r: IdentityRow,
     signal: AbortSignal,
     remote: (check: () => Promise<void>) => Promise<void> = (check) => check(),
+    step = false,
   ) {
     // A mention run reads no Slack message or file, and its model
     // conversation is its own: only its own receipts (none) are inputs it
@@ -226,7 +229,7 @@ export function createNativeAgentAuthority(
     await stopped(r);
     // Historical file sources do not establish the current request's continued
     // existence or current installation synchronization (notably on follow-up).
-    await authorize(r, 'task.read');
+    await authorize(r, 'task.read', undefined, false, true, step);
     for (const identity of identities) await authorizeInputSource(r, identity);
     signal.throwIfAborted();
   }
