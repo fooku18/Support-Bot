@@ -1755,7 +1755,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           retryMessageTs?: string;
           contextThrough?: string;
           /** A due follow-up occurrence: admitted once, only while it is pending. */
-          followup?: { id: string; occurrence: number };
+          followup?: { id: string; occurrence: number; dueAt: Date };
           /** `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers. */
           mention?: GitlabMention;
           /** The planning run's `changeOf`, kept by the coding run it hands over to. */
@@ -1972,12 +1972,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         safe.readOnly = true;
         // Claimed after the task row (`threadOwner` locked it), as `stop` cancels:
         // one of the two wins, and a refusal below rolls the claim back.
-        const { id, occurrence } = fix.followup;
+        // Only the occurrence the pass read and built its prompt for: an
+        // unmute that moved it on leaves the replacement to a later pass.
+        const { id, occurrence, dueAt } = fix.followup;
         const claimed = await tx.query<{ cron: string | null; timezone: string; expires_at: Date }>(
           `SELECT cron, timezone, expires_at FROM native_agents.followups
             WHERE id=$1 AND task_key=$2 AND state='pending' AND occurrences=$3
-              AND due_at <= now() FOR UPDATE`,
-          [id, r.task_key, occurrence],
+              AND date_trunc('milliseconds', due_at)=$4 AND due_at <= now() FOR UPDATE`,
+          [id, r.task_key, occurrence, dueAt],
         );
         const f = claimed.rows[0];
         if (!f) fail('followup_not_pending');
@@ -2537,21 +2539,23 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       cron: string | null;
       timezone: string;
       expires_at: Date;
+      due_at: Date;
     }>(
-      `SELECT id, cron, timezone, expires_at FROM native_agents.followups
+      `SELECT id, cron, timezone, expires_at, due_at FROM native_agents.followups
         WHERE state='pending' AND due_at < now() - $1 * interval '1 millisecond'`,
       [FOLLOWUP_GRACE_MS],
     );
     for (const f of missed.rows) {
       const next = f.cron && nextOccurrence(f.cron, f.timezone, new Date());
+      // Only the occurrence read: an unmute that moved it on meanwhile wins.
       if (next && next < f.expires_at) {
         const moved = await options.pool.query(
-          "UPDATE native_agents.followups SET due_at=$2 WHERE id=$1 AND state='pending'",
-          [f.id, next],
+          "UPDATE native_agents.followups SET due_at=$2 WHERE id=$1 AND state='pending' AND date_trunc('milliseconds', due_at)=$3",
+          [f.id, next, f.due_at],
         );
         if (moved.rowCount)
           options.log.info(`native followup missed id=${f.id} next=${next.toISOString()}`);
-      } else await skipFollowup(f.id, 'missed');
+      } else await skipFollowup(f.id, 'missed', options.pool, f.due_at);
     }
     const { rows } = await options.pool.query<{
       id: string;
@@ -2602,7 +2606,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           start(accepted, undefined, false, false, {
             current: () => true,
             assigned: async () => true,
-            followup: { id: f.id, occurrence: f.occurrences },
+            followup: { id: f.id, occurrence: f.occurrences, dueAt: f.due_at },
           }),
         );
       } catch (error) {

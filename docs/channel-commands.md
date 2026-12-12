@@ -53,7 +53,10 @@ no extra rights.
 
 The agent checks the mute where it accepts an unmentioned input, under the
 same task row lock `!mute` takes: a correction or an answer that arrives
-while a `!mute` commits is either accepted before it or refused silently.
+while a `!mute` commits is either accepted before it or refused silently. The
+adapter reads the mute when it starts handling a reply, so a reply it was
+already handling when the mute took effect may still go to the reply
+decider; the agent then refuses it.
 
 The requester's controls (`stop`, `cancel`, `continue`, `status`, `accept`,
 closing a merge request), question buttons, mentioned answers, plan
