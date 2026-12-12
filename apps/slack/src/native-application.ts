@@ -416,21 +416,20 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return { installation, channelId, userId };
   }
   const stepMembers = new Map<string, number>();
-  const memberKey = (identity: TaskIdentity & { userId: string }) =>
-    `${identity.teamId}:${identity.installationId}:${identity.channelId}:${identity.userId}`;
   async function stepMember(
     installation: Installation,
     identity: TaskIdentity & { userId: string },
   ) {
-    const key = memberKey(identity);
+    const key = `${identity.teamId}:${identity.installationId}:${identity.channelId}:${identity.userId}`;
     const now = Date.now();
-    if ((stepMembers.get(key) ?? 0) > now) return true;
+    const confirmed = stepMembers.get(key) ?? 0;
+    if (confirmed > now) return confirmed;
     stepMembers.delete(key);
-    if (!(await isChannelMember(installation, identity.channelId, identity.userId))) return false;
+    if (!(await isChannelMember(installation, identity.channelId, identity.userId))) return 0;
     if (stepMembers.size >= STEP_MEMBERSHIP_ENTRIES)
       for (const [k, until] of stepMembers) if (until <= now) stepMembers.delete(k);
     stepMembers.set(key, now + STEP_MEMBERSHIP_MS);
-    return true;
+    return now + STEP_MEMBERSHIP_MS;
   }
   /**
    * `strict` (a mention run's check): a tombstone is a deleted request, and a
@@ -502,7 +501,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       throw strict && (deleted || complete)
         ? new AuthorityDenied()
         : new Error('source/root authority unavailable');
-    return { installation, source, deleted };
+    return {
+      installation,
+      source,
+      deleted,
+      memberUntil: typeof member === 'number' ? member : undefined,
+    };
   }
   const stepAuthorities = new Map<string, { until: number; installation: Installation }>();
   async function stepAuthority(
@@ -526,10 +530,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     )
       return;
     stepAuthorities.delete(key);
-    const { installation } = await authority(identity, true);
+    const { installation, memberUntil } = await authority(identity, true);
     if (stepAuthorities.size >= STEP_MEMBERSHIP_ENTRIES)
       for (const [k, entry] of stepAuthorities) if (entry.until <= now) stepAuthorities.delete(k);
-    const until = Math.min(now + STEP_AUTHORITY_MS, stepMembers.get(memberKey(identity)) ?? now);
+    const until = Math.min(now + STEP_AUTHORITY_MS, memberUntil ?? now);
     stepAuthorities.set(key, { until, installation });
   }
   function recoverStatus(
