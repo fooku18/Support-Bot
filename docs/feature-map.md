@@ -200,7 +200,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** No gateway scenario invites the bot: record a manual removal and invitation in a public and a private test channel.
 
 - **Observable success.** The channel is enabled, the audit log names `slack:<team>/<inviter>`, the channel gets one welcome message with a link to its **Tools** page, and a following mention gets an answer.
-- **Boundaries.** A lost welcome is not retried; the channel stays on. A channel shared beyond the workspace gets a note without the settings link and stays off. Tools are never assigned by the invitation. [Add a channel](application-settings.md#add-a-channel)
+- **Boundaries.** A lost welcome is not retried; the channel stays on. A channel shared beyond the workspace keeps its current state; when it is off, it gets a note without the settings link. Tools are never assigned by the invitation. [Add a channel](application-settings.md#add-a-channel)
 
 ### Change a channel's instructions
 
