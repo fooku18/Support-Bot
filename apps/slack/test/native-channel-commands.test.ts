@@ -1265,7 +1265,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['change_offer_unavailable', /no longer offers a merge request/],
       ['change_unavailable', /can’t create merge requests in this channel/],
       ['change_already_started', /already has a confirmed plan or a merge request/],
-      ['change_stop_outstanding', /Press Try again or reply `stop` first/],
+      ['change_stop_outstanding', /Press Try again or reply `cancel` first/],
       ['thread_requires_explicit_control', /still waits for an answer/],
       ['task_busy', /still working in this thread/],
       ['something_else', /could not be started/],

@@ -742,12 +742,16 @@ const service = createNativeAgentService({
         },
       }
     : {}),
-  ...(phase === 'boundary-busy'
+  ...(phase === 'boundary-busy' || phase === 'boundary-policy'
     ? {
         requestText: async (identity) =>
           originalRequests.get(
             JSON.stringify([buildTaskKey(identity), identity.userId, identity.messageTs]),
           ) ?? null,
+      }
+    : {}),
+  ...(phase === 'boundary-busy'
+    ? {
         messages: {
           thread: async (identity, after, _signal, through) => {
             threadReads.push(after);
@@ -3453,7 +3457,7 @@ try {
       // This suite runs with timeoutMs 5000, under the 90 s reserved for the
       // final answer, so the deadline forces every step to answer.
       const notice =
-        'I ran out of time before I could finish.\n\nPress Try again or reply `continue` to run it again, or reply `stop` to drop it.';
+        'I ran out of time before I could finish.\n\nPress Try again or reply `continue` to run it again, or reply `cancel` to drop it.';
       assert.equal(result.text, notice);
       const retained = await pool.query(
         'SELECT text, outcome FROM native_agents.deliveries WHERE run_id=$1',
@@ -4230,7 +4234,7 @@ try {
       );
       const posts = () =>
         slackBytes.filter(
-          (b) => b.includes(`thread_ts=${input.rootTs}&`) && b.includes('No%20confirmed%20answer'),
+          (b) => b.includes(`thread_ts=${input.rootTs}&`) && b.includes('Something%20went%20wrong'),
         );
       const before = gatewayCalls;
       await service.recoverInterrupted();

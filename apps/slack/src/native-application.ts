@@ -71,7 +71,7 @@ const CREATE_CHANGE_REFUSALS: Record<string, string> = {
   change_already_started:
     'This thread already has a confirmed plan or a merge request. Mention me here with the change you want.',
   change_stop_outstanding:
-    'An earlier request in this thread stopped without an answer. Press Try again or reply `stop` first, then press Create MR again.',
+    'An earlier request in this thread stopped without an answer. Press Try again or reply `cancel` first, then press Create MR again.',
   thread_requires_explicit_control:
     'A question or plan in this thread still waits for an answer. Answer or cancel it first, then press Create MR again.',
   task_busy: 'I’m still working in this thread. Press Create MR again when that is done.',
@@ -83,7 +83,7 @@ const CREATE_CHANGE_USED =
 
 function refusalNotice(error: unknown) {
   if (error instanceof NativeTransportRefusal && error.code === 'cancel_requester_required')
-    return 'Only the person who asked can stop this.';
+    return 'Only the person who asked can cancel this.';
   if (error instanceof NativeTransportRefusal && error.code === 'stop_requester_required')
     return 'Only the person who asked can try this again.';
   if (error instanceof NativeTransportRefusal && error.code === 'no_outstanding_stop')

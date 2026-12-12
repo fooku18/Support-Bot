@@ -454,7 +454,17 @@ export function createNativeAgentDelivery(
                   ? `native failure notice run_id=${runId}; question withdrawn reason=${current ? 'ci_fix_assignment_revoked' : 'execution_policy_changed_start_fresh'}`
                   : `native failure notice run_id=${runId}; no retained answer`,
               );
-            await authorize(r, 'task.read');
+            const unsent = async () => {
+              if (notice.retry)
+                await options.pool.query(
+                  'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+                  [runId, 'outstanding-consumed', actor],
+                );
+            };
+            await authorize(r, 'task.read').catch(async (error: unknown) => {
+              await unsent();
+              throw error;
+            });
             try {
               const sent = await send({
                 operationId: noticeOperationId(runId, action),
@@ -474,6 +484,7 @@ export function createNativeAgentDelivery(
             } catch (error) {
               // Definitely not sent: a later presentation sends it again.
               if (error instanceof AnswerNotSent) {
+                await unsent();
                 options.log.warn(
                   `native notice not sent run_id=${runId} notice=${action} final=${error.final} reason=${reason(error)}`,
                 );

@@ -154,10 +154,28 @@ describe('native presentation', () => {
     });
     expect(admit).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]![0]).toMatchObject({
-      text: 'Something went wrong and I couldn’t finish this. Press Try again or reply `continue` to run it again, or reply `stop` to drop it.',
+      text: 'Something went wrong and I couldn’t finish this. Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.',
       resumeStopRunId: runId,
     });
     expect(f.actions).toEqual([]);
+  });
+
+  it('closes the stop of a failure notice that was not sent', async () => {
+    const admit = vi.fn(
+      async (_r: unknown, _actor: string, notice: (retry: boolean) => string) => ({
+        admitted: true,
+        text: notice(true),
+        retry: true,
+      }),
+    );
+    const f = fixture({ active: false }, undefined, undefined, admit);
+    const send = vi.fn<NativeAgentSender>(async () => {
+      throw new AnswerNotSent('slack refused', true);
+    });
+    expect(await f.service.present(runId, 'UOWNER', owner, send)).toMatchObject({
+      outcome: 'unsent',
+    });
+    expect(f.actions.map((a) => a[1])).toEqual(['outstanding-consumed']);
   });
 
   it('posts a failure notice without Try again when no stop is recorded, and nothing twice', async () => {

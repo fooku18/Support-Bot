@@ -61,6 +61,6 @@ export function noAnswerNotice({
 }
 
 export const RETRY_HINT =
-  'Press Try again or reply `continue` to run it again, or reply `stop` to drop it.';
+  'Press Try again or reply `continue` to run it again, or reply `cancel` to drop it.';
 
 export const CANCEL_NOTICE = 'Stopped.';
