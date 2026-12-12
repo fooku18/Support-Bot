@@ -121,7 +121,7 @@ For application restarts, follow the [deployment runbook](production-recovery.md
 
 ## 6. Check readiness
 
-Within seconds of saving, the Tools page shows the instance `ready` (or the
+Within seconds of saving, the workspace's Connections page shows the instance `ready` (or the
 failing product with a category such as `invalid_auth`). The runtime re-probes
 every `TOOL_INSTANCE_PROBE_MS` (default 5 minutes) and after every change.
 Check Jira and Confluence separately. A ready Jira probe permits Jira reads even if the Confluence spaces probe reports `insufficient_scope`. The five-turn gateway scenario needs both products and searchable fixtures.
@@ -134,7 +134,7 @@ about the release checklist".
 2. Replace the credential on the instance's edit form in the admin UI (the
    credential version goes up; no restart). A new Atlassian credential
    replaces both product tokens, so enter both.
-3. Check readiness on the Tools page, then revoke the old token at
+3. Check readiness on the workspace's Connections page, then revoke the old token at
    <https://id.atlassian.com/manage-profile/security/api-tokens>.
 
 A token change starts fresh agent sessions in existing threads; the thread

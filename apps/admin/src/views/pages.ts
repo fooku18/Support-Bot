@@ -163,6 +163,7 @@ export function workspacesPage(
       html`<a href="/workspaces/${row.teamId}/tools" ${iconAttrs('Connections')}
           >${icon('tools')}</a
         >
+        <a href="/workspaces/${row.teamId}/defaults" ${iconAttrs('Defaults')}>${icon('prompt')}</a>
         ${
           context.visitor
             ? ''

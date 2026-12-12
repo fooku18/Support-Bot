@@ -398,7 +398,7 @@ Sign in at `ADMIN_PUBLIC_URL`, then:
    add only bots that should open threads
    ([new threads](thread-replies.md#new-threads)), such as an alert bot.
 4. **Create tool instances (gateway suite only)** on the workspace's
-   **Tools** page, one test instance per kind you want to test, with test
+   **Connections** page, one test instance per kind you want to test, with test
    credentials. The stub suite needs none. Use [gitlab.md](gitlab.md) for the
    GitLab instance and the other tool guides as needed. Wait for `ready`.
    Keep one ready instance per kind (GitLab: one per host); if there are

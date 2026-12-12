@@ -768,7 +768,7 @@ function sidebar(context: PageContext, options: PageOptions): Raw {
                 href="/workspaces/${scope.teamId}/defaults"
                 ${current(options.workspace?.page === 'defaults')}
                 class="sb-link"
-                >${icon('config')}<span class="sb-label">Defaults</span></a
+                >${icon('prompt')}<span class="sb-label">Defaults</span></a
               >
             </div>`
       }

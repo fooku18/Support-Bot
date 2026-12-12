@@ -107,8 +107,8 @@ senders: bots the assistant treats as a person in their listed channels, such
 as the live-test harness or an alert bot that opens threads in a channel that
 answers every new thread.
 
-Everyone signed in can open the page. Only administrators change it; members
-and guests see the values read-only.
+Anyone who can open the settings UI can read the page. Only administrators
+change it; members and guests see the values read-only.
 
 Agent templates and their baseline execution options are defined with Mastra in
 code. Channel instructions and model choices are application-specific overrides.

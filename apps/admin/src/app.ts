@@ -1502,6 +1502,7 @@ export function createApp(deps: AppDeps): AdminApp {
           id = parts[3],
           url = id ? `${base}/${id}` : base;
         const options = workspaceOptions(installation, 'mcp-servers', 'MCP servers');
+        options.crumbs = [...options.crumbs!, ['Connections', `/workspaces/${teamId}/tools`]];
         if (req.method === 'GET' && parts.length <= 4) {
           const context = await pageContext(session);
           htmlPage(

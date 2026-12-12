@@ -105,7 +105,7 @@ addresses need no re-resolution timer.
 
 ## 4. Check readiness
 
-Within seconds of saving, the Tools page shows the instance `ready`, or the
+Within seconds of saving, the workspace's Connections page shows the instance `ready`, or the
 failure category. The runtime's `/readyz` lists it with the endpoint, adapter
 `cloudflare-api-v1`, contract `cloudflare-read-v1`, the account ID, the zones
 (ID, name, status, plan), `zoneSetHash` and a `credentialFingerprint`.

@@ -1031,8 +1031,11 @@ describe('admin app', () => {
       for (const cookie of [guest, member]) {
         const csrf = await csrfOf(`${team}/channels`, cookie);
         const version = (await store.currentDocument())!.version;
-        for (const [path, body] of adminOnly)
-          expect((await request(path, cookie, { csrf, ...body })).status, path).toBe(403);
+        for (const [path, body] of adminOnly) {
+          const refused = await request(path, cookie, { csrf, ...body });
+          expect(refused.status, path).toBe(403);
+          expect(await refused.text(), path).toContain('Only admins can');
+        }
         expect((await store.currentDocument())!.version).toBe(version);
         expect((await store.installation('T0TEAM1'))?.trustedBotSenders).toEqual([
           { botId: 'B0ALERT', channelIds: ['C0GENERAL'] },
@@ -1074,6 +1077,7 @@ describe('admin app', () => {
         expect(defaults).toContain(`action="${team}/${action}"`);
       expect(defaults).toMatch(/href="\/workspaces\/T0TEAM1\/defaults"\s+aria-current="page"/);
       const tools = await page(`${team}/tools`);
+      expect(tools).not.toContain(`href="${team}/mcp-servers"`);
       expect(tools).not.toContain(`action="${team}/tools/model"`);
       expect(tools).not.toContain(`action="${team}/tools/prompt"`);
       expect(tools).toMatch(/href="\/workspaces\/T0TEAM1\/tools"\s+aria-current="page"/);
@@ -1094,6 +1098,15 @@ describe('admin app', () => {
       const reset = await request(`${team}/channels/C0GENERAL/delete`, admin, { csrf });
       expect(reset.headers.get('location')).toBe(`${team}/channels`);
       expect(await store.channel('T0TEAM1', 'C0GENERAL')).toBeNull();
+      await store.mcp.switch('fixture', true);
+      expect(await page(`${team}/tools`)).toContain(`href="${team}/mcp-servers"`);
+      expect(await page(`${team}/mcp-servers`)).toMatch(
+        /class="crumbs"[\s\S]*?href="\/workspaces\/T0TEAM1\/tools">Connections</,
+      );
+      const removed = await request(`${team}/delete`, admin, { csrf });
+      expect(removed.status).toBe(303);
+      expect(removed.headers.get('location')).toBe('/workspaces');
+      expect(await store.installation('T0TEAM1')).toBeNull();
     } finally {
       await new Promise<void>((resolve) => started.server.close(() => resolve()));
       await idp.close();

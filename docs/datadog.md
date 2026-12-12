@@ -130,7 +130,7 @@ For application restarts, follow the [deployment runbook](production-recovery.md
 
 ## 4. Check readiness
 
-Within seconds of saving, the Tools page shows the instance `ready` with its
+Within seconds of saving, the workspace's Connections page shows the instance `ready` with its
 catalog size, or the failure category. The runtime's `/readyz` lists the
 instance with the site and endpoint, the server version, `tools` (the allowed
 names), `excludedTools`, `toolCatalogHash` and a `credentialFingerprint`.
