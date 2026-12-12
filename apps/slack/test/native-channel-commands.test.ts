@@ -2152,6 +2152,9 @@ describe('native source authority', () => {
     expect(info).toHaveBeenCalledTimes(3);
     expect(await check()).toBe(200);
     expect(replies).toHaveBeenCalledTimes(2);
+    fixtures.installation = { identity: installation.identity, slack: { ...installation.slack } };
+    expect(await check({}, true)).toBe(200);
+    expect(replies).toHaveBeenCalledTimes(3);
   });
 
   it('admits a check across a trusted-sender update and refuses one across a new Slack client', async () => {
