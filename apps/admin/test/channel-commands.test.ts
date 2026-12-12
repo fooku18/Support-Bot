@@ -138,6 +138,7 @@ describe('channel command grammar', () => {
       '!memory',
       '!memory list 2',
       '!memory delete #3',
+      '!feedback',
     ];
     for (const command of commands) {
       const typed = classify(command);
@@ -159,6 +160,13 @@ describe('channel command grammar', () => {
       id: 2,
       text: 'line one\n\tline two  \n',
     });
+    const feedback = '!feedback the summary skipped\nthe pinned thread ';
+    for (const attribution of attributions)
+      expect(classify(`${feedback}${attribution}`)).toEqual({
+        kind: 'feedback',
+        text: 'the summary skipped\nthe pinned thread ',
+      });
+    expect(classify('!feedback *Sent using* <@UAPP>')).toEqual({ kind: 'feedback', text: '' });
     // Footer-only notes are refused, not saved.
     for (const command of ['!memory remember', '!memory replace #1'])
       expect(classify(`${command} *Sent using* <@UAPP>`)).toEqual({ kind: 'invalid' });
