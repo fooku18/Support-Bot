@@ -84,8 +84,8 @@ import { LiveFeed, type LiveSession } from './live.js';
 import {
   adminsPage,
   auditPage,
+  channelPage,
   channelsPage,
-  channelToolsPage,
   configPage,
   connectionPage,
   connectionsOptions,
@@ -97,6 +97,7 @@ import {
   overviewPage,
   tokensPage,
   workspacesPage,
+  CHANNEL_TABS,
   type ChannelSummary,
   type ChannelToolsView,
   type ModelView,
@@ -1435,7 +1436,7 @@ export function createApp(deps: AppDeps): AdminApp {
           group: 'Channels',
           label: `#${row.name || row.channelId}`,
           sub: names.get(row.teamId)!,
-          href: `/workspaces/${row.teamId}/channels/${row.channelId}/tools`,
+          href: `/workspaces/${row.teamId}/channels/${row.channelId}/settings`,
         })),
     ];
   };
@@ -1764,21 +1765,22 @@ export function createApp(deps: AppDeps): AdminApp {
         }
       }
       const channelId = parts[3];
+      const tab = CHANNEL_TABS.find((name) => name === parts[4]);
       if (
         parts[2] === 'channels' &&
         channelId !== undefined &&
         CHANNEL_ID.test(channelId) &&
-        (parts[4] === 'tools' || parts[4] === 'webhooks')
+        tab !== undefined
       ) {
         await requireChannel(teamId, channelId);
-        const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
-        const channelPage = async (
+        const tabPath = `/workspaces/${teamId}/channels/${channelId}/${tab}`;
+        const showTab = async (
           extra: { createdUrl?: string; draftPrompt?: string } = {},
           status = 200,
         ) =>
           htmlPage(
             res,
-            channelToolsPage(
+            channelPage(
               await pageContext(session),
               installation,
               (await store.channel(teamId, channelId))!,
@@ -1797,15 +1799,15 @@ export function createApp(deps: AppDeps): AdminApp {
                 },
                 ...(extra.draftPrompt !== undefined && { draftPrompt: extra.draftPrompt }),
               },
+              tab,
             ),
             status,
           );
-        if (req.method === 'GET' && parts[4] === 'tools' && parts.length === 5) {
-          await channelPage();
+        if (req.method === 'GET' && parts.length === 5) {
+          await showTab();
           return;
         }
-        if (req.method === 'POST' && parts[4] === 'webhooks') {
-          const webhooksPath = `${channelToolsPath}#webhooks`;
+        if (req.method === 'POST' && tab === 'webhooks') {
           const id = parts[5];
           let created: string | null = null;
           let text: string;
@@ -1845,26 +1847,26 @@ export function createApp(deps: AppDeps): AdminApp {
             } else throw new HttpError(404, 'not found');
           } catch (err) {
             if (err instanceof SlackApiError) {
-              back(webhooksPath, 'err', `Slack check failed: ${err.code}.`);
+              back(tabPath, 'err', `Slack check failed: ${err.code}.`);
               return;
             }
             if (
               (err instanceof HttpError && err.status !== 401) ||
               (err instanceof StoreError && err.status < 500)
             ) {
-              back(webhooksPath, 'err', err.message);
+              back(tabPath, 'err', err.message);
               return;
             }
             throw err;
           }
-          if (created === null) back(webhooksPath, 'ok', text);
+          if (created === null) back(tabPath, 'ok', text);
           else {
             flash(session, 'ok', text);
-            await channelPage({ createdUrl: created });
+            await showTab({ createdUrl: created });
           }
           return;
         }
-        if (req.method === 'POST' && parts[4] === 'tools' && parts.length === 5) {
+        if (req.method === 'POST' && parts.length === 5) {
           const body = req.body;
           try {
             const kinds: Partial<
@@ -1904,7 +1906,7 @@ export function createApp(deps: AppDeps): AdminApp {
               },
               config.models?.keys ?? null,
             );
-            back(channelToolsPath, 'ok', changed ? 'Saved.' : 'No change.');
+            back(tabPath, 'ok', changed ? 'Saved.' : 'No change.');
           } catch (err) {
             if (!(
               err instanceof ToolKindError ||
@@ -1917,10 +1919,13 @@ export function createApp(deps: AppDeps): AdminApp {
             flash(
               session,
               'err',
-              `${message} Your instructions are kept; everything else shows the current settings. Check and save again.`,
+              tab === 'settings'
+                ? `${message} Your instructions are kept; everything else shows the current settings. Check and save again.`
+                : `${message} The page shows the current tools. Check and save again.`,
             );
-            await channelPage(
-              typeof body.prompt === 'string' &&
+            await showTab(
+              tab === 'settings' &&
+                typeof body.prompt === 'string' &&
                 (typeof body.was_prompt !== 'string' ||
                   lineEnds(body.prompt) !== lineEnds(body.was_prompt))
                 ? { draftPrompt: body.prompt }
@@ -1936,7 +1941,7 @@ export function createApp(deps: AppDeps): AdminApp {
         }
       }
       if (parts[2] === 'channels' && channelId !== undefined && CHANNEL_ID.test(channelId)) {
-        const channelToolsPath = `/workspaces/${teamId}/channels/${channelId}/tools`;
+        const channelPath = `/workspaces/${teamId}/channels/${channelId}`;
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
           adminOnly('reset a channel');
           await store.deleteChannel(actor, teamId, channelId);
@@ -1949,7 +1954,7 @@ export function createApp(deps: AppDeps): AdminApp {
           const isTest = req.body.test === 'true';
           await store.setChannelTest(actor, teamId, channelId, isTest);
           back(
-            channelToolsPath,
+            `${channelPath}/settings`,
             'ok',
             isTest ? 'Channel marked as a test channel.' : 'Channel is no longer a test channel.',
           );
@@ -1958,7 +1963,8 @@ export function createApp(deps: AppDeps): AdminApp {
         if (req.method === 'POST' && parts.length === 4) {
           const enabled = req.body.enabled === 'true';
           await setChannel(actor, teamId, channelId, enabled);
-          back(channelToolsPath, 'ok', `Channel turned ${enabled ? 'on' : 'off'}.`);
+          const backTab = CHANNEL_TABS.find((name) => name === req.body.back) ?? 'settings';
+          back(`${channelPath}/${backTab}`, 'ok', `Channel turned ${enabled ? 'on' : 'off'}.`);
           return;
         }
       }
