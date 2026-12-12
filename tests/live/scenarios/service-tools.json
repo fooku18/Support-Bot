@@ -29,7 +29,7 @@
       "discovery": true
     },
     {
-      "prompt": "Discovery only: check with the Cloudflare tools whether the Cloudflare API token of this channel is valid and report its status in one word. Do not report zone or traffic data.",
+      "prompt": "Discovery only: check with the Cloudflare tools whether the Cloudflare API token of this channel is valid. Reply with only the status value exactly as the tool returned it, in its original letter case. Do not report zone or traffic data.",
       "contains": ["active"],
       "discovery": true
     },
