@@ -6,7 +6,9 @@
  * immediately, on schedule or never; deletes honour UID and resource-version
  * preconditions and take time (finalizer-like), claims wait for the pods that
  * use them; merge patches honour `metadata.uid` and `metadata.resourceVersion`;
- * any request can be answered with an injected error.
+ * creates go through an optional admission policy (`admission`, e.g.
+ * `sandboxPolicy()`), and a `dryRun=All` create answers like a real one but
+ * stores nothing; any request can be answered with an injected error.
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -92,6 +94,66 @@ export const SA_TOKEN = 'synthetic-service-account-token';
 
 const DEFAULT_SCRIPT: PodScript = { scheduleAt: 1000, startAt: 3000, readyAt: 5000 };
 
+/** A create's admission: a refusal reason, or null to admit it. */
+export type AdmissionPolicy = (
+  resource: 'pods' | 'persistentvolumeclaims',
+  body: Json,
+) => string | null;
+
+/** The webhook name the fake's admission refusals carry. */
+export const POLICY_WEBHOOK = 'validate.policy.example.com';
+
+const GI = 2 ** 30;
+const QUANTITY = /^(\d+)(m|Mi|Gi)?$/;
+/** The few quantity forms the fixtures use: cores, millicores, MiB, GiB. */
+function quantity(value: unknown): number {
+  const match = QUANTITY.exec(String(value ?? ''));
+  if (!match) return Number.NaN;
+  const unit = { m: 1e-3, Mi: 2 ** 20, Gi: GI }[match[2] ?? ''] ?? 1;
+  return Number(match[1]) * unit;
+}
+
+/**
+ * A synthetic version of the deployment's sandbox policy: a pod must use the
+ * runtime class, mount no Secret but the allowed ones, and stay within the
+ * CPU and memory caps; a claim stays within the storage cap and starts empty.
+ */
+export function sandboxPolicy(
+  options: {
+    runtimeClass?: string;
+    secrets?: string[];
+    cpu?: number;
+    memoryGi?: number;
+    storageGi?: number;
+  } = {},
+): AdmissionPolicy {
+  const {
+    runtimeClass = 'gvisor',
+    secrets = ['sandbox-docker-config'],
+    cpu = 8,
+    memoryGi = 12,
+    storageGi = 20,
+  } = options;
+  return (resource, body) => {
+    const spec = body.spec ?? {};
+    if (resource === 'persistentvolumeclaims') {
+      if (quantity(spec.resources?.requests?.storage) > storageGi * GI)
+        return 'the claim exceeds the storage cap';
+      if (spec.dataSource || spec.dataSourceRef) return 'a claim must start empty';
+      return null;
+    }
+    if (spec.runtimeClassName !== runtimeClass) return `the pod must use ${runtimeClass}`;
+    if ((spec.volumes ?? []).some((v: Json) => v.secret && !secrets.includes(v.secret.secretName)))
+      return 'the pod mounts a Secret that is not allowed';
+    for (const c of spec.containers ?? []) {
+      if (quantity(c.resources?.limits?.cpu) > cpu) return 'the pod exceeds the CPU cap';
+      if (quantity(c.resources?.limits?.memory) > memoryGi * GI)
+        return 'the pod exceeds the memory cap';
+    }
+    return null;
+  };
+}
+
 export class FakeKube {
   readonly pods = new Map<string, FakePod>();
   readonly claims = new Map<string, FakeClaim>();
@@ -111,6 +173,8 @@ export class FakeKube {
   claimTerminationMs = 1000;
   expectedToken = SA_TOKEN;
   readonly denied = new Set<string>();
+  /** Admission of every create, real or dry run (none: everything is admitted). */
+  admission: AdmissionPolicy | undefined;
   /** Runs before each request is answered (an outside actor racing the provider). */
   beforeRequest: ((method: string, path: string) => void) | undefined;
   private readonly injections: Injection[] = [];
@@ -488,6 +552,20 @@ export class FakeKube {
             'AlreadyExists',
             `${kind} "${body?.metadata?.name}" already exists`,
           );
+        // As the API server: a webhook denial without its own code answers 400.
+        const refusal = this.admission?.(kind, body ?? {});
+        if (refusal)
+          return this.error(
+            res,
+            400,
+            'BadRequest',
+            `admission webhook "${POLICY_WEBHOOK}" denied the request: ${refusal}`,
+          );
+        if (url.searchParams.get('dryRun') === 'All')
+          return this.send(res, 201, {
+            ...structuredClone(body),
+            metadata: { ...body?.metadata, uid: this.uid('dry-run') },
+          });
         const created = resource === 'pods' ? this.addPod(body ?? {}) : this.addClaim(body ?? {});
         return this.send(res, 201, structuredClone(created));
       }

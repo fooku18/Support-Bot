@@ -49,6 +49,7 @@ const DNS = {
   'cluster.example.org': '127.0.0.1',
 };
 const ORDER = [
+  '0',
   '1',
   '2',
   '3',
@@ -181,6 +182,7 @@ function settings(overrides: Partial<CheckSettings> = {}): CheckSettings {
     readyTimeoutSeconds: 300,
     commandTimeoutMs: 120_000,
     agentRevision: 'rev-agent',
+    admission: false,
     ...overrides,
   };
 }
@@ -217,7 +219,7 @@ describe('the develop level', () => {
     const report = await develop();
     expect(report.result, formatReport(report)).toBe('pass');
     expect(report.steps.map((s) => s.step)).toEqual(ORDER);
-    expect(report.steps.map((s) => s.name).slice(6, 17)).toEqual([
+    expect(report.steps.map((s) => s.name).slice(7, 18)).toEqual([
       'mirror',
       'npm-ci',
       'image',
@@ -359,6 +361,7 @@ describe('a failing develop step fails and the close still runs', () => {
     );
     expect(statuses(report), formatReport(report)).toEqual({
       ...Object.fromEntries(ORDER.map((id) => [id, 'pass'])),
+      '0': 'skipped',
       '4': 'fail',
       '5': 'skipped',
       d1: 'fail',

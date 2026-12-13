@@ -23,6 +23,9 @@ spec:
       securityContext:
         capabilities:
           add: [SYS_ADMIN, NET_ADMIN]
+      resources:
+        requests: {cpu: "2", memory: 4Gi}
+        limits: {cpu: "8", memory: 12Gi}
       volumeMounts:
         - name: workspace
           mountPath: /workspace

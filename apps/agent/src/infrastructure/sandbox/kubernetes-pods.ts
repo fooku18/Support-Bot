@@ -18,6 +18,7 @@ import type { StageLogger } from '../logger.js';
 import { systemClock, type Clock } from './clock.js';
 import { DaemonClient, daemonRefused, workspaceSettled } from './daemon-client.js';
 import type { HealthResponse, WorkspaceReport } from './daemon-client.js';
+import type { AdmissionTarget } from './admission-check.js';
 import {
   claimView,
   classifyReadyTimeout,
@@ -335,6 +336,38 @@ export class KubernetesPodsProvider implements SandboxProvider {
   /** The `SelfSubjectAccessReview` readiness check; returns what is missing. */
   deniedAccess(): Promise<AccessCheck[]> {
     return this.kube.deniedAccess(SANDBOX_ACCESS);
+  }
+
+  /**
+   * `sandbox-check`'s admission step: a workspace's pod and claim rendered as
+   * an acquire renders them (with a throwaway token), created only as dry runs.
+   */
+  admissionTarget(): AdmissionTarget {
+    return {
+      render: (ws16) => {
+        const identity = { owner: this.options.owner, workspace16: ws16 };
+        const namespace = this.kube.namespace;
+        return {
+          pod: renderPod(this.options.templates, {
+            namespace,
+            identity,
+            image: this.options.image,
+            token: randomBytes(32).toString('hex'),
+          }),
+          claim: renderClaim(this.options.templates, {
+            namespace,
+            identity,
+            lastUsed: this.isoNow(),
+          }),
+        };
+      },
+      dryRun: async (kind, body) => {
+        if (kind === 'pod') await this.kube.createPod(body, { dryRun: true });
+        else await this.kube.createClaim(body, { dryRun: true });
+      },
+      exists: async (kind, name) =>
+        (kind === 'pod' ? await this.kube.getPod(name) : await this.kube.getClaim(name)) !== null,
+    };
   }
 
   /** The workspace's own pod and claim as they are now. */

@@ -1,7 +1,7 @@
 /**
  * The few Kubernetes API calls the sandbox provider makes, over plain
- * `node:https` (no client library): pods and claims in one namespace, events
- * per pod UID, and `SelfSubjectAccessReview`. In a cluster it authenticates
+ * `node:https` (no client library): pods and claims in one namespace (creates
+ * also as dry runs), events per pod UID, and `SelfSubjectAccessReview`. In a cluster it authenticates
  * with the pod's service account; the token file is read on every request,
  * because the kubelet rotates it. It never goes through the egress proxy (the
  * global `fetch` dispatcher would send an IP literal there).
@@ -113,6 +113,15 @@ export class KubeApiError extends Error {
 /** The outcome of a delete with a UID precondition. */
 export type DeleteOutcome = 'deleting' | 'gone';
 
+/**
+ * `dryRun`: the API server runs authentication, authorization, validation and
+ * every admission step (`dryRun=All`) and answers as for a real create, but
+ * persists nothing.
+ */
+export interface CreateOptions {
+  dryRun?: boolean;
+}
+
 export interface AccessCheck {
   verb: string;
   resource: string;
@@ -192,6 +201,10 @@ export class KubeClient {
     return name === undefined ? base : `${base}/${encodeURIComponent(name)}`;
   }
 
+  private createPath(resource: 'pods' | 'persistentvolumeclaims', options: CreateOptions) {
+    return `${this.path(resource)}${options.dryRun ? '?dryRun=All' : ''}`;
+  }
+
   private async get<T>(resource: 'pods' | 'persistentvolumeclaims', name: string) {
     try {
       return await this.request<T>('GET', this.path(resource, name));
@@ -245,8 +258,8 @@ export class KubeClient {
     return this.get<Pod>('pods', name);
   }
 
-  createPod(body: object) {
-    return this.request<Pod>('POST', this.path('pods'), body);
+  createPod(body: object, options: CreateOptions = {}) {
+    return this.request<Pod>('POST', this.createPath('pods', options), body);
   }
 
   deletePod(name: string, uid: string, gracePeriodSeconds?: number) {
@@ -261,8 +274,8 @@ export class KubeClient {
     return this.get<Claim>('persistentvolumeclaims', name);
   }
 
-  createClaim(body: object) {
-    return this.request<Claim>('POST', this.path('persistentvolumeclaims'), body);
+  createClaim(body: object, options: CreateOptions = {}) {
+    return this.request<Claim>('POST', this.createPath('persistentvolumeclaims', options), body);
   }
 
   deleteClaim(name: string, uid: string) {

@@ -5,7 +5,7 @@
  * origins and local ports, and the probes run inside the "sandbox" as plain
  * Node. What a real cluster, gVisor or Docker adds is the staging check's.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanupHarnesses } from '../../../../sandbox/test/helpers.js';
 import {
   formatReport,
@@ -16,7 +16,16 @@ import {
   type StepReport,
 } from '../../../src/infrastructure/sandbox/self-check.js';
 import { SandboxError } from '../../../src/infrastructure/sandbox/provider.js';
+import {
+  classifyAdmission,
+  parseQuantity,
+  runAdmissionStep,
+  type AdmissionCaseResult,
+  type AdmissionTarget,
+} from '../../../src/infrastructure/sandbox/admission-check.js';
+import { KubeApiError } from '../../../src/infrastructure/sandbox/kube-client.js';
 import { checkCluster, type CheckCluster } from './check-cluster.js';
+import { POLICY_WEBHOOK, sandboxPolicy } from './fake-kube.js';
 import {
   certificate,
   cleanupFixtures,
@@ -79,6 +88,7 @@ function settings(overrides: Partial<CheckSettings> = {}): CheckSettings {
     readyTimeoutSeconds: 300,
     commandTimeoutMs: 60_000,
     agentRevision: 'rev-agent',
+    admission: false,
     ...overrides,
   };
 }
@@ -131,6 +141,7 @@ describe('the base level', () => {
     });
     expect(report.claimName!.slice(-16)).toBe(report.podName!.slice(-16));
     expect(statuses(report)).toEqual({
+      '0': 'skipped',
       '1': 'pass',
       '2': 'pass',
       '3': 'pass',
@@ -274,6 +285,7 @@ describe('failures', () => {
     );
     const report = await check();
     expect(statuses(report)).toEqual({
+      '0': 'skipped',
       '1': 'fail',
       '2': 'not-run',
       '3': 'not-run',
@@ -468,5 +480,372 @@ describe('isolation', () => {
       expect(decodeURIComponent(list.query)).toContain(
         'support-agent/sandbox-owner=fixture-check-a1b2c3',
       );
+  });
+});
+
+describe('the admission step (step 0)', () => {
+  const NEGATIVES = [
+    'pod without runtimeClassName',
+    'pod with a Secret volume not in the template',
+    'pod over the CPU cap',
+    'pod over the memory cap',
+    'claim over the storage cap',
+    'claim with a dataSource',
+  ];
+  const outcomes = (report: CheckReport) =>
+    Object.fromEntries(
+      (step(report, '0').cases as AdmissionCaseResult[]).map((c) => [c.case, c.outcome]),
+    );
+  const posts = (c: CheckCluster) =>
+    c.kube.requests.filter(
+      (r) => r.method === 'POST' && !r.path.includes('selfsubjectaccessreviews'),
+    );
+  const RBAC =
+    'pods is forbidden: User "system:serviceaccount:sandboxes:agent" cannot create resource "pods" in API group "" in the namespace "sandboxes"';
+
+  it('is skipped while SANDBOX_CHECK_ADMISSION is off, and sends no dry run', async () => {
+    const c = await start();
+    c.kube.admission = sandboxPolicy();
+    const report = await check();
+    expect(report.result, formatReport(report)).toBe('pass');
+    expect(step(report, '0')).toMatchObject({
+      name: 'admission',
+      status: 'skipped',
+      detail: 'SANDBOX_CHECK_ADMISSION is off',
+    });
+    expect(c.kube.requests.some((r) => r.query.includes('dryRun'))).toBe(false);
+  });
+
+  it('passes when the cluster admits the controls and refuses every negative, before the acquire, persisting nothing', async () => {
+    const c = await start();
+    c.kube.admission = sandboxPolicy();
+    const report = await check({ admission: true });
+    expect(report.result, formatReport(report)).toBe('pass');
+    expect(statuses(report)).toMatchObject({ '0': 'pass', '1': 'pass', '7': 'pass' });
+    expect(outcomes(report)).toEqual({
+      'control pod': 'admitted',
+      'control claim': 'admitted',
+      ...Object.fromEntries(NEGATIVES.map((name) => [name, 'refused'])),
+    });
+    const admission = step(report, '0');
+    // The caps come from the loaded templates.
+    expect(admission.caps).toEqual({ cpu: '8', memory: '12Gi', storage: '20Gi' });
+    for (const result of admission.cases as AdmissionCaseResult[]) {
+      expect(result.pass).toBe(true);
+      if (result.outcome === 'refused')
+        expect(result.detail).toContain(`admission webhook "${POLICY_WEBHOOK}" denied the request`);
+    }
+    // Every case has its own fresh name, never the check's own sandbox.
+    const names = (admission.cases as AdmissionCaseResult[]).map((r) => r.name);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).not.toContain(report.podName);
+    expect(names).not.toContain(report.claimName);
+    // All dry runs come first; the acquire's real creates follow.
+    const sent = posts(c);
+    const dry = sent.filter((r) => r.query === '?dryRun=All');
+    expect(dry).toHaveLength(8);
+    expect(sent.slice(0, 8)).toEqual(dry);
+    expect(sent.slice(8).every((r) => r.query === '')).toBe(true);
+    // The negatives change one property each, on the rendered objects.
+    const body = (name: string) => dry.find((r) => r.body?.metadata?.name === name)!.body!;
+    const cases = admission.cases as AdmissionCaseResult[];
+    const named = (label: string) => body(cases.find((r) => r.case === label)!.name);
+    const sandbox = (pod: NonNullable<(typeof dry)[number]['body']>) =>
+      pod.spec.containers.find((x: { name: string }) => x.name === 'sandbox');
+    expect(named('control pod').spec.runtimeClassName).toBe('gvisor');
+    expect(named('pod without runtimeClassName').spec.runtimeClassName).toBeUndefined();
+    expect(sandbox(named('pod over the CPU cap')).resources.limits).toEqual({
+      cpu: '9000m',
+      memory: '12Gi',
+    });
+    expect(sandbox(named('pod over the memory cap')).resources.limits).toEqual({
+      cpu: '8',
+      memory: '13Gi',
+    });
+    expect(named('claim over the storage cap').spec.resources.requests.storage).toBe('21Gi');
+    expect(named('claim with a dataSource').spec.dataSource).toMatchObject({
+      kind: 'PersistentVolumeClaim',
+      name: expect.stringMatching(/^sandbox-ws-[0-9a-f]{16}$/),
+    });
+    // Nothing of the dry runs was stored.
+    for (const name of names) {
+      expect(c.kube.pods.has(name)).toBe(false);
+      expect(c.kube.claims.has(name)).toBe(false);
+    }
+  });
+
+  it('fails while the cluster admits every negative (audit only), and never acquires', async () => {
+    const c = await start();
+    const report = await check({ admission: true });
+    expect(report.result).toBe('fail');
+    expect(statuses(report)).toEqual({
+      '0': 'fail',
+      '1': 'not-run',
+      '2': 'not-run',
+      '3': 'not-run',
+      '4': 'not-run',
+      '5': 'not-run',
+      '6': 'not-run',
+      '6a': 'not-run',
+      '7': 'pass',
+    });
+    expect(step(report, '1').detail).toBe('the admission step failed');
+    expect(outcomes(report)).toEqual({
+      'control pod': 'admitted',
+      'control claim': 'admitted',
+      ...Object.fromEntries(NEGATIVES.map((name) => [name, 'admitted'])),
+    });
+    for (const name of NEGATIVES)
+      expect(step(report, '0').detail).toContain(`${name}: admitted, expected refused`);
+    expect(posts(c).every((r) => r.query === '?dryRun=All')).toBe(true);
+    expect(c.kube.pods.size + c.kube.claims.size).toBe(0);
+  });
+
+  it('names the one negative the cluster wrongly admits', async () => {
+    const c = await start();
+    c.kube.admission = sandboxPolicy({ cpu: 16 });
+    const report = await check({ admission: true });
+    expect(step(report, '0')).toMatchObject({
+      status: 'fail',
+      detail: 'pod over the CPU cap: admitted, expected refused',
+    });
+    expect(step(report, '1').status).toBe('not-run');
+  });
+
+  it('fails when the cluster refuses a control', async () => {
+    const c = await start();
+    c.kube.admission = sandboxPolicy({ runtimeClass: 'another-runtime' });
+    const report = await check({ admission: true });
+    expect(outcomes(report)).toMatchObject({
+      'control pod': 'refused',
+      'control claim': 'admitted',
+    });
+    expect(step(report, '0').detail).toBe('control pod: refused, expected admitted');
+    expect((step(report, '0').cases as AdmissionCaseResult[])[0]!.detail).toMatch(
+      /^400 BadRequest: admission webhook ".+" denied the request: the pod must use another-runtime$/,
+    );
+  });
+
+  it('tells an authorization error and a conflict apart from a refusal', async () => {
+    const c = await start();
+    c.kube.admission = sandboxPolicy();
+    c.kube.inject({
+      method: 'POST',
+      path: /\/pods$/,
+      status: 403,
+      reason: 'Forbidden',
+      message: RBAC,
+      times: 99,
+    });
+    c.kube.inject({
+      method: 'POST',
+      path: /\/persistentvolumeclaims$/,
+      status: 409,
+      reason: 'AlreadyExists',
+      message: 'persistentvolumeclaims "x" already exists',
+    });
+    const report = await check({ admission: true });
+    expect(outcomes(report)).toEqual({
+      'control pod': 'forbidden',
+      'control claim': 'conflict',
+      'pod without runtimeClassName': 'forbidden',
+      'pod with a Secret volume not in the template': 'forbidden',
+      'pod over the CPU cap': 'forbidden',
+      'pod over the memory cap': 'forbidden',
+      'claim over the storage cap': 'refused',
+      'claim with a dataSource': 'refused',
+    });
+    expect(step(report, '0').detail).toContain(
+      'pod without runtimeClassName: forbidden, expected refused',
+    );
+    const cases = step(report, '0').cases as AdmissionCaseResult[];
+    expect(cases.find((r) => r.case === 'control pod')!.detail).toBe(`403 Forbidden: ${RBAC}`);
+    expect(cases.find((r) => r.case === 'control claim')!.detail).toMatch(/^409 AlreadyExists: /);
+    expect(step(report, '1').status).toBe('not-run');
+  });
+
+  it('fails without a provider that can send dry runs', async () => {
+    const c = await start();
+    const real = c.provider(settings().owner);
+    const report = await check(
+      { admission: true },
+      {},
+      {
+        acquire: (id, signal) => real.acquire(id, signal),
+        suspend: (id) => real.suspend(id),
+        close: (id) => real.close(id),
+        describe: (id) => real.describe(id),
+      },
+    );
+    expect(step(report, '0')).toMatchObject({
+      status: 'fail',
+      detail: 'the sandbox provider cannot send dry runs',
+    });
+    expect(step(report, '7').status).toBe('pass');
+  });
+});
+
+describe('admission outcomes', () => {
+  it.each([
+    [
+      new KubeApiError(
+        400,
+        'BadRequest',
+        'admission webhook "a.example.com" denied the request: no',
+      ),
+      'refused',
+    ],
+    [
+      new KubeApiError(
+        403,
+        'Forbidden',
+        'admission webhook "a.example.com" denied the request: no',
+      ),
+      'refused',
+    ],
+    [
+      new KubeApiError(
+        422,
+        'Invalid',
+        "ValidatingAdmissionPolicy 'sandbox' with binding 'sandbox' denied request: no",
+      ),
+      'refused',
+    ],
+    [
+      new KubeApiError(
+        403,
+        'Forbidden',
+        'pods is forbidden: User "u" cannot create resource "pods"',
+      ),
+      'forbidden',
+    ],
+    [new KubeApiError(401, 'Unauthorized', 'Unauthorized'), 'unauthenticated'],
+    [new KubeApiError(409, 'AlreadyExists', 'pods "x" already exists'), 'conflict'],
+    [
+      new KubeApiError(422, 'Invalid', 'Pod "x" is invalid: spec.containers: Required value'),
+      'error',
+    ],
+    [new KubeApiError(500, 'InternalError', 'failed calling webhook'), 'error'],
+    [new Error('connect ECONNREFUSED 10.0.0.1:443'), 'unreachable'],
+    [new Error('The operation was aborted due to timeout'), 'unreachable'],
+  ])('%s is %s', (error, outcome) => {
+    expect(classifyAdmission(error).outcome).toBe(outcome);
+  });
+
+  it('reads the quantities the caps use', () => {
+    expect(parseQuantity('8')).toBe(8);
+    expect(parseQuantity('500m')).toBe(0.5);
+    expect(parseQuantity(4)).toBe(4);
+    expect(parseQuantity('12Gi')).toBe(12 * 2 ** 30);
+    expect(parseQuantity('20G')).toBe(20e9);
+    expect(parseQuantity('1e3')).toBeNull();
+    expect(parseQuantity(undefined)).toBeNull();
+  });
+
+  /** A target over the fixture templates that answers every dry run with `answer`. */
+  function target(
+    answer: (kind: string, body: Record<string, unknown>) => Promise<void>,
+    pod: Record<string, unknown> = {
+      metadata: { name: 'p' },
+      spec: {
+        runtimeClassName: 'r',
+        containers: [{ name: 'sandbox', resources: { limits: { cpu: '8', memory: '12Gi' } } }],
+      },
+    },
+  ): AdmissionTarget & { exists: ReturnType<typeof vi.fn> } {
+    let n = 0;
+    return {
+      render: () => {
+        n += 1;
+        return {
+          pod: { ...structuredClone(pod), metadata: { name: `pod-${n}` } },
+          claim: {
+            metadata: { name: `claim-${n}` },
+            spec: { resources: { requests: { storage: '20Gi' } } },
+          },
+        };
+      },
+      dryRun: answer,
+      exists: vi.fn(async () => false),
+    };
+  }
+  const signal = new AbortController().signal;
+  /** The StepFailure of a run that must fail. */
+  async function failureOf(run: Promise<unknown>) {
+    try {
+      await run;
+    } catch (error) {
+      return error as Error & { data: { cases: AdmissionCaseResult[]; persisted?: string[] } };
+    }
+    throw new Error('the admission step passed');
+  }
+  /** The fixture policy over the target's objects: refuses exactly the negatives. */
+  const policy = sandboxPolicy({ runtimeClass: 'r', secrets: [] });
+  const refuseNegatives = async (kind: string, body: Record<string, unknown>) => {
+    const refusal = policy(kind === 'pod' ? 'pods' : 'persistentvolumeclaims', body);
+    if (refusal)
+      throw new KubeApiError(
+        400,
+        'BadRequest',
+        `admission webhook "w" denied the request: ${refusal}`,
+      );
+  };
+
+  it('reports a connection error for each case it hits', async () => {
+    const failure = await failureOf(
+      runAdmissionStep(
+        target(async () => {
+          throw new Error('connect ECONNREFUSED 10.0.0.1:443');
+        }),
+        signal,
+      ),
+    );
+    expect(failure.data.cases.map((c) => c.outcome)).toEqual(Array(8).fill('unreachable'));
+    expect(failure.message).toContain('control pod: unreachable, expected admitted');
+    expect(failure.data.cases[0]!.detail).toBe('connect ECONNREFUSED 10.0.0.1:443');
+  });
+
+  it('fails a case the template gives no cap for, and never sends it', async () => {
+    const sent: string[] = [];
+    const failure = await failureOf(
+      runAdmissionStep(
+        target(
+          async (kind, body) => {
+            sent.push(String((body.metadata as { name: string }).name));
+            await refuseNegatives(kind, body);
+          },
+          { spec: { runtimeClassName: 'r', containers: [{ name: 'sandbox' }] } },
+        ),
+        signal,
+      ),
+    );
+    expect(failure.message).toBe(
+      'pod over the CPU cap: error, expected refused; pod over the memory cap: error, expected refused',
+    );
+    expect(failure.data.cases.find((c) => c.case === 'pod over the CPU cap')).toMatchObject({
+      name: '',
+      detail:
+        'the template sets no readable CPU limit on the sandbox container, the cap this case exceeds',
+    });
+    expect(sent).toHaveLength(6);
+  });
+
+  it('fails when it cannot read an admitted name back', async () => {
+    const t = target(refuseNegatives);
+    t.exists.mockImplementation(async (kind: string) => {
+      if (kind === 'pod') throw new KubeApiError(403, 'Forbidden', 'get refused');
+      return false;
+    });
+    const failure = await failureOf(runAdmissionStep(t, signal));
+    expect(failure.message).toMatch(/^could not read back pod pod-\d+ \(get refused\)$/);
+    expect(failure.data.cases.every((c) => c.pass)).toBe(true);
+  });
+
+  it('fails when a dry run left an object behind', async () => {
+    const t = target(refuseNegatives);
+    t.exists.mockImplementation(async (kind: string) => kind === 'claim');
+    const failure = await failureOf(runAdmissionStep(t, signal));
+    expect(failure.data.persisted).toEqual([expect.stringMatching(/^claim claim-\d+$/)]);
+    expect(failure.message).toMatch(/^a dry run persisted claim claim-\d+; delete it by hand$/);
   });
 });

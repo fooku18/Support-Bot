@@ -74,6 +74,7 @@ describe('settings', () => {
       readyTimeoutSeconds: 300,
       commandTimeoutMs: 600_000,
       agentRevision: 'rev-agent',
+      admission: false,
     });
     expect(check.deniedUrls.map(String)).toEqual([
       'https://denied.example.org/',
@@ -98,6 +99,11 @@ describe('settings', () => {
       'SANDBOX_CHECK_OWNER or SUPPORT_AGENT_INSTANCE required',
     );
     expect(parse({ SUPPORT_AGENT_INSTANCE: '', SANDBOX_CHECK_OWNER: 'c' }).check.owner).toBe('c');
+  });
+
+  it('turns the admission step on only with SANDBOX_CHECK_ADMISSION=on', () => {
+    expect(parse({ SANDBOX_CHECK_ADMISSION: 'off' }).check.admission).toBe(false);
+    expect(parse({ SANDBOX_CHECK_ADMISSION: 'on' }).check.admission).toBe(true);
   });
 
   it('reads the optional URLs and the registry image', () => {
@@ -135,6 +141,7 @@ describe('settings', () => {
       { SANDBOX_CHECK_NPM_REGISTRY: 'https://user:hunter2@npm.example.com/' },
       'SANDBOX_CHECK_NPM_REGISTRY must not carry credentials',
     ],
+    [{ SANDBOX_CHECK_ADMISSION: 'true' }, 'SANDBOX_CHECK_ADMISSION must be one of off, on'],
     [
       { SANDBOX_CHECK_REGISTRY_IMAGE: 'image; rm -rf /' },
       'SANDBOX_CHECK_REGISTRY_IMAGE must be an image reference',
@@ -275,6 +282,7 @@ describe('the command', () => {
     expect(code).toBe(1);
     const report = JSON.parse(failed.out[0]!);
     expect(report.steps.map((s: { step: string }) => s.step)).toEqual([
+      '0',
       '1',
       '2',
       '3',

@@ -1849,7 +1849,7 @@ GitLab token, and without `CODING_MODE`.
 args: ['admin-cli', 'sandbox-check']
 ```
 
-The base level (steps 1–7, below) is the post-deploy canary. `--develop`
+The base level (steps 0–7, below) is the post-deploy canary. `--develop`
 adds the develop level: the steps the coding tools rely on, run before a
 merge of sandbox changes. Expect 15–25 minutes on a
 cluster, one long command alone takes 5.5 minutes; give the Job a 30-minute
@@ -1873,6 +1873,7 @@ Besides the `SANDBOX_*` settings above (only `kubernetes-pods`):
 | `SANDBOX_CHECK_CLUSTER_URL`    | no       | `http(s)://` or `tcp://` address of an in-cluster service the sandbox must reach directly          |
 | `SANDBOX_CHECK_REGISTRY_IMAGE` | no       | An image to `docker pull` through the proxy with the mounted registry configuration                |
 | `SANDBOX_CHECK_NPM_REGISTRY`   | no       | `--develop`: `https://` registry `npm ci` uses instead of `registry.npmjs.org` (npm's default)     |
+| `SANDBOX_CHECK_ADMISSION`      | no       | `on` runs step 0, the cluster's admission proof; `off` (default) reports it `skipped`              |
 | `SUPPORT_AGENT_REVISION`       | no       | The runtime image's source commit, reported as `agentRevision` (`unknown` when unset)              |
 
 URLs must not carry credentials. The report names only `host:port` of each
@@ -1884,7 +1885,7 @@ Each run uses a fresh random workspace id, so two concurrent checks never
 share pod or claim names, and its own owner, so its sandbox never counts
 against the agent's limits. Its lease record lives in a temp directory that
 is removed at the end. The check calls only acquire, suspend, close and a
-read of its own pod and claim: it never lists, reaps or deletes another
+read of its own pod and claim, and step 0's dry runs of fresh names, each read once: it never lists, reaps or deletes another
 owner's objects, nor another check's under the same owner. The close runs in a
 `finally` path: after a failed step and after `SIGTERM` or `SIGINT` (the
 remaining steps are reported `not-run`). A second signal exits at once and
@@ -1893,6 +1894,11 @@ close (pod and claim deletion, up to `SANDBOX_READY_TIMEOUT_SECONDS`).
 
 ### Steps
 
+0. **admission** (only with `SANDBOX_CHECK_ADMISSION=on`, otherwise
+   `skipped`): proves that the cluster, not only the agent's template check,
+   keeps sandbox pods and claims in shape. See
+   [the admission step](#the-admission-step). Acquire runs only after it
+   passed; when it fails, steps 1–6a are `not-run` and no sandbox starts.
 1. **acquire**: the service account's access, then a sandbox (Ready, healthy,
    same protocol, settled) within `SANDBOX_READY_TIMEOUT_SECONDS`; the Ready
    time is reported. A lost or unscheduled pod (`scheduleTimeout`,
@@ -1986,6 +1992,64 @@ control), so a name that does not resolve never passes as unreachable. A
 `tcp://host:port` entry gets a raw TCP connect under the same rule. The first
 network call of steps 3 and 4 and the pull of step 5 are retried once.
 
+### The admission step
+
+The agent's service account may create pods and claims, and RBAC cannot
+restrict what they contain. A policy in the cluster (for example a
+validating admission webhook or a ValidatingAdmissionPolicy that matches the
+agent's service account) must refuse a pod or claim that does not have the
+sandbox shape. Step 0 proves that this policy enforces, as the service
+account the check runs with.
+
+It sends only dry-run creates (`dryRun=All`): the API server runs
+authentication, authorization, validation and every admission webhook and
+policy, then persists nothing. Each case is rendered from the loaded
+templates exactly as an acquire renders it, under the check's owner and a
+fresh random workspace name, so it never meets the check's own sandbox, the
+agent's sandboxes or another case:
+
+| Case                                         | Expected | Change from the rendered object                                                       |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------------------------- |
+| control pod                                  | admitted | none                                                                                  |
+| control claim                                | admitted | none                                                                                  |
+| pod without runtimeClassName                 | refused  | `runtimeClassName` removed                                                            |
+| pod with a Secret volume not in the template | refused  | a volume of a Secret with a random name, mounted read-only in the `sandbox` container |
+| pod over the CPU cap                         | refused  | the `sandbox` container's CPU limit one CPU above the template's                      |
+| pod over the memory cap                      | refused  | the `sandbox` container's memory limit 1 GiB above the template's                     |
+| claim over the storage cap                   | refused  | the storage request 1 GiB above the template's                                        |
+| claim with a dataSource                      | refused  | a `dataSource` that clones another (random) workspace's claim                         |
+
+The caps are the template's own: the `sandbox` container's `limits.cpu` and
+`limits.memory` and the claim's `requests.storage`, which the deployment's
+policy uses as its caps. A template without one of them fails that case
+before anything is sent.
+
+Each answer is one of:
+
+- `admitted`: the API server accepted the dry run.
+- `refused`: an admission webhook (`admission webhook "…" denied the
+request`) or a ValidatingAdmissionPolicy (`… denied request`) refused it.
+  Any admission refusal counts; the case's `detail` carries the message, so
+  the report shows which policy refused it.
+- `forbidden`: RBAC refused the create itself (`… cannot create resource …`),
+  so the step proves nothing about admission.
+- `unauthenticated` (401), `conflict` (409, the name exists), `unreachable`
+  (no answer: connection, TLS or timeout) and `error` (any other answer, such
+  as a 422 from the API's own validation, or a case that could not be built).
+
+The step passes when both controls are `admitted` and every negative is
+`refused`. It then reads each admitted name once: an object that exists fails
+the step (`persisted`), to be deleted by hand. The step's data reports the
+`caps` it read and one entry per case (`case`, `kind`, `name`, `expect`,
+`outcome`, `pass`, `detail`); its `detail` lists the cases that went wrong.
+
+While the cluster's policy only audits, every negative is admitted and the
+step fails. Keep `SANDBOX_CHECK_ADMISSION` off until the policy refuses, then
+turn it on for the post-deploy Job, so a lost or weakened policy fails the
+next deploy's check. A policy that fails open (a webhook with
+`failurePolicy: Ignore` that is down) admits the negatives too, and the step
+fails.
+
 ### Report and exit code
 
 stdout carries one JSON document; progress and the provider's log lines go
@@ -2002,6 +2066,7 @@ revisions, then one line per step, then the result:
   "agentRevision": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
   "sandboxRevision": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
   "steps": [
+    {"step":"0","name":"admission","status":"skipped","ms":0,"detail":"SANDBOX_CHECK_ADMISSION is off"},
     {"step":"1","name":"acquire","status":"pass","ms":21480,"readyMs":21470,"readyTimeoutSeconds":300,"attempts":1,"protocol":1,"sandboxVersion":"0.1.0","nodeName":"node-pool-a-7x2k"},
     {"step":"2","name":"workspace","status":"pass","ms":4120,"node":"v26.14.0","files":3,"port":34127,"changed":1},
     {"step":"3","name":"proxy","status":"pass","ms":5630,"checks":[{"target":"registry.npmjs.org:443","via":"proxy","expect":"success","pass":true,"detail":"origin answered 200","retried":false,"ms":412}]},
@@ -2018,9 +2083,9 @@ revisions, then one line per step, then the result:
   workspace; `nodeName` is the `spec.nodeName` of the last pod, read before
   it was deleted (`null` if it never scheduled). After an acquire retry they
   name the final pod.
-- `status` is `pass`, `fail`, `skipped` (an optional setting is unset) or
-  `not-run` (step 1 failed, or the check was interrupted); a failed step has
-  a `detail`.
+- `status` is `pass`, `fail`, `skipped` (an optional setting is unset, or
+  step 0 is off) or `not-run` (step 0 or 1 failed, or the check was
+  interrupted); a failed step has a `detail`.
 - The report carries no token, no daemon endpoint and no full URL.
 
 Exit code: `0` when every step passed or was skipped; `1` when any step
@@ -2045,6 +2110,13 @@ image itself under runc and gVisor: real Docker and Compose, Chromium and a
 stop and start on one volume. Only a cluster proves the pod template, the
 NetworkPolicies, the claim across a suspend and the real resume time: the
 deployment's `sandbox-check` Job on staging.
+
+The admission step's T1 tests run it against the simulated API with a
+synthetic policy shaped like the deployment's: the controls admitted and
+every negative refused, one negative wrongly admitted, an audit-only
+cluster that admits everything, a refused control, an RBAC refusal, a
+conflict and an unreachable API. Only the deployment's Job proves the real
+policy and that the dry runs reach it.
 
 The develop level's T1 tests run each develop step with the same simulated
 cluster and the real daemon, the real mirror, override generator, npm
