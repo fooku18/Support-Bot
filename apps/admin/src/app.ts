@@ -1196,12 +1196,14 @@ export function createApp(deps: AppDeps): AdminApp {
     if (b.action === 'edit')
       return {
         schedule: scheduleView(
-          await store.updateSchedule(actor, teamId, channelId, id, {
-            name: b.name,
-            instructions: b.instructions,
-            cron: b.cron,
-            timezone: b.timezone,
-          }),
+          await store.updateSchedule(
+            actor,
+            teamId,
+            channelId,
+            id,
+            { name: b.name, instructions: b.instructions, cron: b.cron, timezone: b.timezone },
+            userId,
+          ),
         ),
       };
     if (b.action === 'switch' && typeof b.enabled === 'boolean')
@@ -2290,6 +2292,7 @@ export function createApp(deps: AppDeps): AdminApp {
                       cron: req.body.cron,
                       timezone: req.body.timezone,
                     },
+                member ?? undefined,
               );
               text =
                 req.body.enabled === undefined

@@ -859,6 +859,14 @@ describe('channel webhooks and schedules', () => {
           timezone: 'Europe/Berlin',
         },
       );
+      members.add('U0EDITOR');
+      expect(
+        (await manage({ action: 'edit', id, instructions: 'Other.', userId: 'U0EDITOR' })).body
+          .schedule,
+      ).toMatchObject({ instructions: 'Other.', creatorUserId: 'U0EDITOR' });
+      expect(
+        (await manage({ action: 'edit', id, instructions: 'Back.' })).body.schedule,
+      ).toMatchObject({ creatorUserId: MEMBER });
       expect((await manage({ action: 'switch', id, enabled: false })).body.schedule.enabled).toBe(
         false,
       );
@@ -874,6 +882,8 @@ describe('channel webhooks and schedules', () => {
         ).map((row) => `${row.actor} ${row.action}`),
       ).toEqual([
         `slack:${TEAM}/${MEMBER} schedule.create`,
+        `slack:${TEAM}/${MEMBER} schedule.update`,
+        `slack:${TEAM}/U0EDITOR schedule.update`,
         `slack:${TEAM}/${MEMBER} schedule.update`,
         `slack:${TEAM}/${MEMBER} schedule.disable`,
         `slack:${TEAM}/${MEMBER} schedule.delete`,

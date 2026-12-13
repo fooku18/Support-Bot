@@ -258,7 +258,9 @@ weekday) and an IANA time zone. Runs must be at least one hour apart.
 - **Times.** The tab shows each schedule's next run in its time zone. Changing
   the cron fields or the zone moves the next run; a name or instructions edit
   keeps it. **Run now** makes a schedule due at once, so you can see what it
-  posts; it works only while the schedule and its channel are on. Switching a
+  posts; it works only while the schedule and its channel are on. A member who
+  edits a schedule becomes the person it runs as, since the run follows their
+  instructions; an administrator's edit keeps it. Switching a
   schedule off or deleting it stops its next runs; a run already started
   finishes.
 - **Runs.** The agent takes a due schedule about every 3 seconds, one run at a
