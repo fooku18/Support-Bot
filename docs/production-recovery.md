@@ -107,12 +107,13 @@ Before rolling back, check two more things:
   current agent is stopped, as for CI fix retries; an earlier check can
   miss a follow-up scheduled meanwhile. Decide about each one before
   rolling back.
-- **Roots still to delete.** The previous image does not enforce the
-  failed-fork fence, so a root whose deletion did not finish accepts
-  ordinary requests there. These are the `native_agents.forks` rows with
-  `failed` set to anything but `destination_in_use` and `cleared_at` null.
-  Delete those roots in Slack, or check that they are gone, before the old
-  intake resumes.
+- **Failed roots still in Slack.** The previous image does not enforce the
+  failed-fork fence, so a failed fork's root that is still in Slack accepts
+  ordinary requests there. Check every `native_agents.forks` row with
+  `root_ts` set and `failed` set to anything but `destination_in_use`,
+  whether or not `cleared_at` is set: `cleared_at` records that the adapter
+  deleted the root, but it is not proof. Look the root up in Slack and
+  delete any that is still there before the old intake resumes.
 
 ## 3. Backup and restore
 
