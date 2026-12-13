@@ -1391,6 +1391,7 @@ describe('native live driver', () => {
       'cancel.json',
       'channel-settings.json',
       'files.json',
+      'fork.json',
       'long-reply.json',
       'message-lifecycle.json',
       'no-answer.json',
@@ -1947,6 +1948,8 @@ function fakeWorld(
     commands?: 'run' | 'silent' | 'unmuted';
     /** A used-up budget that refuses without its notice (`silent`) or answers anyway (`ignored`). */
     budget?: 'silent' | 'ignored';
+    /** A broken `!fork`: no link-back, two link-backs, or a root for another sender. */
+    fork?: 'unlinked' | 'twice' | 'foreign';
   } = {},
 ) {
   let seq = 0,
@@ -2115,6 +2118,68 @@ function fakeWorld(
         }[command];
         if (options.commands !== 'silent')
           messages.push({ ts: `${++seq}.5`, user: 'UAPP', text: confirmation });
+        return { ts, channel: 'CTEST' };
+      }
+      const fork = mentioned && /^!fork\s+(\S[\s\S]*)$/i.exec(prompt)?.[1];
+      if (fork) {
+        // The agent's `!fork`: a new top-level root for the sender, the answer
+        // in its thread from the source thread's memory, and a link-back.
+        const forkRoot = `${++seq}.000001`,
+          forkId = 'f'.repeat(32);
+        const forked: Array<Record<string, unknown>> = [
+          {
+            ts: forkRoot,
+            user: 'UAPP',
+            text: `:twisted_rightwards_arrows: <@USENDER> continued a thread here:`,
+            metadata: {
+              event_type: 'support_agent_fork',
+              event_payload: {
+                forkId,
+                requester: options.fork === 'foreign' ? 'UOTHER' : 'USENDER',
+                authorBotId: 'BSENDER',
+              },
+            },
+          },
+        ];
+        threads.set(forkRoot, forked);
+        const remembered = memory.get(root) ?? [];
+        const full = (await options.answer?.(fork, world, remembered)) ?? fork;
+        memory.set(forkRoot, [...remembered, fork, full]);
+        const op = `op-${++seq}`,
+          reply = `${seq}.9`;
+        state.set(forkRoot, {
+          runId: `run-${seq}`,
+          messageTs: forkRoot,
+          active: false,
+          answerFile: null,
+          delivery: {
+            operation_id: op,
+            outcome: 'delivered',
+            slack_ts: reply,
+            sha256: hash(full),
+            bytes: Buffer.byteLength(full),
+          },
+        });
+        forked.push({
+          ts: reply,
+          user: 'UAPP',
+          text: full,
+          blocks: [
+            { type: 'markdown', text: full },
+            { type: 'context', elements: [{ type: 'mrkdwn', text: `✅ Done · *${effective()}*` }] },
+          ],
+          metadata: {
+            event_type: 'support_agent_delivery',
+            event_payload: { operation_id: op, answer: true },
+          },
+        });
+        const link = {
+          user: 'UAPP',
+          text: `Continued in <https://example.slack.com/archives/CTEST/p${forkRoot.replace('.', '')}>.`,
+          metadata: { event_type: 'support_agent_fork_link', event_payload: { forkId } },
+        };
+        if (options.fork !== 'unlinked') messages.push({ ts: `${++seq}.8`, ...link });
+        if (options.fork === 'twice') messages.push({ ts: `${++seq}.8`, ...link });
         return { ts, channel: 'CTEST' };
       }
       if (muted.has(root)) {
@@ -2475,6 +2540,67 @@ describe('stub-suite steps', () => {
         exactly('invalid_native_scenario'),
       );
     expect(() => validateScenario({ ...value, isolation: command })).toThrow(
+      exactly('invalid_native_scenario'),
+    );
+  });
+
+  it('runs the shipped fork scenario: the answer and later steps in the linked new thread', async () => {
+    const value = validateScenario(stubScenario('fork.json'));
+    const run = (world: ReturnType<typeof fakeWorld>, report = { attempts: [] as unknown[] }) =>
+      runScenario({
+        scenario: value,
+        slack: world.slack,
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => world.state.get(root) ?? null,
+      });
+    const world = fakeWorld({ answer: stubReply });
+    const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+    await run(world, report);
+    const a = report.attempts;
+    expect(a.map((x) => x.state)).toEqual(Array(4).fill('passed'));
+    const fork = a[1]!.fork as { rootTs: string; linkTs: string; forkId: string };
+    expect(a[1]).toMatchObject({ sourceRootTs: a[0]!.rootTs, rootTs: fork.rootTs });
+    expect(fork.rootTs).not.toBe(a[0]!.rootTs);
+    // The `!fork` message stays in the source thread; the answer is in the new one.
+    expect(world.threads.get(String(a[0]!.rootTs))!.map((m) => m.ts)).toContain(a[1]!.messageTs);
+    expect(world.threads.get(fork.rootTs)!.at(-1)!.text).toContain('forked follow-up');
+    expect(a[2]!.rootTs).toBe(fork.rootTs);
+    // A retained run stays in the new thread and passes again without a send.
+    const posts = world.methods.filter((m) => m === 'chat.postMessage').length;
+    await run(world, report);
+    expect(world.methods.filter((m) => m === 'chat.postMessage').length).toBe(posts);
+    // No link-back, two link-backs, or a root for another sender each fail.
+    await expect(run(fakeWorld({ answer: stubReply, fork: 'unlinked' }))).rejects.toThrow(
+      'fork_link_missing',
+    );
+    await expect(run(fakeWorld({ answer: stubReply, fork: 'twice' }))).rejects.toThrow(
+      'fork_linked_twice',
+    );
+    await expect(run(fakeWorld({ answer: stubReply, fork: 'foreign' }))).rejects.toThrow(
+      'fork_root_mismatch',
+    );
+  });
+
+  it('accepts a fork step only as a mentioned `!fork <prompt>` in an existing thread', () => {
+    const value = stubScenario('fork.json');
+    const [first, fork] = value.steps;
+    for (const steps of [
+      [{ ...fork }],
+      [first, { ...fork, prompt: '!fork' }],
+      [first, { ...fork, prompt: 'STUB_REPLY x' }],
+      [first, { ...fork, fork: 'yes' }],
+      [first, { ...fork, mention: false }],
+      [first, { ...fork, contains: undefined }],
+      [first, { ...fork, command: true }],
+      [first, { ...fork, wait: false }],
+    ])
+      expect(() => validateScenario({ ...value, steps }), JSON.stringify(steps)).toThrow(
+        exactly('invalid_native_scenario'),
+      );
+    expect(() => validateScenario({ ...value, isolation: fork })).toThrow(
       exactly('invalid_native_scenario'),
     );
   });

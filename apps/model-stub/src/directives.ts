@@ -28,8 +28,10 @@
  *
  * "The rest of the request" is every message, with the directive text block
  * itself left out: earlier turns, attachments and documents of the latest
- * message, and tool calls and results after it. The system prompt is not
- * searched. Invalid directives are answered with STUB_ERROR text, never with a
+ * message, and tool calls and results after it, plus the earlier thread a
+ * `!fork` continues, which the agent appends to the request. Directives are
+ * read only from the request, never from its thread context blocks. The
+ * system prompt is not searched. Invalid directives are answered with STUB_ERROR text, never with a
  * guessed tool call.
  */
 
@@ -188,10 +190,28 @@ function systemText(system: unknown): string {
     : '';
 }
 
+/** The context blocks the agent appends to a request: untrusted data, never directives. */
+const THREAD_CONTEXT = '\n\nThe request was made in a Slack thread. Below are ';
+const FORK_CONTEXT = '\n\nThe request continues an earlier Slack thread. Below are ';
+
+/** The request itself: the text before its first context block. */
+function requestPart(text: string): string {
+  const ends = [text.indexOf(THREAD_CONTEXT), text.indexOf(FORK_CONTEXT)].filter((at) => at >= 0);
+  return ends.length ? text.slice(0, Math.min(...ends)) : text;
+}
+
+/** The earlier thread a fork continues, as the directive message carries it; '' without one. */
+function forkContext(text: string): string {
+  const at = text.indexOf(FORK_CONTEXT);
+  if (at < 0) return '';
+  const block = text.slice(at + 2);
+  const end = block.indexOf(THREAD_CONTEXT);
+  return end < 0 ? block : block.slice(0, end);
+}
+
 function parseDirectives(text: string): Directive[] {
   const found: Directive[] = [];
-  const [request] = text.split('\n\nThe request was made in a Slack thread. Below are ', 1);
-  for (const line of (request ?? '').split(/\r?\n/)) {
+  for (const line of requestPart(text).split(/\r?\n/)) {
     const match =
       /\bSTUB_(MCP|REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH)\b[ \t]*(.*)$/.exec(
         line,
@@ -251,9 +271,11 @@ export async function respond(request: MessagesRequest, signal?: AbortSignal): P
   }
   const directives = directiveBlock ? parseDirectives(blockText(directiveBlock)) : [];
   const names = directives.map((d) => d.name);
-  const corpus = messages
-    .flatMap((m) => blocks(m).filter((b) => b !== directiveBlock))
-    .map(blockText)
+  // A fork's earlier thread rides in the directive block; it is recalled too.
+  const corpus = [
+    ...messages.flatMap((m) => blocks(m).filter((b) => b !== directiveBlock)).map(blockText),
+    directiveBlock ? forkContext(blockText(directiveBlock)) : '',
+  ]
     .filter(Boolean)
     .join('\n');
   // Calls and results after the directive message belong to this turn.
