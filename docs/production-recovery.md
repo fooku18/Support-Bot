@@ -98,8 +98,15 @@ Before rolling back, check two more things:
   follow-up anchored on a fork's root. A one-shot follow-up then passes
   its grace period and is skipped, and a recurring one can miss
   occurrences. Look for pending rows in `native_agents.followups` whose
-  `run_id` is a fork's `run_id` in `native_agents.forks`. Decide about them
-  before rolling back.
+  `task_key` is a fork's `task_key` in `native_agents.forks`, and keep
+  those whose request is anchored on the root: the request with the
+  follow-up's `run_id` in `native_agents.requests` has
+  `accepted->>'messageTs'` equal to the fork's `root_ts`. That covers the
+  fork's first request and its Retry, Resume and re-answer runs, each with
+  its own `run_id`. Run this check after the drain above finishes and the
+  current agent is stopped, as for CI fix retries; an earlier check can
+  miss a follow-up scheduled meanwhile. Decide about each one before
+  rolling back.
 - **Roots still to delete.** The previous image does not enforce the
   failed-fork fence, so a root whose deletion did not finish accepts
   ordinary requests there. These are the `native_agents.forks` rows with
