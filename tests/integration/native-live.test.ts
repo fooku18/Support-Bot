@@ -1954,6 +1954,8 @@ function fakeWorld(
      * without the sender's bot (`botless`), or another fork's ID (`other`).
      */
     fork?: 'unlinked' | 'twice' | 'late' | 'foreign' | 'botless' | 'other';
+    /** An edited or deleted `!fork` message answers (`answer`) or starts a run (`run`) in its new thread. */
+    forkChanges?: 'answer' | 'run';
   } = {},
 ) {
   let seq = 0,
@@ -1964,6 +1966,16 @@ function fakeWorld(
   const statusLines: Array<{ root: string; due: number; line: Record<string, unknown> }> = [];
   /** `!fork` link-backs that arrive with the next message. */
   const lateLinks: Array<() => void> = [];
+  /** A `!fork` message's new thread, by the message. */
+  const forkRoots = new Map<string, string>();
+  const forkChanged = (ts: unknown) => {
+    const forked = forkRoots.get(String(ts));
+    if (!forked) return;
+    if (options.forkChanges === 'answer')
+      threads.get(forked)!.push({ ts: `${++seq}.7`, user: 'UAPP', text: 'x' });
+    if (options.forkChanges === 'run')
+      state.set(forked, { ...state.get(forked), runId: `run-${++seq}` });
+  };
   // The app's thread memory: prompts and full answers as they were admitted.
   const memory = new Map<string, string[]>();
   const state = new Map<string, Record<string, unknown> | null>();
@@ -2058,6 +2070,7 @@ function fakeWorld(
         const { messages, index } = find();
         messages[index] = { ...messages[index], text: body.text, edited: { ts: 'e' } };
         if (options.answerEdits) messages.push({ ts: `${++seq}.7`, user: 'UAPP', text: 'x' });
+        forkChanged(body.ts);
         return { ok: true, ts: body.ts };
       }
       if (method === 'chat.delete') {
@@ -2065,6 +2078,7 @@ function fakeWorld(
         if (body.ts === root)
           messages[index] = { ts: root, subtype: 'tombstone', user: 'USLACKBOT' };
         else messages.splice(index, 1);
+        forkChanged(body.ts);
         return { ok: true, ts: body.ts };
       }
       if (method !== 'chat.postMessage') throw Error(`unexpected ${method}`);
@@ -2155,6 +2169,7 @@ function fakeWorld(
           },
         ];
         threads.set(forkRoot, forked);
+        forkRoots.set(ts, forkRoot);
         const remembered = memory.get(root) ?? [];
         const full = (await options.answer?.(fork, world, remembered)) ?? fork;
         memory.set(forkRoot, [...remembered, fork, full]);
@@ -2683,6 +2698,87 @@ describe('stub-suite steps', () => {
       rootTs: plainReport.attempts[0]!.rootTs,
     });
     expect(plainReport.attempts[1]).not.toHaveProperty('sourceRootTs');
+  });
+
+  it('keeps the active new thread after changing a message of the source thread', async () => {
+    const value = stubScenario('fork.json');
+    const [first, forkStep, later] = value.steps;
+    const scenario = validateScenario({
+      ...value,
+      steps: [
+        first,
+        forkStep,
+        { edit: { step: 0, prompt: 'STUB_REPLY noted amber-quay-582 again' }, settleSeconds: 6 },
+        later,
+      ],
+    });
+    const world = fakeWorld({ answer: stubReply });
+    const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+    const run = () =>
+      runScenario({
+        scenario,
+        slack: world.slack,
+        identity,
+        report,
+        save: () => {},
+        delay: async () => {},
+        inspect: async (root: string) => world.state.get(root) ?? null,
+      });
+    await run();
+    const a = report.attempts;
+    expect(a.map((x) => x.state)).toEqual(Array(5).fill('passed'));
+    const source = String(a[0]!.rootTs);
+    const destination = (a[1]!.fork as { rootTs: string }).rootTs;
+    expect(a[2]).toMatchObject({
+      change: 'edit',
+      rootTs: destination,
+      sourceRootTs: source,
+      messageTs: a[0]!.messageTs,
+    });
+    expect(world.threads.get(source)!.find((m) => m.ts === a[0]!.messageTs)!.edited).toBeTruthy();
+    expect(a[3]!.rootTs).toBe(destination);
+    expect(world.threads.get(destination)!.at(-1)!.text).toContain('forked follow-up');
+    // Replayed from the report: the same thread, nothing sent or changed again.
+    const sent = world.methods.filter((m) => m === 'chat.postMessage' || m === 'chat.update');
+    await run();
+    expect(world.methods.filter((m) => m === 'chat.postMessage' || m === 'chat.update')).toEqual(
+      sent,
+    );
+    expect(a[3]!.rootTs).toBe(destination);
+  });
+
+  it('fails a `!fork` message change that answers or starts a run in the new thread', async () => {
+    const value = stubScenario('fork.json');
+    const [first, forkStep] = value.steps;
+    for (const kind of ['edit', 'delete'] as const)
+      for (const [forkChanges, code] of [
+        ['answer', 'changed_message_answered'],
+        ['run', 'changed_message_started_run'],
+      ] as const) {
+        const scenario = validateScenario({
+          ...value,
+          steps: [
+            first,
+            forkStep,
+            kind === 'edit'
+              ? { edit: { step: 1, prompt: '!fork STUB_REPLY changed' }, settleSeconds: 6 }
+              : { delete: { step: 1 }, settleSeconds: 6 },
+          ],
+        });
+        const world = fakeWorld({ answer: stubReply, forkChanges });
+        await expect(
+          runScenario({
+            scenario,
+            slack: world.slack,
+            identity,
+            report: { attempts: [] },
+            save: () => {},
+            delay: async () => {},
+            inspect: async (root: string) => world.state.get(root) ?? null,
+          }),
+          `${kind} ${forkChanges}`,
+        ).rejects.toThrow(code);
+      }
   });
 
   it('accepts a fork step only as a mentioned `!fork <prompt>` in an existing thread', () => {

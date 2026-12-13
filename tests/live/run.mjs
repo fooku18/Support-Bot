@@ -2480,23 +2480,36 @@ export async function runScenario({
   }
   /** Edits or deletes the sender's own message of an earlier step (stub only).
    * The message's timestamp and hash are recorded before the change. */
-  async function change(value, index) {
+  /**
+   * Edits or deletes an earlier message of the run in its own thread (a
+   * `!fork` message in its source thread) and keeps `active`, the thread
+   * the scenario is in, for the later steps. A fork's new thread is watched
+   * as well: the change starts no run and posts nothing there.
+   */
+  async function change(value, index, active) {
     const kind = value.edit ? 'edit' : 'delete';
     const targetStep = value[kind].step;
     const retained = report.attempts[index];
     if (retained) {
-      if (retained.change !== kind || retained.targetStep !== targetStep)
+      if (
+        retained.change !== kind ||
+        retained.targetStep !== targetStep ||
+        retained.rootTs !== active
+      )
         fail('retained_attempt_identity_unconfirmed');
-      if (retained.state === 'passed') return retained.rootTs;
+      if (retained.state === 'passed') return active;
       fail('retained_message_change_unconfirmed');
     }
     const target = report.attempts[targetStep];
-    if (!target?.messageTs || !target.rootTs || !['passed', 'held'].includes(target.state))
+    if (
+      !active ||
+      !target?.messageTs ||
+      !target.rootTs ||
+      !['passed', 'held'].includes(target.state)
+    )
       fail('change_target_unconfirmed');
-    // The active thread stays the target's; a fork's `!fork` message is in
-    // its source thread.
-    const rootTs = target.rootTs;
-    const sourceRootTs = target.sourceRootTs ?? rootTs;
+    const sourceRootTs = target.sourceRootTs ?? target.rootTs;
+    const forkRootTs = target.rootTs === sourceRootTs ? undefined : target.rootTs;
     const thread = await threadMessages(slack, channel, sourceRootTs);
     const message = thread.find((m) => m.ts === target.messageTs);
     if (
@@ -2506,12 +2519,17 @@ export async function runScenario({
     )
       fail('message_change_not_own');
     const appBefore = thread.filter((m) => m.user === bot).map((m) => m.ts);
+    const forkBefore = forkRootTs
+      ? (await threadMessages(slack, channel, forkRootTs))
+          .filter((m) => m.user === bot)
+          .map((m) => m.ts)
+      : undefined;
     const text = String(message.text ?? '');
     const entry = {
       change: kind,
       targetStep,
-      rootTs,
-      ...(sourceRootTs === rootTs ? {} : { sourceRootTs }),
+      rootTs: active,
+      ...(sourceRootTs === active ? {} : { sourceRootTs }),
       messageTs: target.messageTs,
       before: { sha256: hash(text), bytes: Buffer.byteLength(text) },
       state: 'changing',
@@ -2533,14 +2551,19 @@ export async function runScenario({
     }
     entry.state = 'settling';
     save();
-    const after = await settle(
-      sourceRootTs,
-      target.messageTs,
-      value.settleSeconds ?? 20,
-      appBefore,
-      value.excludes,
-      'changed_message',
-    );
+    const seconds = value.settleSeconds ?? 20;
+    const [after] = await Promise.all([
+      settle(sourceRootTs, target.messageTs, seconds, appBefore, value.excludes, 'changed_message'),
+      forkRootTs &&
+        settle(
+          forkRootTs,
+          target.messageTs,
+          seconds,
+          forkBefore,
+          value.excludes,
+          'changed_message',
+        ),
+    ]);
     const now = after.find((m) => m.ts === target.messageTs);
     if (kind === 'delete') {
       if (now && now.subtype !== 'tombstone') throw new LiveError('message_delete_unconfirmed');
@@ -2548,7 +2571,7 @@ export async function runScenario({
     } else if (!now?.edited) throw new LiveError('message_edit_unconfirmed');
     entry.state = 'passed';
     save();
-    return rootTs;
+    return active;
   }
   /** Downloads a long answer's file and checks the preview and the facts. */
   async function verifyLong(answer, expected, rootTs, citationIds) {
@@ -2709,7 +2732,7 @@ export async function runScenario({
     }
   }
   async function step(value, rootTs, index) {
-    if (isChangeStep(value)) return change(value, index);
+    if (isChangeStep(value)) return change(value, index, rootTs);
     if (value.mention === false && !rootTs) fail('unmentioned_step_requires_thread');
     const retained = report.attempts[index];
     // A resume continues the suspended run of the preceding question step.
