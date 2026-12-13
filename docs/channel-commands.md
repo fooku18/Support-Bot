@@ -105,7 +105,8 @@ in a new one in the same channel. One space, tab or line break after
 typed. Anyone the policy lets start a task in the channel can send it, as
 for any request; it works in private channels and is refused in shared ones.
 It also works from a muted thread or while the bot works in the source
-thread.
+thread, and whether or not the channel answers every new thread: that
+setting covers only unmentioned top-level posts.
 
 The bot posts a new top-level message, the new thread's root: "🔀 @sender
 continued [a thread] here:" with a link to the `!fork` message and an
@@ -144,8 +145,8 @@ when sent in one), and nothing public is posted:
   wording). The budget is checked before anything is posted.
 
 If the request in the new thread is refused for good after the root was
-posted (used-up budget, revoked access, a disabled channel or model, no new
-threads), the bot deletes the root and tells the sender privately. If
+posted (used-up budget, revoked access, a disabled channel or model), the
+bot deletes the root and tells the sender privately. If
 someone mentioned the bot in the new thread first, the root stays, the fork
 starts no request of its own, and the sender gets "The new thread is open;
 mention me there to continue.". On any other failure the bot keeps what it
