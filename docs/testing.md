@@ -262,7 +262,7 @@ Stub suite (T4), `tests/live/scenarios/stub/`:
 | `fork.json`               | None  |                                             | `!fork` continues a thread in a new one: its answer recalls a fact only in the source thread; a follow-up there works        |
 | `ask-resume.json`         | None  |                                             | `ask_user` suspends the run; `continue <answer>` resumes it                                                                  |
 | `cancel.json`             | None  |                                             | `cancel` stops a running request; no answer arrives; the next request works                                                  |
-| `files.json`              | None  |                                             | A file and a bot-style message with attachment fields and blocks reach the model                                             |
+| `files.json`              | None  |                                             | A CSV and a JSON file reach the model beside a skipped PDF; a bot-style message with attachment fields and blocks does too   |
 | `long-reply.json`         | None  |                                             | A 16000-character answer arrives as a preview and `answer.md`; a follow-up recalls a line past the limit                     |
 | `no-answer.json`          | None  |                                             | A resumed run that ends without text delivers the no-answer notice under `⚠️ Stopped`, without narration                     |
 | `output-cap.json`         | None  |                                             | A partial response stops, an unmentioned follow-up is silent, a status turn is read-only and the original requester retries. |
