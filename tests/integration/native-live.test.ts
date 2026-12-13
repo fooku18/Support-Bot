@@ -2587,6 +2587,20 @@ describe('stub-suite steps', () => {
     const posts = world.methods.filter((m) => m === 'chat.postMessage').length;
     await run(world, report);
     expect(world.methods.filter((m) => m === 'chat.postMessage').length).toBe(posts);
+    // A retained report whose fork step holds another fork's coherent pair
+    // (its own root and link-back, from another `!fork` message) fails.
+    const other: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+    await run(world, other);
+    const swapped = structuredClone(report);
+    const foreign = other.attempts[1]!.fork as typeof fork;
+    expect(foreign.forkId).not.toBe(fork.forkId);
+    const own = swapped.attempts[1]!;
+    swapped.attempts[1] = {
+      ...structuredClone(other.attempts[1]!),
+      messageTs: own.messageTs,
+      sourceRootTs: own.sourceRootTs,
+    };
+    await expect(run(world, swapped)).rejects.toThrow('fork_identity_mismatch');
     // No link-back, two link-backs, or a root for another sender each fail.
     await expect(run(fakeWorld({ answer: stubReply, fork: 'unlinked' }))).rejects.toThrow(
       'fork_link_missing',

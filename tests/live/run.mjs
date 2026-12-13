@@ -2439,6 +2439,12 @@ export async function runScenario({
       throw new LiveError('fork_root_mismatch');
     return root;
   }
+  /** The root a link-back names by its permalink in this channel, or a failure. */
+  function linkTarget(link) {
+    const target = /\/archives\/([CG][A-Z0-9]+)\/p(\d+)(\d{6})[>|?]/.exec(String(link.text ?? ''));
+    if (!target || target[1] !== channel) throw new LiveError('fork_link_unreadable');
+    return `${target[2]}.${target[3]}`;
+  }
   async function followFork(entry) {
     const forkId = expectedForkId(entry.messageTs);
     // About a minute: 30 reads, two seconds apart.
@@ -2447,11 +2453,7 @@ export async function runScenario({
       if (links.length > 1) throw new LiveError('fork_linked_twice');
       if (links.length === 1) {
         const link = links[0];
-        const target = /\/archives\/([CG][A-Z0-9]+)\/p(\d+)(\d{6})[>|?]/.exec(
-          String(link.text ?? ''),
-        );
-        if (!target || target[1] !== channel) throw new LiveError('fork_link_unreadable');
-        const rootTs = `${target[2]}.${target[3]}`;
+        const rootTs = linkTarget(link);
         const root = await forkRoot(rootTs, forkId);
         return { rootTs, linkTs: link.ts, forkId, sha256: hash(String(root.text ?? '')) };
       }
@@ -2459,12 +2461,22 @@ export async function runScenario({
       await delay(2000);
     }
   }
-  /** A followed fork still has its one link-back and its saved root. */
+  /**
+   * A followed fork still has its one link-back and its saved root. The
+   * fork is this step's own: its ID is derived again from the `!fork`
+   * message, and the link-back names the root the step went on in (a
+   * retained report from an older driver may hold another fork's pair).
+   */
   async function recheckFork(entry) {
-    const links = await forkLinks(entry.sourceRootTs, entry.fork.forkId);
-    if (links.length !== 1) throw new LiveError('fork_linked_twice');
+    const forkId = expectedForkId(entry.messageTs);
+    if (entry.fork.forkId !== forkId || entry.rootTs !== entry.fork.rootTs)
+      throw new LiveError('fork_identity_mismatch');
+    const links = await forkLinks(entry.sourceRootTs, forkId);
+    if (links.length === 0) throw new LiveError('fork_link_missing');
+    if (links.length > 1) throw new LiveError('fork_linked_twice');
     if (links[0].ts !== entry.fork.linkTs) throw new LiveError('fork_link_changed');
-    await forkRoot(entry.fork.rootTs, entry.fork.forkId);
+    if (linkTarget(links[0]) !== entry.fork.rootTs) throw new LiveError('fork_link_changed');
+    await forkRoot(entry.fork.rootTs, forkId);
   }
   /** Edits or deletes the sender's own message of an earlier step (stub only).
    * The message's timestamp and hash are recorded before the change. */

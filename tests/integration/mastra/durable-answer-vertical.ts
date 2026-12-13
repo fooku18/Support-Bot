@@ -4618,6 +4618,29 @@ try {
         run_id: first.runId,
       });
       assert.equal(await requestsIn(own.rootTs), 1);
+
+      // 7. `start()`'s own check: the admission passed its first checks with
+      //    the new thread empty, and an ordinary turn there ran to its end
+      //    before the admission took the task lock. The admission marks the
+      //    fork `destination_in_use`, commits that, and refuses.
+      const overtaken = await prepared('100434', '100436');
+      const ordinaryFirst = barrier();
+      atBudget = ordinaryFirst.wait;
+      const overtaking = fork(overtaken.identity, 'admit');
+      await ordinaryFirst.arrived;
+      await startAndWait(turn(overtaken.rootTs, '100438', 'ORDINARY_OVERTAKES'));
+      ordinaryFirst.open();
+      await assert.rejects(overtaking, /destination_in_use/);
+      assert.partialDeepStrictEqual(await stored(overtaken.identity), {
+        failed: 'destination_in_use',
+        run_id: null,
+        cleared_at: null,
+      });
+      assert.equal(await requestsIn(overtaken.rootTs), 1);
+      // The refusal released the task lock: a later turn takes it.
+      await startAndWait(turn(overtaken.rootTs, '100440', 'ORDINARY_AFTER_OVERTAKEN'));
+      assert.equal(await requestsIn(overtaken.rootTs), 2);
+      assert.equal((await stored(overtaken.identity)).failed, 'destination_in_use');
       return { admitted: lateRun.runId, own: first.runId };
     });
     await check('fork-continuations-keep-the-source-the-prompt-and-the-requester', async () => {
@@ -4690,6 +4713,40 @@ try {
           await pool.query(
             "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
             [after.runId],
+          )
+        ).rowCount,
+        1,
+      );
+
+      // A segment that completes uncertain: the request does not fit the
+      // model's context, and a processor refuses it before any model call.
+      // No background marked, and the next turn reads the source again.
+      const calls = gatewayCalls;
+      const uncertain = await prepared('100542', '100544', `CTX_UNCERTAIN ${'x'.repeat(195_000)}`);
+      const errored = await fork(uncertain.identity, 'admit');
+      const erroredResult = (await service.result(errored.runId, 'UOWNER', errored.owner)) as any;
+      assert.partialDeepStrictEqual(erroredResult, {
+        uncertain: true,
+        failure: 'processor_rejected',
+      });
+      assert.equal(gatewayCalls, calls);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [errored.runId],
+          )
+        ).rowCount,
+        0,
+      );
+      const fresh = await service.start(turn(uncertain.rootTs, '100546', 'CTX_AFTER_UNCERTAIN'));
+      await service.result(fresh.runId, 'UOWNER', fresh.owner);
+      assert(lastInput().includes(BLOCK));
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [fresh.runId],
           )
         ).rowCount,
         1,
