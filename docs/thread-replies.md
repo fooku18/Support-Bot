@@ -29,6 +29,12 @@ To quiet one thread, mention the bot there with
 mentioned requests in that thread, until someone sends one or `!unmute`.
 **Automatic thread replies** quiets every thread of the channel.
 
+To continue a long thread in a new one in the same channel, mention the bot
+there with [`!fork <prompt>`](channel-commands.md#fork). The new thread is
+the sender's own: their unmentioned follow-ups get replies there as in any
+thread they started. The bot's own root of the new thread is never answered
+as a new thread.
+
 Use `continue <answer>`, `cancel` and `status` for
 [request controls](agent-progress.md). These controls are available when
 automatic replies are off. Anyone in the thread can use them on the

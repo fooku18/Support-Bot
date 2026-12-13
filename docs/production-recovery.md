@@ -74,6 +74,16 @@ reservation remains and no retry question can resume. If a reservation
 appeared during drain or a record cannot be verified, keep the current
 image and reconcile it there. Preserve the watch files.
 
+### Rolling back `!fork`
+
+Migration `0014-forks` only adds `native_agents.forks`, so the previous
+image runs on the migrated store and ignores the table. It does not know a
+fork's root: a run anchored on one (the fork's own request, and Retry,
+Resume or a re-answer of it) fails its authority check, because the root is
+the app's message, not the requester's. Later requests in a forked thread
+and every other thread work as before, without the source background. The
+previous image treats `!fork` as an unknown command and answers with usage.
+
 ## 3. Backup and restore
 
 Use the [quiesced logical backup and fresh restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore).

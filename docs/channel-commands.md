@@ -8,6 +8,7 @@ Mention Support Agent directly at the start of a message, then use a command:
   [feedback](#feedback))
 - `@Support Agent !mute`, `@Support Agent !unmute` and `@Support Agent !restart`
   (in a thread; see [thread commands](#thread-commands))
+- `@Support Agent !fork <prompt>` (in a thread; see [fork](#fork))
 - `@Support Agent !memory` or `@Support Agent !memory list [page]`
 - `@Support Agent !memory remember <literal text>`
 - `@Support Agent !memory replace #<id> <literal text>`
@@ -95,6 +96,77 @@ the thread's next request. A file counts as shown only once the current
 conversation has seen it. The state lives in the
 agent store (`native_agents.thread_state`); its log lines name the actor and
 the task, never message text.
+
+## Fork
+
+`!fork <prompt>` in a thread where the bot has a task continues that thread
+in a new one in the same channel. One space, tab or line break after
+`!fork` separates the prompt; the rest of the message is the prompt, as
+typed. Anyone the policy lets start a task in the channel can send it, as
+for any request; it works in private channels and is refused in shared ones.
+It also works from a muted thread or while the bot works in the source
+thread.
+
+The bot posts a new top-level message, the new thread's root: "🔀 @sender
+continued [a thread] here:" with a link to the `!fork` message and an
+excerpt of the prompt (at most 500 characters, broadcasts removed, shown as
+plain text so mentions in it stay inactive). It then starts the sender's
+request with the full prompt in that thread and posts "Continued in
+<link>." in the source thread. Without a permalink from Slack the root says
+"a thread" and the link-back "Continued in a new thread.".
+
+The new thread is the sender's own, as if they had started it: their
+unmentioned follow-ups, Create MR, scheduled follow-ups and `stop` work
+there as in any thread they started. It is not muted and inherits no
+follow-ups, CI watches, merge requests or files of the source thread. The
+first request of each model conversation in the new thread (also after
+`!restart` or a model change) gets the source thread's messages before the
+`!fork` message as untrusted background, read with the sender's access;
+files of the source thread are not attached. GitLab mention and CI fix runs
+in the new thread get no background. Retry, Resume and a re-answer of the
+fork's first request use the full prompt, not the excerpt, and fail when the
+`!fork` message was edited or deleted since. The root's app-written Slack
+metadata ties it to the sender: a message with that metadata from a person
+or another app is no fork root.
+
+Every refusal is private (`chat.postEphemeral` to the sender, in the thread
+when sent in one), and nothing public is posted:
+
+- at the channel's top level, in a thread without a task, with files
+  attached, without a prompt, or with another channel's mention as the
+  prompt's first word (`!fork <prompt>` only continues in this channel);
+- when the sender may not start a task in the channel, or with the
+  channel's or workspace's monthly budget used up (the budget's usual
+  wording). The budget is checked before anything is posted.
+
+If the request in the new thread is refused for good after the root was
+posted (used-up budget, revoked access, a disabled channel or model, no new
+threads), the bot deletes the root and tells the sender privately. If
+someone mentioned the bot in the new thread first, the root stays, the fork
+starts no request of its own, and the sender gets "The new thread is open;
+mention me there to continue.". On any other failure the bot keeps what it
+posted and does not acknowledge the Slack event; Slack's redelivery resumes
+the fork from the agent's stored state (`native_agents.forks`), finds the
+root and the link-back by their metadata, and posts neither twice. A
+redelivered `!fork` creates no second root, run or link-back; a new `!fork`
+message is always a new fork.
+
+When Slack stops redelivering before the fork finished (the agent or Slack
+stayed unavailable through Slack's retries), the fork stays as far as it
+got. These tails are accepted, best effort:
+
+- a root without a request: a mention there starts an ordinary request that
+  also gets the source background;
+- a root posted but not yet stored: a mention there starts an ordinary
+  request without source background;
+- a definite refusal whose root deletion did not finish: the root stays, and
+  requests in it are refused silently;
+- an admitted request without its link-back in the source thread;
+- a redelivery the receiver drops because the sender has left the channel or
+  is no longer a trusted sender.
+
+The agent's log lines name the fork, the task and the actor, never the
+prompt.
 
 ## Configure
 

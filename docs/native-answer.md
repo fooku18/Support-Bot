@@ -58,7 +58,10 @@ Where the application keeps its own mechanism instead of a Mastra feature:
   The adapter acknowledges an event only after durable intake and rechecks Slack
   authority before every post.
 - Prompt text stays out of `native_agents` (`accepted` keeps no text) and out of
-  telemetry. Mastra memory keeps each thread's input and response messages,
+  telemetry, with one exception: `forks.prompt` keeps the prompt of a
+  [`!fork`](channel-commands.md#fork), so Retry, Resume and a re-answer of the
+  fork's first request can use it in full (the new thread's root shows only an
+  excerpt). It is used only while the `!fork` message stands unedited. Mastra memory keeps each thread's input and response messages,
   including tool results, in `framework` for the 40-message history, and
   `deliveries.text` keeps the answer.
 
@@ -448,7 +451,7 @@ Back up the whole dedicated `native_answer` database. Mastra owns `framework`,
 including messages, threads, durable snapshots and memory/run ownership fences.
 Keep all `native_agents` tables: `tasks`, `requests` (including input
 provenance), `actions`, `deliveries`, `publications`, `followups`,
-`merge_requests` and `schema_migrations`.
+`merge_requests`, `forks` and `schema_migrations`.
 Preserve schema comments, ownership, constraints and table/column/database ACLs.
 Do not select individual framework tables or reconstruct framework state.
 
