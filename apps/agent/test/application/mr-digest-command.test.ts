@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 import type { MergeRequestDigestHooks } from '../../src/application/bindings/mr-digests.js';
+import { CoordinatorError } from '../../src/application/errors.js';
 import { DIGEST_REPLIES } from '../../src/domain/publication/mr-digest.js';
 import type { MergeRequestRow } from '../../src/infrastructure/storage/merge-requests.js';
 import { request, RUN, setupSandboxService } from './sandbox-service-fixture.js';
@@ -50,6 +51,8 @@ function setup(
   opener = request.userId,
   /** The thread is a fork's new thread whose fork failed for good. */
   forkFailed: () => boolean = () => false,
+  /** The adapter's authority check (default: allowed). */
+  authority?: () => Promise<void>,
 ) {
   const pollerPass = vi.fn(async (_hooks: CiWatchHooks) => {});
   const digests = {
@@ -77,6 +80,7 @@ function setup(
   const s = setupSandboxService(
     { publish: true, version: 'sandbox-publish-8', watch },
     {
+      ...(authority ? { options: { authority } } : {}),
       send: async (value) => {
         sent.push(value.text);
         return { ts: '1794740199.000001' };
@@ -153,6 +157,36 @@ it('answers nothing in a failed fork’s new thread, also when the fork fails me
   expect(during.sent).toEqual([]);
   expect(admitted(during.s)).toBe(false);
   await during.s.service.close();
+  // A revocation refusing the author while the fork failed: silent too.
+  let gated = 0;
+  const revoked = setup(
+    [rowOf(7)],
+    true,
+    request.userId,
+    () => ++gated > 1,
+    async () => {
+      throw new CoordinatorError(409, 'origin_revoked');
+    },
+  );
+  await expect(
+    revoked.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'fork_failed' });
+  expect(revoked.digests.watch).not.toHaveBeenCalled();
+  await revoked.s.service.close();
+  // Without a failed fork the revocation is the refusal.
+  const plain = setup(
+    [rowOf(7)],
+    true,
+    request.userId,
+    () => false,
+    async () => {
+      throw new CoordinatorError(409, 'origin_revoked');
+    },
+  );
+  await expect(
+    plain.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'origin_revoked' });
+  await plain.s.service.close();
 });
 
 it.each([

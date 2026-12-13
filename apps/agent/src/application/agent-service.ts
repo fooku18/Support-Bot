@@ -4265,19 +4265,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       canonicalText: '',
       authorBotId: accepted.authorBotId ?? null,
     };
-    // The author's current authority in the channel, as for a request.
-    await authorize(
-      {
-        run_id: randomUUID(),
-        task_key: taskKey,
-        owner: randomUUID(),
-        accepted: identity,
-        execution_policy_hash: '',
-      },
-      'task.start',
-      undefined,
-      true,
-    );
+    // The author's current authority in the channel, as for a request. A
+    // refusal while the fork failed meanwhile stays silent, as in `start`.
+    try {
+      await authorize(
+        {
+          run_id: randomUUID(),
+          task_key: taskKey,
+          owner: randomUUID(),
+          accepted: identity,
+          execution_policy_hash: '',
+        },
+        'task.start',
+        undefined,
+        true,
+      );
+    } catch (error) {
+      if (error instanceof CoordinatorError) await forkFailed();
+      throw error;
+    }
     const rows = await threadMergeRequests(options.pool, taskKey);
     const { mrIid } = command;
     const chosen =
