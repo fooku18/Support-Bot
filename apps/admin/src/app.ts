@@ -1193,19 +1193,17 @@ export function createApp(deps: AppDeps): AdminApp {
           }),
         ),
       };
-    if (b.action === 'edit') {
-      const current = (await store.listSchedules(teamId, channelId)).find((s) => s.id === id);
+    if (b.action === 'edit')
       return {
         schedule: scheduleView(
           await store.updateSchedule(actor, teamId, channelId, id, {
-            name: b.name ?? current?.name,
-            instructions: b.instructions ?? current?.instructions,
-            cron: b.cron ?? current?.cron,
-            timezone: b.timezone ?? current?.timezone,
+            name: b.name,
+            instructions: b.instructions,
+            cron: b.cron,
+            timezone: b.timezone,
           }),
         ),
       };
-    }
     if (b.action === 'switch' && typeof b.enabled === 'boolean')
       return {
         schedule: scheduleView(

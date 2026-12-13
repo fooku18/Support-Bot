@@ -1281,7 +1281,7 @@ export class AdminStore {
     channelId: string,
     id: string,
     change:
-      | { name: unknown; instructions: unknown; cron: unknown; timezone: unknown }
+      | { name?: unknown; instructions?: unknown; cron?: unknown; timezone?: unknown }
       | { enabled: boolean },
   ): Promise<Schedule> {
     return this.transaction(async () => {
@@ -1305,13 +1305,17 @@ export class AdminStore {
           name: current.name,
         });
       } else {
-        const name = itemText(change.name, 'schedule name', MAX_WEBHOOK_NAME_CHARS);
+        const name = itemText(change.name ?? current.name, 'schedule name', MAX_WEBHOOK_NAME_CHARS);
         const instructions = itemText(
-          change.instructions,
+          change.instructions ?? current.instructions,
           'schedule instructions',
           MAX_WEBHOOK_INSTRUCTIONS_CHARS,
         );
-        const timing = scheduleTiming(change.cron, change.timezone, new Date());
+        const timing = scheduleTiming(
+          change.cron ?? current.cron,
+          change.timezone ?? current.timezone,
+          new Date(),
+        );
         const retimed = timing.cron !== current.cron || timing.timezone !== current.timezone;
         await this.run(
           `UPDATE channel_schedules SET name = ?, instructions = ?, cron = ?, timezone = ?,
