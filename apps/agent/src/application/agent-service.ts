@@ -3704,6 +3704,32 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const committed = await forkRow(f, async (tx, fork) => {
       if (found !== undefined && !fork.failed)
         await freezeForkRoot(tx, fork, found, f.destination(found));
+      else if (found !== undefined && fork.root_ts === null && fork.failed !== DESTINATION_IN_USE) {
+        // A root posted while the fork failed without one (also by another
+        // delivery meanwhile): frozen on the failed row for its deletion,
+        // under this row lock. A committed request there keeps it, without
+        // waiting for its run; otherwise its task lock (tried, never
+        // waited for) and the request check again.
+        const key = f.destination(found);
+        const used = async () =>
+          Boolean(
+            (
+              await tx.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1 LIMIT 1', [
+                key,
+              ])
+            ).rowCount,
+          );
+        if (await used()) return { fork, facts: { inUse: true as const } };
+        const held = (
+          await tx.query<{ held: boolean }>(
+            'SELECT pg_try_advisory_xact_lock(hashtextextended($1,1152)) AS held',
+            [key],
+          )
+        ).rows[0]?.held;
+        if (!held) fail('task_busy');
+        if (await used()) return { fork, facts: { inUse: true as const } };
+        await freezeForkRoot(tx, fork, found, key);
+      }
       return { fork, facts: await settledFork(tx, fork) };
     });
     if (committed.facts) return committed;
@@ -3741,42 +3767,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }
     }
     return fail('task_busy');
-  }
-  /**
-   * A root posted while another attempt marked the fork failed without one:
-   * frozen on the failed row so that it is deleted, unless a request already
-   * uses it. Under the new thread's task lock (never waited for), as an
-   * ordinary request's admission checks the failed fork there.
-   */
-  async function adoptFailedForkRoot(f: ForkSource, found: string) {
-    const stored = await readFork(options.pool, f.actor.teamId, f.sourceEventId);
-    if (!stored?.failed || stored.failed === DESTINATION_IN_USE || stored.root_ts !== null) return;
-    const key = f.destination(found);
-    const tx = await options.pool.connect();
-    try {
-      await tx.query('BEGIN');
-      const held = (
-        await tx.query<{ held: boolean }>(
-          'SELECT pg_try_advisory_xact_lock(hashtextextended($1,1152)) AS held',
-          [key],
-        )
-      ).rows[0]?.held;
-      if (!held) fail('task_busy');
-      const fork = await readFork(tx, f.actor.teamId, f.sourceEventId, true);
-      if (!fork || !f.matches(fork)) fail('invalid_input');
-      const used = await tx.query(
-        'SELECT 1 FROM native_agents.requests WHERE task_key=$1 LIMIT 1',
-        [key],
-      );
-      if (fork.failed && fork.failed !== DESTINATION_IN_USE && !used.rowCount)
-        await freezeForkRoot(tx, fork, found, key);
-      await tx.query('COMMIT');
-    } catch (error) {
-      await tx.query('ROLLBACK').catch(() => {});
-      throw error;
-    } finally {
-      tx.release();
-    }
   }
   const forkSettled = (
     fork: ForkRow,
@@ -3951,7 +3941,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (body.phase !== 'mark' || typeof code !== 'string' || !DEFINITE_FORK_FAILURES.has(code))
           fail('invalid_input');
         const found = body.destinationRootTs === undefined ? undefined : ts(body.destinationRootTs);
-        if (found !== undefined) await adoptFailedForkRoot(f, found);
         const { fork, facts } = await forkTransition(f, found, async (tx, locked) => {
           await tx.query(
             `UPDATE native_agents.forks SET failed=$3
@@ -3961,7 +3950,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           locked.failed = code;
         });
         if (facts && 'admitted' in facts) return { outcome: 'admitted' as const };
-        if (fork.failed === DESTINATION_IN_USE) return { outcome: 'destination_in_use' as const };
+        // In use: the root stays, also when a definite failure was stored without it.
+        if (fork.failed === DESTINATION_IN_USE || (facts && 'inUse' in facts))
+          return { outcome: 'destination_in_use' as const };
         options.log.info(`native fork failed fork_id=${fork.fork_id} reason=${fork.failed}`);
         return {
           outcome: 'marked' as const,

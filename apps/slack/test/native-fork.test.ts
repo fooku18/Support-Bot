@@ -609,13 +609,14 @@ describe('!fork at the adapter', () => {
   it('keeps the root it posted when the agent finds it in use', async () => {
     const t = await setup({
       root: () => Response.json({ rootTs: null, failed: 'authorization_revoked', cleared: false }),
-      fail: (body) =>
-        Response.json({ outcome: 'marked', code: body.code, rootTs: null, cleared: false }),
+      fail: () => Response.json({ outcome: 'destination_in_use' }),
     });
     await t.send('<@UBOT> !fork look');
     expect(t.ops()).toEqual(['record', 'root', 'fail:mark']);
     expect(t.del).not.toHaveBeenCalled();
-    expect(t.postEphemeral).toHaveBeenCalledOnce();
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      privately('The new thread is open; mention me there to continue.'),
+    );
     expect(t.ack).toHaveBeenCalledOnce();
   });
 

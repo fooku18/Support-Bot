@@ -4462,7 +4462,7 @@ try {
           code: 'origin_revoked',
           destinationRootTs: ts('100348'),
         }),
-        { outcome: 'marked', code: 'origin_revoked', rootTs: null, cleared: false },
+        { outcome: 'destination_in_use' },
       );
       await startAndWait({
         ...makeInput('ORDINARY_AFTER_LATE', '1794740074.100350', 'fork-late-used-after'),
@@ -4550,7 +4550,8 @@ try {
       return { ts, at, fork, keyOf, prepared, stored, requestsIn, turn };
     };
     await check('fork-races-leave-one-winner-on-postgres', async () => {
-      const { fork, keyOf, prepared, stored, requestsIn, turn } = await forkThread('100400');
+      const { ts, at, fork, keyOf, prepared, stored, requestsIn, turn } =
+        await forkThread('100400');
       /** Resolves `arrived` when a request reaches it, and holds it until `open()`. */
       const barrier = () => {
         let reached!: () => void;
@@ -4775,6 +4776,84 @@ try {
       await startAndWait(turn(overtaken.rootTs, '100440', 'ORDINARY_AFTER_OVERTAKEN'));
       assert.equal(await requestsIn(overtaken.rootTs), 2);
       assert.equal((await stored(overtaken.identity)).failed, 'destination_in_use');
+
+      const rootOf = async (identity: ReturnType<typeof at>) =>
+        (
+          await pool.query(
+            'SELECT root_ts FROM native_agents.forks WHERE team_id=$1 AND source_event_id=$2',
+            [identity.teamId, `msg:${identity.channelId}:${identity.messageTs}`],
+          )
+        ).rows[0].root_ts;
+      // 8. A root found for a fork that failed without one, while a committed
+      //    request there still runs and holds its lease: in use at once, never
+      //    `task_busy`. The root is not frozen and stays usable.
+      const occupied = at('100442');
+      await fork(occupied, 'record', { text: '<@UBOT> !fork FORK_PROMPT', hasFiles: false });
+      await fork(occupied, 'fail', { phase: 'mark', code: 'origin_revoked' });
+      const occupiedRoot = ts('100444');
+      const occupying = new Promise<void>((resolve) => (boundaryStarted = resolve));
+      const occupant = await service.start(
+        turn(occupiedRoot, '100446', 'HOLD_TURN ROOTLESS_OCCUPANT'),
+      );
+      await occupying;
+      boundaryStarted = undefined;
+      try {
+        assert.deepEqual(
+          await fork(occupied, 'fail', {
+            phase: 'mark',
+            code: 'origin_revoked',
+            destinationRootTs: occupiedRoot,
+          }),
+          { outcome: 'destination_in_use' },
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      await service.result(occupant.runId, 'UOWNER', occupant.owner);
+      assert.equal(await rootOf(occupied), null);
+      assert.equal((await stored(occupied)).failed, 'origin_revoked');
+      await startAndWait(turn(occupiedRoot, '100448', 'AFTER_ROOTLESS_OCCUPANT'));
+      assert.equal(await requestsIn(occupiedRoot), 2);
+
+      // 9. A redelivery marks a refusal with the root it found while another
+      //    delivery commits a failure without a root: the found root is still
+      //    frozen on the failed row, so it is deleted and fenced.
+      const crossed = at('100450');
+      await fork(crossed, 'record', { text: '<@UBOT> !fork FORK_PROMPT', hasFiles: false });
+      const crossedRoot = ts('100452');
+      const delivery = await pool.connect();
+      let recovering: Promise<any> | undefined;
+      try {
+        await delivery.query('BEGIN');
+        await delivery.query(
+          `UPDATE native_agents.forks SET failed='origin_revoked'
+            WHERE team_id=$1 AND source_event_id=$2 AND failed IS NULL`,
+          [crossed.teamId, `msg:${crossed.channelId}:${crossed.messageTs}`],
+        );
+        recovering = fork(crossed, 'fail', {
+          phase: 'mark',
+          code: 'authorization_revoked',
+          destinationRootTs: crossedRoot,
+        });
+        recovering.catch(() => {});
+        await waitingOn('SELECT * FROM native_agents.forks WHERE team_id=$1%FOR UPDATE');
+        await delivery.query('COMMIT');
+      } finally {
+        await delivery.query('ROLLBACK').catch(() => {});
+        delivery.release();
+      }
+      assert.deepEqual(await recovering, {
+        outcome: 'marked',
+        code: 'origin_revoked',
+        rootTs: crossedRoot,
+        cleared: false,
+      });
+      assert.equal(await rootOf(crossed), crossedRoot);
+      await assert.rejects(
+        service.start(turn(crossedRoot, '100454', 'IN_A_CROSSED_ROOT')),
+        /fork_failed/,
+      );
+      assert.equal(await requestsIn(crossedRoot), 0);
       return { admitted: lateRun.runId, own: first.runId };
     });
     await check('fork-continuations-keep-the-source-the-prompt-and-the-requester', async () => {
