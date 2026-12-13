@@ -591,6 +591,71 @@ describe('!fork at the adapter', () => {
     expect(t.ack).toHaveBeenCalledOnce();
   });
 
+  it('deletes the root it posted when the fork failed meanwhile without one', async () => {
+    const t = await setup({
+      root: () => Response.json({ rootTs: null, failed: 'authorization_revoked', cleared: false }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'fail:mark', 'fail:cleared']);
+    expect(t.calls.find((c) => c.body?.phase === 'mark')!.body).toMatchObject({
+      code: 'authorization_revoked',
+      destinationRootTs: NEW_ROOT,
+    });
+    expect(t.del).toHaveBeenCalledExactlyOnceWith({ channel: 'C1', ts: NEW_ROOT });
+    expect(t.postEphemeral).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the root it posted when the agent finds it in use', async () => {
+    const t = await setup({
+      root: () => Response.json({ rootTs: null, failed: 'authorization_revoked', cleared: false }),
+      fail: (body) =>
+        Response.json({ outcome: 'marked', code: body.code, rootTs: null, cleared: false }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'fail:mark']);
+    expect(t.del).not.toHaveBeenCalled();
+    expect(t.postEphemeral).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('looks for a posted root on a redelivery of a fork that failed without one', async () => {
+    const t = await setup({
+      record: () => Response.json({ ...recorded, existing: true, failed: 'authorization_revoked' }),
+    });
+    t.history.mockResolvedValueOnce({
+      ok: true,
+      messages: [
+        {
+          ts: NEW_ROOT,
+          bot_id: 'B1',
+          metadata: {
+            event_type: 'support_agent_fork',
+            event_payload: { forkId: FORK_ID, requester: 'U1' },
+          },
+        },
+      ],
+      has_more: false,
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'fail:mark', 'fail:cleared']);
+    expect(t.del).toHaveBeenCalledExactlyOnceWith({ channel: 'C1', ts: NEW_ROOT });
+    expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('settles a redelivery of a fork that failed without a root when none is found', async () => {
+    const t = await setup({
+      record: () => Response.json({ ...recorded, existing: true, failed: 'authorization_revoked' }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record']);
+    expect(t.history).toHaveBeenCalled();
+    expect(t.del).not.toHaveBeenCalled();
+    expect(t.postEphemeral).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
   it('counts a root Slack no longer has as deleted', async () => {
     const t = await setup({
       admit: () => Response.json({ error: 'model_unavailable' }, { status: 409 }),

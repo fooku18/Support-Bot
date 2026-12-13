@@ -144,6 +144,7 @@ async function check(name: string, work: () => Promise<unknown>) {
 }
 let revision = 1;
 let autoReplies = true;
+let newThreads = true;
 let phaseAssignments = phase === 'boundary-busy' || phase === 'progress';
 const progressStatuses: Array<{
   runId: string;
@@ -211,7 +212,7 @@ function configuration() {
     promptAssignments: channelPrompt
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', text: channelPrompt }]
       : [],
-    newThreadChannels: [{ teamId: 'TDURABLE', channelId: 'CDURABLE' }],
+    newThreadChannels: newThreads ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE' }] : [],
     replySettings: [{ teamId: 'TDURABLE', channelId: 'CDURABLE', autoReplies }],
     ...(phase.startsWith('mcp')
       ? { mcpAssignments: new Map([['TDURABLE/CDURABLE', mcpFixture.assigned]]) }
@@ -4198,6 +4199,13 @@ try {
           /fork_command_invalid/,
         );
       assert.equal(await forks(), 0);
+      // This channel's own mention as the first word is part of the prompt.
+      const here = await fork(at('100303'), 'record', {
+        text: '<@UBOT> !fork <#CDURABLE|here> x',
+        hasFiles: false,
+      });
+      assert.deepEqual([here.hint, here.existing, here.rootTs], [undefined, false, null]);
+      assert.equal(await forks(), 1);
       // Recorded once; a redelivery gets the stored state and a fresh check.
       const first = await fork(command, 'record', { text, hasFiles: false });
       assert.equal(first.existing, false);
@@ -4351,6 +4359,38 @@ try {
         0,
       );
 
+      // A channel without new threads: the fork's own request is refused for
+      // good before any run, so the adapter marks the fork and deletes the root.
+      const closed = at('100336');
+      await fork(closed, 'record', { text, hasFiles: false });
+      const closedRoot = ts('100338');
+      await fork(closed, 'root', { destinationRootTs: closedRoot });
+      const closedCalls = gatewayCalls;
+      newThreads = false;
+      try {
+        await assert.rejects(fork(closed, 'admit'), /new_threads_disabled/);
+      } finally {
+        newThreads = true;
+      }
+      assert.equal(gatewayCalls, closedCalls);
+      assert.equal(
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1', [
+            buildTaskKey(makeInput('', '1794740074.100338', '')),
+          ])
+        ).rowCount,
+        0,
+      );
+      assert.deepEqual(
+        await fork(closed, 'fail', { phase: 'mark', code: 'new_threads_disabled' }),
+        {
+          outcome: 'marked',
+          code: 'new_threads_disabled',
+          rootTs: closedRoot,
+          cleared: false,
+        },
+      );
+
       // A root found by the history search that already holds an ordinary
       // request is frozen as in use, never marked for deletion.
       const found = at('100324');
@@ -4364,6 +4404,70 @@ try {
         }),
         { outcome: 'destination_in_use' },
       );
+
+      // A root posted while another attempt marked the fork failed without
+      // one: frozen on the failed row for its deletion, unless a request
+      // already uses it.
+      const rootless = at('100340');
+      await fork(rootless, 'record', { text, hasFiles: false });
+      assert.deepEqual(await fork(rootless, 'fail', { phase: 'mark', code: 'origin_revoked' }), {
+        outcome: 'marked',
+        code: 'origin_revoked',
+        rootTs: null,
+        cleared: false,
+      });
+      const latePosted = ts('100342');
+      assert.deepEqual(await fork(rootless, 'root', { destinationRootTs: latePosted }), {
+        rootTs: null,
+        failed: 'origin_revoked',
+        cleared: false,
+      });
+      const lateMarked = {
+        outcome: 'marked',
+        code: 'origin_revoked',
+        rootTs: latePosted,
+        cleared: false,
+      };
+      assert.deepEqual(
+        await fork(rootless, 'fail', {
+          phase: 'mark',
+          code: 'model_unavailable',
+          destinationRootTs: latePosted,
+        }),
+        lateMarked,
+      );
+      // Frozen once: a later root is no destination of it.
+      assert.deepEqual(
+        await fork(rootless, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: ts('100344'),
+        }),
+        lateMarked,
+      );
+      await assert.rejects(
+        service.start(makeInput('IN_A_LATE_ROOT', '1794740074.100342', 'fork-late-root')),
+        /fork_failed/,
+      );
+      assert.deepEqual(await fork(rootless, 'fail', { phase: 'cleared', code: 'origin_revoked' }), {
+        cleared: true,
+      });
+      const usedRootless = at('100346');
+      await fork(usedRootless, 'record', { text, hasFiles: false });
+      await fork(usedRootless, 'fail', { phase: 'mark', code: 'origin_revoked' });
+      await startAndWait(makeInput('ORDINARY_IN_LATE', '1794740074.100348', 'fork-late-used'));
+      assert.deepEqual(
+        await fork(usedRootless, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: ts('100348'),
+        }),
+        { outcome: 'marked', code: 'origin_revoked', rootTs: null, cleared: false },
+      );
+      await startAndWait({
+        ...makeInput('ORDINARY_AFTER_LATE', '1794740074.100350', 'fork-late-used-after'),
+        rootTs: ts('100348'),
+      });
 
       // Resume of the fork's stopped first request: its full prompt, literal
       // (a lone `retry` included), only while the `!fork` message stands.
@@ -4462,6 +4566,33 @@ try {
           },
         };
       };
+      /**
+       * Runs `during` while `paused` waits at `gate`. The gate always opens,
+       * also after a failed assertion, so teardown never waits on a paused
+       * admission; on that path `paused` settles quietly.
+       */
+      const whileHeld = async (
+        gate: ReturnType<typeof barrier>,
+        paused: Promise<unknown>,
+        during: () => Promise<unknown>,
+      ) => {
+        try {
+          await Promise.race([
+            gate.arrived,
+            paused.then(
+              () => assert.fail('the request passed the barrier'),
+              (error) => assert.fail(`the request failed before the barrier: ${error}`),
+            ),
+          ]);
+          await during();
+        } catch (error) {
+          paused.catch(() => {});
+          throw error;
+        } finally {
+          if (atBudget === gate.wait) atBudget = undefined;
+          gate.open();
+        }
+      };
       /** Waits until a session waits for a lock in a statement like `pattern`. */
       const waitingOn = async (pattern: string) => {
         for (let i = 0; ; i++) {
@@ -4518,12 +4649,12 @@ try {
       const beforeLock = barrier();
       atBudget = beforeLock.wait;
       const admitting = fork(early.identity, 'admit');
-      await beforeLock.arrived;
-      assert.deepEqual(
-        await fork(early.identity, 'fail', { phase: 'mark', code: 'model_unavailable' }),
-        { outcome: 'marked', code: 'model_unavailable', rootTs: early.rootTs, cleared: false },
+      await whileHeld(beforeLock, admitting, async () =>
+        assert.deepEqual(
+          await fork(early.identity, 'fail', { phase: 'mark', code: 'model_unavailable' }),
+          { outcome: 'marked', code: 'model_unavailable', rootTs: early.rootTs, cleared: false },
+        ),
       );
-      beforeLock.open();
       await assert.rejects(admitting, /model_unavailable/);
       assert.equal(await requestsIn(early.rootTs), 0);
       assert.equal((await stored(early.identity)).failed, 'model_unavailable');
@@ -4535,13 +4666,16 @@ try {
       const crossing = barrier();
       atBudget = crossing.wait;
       const ordinary = service.start(turn(swept.rootTs, '100414', 'ORDINARY_CROSSING'));
-      await crossing.arrived;
-      await fork(swept.identity, 'fail', { phase: 'mark', code: 'channel_budget_exhausted' });
-      assert.deepEqual(
-        await fork(swept.identity, 'fail', { phase: 'cleared', code: 'channel_budget_exhausted' }),
-        { cleared: true },
-      );
-      crossing.open();
+      await whileHeld(crossing, ordinary, async () => {
+        await fork(swept.identity, 'fail', { phase: 'mark', code: 'channel_budget_exhausted' });
+        assert.deepEqual(
+          await fork(swept.identity, 'fail', {
+            phase: 'cleared',
+            code: 'channel_budget_exhausted',
+          }),
+          { cleared: true },
+        );
+      });
       await assert.rejects(ordinary, /fork_failed/);
       assert.equal(await requestsIn(swept.rootTs), 0);
 
@@ -4627,9 +4761,9 @@ try {
       const ordinaryFirst = barrier();
       atBudget = ordinaryFirst.wait;
       const overtaking = fork(overtaken.identity, 'admit');
-      await ordinaryFirst.arrived;
-      await startAndWait(turn(overtaken.rootTs, '100438', 'ORDINARY_OVERTAKES'));
-      ordinaryFirst.open();
+      await whileHeld(ordinaryFirst, overtaking, () =>
+        startAndWait(turn(overtaken.rootTs, '100438', 'ORDINARY_OVERTAKES')),
+      );
       await assert.rejects(overtaking, /destination_in_use/);
       assert.partialDeepStrictEqual(await stored(overtaken.identity), {
         failed: 'destination_in_use',
@@ -4761,10 +4895,22 @@ try {
         cause: 'length',
       });
       assert.match(lastInput(), /<@UBOT> retry/);
-      // Typed after the stop was recorded (a stop is resumed by later messages only).
+      // Typed after the stop was recorded (a stop is resumed by later messages
+      // only): the stored stop's time, as the service reads it, plus 1 ms.
+      const stopTs = (
+        await pool.query(
+          `SELECT (COALESCE((SELECT slack_ts::numeric FROM native_agents.deliveries
+                              WHERE run_id=$1 AND outcome='delivered'),
+                            (SELECT max(extract(epoch FROM created_at)) FROM native_agents.actions
+                              WHERE run_id=$1 AND action LIKE 'outstanding:%'))
+                   + 0.001)::numeric(20,6)::text AS ts`,
+          [stopped.runId],
+        )
+      ).rows[0].ts;
+      assert.match(stopTs, /^\d{10}\.\d{6}$/);
       const typed = await service.start({
         ...turn(lone.rootTs, '100532', '<@UBOT> retry'),
-        messageTs: (Date.now() / 1000).toFixed(6),
+        messageTs: stopTs,
       });
       await service.result(typed.runId, 'UOWNER', typed.owner);
       assert(lastInput().includes(`${RESUMED}<@UBOT> retry`));

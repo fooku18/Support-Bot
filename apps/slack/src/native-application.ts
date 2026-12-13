@@ -29,6 +29,7 @@ import { isChannelMember } from './membership.js';
 import { cleanNote, FEEDBACK_NOTE_MAX, isFeedbackReason } from './generated/answer-feedback.js';
 import { postWebhookMessage } from './webhook-post.js';
 import { deleteForkRoot, findForkLink, findForkRoot, postForkLink, postForkRoot } from './fork.js';
+import { createEventMemory } from './event-memory.js';
 import {
   readChannelThreads,
   readLinkedMessage,
@@ -290,7 +291,7 @@ type ForkSettled = { settled: string; rootTs: string | null; cleared: boolean };
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
 const STEP_AUTHORITY_MS = 10_000;
-/** How long, and for how many events, a handled Slack event_id is remembered. */
+/** How long, and for how many events, a handled Slack event_id is remembered after it succeeded. */
 const EVENT_MEMORY_MS = 15 * 60_000;
 const EVENT_MEMORY_LIMIT = 10_000;
 const REQUEST_CONTROL = /^(continue(?:\s|$)|cancel$|status$)/i;
@@ -458,35 +459,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     );
     return work;
   }
-  // Slack redelivers an event it hasn't seen acknowledged within 3 s, with the
-  // same event_id. Handling acknowledges only after it ends, and answering a
-  // question waits for the resume, which can take longer. A redelivery
-  // therefore joins the handling in flight, or is acknowledged once that
-  // handling succeeded, and never resumes a second time. Staging, 2026-12-05:
-  // the duplicate resume was refused with 409, and the requester got a refusal
-  // notice although the run continued. A failed handling is forgotten, so
-  // Slack's next delivery handles the event again.
-  const events = new Map<string, { work: Promise<unknown>; at: number }>();
-  function once<T>(kind: string, eventId: string | undefined, work: () => Promise<T>) {
-    if (!eventId) return work();
-    const now = Date.now();
-    for (const [key, entry] of events) {
-      if (now - entry.at < EVENT_MEMORY_MS && events.size < EVENT_MEMORY_LIMIT) break;
-      events.delete(key);
-    }
-    const key = `${kind}:${eventId}`;
-    const seen = events.get(key);
-    if (seen) {
-      log.info(`${kind} redelivery joined event_id=${eventId}`);
-      return seen.work as Promise<T>;
-    }
-    const handling = work();
-    events.set(key, { work: handling, at: now });
-    handling.catch(() => {
-      if (events.get(key)?.work === handling) events.delete(key);
-    });
-    return handling;
-  }
+  // Joins a redelivered event's handling, or acknowledges one handled (see `createEventMemory`).
+  const once = createEventMemory({
+    ms: EVENT_MEMORY_MS,
+    limit: EVENT_MEMORY_LIMIT,
+    joined: (kind, eventId) => log.info(`${kind} redelivery joined event_id=${eventId}`),
+  });
   const transport = async (path: string, body?: unknown) => {
     const response = await fetch(`${baseUrl}${path}`, {
       dispatcher: serviceDispatcher,
@@ -1954,9 +1932,22 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       else await settle(marked.code, marked.rootTs, marked.cleared);
       return false;
     };
+    /**
+     * A definite failure stored without a root while this event's root was
+     * posted (by this attempt or one before a crash): the agent freezes it on
+     * the failed row unless a request uses it, so the settlement deletes it.
+     */
+    const rootless = (failed: string, stored: string | null) =>
+      !stored && FORK_DEFINITE.has(failed);
     let rootTs = state.rootTs;
     if (state.runId === null) {
-      if (state.failed) return settle(state.failed, state.rootTs, state.cleared);
+      if (state.failed) {
+        const found = rootless(state.failed, state.rootTs)
+          ? await findForkRoot(installation.slack, bot, source)
+          : undefined;
+        if (found) return void (await markFailed(state.failed, found));
+        return settle(state.failed, state.rootTs, state.cleared);
+      }
       if (state.authorization === 'unavailable') throw new Error('fork authorization unavailable');
       if (
         state.authorization === 'origin_revoked' ||
@@ -1977,7 +1968,11 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             destinationRootTs: posted,
           },
         );
-        if (frozen.failed) return settle(frozen.failed, frozen.rootTs, frozen.cleared ?? false);
+        if (frozen.failed) {
+          if (rootless(frozen.failed, frozen.rootTs))
+            return void (await markFailed(frozen.failed, posted));
+          return settle(frozen.failed, frozen.rootTs, frozen.cleared ?? false);
+        }
         if (!frozen.rootTs) throw new Error('fork root unknown');
         // Defensive: another attempt froze its own root first. This one stays.
         if (frozen.rootTs !== posted)

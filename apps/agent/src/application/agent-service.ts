@@ -275,7 +275,7 @@ export type ThreadCommandKind = 'mute' | 'unmute' | 'restart';
 /** `!fork`'s operations on its `forks` row (`POST /agents/fork`). */
 export type ForkOperation = 'record' | 'root' | 'admit' | 'link' | 'fail';
 /** A `!fork` whose prompt starts with a channel: forking elsewhere is not supported. */
-const FORK_OTHER_CHANNEL = /^\s*<#[CG][A-Z0-9]+(?:\|[^>\n]*)?>(?:\s|$)/;
+const FORK_LEADING_CHANNEL = /^\s*<#([CG][A-Z0-9]+)(?:\|[^>\n]*)?>(?:\s|$)/;
 
 /** A button's run (Resume, Create MR) is ordered at the click; its Slack authority still names
  * the requester's original message. A scheduled follow-up has no new requester action. */
@@ -2229,7 +2229,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
     // `!mute`: no unprompted reply. Checked again under the task row's lock.
     if (expectedOwner && (await threadMuted(options.pool, r.task_key))) fail('thread_muted');
-    if (newThread && !channel.newThreads) fail('new_threads_disabled');
+    // A fork's root is a new thread too; `newThread` stays false for it, as
+    // its run is no automatic one and its thread has no phase yet.
+    if ((newThread || fork) && !channel.newThreads) fail('new_threads_disabled');
     const role = (phase: RunPhase) => resolveChannelModel(admissionConfig, { ...safe, phase });
     const threadPhase = async (tx: PoolClient): Promise<RunPhase | undefined> => {
       if ((channel.codingModelKey === null && channel.planningModelKey === null) || newThread)
@@ -3740,6 +3742,42 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     return fail('task_busy');
   }
+  /**
+   * A root posted while another attempt marked the fork failed without one:
+   * frozen on the failed row so that it is deleted, unless a request already
+   * uses it. Under the new thread's task lock (never waited for), as an
+   * ordinary request's admission checks the failed fork there.
+   */
+  async function adoptFailedForkRoot(f: ForkSource, found: string) {
+    const stored = await readFork(options.pool, f.actor.teamId, f.sourceEventId);
+    if (!stored?.failed || stored.failed === DESTINATION_IN_USE || stored.root_ts !== null) return;
+    const key = f.destination(found);
+    const tx = await options.pool.connect();
+    try {
+      await tx.query('BEGIN');
+      const held = (
+        await tx.query<{ held: boolean }>(
+          'SELECT pg_try_advisory_xact_lock(hashtextextended($1,1152)) AS held',
+          [key],
+        )
+      ).rows[0]?.held;
+      if (!held) fail('task_busy');
+      const fork = await readFork(tx, f.actor.teamId, f.sourceEventId, true);
+      if (!fork || !f.matches(fork)) fail('invalid_input');
+      const used = await tx.query(
+        'SELECT 1 FROM native_agents.requests WHERE task_key=$1 LIMIT 1',
+        [key],
+      );
+      if (fork.failed && fork.failed !== DESTINATION_IN_USE && !used.rowCount)
+        await freezeForkRoot(tx, fork, found, key);
+      await tx.query('COMMIT');
+    } catch (error) {
+      await tx.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      tx.release();
+    }
+  }
   const forkSettled = (
     fork: ForkRow,
     facts: NonNullable<Awaited<ReturnType<typeof settledFork>>>,
@@ -3801,7 +3839,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (command?.kind !== 'fork') fail('fork_command_invalid');
         if (body.hasFiles) return { hint: 'files' as const };
         if (!command.prompt) return { hint: 'no_prompt' as const };
-        if (FORK_OTHER_CHANNEL.test(command.prompt)) return { hint: 'other_channel' as const };
+        // Only another channel's mention as the first word: this channel's is a prompt.
+        const leading = FORK_LEADING_CHANNEL.exec(command.prompt)?.[1];
+        if (leading && leading !== f.actor.channelId) return { hint: 'other_channel' as const };
         if (command.prompt.length > MAX_REQUEST_CHARS) fail('fork_command_invalid');
         // Before anything is posted: a used-up budget is the sender's private refusal.
         await options.budget?.({ teamId: f.actor.teamId, channelId: f.actor.channelId });
@@ -3911,6 +3951,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (body.phase !== 'mark' || typeof code !== 'string' || !DEFINITE_FORK_FAILURES.has(code))
           fail('invalid_input');
         const found = body.destinationRootTs === undefined ? undefined : ts(body.destinationRootTs);
+        if (found !== undefined) await adoptFailedForkRoot(f, found);
         const { fork, facts } = await forkTransition(f, found, async (tx, locked) => {
           await tx.query(
             `UPDATE native_agents.forks SET failed=$3
