@@ -62,6 +62,7 @@ import {
   type AdminStore,
   type AdminUser,
   type AnswerVote,
+  type Channel,
   type Installation,
   type ToolInstance,
   type ToolStatusReport,
@@ -86,6 +87,7 @@ import type { PageContext } from './views/html.js';
 import { ADMIN_CLIENT_JS } from './views/admin-client.js';
 import { LIVE_CLIENT_JS } from './views/live-client.js';
 import { LiveFeed, type LiveSession } from './live.js';
+import type { BudgetRow } from './budgets.js';
 import {
   adminsPage,
   auditPage,
@@ -121,6 +123,7 @@ const UNKNOWN_HOOK_HASH = tokenHash('');
 const DAY_MS = 86_400_000;
 const TEAM_ID = /^T[A-Z0-9]{1,31}$/;
 const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
+const LEDGER_CHANNEL_ID = /^[CGD][A-Z0-9]{1,31}$/;
 const USER_ID = /^[UW][A-Z0-9]{1,31}$/;
 const SLACK_TS = /^\d{1,12}\.\d{1,9}$/;
 const BOT_ID = /^B[A-Z0-9]{1,31}$/;
@@ -659,6 +662,38 @@ export function createApp(deps: AppDeps): AdminApp {
     htmlPage(res, messagePage('Workspace installed', context, text));
   };
 
+  /** Analytics names a budget by its channel or workspace. */
+  /** Budget rows named for the page, from names the page already loaded. */
+  const budgetLabels = async (rows: BudgetRow[], channels: Channel[]) => {
+    if (rows.length === 0) return [];
+    const teams = new Map(
+      (await store.listInstallations()).map((installation) => [
+        installation.teamId,
+        installation.teamName,
+      ]),
+    );
+    const names = new Map(
+      channels.map((channel) => [`${channel.teamId}/${channel.channelId}`, channel.name]),
+    );
+    return rows.map((row) => {
+      const name =
+        row.channelId === null
+          ? teams.get(row.teamId)
+          : names.get(`${row.teamId}/${row.channelId}`);
+      return {
+        ...row,
+        label:
+          row.channelId === null
+            ? name
+              ? `${name} (workspace)`
+              : 'Workspace'
+            : name
+              ? `#${name}`
+              : row.channelId,
+      };
+    });
+  };
+
   // -- internal API ----------------------------------------------------------
 
   const commands = new ChannelCommands(store, () => config.models?.keys ?? null);
@@ -922,6 +957,18 @@ export function createApp(deps: AppDeps): AdminApp {
         requests: inference.reduce((count, row) => count + row.requests, 0),
         inference,
       });
+      return;
+    }
+    if (req.method === 'GET' && req.path === '/internal/costs/budget') {
+      // The month's budgets of a channel and its workspace, read by the agent on each admission.
+      const teamId = req.query.get('teamId') ?? '';
+      const channelId = req.query.get('channelId') ?? '';
+      // Direct messages too: the ledger attributes runs to `D…` conversations as well.
+      if (!TEAM_ID.test(teamId) || !LEDGER_CHANNEL_ID.test(channelId)) {
+        throw new HttpError(400, 'teamId and channelId must be Slack IDs');
+      }
+      res.setHeader('cache-control', 'no-store');
+      json(res, 200, await store.budgetStatus(teamId, channelId));
       return;
     }
     if (req.method === 'POST' && req.path === '/internal/webhooks/claim') {
@@ -2276,6 +2323,9 @@ export function createApp(deps: AppDeps): AdminApp {
         ? Number(req.query.get('reports'))
         : 0;
       const reports = await store.feedbackReports(REPORTS_PAGE + 1, offset);
+      // One clock for the panel's month and its label, and budgets only where they show.
+      const now = Date.now();
+      const channels = await store.listChannels();
       htmlPage(
         res,
         analyticsPage(
@@ -2283,7 +2333,7 @@ export function createApp(deps: AppDeps): AdminApp {
           {
             view: await loadAnalytics(store, filter),
             tab,
-            channels: await store.listChannels(),
+            channels,
             feedback: await store.answerFeedback(),
             reports: reports.slice(0, REPORTS_PAGE),
             reportPage: { offset, size: REPORTS_PAGE, more: reports.length > REPORTS_PAGE },
@@ -2291,7 +2341,9 @@ export function createApp(deps: AppDeps): AdminApp {
               ...(await store.costLedgerStatus()),
               retentionDays: config.costRetentionDays,
             },
-            now: Date.now(),
+            budgets:
+              tab === 'overview' ? await budgetLabels(await store.budgetRows(now), channels) : [],
+            now,
           },
           live,
         ),

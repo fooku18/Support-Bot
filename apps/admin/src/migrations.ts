@@ -180,6 +180,71 @@ CREATE TABLE feedback_reports (
 CREATE INDEX feedback_reports_by_time ON feedback_reports(created_at)`);
     },
   },
+  {
+    // Monthly cost budgets: channel_id '' is the workspace's budget. No row, no limit.
+    name: '0022-cost-budgets',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE cost_budgets (
+  team_id TEXT NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL,
+  monthly_cents ${integer} NOT NULL CHECK (monthly_cents >= 0 AND monthly_cents <= 100000000),
+  updated_at ${integer} NOT NULL,
+  PRIMARY KEY (team_id, channel_id)
+)`);
+    },
+  },
+  {
+    // A channel budget belongs to its saved channel: deleting the channel deletes
+    // it, also when an older image deletes it. A budget of a channel that is no
+    // longer saved is dropped.
+    name: '0023-split-cost-budgets',
+    up: async (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      const columns = `monthly_cents ${integer} NOT NULL CHECK (monthly_cents >= 0 AND monthly_cents <= 100000000),
+  updated_at ${integer} NOT NULL`;
+      await db.exec(`CREATE TABLE workspace_budgets (
+  team_id TEXT PRIMARY KEY NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  ${columns}
+);
+CREATE TABLE channel_budgets (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  ${columns},
+  PRIMARY KEY (team_id, channel_id),
+  FOREIGN KEY (team_id, channel_id) REFERENCES channels(team_id, channel_id) ON DELETE CASCADE
+);
+INSERT INTO workspace_budgets (team_id, monthly_cents, updated_at)
+  SELECT team_id, monthly_cents, updated_at FROM cost_budgets WHERE channel_id = '';
+INSERT INTO channel_budgets (team_id, channel_id, monthly_cents, updated_at)
+  SELECT b.team_id, b.channel_id, b.monthly_cents, b.updated_at FROM cost_budgets b
+  JOIN channels c ON c.team_id = b.team_id AND c.channel_id = b.channel_id
+  WHERE b.channel_id <> ''`);
+      const dropped = (
+        await db.query(`SELECT b.team_id, b.channel_id, b.monthly_cents FROM cost_budgets b
+          WHERE b.channel_id <> '' AND NOT EXISTS (SELECT 1 FROM channels c
+            WHERE c.team_id = b.team_id AND c.channel_id = b.channel_id)
+          ORDER BY b.team_id, b.channel_id`)
+      ).rows;
+      const teams = new Map<string, { channelId: string; monthlyCents: number }[]>();
+      for (const row of dropped) {
+        const team = String(row.team_id);
+        teams.set(team, [
+          ...(teams.get(team) ?? []),
+          { channelId: String(row.channel_id), monthlyCents: Number(row.monthly_cents) },
+        ]);
+      }
+      for (const [team, budgets] of teams)
+        await auditMigration(
+          db,
+          '0023-split-cost-budgets',
+          'channel.budget.drop',
+          { budgets },
+          team,
+        );
+      await db.exec('DROP TABLE cost_budgets');
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

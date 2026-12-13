@@ -16,8 +16,12 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0019-skills',
     '0020-answer-feedback-reasons',
     '0021-feedback-reports',
+    '0022-cost-budgets',
+    '0023-split-cost-budgets',
   ];
   await db.transaction(async () => {
+    await db.exec('DROP TABLE channel_budgets');
+    await db.exec('DROP TABLE workspace_budgets');
     await db.exec('DROP TABLE feedback_reports');
     await db.exec('DROP TABLE feedback_grants');
     await db.exec('ALTER TABLE answer_feedback DROP COLUMN reason');
@@ -33,7 +37,7 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     await db.exec('ALTER TABLE admin_users DROP COLUMN admin');
     await db.exec('ALTER TABLE admin_users DROP COLUMN last_login_at');
     await db.query(
-      'DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?,?,?)',
+      'DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?,?,?,?,?)',
       name,
       ...later,
     );

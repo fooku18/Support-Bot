@@ -3694,6 +3694,55 @@ describe('admin app', () => {
       }
     });
 
+    it("serves a channel's month budgets to the internal token only", async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await postCosts({ requests: [requestRow()], steps: [stepRow(), stepRow()] });
+      const status = (query: string, token = INTERNAL): Promise<Response> =>
+        fetch(`${base}/internal/costs/budget?${query}`, {
+          headers: { authorization: `Bearer ${token}` },
+        });
+      const query = 'teamId=T0TEAM1&channelId=C0GENERAL';
+      expect((await status(query, 'wrong')).status).toBe(401);
+      for (const bad of ['teamId=T0TEAM1', 'teamId=x&channelId=C0GENERAL', 'channelId=C0GENERAL']) {
+        expect((await status(bad)).status).toBe(400);
+      }
+      const none = await status(query);
+      expect(none.status).toBe(200);
+      expect(none.headers.get('cache-control')).toBe('no-store');
+      expect(await none.json()).toMatchObject({ workspace: null, channel: null, exhausted: null });
+      // Direct messages are ledger scopes too.
+      expect((await status('teamId=T0TEAM1&channelId=D0DIRECT1')).status).toBe(200);
+
+      await store.setBudget('test', 'T0TEAM1', null, 1);
+      await store.setBudget('test', 'T0TEAM1', 'C0GENERAL', 0);
+      const body = (await (await status(query)).json()) as { month: string };
+      expect(body).toMatchObject({
+        workspace: { limitCents: 1, spentMicros: 8400, steps: 2, pricedSteps: 2 },
+        channel: { limitCents: 0, spentMicros: 8400, steps: 2, pricedSteps: 2 },
+        exhausted: 'channel',
+      });
+      expect(body.month).toMatch(/^\d{4}-\d{2}$/);
+    });
+
+    it('shows this month’s budgets on /analytics only when one exists', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await postCosts({ requests: [requestRow()], steps: [stepRow()] });
+      const cookie = await signIn();
+      const overview = async (): Promise<string> =>
+        (await (await call('/analytics', { headers: { cookie } })).text()).replace(/\s+/g, ' ');
+      expect(await overview()).not.toContain("This month's budgets");
+      await store.setBudget('test', 'T0TEAM1', 'C0GENERAL', 0);
+      await store.setBudget('test', 'T0TEAM1', null, 100);
+      const body = await overview();
+      expect(body).toContain("This month's budgets");
+      expect(body).toContain('#general');
+      expect(body).toContain('Team &lt;One&gt; (workspace)');
+      expect(body).toContain('<span class="badge">Used up</span>');
+      expect(body).toContain('<span class="faint">Open</span>');
+    });
+
     it('leaves a test channel out of /analytics unless it is included or chosen', async () => {
       await pair();
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
