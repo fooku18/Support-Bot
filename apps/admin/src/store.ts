@@ -201,7 +201,7 @@ export interface WebhookDelivery {
 }
 
 function itemText(value: unknown, field: string, max: number): string {
-  const text = typeof value === 'string' ? value.trim() : '';
+  const text = typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
   if (text.length === 0) throw new StoreError(`The ${field} must not be empty.`);
   if (text.length > max) throw new StoreError(`The ${field} must be ${max} characters or fewer.`);
   return text;
@@ -1320,7 +1320,7 @@ export class AdminStore {
         );
         const retimed = timing.cron !== current.cron || timing.timezone !== current.timezone;
         const creator =
-          instructions === current.instructions
+          instructions === current.instructions.replace(/\r\n?/g, '\n')
             ? current.creatorUserId
             : (editor ?? current.creatorUserId);
         await this.run(

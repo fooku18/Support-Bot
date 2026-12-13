@@ -860,6 +860,17 @@ describe('channel webhooks and schedules', () => {
         },
       );
       members.add('U0EDITOR');
+      await manage({ action: 'edit', id, instructions: 'Line one.\nLine two.' });
+      expect(
+        (
+          await manage({
+            action: 'edit',
+            id,
+            instructions: 'Line one.\r\nLine two.',
+            userId: 'U0EDITOR',
+          })
+        ).body.schedule,
+      ).toMatchObject({ instructions: 'Line one.\nLine two.', creatorUserId: MEMBER });
       expect(
         (await manage({ action: 'edit', id, name: 'Queue', userId: 'U0EDITOR' })).body.schedule,
       ).toMatchObject({ name: 'Queue', creatorUserId: MEMBER });
@@ -886,6 +897,8 @@ describe('channel webhooks and schedules', () => {
       ).toEqual([
         `slack:${TEAM}/${MEMBER} schedule.create`,
         `slack:${TEAM}/${MEMBER} schedule.update`,
+        `slack:${TEAM}/${MEMBER} schedule.update`,
+        `slack:${TEAM}/U0EDITOR schedule.update`,
         `slack:${TEAM}/U0EDITOR schedule.update`,
         `slack:${TEAM}/U0EDITOR schedule.update`,
         `slack:${TEAM}/${MEMBER} schedule.update`,
