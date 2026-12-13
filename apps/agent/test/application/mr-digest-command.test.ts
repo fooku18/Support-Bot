@@ -44,7 +44,13 @@ const rowOf = (mrIid: number, extra: object = {}) => ({
   ...extra,
 });
 
-function setup(rows: object[], switchOn = true, opener = request.userId) {
+function setup(
+  rows: object[],
+  switchOn = true,
+  opener = request.userId,
+  /** The thread is a fork's new thread whose fork failed for good. */
+  forkFailed: () => boolean = () => false,
+) {
   const pollerPass = vi.fn(async (_hooks: CiWatchHooks) => {});
   const digests = {
     observe: vi.fn(async () => {}),
@@ -76,6 +82,8 @@ function setup(rows: object[], switchOn = true, opener = request.userId) {
         return { ts: '1794740199.000001' };
       },
       query: (sql, values) => {
+        if (sql.startsWith('SELECT 1 FROM native_agents.forks WHERE task_key=$1 AND failed'))
+          return forkFailed() ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
         if (sql.includes('FROM native_agents.merge_requests') && sql.includes('WHERE task_key=$1'))
           return {
             rows: rows.map((row) => ({ ...row, task_key: values[0] })),
@@ -123,6 +131,28 @@ it('turns digests on for the requester’s open merge request of the thread, wit
   ]);
   expect(admitted(s)).toBe(false);
   await s.service.close();
+});
+
+it('answers nothing in a failed fork’s new thread, also when the fork fails meanwhile', async () => {
+  // Failed before the command: refused before anything is read or changed.
+  const before = setup([rowOf(7)], true, request.userId, () => true);
+  await expect(
+    before.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'fork_failed' });
+  expect(before.digests.watch).not.toHaveBeenCalled();
+  expect(admitted(before.s)).toBe(false);
+  await before.s.service.close();
+  // Failed while the command ran (its root's deletion still pending): no
+  // public answer either.
+  let checks = 0;
+  const during = setup([rowOf(7)], true, request.userId, () => ++checks > 1);
+  await expect(
+    during.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'fork_failed' });
+  expect(checks).toBe(2);
+  expect(during.sent).toEqual([]);
+  expect(admitted(during.s)).toBe(false);
+  await during.s.service.close();
 });
 
 it.each([

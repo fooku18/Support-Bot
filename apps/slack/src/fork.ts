@@ -19,6 +19,7 @@ import {
 } from './slackclient.js';
 import { unescapeEntities } from './generated/slack-message-content.js';
 import { SLACK_TS_PATTERN } from './taskkey.js';
+import { withoutBroadcasts } from './webhook-post.js';
 
 /** The longest excerpt of the prompt the root shows. */
 export const FORK_EXCERPT_CHARS = 500;
@@ -35,13 +36,12 @@ export interface ForkSource {
 }
 
 /**
- * The prompt as the root shows it: entities decoded, broadcasts removed, at
+ * The prompt as the root shows it: entities decoded, broadcasts removed as
+ * for a webhook post, at
  * most {@link FORK_EXCERPT_CHARS} characters, cut between code points with `…`.
  */
 export function forkExcerpt(prompt: string): string {
-  const text = unescapeEntities(prompt)
-    .replace(/<!(?:here|channel|everyone)(?:\|[^<>]*)?>/g, '')
-    .trim();
+  const text = withoutBroadcasts(unescapeEntities(prompt)).trim();
   if (text.length <= FORK_EXCERPT_CHARS) return text;
   let cut = text.slice(0, FORK_EXCERPT_CHARS - 1);
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
@@ -60,7 +60,12 @@ async function permalink(slack: SlackDeps, channel: string, ts: string) {
   }
 }
 
-/** Reads pages until `match` finds a message; undefined after the last page. */
+/**
+ * Reads pages until `match` finds a message. Follows every cursor Slack
+ * gives, with or without `has_more`; "not found" only after a page with
+ * neither. A limited page, `has_more` without a cursor, a repeated cursor or
+ * more than {@link PAGES} pages fail closed.
+ */
 async function search(
   read: (cursor: string | undefined) => Promise<ReplyPage & { hasMore?: boolean }>,
   match: (message: ReplyPage['messages'][number]) => boolean,
@@ -72,9 +77,11 @@ async function search(
     if (result.isLimited) throw new Error('fork search incomplete');
     const found = result.messages.find(match);
     if (found) return found.ts;
-    if (!result.hasMore) return undefined;
-    if (!result.nextCursor || cursors.has(result.nextCursor))
-      throw new Error('fork search incomplete');
+    if (!result.nextCursor) {
+      if (result.hasMore) throw new Error('fork search incomplete');
+      return undefined;
+    }
+    if (cursors.has(result.nextCursor)) throw new Error('fork search incomplete');
     cursors.add(result.nextCursor);
     cursor = result.nextCursor;
   }

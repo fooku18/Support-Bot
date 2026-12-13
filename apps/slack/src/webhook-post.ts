@@ -4,6 +4,21 @@ import { mrkdwnEscape as mrkdwn, postMessage, type SlackDeps } from './slackclie
 const BROADCASTS =
   /<!(?:here|channel|everyone)(?:\|[^>]*)?>|(?<![\w@])@(?=(?:here|channel|everyone)\b)/gi;
 
+/**
+ * Text without Slack broadcasts: `<!here>`, `<!channel>`, `<!everyone>` (any
+ * case, with or without a label) are removed and a bare `@here`,
+ * `@channel` or `@everyone` loses its `@`, repeated until nothing changes,
+ * so no removal can reassemble one.
+ */
+export function withoutBroadcasts(value: string): string {
+  let text = value;
+  for (let previous = ''; previous !== text;) {
+    previous = text;
+    text = text.replace(BROADCASTS, '');
+  }
+  return text;
+}
+
 const FOOTERS = { webhook: '⚡ Webhook', schedule: '⏰ Schedule' } as const;
 
 export function postWebhookMessage(
@@ -17,12 +32,7 @@ export function postWebhookMessage(
     deliveryId: string;
   },
 ) {
-  let text = value.text;
-  for (let previous = ''; previous !== text;) {
-    previous = text;
-    text = text.replace(BROADCASTS, '');
-  }
-  text = text.trim().slice(0, SLACK_MARKDOWN_CHARS);
+  const text = withoutBroadcasts(value.text).trim().slice(0, SLACK_MARKDOWN_CHARS);
   if (!text) throw new Error('webhook post empty');
   return postMessage(slack, {
     channel: value.channel,

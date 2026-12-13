@@ -249,13 +249,27 @@ const FORK_DEFINITE = new Set([
   'model_unavailable',
   'new_threads_disabled',
 ]);
+/**
+ * `record`'s final refusals of a new `!fork`: nothing was stored, so the
+ * sender's note ends it. Any other refusal (a stored row of another
+ * identity, an unknown code) is transient.
+ */
+const FORK_RECORD_REFUSALS = new Set([
+  'channel_budget_exhausted',
+  'workspace_budget_exhausted',
+  'authorization_revoked',
+  'origin_revoked',
+  'fork_command_invalid',
+]);
 /** The sender's private note for a refused fork: the refusal's usual wording. */
-function forkRefusal(code: string) {
+function forkRefusal(code: string, botUserId: string) {
   return (
     BUDGET_REFUSALS[code] ??
     (code === 'origin_revoked' || code === 'authorization_revoked'
       ? 'You can’t start requests in this channel.'
-      : 'I can’t take this request right now.')
+      : code === 'fork_command_invalid'
+        ? `I can’t use that \`!fork\`. Send \`<@${botUserId}> !fork <prompt>\` with a shorter prompt.`
+        : 'I can’t take this request right now.')
   );
 }
 /** A fork's stored state, as `record` returns it (never its prompt). */
@@ -1896,10 +1910,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         hasFiles: Boolean(event.files?.length),
       });
     } catch (error) {
-      // A new fork the agent refused stores nothing: the sender learns why.
-      if (!(error instanceof NativeTransportRefusal)) throw error;
+      // A new fork the agent refused for good stores nothing: the sender
+      // learns why. Anything else is retried through Slack's redelivery.
+      if (!(error instanceof NativeTransportRefusal) || !FORK_RECORD_REFUSALS.has(error.code))
+        throw error;
       logged(`refused reason=${error.code}`);
-      await note(forkRefusal(error.code));
+      await note(forkRefusal(error.code, installation.identity.botUserId));
       return;
     }
     if ('hint' in state) {
@@ -1924,7 +1940,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         await deleteForkRoot(installation.slack, event.channel, rootTs);
         await call('fail', { phase: 'cleared', code: failed });
       }
-      await note(forkRefusal(failed));
+      await note(forkRefusal(failed, installation.identity.botUserId));
     };
     /** Marks a definite refusal; true when the fork was admitted meanwhile. */
     const markFailed = async (code: string, found?: string) => {
@@ -1955,24 +1971,30 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           ? await findForkRoot(installation.slack, bot, source)
           : undefined;
         const posted = found ?? (await postForkRoot(installation.slack, source, prompt));
-        const frozen = await call<{ rootTs: string; failed?: string; cleared?: boolean }>('root', {
-          destinationRootTs: posted,
-        });
+        const frozen = await call<{ rootTs: string | null; failed?: string; cleared?: boolean }>(
+          'root',
+          {
+            destinationRootTs: posted,
+          },
+        );
         if (frozen.failed) return settle(frozen.failed, frozen.rootTs, frozen.cleared ?? false);
+        if (!frozen.rootTs) throw new Error('fork root unknown');
         // Defensive: another attempt froze its own root first. This one stays.
         if (frozen.rootTs !== posted)
           log.warn(`fork root kept after a lost race fork_id=${source.forkId} root_ts=${posted}`);
         rootTs = frozen.rootTs;
       }
     }
-    const timeZone = request.authorBotId
-      ? undefined
-      : await createNativeAgentAdapter({
-          baseUrl,
-          token,
-          identity: bot,
-          slack: installation.slack,
-        }).timeZone(sender);
+    // Only a first admission uses the sender's zone: a stored run is a duplicate.
+    const timeZone =
+      state.runId !== null || request.authorBotId
+        ? undefined
+        : await createNativeAgentAdapter({
+            baseUrl,
+            token,
+            identity: bot,
+            slack: installation.slack,
+          }).timeZone(sender);
     const admit = () =>
       call<ForkHandle | ForkSettled>('admit', {
         ...(typeof event.action_token === 'string' ? { actionToken: event.action_token } : {}),

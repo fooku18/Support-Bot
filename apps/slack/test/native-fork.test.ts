@@ -11,7 +11,11 @@ import type { MentionEvent } from '../src/intake.js';
 import { FORK_EXCERPT_CHARS, forkExcerpt } from '../src/fork.js';
 
 const receiver = vi.hoisted(() => ({ deps: undefined as ReceiverDeps | undefined }));
-const fixtures = vi.hoisted(() => ({ installation: undefined as unknown, newThreads: false }));
+const fixtures = vi.hoisted(() => ({
+  installation: undefined as unknown,
+  newThreads: false,
+  trusted: [] as unknown[],
+}));
 vi.mock('../src/receiver.js', async (original) => ({
   ...(await original<typeof import('../src/receiver.js')>()),
   createSocketModeReceiver: (deps: ReceiverDeps) => {
@@ -40,6 +44,7 @@ import { startNativeAdapter } from '../src/native-application.js';
 const realFetch = globalThis.fetch;
 let adapter: Awaited<ReturnType<typeof startNativeAdapter>> | undefined;
 afterEach(async () => {
+  fixtures.trusted = [];
   await adapter?.close();
   adapter = undefined;
   vi.unstubAllGlobals();
@@ -86,7 +91,13 @@ async function setup(ops: Record<string, Op> = {}) {
   const history = vi.fn().mockResolvedValue({ ok: true, messages: [], has_more: false });
   const replies = vi.fn().mockResolvedValue({ ok: true, messages: [], has_more: false });
   const installation = testInstallation(
-    { teamId: 'T1', installationId: 'UBOT', botUserId: 'UBOT', botId: 'B1', trustedBotSenders: [] },
+    {
+      teamId: 'T1',
+      installationId: 'UBOT',
+      botUserId: 'UBOT',
+      botId: 'B1',
+      trustedBotSenders: fixtures.trusted as never,
+    },
     {
       chat: { postMessage, postEphemeral, update: vi.fn(), delete: del, getPermalink },
       reactions: { add: vi.fn(), remove: vi.fn() },
@@ -308,39 +319,106 @@ describe('!fork at the adapter', () => {
     expect(t.ack).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    ['a limited page', { ok: true, messages: [], is_limited: true, has_more: false }],
-    ['a page without messages', { ok: true, has_more: false }],
-    ['more pages without a cursor', { ok: true, messages: [], has_more: true }],
-    [
-      'a repeated cursor',
-      { ok: true, messages: [], has_more: true, response_metadata: { next_cursor: 'same' } },
-    ],
-  ])('never posts a root after a cut history read: %s', async (_what, page) => {
-    const t = await setup({
-      record: () => Response.json({ ...recorded, existing: true, authorization: 'allowed' }),
-    });
-    t.history.mockResolvedValue(page);
+  /** Both searches: the root in the channel's history, the link-back in the source thread. */
+  const searches = {
+    root: {
+      record: { ...recorded, existing: true, authorization: 'allowed' },
+      read: 'history',
+      match: {
+        ts: NEW_ROOT,
+        bot_id: 'B1',
+        metadata: {
+          event_type: 'support_agent_fork',
+          event_payload: { forkId: FORK_ID, requester: 'U1' },
+        },
+      },
+      ops: ['record'],
+      found: ['record', 'root', 'admit', 'link'],
+    },
+    link: {
+      record: { ...recorded, existing: true, rootTs: NEW_ROOT, runId: 'run-1' },
+      read: 'replies',
+      match: {
+        ts: LINK_TS,
+        bot_id: 'B1',
+        metadata: { event_type: 'support_agent_fork_link', event_payload: { forkId: FORK_ID } },
+      },
+      ops: ['record', 'admit'],
+      found: ['record', 'admit', 'link'],
+    },
+  } as const;
+  const searchCases = (['root', 'link'] as const).flatMap((which) =>
+    (
+      [
+        ['a limited page', { ok: true, messages: [], is_limited: true, has_more: false }],
+        ['a page without messages', { ok: true, has_more: false }],
+        ['more pages without a cursor', { ok: true, messages: [], has_more: true }],
+        [
+          'a repeated cursor with more pages',
+          { ok: true, messages: [], has_more: true, response_metadata: { next_cursor: 'same' } },
+        ],
+        [
+          'a repeated cursor without has_more',
+          { ok: true, messages: [], response_metadata: { next_cursor: 'same' } },
+        ],
+      ] as const
+    ).map(([what, page]) => [which, what, page] as const),
+  );
+
+  it.each(searchCases)('fails the %s search closed after %s', async (which, _what, page) => {
+    const search = searches[which];
+    const t = await setup({ record: () => Response.json(search.record) });
+    t[search.read].mockResolvedValue(page);
     await t.send('<@UBOT> !fork look');
     expect(t.postMessage).not.toHaveBeenCalled();
-    expect(t.ops()).toEqual(['record']);
+    expect(t.ops()).toEqual(search.ops);
     expect(t.ack).not.toHaveBeenCalled();
   });
 
-  it('stops the root search after ten pages', async () => {
-    const t = await setup({
-      record: () => Response.json({ ...recorded, existing: true, authorization: 'allowed' }),
-    });
+  it.each(['root', 'link'] as const)(
+    'follows a cursor without has_more in the %s search and finds the message on the next page',
+    async (which) => {
+      const search = searches[which];
+      const t = await setup({ record: () => Response.json(search.record) });
+      t[search.read].mockResolvedValueOnce({
+        ok: true,
+        messages: [],
+        has_more: false,
+        response_metadata: { next_cursor: 'page-2' },
+      });
+      t[search.read].mockResolvedValueOnce({ ok: true, messages: [search.match], has_more: false });
+      await t.send('<@UBOT> !fork look');
+      expect(t[search.read]).toHaveBeenCalledTimes(2);
+      expect(t[search.read].mock.calls[1]![0]).toMatchObject({ cursor: 'page-2' });
+      expect(t.ops()).toEqual(search.found);
+      // The found message is not posted again: only a missing link-back is.
+      expect(t.postMessage.mock.calls.map(([args]) => args.thread_ts ?? 'root')).toEqual(
+        which === 'root' ? [SOURCE_ROOT] : [],
+      );
+      expect(t.ack).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(
+    (['root', 'link'] as const).flatMap((which) => [
+      [which, true],
+      [which, false],
+    ]),
+  )('stops the %s search after ten pages (has_more %s)', async (which, more) => {
+    const search = searches[which as 'root' | 'link'];
+    const t = await setup({ record: () => Response.json(search.record) });
     let n = 0;
-    t.history.mockImplementation(async () => ({
+    t[search.read].mockImplementation(async () => ({
       ok: true,
       messages: [],
-      has_more: true,
+      ...(more ? { has_more: true } : {}),
       response_metadata: { next_cursor: `page-${++n}` },
     }));
     await t.send('<@UBOT> !fork look');
-    expect(t.history).toHaveBeenCalledTimes(10);
+    expect(t[search.read]).toHaveBeenCalledTimes(10);
     expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.ops()).toEqual(search.ops);
+    expect(t.ack).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -381,6 +459,32 @@ describe('!fork at the adapter', () => {
       privately(expect.stringContaining(text) as never),
     );
     expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a malformed new command privately before anything is posted', async () => {
+    const t = await setup({
+      record: () => Response.json({ error: 'fork_command_invalid' }, { status: 409 }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      privately('I can’t use that `!fork`. Send `<@UBOT> !fork <prompt>` with a shorter prompt.'),
+    );
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    // A stored fork whose installation, source, requester or bot differs.
+    'invalid_input',
+    'task_busy',
+    'unknown_code',
+  ])('withholds the ack and says nothing after a %s refusal of record', async (code) => {
+    const t = await setup({ record: () => Response.json({ error: code }, { status: 409 }) });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record']);
+    expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    expect(t.ack).not.toHaveBeenCalled();
   });
 
   it('withholds the ack when the agent cannot check the fork', async () => {
@@ -439,6 +543,84 @@ describe('!fork at the adapter', () => {
     );
     expect(t.ops()).toEqual(['record', 'root', 'admit']);
     expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the root and notes privately when admit refuses with destination_in_use', async () => {
+    const t = await setup({
+      admit: () => Response.json({ error: 'destination_in_use' }, { status: 409 }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'admit']);
+    expect(t.del).not.toHaveBeenCalled();
+    expect(t.postMessage).toHaveBeenCalledOnce();
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      privately('The new thread is open; mention me there to continue.'),
+    );
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the root when marking a refusal finds the new thread in use', async () => {
+    const t = await setup({
+      admit: () => Response.json({ error: 'model_unavailable' }, { status: 409 }),
+      fail: () => Response.json({ outcome: 'destination_in_use' }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'admit', 'fail:mark']);
+    expect(t.del).not.toHaveBeenCalled();
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      privately('The new thread is open; mention me there to continue.'),
+    );
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('deletes its own root when freezing it finds the fork failed meanwhile', async () => {
+    const t = await setup({
+      root: (body) =>
+        Response.json({
+          rootTs: body.destinationRootTs,
+          failed: 'channel_budget_exhausted',
+          cleared: false,
+        }),
+    });
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'fail:cleared']);
+    expect(t.del).toHaveBeenCalledExactlyOnceWith({ channel: 'C1', ts: NEW_ROOT });
+    expect(t.postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      privately(expect.stringContaining('This channel has used its monthly budget.') as never),
+    );
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('counts a root Slack no longer has as deleted', async () => {
+    const t = await setup({
+      admit: () => Response.json({ error: 'model_unavailable' }, { status: 409 }),
+    });
+    t.del.mockRejectedValue(
+      Object.assign(new Error('message_not_found'), {
+        code: 'slack_webapi_platform_error',
+        data: { ok: false, error: 'message_not_found' },
+      }),
+    );
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'admit', 'fail:mark', 'fail:cleared']);
+    expect(t.postEphemeral).toHaveBeenCalledOnce();
+    expect(t.ack).toHaveBeenCalledOnce();
+  });
+
+  it('withholds the ack and keeps the mark uncleared when the root deletion fails', async () => {
+    const t = await setup({
+      admit: () => Response.json({ error: 'model_unavailable' }, { status: 409 }),
+    });
+    t.del.mockRejectedValue(
+      Object.assign(new Error('ratelimited'), {
+        code: 'slack_webapi_platform_error',
+        data: { ok: false, error: 'ratelimited' },
+      }),
+    );
+    await t.send('<@UBOT> !fork look');
+    expect(t.ops()).toEqual(['record', 'root', 'admit', 'fail:mark']);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    expect(t.ack).not.toHaveBeenCalled();
   });
 
   it('goes on with the run when a definite refusal finds the fork admitted meanwhile', async () => {
@@ -549,6 +731,15 @@ describe('!fork at the adapter', () => {
     expect(t.ack).toHaveBeenCalledOnce();
   });
 
+  it('removes broadcasts of any case and nesting from both renderings of the excerpt', async () => {
+    const t = await setup();
+    await t.send('<@UBOT> !fork <!HERE> <!<!here>here> @channel look');
+    const [root] = t.postMessage.mock.calls.map(([args]) => args as Posted);
+    expect(root!.blocks[1]!.text.text).toBe('channel look');
+    expect(root!.text).toMatch(/\nchannel look$/);
+    expect(JSON.stringify(root)).not.toMatch(/<!|@here|@channel/i);
+  });
+
   it('says "a thread" without a link when Slack gives no permalink', async () => {
     const t = await setup();
     t.getPermalink.mockRejectedValue(new Error('unavailable'));
@@ -608,6 +799,19 @@ describe('a fork root as the source of its requester’s run', () => {
     ).not.toBe(200);
   });
 
+  it('passes for a trusted bot sender’s root only with the matching bot', async () => {
+    const bot = { ...root, metadata: metadata({ requester: 'BSENDER', authorBotId: 'BSENDER' }) };
+    const sender = { userId: 'BSENDER', authorBotId: 'BSENDER' };
+    const trusted = [{ teamId: 'T1', botId: 'BSENDER', channelIds: ['C1'] }];
+    fixtures.trusted = trusted;
+    expect(await check(bot, sender)).toBe(200);
+    // The same root for a request without the bot, or a root without it.
+    expect(await check(bot, { ...sender, authorBotId: null })).not.toBe(200);
+    expect(await check({ ...root, metadata: metadata({ requester: 'BSENDER' }) }, sender)).not.toBe(
+      200,
+    );
+  });
+
   it.each([
     ['a user message with the metadata', { ...root, bot_id: undefined, user: 'U2' }],
     ['another bot’s message with the metadata', { ...root, bot_id: 'B9', user: 'UOTHER' }],
@@ -631,6 +835,11 @@ describe('the root’s excerpt', () => {
       '<b> &    x',
     );
     expect(forkExcerpt('<!here>')).toBe('');
+    // As a webhook post: any case, nested, and the bare words lose their `@`.
+    expect(forkExcerpt('<!HERE> <!<!here>here> @here @Channel @EVERYONE x@here')).toBe(
+      'here Channel EVERYONE x@here',
+    );
+    expect(forkExcerpt('<!<!channel>channel> @<!channel>channel')).toBe('channel');
     expect(forkExcerpt('a'.repeat(FORK_EXCERPT_CHARS))).toBe('a'.repeat(FORK_EXCERPT_CHARS));
   });
 

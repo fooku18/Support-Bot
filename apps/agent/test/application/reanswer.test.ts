@@ -105,6 +105,8 @@ function setup(
     claimed?: boolean;
     /** The answer is a fork's first: its stored prompt, raw as Slack sent it. */
     fork?: string;
+    /** The task lock's advisory lock answer: false while a run holds it. */
+    held?: boolean;
   } = {},
 ) {
   const reads: unknown[] = [];
@@ -160,6 +162,7 @@ function setup(
                   : { rows: [{ run_id: RUN }], rowCount: 1 }
                 : answers(sql),
       clientQuery: (sql) => answers(sql),
+      ...(state.held === undefined ? {} : { held: state.held }),
       storage: { getStore: async () => undefined },
       options: {
         reanswerLadder: [['test', 'coder']],
@@ -257,6 +260,27 @@ describe('a press', () => {
     });
     expect(edited.inserted('requests')).toEqual([]);
   });
+
+  it.each([
+    [
+      'the thread moved on',
+      { owner: 'aaaaaaaa-0000-4000-8000-000000000000' },
+      'reanswer_superseded',
+    ],
+    ['the answer was not delivered', { model: '' }, 'reanswer_unavailable'],
+    ['a run holds the thread', { held: false }, 'task_busy'],
+  ])(
+    'refuses a fork whose `!fork` message changed with the usual refusal when %s',
+    async (_why, state, code) => {
+      // The changed message is no reason to fail before the lock and the
+      // eligibility checks: their refusal comes first.
+      const s = setup({ fork: 'x', edited: true, ...state });
+      await expect(s.service.reanswer(PRESS, RUN, 'retry', 'other', '')).rejects.toMatchObject({
+        code,
+      });
+      expect(s.inserted('requests')).toEqual([]);
+    },
+  );
 
   it('refuses an option with nothing to run', async () => {
     const s = setup({ model: 'model:coder' });

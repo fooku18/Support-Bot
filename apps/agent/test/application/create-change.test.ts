@@ -27,22 +27,40 @@ function setup(
     stopped?: boolean;
     admitted?: object;
     held?: boolean;
+    /** The thread is a fork's new thread, and the answer its first request's. */
+    fork?: boolean;
   } = {},
 ) {
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'create-change-'));
+  const reads: unknown[] = [];
   const s = setupSandboxService(
     { publish: true, storageDir, ...state.coding },
     {
       gitlab: () => state.gitlab ?? true,
       held: state.held,
       query: (sql) =>
-        sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
-          ? state.admitted
-            ? { rows: [state.admitted], rowCount: 1 }
-            : none
-          : sql.startsWith('SELECT 1 FROM native_agents.actions')
-            ? none
-            : null,
+        state.fork && sql.startsWith('SELECT * FROM native_agents.forks WHERE task_key=$1')
+          ? {
+              rows: [
+                {
+                  prompt: 'FORK_PROMPT',
+                  root_ts: request.rootTs,
+                  source_root_ts: '1794740000.000001',
+                  source_message_ts: '1794740000.000009',
+                  requester: 'U1',
+                  author_bot_id: null,
+                  failed: null,
+                },
+              ],
+              rowCount: 1,
+            }
+          : sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
+            ? state.admitted
+              ? { rows: [state.admitted], rowCount: 1 }
+              : none
+            : sql.startsWith('SELECT 1 FROM native_agents.actions')
+              ? none
+              : null,
       clientQuery: (sql, values) =>
         sql.startsWith('SELECT r.* FROM native_agents.tasks t JOIN native_agents.requests r')
           ? { rows: [s.row], rowCount: 1 }
@@ -57,6 +75,12 @@ function setup(
                 ? { rows: [{ text: 'In group/app, guard the empty cart.' }], rowCount: 1 }
                 : null,
       storage: { getStore: async () => undefined },
+      options: {
+        requestText: async (identity) => {
+          reads.push(identity);
+          return 'stands';
+        },
+      },
     },
   );
   onTestFinished(async () => {
@@ -67,7 +91,7 @@ function setup(
     (s.client.query.mock.calls as unknown as [string, unknown[]?][]).filter(([sql]) =>
       sql.includes('INSERT INTO native_agents.requests'),
     );
-  return { ...s, storageDir, inserted };
+  return { ...s, storageDir, inserted, reads };
 }
 
 it('admits one run for the answer at the click, with the verified request as its source', async () => {
@@ -86,6 +110,27 @@ it('admits one run for the answer at the click, with the verified request as its
     userId: 'U1',
   });
   expect(accepted).not.toHaveProperty('readOnly');
+});
+
+it("keeps a fork's first answer on its root and its requester, with the offered change", async () => {
+  // The fork's first request has the root as its Slack source, as any
+  // top-level request has its own message.
+  const s = setup({ fork: true });
+  await s.service.createChange(CLICK, RUN);
+  const accepted = s
+    .inserted()[0]![1]!
+    .map((v) => (typeof v === 'string' && v.startsWith('{') ? JSON.parse(v) : v))
+    .find((v) => v !== null && typeof v === 'object' && 'changeOf' in v);
+  expect(accepted).toMatchObject({
+    rootTs: request.rootTs,
+    messageTs: request.rootTs,
+    userId: 'U1',
+  });
+  // The change, not the fork's prompt: no `!fork` message is read.
+  expect(s.reads).toEqual([]);
+  await expect(
+    setup({ fork: true }).service.createChange({ ...CLICK, userId: 'U2' }, RUN),
+  ).rejects.toMatchObject({ code: 'change_requester_required' });
 });
 
 it.each([

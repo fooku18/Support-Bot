@@ -2322,14 +2322,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )) ?? []);
     // A fork's first request is answered again with the fork's full prompt.
     const reanswerFork = reanswer ? await forkPrompt(clickedSource!) : undefined;
+    // Never the root's text: a fork whose `!fork` message changed has none.
     const reanswerSource =
       reanswer &&
-      (reanswerFork?.prompt ??
-        (await options
-          .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
-          .catch(() => null)));
+      (reanswerFork
+        ? reanswerFork.prompt
+        : await options
+            .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
+            .catch(() => null));
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
+    /** The admission transaction is open (a committed `destination_in_use` ends it). */
+    let open = true;
     let inserted;
     let prompt = accepted.canonicalText ?? accepted.text;
     try {
@@ -2358,8 +2362,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                AND run_id IS NULL AND failed IS NULL`,
             [fork.teamId, fork.sourceEventId, DESTINATION_IN_USE],
           );
-          // Committed before the refusal: the rollback below finds no transaction.
+          // Committed before the refusal, so the refusal rolls nothing back.
           await tx.query('COMMIT');
+          open = false;
           fail(DESTINATION_IN_USE);
         }
       }
@@ -2493,15 +2498,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const forked = stop.accepted.changeOf ? undefined : await forkPrompt(stop);
         const original = stop.accepted.changeOf
           ? await offeredChange(tx, r.task_key, stop.accepted.changeOf)
-          : (forked?.prompt ??
-            (await options
-              .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
-              .catch(() => null)));
+          : forked
+            ? forked.prompt
+            : await options
+                .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
+                .catch(() => null);
         const source = original && withoutAttribution(original).replace(ownMention, mention);
         const instruction = source?.replace(mention, '').trim();
         if (
-          !forked &&
-          (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry'))
+          !original ||
+          (!forked &&
+            (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry')))
         )
           fail('retry_source_unavailable');
         if (!(await consumeStop(tx, stop.run_id, safe.userId))) fail('no_outstanding_stop');
@@ -2664,7 +2671,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
       return launch(r, { prompt }, tx);
     } catch (error) {
-      await tx.query('ROLLBACK');
+      if (open) await tx.query('ROLLBACK');
       throw error;
     } finally {
       if (!handedOff) await unlock(tx, r.task_key);
@@ -3585,8 +3592,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   /**
    * The full prompt of a fork's first request (`source` is that request, or
    * a run that retried it), for Retry, Resume and re-answer. Only while the
-   * `!fork` message still stands, unedited; otherwise the path fails with
-   * `retry_source_unavailable`. Undefined for any other request.
+   * `!fork` message still stands, unedited; otherwise a null prompt, which
+   * the caller refuses (`retry_source_unavailable`) after its own checks.
+   * Undefined for any other request.
    */
   async function forkPrompt(source: IdentityRow) {
     const rootTs = source.accepted.retryMessageTs ?? source.accepted.messageTs;
@@ -3608,8 +3616,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         authorBotId: fork.author_bot_id,
       })
       .catch(() => null);
-    if (typeof text !== 'string') fail('retry_source_unavailable');
-    return { prompt: unescapeEntities(fork.prompt), literal: true as const };
+    return {
+      prompt: typeof text === 'string' ? unescapeEntities(fork.prompt) : null,
+      literal: true as const,
+    };
   }
 
   /**
@@ -3780,18 +3790,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       case 'record': {
         const stored = await readFork(options.pool, f.actor.teamId, f.sourceEventId);
         if (stored) return forkExisting(f, stored);
+        if (typeof body.text !== 'string' || typeof body.hasFiles !== 'boolean')
+          fail('invalid_input');
         await authorize(f.row, 'task.start', undefined, true);
         if (f.actor.rootTs === f.actor.messageTs) return { hint: 'top_level' as const };
         if (!(await threadOwner(f.row.task_key))) return { hint: 'no_task' as const };
-        const command =
-          typeof body.text === 'string'
-            ? classifyChannelCommand(body.text, f.actor.installationId)
-            : null;
-        if (command?.kind !== 'fork') fail('invalid_input');
-        if (body.hasFiles === true) return { hint: 'files' as const };
+        // A command that is no `!fork`, or a prompt past the request limit:
+        // a final refusal of this message, unlike a malformed body.
+        const command = classifyChannelCommand(body.text, f.actor.installationId);
+        if (command?.kind !== 'fork') fail('fork_command_invalid');
+        if (body.hasFiles) return { hint: 'files' as const };
         if (!command.prompt) return { hint: 'no_prompt' as const };
         if (FORK_OTHER_CHANNEL.test(command.prompt)) return { hint: 'other_channel' as const };
-        if (command.prompt.length > MAX_REQUEST_CHARS) fail('invalid_input');
+        if (command.prompt.length > MAX_REQUEST_CHARS) fail('fork_command_invalid');
         // Before anything is posted: a used-up budget is the sender's private refusal.
         await options.budget?.({ teamId: f.actor.teamId, channelId: f.actor.channelId });
         const inserted = (
@@ -3832,6 +3843,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         });
       }
       case 'admit': {
+        for (const optional of [body.actionToken, body.timeZone])
+          if (optional !== undefined && typeof optional !== 'string') fail('invalid_input');
         const { fork, facts } = await forkTransition(f);
         if (facts) return forkSettled(fork, facts);
         if (!fork.root_ts) fail('invalid_input');
@@ -3880,7 +3893,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         });
       }
       case 'fail': {
-        if (body.phase === 'cleared')
+        if (body.phase === 'cleared') {
+          if (typeof body.code !== 'string' || !DEFINITE_FORK_FAILURES.has(body.code))
+            fail('invalid_input');
           return forkRow(f, async (tx, fork) => {
             if (!fork.failed || !DEFINITE_FORK_FAILURES.has(fork.failed)) fail('invalid_input');
             if (fork.cleared_at === null)
@@ -3891,6 +3906,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               );
             return { cleared: true };
           });
+        }
         const code = body.code;
         if (body.phase !== 'mark' || typeof code !== 'string' || !DEFINITE_FORK_FAILURES.has(code))
           fail('invalid_input');
@@ -4232,6 +4248,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } catch {
       return null;
     }
+    // The root of a fork refused for good answers nothing, as `start` doesn't.
+    const forkFailed = async () => {
+      if (await forkFailedThread(options.pool, taskKey)) fail('fork_failed');
+    };
+    await forkFailed();
     const identity: NativeAgentInput = {
       installationId: accepted.installationId,
       teamId: accepted.teamId,
@@ -4263,7 +4284,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       mrIid !== undefined
         ? rows.filter((row) => row.status === 'open' && row.mrIid === mrIid)
         : rows.filter((row) => row.digest != null);
-    const answer = (reply: string, outcome: string) => {
+    const answer = async (reply: string, outcome: string) => {
+      await forkFailed();
       options.log.info(`native mr digest command kind=${command.kind} outcome=${outcome}`);
       return { reply };
     };

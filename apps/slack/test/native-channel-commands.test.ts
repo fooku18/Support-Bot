@@ -860,6 +860,33 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postEphemeral).not.toHaveBeenCalled();
   });
 
+  it('says nothing in a failed fork’s new thread: a mention, a digest command and a reply', async () => {
+    const { send, responses, calls, postMessage, postEphemeral, ack, installation } = await setup();
+    const refused = () => Response.json({ error: 'fork_failed' }, { status: 409 });
+    responses.set('/agents/start', refused);
+    responses.set('/agents/followup', refused);
+    await send('<@UBOT> check the build', { thread_ts: '1792940000.000001' }, 'EvMention');
+    await send(
+      '<@UBOT> watch !7',
+      { thread_ts: '1792940000.000001', ts: '1792940000.000009' },
+      'EvDigest',
+    );
+    await send(
+      'Keep the exit code.',
+      { type: 'message', thread_ts: '1792940000.000001', ts: '1792940000.000010' },
+      'EvReply',
+    );
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).not.toHaveBeenCalled();
+    expect(installation.slack.webClient.reactions.add).not.toHaveBeenCalled();
+    expect(calls.map((c) => c.path).filter((p) => /^\/agents\/(start|followup)$/.test(p))).toEqual([
+      '/agents/start',
+      '/agents/start',
+      '/agents/followup',
+    ]);
+    expect(ack).toHaveBeenCalledTimes(3);
+  });
+
   it('names the deploy fence and capacity on intake and keeps other unavailable responses generic', async () => {
     const { send, responses, postEphemeral } = await setup();
     responses.set('/agents/start', () =>
