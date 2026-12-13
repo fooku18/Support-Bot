@@ -18,7 +18,8 @@ import {
   coordinatorRunConfiguration,
   resolveChannelModel,
 } from './configuration/config.js';
-import { AuthorityDenied } from './errors.js';
+import { AuthorityDenied, CoordinatorError } from './errors.js';
+import { BUDGET_REFUSALS } from './budget-check.js';
 import { composeInstructions } from './instruction-tiers.js';
 import { nativeInstructions } from './instructions.js';
 import { outputBudget } from './output-budget.js';
@@ -281,6 +282,18 @@ export async function runWebhook(
   timer.unref();
   try {
     await guard();
+    // A used-up monthly budget drops the delivery: nobody waits in a thread for it.
+    try {
+      await options.budget?.({ teamId: who.teamId, channelId: who.channelId });
+    } catch (error) {
+      if (error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
+        options.log.info(
+          `native webhook budget refused webhook=${delivery.webhook.id} reason=${error.code}`,
+        );
+        return 'refused';
+      }
+      throw error;
+    }
     const model = resolveChannelModel(initial, who);
     if (!model) throw new Error('webhook model unavailable');
     const binding = await options.services(identity, stop.signal);

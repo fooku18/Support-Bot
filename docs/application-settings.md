@@ -169,7 +169,8 @@ answers every new thread. Their bot and channel names come from Slack; an ID
 shows where a name is unknown.
 
 Anyone who can open the settings UI can read the page. Only administrators
-change it; members and guests see the values read-only.
+change it; members and guests see the values read-only. The page also holds the
+workspace's [monthly budget](#monthly-budgets).
 
 Agent templates and their baseline execution options are defined with Mastra in
 code. Channel instructions and model choices are application-specific overrides.
@@ -290,6 +291,55 @@ earlier runs then count again until the channel is saved and marked once more.
 `GET /api/costs` and `/costs.csv` return the ledger grouped by `day`, `channel`,
 `mode`, `model` or `route` for a date range. They ignore the channel and test
 channel filters.
+
+When a workspace or channel has a [monthly budget](#monthly-budgets), the
+Overview starts with **This month's budgets**: each budget with its spend in the
+current UTC month, the share used and whether it is used up. The panel ignores
+the filters.
+
+## Monthly budgets
+
+An administrator can cap what the assistant may spend per calendar month (UTC):
+one budget for a workspace, on **Workspaces → \<workspace\> → Defaults**, and one
+for each saved channel, on the channel's **Settings** tab. Both are optional and
+independent: a run in a channel must be under the channel's budget and under
+the workspace's. Members and guests see the budgets and this month's spend
+read-only.
+
+- **What counts.** The estimated cost of the priced agent model steps of the
+  month, as [Analytics](#analytics) computes it, without Mastra Studio. A
+  workspace's spend includes all its channels, test channels included. Steps
+  without a price, the Slack reply decider and model-backed tools add nothing.
+  Rows the agent's ledger never delivers, for example when its buffer overflows,
+  are not counted either.
+- **When it is reached.** Once the spend reaches the budget, the assistant
+  starts no new run in that scope: no mention, reply, retry, re-answer, Create
+  MR, plan or early coding handoff, CI fix, scheduled follow-up, webhook or
+  GitLab merge request mention. A mention, a reply the assistant would answer
+  and a handoff get one thread message that names the channel or the workspace;
+  a button press gets a private one, a GitLab mention a reply on the merge
+  request, and a CI watch ends with the budget as its reason. Scheduled
+  follow-ups, webhook deliveries and messages the assistant would not answer
+  stay silent. A follow-up due then is skipped (a recurring one moves to its
+  next time), and a webhook delivery is dropped; neither is retried.
+- **What still runs.** A run that started before the budget was reached
+  finishes, with its retries, review and answers to its questions, so the
+  month's spend can end above the budget. The check sees spend the settings
+  service has received, normally a few seconds behind.
+- **Freeing it.** Raising or removing the budget, or a new UTC month, lets the
+  next request start; nothing restarts. `0` stops new work at once.
+- **When the settings service cannot answer.** New work is refused as
+  unavailable, not as over budget.
+
+Each change is written to the audit log as `workspace.budget` or
+`channel.budget` with the old and new amount and changes no configuration
+version. Removing a saved channel or a workspace removes its budgets.
+
+With an API token, `GET` and `PUT /api/installations/<team>/budget` and
+`/api/installations/<team>/channels/<channel>/budget` read and set a budget.
+`PUT` takes `{"monthlyUsd": "50.00"}`, at most two decimals and at most
+1,000,000, or `null` or `""` to remove it. Both return the budget, this month's
+spend in USD, the priced coverage and whether the budget is used up.
 
 ## Workspace skills
 

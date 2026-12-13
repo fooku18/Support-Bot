@@ -811,6 +811,55 @@ describe('native startup command routing at the Socket Mode call site', () => {
     );
   });
 
+  it('says in the thread, for everyone, that a used-up budget refused a mention, reply or continue', async () => {
+    const channel =
+      'This channel has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.';
+    const workspace =
+      'This workspace has used its monthly budget. I can start new work again next month (UTC) or when an admin raises the budget.';
+    const { send, responses, postMessage, postEphemeral } = await setup();
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'channel_budget_exhausted' }, { status: 409 }),
+    );
+    await send('<@UBOT> check the build', { thread_ts: '1792940000.000001' });
+    expect(postMessage).toHaveBeenLastCalledWith({
+      channel: 'C1',
+      thread_ts: '1792940000.000001',
+      text: channel,
+    });
+    // An automatic reply the decider chose to answer.
+    responses.set('/agents/followup', () =>
+      Response.json({ error: 'workspace_budget_exhausted' }, { status: 409 }),
+    );
+    await send('Keep the exit code.', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ thread_ts: '1792940000.000001', text: workspace }),
+    );
+    // A bare `continue` of a stopped request.
+    responses.set('/agents/resume-stop', () =>
+      Response.json({ error: 'channel_budget_exhausted' }, { status: 409 }),
+    );
+    await send('<@UBOT> continue', { thread_ts: '1792940000.000001' });
+    expect(postMessage).toHaveBeenCalledTimes(3);
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ text: channel }));
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('says so in a new thread a used-up budget refused after the channel chose to answer it', async () => {
+    const { send, responses, postMessage, postEphemeral } = await setup();
+    fixtures.newThreads = true;
+    responses.set('/agents/start', () =>
+      Response.json({ error: 'workspace_budget_exhausted' }, { status: 409 }),
+    );
+    await send('checkout is down', { type: 'message' });
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        thread_ts: '1792940000.123456',
+        text: expect.stringMatching(/^This workspace has used its monthly budget\./),
+      }),
+    );
+    expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
   it('names the deploy fence and capacity on intake and keeps other unavailable responses generic', async () => {
     const { send, responses, postEphemeral } = await setup();
     responses.set('/agents/start', () =>
@@ -1382,6 +1431,17 @@ describe('native startup command routing at the Socket Mode call site', () => {
       }),
     );
     expect(calls.filter((c) => c.path === '/agents/present')).toHaveLength(1);
+    // A button press is answered to the presser alone.
+    responses.set('/agents/resume-stop', () =>
+      Response.json({ error: 'channel_budget_exhausted' }, { status: 409 }),
+    );
+    await click('U1');
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        user: 'U1',
+        text: expect.stringMatching(/^This channel has used its monthly budget\./),
+      }),
+    );
   });
 
   describe('a Create MR click', () => {
@@ -1459,6 +1519,8 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['change_stop_outstanding', /Press Try again or reply `cancel` first/],
       ['thread_requires_explicit_control', /still waits for an answer/],
       ['task_busy', /still working in this thread/],
+      ['channel_budget_exhausted', /^This channel has used its monthly budget/],
+      ['workspace_budget_exhausted', /^This workspace has used its monthly budget/],
       ['something_else', /could not be started/],
     ])('explains %s privately and presents nothing', async (code, notice) => {
       const { interact, calls, responses, postEphemeral, postMessage } = await setup();
@@ -1740,6 +1802,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ['retry_source_unavailable', /edited or deleted/],
       ['authorization_revoked', /can’t start requests/],
       ['task_busy', /still working/],
+      ['channel_budget_exhausted', /^This channel has used its monthly budget/],
       ['something_else', /could not be started again/],
     ])('explains %s privately', async (code, notice) => {
       const { interact, calls, responses, update, postEphemeral } = await setup();

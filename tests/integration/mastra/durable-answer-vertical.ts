@@ -58,6 +58,12 @@ import { transitionReply } from '../../../apps/agent/src/domain/delivery/replies
 import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
 import { recordPlanConfirmation } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
+import {
+  readRouteHandoff,
+  writeRouteHandoff,
+} from '../../../apps/agent/src/domain/sandbox/route.js';
+import { budgetRefusalText } from '../../../apps/agent/src/application/budget-check.js';
+import { CoordinatorError } from '../../../apps/agent/src/application/errors.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
 import { createNativeAgentAuthority } from '../../../apps/agent/src/application/agent-authority.js';
@@ -974,6 +980,11 @@ const stopPoller = new CiWatchPoller({
   log: stopLog,
 });
 const stopReports: string[] = [];
+/** The budget check's call from which it refuses (boundary-busy); null: never. */
+let budgetRefuseFrom: number | null = null;
+let budgetCalls = 0;
+/** The followups phase's workspace budget is used up. */
+let followupBudgetSpent = false;
 const originalRequests = new Map<string, string>();
 const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
@@ -1064,7 +1075,7 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           storageDir: stopDir,
           prepare: async (args) => {
             codingPreparations++;
-            return args.identity.rootTs === stopHandoffInput.rootTs
+            return [stopHandoffInput.rootTs, budgetRouteInput.rootTs].includes(args.identity.rootTs)
               ? { ...(await exploreCoding.prepare(args)), storageDir: stopDir }
               : undefined;
           },
@@ -1089,6 +1100,11 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           stopReports.push(notice.text);
           return { ts: baseTs + '.190000' };
         },
+        budget: async () => {
+          budgetCalls++;
+          if (budgetRefuseFrom !== null && budgetCalls >= budgetRefuseFrom)
+            throw new CoordinatorError(409, 'channel_budget_exhausted');
+        },
       }
     : {}),
   ...(phase === 'inspect-interrupted' ? { send: nativeAgentSender(slack) } : {}),
@@ -1105,6 +1121,9 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
         send: async (notice: { text: string }) => {
           followupSends.push(notice.text);
           return { ts: baseTs + '.190001' };
+        },
+        budget: async () => {
+          if (followupBudgetSpent) throw new CoordinatorError(409, 'workspace_budget_exhausted');
         },
       }
     : {}),
@@ -1293,6 +1312,12 @@ const makeInput = (text: string, rootTs: string, eventId: string) => ({
   authorBotId: null,
 });
 const stopHandoffInput = makeInput('STOP_HANDOFF', '1794740050.100047', 'stop-handoff');
+/** A route the coding run's used-up budget refuses (boundary-busy). */
+const budgetRouteInput = makeInput(
+  'STOP_HANDOFF BUDGET_ROUTE',
+  '1794740050.100090',
+  'budget-route',
+);
 const handoffReply = transitionReply('route', 'Synthetic Alt 2');
 const startAndWait = async (input: ReturnType<typeof makeInput>) => {
   const h = await service.start(input);
@@ -2734,6 +2759,65 @@ try {
       );
       return { skipped: moved.id };
     });
+    await check('used-up-budget-skips-due-followups-without-a-run', async () => {
+      const once = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_8',
+        '1794740050.100220',
+        'budget-once',
+      );
+      const recurring = makeInput(
+        'SCHEDULE_RECURRING FOLLOWUP_FACT_9',
+        '1794740050.100222',
+        'budget-recurring',
+      );
+      for (const input of [once, recurring]) {
+        const h = await service.start(input);
+        await service.result(h.runId, 'UOWNER', h.owner);
+        assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      }
+      const row = async (input: ReturnType<typeof makeInput>) =>
+        (
+          await pool.query(
+            'SELECT id, state, due_at, occurrences FROM native_agents.followups WHERE task_key=$1 ORDER BY created_at LIMIT 1',
+            [buildTaskKey(input)],
+          )
+        ).rows[0];
+      const sends = followupSends.length;
+      followupBudgetSpent = true;
+      try {
+        // Skipped, not left pending: a refused occurrence never holds a place
+        // among the due ones the next pass reads.
+        await pool.query(
+          'UPDATE native_agents.followups SET due_at=now() WHERE task_key = ANY($1::text[])',
+          [[buildTaskKey(once), buildTaskKey(recurring)]],
+        );
+        const deadline = Date.now() + 60_000;
+        while (
+          (await row(once)).state === 'pending' ||
+          (await row(recurring)).due_at <= new Date()
+        ) {
+          assert(Date.now() < deadline, 'a follow-up under a used-up budget was never skipped');
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      } finally {
+        followupBudgetSpent = false;
+      }
+      assert.equal((await row(once)).state, 'skipped');
+      const moved = await row(recurring);
+      assert.deepEqual([moved.state, moved.occurrences], ['pending', 0]);
+      assert.equal(followupSends.length, sends, 'a follow-up ran under a used-up budget');
+      const requests = await pool.query(
+        "SELECT 1 FROM native_agents.requests WHERE task_key = ANY($1::text[]) AND event_id LIKE 'followup:%'",
+        [[buildTaskKey(once), buildTaskKey(recurring)]],
+      );
+      assert.equal(requests.rowCount, 0);
+      assert(
+        infos.some((line) =>
+          /native followup skipped id=\S+ reason=workspace_budget_exhausted/.test(line),
+        ),
+      );
+      return { moved: moved.id };
+    });
   } else if (phase === 'boundary-busy') {
     await check('read-only-length-stop-survives-status-turns-and-retries-once', async () => {
       const input = makeInput(
@@ -3465,6 +3549,106 @@ try {
         }),
         /no_outstanding_stop/,
       );
+    });
+    await check('budget-refused-coding-route-posts-once-and-recovery-never-starts-it', async () => {
+      // A mention under a used-up budget is refused before admission: no
+      // request, no model call. Raised, the same event starts.
+      const mention = makeInput('A budget question', '1794740050.100088', 'budget-mention');
+      budgetRefuseFrom = budgetCalls + 1;
+      // A bare `continue` with nothing to continue keeps its private refusal.
+      await assert.rejects(service.resumeStop(mention), /no_outstanding_stop/);
+      // Neither does a delayed `continue` sent before the requester's open stop.
+      budgetRefuseFrom = null;
+      truncateNext = true;
+      const stopped = makeInput('A budget stop', '1794740050.100087', 'budget-stop');
+      const h = await service.start(stopped);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      budgetRefuseFrom = budgetCalls + 1;
+      const resume = (messageTs: string, id: string) => ({
+        ...stopped,
+        messageTs,
+        eventId: stopped.eventId + id,
+        text: 'continue',
+        canonicalText: 'continue',
+      });
+      await assert.rejects(
+        service.resumeStop(resume(stopped.messageTs, 'stale')),
+        /no_outstanding_stop/,
+      );
+      await assert.rejects(
+        service.resumeStop(resume(((Date.now() + 1) / 1000).toFixed(6), 'fresh')),
+        /channel_budget_exhausted/,
+      );
+      const calls = gatewayCalls;
+      await assert.rejects(service.start(mention), /channel_budget_exhausted/);
+      // Let anything the refusal might have started reach the model first.
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(gatewayCalls, calls, 'a refused mention reached the model');
+      const admitted = async () =>
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [
+            mention.eventId,
+          ])
+        ).rowCount;
+      assert.equal(await admitted(), 0);
+      budgetRefuseFrom = null;
+      const raised = await service.start(mention);
+      await service.result(raised.runId, 'UOWNER', raised.owner);
+      assert.equal(await admitted(), 1);
+
+      const input = budgetRouteInput;
+      const text = budgetRefusalText('channel_budget_exhausted');
+      const reports = stopReports.length;
+      // The mention passes the check; the coding run the route hands to does not.
+      budgetRefuseFrom = budgetCalls + 2;
+      const { runId } = await service.start(input);
+      const paths = workspacePaths(
+        stopDir,
+        createHash('sha256').update(buildTaskKey(input)).digest('hex'),
+      );
+      // The notice is sent before the handoff file is removed: wait for both.
+      for (let i = 0; ; i++) {
+        if (stopReports.slice(reports).includes(text) && !readRouteHandoff(paths, runId)) break;
+        assert(i < 100, 'the coding route did not end with the budget notice');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const marked = async () =>
+        (
+          await pool.query(
+            "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action='coding-route-budget-refused'",
+            [runId],
+          )
+        ).rowCount;
+      const routed = async () =>
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE event_id=$1', [
+            `coding-route:${runId}`,
+          ])
+        ).rowCount;
+      assert.equal(await marked(), 1);
+      assert.equal(await routed(), 0);
+      // A handoff file that outlived a crash, and a raised budget: recovery
+      // still starts nothing and removes the file.
+      budgetRefuseFrom = null;
+      writeRouteHandoff(paths, {
+        version: 1,
+        runId,
+        requestText: null,
+        restated: 'Change the fixture.',
+        summary: '',
+        atMs: Date.now(),
+      });
+      // Recovery covers what happened before its service started: a restart.
+      const restarted = createNativeAgentService(serviceOptions);
+      try {
+        await restarted.recoverInterrupted();
+      } finally {
+        await restarted.close();
+      }
+      assert.equal(await routed(), 0);
+      assert.equal(readRouteHandoff(paths, runId), null);
+      assert.equal(stopReports.slice(reports).filter((report) => report === text).length, 1);
+      return { runId };
     });
   } else if (phase === 'boundary-policy') {
     await check(

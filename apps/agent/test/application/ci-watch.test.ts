@@ -927,6 +927,22 @@ describe('the pipeline watch', () => {
     ]);
   });
 
+  it('ends the watch with the budget as the reason when a used-up budget refuses the fix run', async () => {
+    const p = poller();
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    admitAnswer = { outcome: 'refused', reason: 'workspace_budget_exhausted' };
+    await p.pass(hooks);
+    expect(reports).toEqual([
+      {
+        key: `${SLUG}:${A.slice(0, 12)}:refused`,
+        text: `The CI fix run for task merge request !7 (${MR_URL}) could not start: the monthly budget of this workspace is used up, so its pipeline still fails. A person must act: fix the failure, or ask an admin to raise the budget. The CI watch ends.`,
+      },
+    ]);
+    expect(watchNow()).toBeNull();
+  });
+
   it("ends the watch at once when the owner's answer delivery is unknown: one report, no fix run", async () => {
     const p = poller();
     publish(p, A);

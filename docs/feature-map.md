@@ -366,6 +366,25 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** Every tile, chart and table follows the filters, and a channel marked as a test channel leaves the default view and returns with the switch or when it is chosen.
 - **Boundaries.** Days are UTC. The cost is an estimate over priced agent model steps and names how many steps it covers. The ledger keeps rows only for its retention period. The tests check figures and markup, not the layout in a browser. [Figures](application-settings.md#analytics)
 
+### Cap what a workspace or channel may spend per month
+
+- **Ask.** Stop the assistant from starting new work in this channel once it has spent $50 this month. Why does the bot say the budget is used up? How do we free it again?
+- **Variants.** A workspace budget, a channel budget, both, `0`, a budget raised or removed, a new month, and each trigger: mention, reply, `continue`, buttons, plan and early coding handoffs, CI fix, follow-up, webhook and GitLab mention.
+- **Entry point.** In Application Settings, **Workspaces → workspace → Defaults → Monthly budget** or the channel's **Settings → Monthly budget**; with an API token, `PUT /api/installations/<team>/budget` or `/channels/<channel>/budget`. **Analytics → Overview** lists the month's budgets.
+- **Source of truth.** [Monthly budgets](application-settings.md#monthly-budgets).
+- **Prerequisites.** An administrator session or an API token, and ledger rows from the agent. The T4 scenario needs `E2E_ADMIN_TOKEN`. [T4 prerequisites](testing.md#t4)
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/budgets.test.ts test/analytics-page.test.ts` checks parsing, exact-cent comparison, the UTC month, the spend rules and the panel; `test/app.test.ts -t "budget"` covers the internal endpoint, the API, the forms, refusals for members and guests and the audit. T1 `npm test --workspace @support-agent/agent -- test/application/budget-check.test.ts test/application/webhooks.test.ts test/application/ci-watch.test.ts test/application/gitlab-mentions.test.ts` covers the lookup, its failures, and the webhook, CI watch and GitLab refusals. T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts -t "budget"` covers the thread message and the private button reply. T3 `settings` checks the sums and boundaries on PostgreSQL; T3 `application` refuses a mention before admission and a coding route once, and recovery never starts the refused route. T4 `budget.json` sets the test channel's budget to `0`, expects the one thread message and no run, and restores the budget. [Admin tests](../apps/admin/test/budgets.test.ts) · [Agent tests](../apps/agent/test/application/budget-check.test.ts) · [Adapter tests](../apps/slack/test/native-channel-commands.test.ts)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/budget.json --run --switch-mode
+  ```
+
+  **Live acceptance.** The budget changes Slack intake and task orchestration, so the gateway suite (T5) must pass on the test instance before release; until then, live acceptance is BLOCKED.
+
+- **Observable success.** Under a used-up budget no new run starts in its scope and the thread says why, naming the channel or the workspace; after the budget is raised the next mention is answered.
+- **Boundaries.** The spend is an estimate over priced agent model steps of the UTC month and lags the ledger by a few seconds; runs already running finish and can overshoot. The reply decider, model-backed tools and undelivered ledger rows are not counted. [Rules](application-settings.md#monthly-budgets)
+
 ### Wake the assistant from another system with a webhook
 
 - **Ask.** Post a summary here whenever our alerting system fires, or tell us about each new merge request another tool reports, without anyone mentioning the bot.

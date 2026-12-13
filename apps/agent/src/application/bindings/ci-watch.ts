@@ -98,6 +98,7 @@ import type { MergeRequestInputs } from '../../domain/publication/mr-status.js';
 import { literal } from '../../domain/publication/mr-digest.js';
 import { unescapeEntities } from '../../contracts/slack-message-content.js';
 import type { AssignedGitlab } from './task-completion.js';
+import { BUDGET_REFUSALS } from '../budget-check.js';
 
 /** Pipeline states that end the watch without a fix: a person's or a manual job's turn. */
 const PIPELINE_STOPPED: Record<string, string> = {
@@ -2046,6 +2047,12 @@ export class CiWatchPoller {
       throw new WatchEnd(
         'unpublished',
         `The CI fix run for ${mrOf(watch)} published no confirmed change. ${WATCH_ENDS}; a person must check the pipeline.`,
+        watch,
+      );
+    if (admission.outcome === 'refused' && BUDGET_REFUSALS.has(admission.reason))
+      throw new WatchEnd(
+        'refused',
+        `The CI fix run for ${mrOf(watch)} could not start: the monthly budget of this ${admission.reason === 'channel_budget_exhausted' ? 'channel' : 'workspace'} is used up, so its pipeline still fails. ${PERSON}: fix the failure, or ask an admin to raise the budget. ${WATCH_ENDS}.`,
         watch,
       );
     if (admission.outcome === 'refused')

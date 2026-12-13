@@ -4,6 +4,7 @@ import { MODEL_EFFORTS } from '../generated/model-catalog.js';
 import { toolReadiness, type CompiledDocument } from '../compile.js';
 import { utcDay, type CostAggregate, type CostsView } from '../costs.js';
 import { readinessMessage } from '../mcp-readiness.js';
+import { centsText, type BudgetView } from '../budgets.js';
 import type { ChannelSkillsView } from '../skills-store.js';
 import type { Listing, SlackChannel } from '../slack.js';
 import type {
@@ -1071,6 +1072,73 @@ function promptFacts(view: PromptView): Raw {
   </section>`;
 }
 
+/** USD with cents, and enough digits to show an amount under a dollar. */
+export function usd(value: number): string {
+  return value.toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: value > 0 && value < 1 ? 2 - Math.floor(Math.log10(value)) : 2,
+  });
+}
+
+/** A workspace or channel monthly budget: admins edit it, everyone else reads it. */
+function budgetCard(
+  context: PageContext,
+  action: string,
+  budget: BudgetView,
+  scope: 'workspace' | 'channel',
+): Raw {
+  const spent = usd(budget.spentMicros / 1_000_000);
+  const coverage =
+    budget.pricedSteps < budget.steps
+      ? ` ${budget.pricedSteps} of ${budget.steps} steps priced.`
+      : '';
+  return html`<section class="card" id="budget">
+    <div class="card-h">
+      <h2>${icon('analytics')}Monthly budget</h2>
+      <p>
+        Caps the estimated model cost of
+        ${scope === 'workspace' ? 'the workspace, all its channels together' : 'this channel'} per
+        calendar month (UTC); Studio is not counted. Once it is used up the assistant starts no new
+        work here and says so in the thread; work already running finishes. A new month, or a higher
+        budget, frees it again.
+      </p>
+    </div>
+    <div class="card-b stack">
+      <div class="row">
+        <span class="row-main">
+          <span class="row-title"
+            >${
+              budget.limitCents === null
+                ? `${spent} spent in ${budget.month}, no budget`
+                : `${spent} of $${centsText(budget.limitCents)} spent in ${budget.month}`
+            }${budget.exhausted ? html` <span class="badge">Used up</span>` : ''}</span
+          >
+          <span class="row-meta">Resets ${budget.resetsAt.slice(0, 10)} (UTC).${coverage}</span>
+        </span>
+      </div>
+      ${
+        context.visitor !== true
+          ? html`<form class="fields" method="post" action="${action}">
+              ${csrfField(context.csrf)}
+              <label class="field"
+                >Monthly budget in USD
+                <input
+                  name="monthlyUsd"
+                  inputmode="decimal"
+                  placeholder="No budget"
+                  value="${budget.limitCents === null ? '' : centsText(budget.limitCents)}"
+              /></label>
+              <p class="muted small">Leave empty to remove the budget. 0 stops new work at once.</p>
+              <div><button type="submit">${icon('save')}Save budget</button></div>
+            </form>`
+          : html`<p class="muted small">Only admins can change the budget.</p>`
+      }
+    </div>
+  </section>`;
+}
+
 /** The workspace defaults: instructions, model and trusted bot senders. Only admins change them. */
 export function defaultsPage(
   context: PageContext,
@@ -1078,6 +1146,7 @@ export function defaultsPage(
   model: ModelView,
   prompt: PromptView,
   names: ReadonlyMap<string, string>,
+  budget: BudgetView,
 ): string {
   const base = `/workspaces/${installation.teamId}`;
   const admin = context.visitor !== true;
@@ -1142,7 +1211,8 @@ export function defaultsPage(
               </form>`
             : ''
         }
-      </section>`,
+      </section>
+      ${budgetCard(context, `${base}/budget`, budget, 'workspace')}`,
     workspaceOptions(installation, 'defaults', `Defaults of ${teamName(installation)}`),
   );
 }
@@ -1169,6 +1239,8 @@ export interface ChannelToolsView {
   }>;
   compiled: ChannelToolAssignment | null;
   webhooks?: { rows: Webhook[]; createdUrl: string | null };
+  /** The channel's monthly budget; the Settings tab shows it. */
+  budget?: BudgetView;
   draftPrompt?: string;
 }
 
@@ -1602,6 +1674,7 @@ ${prompt}</textarea>
         <button type="submit">${icon('save')}Save changes</button>
       </div>
     </form>
+    ${view.budget === undefined ? '' : budgetCard(context, `${base}/budget`, view.budget, 'channel')}
     <section class="card" id="channel-admin">
       <div class="row">
         <div class="row-main">
@@ -1631,8 +1704,8 @@ ${prompt}</textarea>
               <div class="row-main">
                 <div class="row-title">Reset this channel</div>
                 <div class="row-meta">
-                  Turns the channel off and deletes its tools, instructions, model, webhooks and the
-                  assistant's memory of it. Admins only.
+                  Turns the channel off and deletes its tools, instructions, model, webhooks,
+                  monthly budget and the assistant's memory of it. Admins only.
                 </div>
               </div>
               ${confirmButton(

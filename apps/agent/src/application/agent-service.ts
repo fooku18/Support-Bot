@@ -64,6 +64,7 @@ import { createLoadSkillTool } from '../mastra/tools/skills.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
 import { fixConfigRefusal } from './configuration/native-configuration.js';
 import { AuthorityDenied, CoordinatorError } from './errors.js';
+import { BUDGET_HANDOFF_ACTION, BUDGET_REFUSALS, budgetRefusalText } from './budget-check.js';
 import type {
   IdentityRow,
   NativeAgentInput,
@@ -256,6 +257,14 @@ function requesterPosition(input: NativeAgentInput) {
   return (input.retryMessageTs || input.changeOf || input.reanswerOf) && input.contextThrough
     ? input.contextThrough
     : input.messageTs;
+}
+
+/** A typed `continue` must be newer than both the stop and the requester's latest message. */
+function staleResume(messageTs: string, stop: { accepted: NativeAgentInput; stopped_ts: string }) {
+  return (
+    !SLACK_TS_PATTERN.test(messageTs) ||
+    Number(messageTs) <= Math.max(Number(requesterPosition(stop.accepted)), Number(stop.stopped_ts))
+  );
 }
 
 const REANSWER_OFFER = 'reanswer-offer';
@@ -2158,6 +2167,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const steered = await steer(r, accepted.canonicalText, expectedOwner);
       if (steered) return steered;
     }
+    // A used-up monthly budget refuses new work before anything is consumed:
+    // offers, open stops and mute state stay. A run already running finishes.
+    try {
+      await options.budget?.({ teamId: safe.teamId, channelId: safe.channelId });
+    } catch (error) {
+      if (resumeStop && error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
+        // Nothing to continue, or not theirs: the refusal a resume always
+        // gets, never the budget's public one. The task lock decides later.
+        const stop = await latestStop(options.pool, r.task_key);
+        if (!stop?.open || (typeof resumeStop === 'string' && stop.run_id !== resumeStop))
+          fail('no_outstanding_stop');
+        if (
+          stop.accepted.userId !== safe.userId ||
+          (stop.accepted.authorBotId ?? null) !== safe.authorBotId
+        )
+          fail('stop_requester_required');
+        if (typeof resumeStop !== 'string' && staleResume(safe.messageTs, stop))
+          fail('no_outstanding_stop');
+      }
+      throw error;
+    }
     // Hold the segment lock before changing ownership. A busy refusal must
     // leave the current request usable and the new event eligible for retry.
     r.mcp_pins = fixRunSlug(safe.eventId)
@@ -2301,12 +2331,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         stop.accepted.userId === safe.userId &&
         (stop.accepted.authorBotId ?? null) === safe.authorBotId
       ) {
-        if (
-          typeof resumeStop !== 'string' &&
-          (!SLACK_TS_PATTERN.test(safe.messageTs) ||
-            Number(safe.messageTs) <=
-              Math.max(Number(requesterPosition(stop.accepted)), Number(stop.stopped_ts)))
-        )
+        if (typeof resumeStop !== 'string' && staleResume(safe.messageTs, stop))
           fail('no_outstanding_stop');
         if (stop.accepted.files?.length) fail('retry_requires_original_files');
         // CI fixes borrow a Slack source for authority, but their instruction is generated.
@@ -2498,6 +2523,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   async function handOffRoute(r: IdentityRow) {
     const storageDir = options.coding?.storageDir;
     const paths = storageDir ? workspacePaths(storageDir, digest(r.task_key)) : null;
+    // A route a used-up budget refused is final, also when its file outlived a crash.
+    if (
+      (
+        await options.pool.query(
+          'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
+          [r.run_id, BUDGET_HANDOFF_ACTION.route],
+        )
+      ).rowCount
+    ) {
+      if (paths) removeRouteHandoff(paths, r.run_id);
+      return;
+    }
     const handoff = paths ? readRouteHandoff(paths, r.run_id) : null;
     if (paths === null || handoff === null) {
       options.log.warn(
@@ -2528,7 +2565,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     eventId: string,
     prompt: string,
     withFiles: boolean,
-  ): Promise<'admitted' | 'cancelled' | 'refused'> {
+  ): Promise<'admitted' | 'cancelled' | 'refused' | 'budget'> {
     const send = options.send;
     if (!send) return 'refused';
     try {
@@ -2597,7 +2634,44 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       options.log.warn(
         `native ${kind === 'plan' ? 'plan handoff' : 'coding route'} refused run_id=${r.run_id} reason=${reason(error)}`,
       );
+      if (error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
+        await budgetHandoffNotice(r, kind, error.code, send);
+        return 'budget';
+      }
       return 'refused';
+    }
+  }
+  /**
+   * The thread message for a coding handoff a used-up budget refused. Its
+   * action is recorded first: it sends the message once, and for an early
+   * route it is the mark that keeps recovery from starting the route later.
+   */
+  async function budgetHandoffNotice(
+    r: IdentityRow,
+    kind: 'plan' | 'route',
+    code: string,
+    send: NonNullable<NativeAgentOptions['send']>,
+  ) {
+    const action = BUDGET_HANDOFF_ACTION[kind];
+    const text = budgetRefusalText(code);
+    const recorded = await options.pool.query(
+      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+      [r.run_id, action, r.accepted.userId, digest(text)],
+    );
+    if (!recorded.rowCount) return;
+    try {
+      await send({
+        operationId: noticeOperationId(r.run_id, action),
+        taskKey: r.task_key,
+        channel: r.accepted.channelId,
+        rootTs: r.accepted.rootTs,
+        requesterUserId: r.accepted.userId,
+        text,
+      });
+    } catch (error) {
+      options.log.warn(
+        `native notice unconfirmed run_id=${r.run_id} notice=${action} reason=${reason(error)}`,
+      );
     }
   }
   /**
@@ -2846,12 +2920,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (skipped.rowCount) options.log.info(`native followup skipped id=${id} reason=${why}`);
   }
   /**
-   * A due occurrence in a muted thread: skipped, never retried. A recurring
-   * follow-up moves to its next time while that is before its end. Only the
-   * occurrence seen (`due_at`): a pass that read the mute before an unmute
-   * moved it on never overwrites the unmute's next time.
+   * A due occurrence in a muted thread, or under a used-up budget (`why`):
+   * skipped, never retried, so it never holds a place among the due ones. A
+   * recurring follow-up moves to its next time while that is before its end.
+   * Only the occurrence seen (`due_at`): a pass that read the mute before an
+   * unmute moved it on never overwrites the unmute's next time.
    */
-  async function skipMutedOccurrence(
+  async function skipDueOccurrence(
     f: {
       id: string;
       cron: string | null;
@@ -2861,6 +2936,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       due_at: Date;
     },
     db: Pick<PoolClient, 'query'> = options.pool,
+    why = 'thread_muted',
   ) {
     const next = f.cron && nextOccurrence(f.cron, f.timezone, new Date());
     if (next && next < f.expires_at) {
@@ -2870,9 +2946,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       );
       if (moved.rowCount)
         options.log.info(
-          `native followup skipped id=${f.id} reason=thread_muted next=${next.toISOString()}`,
+          `native followup skipped id=${f.id} reason=${why} next=${next.toISOString()}`,
         );
-    } else await skipFollowup(f.id, 'thread_muted', db, f.due_at);
+    } else await skipFollowup(f.id, why, db, f.due_at);
   }
   /**
    * In an unmute's transaction (task row locked): the occurrences that came
@@ -2893,7 +2969,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         WHERE task_key=$1 AND state='pending' AND due_at <= clock_timestamp() FOR UPDATE`,
       [taskKey],
     );
-    for (const f of due.rows) await skipMutedOccurrence(f, tx);
+    for (const f of due.rows) await skipDueOccurrence(f, tx);
   }
   /**
    * Admits each due follow-up in its thread as the requester who scheduled
@@ -2949,7 +3025,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // Before the running guard: an occurrence due while muted is skipped
       // even if a run outlasts its due time and the thread is unmuted later.
       if (await threadMuted(options.pool, f.task_key)) {
-        await skipMutedOccurrence(f);
+        await skipDueOccurrence(f);
         continue;
       }
       if (running.has(digest(f.task_key))) continue;
@@ -2981,7 +3057,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         );
       } catch (error) {
         const code = error instanceof CoordinatorError ? error.code : '';
-        if (code === 'thread_muted') await skipMutedOccurrence(f);
+        if (code === 'thread_muted') await skipDueOccurrence(f);
+        else if (BUDGET_REFUSALS.has(code)) await skipDueOccurrence(f, options.pool, code);
         else if (FOLLOWUP_ENDING_REFUSALS.has(code)) await skipFollowup(f.id, code);
         else options.log.info(`native followup deferred id=${f.id} reason=${reason(error)}`);
         continue;
@@ -4203,8 +4280,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // An early route whose coding run a stop left unadmitted: the routing run
     // ended (it is no longer active here) and its handoff waits on the
     // coding store. The event ID makes a second admission a duplicate.
-    const routed = await options.pool.query<IdentityRow>(
-      `SELECT r.* FROM native_agents.requests r
+    const routed = await options.pool.query<IdentityRow & { budget_refused: boolean }>(
+      `SELECT r.*, EXISTS (SELECT 1 FROM native_agents.actions b WHERE b.run_id=r.run_id
+                             AND b.action='${BUDGET_HANDOFF_ACTION.route}') AS budget_refused
+         FROM native_agents.requests r
          JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='coding-route'
         WHERE a.created_at BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz
           AND NOT EXISTS (SELECT 1 FROM native_agents.actions x WHERE x.run_id=r.run_id AND x.action='cancel')
@@ -4215,7 +4294,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     for (const row of routed.rows) {
       if (recoveryBlocked()) return;
       if (active.has(row.run_id)) continue;
-      options.log.warn(`native interrupted coding route resumed run_id=${row.run_id}`);
+      // A route a used-up budget refused is final: only its leftover file goes.
+      if (!row.budget_refused)
+        options.log.warn(`native interrupted coding route resumed run_id=${row.run_id}`);
       await handOffRoute(row);
     }
   }

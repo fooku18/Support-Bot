@@ -94,8 +94,8 @@ instance, a tool credential or a GitLab project, so it runs fully on any
 device. Tool reads through the CLI runtime and the egress proxy are T3
 `tools`; with real services they are T5.
 
-`E2E_ADMIN_TOKEN` is still needed: `channel-settings.json` changes the test
-channel's settings through the settings service's API and is BLOCKED
+`E2E_ADMIN_TOKEN` is still needed: `channel-settings.json` and `budget.json`
+change the test channel's settings through the settings service's API and are BLOCKED
 (`missing_E2E_ADMIN_TOKEN`) without it. With the token the driver also
 unassigns any tool from the test channel for each stub scenario and restores
 the assignment afterwards. The scenario also needs two `MODEL_CATALOG` keys
@@ -131,7 +131,8 @@ stub suite.
 driver uses it to call the test settings service's API as an automation
 client: to give the test channel exactly the tools each scenario needs (see
 [tools per scenario](#tools-per-scenario)), to change the channel's settings
-in a stub step, and to restore both. `channel-settings.json` (stub) needs it.
+in a stub step, and to restore both. `channel-settings.json` and `budget.json`
+(stub) need it.
 Without it, the driver checks the channel as it is.
 
 - To create it, sign in to the **test** settings service (`ADMIN_PUBLIC_URL`
@@ -268,6 +269,7 @@ Stub suite (T4), `tests/live/scenarios/stub/`:
 | `steer.json`              | None  |                                             | A mention during a held one-step run is acknowledged with 👀; its answer names the late correction; no second answer arrives |
 | `message-lifecycle.json`  | None  |                                             | An edited mention starts nothing; a deleted held request and a deleted root get no answer                                    |
 | `channel-settings.json`   | None  | `E2E_ADMIN_TOKEN`, two `MODEL_CATALOG` keys | A disabled channel is refused; a model and prompt change take effect                                                         |
+| `budget.json`             | None  | `E2E_ADMIN_TOKEN`                           | A used-up channel budget (`0`) refuses a mention with one public notice and no run; the restored budget answers again        |
 
 Tool reads through the CLI runtime and the egress proxy have no stub
 scenario: T3 `tools` proves them with the real images against synthetic
