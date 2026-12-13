@@ -2407,48 +2407,64 @@ export async function runScenario({
   /**
    * A `!fork` step: the app's link-back after the `!fork` message in the
    * source thread (read with conversations.replies) names the new thread.
-   * Its root must be the app's top-level message whose fork metadata names
-   * the link's fork and the sender. Exactly one link-back.
+   * Both carry the fork ID the agent derives from the team, channel and
+   * `!fork` message; the root must be the app's top-level message whose
+   * fork metadata names the sender and its bot. Exactly one link-back.
    */
+  const expectedForkId = (messageTs) =>
+    createHash('sha256')
+      .update(JSON.stringify(['fork', auth.team_id, `msg:${channel}:${messageTs}`]))
+      .digest('hex')
+      .slice(0, 32);
+  const forkLinks = async (sourceRootTs, forkId) =>
+    (await threadMessages(slack, channel, sourceRootTs)).filter(
+      (m) =>
+        m.user === bot &&
+        m.metadata?.event_type === 'support_agent_fork_link' &&
+        m.metadata.event_payload?.forkId === forkId,
+    );
+  /** The fork's root as Slack holds it now, or a failure. */
+  async function forkRoot(rootTs, forkId) {
+    const root = (await threadMessages(slack, channel, rootTs)).find((m) => m.ts === rootTs);
+    const payload = root?.metadata?.event_payload;
+    if (
+      !root ||
+      root.user !== bot ||
+      (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
+      root.metadata?.event_type !== 'support_agent_fork' ||
+      payload?.forkId !== forkId ||
+      payload?.requester !== auth.user_id ||
+      (payload?.authorBotId ?? null) !== (auth.bot_id ?? null)
+    )
+      throw new LiveError('fork_root_mismatch');
+    return root;
+  }
   async function followFork(entry) {
+    const forkId = expectedForkId(entry.messageTs);
     // About a minute: 30 reads, two seconds apart.
     for (let read = 1; ; read++) {
-      const links = (await threadMessages(slack, channel, entry.rootTs)).filter(
-        (m) =>
-          m.user === bot &&
-          Number(m.ts) > Number(entry.messageTs) &&
-          m.metadata?.event_type === 'support_agent_fork_link',
-      );
+      const links = await forkLinks(entry.rootTs, forkId);
       if (links.length > 1) throw new LiveError('fork_linked_twice');
       if (links.length === 1) {
         const link = links[0];
-        const forkId = link.metadata.event_payload?.forkId;
-        const target = /\/archives\/([CG][A-Z0-9]+)\/p(\d+)(\d{6})>/.exec(String(link.text ?? ''));
-        if (!target || target[1] !== channel || typeof forkId !== 'string')
-          throw new LiveError('fork_link_unreadable');
-        const forkRoot = `${target[2]}.${target[3]}`;
-        const root = (await threadMessages(slack, channel, forkRoot)).find(
-          (m) => m.ts === forkRoot,
+        const target = /\/archives\/([CG][A-Z0-9]+)\/p(\d+)(\d{6})[>|?]/.exec(
+          String(link.text ?? ''),
         );
-        if (
-          !root ||
-          root.user !== bot ||
-          (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
-          root.metadata?.event_type !== 'support_agent_fork' ||
-          root.metadata.event_payload?.forkId !== forkId ||
-          root.metadata.event_payload?.requester !== auth.user_id
-        )
-          throw new LiveError('fork_root_mismatch');
-        return {
-          rootTs: forkRoot,
-          linkTs: link.ts,
-          forkId,
-          sha256: hash(String(root.text ?? '')),
-        };
+        if (!target || target[1] !== channel) throw new LiveError('fork_link_unreadable');
+        const rootTs = `${target[2]}.${target[3]}`;
+        const root = await forkRoot(rootTs, forkId);
+        return { rootTs, linkTs: link.ts, forkId, sha256: hash(String(root.text ?? '')) };
       }
       if (read >= 30) throw new LiveError('fork_link_missing');
       await delay(2000);
     }
+  }
+  /** A followed fork still has its one link-back and its saved root. */
+  async function recheckFork(entry) {
+    const links = await forkLinks(entry.sourceRootTs, entry.fork.forkId);
+    if (links.length !== 1) throw new LiveError('fork_linked_twice');
+    if (links[0].ts !== entry.fork.linkTs) throw new LiveError('fork_link_changed');
+    await forkRoot(entry.fork.rootTs, entry.fork.forkId);
   }
   /** Edits or deletes the sender's own message of an earlier step (stub only).
    * The message's timestamp and hash are recorded before the change. */
@@ -3182,6 +3198,7 @@ export async function runScenario({
     for (const [index, value] of scenario.steps.entries()) {
       if (signal?.aborted) throw interrupted();
       rootTs = await step(value, rootTs, index);
+      if (value.fork) await recheckFork(report.attempts[index]);
     }
     if (signal?.aborted) throw interrupted();
     if (scenario.isolation) await step(scenario.isolation, undefined, scenario.steps.length);
@@ -3205,6 +3222,8 @@ export async function runScenario({
   if (report.channelSettings?.restored === false)
     throw new LiveError('channel_settings_restore_unconfirmed');
   if (failure) throw failure;
+  // A fork's link-back and root once more: a late second link-back fails.
+  for (const attempt of report.attempts.filter((a) => a.fork)) await recheckFork(attempt);
   // Recheck every delivered operation once more for late duplicates or edits.
   // A question, held or cancel attempt has no answer; a resumed run delivers once.
   const answered = report.attempts.filter((a) => a.answer);

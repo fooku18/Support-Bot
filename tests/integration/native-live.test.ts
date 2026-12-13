@@ -1948,8 +1948,12 @@ function fakeWorld(
     commands?: 'run' | 'silent' | 'unmuted';
     /** A used-up budget that refuses without its notice (`silent`) or answers anyway (`ignored`). */
     budget?: 'silent' | 'ignored';
-    /** A broken `!fork`: no link-back, two link-backs, or a root for another sender. */
-    fork?: 'unlinked' | 'twice' | 'foreign';
+    /**
+     * A broken `!fork`: no link-back, two link-backs, a second link-back
+     * only after the next message (`late`), a root for another sender or
+     * without the sender's bot (`botless`), or another fork's ID (`other`).
+     */
+    fork?: 'unlinked' | 'twice' | 'late' | 'foreign' | 'botless' | 'other';
   } = {},
 ) {
   let seq = 0,
@@ -1958,6 +1962,8 @@ function fakeWorld(
   /** Threads `!mute` silenced; a mentioned request unmutes. */
   const muted = new Set<string>();
   const statusLines: Array<{ root: string; due: number; line: Record<string, unknown> }> = [];
+  /** `!fork` link-backs that arrive with the next message. */
+  const lateLinks: Array<() => void> = [];
   // The app's thread memory: prompts and full answers as they were admitted.
   const memory = new Map<string, string[]>();
   const state = new Map<string, Record<string, unknown> | null>();
@@ -2062,6 +2068,7 @@ function fakeWorld(
         return { ok: true, ts: body.ts };
       }
       if (method !== 'chat.postMessage') throw Error(`unexpected ${method}`);
+      lateLinks.splice(0).forEach((add) => add());
       const ts = `${++seq}.1`,
         root = String(body.thread_ts ?? ts),
         text = String(body.text);
@@ -2125,7 +2132,13 @@ function fakeWorld(
         // The agent's `!fork`: a new top-level root for the sender, the answer
         // in its thread from the source thread's memory, and a link-back.
         const forkRoot = `${++seq}.000001`,
-          forkId = 'f'.repeat(32);
+          forkId =
+            options.fork === 'other'
+              ? 'f'.repeat(32)
+              : createHash('sha256')
+                  .update(JSON.stringify(['fork', 'TTEST', `msg:CTEST:${ts}`]))
+                  .digest('hex')
+                  .slice(0, 32);
         const forked: Array<Record<string, unknown>> = [
           {
             ts: forkRoot,
@@ -2136,7 +2149,7 @@ function fakeWorld(
               event_payload: {
                 forkId,
                 requester: options.fork === 'foreign' ? 'UOTHER' : 'USENDER',
-                authorBotId: 'BSENDER',
+                ...(options.fork === 'botless' ? {} : { authorBotId: 'BSENDER' }),
               },
             },
           },
@@ -2180,6 +2193,8 @@ function fakeWorld(
         };
         if (options.fork !== 'unlinked') messages.push({ ts: `${++seq}.8`, ...link });
         if (options.fork === 'twice') messages.push({ ts: `${++seq}.8`, ...link });
+        if (options.fork === 'late')
+          lateLinks.push(() => messages.push({ ts: `${++seq}.8`, ...link }));
         return { ts, channel: 'CTEST' };
       }
       if (muted.has(root)) {
@@ -2579,8 +2594,17 @@ describe('stub-suite steps', () => {
     await expect(run(fakeWorld({ answer: stubReply, fork: 'twice' }))).rejects.toThrow(
       'fork_linked_twice',
     );
-    await expect(run(fakeWorld({ answer: stubReply, fork: 'foreign' }))).rejects.toThrow(
-      'fork_root_mismatch',
+    // A second link-back that arrives later fails at completion.
+    await expect(run(fakeWorld({ answer: stubReply, fork: 'late' }))).rejects.toThrow(
+      'fork_linked_twice',
+    );
+    for (const broken of ['foreign', 'botless'] as const)
+      await expect(run(fakeWorld({ answer: stubReply, fork: broken }))).rejects.toThrow(
+        'fork_root_mismatch',
+      );
+    // A link-back for another fork than this `!fork` message's is none of its own.
+    await expect(run(fakeWorld({ answer: stubReply, fork: 'other' }))).rejects.toThrow(
+      'fork_link_missing',
     );
   });
 
