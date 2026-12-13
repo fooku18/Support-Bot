@@ -2229,9 +2229,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (expectedOwner && !channel.autoReplies) fail('automatic_replies_disabled');
     // `!mute`: no unprompted reply. Checked again under the task row's lock.
     if (expectedOwner && (await threadMuted(options.pool, r.task_key))) fail('thread_muted');
-    // A fork's root is a new thread too; `newThread` stays false for it, as
-    // its run is no automatic one and its thread has no phase yet.
-    if ((newThread || fork) && !channel.newThreads) fail('new_threads_disabled');
+    // Only unmentioned top-level posts need the channel's new-thread setting.
+    // A fork is a request its sender asked for, like a mention, so it never
+    // does; `newThread` stays false for it.
+    if (newThread && !channel.newThreads) fail('new_threads_disabled');
     const role = (phase: RunPhase) => resolveChannelModel(admissionConfig, { ...safe, phase });
     const threadPhase = async (tx: PoolClient): Promise<RunPhase | undefined> => {
       if ((channel.codingModelKey === null && channel.planningModelKey === null) || newThread)
