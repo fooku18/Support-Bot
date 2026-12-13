@@ -4244,8 +4244,13 @@ try {
       // Supplied optional values have their type.
       for (const body of [{ timeZone: 5 }, { actionToken: {} }])
         await assert.rejects(fork(command, 'admit', body), /invalid_input/);
+      // A fork is admitted also where the channel doesn't answer every new
+      // thread: that setting covers only unmentioned top-level posts.
       threadReads.length = 0;
-      const h = await fork(command, 'admit', { timeZone: 'Europe/Berlin' });
+      newThreads = false;
+      const h = await fork(command, 'admit', { timeZone: 'Europe/Berlin' }).finally(() => {
+        newThreads = true;
+      });
       assert.equal(((await service.result(h.runId, 'UOWNER', h.owner)) as any).uncertain, false);
       assert.deepEqual(threadReads, [null]);
       assert.equal(count('FORK_PROMPT <b> & c'), 1);
@@ -4366,38 +4371,6 @@ try {
           ])
         ).rowCount,
         0,
-      );
-
-      // A channel without new threads: the fork's own request is refused for
-      // good before any run, so the adapter marks the fork and deletes the root.
-      const closed = at('100336');
-      await fork(closed, 'record', { text, hasFiles: false });
-      const closedRoot = ts('100338');
-      await fork(closed, 'root', { destinationRootTs: closedRoot });
-      const closedCalls = gatewayCalls;
-      newThreads = false;
-      try {
-        await assert.rejects(fork(closed, 'admit'), /new_threads_disabled/);
-      } finally {
-        newThreads = true;
-      }
-      assert.equal(gatewayCalls, closedCalls);
-      assert.equal(
-        (
-          await pool.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1', [
-            buildTaskKey(makeInput('', '1794740074.100338', '')),
-          ])
-        ).rowCount,
-        0,
-      );
-      assert.deepEqual(
-        await fork(closed, 'fail', { phase: 'mark', code: 'new_threads_disabled' }),
-        {
-          outcome: 'marked',
-          code: 'new_threads_disabled',
-          rootTs: closedRoot,
-          cleared: false,
-        },
       );
 
       // A root found by the history search that already holds an ordinary
