@@ -61,7 +61,10 @@ Where the application keeps its own mechanism instead of a Mastra feature:
   telemetry, with one exception: `forks.prompt` keeps the prompt of a
   [`!fork`](channel-commands.md#fork), so Retry, Resume and a re-answer of the
   fork's first request can use it in full (the new thread's root shows only an
-  excerpt). It is used only while the `!fork` message stands unedited. Mastra memory keeps each thread's input and response messages,
+  excerpt). The first request uses it even if the `!fork` message was edited
+  before it started; Retry, Resume and re-answer use it only while that
+  message stands unedited. Rows of failed and unfinished forks stay, as
+  [Fork](channel-commands.md#fork) describes. Mastra memory keeps each thread's input and response messages,
   including tool results, in `framework` for the 40-message history, and
   `deliveries.text` keeps the answer.
 
@@ -449,9 +452,10 @@ the archive. An arbitrary stale backup is not safe to replay external writes.
 
 Back up the whole dedicated `native_answer` database. Mastra owns `framework`,
 including messages, threads, durable snapshots and memory/run ownership fences.
-Keep all `native_agents` tables: `tasks`, `requests` (including input
-provenance), `actions`, `deliveries`, `publications`, `followups`,
-`merge_requests`, `forks` and `schema_migrations`.
+Keep every `native_agents` table, for example `tasks`, `requests` (including
+input provenance), `actions`, `deliveries`, `publications`, `followups`,
+`merge_requests`, `thread_state`, `gitlab_mentions`, `forks` and
+`schema_migrations`: dump the whole schema, not a list of tables.
 Preserve schema comments, ownership, constraints and table/column/database ACLs.
 Do not select individual framework tables or reconstruct framework state.
 

@@ -78,11 +78,19 @@ image and reconcile it there. Preserve the watch files.
 
 Migration `0014-forks` only adds `native_agents.forks`, so the previous
 image runs on the migrated store and ignores the table. It does not know a
-fork's root: a run anchored on one (the fork's own request, and Retry,
-Resume or a re-answer of it) fails its authority check, because the root is
-the app's message, not the requester's. Later requests in a forked thread
-and every other thread work as before, without the source background. The
-previous image treats `!fork` as an unknown command and answers with usage.
+fork's root. A request is anchored on the root when its Slack source is the
+root itself: its stored message timestamp is the root's and the root is the
+app's message, not the requester's. Every such run fails its authority
+check on the previous image, for example:
+
+- the fork's own first request, its Retry, Resume and re-answer;
+- a scheduled follow-up the first request set up;
+- Create MR on the first request's answer.
+
+A request whose source is a person's own message in the forked thread, also
+a typed `retry` there, keeps working, without the source background. Other
+threads are unaffected. The previous image treats `!fork` as an unknown
+command and answers with usage.
 
 ## 3. Backup and restore
 

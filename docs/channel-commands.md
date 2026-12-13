@@ -123,11 +123,13 @@ first request of each model conversation in the new thread (also after
 `!restart` or a model change) gets the source thread's messages before the
 `!fork` message as untrusted background, read with the sender's access;
 files of the source thread are not attached. GitLab mention and CI fix runs
-in the new thread get no background. Retry, Resume and a re-answer of the
-fork's first request use the full prompt, not the excerpt, and fail when the
-`!fork` message was edited or deleted since. The root's app-written Slack
-metadata ties it to the sender: a message with that metadata from a person
-or another app is no fork root.
+in the new thread get no background. The fork's first request uses the
+prompt stored when the bot first took the `!fork` message, also if the
+message was edited before the request started. Retry, Resume and a
+re-answer of that request use the stored full prompt, not the excerpt, and
+are refused when the `!fork` message was edited or deleted since. The
+root's app-written Slack metadata ties it to the sender: a message with that
+metadata from a person or another app is no fork root.
 
 Every refusal is private (`chat.postEphemeral` to the sender, in the thread
 when sent in one), and nothing public is posted:
@@ -151,6 +153,14 @@ root and the link-back by their metadata, and posts neither twice. A
 redelivered `!fork` creates no second root, run or link-back; a new `!fork`
 message is always a new fork.
 
+The agent keeps a row in `native_agents.forks` for every fork it recorded,
+finished or not, with the prompt, the source thread, the root and the
+outcome: a failed fork keeps its refusal code and, after its root was
+deleted, the time of the deletion, so requests in that thread stay refused.
+Rows are never deleted, like the store's task and request records.
+A `!fork` refused before it was recorded (a hint, a used-up budget, no
+access) leaves no row.
+
 When Slack stops redelivering before the fork finished (the agent or Slack
 stayed unavailable through Slack's retries), the fork stays as far as it
 got. These tails are accepted, best effort:
@@ -161,6 +171,10 @@ got. These tails are accepted, best effort:
   request without source background;
 - a definite refusal whose root deletion did not finish: the root stays, and
   requests in it are refused silently;
+- a second root, posted by an attempt that lost a race for the same fork
+  (only when two attempts at one `!fork` run at once): it is kept and
+  logged, never deleted, and a mention there starts an ordinary request
+  without source background;
 - an admitted request without its link-back in the source thread;
 - a redelivery the receiver drops because the sender has left the channel or
   is no longer a trusted sender.
