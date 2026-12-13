@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { admitModelRequest } from '../../../src/integrations/providers/request-budget.js';
+import { NATIVE_INPUT_BYTES } from '../../../src/domain/files/native-inputs.js';
 
 const request = (blocks: unknown[]) =>
   Buffer.from(JSON.stringify({ messages: [{ role: 'user', content: blocks }], max_tokens: 32000 }));
@@ -35,7 +36,7 @@ it('admits only bounded inline text documents when the native answer caller enab
   for (const source of [
     { type: 'url', media_type: 'text/plain', url: 'https://arbitrary.invalid' },
     { type: 'base64', media_type: 'application/pdf', data: 'abc' },
-    { type: 'text', media_type: 'text/plain', data: 'x'.repeat(200 * 1024 + 1) },
+    { type: 'text', media_type: 'text/plain', data: 'x'.repeat(NATIVE_INPUT_BYTES + 1) },
   ])
     expect(() => admitModelRequest(request([{ type: 'document', source }]), true)).toThrow(
       'model_request_document',

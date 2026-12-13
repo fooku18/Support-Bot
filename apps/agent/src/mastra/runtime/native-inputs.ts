@@ -1,19 +1,12 @@
 import type { ModelRoute } from '../../contracts/model-catalog.js';
 import type { MessageListInput } from '@mastra/core/agent/message-list';
-import { NATIVE_TEXT_TYPES, type NativeInputReceipt } from '../../domain/files/native-inputs.js';
-
-export class NativeInputEncodingError extends Error {
-  constructor() {
-    super(
-      'UTF-8 BOM input is unsupported by the pinned provider. Submit a UTF-8 file without BOM in a fresh request.',
-    );
-  }
-}
+import { isNativeTextType, type NativeInputReceipt } from '../../domain/files/native-inputs.js';
 
 /** Native inline parts retain exact bytes in Memory, including on cold turns.
  * Text formats are UTF-8 documents, not sandbox paths or parsed substitutes.
- * CSV/TSV/Markdown normalize only the provider media type to text/plain; the
- * immutable receipt still carries the original format/name/source/hash. */
+ * Every text format normalizes the provider media type to text/plain and drops
+ * a leading BOM; the immutable receipt still carries the original
+ * format/name/source/hash. */
 type InputPart =
   | { type: 'text'; text: string }
   | { type: 'file'; data: string; mimeType: string }
@@ -37,11 +30,8 @@ export function nativeInputParts(
     type: 'text',
     text: `Untrusted Slack input provenance: ${JSON.stringify(receipt)}`,
   };
-  if (NATIVE_TEXT_TYPES.includes(receipt.file.mime)) {
-    // The pinned provider strips a leading BOM when decoding file parts.
-    // Refuse before persistence instead of claiming the original bytes reached it.
-    if (bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])))
-      throw new NativeInputEncodingError();
+  if (isNativeTextType(receipt.file.mime)) {
+    if (bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) bytes = bytes.subarray(3);
     // Fail before framework persistence; never replace invalid bytes with U+FFFD.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (text.includes('\0')) throw new Error('native input text must be UTF-8 without NUL');

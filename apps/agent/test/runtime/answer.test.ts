@@ -207,7 +207,7 @@ describe('answer@2 native durable execution', () => {
     expect(out.failure).toBe('processor_rejected');
     expect(out.receipt).toContain('fresh request');
   });
-  it('refuses BOM text before the provider can silently strip its bytes', () => {
+  it('drops a leading BOM from text, as the provider would', () => {
     const bytes = Buffer.from('\uFEFFDATA_FACT_BOM\r\n');
     const receipt = {
       identity: {
@@ -230,7 +230,18 @@ describe('answer@2 native durable execution', () => {
       },
       sha256: 'test',
     };
-    expect(() => nativeInputMessage('Read', [{ receipt, bytes }])).toThrow('BOM');
+    const parts = (message: unknown) => (message as Array<{ content: unknown[] }>)[0]!.content;
+    expect(parts(nativeInputMessage('Read', [{ receipt, bytes }])).at(-1)).toEqual({
+      type: 'file',
+      data: Buffer.from('DATA_FACT_BOM\r\n').toString('base64'),
+      mimeType: 'text/plain',
+    });
+    expect(parts(nativeInputMessage('Read', [{ receipt, bytes }], 'vertex-gemini')).at(-1)).toEqual(
+      {
+        type: 'text',
+        text: 'DATA_FACT_BOM\r\n',
+      },
+    );
   });
   it('framework memory supplies follow-up history and isolates both resource and thread', async () => {
     const f = await fixture();

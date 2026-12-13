@@ -1,7 +1,6 @@
 import { decideMention, type BotIdentity, type MentionEvent } from './intake.js';
 import { postMessage, type QuestionChoices, type SlackDeps } from './slackclient.js';
 import { fileDescriptors } from './file-descriptors.js';
-import { nativeInputFiles } from './generated/native-inputs.js';
 import { longAnswerMessage, type AnswerFileReceipt } from './generated/long-answer.js';
 import { botUserMention, flattenMessageContent } from './generated/slack-message-content.js';
 
@@ -119,10 +118,7 @@ export function createNativeAgentAdapter(options: {
       const decision = decideMention(event, options.identity);
       if (decision.kind !== 'accept') throw new Error('Mention identity refused');
       const accepted = decision.request;
-      const files = nativeInputFiles(
-        fileDescriptors(event.files, accepted.messageTs),
-        accepted.messageTs,
-      );
+      const files = fileDescriptors(event.files, accepted.messageTs);
       const timeZone = accepted.authorBotId ? undefined : await requesterTimeZone(accepted.userId);
       return call(expectedOwner ? 'followup' : 'start', {
         ...accepted,
