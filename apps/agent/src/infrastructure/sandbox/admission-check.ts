@@ -5,13 +5,15 @@
  * account: a control pod and claim rendered from the loaded templates exactly
  * as an acquire renders them, and negative cases that each change one
  * property. The controls must be admitted, every negative refused by
- * admission. Nothing is persisted; the step then reads each name once to
- * prove it.
+ * admission. Nothing is persisted; the step then reads each admitted name
+ * once to prove it.
  *
  * Each case gets a fresh random workspace name, so it never meets the check's
  * own sandbox or another case. The caps it exceeds are the template's own:
  * the sandbox container's CPU and memory limits and the claim's storage
- * request, which the deployment's policy uses as its caps.
+ * request, which the deployment's policy uses as its caps. Each over-cap case
+ * is the smallest step above its cap (1m CPU, 1 byte), so a cap raised by
+ * even that much admits it.
  */
 import { randomBytes } from 'node:crypto';
 import { KubeApiError } from './kube-client.js';
@@ -98,42 +100,74 @@ export function classifyAdmission(error: unknown): { outcome: AdmissionOutcome; 
 
 // ---- quantities ---------------------------------------------------------------
 
-const SUFFIXES: Record<string, number> = {
-  '': 1,
-  m: 1e-3,
-  k: 1e3,
-  M: 1e6,
-  G: 1e9,
-  T: 1e12,
-  P: 1e15,
-  Ki: 2 ** 10,
-  Mi: 2 ** 20,
-  Gi: 2 ** 30,
-  Ti: 2 ** 40,
-  Pi: 2 ** 50,
+/**
+ * The Kubernetes quantity syntax: `<sign><number><suffix>`, where the number
+ * is `5`, `5.`, `5.25` or `.25` and the suffix is a binary one (`Ki` to `Ei`),
+ * a decimal exponent (`e3`, `E-2`) or a decimal SI one (`n`, `u`, `m`, none,
+ * `k`, `M`, `G`, `T`, `P`, `E`). A lone `E` is exa; `E` with digits is an
+ * exponent.
+ */
+const QUANTITY =
+  /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+)|(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E))?$/;
+/** Each decimal suffix's power of ten. */
+const DECIMAL_SI: Record<string, number> = {
+  n: -9,
+  u: -6,
+  m: -3,
+  '': 0,
+  k: 3,
+  M: 6,
+  G: 9,
+  T: 12,
+  P: 15,
+  E: 18,
 };
-const QUANTITY = /^(\d+(?:\.\d+)?|\.\d+)(m|k|M|G|T|P|Ki|Mi|Gi|Ti|Pi)?$/;
-const GI = 2 ** 30;
-const MI = 2 ** 20;
+/** Each binary suffix's power of two. */
+const BINARY_SI: Record<string, number> = { Ki: 10, Mi: 20, Gi: 30, Ti: 40, Pi: 50, Ei: 60 };
+/** No cap needs a power of ten beyond this; it bounds the arithmetic. */
+const MAX_EXPONENT = 64;
 
-/** A Kubernetes quantity (`8`, `500m`, `12Gi`, `20G`) in base units; null if unreadable. */
-export function parseQuantity(value: unknown): number | null {
+/** A quantity in base units (cores, bytes), exactly: `numerator / denominator`. */
+export interface Quantity {
+  numerator: bigint;
+  denominator: bigint;
+}
+
+/**
+ * A Kubernetes quantity (`8`, `500m`, `12Gi`, `20G`, `20e9`, `1.5`) in base
+ * units, exactly; null if it is not one, or negative (no cap is).
+ */
+export function parseQuantity(value: unknown): Quantity | null {
   const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value : '';
-  const match = QUANTITY.exec(text.trim());
+  const match = QUANTITY.exec(text);
   if (!match) return null;
-  return Number(match[1]) * SUFFIXES[match[2] ?? '']!;
+  const [, sign, number, exponent, suffix = ''] = match;
+  const [whole, fraction = ''] = number!.split('.');
+  let numerator = BigInt(`${whole}${fraction}`);
+  let denominator = 10n ** BigInt(fraction.length);
+  if (sign === '-' && numerator !== 0n) return null;
+  if (suffix in BINARY_SI) {
+    numerator *= 2n ** BigInt(BINARY_SI[suffix]!);
+  } else {
+    const power = exponent === undefined ? DECIMAL_SI[suffix]! : Number(exponent);
+    if (Math.abs(power) > MAX_EXPONENT) return null;
+    if (power >= 0) numerator *= 10n ** BigInt(power);
+    else denominator *= 10n ** BigInt(-power);
+  }
+  return { numerator, denominator };
 }
 
-/** One CPU more than `cap`, in millicores. */
-const overCpu = (cap: number) => `${Math.ceil(cap * 1000) + 1000}m`;
+/** The smallest whole number of `1 / perUnit` base units above `cap`. */
+const above = (cap: Quantity, perUnit: bigint) => (cap.numerator * perUnit) / cap.denominator + 1n;
 
-/** One GiB more than `cap` bytes. */
-function overBytes(cap: number): string {
-  const bytes = Math.ceil(cap) + GI;
-  if (bytes % GI === 0) return `${bytes / GI}Gi`;
-  if (bytes % MI === 0) return `${bytes / MI}Mi`;
-  return String(bytes);
-}
+/**
+ * The smallest CPU above `cap` a pod can ask for: one millicore more
+ * (`8` → `8001m`).
+ */
+export const overCpu = (cap: Quantity) => `${above(cap, 1000n)}m`;
+
+/** The smallest size above `cap`: one byte more (`12Gi` → `12884901889`). */
+export const overBytes = (cap: Quantity) => String(above(cap, 1n));
 
 /** The caps the template sets: the sandbox container's limits and the claim's size. */
 function templateCaps(rendered: { pod: Json; claim: Json }) {
@@ -187,7 +221,7 @@ function admissionCases(target: AdmissionTarget): {
     kind: AdmissionKind,
     what: string,
     value: unknown,
-    build: (cap: number) => AdmissionCase,
+    build: (cap: Quantity) => AdmissionCase,
   ): AdmissionCase => {
     const cap = parseQuantity(value);
     return cap === null

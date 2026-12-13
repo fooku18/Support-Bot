@@ -103,13 +103,15 @@ export type AdmissionPolicy = (
 /** The webhook name the fake's admission refusals carry. */
 export const POLICY_WEBHOOK = 'validate.policy.example.com';
 
-const GI = 2 ** 30;
 const QUANTITY = /^(\d+)(m|Mi|Gi)?$/;
-/** The few quantity forms the fixtures use: cores, millicores, MiB, GiB. */
-function quantity(value: unknown): number {
+/**
+ * The few quantity forms the fixtures and the check use (cores, millicores,
+ * bytes, MiB, GiB), in thousandths of a base unit so a comparison is exact.
+ */
+function milli(value: unknown): number {
   const match = QUANTITY.exec(String(value ?? ''));
   if (!match) return Number.NaN;
-  const unit = { m: 1e-3, Mi: 2 ** 20, Gi: GI }[match[2] ?? ''] ?? 1;
+  const unit = { m: 1, Mi: 2 ** 20 * 1000, Gi: 2 ** 30 * 1000 }[match[2] ?? ''] ?? 1000;
   return Number(match[1]) * unit;
 }
 
@@ -117,27 +119,28 @@ function quantity(value: unknown): number {
  * A synthetic version of the deployment's sandbox policy: a pod must use the
  * runtime class, mount no Secret but the allowed ones, and stay within the
  * CPU and memory caps; a claim stays within the storage cap and starts empty.
+ * The caps are quantities.
  */
 export function sandboxPolicy(
   options: {
     runtimeClass?: string;
     secrets?: string[];
-    cpu?: number;
-    memoryGi?: number;
-    storageGi?: number;
+    cpu?: string;
+    memory?: string;
+    storage?: string;
   } = {},
 ): AdmissionPolicy {
   const {
     runtimeClass = 'gvisor',
     secrets = ['sandbox-docker-config'],
-    cpu = 8,
-    memoryGi = 12,
-    storageGi = 20,
+    cpu = '8',
+    memory = '12Gi',
+    storage = '20Gi',
   } = options;
   return (resource, body) => {
     const spec = body.spec ?? {};
     if (resource === 'persistentvolumeclaims') {
-      if (quantity(spec.resources?.requests?.storage) > storageGi * GI)
+      if (milli(spec.resources?.requests?.storage) > milli(storage))
         return 'the claim exceeds the storage cap';
       if (spec.dataSource || spec.dataSourceRef) return 'a claim must start empty';
       return null;
@@ -146,8 +149,8 @@ export function sandboxPolicy(
     if ((spec.volumes ?? []).some((v: Json) => v.secret && !secrets.includes(v.secret.secretName)))
       return 'the pod mounts a Secret that is not allowed';
     for (const c of spec.containers ?? []) {
-      if (quantity(c.resources?.limits?.cpu) > cpu) return 'the pod exceeds the CPU cap';
-      if (quantity(c.resources?.limits?.memory) > memoryGi * GI)
+      if (milli(c.resources?.limits?.cpu) > milli(cpu)) return 'the pod exceeds the CPU cap';
+      if (milli(c.resources?.limits?.memory) > milli(memory))
         return 'the pod exceeds the memory cap';
     }
     return null;

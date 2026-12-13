@@ -2014,15 +2014,21 @@ agent's sandboxes or another case:
 | control claim                                | admitted | none                                                                                  |
 | pod without runtimeClassName                 | refused  | `runtimeClassName` removed                                                            |
 | pod with a Secret volume not in the template | refused  | a volume of a Secret with a random name, mounted read-only in the `sandbox` container |
-| pod over the CPU cap                         | refused  | the `sandbox` container's CPU limit one CPU above the template's                      |
-| pod over the memory cap                      | refused  | the `sandbox` container's memory limit 1 GiB above the template's                     |
-| claim over the storage cap                   | refused  | the storage request 1 GiB above the template's                                        |
+| pod over the CPU cap                         | refused  | the `sandbox` container's CPU limit 1m above the template's (`8` → `8001m`)           |
+| pod over the memory cap                      | refused  | the `sandbox` container's memory limit 1 byte above the template's                    |
+| claim over the storage cap                   | refused  | the storage request 1 byte above the template's (`20Gi` → `21474836481`)              |
 | claim with a dataSource                      | refused  | a `dataSource` that clones another (random) workspace's claim                         |
 
 The caps are the template's own: the `sandbox` container's `limits.cpu` and
 `limits.memory` and the claim's `requests.storage`, which the deployment's
-policy uses as its caps. A template without one of them fails that case
-before anything is sent.
+policy uses as its caps. The step reads them in the full Kubernetes quantity
+syntax (`8`, `1.5`, `500m`, `12Gi`, `20G`, `20e9`) and exactly, without
+rounding. Each over-cap case is the smallest step above its cap that the API
+server keeps: 1m of CPU, 1 byte of memory or storage, written as millicores or
+plain bytes. A policy whose cap was raised by even that much admits the case,
+and the step fails. Only the limit or the size changes, so the pod's requests
+stay within its limits. A template without one of these caps, or with one
+that is not a non-negative quantity, fails that case before anything is sent.
 
 Each answer is one of:
 

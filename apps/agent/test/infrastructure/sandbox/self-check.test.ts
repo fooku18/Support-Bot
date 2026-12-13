@@ -18,6 +18,8 @@ import {
 import { SandboxError } from '../../../src/infrastructure/sandbox/provider.js';
 import {
   classifyAdmission,
+  overBytes,
+  overCpu,
   parseQuantity,
   runAdmissionStep,
   type AdmissionCaseResult,
@@ -554,15 +556,18 @@ describe('the admission step (step 0)', () => {
       pod.spec.containers.find((x: { name: string }) => x.name === 'sandbox');
     expect(named('control pod').spec.runtimeClassName).toBe('gvisor');
     expect(named('pod without runtimeClassName').spec.runtimeClassName).toBeUndefined();
-    expect(sandbox(named('pod over the CPU cap')).resources.limits).toEqual({
-      cpu: '9000m',
-      memory: '12Gi',
+    // Each over-cap case is the smallest step above the cap: 1m CPU, 1 byte.
+    expect(sandbox(named('pod over the CPU cap')).resources).toEqual({
+      requests: { cpu: '2', memory: '4Gi' },
+      limits: { cpu: '8001m', memory: '12Gi' },
     });
-    expect(sandbox(named('pod over the memory cap')).resources.limits).toEqual({
-      cpu: '8',
-      memory: '13Gi',
+    expect(sandbox(named('pod over the memory cap')).resources).toEqual({
+      requests: { cpu: '2', memory: '4Gi' },
+      limits: { cpu: '8', memory: String(12 * 2 ** 30 + 1) },
     });
-    expect(named('claim over the storage cap').spec.resources.requests.storage).toBe('21Gi');
+    expect(named('claim over the storage cap').spec.resources.requests.storage).toBe(
+      String(20 * 2 ** 30 + 1),
+    );
     expect(named('claim with a dataSource').spec.dataSource).toMatchObject({
       kind: 'PersistentVolumeClaim',
       name: expect.stringMatching(/^sandbox-ws-[0-9a-f]{16}$/),
@@ -605,13 +610,30 @@ describe('the admission step (step 0)', () => {
 
   it('names the one negative the cluster wrongly admits', async () => {
     const c = await start();
-    c.kube.admission = sandboxPolicy({ cpu: 16 });
+    c.kube.admission = sandboxPolicy({ cpu: '16' });
     const report = await check({ admission: true });
     expect(step(report, '0')).toMatchObject({
       status: 'fail',
       detail: 'pod over the CPU cap: admitted, expected refused',
     });
     expect(step(report, '1').status).toBe('not-run');
+  });
+
+  it('fails when a cap was raised by the smallest step the API keeps', async () => {
+    const c = await start();
+    c.kube.admission = sandboxPolicy({
+      cpu: '8001m',
+      memory: String(12 * 2 ** 30 + 1),
+      storage: String(20 * 2 ** 30 + 1),
+    });
+    const report = await check({ admission: true });
+    expect(step(report, '0')).toMatchObject({
+      status: 'fail',
+      detail:
+        'pod over the CPU cap: admitted, expected refused; ' +
+        'pod over the memory cap: admitted, expected refused; ' +
+        'claim over the storage cap: admitted, expected refused',
+    });
   });
 
   it('fails when the cluster refuses a control', async () => {
@@ -734,14 +756,102 @@ describe('admission outcomes', () => {
     expect(classifyAdmission(error).outcome).toBe(outcome);
   });
 
-  it('reads the quantities the caps use', () => {
-    expect(parseQuantity('8')).toBe(8);
-    expect(parseQuantity('500m')).toBe(0.5);
-    expect(parseQuantity(4)).toBe(4);
-    expect(parseQuantity('12Gi')).toBe(12 * 2 ** 30);
-    expect(parseQuantity('20G')).toBe(20e9);
-    expect(parseQuantity('1e3')).toBeNull();
-    expect(parseQuantity(undefined)).toBeNull();
+  /** A quantity as `numerator/denominator` in base units, or null. */
+  const exact = (value: unknown) => {
+    const q = parseQuantity(value);
+    return q === null ? null : `${q.numerator}/${q.denominator}`;
+  };
+
+  it.each([
+    ['8', '8/1'],
+    [4, '4/1'],
+    ['500m', '500/1000'],
+    ['1.5', '15/10'],
+    ['.5', '5/10'],
+    ['5.', '5/1'],
+    ['+2', '2/1'],
+    ['250000u', '250000/1000000'],
+    ['100n', '100/1000000000'],
+    ['1k', '1000/1'],
+    ['20G', '20000000000/1'],
+    ['1E', '1000000000000000000/1'],
+    ['12Gi', `${12 * 2 ** 30}/1`],
+    ['1.5Gi', `${15 * 2 ** 30}/10`],
+    ['512Mi', `${512 * 2 ** 20}/1`],
+    ['1Ei', `${2n ** 60n}/1`],
+    // Decimal exponents, which a lone E (exa) is not.
+    ['8e0', '8/1'],
+    ['20e9', '20000000000/1'],
+    ['1E3', '1000/1'],
+    ['1.5e3', '15000/10'],
+    ['8000e-3', '8000/1000'],
+    ['1e+2', '100/1'],
+  ])('reads the quantity %s exactly', (value, expected) => {
+    expect(exact(value)).toBe(expected);
+  });
+
+  it.each([
+    [undefined],
+    [null],
+    [''],
+    ['abc'],
+    ['8 '],
+    ['8x'],
+    ['1e'],
+    ['1Gi3'],
+    ['1.2.3'],
+    ['.'],
+    ['-1'],
+    ['-500m'],
+    ['1e100'],
+    ['Gi'],
+    [{ cpu: 8 }],
+  ])('refuses %s as a cap', (value) => {
+    expect(parseQuantity(value)).toBeNull();
+  });
+
+  it('builds the smallest quantity above each cap, in a form the API reads', () => {
+    const q = (value: string) => parseQuantity(value)!;
+    expect(overCpu(q('8'))).toBe('8001m');
+    expect(overCpu(q('8e0'))).toBe('8001m');
+    expect(overCpu(q('1500m'))).toBe('1501m');
+    expect(overCpu(q('0.1'))).toBe('101m');
+    // A cap finer than a millicore: the next whole millicore above it.
+    expect(overCpu(q('1500500u'))).toBe('1501m');
+    expect(overBytes(q('12Gi'))).toBe(String(12 * 2 ** 30 + 1));
+    expect(overBytes(q('20e9'))).toBe('20000000001');
+    expect(overBytes(q('1.5'))).toBe('2');
+    expect(overBytes(q('1Ei'))).toBe(String(2n ** 60n + 1n));
+    for (const value of [overCpu(q('0.1')), overBytes(q('1Ei'))])
+      expect(parseQuantity(value)).not.toBeNull();
+  });
+
+  it('builds the over-cap cases from caps in exponent form', async () => {
+    const sent: Record<string, unknown>[] = [];
+    await runAdmissionStep(
+      target(
+        async (kind, body) => {
+          sent.push(body);
+          await refuseNegatives(kind, body);
+        },
+        {
+          spec: {
+            runtimeClassName: 'r',
+            containers: [
+              { name: 'sandbox', resources: { limits: { cpu: '8e0', memory: '20e9' } } },
+            ],
+          },
+        },
+      ),
+      signal,
+    );
+    const limits = sent.map(
+      (body) =>
+        (body as { spec: { containers?: { resources: { limits: unknown } }[] } }).spec
+          .containers?.[0]?.resources.limits,
+    );
+    expect(limits).toContainEqual({ cpu: '8001m', memory: '20e9' });
+    expect(limits).toContainEqual({ cpu: '8e0', memory: '20000000001' });
   });
 
   /** A target over the fixture templates that answers every dry run with `answer`. */
