@@ -112,8 +112,10 @@ Before rolling back, check two more things:
   ordinary requests there. Check every `native_agents.forks` row with
   `root_ts` set and `failed` set to anything but `destination_in_use`,
   whether or not `cleared_at` is set: `cleared_at` records that the adapter
-  deleted the root, but it is not proof. Look the root up in Slack and
-  delete any that is still there before the old intake resumes.
+  deleted the root, but it is not proof. Run this check after the drain above
+  finishes and the current agent is stopped, as for the follow-ups. Look the
+  root up in Slack and delete any that is still there before the old intake
+  resumes.
 
 ## 3. Backup and restore
 
