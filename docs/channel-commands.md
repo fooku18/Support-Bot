@@ -129,7 +129,9 @@ message was edited before the request started. Retry, Resume and a
 re-answer of that request use the stored full prompt, not the excerpt, and
 are refused when the `!fork` message was edited or deleted since. The
 root's app-written Slack metadata ties it to the sender: a message with that
-metadata from a person or another app is no fork root.
+metadata from a person or another app is no fork root. The agent records a
+root only after the adapter reads it in Slack and confirms it is this app's
+live top-level message with that fork's metadata.
 
 Every refusal is private (`chat.postEphemeral` to the sender, in the thread
 when sent in one), and nothing public is posted:

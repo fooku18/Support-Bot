@@ -28,7 +28,14 @@ import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
 import { cleanNote, FEEDBACK_NOTE_MAX, isFeedbackReason } from './generated/answer-feedback.js';
 import { postWebhookMessage } from './webhook-post.js';
-import { deleteForkRoot, findForkLink, findForkRoot, postForkLink, postForkRoot } from './fork.js';
+import {
+  confirmForkRoot,
+  deleteForkRoot,
+  findForkLink,
+  findForkRoot,
+  postForkLink,
+  postForkRoot,
+} from './fork.js';
 import { createEventMemory } from './event-memory.js';
 import {
   readChannelThreads,
@@ -845,6 +852,31 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           text: body.text,
           deliveryId: body.deliveryId,
         });
+      } else if (req.url === '/native-authority/fork-root') {
+        // The new thread's root a fork transition freezes: this app's live
+        // top-level message with the fork's metadata (403 when Slack shows
+        // otherwise; any failed read 503).
+        const { identity, destinationRootTs, forkId } = body ?? {};
+        if (
+          typeof destinationRootTs !== 'string' ||
+          !SLACK_TS_PATTERN.test(destinationRootTs) ||
+          typeof forkId !== 'string' ||
+          typeof identity?.channelId !== 'string' ||
+          typeof identity.userId !== 'string'
+        )
+          throw new Error('fork root check refused');
+        const installation = resolve(identity);
+        const confirmed = await confirmForkRoot(
+          installation.slack,
+          installation.identity,
+          identity.channelId,
+          destinationRootTs,
+          { forkId, requester: identity.userId, authorBotId: identity.authorBotId ?? null },
+        );
+        if (!sameInstallation(resolve(identity), installation))
+          throw new Error('installation replaced');
+        if (!confirmed) throw new AuthorityDenied();
+        result = { ok: true };
       } else if (req.url === '/native-authority/request-text') {
         const { source } = await authority(body);
         result = {
@@ -1041,9 +1073,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       if (res.headersSent) res.destroy();
       else if (
         error instanceof AuthorityDenied &&
-        ['/native-authority/check', '/native-authority/channel', '/native-webhook-post'].includes(
-          req.url ?? '',
-        )
+        [
+          '/native-authority/check',
+          '/native-authority/channel',
+          '/native-authority/fork-root',
+          '/native-webhook-post',
+        ].includes(req.url ?? '')
       )
         res.writeHead(403).end('{"error":"authority_denied"}');
       else res.writeHead(503).end('{"error":"native_adapter_unavailable"}');

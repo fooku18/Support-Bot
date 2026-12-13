@@ -8,9 +8,10 @@ import type { Pool, PoolClient } from 'pg';
 import { expect, it, vi } from 'vitest';
 import { readSecret } from '../../src/infrastructure/secret.js';
 import { maintenanceConnection } from '../../src/bootstrap/maintenance.js';
-import { AuthorityDenied } from '../../src/application/errors.js';
+import { AuthorityDenied, CoordinatorError } from '../../src/application/errors.js';
 import {
   adapterAuthority,
+  adapterForkRoot,
   holdExecutionLease,
   nativeAdapterCall,
   watchIdleConnections,
@@ -155,6 +156,33 @@ it("types the adapter's verified revocation (403) and keeps any other failure as
   expect(calls).toEqual([
     ['/native-authority/check', { userId: 'U1' }],
     ['/native-authority/check', { userId: 'U1', step: true }],
+  ]);
+});
+
+it('refuses a fork root Slack shows as another message, and keeps any other failure', async () => {
+  const failing = (code: string) =>
+    adapterForkRoot(async () => {
+      throw Object.assign(new Error('native adapter authority unavailable'), { code });
+    });
+  const identity = { userId: 'U1', channelId: 'C1' };
+  const refused = failing('HTTP_403')(identity, '1792940001.000001', 'a'.repeat(32));
+  await expect(refused).rejects.toBeInstanceOf(CoordinatorError);
+  await expect(refused).rejects.toMatchObject({ code: 'fork_root_unconfirmed' });
+  for (const code of ['HTTP_503', 'HTTP_500']) {
+    const unavailable = failing(code)(identity, '1792940001.000001', 'a'.repeat(32));
+    await expect(unavailable).rejects.not.toBeInstanceOf(CoordinatorError);
+    await expect(unavailable).rejects.toMatchObject({ code });
+  }
+  const calls: unknown[][] = [];
+  await adapterForkRoot(async (route, body) => {
+    calls.push([route, body]);
+    return { ok: true };
+  })(identity, '1792940001.000001', 'a'.repeat(32));
+  expect(calls).toEqual([
+    [
+      '/native-authority/fork-root',
+      { identity, destinationRootTs: '1792940001.000001', forkId: 'a'.repeat(32) },
+    ],
   ]);
 });
 

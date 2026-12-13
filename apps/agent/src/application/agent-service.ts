@@ -3768,6 +3768,31 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     return fail('task_busy');
   }
+  /**
+   * A root a transition may freeze is confirmed first, outside the row's
+   * transaction: the adapter reads it in Slack. Only while the fork has none
+   * (a frozen root never changes), and for `root` only while it has not
+   * failed (a failed fork freezes a root only when marked).
+   */
+  async function verifyForkRoot(f: ForkSource, rootTs: string, failed: boolean) {
+    const stored = await readFork(options.pool, f.actor.teamId, f.sourceEventId);
+    if (!stored || !f.matches(stored) || stored.root_ts !== null) return;
+    if (stored.failed && (!failed || stored.failed === DESTINATION_IN_USE)) return;
+    const a = f.actor;
+    await options.forkRoot?.(
+      {
+        installationId: a.installationId,
+        teamId: a.teamId,
+        channelId: a.channelId,
+        rootTs: a.rootTs,
+        messageTs: a.messageTs,
+        userId: stored.requester,
+        authorBotId: stored.author_bot_id,
+      },
+      rootTs,
+      stored.fork_id,
+    );
+  }
   const forkSettled = (
     fork: ForkRow,
     facts: NonNullable<Awaited<ReturnType<typeof settledFork>>>,
@@ -3865,6 +3890,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }
       case 'root': {
         const rootTs = ts(body.destinationRootTs);
+        await verifyForkRoot(f, rootTs, false);
         return forkRow(f, async (tx, fork) => {
           if (fork.failed)
             return { rootTs: fork.root_ts, failed: fork.failed, cleared: fork.cleared_at !== null };
@@ -3941,6 +3967,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (body.phase !== 'mark' || typeof code !== 'string' || !DEFINITE_FORK_FAILURES.has(code))
           fail('invalid_input');
         const found = body.destinationRootTs === undefined ? undefined : ts(body.destinationRootTs);
+        if (found !== undefined) await verifyForkRoot(f, found, true);
         const { fork, facts } = await forkTransition(f, found, async (tx, locked) => {
           await tx.query(
             `UPDATE native_agents.forks SET failed=$3

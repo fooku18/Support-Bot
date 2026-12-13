@@ -316,6 +316,10 @@ const threadReads: Array<string | null> = [];
 let postStopReplyTs: string | undefined;
 const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
+/** The adapter's `!fork` root checks, and the timestamps Slack shows as another message. */
+const forkRootChecks: Array<{ rootTs: string; forkId: string; userId: string }> = [];
+const foreignRoots = new Set<string>();
+let forkRootUnavailable = false;
 let revokeOnRead = false;
 let revokeOnModelTool = false;
 let revokeInputOnSend = false;
@@ -1061,6 +1065,11 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           originalRequests.get(
             JSON.stringify([buildTaskKey(identity), identity.userId, identity.messageTs]),
           ) ?? null,
+        forkRoot: async (identity, rootTs, forkId) => {
+          forkRootChecks.push({ rootTs, forkId, userId: identity.userId });
+          if (forkRootUnavailable) throw new Error('synthetic adapter outage');
+          if (foreignRoots.has(rootTs)) throw new CoordinatorError(409, 'fork_root_unconfirmed');
+        },
       }
     : {}),
   ...(phase === 'boundary-busy'
@@ -4468,6 +4477,69 @@ try {
         ...makeInput('ORDINARY_AFTER_LATE', '1794740074.100350', 'fork-late-used-after'),
         rootTs: ts('100348'),
       });
+
+      // A root is frozen only as the adapter confirms it in Slack: another
+      // message there (or none) refuses the transition, an unavailable check
+      // is transient, and neither freezes, marks or fences anything.
+      const unbound = at('100352');
+      const unboundId = (await fork(unbound, 'record', { text, hasFiles: false })).forkId;
+      const foreign = ts('100354');
+      const rootOf = async (identity: ReturnType<typeof at>) =>
+        (
+          await pool.query(
+            'SELECT root_ts, task_key, failed FROM native_agents.forks WHERE team_id=$1 AND source_event_id=$2',
+            [identity.teamId, `msg:${identity.channelId}:${identity.messageTs}`],
+          )
+        ).rows[0];
+      const unfrozen = { root_ts: null, task_key: null, failed: null };
+      foreignRoots.add(foreign);
+      forkRootChecks.length = 0;
+      await assert.rejects(
+        fork(unbound, 'root', { destinationRootTs: foreign }),
+        /fork_root_unconfirmed/,
+      );
+      assert.deepEqual(forkRootChecks, [{ rootTs: foreign, forkId: unboundId, userId: 'UOWNER' }]);
+      assert.deepEqual(await rootOf(unbound), unfrozen);
+      await assert.rejects(
+        fork(unbound, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: foreign,
+        }),
+        /fork_root_unconfirmed/,
+      );
+      assert.deepEqual(await rootOf(unbound), unfrozen);
+      forkRootUnavailable = true;
+      try {
+        await assert.rejects(
+          fork(unbound, 'root', { destinationRootTs: ts('100356') }),
+          /synthetic adapter outage/,
+        );
+      } finally {
+        forkRootUnavailable = false;
+      }
+      assert.deepEqual(await rootOf(unbound), unfrozen);
+      // Failed without a root, a mismatched found root is still refused.
+      await fork(unbound, 'fail', { phase: 'mark', code: 'origin_revoked' });
+      await assert.rejects(
+        fork(unbound, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: foreign,
+        }),
+        /fork_root_unconfirmed/,
+      );
+      assert.deepEqual(await rootOf(unbound), { ...unfrozen, failed: 'origin_revoked' });
+      // The unrelated thread takes ordinary requests as before.
+      await startAndWait(makeInput('UNRELATED_THREAD', '1794740074.100354', 'fork-unrelated'));
+      await startAndWait({
+        ...makeInput('UNRELATED_REPLY', '1794740074.100358', 'fork-unrelated-reply'),
+        rootTs: foreign,
+      });
+      // A frozen root is never checked again.
+      forkRootChecks.length = 0;
+      await fork(command, 'root', { destinationRootTs: ts('100360') });
+      assert.deepEqual(forkRootChecks, []);
 
       // Resume of the fork's stopped first request: its full prompt, literal
       // (a lone `retry` included), only while the `!fork` message stands.

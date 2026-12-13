@@ -18,6 +18,7 @@ import {
   type SlackDeps,
 } from './slackclient.js';
 import { unescapeEntities } from './generated/slack-message-content.js';
+import { threadMissing } from './message-reads.js';
 import { SLACK_TS_PATTERN } from './taskkey.js';
 import { withoutBroadcasts } from './webhook-post.js';
 
@@ -88,6 +89,21 @@ async function search(
   throw new Error('fork search incomplete');
 }
 
+type ForkIdentity = Pick<ForkSource, 'forkId' | 'requester' | 'authorBotId'>;
+
+/** A live top-level message this app posted, with this fork's metadata. */
+function isForkRoot(m: ReplyPage['messages'][number], bot: BotIdentity, fork: ForkIdentity) {
+  return (
+    m.bot_id === bot.botId &&
+    m.subtype !== 'tombstone' &&
+    (m.thread_ts === undefined || m.thread_ts === m.ts) &&
+    SLACK_TS_PATTERN.test(m.ts) &&
+    m.fork?.forkId === fork.forkId &&
+    m.fork.requester === fork.requester &&
+    m.fork.authorBotId === fork.authorBotId
+  );
+}
+
 /** The fork's root this app already posted in the channel, after the `!fork` message. */
 export function findForkRoot(slack: SlackDeps, bot: BotIdentity, source: ForkSource) {
   return search(
@@ -98,15 +114,32 @@ export function findForkRoot(slack: SlackDeps, bot: BotIdentity, source: ForkSou
         limit: 100,
         cursor,
       }),
-    (m) =>
-      m.bot_id === bot.botId &&
-      m.subtype !== 'tombstone' &&
-      (m.thread_ts === undefined || m.thread_ts === m.ts) &&
-      SLACK_TS_PATTERN.test(m.ts) &&
-      m.fork?.forkId === source.forkId &&
-      m.fork.requester === source.requester &&
-      m.fork.authorBotId === source.authorBotId,
+    (m) => isForkRoot(m, bot, source),
   );
+}
+
+/**
+ * Whether the message at `ts` is this fork's root, with one replies read:
+ * false when Slack shows another message there (a reply, another author,
+ * other metadata), a deleted one or none. A failed or cut read throws.
+ */
+export async function confirmForkRoot(
+  slack: SlackDeps,
+  bot: BotIdentity,
+  channel: string,
+  ts: string,
+  fork: ForkIdentity,
+) {
+  let page: ReplyPage;
+  try {
+    page = await fetchRepliesPage(slack, { channel, rootTs: ts, limit: 1 });
+  } catch (error) {
+    if (threadMissing(error)) return false;
+    throw error;
+  }
+  if (page.isLimited) throw new Error('fork root check incomplete');
+  const first = page.messages[0];
+  return first?.ts === ts && isForkRoot(first, bot, fork);
 }
 
 /** The fork's link-back this app already posted in the source thread. */

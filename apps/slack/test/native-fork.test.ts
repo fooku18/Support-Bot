@@ -895,6 +895,113 @@ describe('a fork root as the source of its requester’s run', () => {
   });
 });
 
+describe('the check of a root before the agent freezes it', () => {
+  const metadata = (payload: Record<string, unknown> = {}) => ({
+    event_type: 'support_agent_fork',
+    event_payload: { forkId: FORK_ID, requester: 'U1', ...payload },
+  });
+  const root = { ts: NEW_ROOT, bot_id: 'B1', user: 'UBOT', metadata: metadata() };
+  async function check(
+    replies: () => Promise<unknown>,
+    body: Record<string, unknown> = {},
+  ): Promise<{ status: number; reads: number }> {
+    const t = await setup();
+    t.replies.mockImplementation(replies);
+    const response = await realFetch(
+      `http://127.0.0.1:${adapter!.port}/native-authority/fork-root`,
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer synthetic-service', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          identity: {
+            installationId: 'UBOT',
+            teamId: 'T1',
+            channelId: 'C1',
+            rootTs: SOURCE_ROOT,
+            messageTs: FORK_TS,
+            userId: 'U1',
+            authorBotId: null,
+          },
+          destinationRootTs: NEW_ROOT,
+          forkId: FORK_ID,
+          ...body,
+        }),
+      },
+    );
+    const reads = t.replies.mock.calls.length;
+    expect(t.replies.mock.calls.every(([args]) => args.ts === NEW_ROOT && args.limit === 1)).toBe(
+      true,
+    );
+    await adapter!.close();
+    adapter = undefined;
+    vi.unstubAllGlobals();
+    return { status: response.status, reads };
+  }
+  const shows = (message: Record<string, unknown>) => async () => ({
+    ok: true,
+    messages: [message],
+    response_metadata: {},
+  });
+
+  it('confirms this app’s live top-level root with the fork’s metadata, in one read', async () => {
+    expect(await check(shows(root))).toEqual({ status: 200, reads: 1 });
+    expect(await check(shows({ ...root, thread_ts: NEW_ROOT }))).toEqual({
+      status: 200,
+      reads: 1,
+    });
+  });
+
+  it.each([
+    ['an unrelated message', { ts: NEW_ROOT, user: 'U2', text: 'hello' }],
+    ['another bot’s message', { ...root, bot_id: 'B9', user: 'UOTHER' }],
+    ['a person’s message with the metadata', { ...root, bot_id: undefined, user: 'U1' }],
+    ['a tombstone', { ...root, subtype: 'tombstone' }],
+    ['another fork’s root', { ...root, metadata: metadata({ forkId: 'b'.repeat(32) }) }],
+    ['another requester’s root', { ...root, metadata: metadata({ requester: 'U2' }) }],
+    ['a root for a bot sender', { ...root, metadata: metadata({ authorBotId: 'BSENDER' }) }],
+    // Slack answers a reply's timestamp with its thread, from the parent.
+    ['a reply', { ...root, ts: SOURCE_ROOT, thread_ts: SOURCE_ROOT }],
+  ])('refuses %s with 403', async (_what, message) => {
+    expect((await check(shows(message))).status).toBe(403);
+  });
+
+  it('refuses a timestamp Slack has no message for with 403', async () => {
+    const missing = Object.assign(new Error('An API error occurred: thread_not_found'), {
+      code: 'slack_webapi_platform_error',
+      data: { ok: false, error: 'thread_not_found' },
+    });
+    expect(
+      (
+        await check(async () => {
+          throw missing;
+        })
+      ).status,
+    ).toBe(403);
+  });
+
+  it('is unavailable (503), never refused, when Slack cannot be read in full', async () => {
+    const limited = Object.assign(new Error('ratelimited'), {
+      code: 'slack_webapi_platform_error',
+      data: { ok: false, error: 'ratelimited' },
+    });
+    expect(
+      (
+        await check(async () => {
+          throw limited;
+        })
+      ).status,
+    ).toBe(503);
+    expect(
+      (await check(async () => ({ ok: true, messages: [root], is_limited: true }))).status,
+    ).toBe(503);
+  });
+
+  it('refuses a malformed body as unavailable', async () => {
+    for (const body of [{ destinationRootTs: 'x' }, { forkId: 7 }, { identity: {} }])
+      expect((await check(shows(root), body)).status).toBe(503);
+  });
+});
+
 describe('the root’s excerpt', () => {
   it('decodes the prompt, drops broadcasts and keeps short prompts whole', () => {
     expect(forkExcerpt(' &lt;b&gt; &amp; <!here> <!channel|channel> <!everyone> x ')).toBe(
