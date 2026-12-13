@@ -25,10 +25,15 @@ import {
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
-import { botUserMention, withoutAttribution } from '../contracts/slack-message-content.js';
+import {
+  botUserMention,
+  unescapeEntities,
+  withoutAttribution,
+} from '../contracts/slack-message-content.js';
+import { classifyChannelCommand } from '../contracts/channel-commands.js';
 import { planReplyFeedback } from '../contracts/plan-confirmation.js';
 import { parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from '../contracts/task-key.js';
-import { SLACK_READ_TS } from '../contracts/slack-messages.js';
+import { SLACK_READ_TS, type SlackThreadContext } from '../contracts/slack-messages.js';
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
 import {
@@ -43,6 +48,7 @@ import { skippedInput, threadInputs, withSkippedInputs } from '../domain/files/t
 import type { SlackFileDescriptorDto } from '../contracts/dto.js';
 import {
   knownTimeZone,
+  withForkContext,
   withRequestContext,
   withThreadContext,
 } from '../integrations/slack/message-client.js';
@@ -188,6 +194,20 @@ import {
   unsentMentionRuns,
 } from '../infrastructure/storage/gitlab-mentions.js';
 import { readMergeRequest, threadMergeRequests } from '../infrastructure/storage/merge-requests.js';
+import {
+  DEFINITE_FORK_FAILURES,
+  DESTINATION_IN_USE,
+  forkContextLoaded,
+  forkEventId,
+  forkFailedThread,
+  forkId,
+  forkOfThread,
+  forkSourceEventId,
+  freezeForkRoot,
+  readFork,
+  settledFork,
+  type ForkRow,
+} from '../infrastructure/storage/forks.js';
 import { GitlabNotSentError } from '../domain/publication/publish-project.js';
 import type { MentionRefusal } from '../integrations/gitlab/gitlab-operations.js';
 import {
@@ -251,6 +271,11 @@ const FIX_BUSY = new Set([
 
 /** `!mute`, `!unmute` and `!restart`: the thread commands the agent handles. */
 export type ThreadCommandKind = 'mute' | 'unmute' | 'restart';
+
+/** `!fork`'s operations on its `forks` row (`POST /agents/fork`). */
+export type ForkOperation = 'record' | 'root' | 'admit' | 'link' | 'fail';
+/** A `!fork` whose prompt starts with a channel: forking elsewhere is not supported. */
+const FORK_OTHER_CHANNEL = /^\s*<#[CG][A-Z0-9]+(?:\|[^>\n]*)?>(?:\s|$)/;
 
 /** A button's run (Resume, Create MR) is ordered at the click; its Slack authority still names
  * the requester's original message. A scheduled follow-up has no new requester action. */
@@ -341,6 +366,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     threadMuted,
     threadSeenThrough,
     recordThreadSeen,
+    recordForkContext,
     inputReceipts,
     sequence,
     publicationReceipts,
@@ -483,13 +509,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   async function threadContext(
     r: IdentityRow,
     conversation: { epoch: string },
-    prompt: string,
+    request: string,
     signal: AbortSignal,
-  ) {
-    if (!options.messages) return { seen: false, request: prompt };
+  ): Promise<{
+    seen: boolean;
+    forkSeen?: boolean;
+    attachments?: SlackThreadContext['attachments'];
+    request: string;
+  }> {
+    if (!options.messages) return { seen: false, request };
+    // A forked thread's model conversation gets the earlier thread once, ahead of its own.
+    const fork = await forkContext(r, conversation, signal);
+    const prompt = fork ? fork.request(request) : request;
+    const forkSeen = fork?.seen ?? false;
     const through = r.accepted.contextThrough;
     if ((through ?? r.accepted.messageTs) === r.accepted.rootTs)
-      return { seen: true, request: prompt };
+      return { seen: true, forkSeen, request: prompt };
     const position = requesterPosition(r.accepted);
     const after = await threadSeenThrough(r, conversation, position);
     try {
@@ -503,13 +538,55 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // A bounded click read can omit messages on either side of the
         // original Slack source. Leave them eligible for the next turn.
         seen: position === r.accepted.messageTs || (!context.truncated && context.omitted === 0),
+        forkSeen,
         attachments,
         request: context.messages.length ? withThreadContext(prompt, context, after) : prompt,
       };
     } catch {
       signal.throwIfAborted();
       options.log.warn(`native thread context unavailable run_id=${r.run_id}`);
-      return { seen: false, request: prompt };
+      return { seen: false, forkSeen, request: prompt };
+    }
+  }
+  /**
+   * A forked thread's source: the earlier thread up to the `!fork` message,
+   * read as the fork's requester, for the first request of each model
+   * conversation (`fork-context:<epoch>`). Untrusted background; its files
+   * are never attached. An unavailable read says so and is tried again on
+   * the next request.
+   */
+  async function forkContext(r: IdentityRow, conversation: { epoch: string }, signal: AbortSignal) {
+    const fork = await forkOfThread(options.pool, r.task_key);
+    if (!fork || !options.messages) return undefined;
+    if (await forkContextLoaded(options.pool, r.task_key, conversation.epoch)) return undefined;
+    try {
+      const { messages, omitted, truncated } = await options.messages.thread(
+        {
+          installationId: r.accepted.installationId,
+          teamId: r.accepted.teamId,
+          channelId: r.accepted.channelId,
+          rootTs: fork.source_root_ts,
+          messageTs: fork.source_message_ts,
+          userId: fork.requester,
+          authorBotId: fork.author_bot_id,
+        },
+        null,
+        signal,
+      );
+      const context = { messages, omitted, truncated };
+      return {
+        seen: true,
+        request: (request: string) =>
+          messages.length ? withForkContext(request, context) : request,
+      };
+    } catch {
+      signal.throwIfAborted();
+      options.log.warn(`native fork context unavailable run_id=${r.run_id}`);
+      return {
+        seen: false,
+        request: (request: string) =>
+          `${request}\n\nBackground from the earlier thread is unavailable.`,
+      };
     }
   }
   const tokenOwner = (r: IdentityRow) => ({
@@ -1472,6 +1549,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const unread = handle.corrections.close();
       if (unread.length && result.suspended) carried.set(r.run_id, unread);
       if (thread.seen && !result.uncertain) await recordThreadSeen(r, conversation);
+      if (thread.forkSeen && !result.uncertain) await recordForkContext(r, conversation);
       await guard();
       // Searches and fetches already ran, each authorized at its dispatch. Record
       // them under the run's current authority; a later tool assignment change
@@ -2019,6 +2097,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     /** A Create MR click: the answer run whose offered change it starts. */
     createChange?: string,
     reanswer?: Reanswer,
+    /**
+     * `!fork`: the fork whose own request this is (not stored). Admitted
+     * only while the fork has not failed and its new thread has no request.
+     */
+    fork?: { teamId: string; sourceEventId: string },
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -2070,9 +2153,27 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       typeof accepted.text !== 'string' ||
       accepted.text.length > maxText ||
       typeof accepted.canonicalText !== 'string' ||
-      accepted.canonicalText.length > maxText
+      accepted.canonicalText.length > maxText ||
+      (fork && (fork.teamId !== safe.teamId || safe.eventId !== forkEventId(fork.sourceEventId)))
     )
       fail('invalid_input');
+    // A fork's new thread whose fork failed for good takes no other request:
+    // its root awaits deletion. Refused silently, before and after each
+    // check ahead of the task lock, and again under it.
+    if (!fork && (await forkFailedThread(options.pool, r.task_key))) fail('fork_failed');
+    const forkGate = async <T>(check: () => Promise<T>): Promise<T> => {
+      try {
+        return await check();
+      } catch (error) {
+        if (
+          !fork &&
+          error instanceof CoordinatorError &&
+          (await forkFailedThread(options.pool, r.task_key))
+        )
+          fail('fork_failed');
+        throw error;
+      }
+    };
     // Slack signs the interaction, but the notice or answer is bot-authored. Keep
     // the clicked request's verified Slack source for this run's authority checks.
     const clicked =
@@ -2111,7 +2212,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       safe.messageTs = sourceTs;
       if (createChange) safe.changeOf = createChange;
     }
-    const admissionConfig = await authorize(r, 'task.start', undefined, true);
+    const admissionConfig = await forkGate(() => authorize(r, 'task.start', undefined, true));
     if (reanswer && foreignPress(safe))
       await authorize(
         { ...r, accepted: { ...safe, userId: presser, authorBotId: null } },
@@ -2163,9 +2264,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const command = withoutAttribution(accepted.canonicalText)
       .replace(ownMention, mention)
       .split(/\s+/);
+    // A fork's prompt is literal: never a retry, a control or a correction.
     const retry =
       !automatic &&
       !fix &&
+      !fork &&
       !files.length &&
       command.length === 2 &&
       ((command[0] === mention && command[1]?.toLowerCase() === 'retry') ||
@@ -2178,6 +2281,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !retry &&
       !newThread &&
       !fix &&
+      !fork &&
       !files.length &&
       routedFrom(safe.eventId) === null &&
       !isHandoffEvent(safe.eventId) &&
@@ -2188,39 +2292,42 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     }
     // A used-up monthly budget refuses new work before anything is consumed:
     // offers, open stops and mute state stay. A run already running finishes.
-    try {
-      await options.budget?.({ teamId: safe.teamId, channelId: safe.channelId });
-    } catch (error) {
-      if (resumeStop && error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
-        // Nothing to continue, or not theirs: the refusal a resume always
-        // gets, never the budget's public one. The task lock decides later.
-        const stop = await latestStop(options.pool, r.task_key);
-        if (!stop?.open || (typeof resumeStop === 'string' && stop.run_id !== resumeStop))
-          fail('no_outstanding_stop');
-        if (
-          stop.accepted.userId !== safe.userId ||
-          (stop.accepted.authorBotId ?? null) !== safe.authorBotId
-        )
-          fail('stop_requester_required');
-        if (typeof resumeStop !== 'string' && staleResume(safe.messageTs, stop))
-          fail('no_outstanding_stop');
+    await forkGate(async () => {
+      try {
+        await options.budget?.({ teamId: safe.teamId, channelId: safe.channelId });
+      } catch (error) {
+        if (resumeStop && error instanceof CoordinatorError && BUDGET_REFUSALS.has(error.code)) {
+          // Nothing to continue, or not theirs: the refusal a resume always
+          // gets, never the budget's public one. The task lock decides later.
+          const stop = await latestStop(options.pool, r.task_key);
+          if (!stop?.open || (typeof resumeStop === 'string' && stop.run_id !== resumeStop))
+            fail('no_outstanding_stop');
+          if (
+            stop.accepted.userId !== safe.userId ||
+            (stop.accepted.authorBotId ?? null) !== safe.authorBotId
+          )
+            fail('stop_requester_required');
+          if (typeof resumeStop !== 'string' && staleResume(safe.messageTs, stop))
+            fail('no_outstanding_stop');
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
     // Hold the segment lock before changing ownership. A busy refusal must
     // leave the current request usable and the new event eligible for retry.
     r.mcp_pins = fixRunSlug(safe.eventId)
       ? []
-      : ((await options.mcp?.accept(
-          admissionConfig,
-          safe,
-          AbortSignal.timeout(options.limits.timeoutMs),
+      : ((await forkGate(async () =>
+          options.mcp?.accept(admissionConfig, safe, AbortSignal.timeout(options.limits.timeoutMs)),
         )) ?? []);
+    // A fork's first request is answered again with the fork's full prompt.
+    const reanswerFork = reanswer ? await forkPrompt(clickedSource!) : undefined;
     const reanswerSource =
       reanswer &&
-      (await options
-        .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
-        .catch(() => null));
+      (reanswerFork?.prompt ??
+        (await options
+          .requestText?.({ ...inputIdentity(clickedSource!.accepted), messageTs: safe.messageTs })
+          .catch(() => null)));
     const tx = await taskLock(r.task_key, admissionConfig.admission.global);
     let handedOff = false;
     let inserted;
@@ -2232,6 +2339,29 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       if (existing) {
         await tx.query('ROLLBACK');
         return duplicate(existing);
+      }
+      if (!fork && (await forkFailedThread(tx, r.task_key))) fail('fork_failed');
+      if (fork) {
+        // Serialized with the fork's own transitions on its row: a stored
+        // failure refuses, and a request someone else started in the new
+        // thread first makes the fork `destination_in_use` for good.
+        const own = await readFork(tx, fork.teamId, fork.sourceEventId, true);
+        if (!own || own.task_key !== r.task_key) fail('invalid_input');
+        if (own.failed) fail(own.failed);
+        const used = await tx.query(
+          'SELECT 1 FROM native_agents.requests WHERE task_key=$1 LIMIT 1',
+          [r.task_key],
+        );
+        if (used.rowCount) {
+          await tx.query(
+            `UPDATE native_agents.forks SET failed=$3 WHERE team_id=$1 AND source_event_id=$2
+               AND run_id IS NULL AND failed IS NULL`,
+            [fork.teamId, fork.sourceEventId, DESTINATION_IN_USE],
+          );
+          // Committed before the refusal: the rollback below finds no transaction.
+          await tx.query('COMMIT');
+          fail(DESTINATION_IN_USE);
+        }
       }
       // `!mute` silences what nobody asked for here: an unmentioned reply, a
       // CI fix run and a scheduled follow-up. `threadOwner` locked the task
@@ -2258,7 +2388,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (foreignPress(safe) || clickedSource!.accepted.readOnly) safe.readOnly = true;
         const original = reanswerSource;
         const source = original && withoutAttribution(original).replace(ownMention, mention);
-        if (!original || !source?.replace(mention, '').trim()) fail('retry_source_unavailable');
+        if (!original || (!reanswerFork && !source?.replace(mention, '').trim()))
+          fail('retry_source_unavailable');
         prompt = reanswerPrompt(reanswer.reason, reanswer.note, original);
       } else if (
         options.reanswerLadder?.length &&
@@ -2357,15 +2488,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (fixRunSlug(stop.accepted.eventId) || followupId(stop.accepted.eventId))
           fail('retry_source_unavailable');
         const messageTs = stop.accepted.retryMessageTs ?? stop.accepted.messageTs;
-        // A Create MR run asked for its answer's change, not the request the answer settled.
+        // A Create MR run asked for its answer's change, not the request the
+        // answer settled. A fork's first request was its full prompt, literal.
+        const forked = stop.accepted.changeOf ? undefined : await forkPrompt(stop);
         const original = stop.accepted.changeOf
           ? await offeredChange(tx, r.task_key, stop.accepted.changeOf)
-          : await options
+          : (forked?.prompt ??
+            (await options
               .requestText?.({ ...inputIdentity(stop.accepted), messageTs })
-              .catch(() => null);
+              .catch(() => null)));
         const source = original && withoutAttribution(original).replace(ownMention, mention);
         const instruction = source?.replace(mention, '').trim();
-        if (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry'))
+        if (
+          !forked &&
+          (!instruction || (source?.includes(mention) && instruction.toLowerCase() === 'retry'))
+        )
           fail('retry_source_unavailable');
         if (!(await consumeStop(tx, stop.run_id, safe.userId))) fail('no_outstanding_stop');
         safe.phase = stop.accepted.phase;
@@ -2479,6 +2616,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await tx.query(
           'INSERT INTO native_agents.tasks VALUES($1,$2) ON CONFLICT(task_key) DO UPDATE SET owner=excluded.owner',
           [r.task_key, r.owner],
+        );
+      if (inserted.rowCount && fork)
+        await tx.query(
+          'UPDATE native_agents.forks SET run_id=$3 WHERE team_id=$1 AND source_event_id=$2',
+          [fork.teamId, fork.sourceEventId, r.run_id],
         );
       if (inserted.rowCount && switchedModel)
         await tx.query(
@@ -3437,6 +3579,340 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return { outcome: 'restarted' as const };
     } finally {
       await unlock(lock, taskKey);
+    }
+  }
+
+  /**
+   * The full prompt of a fork's first request (`source` is that request, or
+   * a run that retried it), for Retry, Resume and re-answer. Only while the
+   * `!fork` message still stands, unedited; otherwise the path fails with
+   * `retry_source_unavailable`. Undefined for any other request.
+   */
+  async function forkPrompt(source: IdentityRow) {
+    const rootTs = source.accepted.retryMessageTs ?? source.accepted.messageTs;
+    const fork = (
+      await options.pool.query<ForkRow>(
+        'SELECT * FROM native_agents.forks WHERE task_key=$1 AND root_ts=$2',
+        [source.task_key, rootTs],
+      )
+    ).rows[0];
+    if (!fork) return undefined;
+    const text = await options
+      .requestText?.({
+        installationId: source.accepted.installationId,
+        teamId: source.accepted.teamId,
+        channelId: source.accepted.channelId,
+        rootTs: fork.source_root_ts,
+        messageTs: fork.source_message_ts,
+        userId: fork.requester,
+        authorBotId: fork.author_bot_id,
+      })
+      .catch(() => null);
+    if (typeof text !== 'string') fail('retry_source_unavailable');
+    return { prompt: unescapeEntities(fork.prompt), literal: true as const };
+  }
+
+  /**
+   * `!fork`: the `!fork` message's identity, its source thread and the row
+   * keys the agent derives from it (never the adapter's envelope event ID).
+   */
+  function forkSource(identity: NativeAgentInput) {
+    const actor = inputIdentity(identity);
+    let sourceTaskKey: string;
+    try {
+      sourceTaskKey = buildTaskKey(actor);
+    } catch {
+      fail('invalid_input');
+    }
+    if (
+      !isRequesterId(actor.userId, actor.authorBotId) ||
+      !/^[CG][A-Z0-9]+$/.test(actor.channelId) ||
+      !SLACK_TS_PATTERN.test(actor.messageTs)
+    )
+      fail('invalid_input');
+    const sourceEventId = forkSourceEventId(actor.channelId, actor.messageTs);
+    const row: IdentityRow = {
+      run_id: randomUUID(),
+      task_key: sourceTaskKey,
+      owner: randomUUID(),
+      accepted: { ...actor, eventId: sourceEventId, text: '', canonicalText: '' },
+      execution_policy_hash: '',
+    };
+    return {
+      actor,
+      sourceEventId,
+      row,
+      destination: (rootTs: string) => buildTaskKey({ ...actor, rootTs }),
+      /** A stored row of another channel, thread, requester or bot is no row of this message. */
+      matches: (fork: ForkRow) =>
+        fork.source_task_key === sourceTaskKey &&
+        fork.requester === actor.userId &&
+        (fork.author_bot_id ?? null) === (actor.authorBotId ?? null),
+    };
+  }
+  type ForkSource = ReturnType<typeof forkSource>;
+  const forkState = (fork: ForkRow) => ({
+    forkId: fork.fork_id,
+    rootTs: fork.root_ts,
+    runId: fork.run_id,
+    sourceReplyTs: fork.source_reply_ts,
+    failed: fork.failed,
+    cleared: fork.cleared_at !== null,
+  });
+  /** One transaction on the locked row. Never holds a lock while it calls `start()`. */
+  async function forkRow<T>(f: ForkSource, work: (tx: PoolClient, fork: ForkRow) => Promise<T>) {
+    const tx = await options.pool.connect();
+    try {
+      await tx.query('BEGIN');
+      const fork = await readFork(tx, f.actor.teamId, f.sourceEventId, true);
+      if (!fork || !f.matches(fork)) fail('invalid_input');
+      const value = await work(tx, fork);
+      await tx.query('COMMIT');
+      return value;
+    } catch (error) {
+      await tx.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      tx.release();
+    }
+  }
+  /**
+   * A transition that may settle the fork: committed facts first, under the
+   * row lock only (a stored failure, the fork's own request, any other
+   * request in the new thread). Only while none holds, the new thread's task
+   * lock (never waited for: a running request holds it, `task_busy`), then
+   * the row lock, and the facts again; `apply` runs only then. A root found
+   * by the history search is frozen first.
+   */
+  async function forkTransition(
+    f: ForkSource,
+    found?: string,
+    apply?: (tx: PoolClient, fork: ForkRow) => Promise<void>,
+  ) {
+    const committed = await forkRow(f, async (tx, fork) => {
+      if (found !== undefined && !fork.failed)
+        await freezeForkRoot(tx, fork, found, f.destination(found));
+      return { fork, facts: await settledFork(tx, fork) };
+    });
+    if (committed.facts) return committed;
+    let key = committed.fork.task_key;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const tx = await options.pool.connect();
+      try {
+        await tx.query('BEGIN');
+        if (key !== null) {
+          const held = (
+            await tx.query<{ held: boolean }>(
+              'SELECT pg_try_advisory_xact_lock(hashtextextended($1,1152)) AS held',
+              [key],
+            )
+          ).rows[0]?.held;
+          if (!held) fail('task_busy');
+        }
+        const fork = await readFork(tx, f.actor.teamId, f.sourceEventId, true);
+        if (!fork || !f.matches(fork)) fail('invalid_input');
+        if (fork.task_key !== key) {
+          // Frozen meanwhile: lock the new thread it names instead, once.
+          await tx.query('ROLLBACK');
+          key = fork.task_key;
+          continue;
+        }
+        const facts = await settledFork(tx, fork);
+        if (!facts) await apply?.(tx, fork);
+        await tx.query('COMMIT');
+        return { fork, facts };
+      } catch (error) {
+        await tx.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        tx.release();
+      }
+    }
+    return fail('task_busy');
+  }
+  const forkSettled = (
+    fork: ForkRow,
+    facts: NonNullable<Awaited<ReturnType<typeof settledFork>>>,
+  ) =>
+    'admitted' in facts
+      ? { ...facts.admitted, duplicate: true as const }
+      : { settled: fork.failed, rootTs: fork.root_ts, cleared: fork.cleared_at !== null };
+  /** The state of an existing row, and for one still open, whether its sender may still start. */
+  async function forkExisting(f: ForkSource, fork: ForkRow) {
+    if (!f.matches(fork)) fail('invalid_input');
+    let authorization: 'allowed' | 'origin_revoked' | 'authorization_revoked' | 'unavailable';
+    if (fork.run_id || fork.failed) return { ...forkState(fork), existing: true };
+    try {
+      await authorize(f.row, 'task.start', undefined, true);
+      authorization = 'allowed';
+    } catch (error) {
+      authorization =
+        error instanceof CoordinatorError &&
+        (error.code === 'origin_revoked' || error.code === 'authorization_revoked')
+          ? error.code
+          : 'unavailable';
+    }
+    return { ...forkState(fork), existing: true, authorization };
+  }
+  /**
+   * `POST /agents/fork`. `record` checks a new `!fork` and stores it
+   * (hints: HTTP 200, refusals: 409, neither stores a row); `root` freezes
+   * the new thread's root; `admit` starts the fork's request there; `link`
+   * records the link-back; `fail` marks a definite refusal (`mark`) and
+   * that its root was deleted (`cleared`).
+   */
+  async function fork(
+    op: ForkOperation,
+    identity: NativeAgentInput,
+    body: Record<string, unknown>,
+  ) {
+    const f = forkSource(identity);
+    const ts = (value: unknown) => {
+      if (
+        typeof value !== 'string' ||
+        !SLACK_TS_PATTERN.test(value) ||
+        Number(value) <= Number(f.actor.messageTs)
+      )
+        fail('invalid_input');
+      return value;
+    };
+    switch (op) {
+      case 'record': {
+        const stored = await readFork(options.pool, f.actor.teamId, f.sourceEventId);
+        if (stored) return forkExisting(f, stored);
+        await authorize(f.row, 'task.start', undefined, true);
+        if (f.actor.rootTs === f.actor.messageTs) return { hint: 'top_level' as const };
+        if (!(await threadOwner(f.row.task_key))) return { hint: 'no_task' as const };
+        const command =
+          typeof body.text === 'string'
+            ? classifyChannelCommand(body.text, f.actor.installationId)
+            : null;
+        if (command?.kind !== 'fork') fail('invalid_input');
+        if (body.hasFiles === true) return { hint: 'files' as const };
+        if (!command.prompt) return { hint: 'no_prompt' as const };
+        if (FORK_OTHER_CHANNEL.test(command.prompt)) return { hint: 'other_channel' as const };
+        if (command.prompt.length > MAX_REQUEST_CHARS) fail('invalid_input');
+        // Before anything is posted: a used-up budget is the sender's private refusal.
+        await options.budget?.({ teamId: f.actor.teamId, channelId: f.actor.channelId });
+        const inserted = (
+          await options.pool.query<ForkRow>(
+            `INSERT INTO native_agents.forks(team_id,source_event_id,fork_id,source_task_key,requester,
+               author_bot_id,source_root_ts,source_message_ts,prompt)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING RETURNING *`,
+            [
+              f.actor.teamId,
+              f.sourceEventId,
+              forkId(f.actor.teamId, f.sourceEventId),
+              f.row.task_key,
+              f.actor.userId,
+              f.actor.authorBotId ?? null,
+              f.actor.rootTs,
+              f.actor.messageTs,
+              command.prompt,
+            ],
+          )
+        ).rows[0];
+        if (!inserted) {
+          const raced = await readFork(options.pool, f.actor.teamId, f.sourceEventId);
+          if (!raced) fail('invalid_input');
+          return forkExisting(f, raced);
+        }
+        options.log.info(
+          `native fork recorded fork_id=${inserted.fork_id} task=${digest(f.row.task_key)} actor=${f.actor.userId}`,
+        );
+        return { ...forkState(inserted), existing: false };
+      }
+      case 'root': {
+        const rootTs = ts(body.destinationRootTs);
+        return forkRow(f, async (tx, fork) => {
+          if (fork.failed)
+            return { rootTs: fork.root_ts, failed: fork.failed, cleared: fork.cleared_at !== null };
+          await freezeForkRoot(tx, fork, rootTs, f.destination(rootTs));
+          return { rootTs: fork.root_ts };
+        });
+      }
+      case 'admit': {
+        const { fork, facts } = await forkTransition(f);
+        if (facts) return forkSettled(fork, facts);
+        if (!fork.root_ts) fail('invalid_input');
+        const handle = await start(
+          {
+            installationId: f.actor.installationId,
+            teamId: f.actor.teamId,
+            channelId: f.actor.channelId,
+            rootTs: fork.root_ts,
+            eventId: forkEventId(f.sourceEventId),
+            messageTs: fork.root_ts,
+            userId: fork.requester,
+            authorBotId: fork.author_bot_id,
+            text: fork.prompt,
+            canonicalText: unescapeEntities(fork.prompt),
+            ...(typeof body.timeZone === 'string' ? { timeZone: body.timeZone } : {}),
+            ...(typeof body.actionToken === 'string' ? { actionToken: body.actionToken } : {}),
+          },
+          undefined,
+          false,
+          false,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          { teamId: f.actor.teamId, sourceEventId: f.sourceEventId },
+        );
+        options.log.info(
+          `native fork ${'duplicate' in handle && handle.duplicate ? 'duplicate' : 'admitted'} fork_id=${fork.fork_id} run_id=${handle.runId}`,
+        );
+        return handle;
+      }
+      case 'link': {
+        const replyTs = ts(body.sourceReplyTs);
+        return forkRow(f, async (tx, fork) => {
+          if (!fork.run_id) fail('invalid_input');
+          if (fork.source_reply_ts === null) {
+            await tx.query(
+              `UPDATE native_agents.forks SET source_reply_ts=$3
+                WHERE team_id=$1 AND source_event_id=$2 AND source_reply_ts IS NULL`,
+              [fork.team_id, fork.source_event_id, replyTs],
+            );
+            fork.source_reply_ts = replyTs;
+          }
+          return { sourceReplyTs: fork.source_reply_ts };
+        });
+      }
+      case 'fail': {
+        if (body.phase === 'cleared')
+          return forkRow(f, async (tx, fork) => {
+            if (!fork.failed || !DEFINITE_FORK_FAILURES.has(fork.failed)) fail('invalid_input');
+            if (fork.cleared_at === null)
+              await tx.query(
+                `UPDATE native_agents.forks SET cleared_at=now()
+                  WHERE team_id=$1 AND source_event_id=$2 AND cleared_at IS NULL`,
+                [fork.team_id, fork.source_event_id],
+              );
+            return { cleared: true };
+          });
+        const code = body.code;
+        if (body.phase !== 'mark' || typeof code !== 'string' || !DEFINITE_FORK_FAILURES.has(code))
+          fail('invalid_input');
+        const found = body.destinationRootTs === undefined ? undefined : ts(body.destinationRootTs);
+        const { fork, facts } = await forkTransition(f, found, async (tx, locked) => {
+          await tx.query(
+            `UPDATE native_agents.forks SET failed=$3
+              WHERE team_id=$1 AND source_event_id=$2 AND failed IS NULL AND run_id IS NULL`,
+            [locked.team_id, locked.source_event_id, code],
+          );
+          locked.failed = code;
+        });
+        if (facts && 'admitted' in facts) return { outcome: 'admitted' as const };
+        if (fork.failed === DESTINATION_IN_USE) return { outcome: 'destination_in_use' as const };
+        options.log.info(`native fork failed fork_id=${fork.fork_id} reason=${fork.failed}`);
+        return {
+          outcome: 'marked' as const,
+          code: fork.failed,
+          rootTs: fork.root_ts,
+          cleared: fork.cleared_at !== null,
+        };
+      }
     }
   }
 
@@ -4481,6 +4957,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       accept(() => stopThread(identity, close, project)),
     threadCommand: (identity: NativeAgentInput, command: ThreadCommandKind) =>
       accept(() => threadCommand(identity, command)),
+    /** `!fork`: `record` and `admit` are admissions; the others finish their work. */
+    fork: (op: ForkOperation, identity: NativeAgentInput, body: Record<string, unknown>) =>
+      op === 'record' || op === 'admit'
+        ? accept(() => fork(op, identity, body))
+        : track(Promise.resolve().then(() => fork(op, identity, body))),
     async cancel(runId: string, actor: string, owner: string) {
       const r = await row(runId, actor, owner);
       await authorize(r, 'task.cancel');

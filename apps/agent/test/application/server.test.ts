@@ -277,3 +277,44 @@ it('takes a thread command only for mute, unmute or restart', async () => {
   expect(await response.json()).toEqual({ outcome: 'muted' });
   expect(commands).toEqual([[{ userId: 'U1', command: 'mute' }, 'mute']]);
 });
+
+it('takes a fork operation only with a known op and an identity object', async () => {
+  const calls: unknown[][] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      fork: async (...args: unknown[]) => {
+        calls.push(args);
+        return { forkId: 'f', existing: false };
+      },
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  servers.push(app);
+  await app.ready;
+  const send = (body: object) =>
+    fetch(`http://127.0.0.1:${app.port}/agents/fork`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const identity = { userId: 'U1' };
+  for (const bad of [
+    { op: 'delete', identity },
+    { op: 'RECORD', identity },
+    { identity },
+    { op: 'record' },
+    { op: 'record', identity: 'U1' },
+    { op: 'record', identity: [identity] },
+  ])
+    expect((await send(bad)).status, JSON.stringify(bad)).toBe(400);
+  expect(calls).toEqual([]);
+  const body = { op: 'record', identity, text: '<@UBOT> !fork x', hasFiles: false };
+  const response = await send(body);
+  expect(await response.json()).toEqual({ forkId: 'f', existing: false });
+  expect(calls).toEqual([['record', identity, body]]);
+});

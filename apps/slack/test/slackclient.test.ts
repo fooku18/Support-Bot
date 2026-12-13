@@ -15,6 +15,9 @@ import {
   RESUME_STOP_ACTION,
   SLACK_TEXT_CHARS,
   SlackPostError,
+  fetchHistoryPage,
+  fetchRepliesPage,
+  type SlackDeps,
 } from '../src/slackclient.js';
 import { flattenOwnAnswer } from '../src/generated/slack-message-content.js';
 
@@ -425,5 +428,68 @@ describe('native read-only rate limits', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('page reads', () => {
+  const deps = (result: unknown) =>
+    ({
+      webClient: {
+        conversations: { history: async () => result, replies: async () => result },
+      },
+    }) as unknown as SlackDeps;
+  const history = (result: unknown) =>
+    fetchHistoryPage(deps(result), { channel: 'C1', oldest: '1.000001', limit: 100 });
+  const replies = (result: unknown) =>
+    fetchRepliesPage(deps(result), { channel: 'C1', rootTs: '1.000001', limit: 100 });
+
+  it('refuses a response without a messages array instead of reading it as empty', async () => {
+    for (const result of [{ ok: true }, { ok: true, messages: null }, { ok: true, messages: {} }]) {
+      await expect(history(result)).rejects.toThrow('Slack returned no messages');
+      await expect(replies(result)).rejects.toThrow('Slack returned no messages');
+    }
+  });
+
+  it('returns the cursor, whether more pages follow and whether the read was limited', async () => {
+    expect(
+      await history({
+        ok: true,
+        messages: [],
+        has_more: true,
+        is_limited: true,
+        response_metadata: { next_cursor: 'next' },
+      }),
+    ).toEqual({ messages: [], nextCursor: 'next', hasMore: true, isLimited: true });
+    expect(
+      await replies({ ok: true, messages: [], response_metadata: { next_cursor: '' } }),
+    ).toEqual({ messages: [], nextCursor: undefined, hasMore: false, isLimited: false });
+  });
+
+  it('reads a fork root and a link-back only from metadata of their form', async () => {
+    const forkId = 'a'.repeat(32);
+    const message = (event_type: string, event_payload: Record<string, unknown>) => ({
+      ts: '1.000002',
+      bot_id: 'B1',
+      metadata: { event_type, event_payload },
+    });
+    const [root, bot, link, short, badRequester, badBot] = (
+      await history({
+        ok: true,
+        messages: [
+          message('support_agent_fork', { forkId, requester: 'U1' }),
+          message('support_agent_fork', { forkId, requester: 'B2', authorBotId: 'B2' }),
+          message('support_agent_fork_link', { forkId }),
+          message('support_agent_fork', { forkId: 'abc', requester: 'U1' }),
+          message('support_agent_fork', { forkId, requester: 'nobody' }),
+          message('support_agent_fork', { forkId, requester: 'U1', authorBotId: 'x' }),
+        ],
+      })
+    ).messages;
+    expect(root!.fork).toEqual({ forkId, requester: 'U1', authorBotId: null });
+    expect(bot!.fork).toEqual({ forkId, requester: 'B2', authorBotId: 'B2' });
+    expect(link!.fork).toBeUndefined();
+    expect(link!.forkLinkId).toBe(forkId);
+    expect(root!.forkLinkId).toBeUndefined();
+    for (const m of [short, badRequester, badBot]) expect(m!.fork).toBeUndefined();
   });
 });

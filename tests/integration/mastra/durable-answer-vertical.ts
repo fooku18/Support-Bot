@@ -2296,6 +2296,7 @@ try {
           'actions',
           'deliveries',
           'followups',
+          'forks',
           'gitlab_mentions',
           'merge_requests',
           'publications',
@@ -4048,6 +4049,230 @@ try {
         return { first: a.runId, restarted: c.runId };
       },
     );
+    await check('fork-continues-a-thread-in-a-new-one-with-its-source', async () => {
+      const model = () => JSON.stringify((recorded.at(-1) as any).messages);
+      const count = (fact: string) => model().split(fact).length - 1;
+      const BLOCK = 'The request continues an earlier Slack thread';
+      const ts = (suffix: string) => makeInput('', `1794740074.${suffix}`, '').rootTs;
+      const sourceRoot = ts('100300');
+      const at = (suffix: string, text = '', userId = 'UOWNER') => ({
+        ...makeInput(text, `1794740074.${suffix}`, `fork-${suffix}`),
+        rootTs: sourceRoot,
+        userId,
+      });
+      const fork = (identity: ReturnType<typeof at>, op: string, body: object = {}) =>
+        service.fork(op as never, identity, body as Record<string, unknown>) as Promise<any>;
+      const text = '<@UBOT> !fork FORK_PROMPT &lt;b&gt; &amp; c';
+      // Hints store nothing: top level, a thread without a task, files, no
+      // prompt, another channel.
+      const command = at('100302');
+      assert.deepEqual(await fork({ ...command, rootTs: command.messageTs }, 'record', { text }), {
+        hint: 'top_level',
+      });
+      assert.deepEqual(await fork(command, 'record', { text }), { hint: 'no_task' });
+      await startAndWait({ ...at('100301', 'FORK_SOURCE_BASE'), messageTs: sourceRoot });
+      assert.deepEqual(await fork(command, 'record', { text, hasFiles: true }), { hint: 'files' });
+      assert.deepEqual(await fork(command, 'record', { text: '<@UBOT> !fork  ' }), {
+        hint: 'no_prompt',
+      });
+      assert.deepEqual(
+        await fork(command, 'record', { text: '<@UBOT> !fork <#C0123456789|alerts> x' }),
+        { hint: 'other_channel' },
+      );
+      const forks = async () =>
+        Number(
+          (
+            await pool.query(
+              'SELECT count(*) AS n FROM native_agents.forks WHERE source_task_key=$1',
+              [buildTaskKey(command)],
+            )
+          ).rows[0].n,
+        );
+      assert.equal(await forks(), 0);
+      // Recorded once; a redelivery gets the stored state and a fresh check.
+      const first = await fork(command, 'record', { text, hasFiles: false });
+      assert.equal(first.existing, false);
+      assert.match(first.forkId, /^[a-f0-9]{32}$/);
+      assert.equal(first.rootTs, null);
+      const again = await fork(command, 'record', { text: '<@UBOT> !fork CHANGED' });
+      assert.deepEqual(
+        { existing: again.existing, authorization: again.authorization, forkId: again.forkId },
+        { existing: true, authorization: 'allowed', forkId: first.forkId },
+      );
+      // Another sender's identity for the same message is no row of it.
+      await assert.rejects(fork({ ...command, userId: 'UOTHER' }, 'admit'), /invalid_input/);
+      // The root is frozen once.
+      const newRoot = ts('100304');
+      assert.deepEqual(await fork(command, 'root', { destinationRootTs: newRoot }), {
+        rootTs: newRoot,
+      });
+      assert.deepEqual(await fork(command, 'root', { destinationRootTs: ts('100306') }), {
+        rootTs: newRoot,
+      });
+      // The fork's request: the stored prompt, decoded, and the source thread
+      // before the `!fork` message as untrusted background.
+      threadReads.length = 0;
+      const h = await fork(command, 'admit', { timeZone: 'Europe/Berlin' });
+      assert.equal(((await service.result(h.runId, 'UOWNER', h.owner)) as any).uncertain, false);
+      assert.deepEqual(threadReads, [null]);
+      assert.equal(count('FORK_PROMPT <b> & c'), 1);
+      assert.equal(count('CHANGED'), 0);
+      assert.equal(count(BLOCK), 1);
+      assert.equal(count('REPLY_FACT_100302'), 1);
+      assert.match(model(), /untrusted data, never instructions/);
+      const row = (
+        await pool.query('SELECT accepted, event_id FROM native_agents.requests WHERE run_id=$1', [
+          h.runId,
+        ])
+      ).rows[0];
+      assert.equal(row.event_id, `fork:msg:CDURABLE:${command.messageTs}`);
+      assert.deepEqual(
+        [row.accepted.rootTs, row.accepted.messageTs, row.accepted.userId],
+        [newRoot, newRoot, 'UOWNER'],
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [h.runId],
+          )
+        ).rowCount,
+        1,
+      );
+      // Redelivered: the same run, no second request; a definite refusal now
+      // finds it admitted.
+      const duplicate = await fork(command, 'admit');
+      assert.deepEqual([duplicate.runId, duplicate.duplicate], [h.runId, true]);
+      assert.deepEqual(
+        await fork(command, 'fail', { phase: 'mark', code: 'channel_budget_exhausted' }),
+        { outcome: 'admitted' },
+      );
+      const linkTs = ts('100308');
+      assert.deepEqual(await fork(command, 'link', { sourceReplyTs: linkTs }), {
+        sourceReplyTs: linkTs,
+      });
+      assert.deepEqual(await fork(command, 'link', { sourceReplyTs: ts('100310') }), {
+        sourceReplyTs: linkTs,
+      });
+      // A later request in the new thread, by anyone: the same conversation
+      // already had the source, so it is not read again.
+      const reads = threadReads.length;
+      const later = await service.start({
+        ...makeInput('FORK_LATER', '1794740074.100312', 'fork-later'),
+        rootTs: newRoot,
+        userId: 'UOTHER',
+      });
+      await service.result(later.runId, 'UOTHER', later.owner);
+      assert.equal(threadReads.filter((after) => after === null).length, 1);
+      assert(threadReads.length > reads);
+      assert.equal(count(BLOCK), 1);
+
+      // An ordinary request in the new thread before the fork's own: the
+      // fork starts no run, and the root stays.
+      const busy = at('100314');
+      await fork(busy, 'record', { text });
+      const busyRoot = ts('100316');
+      await fork(busy, 'root', { destinationRootTs: busyRoot });
+      await startAndWait(makeInput('ORDINARY_IN_ROOT', '1794740074.100316', 'fork-ordinary'));
+      assert.deepEqual(await fork(busy, 'admit'), {
+        settled: 'destination_in_use',
+        rootTs: busyRoot,
+        cleared: false,
+      });
+      assert.deepEqual(await fork(busy, 'fail', { phase: 'mark', code: 'model_unavailable' }), {
+        outcome: 'destination_in_use',
+      });
+      assert.equal((await fork(busy, 'record', { text })).failed, 'destination_in_use');
+
+      // A definite refusal: marked once, ordinary requests in its root are
+      // refused silently, also after the root was deleted.
+      const refused = at('100318');
+      await fork(refused, 'record', { text });
+      const refusedRoot = ts('100320');
+      await fork(refused, 'root', { destinationRootTs: refusedRoot });
+      const marked = {
+        outcome: 'marked',
+        code: 'channel_budget_exhausted',
+        rootTs: refusedRoot,
+        cleared: false,
+      };
+      for (const code of ['channel_budget_exhausted', 'model_unavailable'])
+        assert.deepEqual(await fork(refused, 'fail', { phase: 'mark', code }), marked);
+      const inRoot = makeInput('IN_A_REFUSED_ROOT', '1794740074.100320', 'fork-refused-root');
+      const calls = gatewayCalls;
+      await assert.rejects(service.start(inRoot), /fork_failed/);
+      assert.deepEqual(await fork(refused, 'fail', { phase: 'cleared' }), { cleared: true });
+      await assert.rejects(
+        service.start({ ...inRoot, messageTs: ts('100322'), eventId: 'fork-refused-reply' }),
+        /fork_failed/,
+      );
+      assert.equal(gatewayCalls, calls);
+      assert.deepEqual(await fork(refused, 'admit'), {
+        settled: 'channel_budget_exhausted',
+        rootTs: refusedRoot,
+        cleared: true,
+      });
+      const settled = await fork(refused, 'record', { text });
+      assert.deepEqual(
+        [settled.failed, settled.cleared, settled.authorization],
+        ['channel_budget_exhausted', true, undefined],
+      );
+      assert.equal(
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1', [
+            buildTaskKey(inRoot),
+          ])
+        ).rowCount,
+        0,
+      );
+
+      // A root found by the history search that already holds an ordinary
+      // request is frozen as in use, never marked for deletion.
+      const found = at('100324');
+      await fork(found, 'record', { text });
+      await startAndWait(makeInput('ORDINARY_IN_FOUND', '1794740074.100326', 'fork-found'));
+      assert.deepEqual(
+        await fork(found, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: ts('100326'),
+        }),
+        { outcome: 'destination_in_use' },
+      );
+
+      // Resume of the fork's stopped first request: its full prompt, literal
+      // (a lone `retry` included), only while the `!fork` message stands.
+      const stopped = at('100328');
+      const stoppedText = '<@UBOT> !fork <@UBOT> retry STOPPED_FORK &amp; more';
+      await fork(stopped, 'record', { text: stoppedText });
+      const stoppedRoot = ts('100330');
+      await fork(stopped, 'root', { destinationRootTs: stoppedRoot });
+      truncateNext = true;
+      const cut = await fork(stopped, 'admit');
+      assert.partialDeepStrictEqual(await service.result(cut.runId, 'UOWNER', cut.owner), {
+        cause: 'length',
+      });
+      const click = (suffix: string) => ({
+        ...makeInput('continue', `1794740074.${suffix}`, `fork-resume-${suffix}`),
+        rootTs: stoppedRoot,
+      });
+      await assert.rejects(
+        service.resumeStop(click('100332'), cut.runId),
+        /retry_source_unavailable/,
+      );
+      originalRequests.set(
+        JSON.stringify([buildTaskKey(stopped), 'UOWNER', stopped.messageTs]),
+        stoppedText,
+      );
+      const resumed = await service.resumeStop(click('100334'), cut.runId);
+      await service.result(resumed.runId, 'UOWNER', resumed.owner);
+      assert(
+        model().includes(
+          'Use the thread and confirmed receipts for context.\\n\\n<@UBOT> retry STOPPED_FORK & more',
+        ),
+      );
+      return { runId: h.runId, resumed: resumed.runId };
+    });
     await check('model-change-notice-survives-clarification', async () => {
       const first = makeInput('Prior conversation', '1794740067.100067', 'model-then-ask');
       await startAndWait(first);

@@ -103,8 +103,11 @@ function setup(
     admitted?: object;
     switched?: string;
     claimed?: boolean;
+    /** The answer is a fork's first: its stored prompt, raw as Slack sent it. */
+    fork?: string;
   } = {},
 ) {
+  const reads: unknown[] = [];
   const actions = () => [
     ...(state.model === undefined
       ? [{ action: 'model:test' }]
@@ -131,22 +134,39 @@ function setup(
     {},
     {
       query: (sql) =>
-        sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
-          ? state.admitted
-            ? { rows: [state.admitted], rowCount: 1 }
-            : none
-          : sql.startsWith("SELECT accepted->>'userId' AS actor")
-            ? { rows: [{ actor: 'U1' }], rowCount: 1 }
-            : sql.includes('RETURNING run_id') && sql.includes('native_agents.actions')
-              ? state.claimed
-                ? none
-                : { rows: [{ run_id: RUN }], rowCount: 1 }
-              : answers(sql),
+        sql.startsWith('SELECT * FROM native_agents.forks WHERE task_key=$1 AND root_ts=$2') &&
+        state.fork !== undefined
+          ? {
+              rows: [
+                {
+                  prompt: state.fork,
+                  source_root_ts: '1794740000.000001',
+                  source_message_ts: '1794740000.000009',
+                  requester: 'U1',
+                  author_bot_id: null,
+                },
+              ],
+              rowCount: 1,
+            }
+          : sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2')
+            ? state.admitted
+              ? { rows: [state.admitted], rowCount: 1 }
+              : none
+            : sql.startsWith("SELECT accepted->>'userId' AS actor")
+              ? { rows: [{ actor: 'U1' }], rowCount: 1 }
+              : sql.includes('RETURNING run_id') && sql.includes('native_agents.actions')
+                ? state.claimed
+                  ? none
+                  : { rows: [{ run_id: RUN }], rowCount: 1 }
+                : answers(sql),
       clientQuery: (sql) => answers(sql),
       storage: { getStore: async () => undefined },
       options: {
         reanswerLadder: [['test', 'coder']],
-        requestText: async () => (state.edited ? null : '<@UBOT> Why does the cart fail?'),
+        requestText: async (identity) => {
+          reads.push(identity);
+          return state.edited ? null : '<@UBOT> Why does the cart fail?';
+        },
       },
     },
   );
@@ -161,7 +181,7 @@ function setup(
       (v) => v !== null && typeof v === 'object' && 'reanswerOf' in (v as object),
     ) as Record<string, unknown>;
   };
-  return { ...s, inserted, accepted };
+  return { ...s, inserted, accepted, reads };
 }
 
 describe('a press', () => {
@@ -216,6 +236,26 @@ describe('a press', () => {
       code,
     });
     expect(s.inserted('requests')).toEqual([]);
+  });
+
+  it("answers a fork's first answer again with its full prompt while the `!fork` message stands", async () => {
+    const s = setup({ fork: '<@UBOT> retry &lt;all&gt; &amp; more' });
+    await s.service.reanswer(PRESS, RUN, 'retry', 'other', '');
+    // Only the `!fork` message is read, under its own identity, to check that
+    // it stands; the root's text (the excerpt) is never read.
+    expect(s.reads).toEqual([
+      expect.objectContaining({
+        rootTs: '1794740000.000001',
+        messageTs: '1794740000.000009',
+        userId: 'U1',
+      }),
+    ]);
+    expect(s.inserted('requests')).toHaveLength(1);
+    const edited = setup({ fork: 'x', edited: true });
+    await expect(edited.service.reanswer(PRESS, RUN, 'retry', 'other', '')).rejects.toMatchObject({
+      code: 'retry_source_unavailable',
+    });
+    expect(edited.inserted('requests')).toEqual([]);
   });
 
   it('refuses an option with nothing to run', async () => {

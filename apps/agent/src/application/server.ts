@@ -192,6 +192,16 @@ export function startNativeAgentServer(options: {
             throw new CoordinatorError(400, 'invalid_body');
           result = await options.agents.threadCommand(b as NativeAgentInput, b.command);
           break;
+        case '/agents/fork':
+          if (
+            !['record', 'root', 'admit', 'link', 'fail'].includes(b.op) ||
+            !b.identity ||
+            typeof b.identity !== 'object' ||
+            Array.isArray(b.identity)
+          )
+            throw new CoordinatorError(400, 'invalid_body');
+          result = await options.agents.fork(b.op, b.identity as NativeAgentInput, b);
+          break;
         case '/agents/cancel':
           result = await options.agents.cancel(b.runId, b.actor, b.owner);
           break;

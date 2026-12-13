@@ -90,6 +90,10 @@ describe('native store grants', () => {
     expect(grants).toContain(
       'GRANT INSERT,UPDATE(muted_by,muted_at,mute_ts,restarted_by,restarted_at,restart_event_id) ON native_agents.thread_state TO native_answer;',
     );
+    expect(grants).toContain(
+      'GRANT INSERT,UPDATE(root_ts,task_key,run_id,source_reply_ts,failed,cleared_at) ON native_agents.forks TO native_answer;',
+    );
+    expect(grants).not.toMatch(/DELETE[^;]*native_agents\.forks/);
   });
 
   it('grants them again after the migrations of an upgrade', async () => {
@@ -119,6 +123,8 @@ describe('checkNativeStorage', () => {
     mention_release: true,
     state_insert: true,
     state_update: true,
+    fork_insert: true,
+    fork_update: true,
   };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
@@ -180,6 +186,14 @@ describe('checkNativeStorage', () => {
     for (const missing of ['state_insert', 'state_update'])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native thread state unavailable',
+      );
+    expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing fork insert or update grant', async () => {
+    for (const missing of ['fork_insert', 'fork_update'])
+      await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
+        'native forks unavailable',
       );
     expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
   });

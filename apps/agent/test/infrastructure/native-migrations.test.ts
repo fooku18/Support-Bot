@@ -41,6 +41,7 @@ describe('native migrations', () => {
       '0011-merge-request-digests',
       '0012-thread-state',
       '0013-thread-mute-position',
+      '0014-forks',
     ]);
     expect([...names].sort()).toEqual(names);
   });

@@ -28,6 +28,7 @@ import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
 import { cleanNote, FEEDBACK_NOTE_MAX, isFeedbackReason } from './generated/answer-feedback.js';
 import { postWebhookMessage } from './webhook-post.js';
+import { deleteForkRoot, findForkLink, findForkRoot, postForkLink, postForkRoot } from './fork.js';
 import {
   readChannelThreads,
   readLinkedMessage,
@@ -164,8 +165,11 @@ function refusalNotice(error: unknown) {
   return error instanceof NativeAgentRefusal ? UNAVAILABLE_NOTICES[error.code] : undefined;
 }
 
+/** `!mute`, `!unmute` and `!restart`; `!fork` has its own branch. */
+type StateCommand = Exclude<ThreadCommand['kind'], 'fork'>;
+
 /** Where a thread command (`!mute`, `!unmute`, `!restart`) works, said at a channel's top level. */
-function threadCommandHint(command: ThreadCommand['kind'], botUserId: string) {
+function threadCommandHint(command: StateCommand, botUserId: string) {
   const bot = `<@${botUserId}>`;
   return {
     mute: `Muting works per thread: send \`${bot} !mute\` inside the thread you mean. To stop unprompted replies in every thread, turn off Automatic thread replies in \`!config\`.`,
@@ -185,7 +189,7 @@ type ThreadCommandOutcome =
   | 'duplicate';
 /** The thread's public confirmation of a real state change, or the sender's private notice. */
 export function threadCommandReply(
-  command: ThreadCommand['kind'],
+  command: StateCommand,
   outcome: ThreadCommandOutcome,
   userId: string,
   botUserId: string,
@@ -220,6 +224,54 @@ export function threadCommandReply(
       return null;
   }
 }
+
+/** `!fork`'s private hints, said only to the sender after the channel checks. */
+type ForkHint = 'top_level' | 'no_task' | 'files' | 'no_prompt' | 'other_channel';
+function forkHint(hint: ForkHint, botUserId: string) {
+  return {
+    top_level: '`!fork` works inside a thread: send it in the thread you want to continue from.',
+    no_task: 'I’m not active in this thread; mention me in a new message instead.',
+    files:
+      '`!fork` can’t carry files. Send it without attachments and share the files in the new thread.',
+    no_prompt: `Add what the new thread is about: \`<@${botUserId}> !fork <prompt>\`.`,
+    other_channel:
+      'Forking to another channel is not supported yet; send `!fork <prompt>` to continue in a new thread here.',
+  }[hint];
+}
+const FORK_IN_USE = 'The new thread is open; mention me there to continue.';
+/** Refusals of a fork's admission that are final: its root is deleted. Any other failure is transient. */
+const FORK_DEFINITE = new Set([
+  'channel_budget_exhausted',
+  'workspace_budget_exhausted',
+  'authorization_revoked',
+  'origin_revoked',
+  'invalid_channel',
+  'model_unavailable',
+  'new_threads_disabled',
+]);
+/** The sender's private note for a refused fork: the refusal's usual wording. */
+function forkRefusal(code: string) {
+  return (
+    BUDGET_REFUSALS[code] ??
+    (code === 'origin_revoked' || code === 'authorization_revoked'
+      ? 'You can’t start requests in this channel.'
+      : 'I can’t take this request right now.')
+  );
+}
+/** A fork's stored state, as `record` returns it (never its prompt). */
+type ForkState = {
+  forkId: string;
+  existing: boolean;
+  rootTs: string | null;
+  runId: string | null;
+  sourceReplyTs: string | null;
+  failed: string | null;
+  cleared: boolean;
+  /** For a stored fork with neither run nor failure: may its sender still start here? */
+  authorization?: 'allowed' | 'origin_revoked' | 'authorization_revoked' | 'unavailable';
+};
+type ForkHandle = { runId: string; owner: string; duplicate?: boolean };
+type ForkSettled = { settled: string; rootTs: string | null; cleared: boolean };
 
 const STEP_MEMBERSHIP_MS = 60_000;
 const STEP_MEMBERSHIP_ENTRIES = 10_000;
@@ -537,9 +589,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         }
         if (message.ts === identity.messageTs) {
           if (tombstone) deleted = true;
+          // A fork's root: this app posted it for the requester, as its
+          // app-written metadata says. It stands for the requester's message.
+          const forkRoot =
+            !tombstone &&
+            message.bot_id === installation.identity.botId &&
+            identity.messageTs === identity.rootTs &&
+            message.fork !== undefined &&
+            message.fork.requester === identity.userId &&
+            message.fork.authorBotId === (identity.authorBotId ?? null);
           if (
-            requesterOf(message) !== identity.userId ||
-            (message.bot_id ?? null) !== (identity.authorBotId ?? null)
+            !forkRoot &&
+            (requesterOf(message) !== identity.userId ||
+              (message.bot_id ?? null) !== (identity.authorBotId ?? null))
           ) {
             // Slack writes a tombstone as its own; it is no other author.
             if (tombstone && strict) continue;
@@ -1797,6 +1859,156 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     );
   }
 
+  /**
+   * `!fork <prompt>` in a thread: a new top-level message in this channel,
+   * the sender's run in its thread, and a link back in the source thread.
+   * Every refusal and hint goes to the sender only. A definite refusal after
+   * the root was posted deletes the root; any other failure throws, so the
+   * event stays unacknowledged and Slack's redelivery resumes from the
+   * agent's stored state. Outside the intake's `try`: no budget refusal or
+   * notice of it is ever public.
+   */
+  async function fork(
+    event: MentionEvent,
+    eventId: string,
+    installation: Installation,
+    request: AcceptedRequest,
+    prompt: string,
+  ) {
+    const sender = request.userId;
+    // The source identity only: the prompt goes once, as `text`.
+    const identity = { ...request, text: '', canonicalText: '' };
+    const call = async <T>(op: string, body: Record<string, unknown> = {}) =>
+      (await transport('/agents/fork', { op, identity, ...body })) as T;
+    const note = (text: string) =>
+      postEphemeral(installation.slack, {
+        channel: event.channel,
+        user: sender,
+        ...(request.rootTs === request.messageTs ? {} : { thread_ts: request.rootTs }),
+        text,
+      }).catch(() => log.warn('fork notice unconfirmed'));
+    const logged = (what: string) =>
+      log.info(`fork ${what} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`);
+    let state: ForkState | { hint: ForkHint };
+    try {
+      state = await call<ForkState | { hint: ForkHint }>('record', {
+        text: event.text ?? '',
+        hasFiles: Boolean(event.files?.length),
+      });
+    } catch (error) {
+      // A new fork the agent refused stores nothing: the sender learns why.
+      if (!(error instanceof NativeTransportRefusal)) throw error;
+      logged(`refused reason=${error.code}`);
+      await note(forkRefusal(error.code));
+      return;
+    }
+    if ('hint' in state) {
+      logged(`hint=${state.hint}`);
+      await note(forkHint(state.hint, installation.identity.botUserId));
+      return;
+    }
+    const source = {
+      channel: event.channel,
+      rootTs: request.rootTs,
+      messageTs: request.messageTs,
+      forkId: state.forkId,
+      requester: sender,
+      authorBotId: request.authorBotId ?? null,
+    };
+    const bot = installation.identity;
+    /** A settled fork: the note, after a definite refusal's root is deleted. */
+    const settle = async (failed: string, rootTs: string | null, cleared: boolean) => {
+      logged(`settled fork_id=${source.forkId} reason=${failed}`);
+      if (failed === 'destination_in_use') return note(FORK_IN_USE);
+      if (rootTs && !cleared) {
+        await deleteForkRoot(installation.slack, event.channel, rootTs);
+        await call('fail', { phase: 'cleared', code: failed });
+      }
+      await note(forkRefusal(failed));
+    };
+    /** Marks a definite refusal; true when the fork was admitted meanwhile. */
+    const markFailed = async (code: string, found?: string) => {
+      const marked = await call<
+        | { outcome: 'admitted' }
+        | { outcome: 'destination_in_use' }
+        | { outcome: 'marked'; code: string; rootTs: string | null; cleared: boolean }
+      >('fail', { phase: 'mark', code, ...(found ? { destinationRootTs: found } : {}) });
+      if (marked.outcome === 'admitted') return true;
+      if (marked.outcome === 'destination_in_use') await settle(marked.outcome, null, false);
+      else await settle(marked.code, marked.rootTs, marked.cleared);
+      return false;
+    };
+    let rootTs = state.rootTs;
+    if (state.runId === null) {
+      if (state.failed) return settle(state.failed, state.rootTs, state.cleared);
+      if (state.authorization === 'unavailable') throw new Error('fork authorization unavailable');
+      if (
+        state.authorization === 'origin_revoked' ||
+        state.authorization === 'authorization_revoked'
+      ) {
+        const found = rootTs ? undefined : await findForkRoot(installation.slack, bot, source);
+        if (!(await markFailed(state.authorization, found))) return;
+        rootTs ??= found ?? null;
+      } else if (!rootTs) {
+        // A stored fork may have posted its root before a crash: found by its metadata.
+        const found = state.existing
+          ? await findForkRoot(installation.slack, bot, source)
+          : undefined;
+        const posted = found ?? (await postForkRoot(installation.slack, source, prompt));
+        const frozen = await call<{ rootTs: string; failed?: string; cleared?: boolean }>('root', {
+          destinationRootTs: posted,
+        });
+        if (frozen.failed) return settle(frozen.failed, frozen.rootTs, frozen.cleared ?? false);
+        // Defensive: another attempt froze its own root first. This one stays.
+        if (frozen.rootTs !== posted)
+          log.warn(`fork root kept after a lost race fork_id=${source.forkId} root_ts=${posted}`);
+        rootTs = frozen.rootTs;
+      }
+    }
+    const timeZone = request.authorBotId
+      ? undefined
+      : await createNativeAgentAdapter({
+          baseUrl,
+          token,
+          identity: bot,
+          slack: installation.slack,
+        }).timeZone(sender);
+    const admit = () =>
+      call<ForkHandle | ForkSettled>('admit', {
+        ...(typeof event.action_token === 'string' ? { actionToken: event.action_token } : {}),
+        ...(timeZone ? { timeZone } : {}),
+      });
+    let admitted: ForkHandle | ForkSettled;
+    try {
+      admitted = await admit();
+    } catch (error) {
+      if (!(error instanceof NativeTransportRefusal)) throw error;
+      if (error.code === 'destination_in_use') return settle(error.code, null, false);
+      if (!FORK_DEFINITE.has(error.code)) throw error;
+      if (!(await markFailed(error.code))) return;
+      admitted = await admit();
+    }
+    if ('settled' in admitted) return settle(admitted.settled, admitted.rootTs, admitted.cleared);
+    if (!rootTs) throw new Error('fork root unknown');
+    logged(
+      `${admitted.duplicate ? 'duplicate' : 'admitted'} fork_id=${source.forkId} run_id=${admitted.runId}`,
+    );
+    void present(
+      admitted,
+      sender,
+      {
+        event: { type: 'app_mention', channel: event.channel, ts: rootTs, user: sender },
+        installation,
+      },
+      { recover: Boolean(admitted.duplicate) },
+    );
+    if (state.sourceReplyTs) return;
+    const linked =
+      (await findForkLink(installation.slack, bot, source)) ??
+      (await postForkLink(installation.slack, source, rootTs));
+    await call('link', { sourceReplyTs: linked });
+  }
+
   async function intake(
     event: MentionEvent,
     eventId: string | undefined,
@@ -1817,13 +2029,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const command = controlText(decision.request)
       .replace(botUserMention(installation.identity.botUserId), '')
       .trim();
+    const threadCommand = newThread
+      ? null
+      : classifyChannelCommand(event.text ?? '', installation.identity.botUserId);
+    if (threadCommand?.kind === 'fork')
+      return fork(event, eventId, installation, decision.request, threadCommand.prompt);
     // A plan question is answered with planReply's text, never `command`:
     // that is display text and drops the bot's mention anywhere
     // (`Confirm plan <@bot>` must not confirm).
     try {
-      const threadCommand = newThread
-        ? null
-        : classifyChannelCommand(event.text ?? '', installation.identity.botUserId);
       if (isThreadCommand(threadCommand)) {
         const { outcome } = (await transport('/agents/thread-command', {
           ...decision.request,
@@ -2012,6 +2226,17 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         );
       }
     } catch (error) {
+      // A fork's new thread whose fork failed for good: its root awaits
+      // deletion, and nothing is said there.
+      if (
+        (error instanceof NativeAgentRefusal || error instanceof NativeTransportRefusal) &&
+        error.code === 'fork_failed'
+      ) {
+        log.info(
+          `request refused reason=fork_failed channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
+        );
+        return;
+      }
       const budget = budgetRefusal(error);
       if (budget) {
         log.info(
