@@ -1,5 +1,7 @@
 /**
- * `admin-cli sandbox-check`: one sandbox under the check's own owner and a
+ * `admin-cli sandbox-check`: with `SANDBOX_CHECK_ADMISSION=on` first the
+ * admission step 0 (dry runs only, `admission-check.ts`; acquire runs only
+ * after it passed), then one sandbox under the check's own owner and a
  * fresh random workspace id, the base steps 1–6, with `develop` the develop
  * level's steps d1–d11 (`develop-check.ts`), then suspend and resume (6a) and a
  * close (7) that always runs, also after a failed step or an interrupt. The
@@ -10,7 +12,7 @@
  * own workspace's pod and claim. It never calls the provider's `reconcile`
  * or `sweep` (they reap own-owner objects without a record, and the check's
  * record store is a temp dir), only `acquire`, `suspend`, `close` and
- * `describe` for its one workspace id.
+ * `describe` for its one workspace id, and step 0's dry runs of fresh names.
  *
  * The report names objects, nodes, revisions, durations and `host:port`
  * targets; never the daemon token, the endpoint or a full URL.
@@ -31,6 +33,7 @@ import {
   type ProbeOutput,
   type ProbeResult,
 } from './probes.js';
+import { runAdmissionStep, type AdmissionTarget } from './admission-check.js';
 import { errorText, safeText, StepFailure } from './check-failure.js';
 import { developSteps } from './develop-check.js';
 import { SandboxError, type SandboxHandle } from './provider.js';
@@ -44,6 +47,8 @@ export interface CheckProvider {
   describe(workspaceId: string): Promise<SandboxObjects>;
   /** The service account's missing verbs (`SelfSubjectAccessReview`). */
   deniedAccess?(): Promise<AccessCheck[]>;
+  /** Step 0's dry runs; only the Kubernetes provider has them. */
+  admissionTarget?(): AdmissionTarget;
 }
 
 /** The validated `SANDBOX_CHECK_*` settings (see `bootstrap/sandbox-check.ts`). */
@@ -61,6 +66,8 @@ export interface CheckSettings {
   agentRevision: string;
   /** `--develop`: the registry `npm ci` uses instead of npm's default. */
   npmRegistry?: URL | null;
+  /** `SANDBOX_CHECK_ADMISSION=on`: run step 0, the cluster's admission proof. */
+  admission: boolean;
 }
 
 export interface CheckOptions {
@@ -176,6 +183,8 @@ export async function runSandboxCheck(
     daemon: null as DaemonClient | null,
     /** The image step 5 pulled; 6a keeps it (or builds one). */
     pulledImage: null as string | null,
+    /** Step 0 failed: no acquire. */
+    admissionFailed: false,
   };
 
   /** The develop steps' temp directory (their mirror and git bundle). */
@@ -199,11 +208,14 @@ export async function runSandboxCheck(
     body: () => Promise<Record<string, unknown> & { status?: 'skipped'; detail?: string }>,
     requires: () => string | null = () => null,
   ): Promise<void> {
+    // Step 0 runs before any sandbox exists; step 1 makes it, once step 0 passed.
     const skip = signal.aborted
       ? errorText(signal.reason)
-      : id !== '1' && !state.daemon
-        ? 'no sandbox: step 1 failed'
-        : requires();
+      : id === '1' && state.admissionFailed
+        ? 'the admission step failed'
+        : id !== '0' && id !== '1' && !state.daemon
+          ? `no sandbox: step ${state.admissionFailed ? '0' : '1'} failed`
+          : requires();
     if (skip !== null) {
       report.steps.push({ step: id, name, status: 'not-run', ms: 0, detail: skip });
       progress(`sandbox-check: step ${id} ${name}: not-run: ${skip}`);
@@ -350,6 +362,16 @@ export async function runSandboxCheck(
   }
 
   try {
+    // Before acquire: a cluster that admits a wrong pod fails fast, without a gVisor node.
+    await step('0', 'admission', async () => {
+      if (!settings.admission)
+        return { status: 'skipped', detail: 'SANDBOX_CHECK_ADMISSION is off' };
+      const target = provider.admissionTarget?.();
+      if (!target) throw new StepFailure('the sandbox provider cannot send dry runs');
+      return runAdmissionStep(target, signal);
+    });
+    state.admissionFailed = report.steps.at(-1)!.status === 'fail';
+
     await step('1', 'acquire', async () => {
       const denied = (await provider.deniedAccess?.()) ?? [];
       if (denied.length > 0)

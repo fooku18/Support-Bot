@@ -28,7 +28,7 @@ import {
   type CheckReport,
   type CheckSettings,
 } from '../infrastructure/sandbox/self-check.js';
-import { required, setting } from './settings.js';
+import { choice, required, setting } from './settings.js';
 import {
   createSandboxProvider,
   sandboxConfiguration,
@@ -113,6 +113,8 @@ export function sandboxCheckSettings(
       commandTimeoutMs: config.limits.commandTimeoutMs,
       agentRevision: setting(env, 'SUPPORT_AGENT_REVISION') ?? 'unknown',
       npmRegistry: optional('SANDBOX_CHECK_NPM_REGISTRY', ['https']),
+      // Off until the cluster enforces the sandbox shape: in audit mode step 0 fails.
+      admission: choice(env, 'SANDBOX_CHECK_ADMISSION', ['off', 'on'] as const, 'off') === 'on',
     },
   };
 }

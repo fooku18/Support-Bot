@@ -1,8 +1,8 @@
 /**
  * The Kubernetes API client and the daemon client against fakes: service
  * account token per request, UID preconditions, merge patches, selectors,
- * events per UID, the SelfSubjectAccessReview readiness check, and the
- * daemon's settle condition.
+ * events per UID, dry-run creates, the SelfSubjectAccessReview readiness
+ * check, and the daemon's settle condition.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -16,7 +16,7 @@ import {
   SANDBOX_ACCESS,
 } from '../../../src/infrastructure/sandbox/kube-client.js';
 import { SETTLED } from './fake-daemon.js';
-import { FakeClock, FakeKube, NAMESPACE, SA_TOKEN } from './fake-kube.js';
+import { FakeClock, FakeKube, NAMESPACE, SA_TOKEN, sandboxPolicy } from './fake-kube.js';
 
 let kube: FakeKube;
 let client: KubeClient;
@@ -186,5 +186,41 @@ describe('daemon client', () => {
     expect(
       workspaceSettled({ ...SETTLED, dockerReset: { phase: 'deleteFailed', asideBytes: 1 } }),
     ).toBe(true);
+  });
+});
+
+describe('dry-run creates', () => {
+  it('sends dryRun=All, gets the object back and leaves nothing behind', async () => {
+    const pod = await client.createPod(
+      { ...meta('sandbox-dry'), spec: { runtimeClassName: 'gvisor' } },
+      { dryRun: true },
+    );
+    const claim = await client.createClaim(meta('sandbox-ws-dry'), { dryRun: true });
+    expect(pod.metadata).toMatchObject({ name: 'sandbox-dry', uid: expect.any(String) });
+    expect(claim.metadata.name).toBe('sandbox-ws-dry');
+    expect(kube.requests.map((r) => `${r.method} ${r.path}${r.query}`)).toEqual([
+      `POST /api/v1/namespaces/${NAMESPACE}/pods?dryRun=All`,
+      `POST /api/v1/namespaces/${NAMESPACE}/persistentvolumeclaims?dryRun=All`,
+    ]);
+    expect(await client.getPod('sandbox-dry')).toBeNull();
+    expect(await client.getClaim('sandbox-ws-dry')).toBeNull();
+  });
+
+  it('sends a real create without the parameter', async () => {
+    await client.createClaim(meta('sandbox-ws-real'));
+    expect(kube.requests[0]!.query).toBe('');
+    expect(await client.getClaim('sandbox-ws-real')).not.toBeNull();
+  });
+
+  it('surfaces an admission refusal as a KubeApiError with the webhook message', async () => {
+    kube.admission = sandboxPolicy();
+    const refused = await client
+      .createPod({ ...meta('sandbox-bad'), spec: {} }, { dryRun: true })
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(KubeApiError);
+    expect(refused).toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/^admission webhook ".+" denied the request: /),
+    });
   });
 });
