@@ -256,6 +256,36 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
         "ALTER TABLE native_agents.thread_state ADD COLUMN mute_ts text CHECK (mute_ts ~ '^[0-9]{1,16}[.][0-9]{1,16}$')",
       ),
   },
+  {
+    // `!fork <prompt>`: each fork's source message, its full prompt, the
+    // new thread's root and run, its link-back and its outcome. A new
+    // table, so the previous image runs on the migrated store. `task_key`
+    // has no foreign key: it is frozen before admission creates the task.
+    name: '0014-forks',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.forks (
+          team_id text NOT NULL,
+          source_event_id text NOT NULL,
+          fork_id text NOT NULL UNIQUE,
+          source_task_key text NOT NULL REFERENCES native_agents.tasks(task_key),
+          requester text NOT NULL,
+          author_bot_id text,
+          source_root_ts text NOT NULL,
+          source_message_ts text NOT NULL,
+          prompt text NOT NULL,
+          root_ts text,
+          task_key text UNIQUE,
+          run_id uuid REFERENCES native_agents.requests(run_id),
+          source_reply_ts text,
+          failed text,
+          cleared_at timestamptz,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (team_id, source_event_id),
+          CHECK ((root_ts IS NULL) = (task_key IS NULL)),
+          CHECK (run_id IS NULL OR (root_ts IS NOT NULL AND failed IS NULL)),
+          CHECK (cleared_at IS NULL OR (failed IS NOT NULL AND failed <> 'destination_in_use')))`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

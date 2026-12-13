@@ -93,6 +93,23 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** A public confirmation in the thread names who muted, unmuted or restarted it; while muted, unprompted replies, CI fix runs and scheduled follow-ups stay away, and controls still work; after a restart the next answer has no model-change notice.
 - **Boundaries.** No channel-wide mute (use **Automatic thread replies** in `!config`) and no mute state in `status`. A restart keeps the coding phase, a confirmed plan, the workspace, merge requests, CI watches and follow-ups. T4 cannot tell a reread thread from a remembered one; the new model conversation is proven in T3. Live acceptance (T5) of a muted thread and of a restarted conversation with a real model is not automated yet.
 
+### Continue a thread in a new one
+
+- **Ask.** This thread has grown long; carry on in a fresh thread in this channel without losing what was said. Start a new topic from here but keep the background.
+- **Variants.** `!fork <prompt>` in a thread with a task, from a muted or busy thread, by the requester or another channel member, by a trusted bot sender; at the top level, in a thread without a task, with files, without a prompt, or with another channel's mention first (private hints); with a used-up channel or workspace budget (private budget wording, nothing posted); a definite refusal after the root was posted (root deleted, private note); an ordinary mention in the new thread before the fork's own request (root kept, private note); a transient failure and Slack's redelivery; Retry, Resume and re-answer of the fork's first request; a later `!restart` or model change in the new thread.
+- **Entry point.** Mention the bot with `!fork <prompt>` inside the thread to continue.
+- **Source of truth.** [Fork](channel-commands.md#fork).
+- **Prerequisites.** A thread where the bot already has a task, and the sender's current `task.start` authorization in the channel. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-fork.test.ts` posts the root and the link-back once with their metadata, keeps a mention in the prompt inactive in the root, finds a root and a link-back posted before a crash, fails closed on a cut history read, sends every hint and refusal privately, deletes the root only after a definite refusal, withholds the ack on a transient failure, and accepts a fork root as the source of its requester's run only for that requester and bot. T1 `npm test --workspace @support-agent/admin -- test/channel-commands.test.ts` classifies `!fork` with its literal prompt. T1 `npm test --workspace @support-agent/agent -- test/application/reanswer.test.ts` re-answers a fork's first answer with its full prompt and refuses once the `!fork` message changed. T1 `npm test --workspace @support-agent/model-stub` keeps directives in the source block inert. T3 `application` records the fork once, freezes its root once, admits the sender's request in the new thread with the decoded prompt and the source thread as background once per model conversation, answers a redelivery with the same run, settles an ordinary request in the new thread as in use, marks a definite refusal once and refuses ordinary requests in its root silently, also after the deletion, and freezes a found root that holds a request as in use. T2 runs the driver's `fork` step against a fake Slack. T4 forks a thread and checks that the answer in the new thread uses a fact from the source thread. [Adapter tests](../apps/slack/test/native-fork.test.ts) · [Native checks](../tests/integration/mastra/durable-answer-vertical.ts)
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/fork.json --run --switch-mode
+  ```
+
+- **Observable success.** One new top-level message in the channel names the sender and links the source thread, the sender's answer follows in its thread, and the source thread says "Continued in" with a link; refusals reach only the sender.
+- **Boundaries.** Same channel only. Files and the source thread's follow-ups, watches and merge requests stay behind. When Slack stops redelivering before the fork finished, it stays as far as it got (the best-effort tails in [Fork](channel-commands.md#fork)). Live acceptance (T5) of the source background with a real model is not automated yet.
+
 ### Send written feedback about the bot
 
 - **Ask.** Tell the people who run the bot what went wrong, in words, not only with a vote. Where does feedback about the bot go?

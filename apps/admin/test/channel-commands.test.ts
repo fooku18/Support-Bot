@@ -137,6 +137,7 @@ describe('channel command grammar', () => {
       '!mute',
       '!unmute',
       '!restart',
+      '!fork look at the alerts',
       '!memory',
       '!memory list 2',
       '!memory delete #3',
@@ -267,9 +268,25 @@ describe('channel command grammar', () => {
     expect(isThreadCommand(classifyChannelCommand('<@UBOT> !config', 'UBOT'))).toBe(false);
     expect(isThreadCommand(null)).toBe(false);
   });
+  it('reads `!fork` with its literal prompt after one separator', () => {
+    const fork = (text: string) => classifyChannelCommand(`<@UBOT> ${text}`, 'UBOT');
+    expect(fork('!fork  check &lt;this&gt;\n now ')).toEqual({
+      kind: 'fork',
+      prompt: ' check &lt;this&gt;\n now ',
+    });
+    expect(fork('!FORK\r\nnext')).toEqual({ kind: 'fork', prompt: 'next' });
+    expect(fork('!fork\tnext')).toEqual({ kind: 'fork', prompt: 'next' });
+    // No prompt, or only whitespace: an empty one, for the private hint.
+    for (const text of ['!fork', '!fork ', '!fork \n\t '])
+      expect(fork(text), JSON.stringify(text)).toEqual({ kind: 'fork', prompt: '' });
+    expect(fork('!forklift')).toEqual({ kind: 'invalid' });
+    expect(fork('!fork <@UBOT> retry')).toEqual({ kind: 'fork', prompt: '<@UBOT> retry' });
+    expect(isThreadCommand(fork('!fork x'))).toBe(true);
+    expect(isThreadCommand(fork('!fork'))).toBe(true);
+  });
   it('leaves thread commands to the agent: no receipt, no memory change', async () => {
     const { commands, source } = await setup();
-    for (const command of ['!mute', '!unmute', '!restart'])
+    for (const command of ['!mute', '!unmute', '!restart', '!fork x', '!fork'])
       await expect(commands.execute(source(command))).rejects.toThrow('Not a channel command');
     expect(await commands.claimReceipt()).toBeNull();
   });

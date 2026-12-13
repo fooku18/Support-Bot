@@ -4,6 +4,7 @@ import {
   type FeedbackReason,
 } from './generated/answer-feedback.js';
 import { COMMAND_RECEIPT_TYPE } from './generated/channel-commands.js';
+import { isRequesterId } from './generated/trusted-bot-sender.js';
 /**
  * Typed wrappers around the Slack Web API calls the adapter makes, with
  * explicit error classification: rate limited (retry-after honored),
@@ -500,6 +501,11 @@ function reactionAlreadyPresent(err: unknown): boolean {
 export const RUN_STATUS_TYPE = 'support_agent_run_status';
 /** A task merge request's status message; its payload names the merge request. */
 export const MR_STATUS_TYPE = 'support_agent_mr_status';
+/** A `!fork`'s new top-level message: its payload names the fork and its requester. */
+export const FORK_TYPE = 'support_agent_fork';
+/** A `!fork`'s link-back in the source thread; it never passes as a fork root. */
+export const FORK_LINK_TYPE = 'support_agent_fork_link';
+const FORK_ID = /^[a-f0-9]{32}$/;
 
 export interface ReplyPage {
   messages: Array<{
@@ -522,11 +528,16 @@ export interface ReplyPage {
     statusRunId?: string;
     /** A task merge request's status message: the merge request it shows. */
     mergeRequest?: string;
+    /** A `!fork`'s root: the fork, its requester and the requester's bot. */
+    fork?: { forkId: string; requester: string; authorBotId: string | null };
+    /** A `!fork`'s link-back: the fork it links. */
+    forkLinkId?: string;
     thread_ts?: string;
     reply_count?: number;
   }>;
   nextCursor?: string;
   isLimited?: boolean;
+  hasMore?: boolean;
 }
 
 /** Fetches one page of conversations.replies. Throws SlackPostError on failure. */
@@ -551,30 +562,59 @@ export async function fetchRepliesPage(
       ...(args.latest ? { latest: args.latest } : {}),
       include_all_metadata: true,
     });
-    const wide = result as unknown as {
-      response_metadata?: { next_cursor?: string };
-      messages?: Array<Record<string, unknown>>;
-      is_limited?: boolean;
-    };
-    const metadata = wide.response_metadata ?? {};
-    const messages = Array.isArray(wide.messages) ? wide.messages : [];
-    return {
-      messages: messages.map(pageMessage),
-      nextCursor:
-        typeof metadata.next_cursor === 'string' && metadata.next_cursor.length > 0
-          ? metadata.next_cursor
-          : undefined,
-      isLimited: wide.is_limited === true,
-    };
+    return page(result);
   } catch (err) {
     throw asSlackPostError(err);
   }
 }
 
+/** One page of a history or replies read. A page without its messages is no page. */
+function page(result: unknown): ReplyPage & { hasMore: boolean } {
+  const wide = result as {
+    response_metadata?: { next_cursor?: string };
+    messages?: Array<Record<string, unknown>>;
+    is_limited?: boolean;
+    has_more?: boolean;
+  };
+  if (!Array.isArray(wide.messages)) throw new Error('Slack returned no messages');
+  const metadata = wide.response_metadata ?? {};
+  return {
+    messages: wide.messages.map(pageMessage),
+    nextCursor:
+      typeof metadata.next_cursor === 'string' && metadata.next_cursor.length > 0
+        ? metadata.next_cursor
+        : undefined,
+    isLimited: wide.is_limited === true,
+    hasMore: wide.has_more === true,
+  };
+}
+
+/** The fork a root's metadata names, only when every field has its form. */
+function forkMetadata(metadata: { event_type?: unknown; event_payload?: unknown } | undefined) {
+  if (metadata?.event_type !== FORK_TYPE) return undefined;
+  const payload = metadata.event_payload as
+    { forkId?: unknown; requester?: unknown; authorBotId?: unknown } | undefined;
+  const authorBotId = payload?.authorBotId ?? null;
+  if (
+    typeof payload?.forkId !== 'string' ||
+    !FORK_ID.test(payload.forkId) ||
+    typeof payload.requester !== 'string' ||
+    (authorBotId !== null &&
+      (typeof authorBotId !== 'string' || !/^B[A-Z0-9]+$/.test(authorBotId))) ||
+    !isRequesterId(payload.requester, authorBotId)
+  )
+    return undefined;
+  return { forkId: payload.forkId, requester: payload.requester, authorBotId };
+}
+
 function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][number] {
   const metadata = message.metadata as
-    | { event_type?: unknown; event_payload?: { runId?: unknown; mergeRequest?: unknown } }
+    | {
+        event_type?: unknown;
+        event_payload?: { runId?: unknown; mergeRequest?: unknown; forkId?: unknown };
+      }
     | undefined;
+  const fork = forkMetadata(metadata);
   return {
     ts: String(message.ts ?? ''),
     user: typeof message.user === 'string' ? message.user : undefined,
@@ -598,6 +638,12 @@ function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][nu
       typeof metadata.event_payload?.mergeRequest === 'string'
         ? metadata.event_payload.mergeRequest
         : undefined,
+    ...(fork ? { fork } : {}),
+    ...(metadata?.event_type === FORK_LINK_TYPE &&
+    typeof metadata.event_payload?.forkId === 'string' &&
+    FORK_ID.test(metadata.event_payload.forkId)
+      ? { forkLinkId: metadata.event_payload.forkId }
+      : {}),
     thread_ts: typeof message.thread_ts === 'string' ? message.thread_ts : undefined,
     reply_count: typeof message.reply_count === 'number' ? message.reply_count : undefined,
   };
@@ -605,20 +651,19 @@ function pageMessage(message: Record<string, unknown>): ReplyPage['messages'][nu
 
 export async function fetchHistoryPage(
   deps: SlackDeps,
-  args: { channel: string; oldest: string; latest?: string; limit: number },
-): Promise<{ messages: ReplyPage['messages']; hasMore: boolean }> {
+  args: { channel: string; oldest: string; latest?: string; limit: number; cursor?: string },
+): Promise<ReplyPage & { hasMore: boolean }> {
   try {
-    const result = (await deps.webClient.conversations.history({
-      channel: args.channel,
-      oldest: args.oldest,
-      ...(args.latest ? { latest: args.latest, inclusive: true } : {}),
-      limit: args.limit,
-      include_all_metadata: true,
-    })) as unknown as { messages?: Array<Record<string, unknown>>; has_more?: boolean };
-    return {
-      messages: (Array.isArray(result.messages) ? result.messages : []).map(pageMessage),
-      hasMore: result.has_more === true,
-    };
+    return page(
+      await deps.webClient.conversations.history({
+        channel: args.channel,
+        oldest: args.oldest,
+        ...(args.latest ? { latest: args.latest, inclusive: true } : {}),
+        ...(args.cursor ? { cursor: args.cursor } : {}),
+        limit: args.limit,
+        include_all_metadata: true,
+      }),
+    );
   } catch (err) {
     throw asSlackPostError(err);
   }

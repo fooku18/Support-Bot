@@ -111,6 +111,7 @@ if (phase === 'provision') {
         'actions',
         'deliveries',
         'followups',
+        'forks',
         'gitlab_mentions',
         'merge_requests',
         'publications',
@@ -137,6 +138,11 @@ if (phase === 'provision') {
       pool.query('UPDATE native_agents.thread_state SET task_key=task_key WHERE false'),
     );
     await assert.rejects(pool.query('DELETE FROM native_agents.thread_state WHERE false'));
+    await pool.query(
+      'UPDATE native_agents.forks SET root_ts=root_ts, task_key=task_key, run_id=run_id, source_reply_ts=source_reply_ts, failed=failed, cleared_at=cleared_at WHERE false',
+    );
+    await assert.rejects(pool.query('UPDATE native_agents.forks SET prompt=prompt WHERE false'));
+    await assert.rejects(pool.query('DELETE FROM native_agents.forks WHERE false'));
     return {
       applicationTables: tables.length,
       runtimeDdl: 'refused',

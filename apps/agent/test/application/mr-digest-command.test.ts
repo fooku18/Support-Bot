@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 import type { MergeRequestDigestHooks } from '../../src/application/bindings/mr-digests.js';
+import { CoordinatorError } from '../../src/application/errors.js';
 import { DIGEST_REPLIES } from '../../src/domain/publication/mr-digest.js';
 import type { MergeRequestRow } from '../../src/infrastructure/storage/merge-requests.js';
 import { request, RUN, setupSandboxService } from './sandbox-service-fixture.js';
@@ -44,7 +45,15 @@ const rowOf = (mrIid: number, extra: object = {}) => ({
   ...extra,
 });
 
-function setup(rows: object[], switchOn = true, opener = request.userId) {
+function setup(
+  rows: object[],
+  switchOn = true,
+  opener = request.userId,
+  /** The thread is a fork's new thread whose fork failed for good. */
+  forkFailed: () => boolean = () => false,
+  /** The adapter's authority check (default: allowed). */
+  authority?: () => Promise<void>,
+) {
   const pollerPass = vi.fn(async (_hooks: CiWatchHooks) => {});
   const digests = {
     observe: vi.fn(async () => {}),
@@ -71,11 +80,14 @@ function setup(rows: object[], switchOn = true, opener = request.userId) {
   const s = setupSandboxService(
     { publish: true, version: 'sandbox-publish-8', watch },
     {
+      ...(authority ? { options: { authority } } : {}),
       send: async (value) => {
         sent.push(value.text);
         return { ts: '1794740199.000001' };
       },
       query: (sql, values) => {
+        if (sql.startsWith('SELECT 1 FROM native_agents.forks WHERE task_key=$1 AND failed'))
+          return forkFailed() ? { rows: [{}], rowCount: 1 } : { rows: [], rowCount: 0 };
         if (sql.includes('FROM native_agents.merge_requests') && sql.includes('WHERE task_key=$1'))
           return {
             rows: rows.map((row) => ({ ...row, task_key: values[0] })),
@@ -123,6 +135,58 @@ it('turns digests on for the requester’s open merge request of the thread, wit
   ]);
   expect(admitted(s)).toBe(false);
   await s.service.close();
+});
+
+it('answers nothing in a failed fork’s new thread, also when the fork fails meanwhile', async () => {
+  // Failed before the command: refused before anything is read or changed.
+  const before = setup([rowOf(7)], true, request.userId, () => true);
+  await expect(
+    before.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'fork_failed' });
+  expect(before.digests.watch).not.toHaveBeenCalled();
+  expect(admitted(before.s)).toBe(false);
+  await before.s.service.close();
+  // Failed while the command ran (its root's deletion still pending): no
+  // public answer either.
+  let checks = 0;
+  const during = setup([rowOf(7)], true, request.userId, () => ++checks > 1);
+  await expect(
+    during.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'fork_failed' });
+  expect(checks).toBe(2);
+  expect(during.sent).toEqual([]);
+  expect(admitted(during.s)).toBe(false);
+  await during.s.service.close();
+  // A revocation refusing the author while the fork failed: silent too.
+  let gated = 0;
+  const revoked = setup(
+    [rowOf(7)],
+    true,
+    request.userId,
+    () => ++gated > 1,
+    async () => {
+      throw new CoordinatorError(409, 'origin_revoked');
+    },
+  );
+  await expect(
+    revoked.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'fork_failed' });
+  expect(revoked.digests.watch).not.toHaveBeenCalled();
+  await revoked.s.service.close();
+  // Without a failed fork the revocation is the refusal.
+  const plain = setup(
+    [rowOf(7)],
+    true,
+    request.userId,
+    () => false,
+    async () => {
+      throw new CoordinatorError(409, 'origin_revoked');
+    },
+  );
+  await expect(
+    plain.s.service.digestCommand({ ...reply, text: '<@UBOT> watch !7' }),
+  ).rejects.toMatchObject({ code: 'origin_revoked' });
+  await plain.s.service.close();
 });
 
 it.each([

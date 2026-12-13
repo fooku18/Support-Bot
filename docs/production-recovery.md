@@ -74,6 +74,49 @@ reservation remains and no retry question can resume. If a reservation
 appeared during drain or a record cannot be verified, keep the current
 image and reconcile it there. Preserve the watch files.
 
+### Rolling back `!fork`
+
+Migration `0014-forks` only adds `native_agents.forks`, so the previous
+image runs on the migrated store and ignores the table. It does not know a
+fork's root. A request is anchored on the root when its Slack source is the
+root itself: its stored message timestamp is the root's and the root is the
+app's message, not the requester's. Every such run fails its authority
+check on the previous image, for example:
+
+- the fork's own first request, its Retry, Resume and re-answer;
+- a scheduled follow-up the first request set up;
+- Create MR on the first request's answer.
+
+A request whose source is a person's own message in the forked thread, also
+a typed `retry` there, keeps working, without the source background. Other
+threads are unaffected. The previous image treats `!fork` as an unknown
+command and answers with usage.
+
+Before rolling back, check two more things:
+
+- **Scheduled follow-ups.** The previous image cannot run a pending
+  follow-up anchored on a fork's root. A one-shot follow-up then passes
+  its grace period and is skipped, and a recurring one can miss
+  occurrences. Look for pending rows in `native_agents.followups` whose
+  `task_key` is a fork's `task_key` in `native_agents.forks`, and keep
+  those whose request is anchored on the root: the request with the
+  follow-up's `run_id` in `native_agents.requests` has
+  `accepted->>'messageTs'` equal to the fork's `root_ts`. That covers the
+  fork's first request and its Retry, Resume and re-answer runs, each with
+  its own `run_id`. Run this check after the drain above finishes and the
+  current agent is stopped, as for CI fix retries; an earlier check can
+  miss a follow-up scheduled meanwhile. Decide about each one before
+  rolling back.
+- **Failed roots still in Slack.** The previous image does not enforce the
+  failed-fork fence, so a failed fork's root that is still in Slack accepts
+  ordinary requests there. Check every `native_agents.forks` row with
+  `root_ts` set and `failed` set to anything but `destination_in_use`,
+  whether or not `cleared_at` is set: `cleared_at` records that the adapter
+  deleted the root, but it is not proof. Run this check after the drain above
+  finishes and the current agent is stopped, as for the follow-ups. Look the
+  root up in Slack and delete any that is still there before the old intake
+  resumes.
+
 ## 3. Backup and restore
 
 Use the [quiesced logical backup and fresh restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore).

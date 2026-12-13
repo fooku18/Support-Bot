@@ -320,6 +320,13 @@ export function createNativeAgentStorage(pool: Pool) {
       [r.run_id, `thread-seen:${conversation.epoch}`, r.accepted.userId],
     );
   }
+  /** The fork's source thread reached this model conversation (`forks.ts`). */
+  async function recordForkContext(r: IdentityRow, conversation: { epoch: string }) {
+    await pool.query(
+      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+      [r.run_id, `fork-context:${conversation.epoch}`, r.accepted.userId],
+    );
+  }
   /** The model key and effort a run executed with; the answer footer names
    * them. A run refused before execution has none. */
   async function runModel(
@@ -478,6 +485,7 @@ export function createNativeAgentStorage(pool: Pool) {
     threadMuted,
     threadSeenThrough,
     recordThreadSeen,
+    recordForkContext,
     runModel,
     inputReceipts,
     sequence,

@@ -25,7 +25,7 @@ import { assertCodeModeRuntime } from '../mastra/tools/code-mode.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
 import { createStageLogger, type StageLogger } from '../infrastructure/logger.js';
 import { AuthorityDenied } from '../application/errors.js';
-import { reason } from '../application/agent-support.js';
+import { fail, reason } from '../application/agent-support.js';
 import { configureOutbound } from '../infrastructure/outbound.js';
 
 import { agentStartupSettings } from './configuration.js';
@@ -106,6 +106,22 @@ export function adapterAuthority(adapter: (route: string, body?: unknown) => Pro
       await adapter('/native-authority/check', step ? { ...identity, step: true } : identity);
     } catch (error) {
       if ((error as { code?: unknown }).code === 'HTTP_403') throw new AuthorityDenied();
+      throw error;
+    }
+  };
+}
+
+/**
+ * The adapter's check of a fork's root before the agent freezes it. Its 403
+ * (Slack shows another message there) refuses the transition with
+ * `fork_root_unconfirmed`; any other failure stays as it is, transient.
+ */
+export function adapterForkRoot(adapter: (route: string, body?: unknown) => Promise<unknown>) {
+  return async (identity: object, destinationRootTs: string, forkId: string): Promise<void> => {
+    try {
+      await adapter('/native-authority/fork-root', { identity, destinationRootTs, forkId });
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'HTTP_403') fail('fork_root_unconfirmed');
       throw error;
     }
   };
@@ -360,6 +376,7 @@ export async function startNativeAnswerProcess(
           ...(webReader ? { web: { reader: webReader } } : webRuntime ? { web: webRuntime } : {}),
         }),
         authority: adapterAuthority(adapter),
+        forkRoot: adapterForkRoot(adapter),
         requestText: async (identity) => {
           const result = (await adapter('/native-authority/request-text', identity)) as {
             text?: unknown;

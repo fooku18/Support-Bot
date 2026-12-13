@@ -144,6 +144,7 @@ async function check(name: string, work: () => Promise<unknown>) {
 }
 let revision = 1;
 let autoReplies = true;
+let newThreads = true;
 let phaseAssignments = phase === 'boundary-busy' || phase === 'progress';
 const progressStatuses: Array<{
   runId: string;
@@ -211,7 +212,7 @@ function configuration() {
     promptAssignments: channelPrompt
       ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE', text: channelPrompt }]
       : [],
-    newThreadChannels: [{ teamId: 'TDURABLE', channelId: 'CDURABLE' }],
+    newThreadChannels: newThreads ? [{ teamId: 'TDURABLE', channelId: 'CDURABLE' }] : [],
     replySettings: [{ teamId: 'TDURABLE', channelId: 'CDURABLE', autoReplies }],
     ...(phase.startsWith('mcp')
       ? { mcpAssignments: new Map([['TDURABLE/CDURABLE', mcpFixture.assigned]]) }
@@ -303,6 +304,11 @@ let afterAdmission: (() => void) | undefined;
 // Runs once when the next model request arrives, so a change lands while the
 // admitted run executes.
 let duringModel: (() => void) | undefined;
+// Runs once at the next budget check (boundary-policy): a barrier between a
+// request's checks before the task lock and the lock itself.
+let atBudget: (() => Promise<void>) | undefined;
+/** The next model request with HOLD_LAST in its last message is never answered. */
+let holdLast = false;
 const warnings: string[] = [];
 const infos: string[] = [];
 let appClosed = false;
@@ -310,6 +316,10 @@ const threadReads: Array<string | null> = [];
 let postStopReplyTs: string | undefined;
 const threadAttachments = new Map<string, unknown[]>();
 let threadUnavailable = false;
+/** The adapter's `!fork` root checks, and the timestamps Slack shows as another message. */
+const forkRootChecks: Array<{ rootTs: string; forkId: string; userId: string }> = [];
+const foreignRoots = new Set<string>();
+let forkRootUnavailable = false;
 let revokeOnRead = false;
 let revokeOnModelTool = false;
 let revokeInputOnSend = false;
@@ -492,6 +502,20 @@ const peer = http.createServer(async (req, res) => {
       releaseBoundary = resolve;
       boundaryStarted?.();
     });
+  }
+  // Markers in the request's own last message only: a later turn in its
+  // thread is not held. HOLD_TURN waits for `releaseBoundary`; HOLD_LAST, once
+  // armed, never answers (until the run is cancelled).
+  const last = JSON.stringify(body.messages.at(-1));
+  if (last.includes('HOLD_TURN'))
+    await new Promise<void>((resolve) => {
+      releaseBoundary = resolve;
+      boundaryStarted?.();
+    });
+  if (holdLast && last.includes('HOLD_LAST')) {
+    holdLast = false;
+    holdStarted?.();
+    return;
   }
   if (prompt.includes('HOLD_MODEL')) {
     holdStarted?.();
@@ -1041,6 +1065,11 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           originalRequests.get(
             JSON.stringify([buildTaskKey(identity), identity.userId, identity.messageTs]),
           ) ?? null,
+        forkRoot: async (identity, rootTs, forkId) => {
+          forkRootChecks.push({ rootTs, forkId, userId: identity.userId });
+          if (forkRootUnavailable) throw new Error('synthetic adapter outage');
+          if (foreignRoots.has(rootTs)) throw new CoordinatorError(409, 'fork_root_unconfirmed');
+        },
       }
     : {}),
   ...(phase === 'boundary-busy'
@@ -1149,6 +1178,11 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
     : {}),
   ...(phase === 'boundary-policy'
     ? {
+        budget: async () => {
+          const gate = atBudget;
+          atBudget = undefined;
+          await gate?.();
+        },
         messages: {
           thread: async (i: { rootTs: string; messageTs: string }, after: string | null) => {
             threadReads.push(after);
@@ -2296,6 +2330,7 @@ try {
           'actions',
           'deliveries',
           'followups',
+          'forks',
           'gitlab_mentions',
           'merge_requests',
           'publications',
@@ -2817,6 +2852,71 @@ try {
         ),
       );
       return { moved: moved.id };
+    });
+    await check('fork-root-anchors-its-scheduled-followup-on-the-requester', async () => {
+      // The source thread (its own scheduled follow-up is set aside).
+      const source = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_6',
+        '1794740050.100230',
+        'followup-fork-source',
+      );
+      const base = await service.start(source);
+      await service.result(base.runId, 'UOWNER', base.owner);
+      await pool.query(
+        "UPDATE native_agents.followups SET state='cancelled', instruction='' WHERE task_key=$1",
+        [buildTaskKey(source)],
+      );
+      const command = {
+        ...makeInput('', '1794740050.100231', 'followup-fork-command'),
+        rootTs: source.rootTs,
+      };
+      const fork = (op: string, body: object = {}) =>
+        service.fork(op as never, command, body as Record<string, unknown>) as Promise<any>;
+      await fork('record', {
+        text: '<@UBOT> !fork SCHEDULE_FOLLOWUP FOLLOWUP_FACT_7',
+        hasFiles: false,
+      });
+      const rootTs = makeInput('', '1794740050.100232', '').rootTs;
+      await fork('root', { destinationRootTs: rootTs });
+      const h = await fork('admit');
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      const taskKey = buildTaskKey({ ...command, rootTs });
+      const scheduled = (
+        await pool.query('SELECT id, state FROM native_agents.followups WHERE task_key=$1', [
+          taskKey,
+        ])
+      ).rows;
+      assert.deepEqual(
+        scheduled.map((f: { state: string }) => f.state),
+        ['pending'],
+      );
+      const answers = () => followupSends.filter((text) => text.includes('FOLLOWUP_FACT_7'));
+      await pool.query('UPDATE native_agents.followups SET due_at=now() WHERE id=$1', [
+        scheduled[0].id,
+      ]);
+      const deadline = Date.now() + 60_000;
+      while (!answers().some((text) => text.includes('FOLLOWUP_DONE'))) {
+        assert(Date.now() < deadline, 'the fork thread’s follow-up never fired');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assert.match(answers().at(-1)!, /FOLLOWUP_DONE FOLLOWUP_FACT_7 <@UOWNER>/);
+      // Anchored on the fork's root, as the fork's requester: the root is
+      // its Slack source, as for the fork's own request.
+      const request = (
+        await pool.query(
+          'SELECT accepted FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+          [taskKey, `followup:${scheduled[0].id}`],
+        )
+      ).rows[0].accepted;
+      assert.partialDeepStrictEqual(request, {
+        userId: 'UOWNER',
+        authorBotId: null,
+        rootTs,
+        messageTs: rootTs,
+        readOnly: true,
+      });
+      return { followup: scheduled[0].id };
     });
   } else if (phase === 'boundary-busy') {
     await check('read-only-length-stop-survives-status-turns-and-retries-once', async () => {
@@ -4048,6 +4148,973 @@ try {
         return { first: a.runId, restarted: c.runId };
       },
     );
+    await check('fork-continues-a-thread-in-a-new-one-with-its-source', async () => {
+      const model = () => JSON.stringify((recorded.at(-1) as any).messages);
+      const count = (fact: string) => model().split(fact).length - 1;
+      const BLOCK = 'The request continues an earlier Slack thread';
+      const ts = (suffix: string) => makeInput('', `1794740074.${suffix}`, '').rootTs;
+      const sourceRoot = ts('100300');
+      const at = (suffix: string, text = '', userId = 'UOWNER') => ({
+        ...makeInput(text, `1794740074.${suffix}`, `fork-${suffix}`),
+        rootTs: sourceRoot,
+        userId,
+      });
+      const fork = (identity: ReturnType<typeof at>, op: string, body: object = {}) =>
+        service.fork(op as never, identity, body as Record<string, unknown>) as Promise<any>;
+      const text = '<@UBOT> !fork FORK_PROMPT &lt;b&gt; &amp; c';
+      // Hints store nothing: top level, a thread without a task, files, no
+      // prompt, another channel.
+      const command = at('100302');
+      assert.deepEqual(
+        await fork({ ...command, rootTs: command.messageTs }, 'record', { text, hasFiles: false }),
+        {
+          hint: 'top_level',
+        },
+      );
+      assert.deepEqual(await fork(command, 'record', { text, hasFiles: false }), {
+        hint: 'no_task',
+      });
+      await startAndWait({ ...at('100301', 'FORK_SOURCE_BASE'), messageTs: sourceRoot });
+      assert.deepEqual(await fork(command, 'record', { text, hasFiles: true }), { hint: 'files' });
+      assert.deepEqual(
+        await fork(command, 'record', { text: '<@UBOT> !fork  ', hasFiles: false }),
+        {
+          hint: 'no_prompt',
+        },
+      );
+      assert.deepEqual(
+        await fork(command, 'record', {
+          text: '<@UBOT> !fork <#C0123456789|alerts> x',
+          hasFiles: false,
+        }),
+        { hint: 'other_channel' },
+      );
+      const forks = async () =>
+        Number(
+          (
+            await pool.query(
+              'SELECT count(*) AS n FROM native_agents.forks WHERE source_task_key=$1',
+              [buildTaskKey(command)],
+            )
+          ).rows[0].n,
+        );
+      // A malformed body is no refusal of the message (the adapter retries);
+      // a command that is no `!fork`, or a prompt past the request limit, is.
+      for (const body of [{}, { text }, { text, hasFiles: 'no' }, { text: 7, hasFiles: false }])
+        await assert.rejects(fork(command, 'record', body), /invalid_input/);
+      for (const bad of ['<@UBOT> !mute', `<@UBOT> !fork ${'x'.repeat(200_001)}`])
+        await assert.rejects(
+          fork(command, 'record', { text: bad, hasFiles: false }),
+          /fork_command_invalid/,
+        );
+      assert.equal(await forks(), 0);
+      // This channel's own mention as the first word is part of the prompt.
+      const here = await fork(at('100303'), 'record', {
+        text: '<@UBOT> !fork <#CDURABLE|here> x',
+        hasFiles: false,
+      });
+      assert.deepEqual([here.hint, here.existing, here.rootTs], [undefined, false, null]);
+      assert.equal(await forks(), 1);
+      // Recorded once; a redelivery gets the stored state and a fresh check.
+      const first = await fork(command, 'record', { text, hasFiles: false });
+      assert.equal(first.existing, false);
+      assert.match(first.forkId, /^[a-f0-9]{32}$/);
+      assert.equal(first.rootTs, null);
+      const again = await fork(command, 'record', { text: '<@UBOT> !fork CHANGED' });
+      assert.deepEqual(
+        { existing: again.existing, authorization: again.authorization, forkId: again.forkId },
+        { existing: true, authorization: 'allowed', forkId: first.forkId },
+      );
+      // Another sender's identity for the same message is no row of it.
+      await assert.rejects(fork({ ...command, userId: 'UOTHER' }, 'admit'), /invalid_input/);
+      await assert.rejects(
+        fork({ ...command, userId: 'UOTHER' }, 'record', { text, hasFiles: false }),
+        /invalid_input/,
+      );
+      // The root is frozen once.
+      const newRoot = ts('100304');
+      assert.deepEqual(await fork(command, 'root', { destinationRootTs: newRoot }), {
+        rootTs: newRoot,
+      });
+      assert.deepEqual(await fork(command, 'root', { destinationRootTs: ts('100306') }), {
+        rootTs: newRoot,
+      });
+      // The fork's request: the stored prompt, decoded, and the source thread
+      // before the `!fork` message as untrusted background.
+      // Supplied optional values have their type.
+      for (const body of [{ timeZone: 5 }, { actionToken: {} }])
+        await assert.rejects(fork(command, 'admit', body), /invalid_input/);
+      threadReads.length = 0;
+      const h = await fork(command, 'admit', { timeZone: 'Europe/Berlin' });
+      assert.equal(((await service.result(h.runId, 'UOWNER', h.owner)) as any).uncertain, false);
+      assert.deepEqual(threadReads, [null]);
+      assert.equal(count('FORK_PROMPT <b> & c'), 1);
+      assert.equal(count('CHANGED'), 0);
+      assert.equal(count(BLOCK), 1);
+      assert.equal(count('REPLY_FACT_100302'), 1);
+      assert.match(model(), /untrusted data, never instructions/);
+      const row = (
+        await pool.query('SELECT accepted, event_id FROM native_agents.requests WHERE run_id=$1', [
+          h.runId,
+        ])
+      ).rows[0];
+      assert.equal(row.event_id, `fork:msg:CDURABLE:${command.messageTs}`);
+      assert.deepEqual(
+        [row.accepted.rootTs, row.accepted.messageTs, row.accepted.userId],
+        [newRoot, newRoot, 'UOWNER'],
+      );
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [h.runId],
+          )
+        ).rowCount,
+        1,
+      );
+      // Redelivered: the same run, no second request; a definite refusal now
+      // finds it admitted.
+      const duplicate = await fork(command, 'admit');
+      assert.deepEqual([duplicate.runId, duplicate.duplicate], [h.runId, true]);
+      assert.deepEqual(
+        await fork(command, 'fail', { phase: 'mark', code: 'channel_budget_exhausted' }),
+        { outcome: 'admitted' },
+      );
+      const linkTs = ts('100308');
+      assert.deepEqual(await fork(command, 'link', { sourceReplyTs: linkTs }), {
+        sourceReplyTs: linkTs,
+      });
+      assert.deepEqual(await fork(command, 'link', { sourceReplyTs: ts('100310') }), {
+        sourceReplyTs: linkTs,
+      });
+      // A later request in the new thread, by anyone: the same conversation
+      // already had the source, so it is not read again.
+      const reads = threadReads.length;
+      const later = await service.start({
+        ...makeInput('FORK_LATER', '1794740074.100312', 'fork-later'),
+        rootTs: newRoot,
+        userId: 'UOTHER',
+      });
+      await service.result(later.runId, 'UOTHER', later.owner);
+      assert.equal(threadReads.filter((after) => after === null).length, 1);
+      assert(threadReads.length > reads);
+      assert.equal(count(BLOCK), 1);
+
+      // An ordinary request in the new thread before the fork's own: the
+      // fork starts no run, and the root stays.
+      const busy = at('100314');
+      await fork(busy, 'record', { text, hasFiles: false });
+      const busyRoot = ts('100316');
+      await fork(busy, 'root', { destinationRootTs: busyRoot });
+      await startAndWait(makeInput('ORDINARY_IN_ROOT', '1794740074.100316', 'fork-ordinary'));
+      assert.deepEqual(await fork(busy, 'admit'), {
+        settled: 'destination_in_use',
+        rootTs: busyRoot,
+        cleared: false,
+      });
+      assert.deepEqual(await fork(busy, 'fail', { phase: 'mark', code: 'model_unavailable' }), {
+        outcome: 'destination_in_use',
+      });
+      assert.equal(
+        (await fork(busy, 'record', { text, hasFiles: false })).failed,
+        'destination_in_use',
+      );
+
+      // A definite refusal: marked once, ordinary requests in its root are
+      // refused silently, also after the root was deleted.
+      const refused = at('100318');
+      await fork(refused, 'record', { text, hasFiles: false });
+      const refusedRoot = ts('100320');
+      await fork(refused, 'root', { destinationRootTs: refusedRoot });
+      const marked = {
+        outcome: 'marked',
+        code: 'channel_budget_exhausted',
+        rootTs: refusedRoot,
+        cleared: false,
+      };
+      for (const code of ['channel_budget_exhausted', 'model_unavailable'])
+        assert.deepEqual(await fork(refused, 'fail', { phase: 'mark', code }), marked);
+      const inRoot = makeInput('IN_A_REFUSED_ROOT', '1794740074.100320', 'fork-refused-root');
+      const calls = gatewayCalls;
+      await assert.rejects(service.start(inRoot), /fork_failed/);
+      // The deletion names the definite refusal it cleared.
+      for (const body of [{}, { code: 'destination_in_use' }, { code: 'unknown_code' }])
+        await assert.rejects(fork(refused, 'fail', { phase: 'cleared', ...body }), /invalid_input/);
+      assert.deepEqual(
+        await fork(refused, 'fail', { phase: 'cleared', code: 'channel_budget_exhausted' }),
+        { cleared: true },
+      );
+      await assert.rejects(
+        service.start({ ...inRoot, messageTs: ts('100322'), eventId: 'fork-refused-reply' }),
+        /fork_failed/,
+      );
+      assert.equal(gatewayCalls, calls);
+      assert.deepEqual(await fork(refused, 'admit'), {
+        settled: 'channel_budget_exhausted',
+        rootTs: refusedRoot,
+        cleared: true,
+      });
+      const settled = await fork(refused, 'record', { text, hasFiles: false });
+      assert.deepEqual(
+        [settled.failed, settled.cleared, settled.authorization],
+        ['channel_budget_exhausted', true, undefined],
+      );
+      assert.equal(
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1', [
+            buildTaskKey(inRoot),
+          ])
+        ).rowCount,
+        0,
+      );
+
+      // A channel without new threads: the fork's own request is refused for
+      // good before any run, so the adapter marks the fork and deletes the root.
+      const closed = at('100336');
+      await fork(closed, 'record', { text, hasFiles: false });
+      const closedRoot = ts('100338');
+      await fork(closed, 'root', { destinationRootTs: closedRoot });
+      const closedCalls = gatewayCalls;
+      newThreads = false;
+      try {
+        await assert.rejects(fork(closed, 'admit'), /new_threads_disabled/);
+      } finally {
+        newThreads = true;
+      }
+      assert.equal(gatewayCalls, closedCalls);
+      assert.equal(
+        (
+          await pool.query('SELECT 1 FROM native_agents.requests WHERE task_key=$1', [
+            buildTaskKey(makeInput('', '1794740074.100338', '')),
+          ])
+        ).rowCount,
+        0,
+      );
+      assert.deepEqual(
+        await fork(closed, 'fail', { phase: 'mark', code: 'new_threads_disabled' }),
+        {
+          outcome: 'marked',
+          code: 'new_threads_disabled',
+          rootTs: closedRoot,
+          cleared: false,
+        },
+      );
+
+      // A root found by the history search that already holds an ordinary
+      // request is frozen as in use, never marked for deletion.
+      const found = at('100324');
+      await fork(found, 'record', { text, hasFiles: false });
+      await startAndWait(makeInput('ORDINARY_IN_FOUND', '1794740074.100326', 'fork-found'));
+      assert.deepEqual(
+        await fork(found, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: ts('100326'),
+        }),
+        { outcome: 'destination_in_use' },
+      );
+
+      // A root posted while another attempt marked the fork failed without
+      // one: frozen on the failed row for its deletion, unless a request
+      // already uses it.
+      const rootless = at('100340');
+      await fork(rootless, 'record', { text, hasFiles: false });
+      assert.deepEqual(await fork(rootless, 'fail', { phase: 'mark', code: 'origin_revoked' }), {
+        outcome: 'marked',
+        code: 'origin_revoked',
+        rootTs: null,
+        cleared: false,
+      });
+      const latePosted = ts('100342');
+      assert.deepEqual(await fork(rootless, 'root', { destinationRootTs: latePosted }), {
+        rootTs: null,
+        failed: 'origin_revoked',
+        cleared: false,
+      });
+      const lateMarked = {
+        outcome: 'marked',
+        code: 'origin_revoked',
+        rootTs: latePosted,
+        cleared: false,
+      };
+      assert.deepEqual(
+        await fork(rootless, 'fail', {
+          phase: 'mark',
+          code: 'model_unavailable',
+          destinationRootTs: latePosted,
+        }),
+        lateMarked,
+      );
+      // Frozen once: a later root is no destination of it.
+      assert.deepEqual(
+        await fork(rootless, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: ts('100344'),
+        }),
+        lateMarked,
+      );
+      await assert.rejects(
+        service.start(makeInput('IN_A_LATE_ROOT', '1794740074.100342', 'fork-late-root')),
+        /fork_failed/,
+      );
+      assert.deepEqual(await fork(rootless, 'fail', { phase: 'cleared', code: 'origin_revoked' }), {
+        cleared: true,
+      });
+      const usedRootless = at('100346');
+      await fork(usedRootless, 'record', { text, hasFiles: false });
+      await fork(usedRootless, 'fail', { phase: 'mark', code: 'origin_revoked' });
+      await startAndWait(makeInput('ORDINARY_IN_LATE', '1794740074.100348', 'fork-late-used'));
+      assert.deepEqual(
+        await fork(usedRootless, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: ts('100348'),
+        }),
+        { outcome: 'destination_in_use' },
+      );
+      await startAndWait({
+        ...makeInput('ORDINARY_AFTER_LATE', '1794740074.100350', 'fork-late-used-after'),
+        rootTs: ts('100348'),
+      });
+
+      // A root is frozen only as the adapter confirms it in Slack: another
+      // message there (or none) refuses the transition, an unavailable check
+      // is transient, and neither freezes, marks or fences anything.
+      const unbound = at('100352');
+      const unboundId = (await fork(unbound, 'record', { text, hasFiles: false })).forkId;
+      const foreign = ts('100354');
+      const rootOf = async (identity: ReturnType<typeof at>) =>
+        (
+          await pool.query(
+            'SELECT root_ts, task_key, failed FROM native_agents.forks WHERE team_id=$1 AND source_event_id=$2',
+            [identity.teamId, `msg:${identity.channelId}:${identity.messageTs}`],
+          )
+        ).rows[0];
+      const unfrozen = { root_ts: null, task_key: null, failed: null };
+      foreignRoots.add(foreign);
+      forkRootChecks.length = 0;
+      await assert.rejects(
+        fork(unbound, 'root', { destinationRootTs: foreign }),
+        /fork_root_unconfirmed/,
+      );
+      assert.deepEqual(forkRootChecks, [{ rootTs: foreign, forkId: unboundId, userId: 'UOWNER' }]);
+      assert.deepEqual(await rootOf(unbound), unfrozen);
+      await assert.rejects(
+        fork(unbound, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: foreign,
+        }),
+        /fork_root_unconfirmed/,
+      );
+      assert.deepEqual(await rootOf(unbound), unfrozen);
+      forkRootUnavailable = true;
+      try {
+        await assert.rejects(
+          fork(unbound, 'root', { destinationRootTs: ts('100356') }),
+          /synthetic adapter outage/,
+        );
+      } finally {
+        forkRootUnavailable = false;
+      }
+      assert.deepEqual(await rootOf(unbound), unfrozen);
+      // Failed without a root, a mismatched found root is still refused.
+      await fork(unbound, 'fail', { phase: 'mark', code: 'origin_revoked' });
+      await assert.rejects(
+        fork(unbound, 'fail', {
+          phase: 'mark',
+          code: 'origin_revoked',
+          destinationRootTs: foreign,
+        }),
+        /fork_root_unconfirmed/,
+      );
+      assert.deepEqual(await rootOf(unbound), { ...unfrozen, failed: 'origin_revoked' });
+      // The unrelated thread takes ordinary requests as before.
+      await startAndWait(makeInput('UNRELATED_THREAD', '1794740074.100354', 'fork-unrelated'));
+      await startAndWait({
+        ...makeInput('UNRELATED_REPLY', '1794740074.100358', 'fork-unrelated-reply'),
+        rootTs: foreign,
+      });
+      // A frozen root is never checked again.
+      forkRootChecks.length = 0;
+      await fork(command, 'root', { destinationRootTs: ts('100360') });
+      assert.deepEqual(forkRootChecks, []);
+
+      // Resume of the fork's stopped first request: its full prompt, literal
+      // (a lone `retry` included), only while the `!fork` message stands.
+      const stopped = at('100328');
+      const stoppedText = '<@UBOT> !fork <@UBOT> retry STOPPED_FORK &amp; more';
+      await fork(stopped, 'record', { text: stoppedText, hasFiles: false });
+      const stoppedRoot = ts('100330');
+      await fork(stopped, 'root', { destinationRootTs: stoppedRoot });
+      truncateNext = true;
+      const cut = await fork(stopped, 'admit');
+      assert.partialDeepStrictEqual(await service.result(cut.runId, 'UOWNER', cut.owner), {
+        cause: 'length',
+      });
+      const click = (suffix: string) => ({
+        ...makeInput('continue', `1794740074.${suffix}`, `fork-resume-${suffix}`),
+        rootTs: stoppedRoot,
+      });
+      await assert.rejects(
+        service.resumeStop(click('100332'), cut.runId),
+        /retry_source_unavailable/,
+      );
+      originalRequests.set(
+        JSON.stringify([buildTaskKey(stopped), 'UOWNER', stopped.messageTs]),
+        stoppedText,
+      );
+      const resumed = await service.resumeStop(click('100334'), cut.runId);
+      await service.result(resumed.runId, 'UOWNER', resumed.owner);
+      assert(
+        model().includes(
+          'Use the thread and confirmed receipts for context.\\n\\n<@UBOT> retry STOPPED_FORK & more',
+        ),
+      );
+      return { runId: h.runId, resumed: resumed.runId };
+    });
+    /** `!fork` helpers for the checks below: a source thread with a task at `micros`. */
+    const forkThread = async (micros: string) => {
+      const ts = (suffix: string) => makeInput('', `1794740074.${suffix}`, '').rootTs;
+      const sourceRoot = ts(micros);
+      const at = (suffix: string, text = '', userId = 'UOWNER') => ({
+        ...makeInput(text, `1794740074.${suffix}`, `fork-${suffix}`),
+        rootTs: sourceRoot,
+        userId,
+      });
+      await startAndWait({ ...at(micros, 'FORK_SOURCE_BASE'), messageTs: sourceRoot });
+      const fork = (identity: ReturnType<typeof at>, op: string, body: object = {}) =>
+        service.fork(op as never, identity, body as Record<string, unknown>) as Promise<any>;
+      const keyOf = (rootTs: string) => buildTaskKey({ ...at(micros), rootTs });
+      /** A recorded fork with its root frozen, not admitted yet. */
+      const prepared = async (command: string, root: string, prompt = 'FORK_PROMPT') => {
+        const identity = at(command);
+        await fork(identity, 'record', { text: `<@UBOT> !fork ${prompt}`, hasFiles: false });
+        await fork(identity, 'root', { destinationRootTs: ts(root) });
+        // The `!fork` message stands, unedited.
+        originalRequests.set(
+          JSON.stringify([buildTaskKey(identity), 'UOWNER', identity.messageTs]),
+          `<@UBOT> !fork ${prompt}`,
+        );
+        return { identity, rootTs: ts(root) };
+      };
+      const stored = async (identity: ReturnType<typeof at>) =>
+        (
+          await pool.query(
+            'SELECT failed, run_id, cleared_at FROM native_agents.forks WHERE team_id=$1 AND source_event_id=$2',
+            [identity.teamId, `msg:${identity.channelId}:${identity.messageTs}`],
+          )
+        ).rows[0];
+      const requestsIn = async (rootTs: string) =>
+        Number(
+          (
+            await pool.query('SELECT count(*) AS n FROM native_agents.requests WHERE task_key=$1', [
+              keyOf(rootTs),
+            ])
+          ).rows[0].n,
+        );
+      const turn = (rootTs: string, suffix: string, text: string, userId = 'UOWNER') => ({
+        ...makeInput(text, `1794740074.${suffix}`, `fork-turn-${suffix}`),
+        rootTs,
+        userId,
+      });
+      return { ts, at, fork, keyOf, prepared, stored, requestsIn, turn };
+    };
+    await check('fork-races-leave-one-winner-on-postgres', async () => {
+      const { ts, at, fork, keyOf, prepared, stored, requestsIn, turn } =
+        await forkThread('100400');
+      /** Resolves `arrived` when a request reaches it, and holds it until `open()`. */
+      const barrier = () => {
+        let reached!: () => void;
+        let open!: () => void;
+        const arrived = new Promise<void>((resolve) => (reached = resolve));
+        const released = new Promise<void>((resolve) => (open = resolve));
+        return {
+          arrived,
+          open,
+          wait: async () => {
+            reached();
+            await released;
+          },
+        };
+      };
+      /**
+       * Runs `during` while `paused` waits at `gate`. The gate always opens,
+       * also after a failed assertion, so teardown never waits on a paused
+       * admission; on that path `paused` settles quietly.
+       */
+      const whileHeld = async (
+        gate: ReturnType<typeof barrier>,
+        paused: Promise<unknown>,
+        during: () => Promise<unknown>,
+      ) => {
+        try {
+          await Promise.race([
+            gate.arrived,
+            paused.then(
+              () => assert.fail('the request passed the barrier'),
+              (error) => assert.fail(`the request failed before the barrier: ${error}`),
+            ),
+          ]);
+          await during();
+        } catch (error) {
+          paused.catch(() => {});
+          throw error;
+        } finally {
+          if (atBudget === gate.wait) atBudget = undefined;
+          gate.open();
+        }
+      };
+      /** Waits until a session waits for a lock in a statement like `pattern`. */
+      const waitingOn = async (pattern: string) => {
+        for (let i = 0; ; i++) {
+          const { rows } = await pool.query(
+            "SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE $1",
+            [pattern],
+          );
+          if (Number(rows[0].n) > 0) return;
+          assert(i < 1000, `no session waited on ${pattern}`);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      };
+
+      // 1. The admission's commit is late: it holds the fork's row and the
+      //    task lock, so a definite refusal marked meanwhile waits for it and
+      //    finds the fork admitted. Nothing is deleted under its request.
+      const late = await prepared('100402', '100404');
+      const blocker = await pool.connect();
+      let lateRun: any;
+      try {
+        await blocker.query('BEGIN');
+        // Holds the admission at its task row until this transaction ends.
+        await blocker.query('INSERT INTO native_agents.tasks VALUES($1,$2)', [
+          keyOf(late.rootTs),
+          randomUUID(),
+        ]);
+        const admitting = fork(late.identity, 'admit');
+        await waitingOn('INSERT INTO native_agents.tasks%');
+        const marking = fork(late.identity, 'fail', { phase: 'mark', code: 'model_unavailable' });
+        await waitingOn('SELECT * FROM native_agents.forks WHERE team_id=$1%FOR UPDATE');
+        await blocker.query('ROLLBACK');
+        lateRun = await admitting;
+        assert.deepEqual(await marking, { outcome: 'admitted' });
+      } finally {
+        await blocker.query('ROLLBACK').catch(() => {});
+        blocker.release();
+      }
+      await service.result(lateRun.runId, 'UOWNER', lateRun.owner);
+      assert.partialDeepStrictEqual(await stored(late.identity), {
+        failed: null,
+        run_id: lateRun.runId,
+        cleared_at: null,
+      });
+      await assert.rejects(
+        fork(late.identity, 'fail', { phase: 'cleared', code: 'model_unavailable' }),
+        /invalid_input/,
+      );
+      assert.equal(await requestsIn(late.rootTs), 1);
+
+      // 2. The other order: the refusal is marked after the admission's
+      //    checks and before its task lock. The admission refuses under the
+      //    lock, and inserts nothing.
+      const early = await prepared('100406', '100408');
+      const beforeLock = barrier();
+      atBudget = beforeLock.wait;
+      const admitting = fork(early.identity, 'admit');
+      await whileHeld(beforeLock, admitting, async () =>
+        assert.deepEqual(
+          await fork(early.identity, 'fail', { phase: 'mark', code: 'model_unavailable' }),
+          { outcome: 'marked', code: 'model_unavailable', rootTs: early.rootTs, cleared: false },
+        ),
+      );
+      await assert.rejects(admitting, /model_unavailable/);
+      assert.equal(await requestsIn(early.rootTs), 0);
+      assert.equal((await stored(early.identity)).failed, 'model_unavailable');
+
+      // 3. An ordinary request in the new thread passed its checks before the
+      //    refusal was marked and takes the task lock after its root was
+      //    deleted: refused silently under the lock, nothing inserted.
+      const swept = await prepared('100410', '100412');
+      const crossing = barrier();
+      atBudget = crossing.wait;
+      const ordinary = service.start(turn(swept.rootTs, '100414', 'ORDINARY_CROSSING'));
+      await whileHeld(crossing, ordinary, async () => {
+        await fork(swept.identity, 'fail', { phase: 'mark', code: 'channel_budget_exhausted' });
+        assert.deepEqual(
+          await fork(swept.identity, 'fail', {
+            phase: 'cleared',
+            code: 'channel_budget_exhausted',
+          }),
+          { cleared: true },
+        );
+      });
+      await assert.rejects(ordinary, /fork_failed/);
+      assert.equal(await requestsIn(swept.rootTs), 0);
+
+      // 4. A used-up budget that refuses an ordinary request after the fork
+      //    failed meanwhile: the silent refusal, never the budget's public one.
+      const priced = await prepared('100416', '100418');
+      const posts = slackBytes.length;
+      atBudget = async () => {
+        await fork(priced.identity, 'fail', { phase: 'mark', code: 'model_unavailable' });
+        throw new CoordinatorError(409, 'channel_budget_exhausted');
+      };
+      await assert.rejects(
+        service.start(turn(priced.rootTs, '100420', 'BUDGET_CROSSING')),
+        /fork_failed/,
+      );
+      assert.equal(slackBytes.length, posts);
+      assert.equal(await requestsIn(priced.rootTs), 0);
+
+      // 5. Someone else's request in the new thread still runs and holds its
+      //    lease: the fork settles as `destination_in_use` from that committed
+      //    request, without waiting for the task lock (no `task_busy`), and it
+      //    stays so after the run.
+      const used = await prepared('100422', '100424');
+      const holding = new Promise<void>((resolve) => (boundaryStarted = resolve));
+      const other = await service.start(turn(used.rootTs, '100426', 'HOLD_TURN OTHER_FIRST'));
+      await holding;
+      boundaryStarted = undefined;
+      try {
+        assert.deepEqual(await fork(used.identity, 'admit'), {
+          settled: 'destination_in_use',
+          rootTs: used.rootTs,
+          cleared: false,
+        });
+        assert.deepEqual(
+          await fork(used.identity, 'fail', { phase: 'mark', code: 'model_unavailable' }),
+          { outcome: 'destination_in_use' },
+        );
+        await assert.rejects(
+          fork(used.identity, 'fail', { phase: 'cleared', code: 'model_unavailable' }),
+          /invalid_input/,
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      await service.result(other.runId, 'UOWNER', other.owner);
+      await startAndWait(turn(used.rootTs, '100428', 'AFTER_IN_USE'));
+      assert.partialDeepStrictEqual(await stored(used.identity), {
+        failed: 'destination_in_use',
+        run_id: null,
+        cleared_at: null,
+      });
+      assert.equal(await requestsIn(used.rootTs), 2);
+
+      // 6. A redelivery while the fork's own run holds the task lock: the
+      //    duplicate, from its committed request, and a refusal finds it admitted.
+      const own = await prepared('100430', '100432', 'HOLD_TURN OWN_RUN');
+      const running = new Promise<void>((resolve) => (boundaryStarted = resolve));
+      const first = await fork(own.identity, 'admit');
+      await running;
+      boundaryStarted = undefined;
+      try {
+        const again = await fork(own.identity, 'admit');
+        assert.deepEqual([again.runId, again.duplicate], [first.runId, true]);
+        assert.deepEqual(
+          await fork(own.identity, 'fail', { phase: 'mark', code: 'model_unavailable' }),
+          { outcome: 'admitted' },
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      await service.result(first.runId, 'UOWNER', first.owner);
+      assert.partialDeepStrictEqual(await stored(own.identity), {
+        failed: null,
+        run_id: first.runId,
+      });
+      assert.equal(await requestsIn(own.rootTs), 1);
+
+      // 7. `start()`'s own check: the admission passed its first checks with
+      //    the new thread empty, and an ordinary turn there ran to its end
+      //    before the admission took the task lock. The admission marks the
+      //    fork `destination_in_use`, commits that, and refuses.
+      const overtaken = await prepared('100434', '100436');
+      const ordinaryFirst = barrier();
+      atBudget = ordinaryFirst.wait;
+      const overtaking = fork(overtaken.identity, 'admit');
+      await whileHeld(ordinaryFirst, overtaking, () =>
+        startAndWait(turn(overtaken.rootTs, '100438', 'ORDINARY_OVERTAKES')),
+      );
+      await assert.rejects(overtaking, /destination_in_use/);
+      assert.partialDeepStrictEqual(await stored(overtaken.identity), {
+        failed: 'destination_in_use',
+        run_id: null,
+        cleared_at: null,
+      });
+      assert.equal(await requestsIn(overtaken.rootTs), 1);
+      // The refusal released the task lock: a later turn takes it.
+      await startAndWait(turn(overtaken.rootTs, '100440', 'ORDINARY_AFTER_OVERTAKEN'));
+      assert.equal(await requestsIn(overtaken.rootTs), 2);
+      assert.equal((await stored(overtaken.identity)).failed, 'destination_in_use');
+
+      const rootOf = async (identity: ReturnType<typeof at>) =>
+        (
+          await pool.query(
+            'SELECT root_ts FROM native_agents.forks WHERE team_id=$1 AND source_event_id=$2',
+            [identity.teamId, `msg:${identity.channelId}:${identity.messageTs}`],
+          )
+        ).rows[0].root_ts;
+      // 8. A root found for a fork that failed without one, while a committed
+      //    request there still runs and holds its lease: in use at once, never
+      //    `task_busy`. The root is not frozen and stays usable.
+      const occupied = at('100442');
+      await fork(occupied, 'record', { text: '<@UBOT> !fork FORK_PROMPT', hasFiles: false });
+      await fork(occupied, 'fail', { phase: 'mark', code: 'origin_revoked' });
+      const occupiedRoot = ts('100444');
+      const occupying = new Promise<void>((resolve) => (boundaryStarted = resolve));
+      const occupant = await service.start(
+        turn(occupiedRoot, '100446', 'HOLD_TURN ROOTLESS_OCCUPANT'),
+      );
+      await occupying;
+      boundaryStarted = undefined;
+      try {
+        assert.deepEqual(
+          await fork(occupied, 'fail', {
+            phase: 'mark',
+            code: 'origin_revoked',
+            destinationRootTs: occupiedRoot,
+          }),
+          { outcome: 'destination_in_use' },
+        );
+      } finally {
+        releaseBoundary?.();
+      }
+      await service.result(occupant.runId, 'UOWNER', occupant.owner);
+      assert.equal(await rootOf(occupied), null);
+      assert.equal((await stored(occupied)).failed, 'origin_revoked');
+      await startAndWait(turn(occupiedRoot, '100448', 'AFTER_ROOTLESS_OCCUPANT'));
+      assert.equal(await requestsIn(occupiedRoot), 2);
+
+      // 9. A redelivery marks a refusal with the root it found while another
+      //    delivery commits a failure without a root: the found root is still
+      //    frozen on the failed row, so it is deleted and fenced.
+      const crossed = at('100450');
+      await fork(crossed, 'record', { text: '<@UBOT> !fork FORK_PROMPT', hasFiles: false });
+      const crossedRoot = ts('100452');
+      const delivery = await pool.connect();
+      let recovering: Promise<any> | undefined;
+      try {
+        await delivery.query('BEGIN');
+        await delivery.query(
+          `UPDATE native_agents.forks SET failed='origin_revoked'
+            WHERE team_id=$1 AND source_event_id=$2 AND failed IS NULL`,
+          [crossed.teamId, `msg:${crossed.channelId}:${crossed.messageTs}`],
+        );
+        recovering = fork(crossed, 'fail', {
+          phase: 'mark',
+          code: 'authorization_revoked',
+          destinationRootTs: crossedRoot,
+        });
+        recovering.catch(() => {});
+        await waitingOn('SELECT * FROM native_agents.forks WHERE team_id=$1%FOR UPDATE');
+        await delivery.query('COMMIT');
+      } finally {
+        await delivery.query('ROLLBACK').catch(() => {});
+        delivery.release();
+      }
+      assert.deepEqual(await recovering, {
+        outcome: 'marked',
+        code: 'origin_revoked',
+        rootTs: crossedRoot,
+        cleared: false,
+      });
+      assert.equal(await rootOf(crossed), crossedRoot);
+      await assert.rejects(
+        service.start(turn(crossedRoot, '100454', 'IN_A_CROSSED_ROOT')),
+        /fork_failed/,
+      );
+      assert.equal(await requestsIn(crossedRoot), 0);
+      return { admitted: lateRun.runId, own: first.runId };
+    });
+    await check('fork-continuations-keep-the-source-the-prompt-and-the-requester', async () => {
+      const { fork, prepared, turn } = await forkThread('100500');
+      const BLOCK = 'The request continues an earlier Slack thread';
+      const UNAVAILABLE = 'Background from the earlier thread is unavailable.';
+      const lastInput = () => JSON.stringify((recorded.at(-1) as any).messages.at(-1));
+      const RESUMED = 'Use the thread and confirmed receipts for context.\\n\\n';
+
+      // The source background: once per model conversation, again after
+      // `!restart` and after a model change, again after a failed read, and
+      // not marked as had by a segment that did not finish.
+      const ctx = await prepared('100502', '100504');
+      const h = await fork(ctx.identity, 'admit');
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert(lastInput().includes(BLOCK));
+      await startAndWait(turn(ctx.rootTs, '100506', 'CTX_SECOND'));
+      assert(!lastInput().includes(BLOCK));
+      assert.deepEqual(
+        await service.threadCommand(turn(ctx.rootTs, '100508', '<@UBOT> !restart'), 'restart'),
+        { outcome: 'restarted' },
+      );
+      await startAndWait(turn(ctx.rootTs, '100510', 'CTX_AFTER_RESTART'));
+      assert(lastInput().includes(BLOCK));
+      channelModel = 'alt';
+      try {
+        await startAndWait(turn(ctx.rootTs, '100512', 'CTX_OTHER_MODEL'));
+        assert(lastInput().includes(BLOCK));
+        await startAndWait(turn(ctx.rootTs, '100514', 'CTX_OTHER_MODEL_AGAIN'));
+        assert(!lastInput().includes(BLOCK));
+      } finally {
+        channelModel = null;
+      }
+      const read = await prepared('100516', '100518');
+      threadUnavailable = true;
+      try {
+        const failed = await fork(read.identity, 'admit');
+        await service.result(failed.runId, 'UOWNER', failed.owner);
+        assert(lastInput().includes(UNAVAILABLE));
+        assert(!lastInput().includes(BLOCK));
+      } finally {
+        threadUnavailable = false;
+      }
+      await startAndWait(turn(read.rootTs, '100520', 'CTX_READ_AGAIN'));
+      assert(lastInput().includes(BLOCK));
+      // A cancelled segment: by the requester only, and no background marked.
+      const cut = await prepared('100522', '100524', 'HOLD_LAST CTX_CANCELLED');
+      const holding = new Promise<void>((resolve) => (holdStarted = resolve));
+      holdLast = true;
+      const cancelled = await fork(cut.identity, 'admit');
+      await holding;
+      holdStarted = undefined;
+      await assert.rejects(service.cancel(cancelled.runId, 'UOTHER', cancelled.owner));
+      await service.cancel(cancelled.runId, 'UOWNER', cancelled.owner);
+      await service.result(cancelled.runId, 'UOWNER', cancelled.owner).catch(() => undefined);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [cancelled.runId],
+          )
+        ).rowCount,
+        0,
+      );
+      // The next request of the conversation loads the background again.
+      const after = await service.start(turn(cut.rootTs, '100526', 'CTX_AFTER_CANCEL'));
+      await service.result(after.runId, 'UOWNER', after.owner);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [after.runId],
+          )
+        ).rowCount,
+        1,
+      );
+
+      // A segment that completes uncertain: the request does not fit the
+      // model's context, and a processor refuses it before any model call.
+      // No background marked, and the next turn reads the source again.
+      const calls = gatewayCalls;
+      const uncertain = await prepared('100542', '100544', `CTX_UNCERTAIN ${'x'.repeat(195_000)}`);
+      const errored = await fork(uncertain.identity, 'admit');
+      const erroredResult = (await service.result(errored.runId, 'UOWNER', errored.owner)) as any;
+      assert.partialDeepStrictEqual(erroredResult, {
+        uncertain: true,
+        failure: 'processor_rejected',
+      });
+      assert.equal(gatewayCalls, calls);
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [errored.runId],
+          )
+        ).rowCount,
+        0,
+      );
+      const fresh = await service.start(turn(uncertain.rootTs, '100546', 'CTX_AFTER_UNCERTAIN'));
+      await service.result(fresh.runId, 'UOWNER', fresh.owner);
+      assert(lastInput().includes(BLOCK));
+      assert.equal(
+        (
+          await pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'fork-context:%'",
+            [fresh.runId],
+          )
+        ).rowCount,
+        1,
+      );
+
+      // A lone `<@UBOT> retry` prompt is the request itself, on the first
+      // turn, on a typed Resume and on a re-answer.
+      const lone = await prepared('100528', '100530', '<@UBOT> retry');
+      truncateNext = true;
+      const stopped = await fork(lone.identity, 'admit');
+      assert.partialDeepStrictEqual(await service.result(stopped.runId, 'UOWNER', stopped.owner), {
+        cause: 'length',
+      });
+      assert.match(lastInput(), /<@UBOT> retry/);
+      // Typed after the stop was recorded (a stop is resumed by later messages
+      // only): the stored stop's time, as the service reads it, plus 1 ms.
+      const stopTs = (
+        await pool.query(
+          `SELECT (COALESCE((SELECT slack_ts::numeric FROM native_agents.deliveries
+                              WHERE run_id=$1 AND outcome='delivered'),
+                            (SELECT max(extract(epoch FROM created_at)) FROM native_agents.actions
+                              WHERE run_id=$1 AND action LIKE 'outstanding:%'))
+                   + 0.001)::numeric(20,6)::text AS ts`,
+          [stopped.runId],
+        )
+      ).rows[0].ts;
+      assert.match(stopTs, /^\d{10}\.\d{6}$/);
+      const typed = await service.start({
+        ...turn(lone.rootTs, '100532', '<@UBOT> retry'),
+        messageTs: stopTs,
+      });
+      await service.result(typed.runId, 'UOWNER', typed.owner);
+      assert(lastInput().includes(`${RESUMED}<@UBOT> retry`));
+      const typedRow = (
+        await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+          typed.runId,
+        ])
+      ).rows[0].accepted;
+      assert.deepEqual([typedRow.userId, typedRow.retryMessageTs], ['UOWNER', lone.rootTs]);
+      assert.equal(((await adapter.deliver(wireArgs(typed))) as any).outcome, 'delivered');
+      serviceOptions.reanswerLadder = [['test', 'alt']] as never;
+      try {
+        // Another member's press: the requester's run, read-only, with the full prompt.
+        const pressed = await service.reanswer(
+          turn(lone.rootTs, '100534', '', 'UOTHER'),
+          typed.runId,
+          'retry',
+          'other',
+          '',
+        );
+        await service.result(pressed.runId, 'UOWNER', pressed.owner);
+        assert(lastInput().includes('<@UBOT> retry'));
+        const again = (
+          await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+            pressed.runId,
+          ])
+        ).rows[0].accepted;
+        assert.partialDeepStrictEqual(again, {
+          userId: 'UOWNER',
+          reanswerBy: 'UOTHER',
+          readOnly: true,
+          messageTs: lone.rootTs,
+        });
+      } finally {
+        delete serviceOptions.reanswerLadder;
+      }
+
+      // A button Resume of a multibyte prompt past 16 KiB: whole.
+      const wide = 'ü'.repeat(9000) + ' WIDE_FORK_END';
+      const big = await prepared('100536', '100538', wide);
+      truncateNext = true;
+      const cutBig = await fork(big.identity, 'admit');
+      assert.partialDeepStrictEqual(await service.result(cutBig.runId, 'UOWNER', cutBig.owner), {
+        cause: 'length',
+      });
+      const resumed = await service.resumeStop(
+        turn(big.rootTs, '100540', 'continue'),
+        cutBig.runId,
+      );
+      await service.result(resumed.runId, 'UOWNER', resumed.owner);
+      assert(lastInput().includes(`${RESUMED}${wide}`));
+      return { contextRun: h.runId, typed: typed.runId, resumed: resumed.runId };
+    });
     await check('model-change-notice-survives-clarification', async () => {
       const first = makeInput('Prior conversation', '1794740067.100067', 'model-then-ask');
       await startAndWait(first);

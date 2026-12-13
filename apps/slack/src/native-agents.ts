@@ -107,6 +107,8 @@ export function createNativeAgentAdapter(options: {
     }
   }
   return {
+    /** A person's IANA time zone from their Slack profile, when it can be read in time. */
+    timeZone: requesterTimeZone,
     async mention(
       event: MentionEvent,
       eventId: string,

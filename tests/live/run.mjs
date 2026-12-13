@@ -339,6 +339,41 @@ export function validateScenario(value, file) {
         step.route)
     )
       fail('invalid_native_scenario');
+    // `!fork <prompt>` in the thread of an earlier step: its answer comes in
+    // a new thread of the channel, linked from this one; later steps go there.
+    if (
+      step.fork !== undefined &&
+      (step.fork !== true ||
+        index === 0 ||
+        !/^!fork\s+\S/i.test(step.prompt ?? '') ||
+        !step.contains?.length ||
+        step.mention === false ||
+        step.wait !== undefined ||
+        step.refused ||
+        step.cancel ||
+        step.steer ||
+        step.question ||
+        step.resume ||
+        step.working ||
+        step.stopped ||
+        step.attachments ||
+        step.messageAttachments ||
+        step.channelSettings ||
+        step.longAnswer ||
+        step.table ||
+        step.command ||
+        step.followup ||
+        step.webSearch ||
+        step.webFetch ||
+        step.publication ||
+        step.discovery ||
+        step.explore ||
+        step.sandbox ||
+        step.handoff ||
+        step.route ||
+        step.statusChecklist)
+    )
+      fail('invalid_native_scenario');
     if (
       step.cancel &&
       (value.steps[index - 1]?.wait !== false ||
@@ -368,6 +403,7 @@ export function validateScenario(value, file) {
     value.isolation?.channelSettings ||
     value.isolation?.refused ||
     value.isolation?.command ||
+    value.isolation?.fork ||
     value.isolation?.statusChecklist ||
     (value.isolation && isChangeStep(value.isolation))
   )
@@ -420,6 +456,7 @@ export function validateScenario(value, file) {
         'stopped',
         'followup',
         'command',
+        'fork',
         'statusChecklist',
       ]) ||
       (step.table !== undefined && (step.table !== true || !stub)) ||
@@ -2367,23 +2404,113 @@ export async function runScenario({
     }
     return { ts: confirmed.ts, sha256: confirmed.sha256 };
   }
+  /**
+   * A `!fork` step: the app's link-back after the `!fork` message in the
+   * source thread (read with conversations.replies) names the new thread.
+   * Both carry the fork ID the agent derives from the team, channel and
+   * `!fork` message; the root must be the app's top-level message whose
+   * fork metadata names the sender and its bot. Exactly one link-back.
+   */
+  const expectedForkId = (messageTs) =>
+    createHash('sha256')
+      .update(JSON.stringify(['fork', auth.team_id, `msg:${channel}:${messageTs}`]))
+      .digest('hex')
+      .slice(0, 32);
+  const forkLinks = async (sourceRootTs, forkId) =>
+    (await threadMessages(slack, channel, sourceRootTs)).filter(
+      (m) =>
+        m.user === bot &&
+        m.metadata?.event_type === 'support_agent_fork_link' &&
+        m.metadata.event_payload?.forkId === forkId,
+    );
+  /** The fork's root as Slack holds it now, or a failure. */
+  async function forkRoot(rootTs, forkId) {
+    const root = (await threadMessages(slack, channel, rootTs)).find((m) => m.ts === rootTs);
+    const payload = root?.metadata?.event_payload;
+    if (
+      !root ||
+      root.user !== bot ||
+      (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
+      root.metadata?.event_type !== 'support_agent_fork' ||
+      payload?.forkId !== forkId ||
+      payload?.requester !== auth.user_id ||
+      (payload?.authorBotId ?? null) !== (auth.bot_id ?? null)
+    )
+      throw new LiveError('fork_root_mismatch');
+    return root;
+  }
+  /** The root a link-back names by its permalink in this channel, or a failure. */
+  function linkTarget(link) {
+    const target = /\/archives\/([CG][A-Z0-9]+)\/p(\d+)(\d{6})[>|?]/.exec(String(link.text ?? ''));
+    if (!target || target[1] !== channel) throw new LiveError('fork_link_unreadable');
+    return `${target[2]}.${target[3]}`;
+  }
+  async function followFork(entry) {
+    const forkId = expectedForkId(entry.messageTs);
+    // About a minute: 30 reads, two seconds apart.
+    for (let read = 1; ; read++) {
+      const links = await forkLinks(entry.rootTs, forkId);
+      if (links.length > 1) throw new LiveError('fork_linked_twice');
+      if (links.length === 1) {
+        const link = links[0];
+        const rootTs = linkTarget(link);
+        const root = await forkRoot(rootTs, forkId);
+        return { rootTs, linkTs: link.ts, forkId, sha256: hash(String(root.text ?? '')) };
+      }
+      if (read >= 30) throw new LiveError('fork_link_missing');
+      await delay(2000);
+    }
+  }
+  /**
+   * A followed fork still has its one link-back and its saved root. The
+   * fork is this step's own: its ID is derived again from the `!fork`
+   * message, and the link-back names the root the step went on in (a
+   * retained report from an older driver may hold another fork's pair).
+   */
+  async function recheckFork(entry) {
+    const forkId = expectedForkId(entry.messageTs);
+    if (entry.fork.forkId !== forkId || entry.rootTs !== entry.fork.rootTs)
+      throw new LiveError('fork_identity_mismatch');
+    const links = await forkLinks(entry.sourceRootTs, forkId);
+    if (links.length === 0) throw new LiveError('fork_link_missing');
+    if (links.length > 1) throw new LiveError('fork_linked_twice');
+    if (links[0].ts !== entry.fork.linkTs) throw new LiveError('fork_link_changed');
+    if (linkTarget(links[0]) !== entry.fork.rootTs) throw new LiveError('fork_link_changed');
+    await forkRoot(entry.fork.rootTs, forkId);
+  }
   /** Edits or deletes the sender's own message of an earlier step (stub only).
    * The message's timestamp and hash are recorded before the change. */
-  async function change(value, index) {
+  /**
+   * Edits or deletes an earlier message of the run in its own thread (a
+   * `!fork` message in its source thread) and keeps `active`, the thread
+   * the scenario is in, for the later steps. A fork's new thread is watched
+   * as well: the change starts no run and posts nothing there.
+   */
+  async function change(value, index, active) {
     const kind = value.edit ? 'edit' : 'delete';
     const targetStep = value[kind].step;
     const retained = report.attempts[index];
     if (retained) {
-      if (retained.change !== kind || retained.targetStep !== targetStep)
+      if (
+        retained.change !== kind ||
+        retained.targetStep !== targetStep ||
+        retained.rootTs !== active
+      )
         fail('retained_attempt_identity_unconfirmed');
-      if (retained.state === 'passed') return retained.rootTs;
+      if (retained.state === 'passed') return active;
       fail('retained_message_change_unconfirmed');
     }
     const target = report.attempts[targetStep];
-    if (!target?.messageTs || !target.rootTs || !['passed', 'held'].includes(target.state))
+    if (
+      !active ||
+      !target?.messageTs ||
+      !target.rootTs ||
+      !['passed', 'held'].includes(target.state)
+    )
       fail('change_target_unconfirmed');
-    const rootTs = target.rootTs;
-    const thread = await threadMessages(slack, channel, rootTs);
+    const sourceRootTs = target.sourceRootTs ?? target.rootTs;
+    const forkRootTs = target.rootTs === sourceRootTs ? undefined : target.rootTs;
+    const thread = await threadMessages(slack, channel, sourceRootTs);
     const message = thread.find((m) => m.ts === target.messageTs);
     if (
       !message ||
@@ -2392,11 +2519,17 @@ export async function runScenario({
     )
       fail('message_change_not_own');
     const appBefore = thread.filter((m) => m.user === bot).map((m) => m.ts);
+    const forkBefore = forkRootTs
+      ? (await threadMessages(slack, channel, forkRootTs))
+          .filter((m) => m.user === bot)
+          .map((m) => m.ts)
+      : undefined;
     const text = String(message.text ?? '');
     const entry = {
       change: kind,
       targetStep,
-      rootTs,
+      rootTs: active,
+      ...(sourceRootTs === active ? {} : { sourceRootTs }),
       messageTs: target.messageTs,
       before: { sha256: hash(text), bytes: Buffer.byteLength(text) },
       state: 'changing',
@@ -2418,14 +2551,19 @@ export async function runScenario({
     }
     entry.state = 'settling';
     save();
-    const after = await settle(
-      rootTs,
-      target.messageTs,
-      value.settleSeconds ?? 20,
-      appBefore,
-      value.excludes,
-      'changed_message',
-    );
+    const seconds = value.settleSeconds ?? 20;
+    const [after] = await Promise.all([
+      settle(sourceRootTs, target.messageTs, seconds, appBefore, value.excludes, 'changed_message'),
+      forkRootTs &&
+        settle(
+          forkRootTs,
+          target.messageTs,
+          seconds,
+          forkBefore,
+          value.excludes,
+          'changed_message',
+        ),
+    ]);
     const now = after.find((m) => m.ts === target.messageTs);
     if (kind === 'delete') {
       if (now && now.subtype !== 'tombstone') throw new LiveError('message_delete_unconfirmed');
@@ -2433,7 +2571,7 @@ export async function runScenario({
     } else if (!now?.edited) throw new LiveError('message_edit_unconfirmed');
     entry.state = 'passed';
     save();
-    return rootTs;
+    return active;
   }
   /** Downloads a long answer's file and checks the preview and the facts. */
   async function verifyLong(answer, expected, rootTs, citationIds) {
@@ -2594,7 +2732,7 @@ export async function runScenario({
     }
   }
   async function step(value, rootTs, index) {
-    if (isChangeStep(value)) return change(value, index);
+    if (isChangeStep(value)) return change(value, index, rootTs);
     if (value.mention === false && !rootTs) fail('unmentioned_step_requires_thread');
     const retained = report.attempts[index];
     // A resume continues the suspended run of the preceding question step.
@@ -2611,7 +2749,7 @@ export async function runScenario({
         (retained.mention ?? true) !== (value.mention !== false) ||
         !retained.rootTs ||
         !retained.messageTs ||
-        (rootTs && retained.rootTs !== rootTs)
+        (rootTs && (retained.sourceRootTs ?? retained.rootTs) !== rootTs)
       )
         fail('retained_attempt_identity_unconfirmed');
       rootTs = retained.rootTs;
@@ -2675,7 +2813,8 @@ export async function runScenario({
           await awaitFollowup(value, retained, rootTs);
         return rootTs;
       }
-      const sent = (await threadMessages(slack, channel, rootTs)).filter(
+      // A fork's `!fork` message is in its source thread.
+      const sent = (await threadMessages(slack, channel, retained.sourceRootTs ?? rootTs)).filter(
         (m) => m.user === auth.user_id,
       );
       if (sent.at(-1)?.ts !== retained.messageTs) fail('retained_attempt_overtaken');
@@ -2714,15 +2853,25 @@ export async function runScenario({
       save();
     }
     const entry = report.attempts[index];
+    if (value.fork) {
+      if (!entry.fork) {
+        Object.assign(entry, { sourceRootTs: entry.rootTs, fork: await followFork(entry) });
+        entry.rootTs = entry.fork.rootTs;
+        save();
+      }
+      rootTs = entry.rootTs;
+    }
     const own = (current) =>
       !!current &&
-      (value.handoff
-        ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
-        : value.route
-          ? current.messageTs === entry.messageTs && !current.routed
-          : (resumed ?? steered)
-            ? current.runId === (resumed ?? steered).runId
-            : current.messageTs === entry.messageTs);
+      (value.fork
+        ? current.messageTs === entry.fork.rootTs
+        : value.handoff
+          ? current.runId !== resumed.runId && current.messageTs === resumed.messageTs
+          : value.route
+            ? current.messageTs === entry.messageTs && !current.routed
+            : (resumed ?? steered)
+              ? current.runId === (resumed ?? steered).runId
+              : current.messageTs === entry.messageTs);
     if (value.command) {
       Object.assign(entry, {
         state: 'passed',
@@ -3088,6 +3237,7 @@ export async function runScenario({
     for (const [index, value] of scenario.steps.entries()) {
       if (signal?.aborted) throw interrupted();
       rootTs = await step(value, rootTs, index);
+      if (value.fork) await recheckFork(report.attempts[index]);
     }
     if (signal?.aborted) throw interrupted();
     if (scenario.isolation) await step(scenario.isolation, undefined, scenario.steps.length);
@@ -3111,6 +3261,8 @@ export async function runScenario({
   if (report.channelSettings?.restored === false)
     throw new LiveError('channel_settings_restore_unconfirmed');
   if (failure) throw failure;
+  // A fork's link-back and root once more: a late second link-back fails.
+  for (const attempt of report.attempts.filter((a) => a.fork)) await recheckFork(attempt);
   // Recheck every delivered operation once more for late duplicates or edits.
   // A question, held or cancel attempt has no answer; a resumed run delivers once.
   const answered = report.attempts.filter((a) => a.answer);

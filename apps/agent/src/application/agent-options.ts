@@ -74,6 +74,14 @@ export interface NativeAgentOptions {
   /** Current Slack installation, requester membership and source authority. */
   authority?(identity: IntakeRequest, step?: boolean): Promise<void>;
   requestText?(identity: SlackReadIdentity): Promise<string | null>;
+  /**
+   * `!fork`: confirms that the message at `destinationRootTs` in the source's
+   * channel is the fork's root (this app's live top-level message with the
+   * fork's metadata for this requester), before a transition freezes it.
+   * Refuses with `fork_root_unconfirmed` when Slack shows otherwise; any
+   * other failure is transient.
+   */
+  forkRoot?(identity: SlackReadIdentity, destinationRootTs: string, forkId: string): Promise<void>;
   /** Monthly cost budgets of the run's channel and workspace; checked when new work is admitted. */
   budget?: BudgetCheck;
   /** Process-local provider binding. Credentials never enter durable context. */
