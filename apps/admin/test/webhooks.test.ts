@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import { hashPassword, Sessions, tokenHash } from '../src/auth.js';
 import type { AdminConfig } from '../src/config.js';
 import { SlackApi } from '../src/slack.js';
+import { nextRun } from '../src/schedules.js';
 import { AdminStore } from '../src/store.js';
 
 const INTERNAL = 'internal-token-internal-token-internal-token';
@@ -22,7 +23,7 @@ async function listen(handler: http.RequestListener) {
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }
 
-describe('channel webhooks', () => {
+describe('channel webhooks and schedules', () => {
   let store: AdminStore;
   let config: AdminConfig;
   let base: string;
@@ -604,5 +605,312 @@ describe('channel webhooks', () => {
     await store.deleteChannel('test', TEAM, CHANNEL);
     expect(await store.listWebhooks(TEAM, CHANNEL)).toEqual([]);
     expect(await store.all('SELECT * FROM channel_webhook_deliveries')).toEqual([]);
+  });
+
+  describe('schedules', () => {
+    const SCHEDULES = `/workspaces/${TEAM}/channels/${CHANNEL}/schedules`;
+    const schedule = (name = 'Morning', channelId = CHANNEL) =>
+      store.createSchedule('test', {
+        teamId: TEAM,
+        channelId,
+        name,
+        instructions: 'List the open alerts.',
+        cron: '0 9 * * *',
+        timezone: 'UTC',
+        creatorUserId: MEMBER,
+      });
+    const due = (id: string, at: number) =>
+      store.run('UPDATE channel_schedules SET next_run_at = ? WHERE id = ?', at, id);
+    const nextRunOf = async (id: string) =>
+      (await store.listSchedules(TEAM, CHANNEL)).find((row) => row.id === id)!.nextRunAt;
+    const claimSchedule = async () =>
+      (
+        (await (
+          await fetch(`${base}/internal/schedules/claim`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${INTERNAL}` },
+          })
+        ).json()) as { run: { id: string; dueAt: number; schedule: { name: string } } | null }
+      ).run;
+
+    it('lets a local admin add a schedule on the Schedules tab and shows its next run', async () => {
+      const cookie = await signIn();
+      const csrf = await csrfOf(cookie);
+      const fields = {
+        csrf,
+        name: 'Morning',
+        instructions: 'List the open alerts.',
+        cron: '0 9 * * 1-5',
+        timezone: 'Europe/Berlin',
+        creatorUserId: MEMBER,
+      };
+      for (const [change, notice] of [
+        [{ cron: '*/30 * * * *' }, 'Runs must be at least one hour apart.'],
+        [{ timezone: 'Mars/Olympus' }, 'IANA'],
+        [{ creatorUserId: 'U0OUTSIDER' }, 'U0OUTSIDER is not a member'],
+      ] as const) {
+        const refused = await form(SCHEDULES, { ...fields, ...change }, cookie);
+        expect(refused.headers.get('location')).toBe(SCHEDULES);
+        expect(await (await get(SCHEDULES, cookie)).text()).toContain(notice);
+      }
+      expect(await store.listSchedules(TEAM, CHANNEL)).toEqual([]);
+      expect((await form(SCHEDULES, fields, cookie)).status).toBe(303);
+      const [row] = await store.listSchedules(TEAM, CHANNEL);
+      expect(row).toMatchObject({
+        name: 'Morning',
+        cron: '0 9 * * 1-5',
+        timezone: 'Europe/Berlin',
+        creatorUserId: MEMBER,
+        enabled: true,
+        createdBy: 'alice',
+      });
+      expect(row!.nextRunAt).toBeGreaterThan(Date.now());
+      const page = await (await get(SCHEDULES, cookie)).text();
+      expect(page).toContain('Schedule Morning added.');
+      expect(page).toMatch(/Next run \w{3} \d{1,2} \w{3}, 09:00/);
+      expect(page).toContain(`${SCHEDULES}/${row!.id}/run`);
+      for (let i = 1; i < 10; i++) await schedule(`More ${i}`);
+      await form(SCHEDULES, { ...fields, name: 'Eleventh' }, cookie);
+      expect(await (await get(SCHEDULES, cookie)).text()).toContain('at most 10 schedules');
+      expect(
+        (await store.listAudit(20)).filter((entry) => entry.action === 'schedule.create'),
+      ).toHaveLength(10);
+    });
+
+    it("checks a single sign-on member's channel membership on writes", async () => {
+      const cookie = await member('jane@example.com');
+      const csrf = await csrfOf(cookie);
+      const row = await schedule();
+      members.delete(MEMBER);
+      expect(
+        (await form(`${SCHEDULES}/${row.id}`, { csrf, enabled: 'false' }, cookie)).status,
+      ).toBe(303);
+      expect(await (await get(SCHEDULES, cookie)).text()).toContain(
+        'Only members of this channel can change its schedules.',
+      );
+      expect((await store.listSchedules(TEAM, CHANNEL))[0]!.enabled).toBe(true);
+      members.add(MEMBER);
+      await form(`${SCHEDULES}/${row.id}`, { csrf, enabled: 'false' }, cookie);
+      expect((await store.listSchedules(TEAM, CHANNEL))[0]!.enabled).toBe(false);
+      expect((await store.listAudit(1))[0]).toMatchObject({
+        actor: 'sso:jane@example.com',
+        action: 'schedule.disable',
+      });
+    });
+
+    it('claims the oldest due schedule that may run and moves every due one it skips', async () => {
+      const now = Date.now();
+      const first = await schedule('First');
+      const second = await schedule('Second');
+      const late = await schedule('Late');
+      const off = await schedule('Off');
+      await store.setChannel('test', {
+        teamId: TEAM,
+        channelId: 'C0SECOND',
+        name: 'second',
+        isPrivate: false,
+        botMember: true,
+        enabled: false,
+      });
+      const quiet = await schedule('Quiet', 'C0SECOND');
+      await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: false });
+      await due(first.id, now - 60_000);
+      await due(second.id, now - 30_000);
+      await due(late.id, now - 2 * 60 * 60_000);
+      await due(off.id, now - 90_000);
+      await due(quiet.id, now - 90_000);
+
+      expect((await fetch(`${base}/internal/schedules/claim`, { method: 'POST' })).status).toBe(
+        401,
+      );
+      const claimed = await claimSchedule();
+      expect(claimed).toEqual({
+        id: expect.stringMatching(/^[A-Za-z0-9_-]{16}$/),
+        dueAt: now - 60_000,
+        schedule: {
+          id: first.id,
+          teamId: TEAM,
+          channelId: CHANNEL,
+          name: 'First',
+          instructions: 'List the open alerts.',
+          cron: '0 9 * * *',
+          timezone: 'UTC',
+          creatorUserId: MEMBER,
+        },
+      });
+      for (const id of [first.id, late.id, off.id])
+        expect(await nextRunOf(id)).toBeGreaterThan(now);
+      expect(await nextRunOf(second.id)).toBe(now - 30_000);
+      const [moved] = await store.all(
+        'SELECT next_run_at FROM channel_schedules WHERE id = ?',
+        quiet.id,
+      );
+      expect(Number(moved!.next_run_at)).toBeGreaterThan(now);
+
+      expect((await claimSchedule())!.schedule.name).toBe('Second');
+      expect(await claimSchedule()).toBeNull();
+      await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: true });
+      expect(await claimSchedule()).toBeNull();
+
+      await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: false });
+      await due(off.id, Date.now() - 60_000);
+      await store.updateSchedule('test', TEAM, CHANNEL, off.id, { enabled: true });
+      expect(await nextRunOf(off.id)).toBeGreaterThan(Date.now());
+      expect(await claimSchedule()).toBeNull();
+    });
+
+    it('runs a schedule now only while it and its channel are on, and retimes only on a new time', async () => {
+      const cookie = await signIn();
+      const csrf = await csrfOf(cookie);
+      const row = await schedule();
+      expect((await form(`${SCHEDULES}/${row.id}/run`, { csrf }, cookie)).status).toBe(303);
+      expect(await (await get(SCHEDULES, cookie)).text()).toContain('Schedule Morning runs now.');
+      expect((await claimSchedule())!.schedule.name).toBe('Morning');
+      const next = await nextRunOf(row.id);
+      expect(next).toBe(row.nextRunAt);
+
+      await form(
+        `${SCHEDULES}/${row.id}`,
+        { csrf, name: 'Renamed', instructions: 'Other.', cron: '0 9 * * *', timezone: 'UTC' },
+        cookie,
+      );
+      expect(await nextRunOf(row.id)).toBe(next);
+      await form(
+        `${SCHEDULES}/${row.id}`,
+        { csrf, name: 'Renamed', instructions: 'Other.', cron: '0 10 * * *', timezone: 'UTC' },
+        cookie,
+      );
+      expect(new Date(await nextRunOf(row.id)).getUTCHours()).toBe(10);
+
+      await store.updateSchedule('test', TEAM, CHANNEL, row.id, { enabled: false });
+      await form(`${SCHEDULES}/${row.id}/run`, { csrf }, cookie);
+      expect(await (await get(SCHEDULES, cookie)).text()).toContain(
+        'Turn the schedule and its channel on to run it.',
+      );
+      expect(await claimSchedule()).toBeNull();
+      expect(
+        (await store.listAudit(10))
+          .map((entry) => entry.action)
+          .filter((a) => a.startsWith('schedule.')),
+      ).toEqual([
+        'schedule.disable',
+        'schedule.update',
+        'schedule.update',
+        'schedule.run',
+        'schedule.create',
+      ]);
+    });
+
+    it('is managed from a Slack thread by channel members only', async () => {
+      const manage = async (body: Record<string, unknown>) => {
+        const response = await fetch(`${base}/internal/schedules/manage`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            teamId: TEAM,
+            channelId: CHANNEL,
+            userId: MEMBER,
+            threadTs: '1700000000.000100',
+            ...body,
+          }),
+        });
+        return {
+          status: response.status,
+          body: (await response.json()) as {
+            schedule: { id: string; enabled: boolean };
+            schedules?: unknown[];
+          } & Record<string, unknown>,
+        };
+      };
+      const added = await manage({
+        action: 'add',
+        name: 'Review queue',
+        instructions: 'List the MRs waiting for review.',
+        cron: '0 8 * * 1',
+        timezone: 'Europe/Berlin',
+      });
+      expect(added.status).toBe(200);
+      const { id } = added.body.schedule;
+      expect(added.body.schedule).toEqual({
+        id: expect.any(String),
+        name: 'Review queue',
+        instructions: 'List the MRs waiting for review.',
+        cron: '0 8 * * 1',
+        timezone: 'Europe/Berlin',
+        enabled: true,
+        creatorUserId: MEMBER,
+        nextRun: nextRun('0 8 * * 1', 'Europe/Berlin', new Date())!.toISOString(),
+      });
+      expect(
+        (
+          await manage({
+            action: 'add',
+            name: 'X',
+            instructions: 'Y',
+            cron: '*/5 * * * *',
+            timezone: 'UTC',
+          })
+        ).status,
+      ).toBe(400);
+      expect((await manage({ action: 'edit', id, cron: '0 9 * * 1' })).body.schedule).toMatchObject(
+        {
+          name: 'Review queue',
+          cron: '0 9 * * 1',
+          timezone: 'Europe/Berlin',
+        },
+      );
+      members.add('U0EDITOR');
+      await manage({ action: 'edit', id, instructions: 'Line one.\nLine two.' });
+      expect(
+        (
+          await manage({
+            action: 'edit',
+            id,
+            instructions: 'Line one.\r\nLine two.',
+            userId: 'U0EDITOR',
+          })
+        ).body.schedule,
+      ).toMatchObject({ instructions: 'Line one.\nLine two.', creatorUserId: MEMBER });
+      expect(
+        (await manage({ action: 'edit', id, name: 'Queue', userId: 'U0EDITOR' })).body.schedule,
+      ).toMatchObject({ name: 'Queue', creatorUserId: MEMBER });
+      expect(
+        (await manage({ action: 'edit', id, instructions: 'Other.', userId: 'U0EDITOR' })).body
+          .schedule,
+      ).toMatchObject({ instructions: 'Other.', creatorUserId: 'U0EDITOR' });
+      expect(
+        (await manage({ action: 'edit', id, instructions: 'Back.' })).body.schedule,
+      ).toMatchObject({ creatorUserId: MEMBER });
+      expect((await manage({ action: 'switch', id, enabled: false })).body.schedule.enabled).toBe(
+        false,
+      );
+      expect((await manage({ action: 'list' })).body.schedules).toHaveLength(1);
+      expect((await manage({ action: 'delete', id })).body).toEqual({ deleted: id });
+      members.delete(MEMBER);
+      expect((await manage({ action: 'list' })).status).toBe(403);
+      expect(
+        (
+          await store.all(
+            "SELECT actor, action FROM audit WHERE action LIKE 'schedule.%' ORDER BY at",
+          )
+        ).map((row) => `${row.actor} ${row.action}`),
+      ).toEqual([
+        `slack:${TEAM}/${MEMBER} schedule.create`,
+        `slack:${TEAM}/${MEMBER} schedule.update`,
+        `slack:${TEAM}/${MEMBER} schedule.update`,
+        `slack:${TEAM}/U0EDITOR schedule.update`,
+        `slack:${TEAM}/U0EDITOR schedule.update`,
+        `slack:${TEAM}/U0EDITOR schedule.update`,
+        `slack:${TEAM}/${MEMBER} schedule.update`,
+        `slack:${TEAM}/${MEMBER} schedule.disable`,
+        `slack:${TEAM}/${MEMBER} schedule.delete`,
+      ]);
+    });
+
+    it('removes schedules with the saved channel', async () => {
+      await schedule();
+      await store.deleteChannel('test', TEAM, CHANNEL);
+      expect(await store.listSchedules(TEAM, CHANNEL)).toEqual([]);
+    });
   });
 });

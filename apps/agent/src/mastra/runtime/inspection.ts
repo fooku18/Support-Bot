@@ -125,8 +125,10 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
     snapshot?.status === 'suspended' &&
     step?.status === 'suspended' &&
     payload?.type === 'suspension' &&
-    // `propose_plan` (sandbox mode) and `channel_webhooks` ask the same way.
-    ['ask_user', 'propose_plan', 'channel_webhooks'].includes(payload.toolName) &&
+    // `propose_plan` (sandbox mode), `channel_webhooks` and `channel_schedules` ask the same way.
+    ['ask_user', 'propose_plan', 'channel_webhooks', 'channel_schedules'].includes(
+      payload.toolName,
+    ) &&
     typeof payload.toolCallId === 'string' &&
     typeof payload.toolCallSuspended?.question === 'string'
   ) {

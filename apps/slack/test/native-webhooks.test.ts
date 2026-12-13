@@ -109,6 +109,7 @@ it('posts a webhook answer as a new root message with its footer and no channel-
   const route = '/native-webhook-post';
   const body = {
     ...identity,
+    kind: 'webhook',
     deliveryId: 'delivery_1',
     name: 'Alerts <&>',
     text: 'Hi <!here> and <!channel|channel>, <!everyone> @here @channel @everyone mail@here.example <@U0OTHER>',
@@ -146,7 +147,26 @@ it('posts a webhook answer as a new root message with its footer and no channel-
 
   expect((await post(route, { ...body, name: 'n'.repeat(81) })).status).toBe(503);
   expect((await post(route, { ...body, text: '<!here>' })).status).toBe(503);
+  expect((await post(route, { ...body, kind: 'followup' })).status).toBe(503);
   members.delete('U0123456789');
   expect((await post(route, body)).status).toBe(403);
   expect(posts).toHaveLength(2);
+});
+
+it('posts a schedule answer with the schedule footer', async () => {
+  const { posts, identity, post } = await setup();
+  const posted = await post('/native-webhook-post', {
+    ...identity,
+    kind: 'schedule',
+    deliveryId: 'occurrence_1',
+    name: 'Morning alerts',
+    text: 'Two alerts are open.',
+  });
+  expect(posted.status).toBe(200);
+  const [message] = posts as Array<{ blocks: Array<Record<string, unknown>> } & object>;
+  expect(message).not.toHaveProperty('thread_ts');
+  expect(message!.blocks[1]).toEqual({
+    type: 'context',
+    elements: [{ type: 'mrkdwn', text: '⏰ Schedule *Morning alerts* · added by <@U0123456789>' }],
+  });
 });

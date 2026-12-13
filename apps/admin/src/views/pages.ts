@@ -14,6 +14,7 @@ import type {
   ChannelTool,
   Installation,
   ToolInstance,
+  Schedule,
   ToolStatus,
   Webhook,
 } from '../store.js';
@@ -360,9 +361,9 @@ export function channelsPage(
   );
 }
 
-type ChannelTab = 'settings' | 'tools' | 'webhooks';
+type ChannelTab = 'settings' | 'tools' | 'webhooks' | 'schedules';
 
-export const CHANNEL_TABS: readonly ChannelTab[] = ['settings', 'tools', 'webhooks'];
+export const CHANNEL_TABS: readonly ChannelTab[] = ['settings', 'tools', 'webhooks', 'schedules'];
 
 /** The channel page header: name, on or off, and the switch. */
 function channelOptions(
@@ -1241,6 +1242,7 @@ export interface ChannelToolsView {
   webhooks?: { rows: Webhook[]; createdUrl: string | null };
   /** The channel's monthly budget; the Settings tab shows it. */
   budget?: BudgetView;
+  schedules?: Schedule[];
   draftPrompt?: string;
 }
 
@@ -1374,6 +1376,162 @@ function webhooksCard(
                   : html``
               }
               <div><button type="submit">${icon('plus')}Add webhook</button></div>
+            </form>
+          </details>`
+        : html``
+    }
+  </section>`;
+}
+
+function nextRunText(row: Schedule): string {
+  if (row.nextRunAt === Number.MAX_SAFE_INTEGER) return 'never';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: row.timezone,
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(row.nextRunAt));
+}
+
+function scheduleFields(row: Schedule | null): Raw {
+  return html`<label class="field"
+      >Name
+      <input
+        name="name"
+        value="${row?.name ?? ''}"
+        maxlength="${MAX_WEBHOOK_NAME_CHARS}"
+        placeholder="e.g. Morning alert summary"
+        required
+    /></label>
+    <label class="field"
+      >Instructions
+      <textarea
+        name="instructions"
+        rows="4"
+        maxlength="${MAX_WEBHOOK_INSTRUCTIONS_CHARS}"
+        placeholder="What should the assistant check and post each time? When should it stay silent?"
+        required
+      >
+${row?.instructions ?? ''}</textarea>
+    </label>
+    <label class="field"
+      >Schedule (cron: minute hour day month weekday)
+      <input
+        name="cron"
+        value="${row?.cron ?? ''}"
+        maxlength="100"
+        placeholder="0 9 * * 1-5"
+        required
+    /></label>
+    <label class="field"
+      >Time zone
+      <input
+        name="timezone"
+        value="${row?.timezone ?? ''}"
+        maxlength="64"
+        placeholder="Europe/Berlin"
+        required
+    /></label>`;
+}
+
+function scheduleRow(context: PageContext, base: string, row: Schedule, write: boolean): Raw {
+  const action = `${base}/schedules/${row.id}`;
+  return html`<details class="row-details">
+    <summary class="row">
+      <span class="row-ic">${icon('clock')}</span>
+      <span class="row-main">
+        <span class="row-title">${row.name}</span>
+        <span class="row-meta"
+          ><span><code>${row.cron}</code> ${row.timezone}</span
+          ><span>Next run ${row.enabled ? nextRunText(row) : 'when turned on'}</span
+          ><span>Runs as ${row.creatorUserId}</span></span
+        >
+      </span>
+      <span class="row-side">${row.enabled ? lamp('live', 'On') : lamp('idle', 'Off')}</span>
+      ${
+        write
+          ? html`<span class="row-actions">
+              ${
+                row.enabled
+                  ? html`${postButton(`${action}/run`, 'Run now', context.csrf, {}, 'quiet', {
+                      icon: 'play',
+                      iconOnly: true,
+                    })}${postButton(
+                      action,
+                      'Turn off',
+                      context.csrf,
+                      { enabled: 'false' },
+                      'quiet',
+                      {
+                        icon: 'disable',
+                        iconOnly: true,
+                        tone: 'stop',
+                      },
+                    )}`
+                  : postButton(action, 'Turn on', context.csrf, { enabled: 'true' }, 'primary', {
+                      icon: 'enable',
+                      iconOnly: true,
+                      tone: 'go',
+                    })
+              }
+              ${confirmButton(
+                `${action}/delete`,
+                'Delete schedule',
+                `Delete ${row.name}? It stops running at once.`,
+                context.csrf,
+              )}
+            </span>`
+          : html``
+      }
+    </summary>
+    ${
+      write
+        ? html`<form class="card-b stack" method="post" action="${action}">
+            ${csrfField(context.csrf)} ${scheduleFields(row)}
+            <div><button type="submit">${icon('save')}Save</button></div>
+          </form>`
+        : html`<pre>${row.instructions}</pre>`
+    }
+  </details>`;
+}
+
+function schedulesCard(context: PageContext, base: string, rows: Schedule[]): Raw {
+  const write = context.signedIn === true;
+  const localAdmin = write && context.visitor !== true;
+  return html`<section class="card" id="schedules">
+    <div class="card-h">
+      <h2>${icon('clock')}Schedules</h2>
+      <p>
+        The assistant runs at the times of each schedule, follows its instructions and posts a new
+        thread here, or stays silent when the instructions say so. It runs read-only, as the person
+        who added the schedule. Runs are at least an hour apart; a run missed by more than an hour
+        is skipped.
+      </p>
+    </div>
+    <div class="list">
+      ${
+        rows.length > 0
+          ? rows.map((row) => scheduleRow(context, base, row, write))
+          : html`<p class="empty">No schedules.</p>`
+      }
+    </div>
+    ${
+      write
+        ? html`<details class="disclose card-b">
+            <summary>${icon('plus')}Add schedule</summary>
+            <form class="stack" method="post" action="${base}/schedules">
+              ${csrfField(context.csrf)} ${scheduleFields(null)}
+              ${
+                localAdmin
+                  ? html`<label class="field"
+                      >Runs as (Slack user ID)
+                      <input name="creatorUserId" placeholder="U0123456789" required
+                    /></label>`
+                  : html``
+              }
+              <div><button type="submit">${icon('plus')}Add schedule</button></div>
             </form>
           </details>`
         : html``
@@ -1598,6 +1756,7 @@ function channelTabs(base: string, tab: ChannelTab): Raw {
     settings: 'Settings',
     tools: 'Tools',
     webhooks: 'Webhooks',
+    schedules: 'Schedules',
   };
   return html`<nav class="tabs" aria-label="Channel">
     ${CHANNEL_TABS.map(
@@ -1863,7 +2022,9 @@ export function channelPage(
       ? channelSettingsTab(context, workspacePath, base, channel, view)
       : tab === 'tools'
         ? channelToolsTab(context, workspacePath, base, instances, view)
-        : webhooksCard(context, base, view.webhooks ?? { rows: [], createdUrl: null });
+        : tab === 'webhooks'
+          ? webhooksCard(context, base, view.webhooks ?? { rows: [], createdUrl: null })
+          : schedulesCard(context, base, view.schedules ?? []);
   return page(
     `#${channel.name || channel.channelId}`,
     context,

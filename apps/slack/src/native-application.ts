@@ -774,6 +774,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         result = { ok: true };
       } else if (req.url === '/native-webhook-post') {
         if (
+          (body.kind !== 'webhook' && body.kind !== 'schedule') ||
           typeof body.text !== 'string' ||
           typeof body.name !== 'string' ||
           body.name.length > 80 ||
@@ -785,6 +786,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         result = await postWebhookMessage(installation.slack, {
           channel: channelId,
           userId,
+          kind: body.kind,
           name: body.name,
           text: body.text,
           deliveryId: body.deliveryId,

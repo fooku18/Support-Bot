@@ -136,7 +136,8 @@ import {
 } from '../domain/sandbox/change.js';
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
-import { startWebhookPoller } from './webhooks.js';
+import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
+import { startChannelRunPoller } from './channel-runs.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { isModelEffort, sameModelConversation } from '../contracts/model-catalog.js';
 import {
@@ -451,8 +452,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, options.followupPassMs ?? FOLLOWUP_PASS_MS)
     : undefined;
   followupTimer?.unref();
-  const stopWebhooks = options.webhooks
-    ? startWebhookPoller(options, options.webhooks, () => admissionRefusal() !== null, track)
+  const stopChannelRuns = options.channelRuns
+    ? startChannelRunPoller(
+        options,
+        options.channelRuns,
+        options.webhooks ? ['webhook', 'schedule'] : ['schedule'],
+        () => admissionRefusal() !== null,
+        track,
+      )
     : undefined;
   function track<T>(work: Promise<T>, settles = true): Promise<T> {
     pending.add(work);
@@ -1009,7 +1016,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !followupId(r.accepted.eventId) &&
       !fixRunSlug(r.accepted.eventId);
     const offersChange = requesterTurn && (await changeRefusal(r, cfg)) === null;
-    const webhooks = requesterTurn ? options.webhooks : undefined;
+    const channelRuns = requesterTurn ? options.channelRuns : undefined;
+    const channelChange = (
+      manage: (body: Record<string, unknown>) => Promise<Record<string, unknown>>,
+    ) => ({
+      authorize: () => guard(),
+      // A click is the requester's own; a `continue` reply can be anyone's.
+      ...('answer' in input && input.via === 'button'
+        ? { clicked: { toolCallId: input.toolCallId, answer: input.answer } }
+        : {}),
+      manage: (body: Record<string, unknown>) =>
+        manage({
+          ...body,
+          teamId: r.accepted.teamId,
+          channelId: r.accepted.channelId,
+          userId: r.accepted.userId,
+          threadTs: r.accepted.rootTs,
+        }),
+    });
     const instructions = [
       trusted.instructions,
       ...(cancelledPlan && !mention
@@ -1130,23 +1154,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               }),
             }
           : {}),
-        ...(webhooks
+        ...(channelRuns && options.webhooks
           ? {
-              channel_webhooks: channelWebhooksTool({
-                authorize: () => guard(),
-                // A click is the requester's own; a `continue` reply can be anyone's.
-                ...('answer' in input && input.via === 'button'
-                  ? { clicked: { toolCallId: input.toolCallId, answer: input.answer } }
-                  : {}),
-                manage: (body) =>
-                  webhooks.manage({
-                    ...body,
-                    teamId: r.accepted.teamId,
-                    channelId: r.accepted.channelId,
-                    userId: r.accepted.userId,
-                    threadTs: r.accepted.rootTs,
-                  }),
-              }),
+              channel_webhooks: channelWebhooksTool(
+                channelChange((body) => channelRuns.manage(body)),
+              ),
+            }
+          : {}),
+        ...(channelRuns
+          ? {
+              channel_schedules: channelSchedulesTool(
+                channelChange((body) => channelRuns.manageSchedules(body)),
+              ),
             }
           : {}),
       },
@@ -4448,7 +4467,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       clearInterval(retention);
       clearInterval(sandboxSweep);
       clearInterval(followupTimer);
-      stopWebhooks?.();
+      stopChannelRuns?.();
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
       while (pending.size) await Promise.allSettled([...pending]);
