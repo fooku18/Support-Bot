@@ -92,6 +92,21 @@ a typed `retry` there, keeps working, without the source background. Other
 threads are unaffected. The previous image treats `!fork` as an unknown
 command and answers with usage.
 
+Before rolling back, check two more things:
+
+- **Scheduled follow-ups.** The previous image cannot run a pending
+  follow-up anchored on a fork's root. A one-shot follow-up then passes
+  its grace period and is skipped, and a recurring one can miss
+  occurrences. Look for pending rows in `native_agents.followups` whose
+  `run_id` is a fork's `run_id` in `native_agents.forks`. Decide about them
+  before rolling back.
+- **Roots still to delete.** The previous image does not enforce the
+  failed-fork fence, so a root whose deletion did not finish accepts
+  ordinary requests there. These are the `native_agents.forks` rows with
+  `failed` set to anything but `destination_in_use` and `cleared_at` null.
+  Delete those roots in Slack, or check that they are gone, before the old
+  intake resumes.
+
 ## 3. Backup and restore
 
 Use the [quiesced logical backup and fresh restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore).
