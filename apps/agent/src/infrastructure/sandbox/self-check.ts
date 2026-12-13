@@ -214,7 +214,7 @@ export async function runSandboxCheck(
       : id === '1' && state.admissionFailed
         ? 'the admission step failed'
         : id !== '0' && id !== '1' && !state.daemon
-          ? 'no sandbox: step 1 failed'
+          ? `no sandbox: step ${state.admissionFailed ? '0' : '1'} failed`
           : requires();
     if (skip !== null) {
       report.steps.push({ step: id, name, status: 'not-run', ms: 0, detail: skip });

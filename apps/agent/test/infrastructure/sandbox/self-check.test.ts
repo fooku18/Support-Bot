@@ -590,6 +590,8 @@ describe('the admission step (step 0)', () => {
       '7': 'pass',
     });
     expect(step(report, '1').detail).toBe('the admission step failed');
+    for (const id of ['2', '3', '4', '5', '6', '6a'])
+      expect(step(report, id).detail).toBe('no sandbox: step 0 failed');
     expect(outcomes(report)).toEqual({
       'control pod': 'admitted',
       'control claim': 'admitted',
