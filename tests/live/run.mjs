@@ -2493,8 +2493,11 @@ export async function runScenario({
     const target = report.attempts[targetStep];
     if (!target?.messageTs || !target.rootTs || !['passed', 'held'].includes(target.state))
       fail('change_target_unconfirmed');
+    // The active thread stays the target's; a fork's `!fork` message is in
+    // its source thread.
     const rootTs = target.rootTs;
-    const thread = await threadMessages(slack, channel, rootTs);
+    const sourceRootTs = target.sourceRootTs ?? rootTs;
+    const thread = await threadMessages(slack, channel, sourceRootTs);
     const message = thread.find((m) => m.ts === target.messageTs);
     if (
       !message ||
@@ -2508,6 +2511,7 @@ export async function runScenario({
       change: kind,
       targetStep,
       rootTs,
+      ...(sourceRootTs === rootTs ? {} : { sourceRootTs }),
       messageTs: target.messageTs,
       before: { sha256: hash(text), bytes: Buffer.byteLength(text) },
       state: 'changing',
@@ -2530,7 +2534,7 @@ export async function runScenario({
     entry.state = 'settling';
     save();
     const after = await settle(
-      rootTs,
+      sourceRootTs,
       target.messageTs,
       value.settleSeconds ?? 20,
       appBefore,

@@ -2622,6 +2622,69 @@ describe('stub-suite steps', () => {
     );
   });
 
+  it('edits and deletes a `!fork` message in its source thread and stays in the new one', async () => {
+    const value = stubScenario('fork.json');
+    const [first, forkStep, later] = value.steps;
+    const scenario = validateScenario({
+      ...value,
+      steps: [
+        first,
+        forkStep,
+        { edit: { step: 1, prompt: '!fork STUB_REPLY changed' }, settleSeconds: 6 },
+        later,
+        { delete: { step: 1 }, settleSeconds: 6 },
+      ],
+    });
+    const world = fakeWorld({ answer: stubReply });
+    const report: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+    await runScenario({
+      scenario,
+      slack: world.slack,
+      identity,
+      report,
+      save: () => {},
+      delay: async () => {},
+      inspect: async (root: string) => world.state.get(root) ?? null,
+    });
+    const a = report.attempts;
+    expect(a.map((x) => x.state)).toEqual(Array(6).fill('passed'));
+    const source = String(a[0]!.rootTs);
+    const destination = (a[1]!.fork as { rootTs: string }).rootTs;
+    for (const change of [a[2]!, a[4]!])
+      expect(change).toMatchObject({
+        rootTs: destination,
+        sourceRootTs: source,
+        messageTs: a[1]!.messageTs,
+      });
+    expect(a[2]).toMatchObject({ change: 'edit', after: { sha256: expect.any(String) } });
+    expect(a[4]).toMatchObject({ change: 'delete', after: { deleted: true, tombstone: false } });
+    // The step after the edit runs in the new thread.
+    expect(a[3]!.rootTs).toBe(destination);
+    expect(world.threads.get(destination)!.at(-1)!.text).toContain('forked follow-up');
+    expect(world.threads.get(source)!.map((m) => m.ts)).not.toContain(a[1]!.messageTs);
+    // An ordinary message's change keeps its own thread.
+    const plain = validateScenario({
+      ...value,
+      steps: [first, { delete: { step: 0 }, settleSeconds: 6 }],
+    });
+    const plainReport: { attempts: Array<Record<string, unknown>> } = { attempts: [] };
+    const plainWorld = fakeWorld({ answer: stubReply });
+    await runScenario({
+      scenario: plain,
+      slack: plainWorld.slack,
+      identity,
+      report: plainReport,
+      save: () => {},
+      delay: async () => {},
+      inspect: async (root: string) => plainWorld.state.get(root) ?? null,
+    });
+    expect(plainReport.attempts[1]).toMatchObject({
+      change: 'delete',
+      rootTs: plainReport.attempts[0]!.rootTs,
+    });
+    expect(plainReport.attempts[1]).not.toHaveProperty('sourceRootTs');
+  });
+
   it('accepts a fork step only as a mentioned `!fork <prompt>` in an existing thread', () => {
     const value = stubScenario('fork.json');
     const [first, fork] = value.steps;
