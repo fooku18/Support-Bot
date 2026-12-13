@@ -27,7 +27,7 @@ import {
 } from '../../../src/infrastructure/sandbox/admission-check.js';
 import { KubeApiError } from '../../../src/infrastructure/sandbox/kube-client.js';
 import { checkCluster, type CheckCluster } from './check-cluster.js';
-import { POLICY_WEBHOOK, sandboxPolicy } from './fake-kube.js';
+import { type AdmissionPolicy, POLICY_WEBHOOK, sandboxPolicy } from './fake-kube.js';
 import {
   certificate,
   cleanupFixtures,
@@ -832,7 +832,10 @@ describe('admission outcomes', () => {
       target(
         async (kind, body) => {
           sent.push(body);
-          await refuseNegatives(kind, body);
+          // The policy's caps are the template's, so only the over-cap cases fall outside them.
+          await refuseUnder(
+            sandboxPolicy({ runtimeClass: 'r', secrets: [], cpu: '8', memory: '20000000000' }),
+          )(kind, body);
         },
         {
           spec: {
@@ -852,6 +855,24 @@ describe('admission outcomes', () => {
     );
     expect(limits).toContainEqual({ cpu: '8001m', memory: '20e9' });
     expect(limits).toContainEqual({ cpu: '8e0', memory: '20000000001' });
+  });
+
+  it('has a fixture policy that reads exponent forms and refuses what it cannot read', () => {
+    const policy = sandboxPolicy({ runtimeClass: 'r', secrets: [], cpu: '8', memory: '12Gi' });
+    const pod = (limits: Record<string, unknown>) => ({
+      spec: { runtimeClassName: 'r', containers: [{ name: 'sandbox', resources: { limits } }] },
+    });
+    expect(policy('pods', pod({ cpu: '8e0', memory: '12Gi' }))).toBeNull();
+    expect(policy('pods', pod({ cpu: '8', memory: '1.2e10' }))).toBeNull();
+    expect(policy('pods', pod({ cpu: '8', memory: '20e9' }))).toMatch(/memory limit exceeds/);
+    expect(policy('pods', pod({ cpu: '8001m', memory: '12Gi' }))).toMatch(/CPU limit exceeds/);
+    for (const memory of [undefined, '', 'abc', '1e', '-1'])
+      expect(policy('pods', pod({ cpu: '8', memory }))).toMatch(/not a readable quantity/);
+    expect(
+      policy('persistentvolumeclaims', { spec: { resources: { requests: { storage: '2e10' } } } }),
+    ).toBeNull();
+    expect(policy('persistentvolumeclaims', { spec: {} })).toMatch(/not a readable quantity/);
+    expect(() => sandboxPolicy({ memory: '12 Gi' })).toThrow(/not a quantity/);
   });
 
   /** A target over the fixture templates that answers every dry run with `answer`. */
@@ -892,16 +913,17 @@ describe('admission outcomes', () => {
     throw new Error('the admission step passed');
   }
   /** The fixture policy over the target's objects: refuses exactly the negatives. */
-  const policy = sandboxPolicy({ runtimeClass: 'r', secrets: [] });
-  const refuseNegatives = async (kind: string, body: Record<string, unknown>) => {
-    const refusal = policy(kind === 'pod' ? 'pods' : 'persistentvolumeclaims', body);
-    if (refusal)
-      throw new KubeApiError(
-        400,
-        'BadRequest',
-        `admission webhook "w" denied the request: ${refusal}`,
-      );
-  };
+  const refuseUnder =
+    (policy: AdmissionPolicy) => async (kind: string, body: Record<string, unknown>) => {
+      const refusal = policy(kind === 'pod' ? 'pods' : 'persistentvolumeclaims', body);
+      if (refusal)
+        throw new KubeApiError(
+          400,
+          'BadRequest',
+          `admission webhook "w" denied the request: ${refusal}`,
+        );
+    };
+  const refuseNegatives = refuseUnder(sandboxPolicy({ runtimeClass: 'r', secrets: [] }));
 
   it('reports a connection error for each case it hits', async () => {
     const failure = await failureOf(
@@ -931,8 +953,10 @@ describe('admission outcomes', () => {
         signal,
       ),
     );
+    // The fixture policy fails closed on the missing limits, so it refuses the control too.
     expect(failure.message).toBe(
-      'pod over the CPU cap: error, expected refused; pod over the memory cap: error, expected refused',
+      'control pod: refused, expected admitted; ' +
+        'pod over the CPU cap: error, expected refused; pod over the memory cap: error, expected refused',
     );
     expect(failure.data.cases.find((c) => c.case === 'pod over the CPU cap')).toMatchObject({
       name: '',

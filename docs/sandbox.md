@@ -1899,6 +1899,12 @@ close (pod and claim deletion, up to `SANDBOX_READY_TIMEOUT_SECONDS`).
    keeps sandbox pods and claims in shape. See
    [the admission step](#the-admission-step). Acquire runs only after it
    passed; when it fails, steps 1–6a are `not-run` and no sandbox starts.
+   Limitation: step 0 proves what admission does with dry-run requests from
+   the check's service account. It relies on the cluster policy treating a
+   dry-run create and a persisted create the same (not matching on the
+   dry-run flag) and covering the same requests the agent sends (the agent's
+   service account, namespace and resource kinds). The deployment must guard
+   that; step 0 cannot see it.
 1. **acquire**: the service account's access, then a sandbox (Ready, healthy,
    same protocol, settled) within `SANDBOX_READY_TIMEOUT_SECONDS`; the Ready
    time is reported. A lost or unscheduled pod (`scheduleTimeout`,

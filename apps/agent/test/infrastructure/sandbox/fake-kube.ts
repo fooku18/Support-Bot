@@ -103,23 +103,81 @@ export type AdmissionPolicy = (
 /** The webhook name the fake's admission refusals carry. */
 export const POLICY_WEBHOOK = 'validate.policy.example.com';
 
-const QUANTITY = /^(\d+)(m|Mi|Gi)?$/;
+const QUANTITY = /^(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+)|(n|u|m|k|M|G|T|P|E|Ki|Mi|Gi|Ti|Pi|Ei))?$/;
+const DECIMAL_SUFFIX: Record<string, number> = {
+  n: -9,
+  u: -6,
+  m: -3,
+  k: 3,
+  M: 6,
+  G: 9,
+  T: 12,
+  P: 15,
+  E: 18,
+};
+const BINARY_SUFFIX: Record<string, bigint> = {
+  Ki: 10n,
+  Mi: 20n,
+  Gi: 30n,
+  Ti: 40n,
+  Pi: 50n,
+  Ei: 60n,
+};
+
+/** A quantity as `digits × 2^binary × 10^decimal` base units, exactly. */
+interface FakeQuantity {
+  digits: bigint;
+  binary: bigint;
+  decimal: number;
+}
+
 /**
- * The few quantity forms the fixtures and the check use (cores, millicores,
- * bytes, MiB, GiB), in thousandths of a base unit so a comparison is exact.
+ * Reads a Kubernetes quantity (plain or decimal number, an exponent such as
+ * `20e9`, or a decimal or binary suffix) exactly; null when unreadable. The
+ * fake's own reader, independent of the check's, so a test of the check
+ * does not lean on the code it tests.
  */
-function milli(value: unknown): number {
-  const match = QUANTITY.exec(String(value ?? ''));
-  if (!match) return Number.NaN;
-  const unit = { m: 1, Mi: 2 ** 20 * 1000, Gi: 2 ** 30 * 1000 }[match[2] ?? ''] ?? 1000;
-  return Number(match[1]) * unit;
+function quantity(value: unknown): FakeQuantity | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const match = QUANTITY.exec(String(value));
+  if (!match) return null;
+  const [whole = '', fraction = ''] = match[1]!.split('.');
+  const suffix = match[3] ?? '';
+  return {
+    digits: BigInt(`${whole}${fraction}` || '0'),
+    binary: BINARY_SUFFIX[suffix] ?? 0n,
+    decimal: Number(match[2] ?? 0) + (DECIMAL_SUFFIX[suffix] ?? 0) - fraction.length,
+  };
+}
+
+/** Whether `a` is above `b`, compared exactly. */
+function above(a: FakeQuantity, b: FakeQuantity): boolean {
+  const low = Math.min(a.decimal, b.decimal);
+  const scale = (q: FakeQuantity) => q.digits * 2n ** q.binary * 10n ** BigInt(q.decimal - low);
+  return scale(a) > scale(b);
+}
+
+/**
+ * Refuses a value that is missing, unreadable or above `cap`: a value the
+ * fake cannot read fails closed instead of slipping past the comparison.
+ */
+function overCap(value: unknown, cap: FakeQuantity, what: string): string | null {
+  const read = quantity(value);
+  if (!read) return `the ${what} is not a readable quantity`;
+  return above(read, cap) ? `the ${what} exceeds its cap` : null;
+}
+
+function readCap(value: string, name: string): FakeQuantity {
+  const cap = quantity(value);
+  if (!cap) throw new Error(`sandboxPolicy: the ${name} cap ${value} is not a quantity`);
+  return cap;
 }
 
 /**
  * A synthetic version of the deployment's sandbox policy: a pod must use the
  * runtime class, mount no Secret but the allowed ones, and stay within the
  * CPU and memory caps; a claim stays within the storage cap and starts empty.
- * The caps are quantities.
+ * The caps are quantities; a missing or unreadable limit or size is refused.
  */
 export function sandboxPolicy(
   options: {
@@ -137,11 +195,20 @@ export function sandboxPolicy(
     memory = '12Gi',
     storage = '20Gi',
   } = options;
+  const caps = {
+    cpu: readCap(cpu, 'CPU'),
+    memory: readCap(memory, 'memory'),
+    storage: readCap(storage, 'storage'),
+  };
   return (resource, body) => {
     const spec = body.spec ?? {};
     if (resource === 'persistentvolumeclaims') {
-      if (milli(spec.resources?.requests?.storage) > milli(storage))
-        return 'the claim exceeds the storage cap';
+      const storageRefusal = overCap(
+        spec.resources?.requests?.storage,
+        caps.storage,
+        'storage request',
+      );
+      if (storageRefusal) return storageRefusal;
       if (spec.dataSource || spec.dataSourceRef) return 'a claim must start empty';
       return null;
     }
@@ -149,9 +216,10 @@ export function sandboxPolicy(
     if ((spec.volumes ?? []).some((v: Json) => v.secret && !secrets.includes(v.secret.secretName)))
       return 'the pod mounts a Secret that is not allowed';
     for (const c of spec.containers ?? []) {
-      if (milli(c.resources?.limits?.cpu) > milli(cpu)) return 'the pod exceeds the CPU cap';
-      if (milli(c.resources?.limits?.memory) > milli(memory))
-        return 'the pod exceeds the memory cap';
+      const refusal =
+        overCap(c.resources?.limits?.cpu, caps.cpu, 'CPU limit') ??
+        overCap(c.resources?.limits?.memory, caps.memory, 'memory limit');
+      if (refusal) return refusal;
     }
     return null;
   };
