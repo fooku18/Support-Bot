@@ -1283,7 +1283,7 @@ export class AdminStore {
     change:
       | { name?: unknown; instructions?: unknown; cron?: unknown; timezone?: unknown }
       | { enabled: boolean },
-    /** A member's edit makes them the creator: a run is theirs, as its instructions are. */
+    /** A member who writes new instructions becomes the creator: a run follows them. */
     editor?: string,
   ): Promise<Schedule> {
     return this.transaction(async () => {
@@ -1319,7 +1319,10 @@ export class AdminStore {
           new Date(),
         );
         const retimed = timing.cron !== current.cron || timing.timezone !== current.timezone;
-        const creator = editor ?? current.creatorUserId;
+        const creator =
+          instructions === current.instructions
+            ? current.creatorUserId
+            : (editor ?? current.creatorUserId);
         await this.run(
           `UPDATE channel_schedules SET name = ?, instructions = ?, cron = ?, timezone = ?,
              creator_user_id = ?, next_run_at = ?, updated_at = ? WHERE id = ?`,
