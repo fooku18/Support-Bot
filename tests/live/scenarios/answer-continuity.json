@@ -1,12 +1,13 @@
 {
-  "name": "Native answer corrections, recall and thread isolation",
+  "name": "Native answer corrections, recall, a PDF attachment and thread isolation",
   "covers": [
     "model applies a correction over earlier turns",
-    "model keeps another thread out of its answer"
+    "model keeps another thread out of its answer",
+    "model reads a fact only present in an attached pdf"
   ],
   "budget": {
-    "turns": 3,
-    "modelRequests": 5
+    "turns": 4,
+    "modelRequests": 7
   },
   "steps": [
     {
@@ -17,6 +18,16 @@
       "prompt": "Correction: the timeout is now 45 minutes. State the booking reference from our conversation and the current timeout only. Use no tools.",
       "contains": ["CF-731", "45 minutes"],
       "excludes": ["20 minutes"]
+    },
+    {
+      "prompt": "Use no tools. Which dispatch record and parcel count does the attached PDF show? Reply with both values only.",
+      "contains": ["VIOLET-582", "29"],
+      "attachments": [
+        {
+          "name": "record.pdf",
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MDAgMjQwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggODkgPj4Kc3RyZWFtCkJUIC9GMSAyNCBUZiA0MCAxNjAgVGQgKERpc3BhdGNoIHJlY29yZDogVklPTEVULTU4MikgVGogMCAtMzYgVGQgKFBhcmNlbCBjb3VudDogMjkpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0NTAKJSVFT0YK"
+        }
+      ]
     }
   ],
   "isolation": {
