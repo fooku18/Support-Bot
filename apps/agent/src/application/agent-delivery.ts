@@ -2,7 +2,11 @@ import { CANCEL_NOTICE, RETRY_HINT } from '../domain/delivery/replies.js';
 import type { NativeAgentOptions, NativeAgentSender } from './agent-options.js';
 import { digest, fail, notSent, reason } from './agent-support.js';
 import { CoordinatorError } from './errors.js';
-import type { createNativeAgentStorage } from '../infrastructure/storage/agent-storage.js';
+import {
+  claimAction,
+  recordAction,
+  type createNativeAgentStorage,
+} from '../infrastructure/storage/agent-storage.js';
 import type { createNativeAgentAuthority } from './agent-authority.js';
 import type { IdentityRow } from './agent-options.js';
 import type { CoordinatorConfig } from './configuration/config.js';
@@ -443,12 +447,7 @@ export function createNativeAgentDelivery(
                     ),
                   )
                 : {
-                    admitted: !!(
-                      await options.pool.query(
-                        'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-                        [runId, action, actor, digest(text)],
-                      )
-                    ).rowCount,
+                    admitted: await claimAction(options.pool, runId, action, actor, text),
                     text,
                     retry: false,
                   };
@@ -465,10 +464,7 @@ export function createNativeAgentDelivery(
               );
             const unsent = async () => {
               if (notice.retry)
-                await options.pool.query(
-                  'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                  [runId, 'outstanding-consumed', actor],
-                );
+                await recordAction(options.pool, runId, 'outstanding-consumed', actor);
             };
             await authorize(r, 'task.read').catch(async (error: unknown) => {
               await unsent();

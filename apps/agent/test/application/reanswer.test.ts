@@ -135,7 +135,7 @@ function setup(
   const s = setupSandboxService(
     {},
     {
-      query: (sql) =>
+      query: (sql, values) =>
         sql.startsWith('SELECT * FROM native_agents.forks WHERE task_key=$1 AND root_ts=$2') &&
         state.fork !== undefined
           ? {
@@ -156,7 +156,8 @@ function setup(
               : none
             : sql.startsWith("SELECT accepted->>'userId' AS actor")
               ? { rows: [{ actor: 'U1' }], rowCount: 1 }
-              : sql.includes('RETURNING run_id') && sql.includes('native_agents.actions')
+              : sql.startsWith('INSERT INTO native_agents.actions') &&
+                  values[1] === 'reanswer-offer'
                 ? state.claimed
                   ? none
                   : { rows: [{ run_id: RUN }], rowCount: 1 }

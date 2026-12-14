@@ -191,6 +191,7 @@ it.each([
   let closed: Promise<void> | undefined;
   let owner = '';
   let accepted: boolean | undefined;
+  const recorded: string[] = [];
   let finishCoding!: () => void;
   const coding = new Promise<void>((resolve) => {
     finishCoding = resolve;
@@ -201,7 +202,8 @@ it.each([
       send: vi.fn(),
       storage: { getStore: async () => undefined },
       codingModel: true,
-      query(sql) {
+      query(sql, values) {
+        if (sql.startsWith('INSERT INTO native_agents.actions')) recorded.push(String(values[1]));
         if (sql.startsWith('SELECT owner')) return { rows: [{ owner }], rowCount: 1 };
         if (sql.includes('count(*)')) return { rows: [{ count: 0, n: 1 }], rowCount: 1 };
         return { rows: [], rowCount: 0 };
@@ -239,7 +241,7 @@ it.each([
     await s.service.start(request);
     await closed;
     expect(accepted).toBe(true);
-    expect(s.queries.some((sql) => sql.includes("VALUES($1,'plan-handoff'"))).toBe(true);
+    expect(recorded).toContain('plan-handoff');
     if (when === 'shutdown after acceptance') {
       expect(closed).toBeDefined();
       expect(s.services.mock.calls.some(([identity]) => identity.phase === 'coding')).toBe(false);

@@ -1681,7 +1681,10 @@ it.each([true, false])(
         },
         storage: { getStore: async () => undefined },
         clientQuery: (sql, values) => {
-          if (sql.includes("VALUES($1,'fix-config-refusal',$2)")) {
+          if (
+            sql.startsWith('INSERT INTO native_agents.actions') &&
+            values[1] === 'fix-config-refusal'
+          ) {
             if (!persisted) throw new Error('marker write failed');
             marker = values[0];
             return { rows: [], rowCount: 1 };
