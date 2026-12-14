@@ -8,7 +8,8 @@ live in `src/bootstrap`.
 composes authority, configuration, HTTP and Studio flows. `integrations` contains
 service and Gateway adapters; `domain` owns authorization, file inputs and
 delivery. `infrastructure` contains storage and process helpers. `contracts` holds
-the wire contracts: the Slack adapter imports them, the admin gets generated copies.
+the wire contracts: the Slack adapter and the CLI runtime import them, the admin
+and egress get generated copies.
 
 The Slack receiver (`apps/slack`) and credential-owning HTTP service
 (`apps/tool-runtime`) remain separate processes. Their images have separate runtime dependencies from the shared workspace lock. Run root `npm run typecheck:all`, `npm run test:packages`, `npm test`

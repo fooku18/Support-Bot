@@ -1,8 +1,8 @@
 /**
  * Slack message reads: the contract between the agent and the Slack adapter.
  * The adapter holds the bot token and enforces every access limit; the agent
- * receives bounded text or a refusal code. This module is copied verbatim and
- * must stay dependency-free.
+ * receives bounded text or a refusal code. The adapter imports this module,
+ * so it must stay dependency-free.
  */
 
 /** Link to one message, as "Copy link" in Slack produces it. */
