@@ -44,13 +44,26 @@ function unmentionedRequest(event: MentionEvent, identity: BotIdentity): Mention
   const decision = decideMention(normalized, identity);
   if (
     decision.kind !== 'accept' ||
-    botUserMention(identity.botUserId).test(flattenMessageContent(event, Infinity)) ||
+    botUserMention(identity.botUserId).test(
+      flattenMessageContent(withoutForwards(event), Infinity),
+    ) ||
     // Reserved channel commands require a direct mention. Never turn an
     // unmentioned command or typo into an automatic model request.
     /^\s*!/.test(decision.request.canonicalText)
   )
     return null;
   return normalized;
+}
+
+/** A mention inside a forwarded message never raises an `app_mention`. */
+function withoutForwards(event: MentionEvent): MentionEvent {
+  if (!Array.isArray(event.attachments)) return event;
+  return {
+    ...event,
+    attachments: event.attachments.filter(
+      (attachment: { is_share?: unknown } | null) => attachment?.is_share !== true,
+    ),
+  };
 }
 
 /** Native agent transport for the authenticated Slack receiver. */

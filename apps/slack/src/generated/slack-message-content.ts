@@ -18,6 +18,8 @@
  * (Slack mirrors a person's `text` in a `rich_text` block) is dropped; the
  * comparison ignores markup, punctuation and case. Link unfurls (previews of
  * URLs posted in the message) are noise, not thread content, and are skipped.
+ * A forwarded message (`is_share`) is content: it is kept, introduced by a
+ * line naming its author and link.
  * The result is capped per message.
  */
 
@@ -59,8 +61,9 @@ export function flattenMessageContent(
   const text = asString(message.text);
   if (text !== null) segments.push(mrkdwnSegment(text));
   for (const attachment of asArray(message.attachments)) {
-    if (!isRecord(attachment) || isUnfurl(attachment)) continue;
-    segments.push(...attachmentSegments(attachment));
+    if (!isRecord(attachment)) continue;
+    if (attachment.is_share === true) segments.push(...forwardSegments(attachment));
+    else if (!isUnfurl(attachment)) segments.push(...attachmentSegments(attachment));
   }
   segments.push(...blockSegments(message.blocks));
   return capContent(dedupe(segments).join('\n'), maxBytes);
@@ -159,6 +162,22 @@ function isUnfurl(attachment: Json): boolean {
     attachment.is_msg_unfurl === true ||
     attachment.is_app_unfurl === true
   );
+}
+
+function forwardSegments(attachment: Json): Segment[] {
+  const authorId = asString(attachment.author_id);
+  const author = asString(attachment.author_name) ?? (authorId === null ? null : `<@${authorId}>`);
+  const url = asString(attachment.from_url);
+  const header = `Forwarded message${author === null ? '' : ` from ${author}`}${url === null ? '' : ` (${url})`}:`;
+  const blocks = asArray(attachment.message_blocks).flatMap((entry) =>
+    isRecord(entry) && isRecord(entry.message) ? blockSegments(entry.message.blocks) : [],
+  );
+  const { fallback, footer, ...content } = attachment;
+  const body = [...attachmentSegments(content), ...blocks];
+  const summary = asString(fallback);
+  if (body.length === 0 && summary !== null) body.push(mrkdwnSegment(summary));
+  const source = asString(footer);
+  return [mrkdwnSegment(header), ...body, ...(source === null ? [] : [mrkdwnSegment(source)])];
 }
 
 function attachmentSegments(attachment: Json): Segment[] {

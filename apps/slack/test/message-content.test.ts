@@ -153,6 +153,115 @@ describe('flattenMessageContent', () => {
     ).toBe('see <https://news.example.com/a|this article>');
   });
 
+  it('keeps a forwarded message with its author and link', () => {
+    const url = 'https://example.slack.com/archives/C0123456789/p1700000000000100';
+    expect(
+      flattenMessageContent({
+        text: '<@U0ASSIST> investigate',
+        attachments: [
+          {
+            is_share: true,
+            is_msg_unfurl: true,
+            from_url: url,
+            author_id: 'U0BOT',
+            author_name: 'Incident Bot',
+            text: 'Replicas are lagging &amp; *main* is under load',
+            fallback: '[Dec 14] Incident Bot: Replicas are lagging',
+            footer: 'Posted in #alerts',
+            message_blocks: [
+              {
+                message: {
+                  blocks: [
+                    {
+                      type: 'rich_text',
+                      elements: [
+                        {
+                          type: 'rich_text_section',
+                          elements: [
+                            { type: 'text', text: 'Replicas are lagging & ' },
+                            { type: 'text', text: 'main', style: { bold: true } },
+                            { type: 'text', text: ' is under load' },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ).toBe(
+      [
+        '<@U0ASSIST> investigate',
+        `Forwarded message from Incident Bot (${url}):`,
+        'Replicas are lagging & *main* is under load',
+        'Posted in #alerts',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps the fallback of a forward without text or blocks, and its footer last', () => {
+    expect(
+      flattenMessageContent({
+        attachments: [
+          {
+            is_share: true,
+            author_name: 'Alert Bot',
+            fallback: 'CPU above 90% on db-1',
+            footer: 'Posted in #alerts',
+          },
+        ],
+      }),
+    ).toBe(
+      ['Forwarded message from Alert Bot:', 'CPU above 90% on db-1', 'Posted in #alerts'].join(
+        '\n',
+      ),
+    );
+    expect(
+      flattenMessageContent({
+        attachments: [
+          {
+            is_share: true,
+            footer: 'Posted in #alerts',
+            message_blocks: [
+              {
+                message: {
+                  blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Disk full' } }],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ).toBe(['Forwarded message:', 'Disk full', 'Posted in #alerts'].join('\n'));
+  });
+
+  it('reads a forward whose content is only in message_blocks', () => {
+    expect(
+      flattenMessageContent({
+        attachments: [
+          {
+            is_share: true,
+            author_id: 'U0BOT',
+            fallback: '[Dec 14] P3 incident',
+            message_blocks: [
+              {
+                message: {
+                  blocks: [
+                    { type: 'header', text: { type: 'plain_text', text: 'P3 incident' } },
+                    { type: 'section', text: { type: 'mrkdwn', text: 'Status: *Ongoing*' } },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ).toBe(['Forwarded message from <@U0BOT>:', 'P3 incident', 'Status: *Ongoing*'].join('\n'));
+  });
+
   it('drops a block that repeats the text (markup, mentions, formatting and entities ignored)', () => {
     expect(
       flattenMessageContent({
