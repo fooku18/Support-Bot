@@ -200,26 +200,44 @@ prompt.
 
 ## Configure
 
-`!config` returns a private **Configure channel** button to its requester.
-It expires after 15 minutes and cannot be used by someone else. Ephemeral
-messages can disappear on reload or fail to arrive; invoke the command again.
-Opening the button creates a private editor valid for 60 minutes. Canceling
-or opening changes no settings.
+`!config` answers its requester privately with the channel's settings in one
+sentence (when the bot answers, how many tools it has, the model and effort,
+the coding model where it differs and a GitLab tool is assigned, and whose
+instructions it follows), a warning line only when an assigned tool or MCP
+server is not ready, an **Edit settings** button and, when the admin has a
+public URL, an **Open full settings** link to the channel's **Settings** page.
+Tools, skills, schedules, webhooks and the budget are changed only there.
+The summary is read live and not stored with the command. The button expires
+after 15 minutes and cannot be used by someone else. Ephemeral messages can
+disappear on reload or fail to arrive; invoke the command again. Opening the
+button creates a private editor valid for 60 minutes. Canceling or opening
+changes no settings.
 
-The editor writes the same settings as the **Settings** tab of the channel page in the admin UI: the
-model and system-prompt assignments, plus two checkboxes under **Answers
-without a mention**.
-**Automatic thread replies**: after the bot is mentioned in a thread it
-responds to clear follow-ups there without a new mention. Off stops it in
-every thread of the channel, including joined ones; mentions always work.
-**Answer every new thread** (off by default): each new top-level message
-starts an answer as if the bot was mentioned
-([thread-replies.md](thread-replies.md#new-threads)). The model's **Inherit** option uses the current workspace/deployment
-default. Runs receive the channel prompt after the workspace prompt; leave
-both fields empty for no channel prompt. Clearing previously saved text removes
-it, and whitespace-only text also counts as empty. The two text parts
-are joined exactly and normalized once, with a combined 4,000 UTF-16-unit
-limit. The model must be in the deployment's current allowlist.
+The editor writes a subset of the **Settings** tab of the channel page:
+
+- **When I answer**, two checkboxes. **Follow-ups in a thread where I was
+  mentioned** (on by default): after the bot is mentioned in a thread it
+  responds to clear follow-ups there without a new mention. Off stops it in
+  every thread of the channel, including joined ones; mentions always work.
+  **New top-level messages in the channel** (off by default): each new
+  top-level message starts an answer as if the bot was mentioned
+  ([thread-replies.md](thread-replies.md#new-threads)).
+- **Model**, with the catalog's labels. **Workspace default** uses the
+  workspace's model, else the deployment default. The model must be in the
+  deployment's current allowlist.
+- **Coding model**, only when a GitLab tool is assigned to the channel. One
+  choice sets both the planning and the coding model; **Default** clears both.
+  When the channel has different planning and coding models, the editor names
+  them read-only and a save leaves them unchanged.
+- **Effort**, applied to every model; **Workspace default** clears it.
+- **Instructions** in two boxes: runs receive them after the workspace
+  instructions; leave both empty for none. Clearing previously saved text
+  removes it, and whitespace-only text also counts as empty. The two parts are
+  joined exactly and normalized once, with a combined 4,000 UTF-16-unit limit.
+
+A save that changes something posts a public receipt that names the editor and
+only the changed settings. Instructions appear as "set", "edited" or "removed"
+with their length, never their text.
 
 Admin forms, API clients and Slack editors use a fingerprint of the channel's
 own overrides. A concurrent channel edit makes an older editor conflict;

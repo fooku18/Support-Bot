@@ -736,7 +736,14 @@ export class ChannelCommands {
         throw new StoreError('Choose a coding model or the default.');
       const coding = input.coding as string | null | undefined;
       const payloadHash = hash(
-        JSON.stringify([input.model, prompt, autoReplies, newThreads, effort, coding ?? 'unset']),
+        JSON.stringify([
+          input.model,
+          prompt,
+          autoReplies,
+          newThreads,
+          effort,
+          coding === undefined ? 'unset' : coding,
+        ]),
       );
       if (session.result_json !== null) {
         if (session.payload_hash !== payloadHash)
