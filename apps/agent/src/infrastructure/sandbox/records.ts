@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { workspacePaths } from '../storage/workspace-paths.js';
+import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 
 export type SandboxState = 'none' | 'hot' | 'suspended' | 'closed';
 export type SandboxIntent = 'acquiring' | 'suspending' | 'closing';

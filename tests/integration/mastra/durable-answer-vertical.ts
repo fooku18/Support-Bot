@@ -58,7 +58,7 @@ import {
 import { transitionReply } from '../../../apps/agent/src/domain/delivery/replies.js';
 import { crashPublishers, assertPublicationNotices } from './publication-crash.js';
 import { recordPlanConfirmation } from '../../../apps/agent/src/domain/sandbox/plan.js';
-import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../apps/agent/src/domain/sandbox/workspace-paths.js';
 import {
   readRouteHandoff,
   writeRouteHandoff,

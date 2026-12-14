@@ -24,7 +24,7 @@ import {
 import { writeIntent } from '../../src/domain/publication/publisher.js';
 import { readWatch } from '../../src/domain/publication/ci-watch.js';
 import { markWorkspaceUsed } from '../../src/infrastructure/storage/workspace-retention.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
 const CLI_TOKEN = 'fixture-cli-token';

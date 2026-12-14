@@ -31,7 +31,7 @@
  * a publication during a pass's reads stays.
  */
 import { compareTarget, sameTargetProof } from '../../domain/publication/target-comparison.js';
-import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import { publicationFooter } from '../../integrations/gitlab/mr-bot-section.js';
 import {
   freezeRequirements,
@@ -99,6 +99,7 @@ import { literal } from '../../domain/publication/mr-digest.js';
 import { unescapeEntities } from '../../contracts/slack-message-content.js';
 import type { AssignedGitlab } from './task-completion.js';
 import { BUDGET_REFUSALS } from '../budget-check.js';
+import { message } from './support.js';
 
 /** Pipeline states that end the watch without a fix: a person's or a manual job's turn. */
 const PIPELINE_STOPPED: Record<string, string> = {
@@ -334,9 +335,6 @@ class WatchEnd {
 class SavedEnd {
   constructor(readonly watch: CiWatch | null) {}
 }
-
-const message = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).slice(0, 200);
 
 const short = (sha: string) => sha.slice(0, 12);
 

@@ -197,7 +197,7 @@ import {
   SandboxSessionError,
   withMirrorLock,
 } from '../../infrastructure/sandbox/session.js';
-import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import {
   beforeWorkspaceToolCall,

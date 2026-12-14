@@ -16,7 +16,7 @@ import {
   type RouteHandoff,
 } from '../../../src/domain/sandbox/route.js';
 import { routedFrom, routeEventId, handoffEventId } from '../../../src/domain/sandbox/plan.js';
-import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
 
 const RUN = '0b6c1f9e-3d1a-4a52-9c1e-6f2b7a8d9e01';
 const dirs: string[] = [];

@@ -32,7 +32,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from './workspace-paths.js';
 
 /** The record files every established sandbox workspace has. */
 export const SANDBOX_RECORD_FILES = ['checkouts.json', 'git-deps.json', 'sandbox-session.json'];

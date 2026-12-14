@@ -28,7 +28,7 @@
  *   acquires a sandbox and only reads the intents.
  */
 import { pruneRequirementPublications } from '../../domain/publication/requirements.js';
-import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
 import {
@@ -36,6 +36,7 @@ import {
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
 import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import { message } from './support.js';
 import {
   listIntents,
   type PublicationAssignment,
@@ -72,9 +73,6 @@ interface Verdict {
   /** Why the sandbox stays, or null when every task MR is merged or closed. */
   keep: string | null;
 }
-
-const message = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).slice(0, 200);
 
 /** The intents a verdict was made on: a new or changed publication changes it. */
 function fingerprintOf(intents: Array<{ slug: string; intent: PublicationIntent | null }>): string {

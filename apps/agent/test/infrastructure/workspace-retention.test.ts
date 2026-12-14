@@ -11,7 +11,7 @@ import {
   markWorkspaceUsed,
   sweepWorkspaces,
 } from '../../src/infrastructure/storage/workspace-retention.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.UTC(2026, 10, 30);

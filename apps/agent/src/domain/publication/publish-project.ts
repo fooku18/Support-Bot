@@ -60,7 +60,7 @@ import {
   PIPELINE_RUNNING_LINE,
   OPEN_ITEMS_LINE,
 } from '../../integrations/gitlab/mr-bot-section.js';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from '../sandbox/workspace-paths.js';
 import { buildCandidateManifestAsync } from './candidate-manifest.js';
 import { candidateScopeForProject, captureCandidate, dropCandidates } from './candidate-store.js';
 import {

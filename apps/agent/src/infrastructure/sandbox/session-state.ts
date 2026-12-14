@@ -28,7 +28,7 @@ import {
   createRecordFile,
   sandboxWorkspaceEstablished,
 } from '../../domain/sandbox/workspace-records.js';
-import type { WorkspacePaths } from '../storage/workspace-paths.js';
+import type { WorkspacePaths } from '../../domain/sandbox/workspace-paths.js';
 
 const STATE_VERSION = 1;
 /** Run entries kept, the last changed: one run at a time per thread, so a few suffice. */

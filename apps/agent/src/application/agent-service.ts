@@ -168,7 +168,7 @@ import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
 import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
 import { startChannelRunPoller } from './channel-runs.js';
-import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../domain/sandbox/workspace-paths.js';
 import { isModelEffort, sameModelConversation } from '../contracts/model-catalog.js';
 import {
   isReanswerOption,

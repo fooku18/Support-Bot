@@ -30,7 +30,6 @@
  * comment the discussions don't show conclusively (cut off, or past the
  * pages searched) records nothing: the To-Do stays pending.
  */
-import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { parseTaskKey } from '../../contracts/task-key.js';
 import {
@@ -48,7 +47,7 @@ import {
   GitlabNotSentError,
   holdsOtherProjects,
 } from '../../domain/publication/publish-project.js';
-import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import {
   closeQueuedMention,
   MENTION_REPLY_ATTEMPTS,
@@ -74,6 +73,8 @@ import { AuthorityDenied, CoordinatorError } from '../errors.js';
 import { AnswerNotSent } from '../agent-delivery.js';
 import type { AssignedGitlab } from './task-completion.js';
 import { BUDGET_REFUSALS } from '../budget-check.js';
+import { digest } from '../agent-support.js';
+import { message, ok, ownUser, positive, type GitlabUser } from './support.js';
 
 /** The pass reads the To-Dos at most this often. */
 export const MENTION_PASS_MS = 60 * 1000;
@@ -150,12 +151,6 @@ interface Assignment {
   instanceId: string;
 }
 
-const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const message = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).slice(0, 200);
-const positive = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-
 /** A discussion note as the mention prompt shows it. */
 const promptNote = (entry: Note): MentionPromptNote => ({
   id: entry.id,
@@ -168,14 +163,6 @@ const promptNote = (entry: Note): MentionPromptNote => ({
     ? { line: (entry.position?.new_line ?? entry.position?.old_line)! }
     : {}),
 });
-
-function ok(result: GitlabNormalizedResult, what: string): unknown {
-  if (!result.ok)
-    throw new Error(
-      `${what}: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}`,
-    );
-  return result.data;
-}
 
 /** The refusal codes a mention answers with the fixed authority refusal. */
 export const MENTION_AUTHORITY_CODE = /revoked|authority|authorization|origin|owner/;
@@ -368,7 +355,7 @@ export class GitlabMentions {
   private readonly now: () => number;
   private lastPassMs = -Infinity;
   /** The token's own user per instance (`GET /user`), read once. */
-  private readonly ownUser = new Map<string, { id: number; username: string }>();
+  private readonly ownUser = new Map<string, GitlabUser>();
 
   constructor(
     private readonly options: {
@@ -822,19 +809,10 @@ export class GitlabMentions {
     }
   }
 
-  private async own(assignment: Assignment): Promise<{ id: number; username: string }> {
-    const key = `${assignment.host}:${assignment.instanceId}`;
-    const known = this.ownUser.get(key);
-    if (known !== undefined) return known;
-    const data = ok(
-      await this.call(assignment, 'get_current_user', {}),
-      "the token's user could not be read",
-    ) as { id?: unknown; username?: unknown };
-    if (!positive(data.id) || typeof data.username !== 'string' || !data.username)
-      throw new Error("GitLab answered no ID or username for the token's user");
-    const user = { id: data.id, username: data.username };
-    this.ownUser.set(key, user);
-    return user;
+  private own(assignment: Assignment): Promise<GitlabUser> {
+    return ownUser(this.ownUser, `${assignment.host}:${assignment.instanceId}`, () =>
+      this.call(assignment, 'get_current_user', {}),
+    );
   }
 
   /**

@@ -25,7 +25,7 @@ import {
   WATCH_RETENTION_BACKSTOP_MS,
 } from '../../domain/publication/ci-watch.js';
 import type { StageLogger } from '../logger.js';
-import type { WorkspacePaths } from './workspace-paths.js';
+import type { WorkspacePaths } from '../../domain/sandbox/workspace-paths.js';
 
 const WORKSPACE_ID = /^[a-f0-9]{32,64}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;

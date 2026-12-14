@@ -13,7 +13,7 @@ import type { CoordinatorConfig } from './configuration/config.js';
 import type { Pool } from 'pg';
 import { CHANGE_OFFER } from '../domain/sandbox/change.js';
 import { CONTINUATION_REFUSED, PREEMPTED } from '../domain/continuation.js';
-import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../domain/sandbox/workspace-paths.js';
 import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js';
 import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
 import { interruptedPublications } from '../domain/publication/publication-phases.js';

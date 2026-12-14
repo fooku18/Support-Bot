@@ -14,7 +14,7 @@ import { harness, TOKEN, type FakeImage } from '../../../../sandbox/test/helpers
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
 import { DaemonClient } from '../../../src/infrastructure/sandbox/daemon-client.js';
 import { SandboxSession } from '../../../src/infrastructure/sandbox/session.js';
-import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
 import { fakeGitlab, makeRemote } from '../../domain/publication/gitlab-fixtures.js';
 import { FakeSandboxProvider } from './fake-provider.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';

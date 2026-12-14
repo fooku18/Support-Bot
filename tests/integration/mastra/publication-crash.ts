@@ -9,7 +9,7 @@ import {
 } from '../../../apps/agent/src/domain/publication/checkouts.js';
 import { publishCheckout } from '../../../apps/agent/src/domain/publication/publish-project.js';
 import { PublicationPhases } from '../../../apps/agent/src/domain/publication/publication-phases.js';
-import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../apps/agent/src/domain/sandbox/workspace-paths.js';
 import { createStageLogger } from '../../../apps/agent/src/infrastructure/logger.js';
 import { SANDBOX_TREE_POLICY } from '../../../apps/sandbox/src/protocol.js';
 import {
