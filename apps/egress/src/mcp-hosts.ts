@@ -61,6 +61,7 @@ export class McpHosts {
     this.expiry.unref?.();
   }
   private expire() {
+    clearTimeout(this.expiry);
     this.expiry = undefined;
     this.hosts = new Map();
     this.validUntil = 0;
@@ -103,6 +104,9 @@ export class McpHosts {
         hosts.set(host, ids);
       }
       for (const ids of hosts.values()) ids.sort();
+      // A list that reached its deadline before its timer ran still expires, and
+      // closes its tunnels, before the new list replaces it.
+      if (this.validUntil && this.now() >= this.validUntil) this.expire();
       this.hosts = hosts;
       this.validUntil = started + MAX_HOST_AGE_MS;
       this.scheduleExpiry();

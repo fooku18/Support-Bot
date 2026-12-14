@@ -590,3 +590,42 @@ describe('McpHosts logging', () => {
     ]);
   });
 });
+
+describe('McpHosts expiry', () => {
+  it('expires a list whose deadline passed before its timer ran when a late refresh arrives', async () => {
+    // Only the timers are fake, and they lag the clock: the deadline passes
+    // before the expiry callback has had a turn.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = 50_000;
+    const hosts = new McpHosts(
+      mcpEgressConfiguration(env).admin,
+      async () =>
+        Response.json({ enabled: true, servers: [{ endpoint: 'https://mcp.example/mcp' }] }),
+      () => now,
+      () => {},
+    );
+    let expired = 0;
+    hosts.onExpiry(() => expired++);
+    try {
+      await hosts.refresh();
+      // A refresh before the deadline extends it without closing tunnels.
+      now += 5_000;
+      vi.advanceTimersByTime(5_000);
+      await hosts.refresh();
+      expect(expired).toBe(0);
+      // The extended deadline passes; its timer has not run yet.
+      now += 10_000;
+      vi.advanceTimersByTime(9_000);
+      await hosts.refresh();
+      expect(expired).toBe(1);
+      expect(hosts.require('mcp.example')).toEqual([]);
+      // The new list expires once, at its own deadline.
+      vi.advanceTimersByTime(9_999);
+      expect(expired).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(expired).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
