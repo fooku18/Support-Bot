@@ -1,3 +1,4 @@
+import { adminRequest } from '../../infrastructure/admin-request.js';
 import { failureCode } from '../agent-support.js';
 import { parseCoordinatorAdminDocument, type CoordinatorAdminDocument } from './admin-document.js';
 
@@ -43,8 +44,6 @@ export function createAdminConfigSync(options: {
     !options.adminToken
   )
     throw new Error('invalid coordinator admin synchronization configuration');
-  const endpoint = `${base.href.replace(/\/+$/, '')}/internal/config`;
-  const request = options.fetch ?? fetch;
   let accepted: { version: number; adminHash: string } | undefined;
   type Caller = { resolve(result: ConfigSyncResult): void; reject(error: unknown): void };
   let pending: Set<Caller> | undefined;
@@ -54,12 +53,8 @@ export function createAdminConfigSync(options: {
     let response: Response;
     try {
       signal.throwIfAborted();
-      response = await request(endpoint, {
-        redirect: 'manual',
-        headers: {
-          authorization: `Bearer ${options.adminToken}`,
-          ...(accepted ? { 'if-none-match': `"${accepted.adminHash}"` } : {}),
-        },
+      response = await adminRequest(options, '/internal/config', {
+        headers: accepted ? { 'if-none-match': `"${accepted.adminHash}"` } : {},
         signal,
       });
     } catch (error) {

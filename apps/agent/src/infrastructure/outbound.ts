@@ -19,56 +19,12 @@
  */
 
 import { lookup } from 'node:dns';
-import { isIP } from 'node:net';
 import { refusedModelAddress } from '../contracts/model-address.js';
-import { Agent, Dispatcher, ProxyAgent, setGlobalDispatcher } from 'undici';
-
-/** `localhost` and loopback IP literals (127.0.0.0/8, ::1); never a DNS name such as `127.example.com`. */
-function loopbackHost(host: string): boolean {
-  return host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
-}
-
-/**
- * Dotted host names and IP literals leave through the proxy; service names,
- * in-cluster DNS names and loopback do not.
- */
-export function proxiedHost(hostname: string): boolean {
-  const host = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '');
-  if (loopbackHost(host)) return false;
-  if (/\.(svc|cluster\.local)$/.test(host)) return false;
-  return host.includes('.') || host.includes(':');
-}
-
-export class RoutingDispatcher extends Dispatcher {
-  constructor(
-    private readonly proxy: Dispatcher,
-    private readonly direct: Dispatcher,
-  ) {
-    super();
-  }
-
-  override dispatch(
-    options: Dispatcher.DispatchOptions,
-    handler: Dispatcher.DispatchHandler,
-  ): boolean {
-    const origin = options.origin;
-    const hostname =
-      typeof origin === 'string' ? new URL(origin).hostname : (origin?.hostname ?? '');
-    return (proxiedHost(hostname) ? this.proxy : this.direct).dispatch(options, handler);
-  }
-
-  override async close(): Promise<void> {
-    await Promise.all([this.proxy.close(), this.direct.close()]);
-  }
-
-  override async destroy(): Promise<void> {
-    await Promise.all([this.proxy.destroy(), this.direct.destroy()]);
-  }
-}
+import { Agent, type Dispatcher } from 'undici';
+import {
+  configureOutbound as configureRouting,
+  type RoutingDispatcher,
+} from './outbound-routing.js';
 
 /** Validation problem of an EGRESS_PROXY_URL value, or null when usable (empty is direct). */
 export function egressProxyUrlProblem(raw: string): string | null {
@@ -95,11 +51,8 @@ let configuredProxy: Dispatcher | undefined;
 
 /** Routes the global fetch through the proxy when a proxy URL is configured. */
 export function configureOutbound(proxyUrl: string | undefined): RoutingDispatcher | undefined {
-  configuredProxy = undefined;
-  if (proxyUrl === undefined) return undefined;
-  configuredProxy = new ProxyAgent(proxyUrl);
-  const dispatcher = new RoutingDispatcher(configuredProxy, new Agent());
-  setGlobalDispatcher(dispatcher);
+  const dispatcher = configureRouting(proxyUrl);
+  configuredProxy = dispatcher?.proxy;
   return dispatcher;
 }
 

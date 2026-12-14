@@ -3,11 +3,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { InstallationRegistry, sameInstallation, type Installation } from './installations.js';
 import { safeErrorSummary } from './slackerrors.js';
 import { createStageLogger } from './logger.js';
-import {
-  configureOutbound,
-  createOutboundDispatcher,
-  createServiceDispatcher,
-} from './outbound.js';
+import { configureOutbound } from './generated/outbound-routing.js';
+import { createOutboundDispatcher, createServiceDispatcher } from './outbound.js';
 import { createSocketModeReceiver, type EnvelopeArgs } from './receiver.js';
 import { decideMention, requesterOf, type MentionEvent } from './intake.js';
 import { matchesTrustedBotSender } from './generated/trusted-bot-sender.js';

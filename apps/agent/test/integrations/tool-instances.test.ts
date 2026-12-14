@@ -406,7 +406,7 @@ describe('fetchToolSecret', () => {
           },
           GITLAB.id,
         ),
-      ).rejects.toThrow(/admin service unreachable/);
+      ).rejects.toThrow(/admin service answered HTTP 307/);
       expect(seen).toEqual([]);
     } finally {
       await Promise.all([admin, elsewhere].map((s) => new Promise((resolve) => s.close(resolve))));

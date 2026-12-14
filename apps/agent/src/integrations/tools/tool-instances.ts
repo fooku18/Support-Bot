@@ -13,6 +13,7 @@
  * Nothing here logs or returns a credential.
  */
 
+import { adminRequest } from '../../infrastructure/admin-request.js';
 import {
   isToolKind,
   TOOL_INSTANCE_ID,
@@ -54,15 +55,11 @@ export interface AdminEndpoint {
 
 const REQUEST_TIMEOUT_MS = 5_000;
 
-function base(endpoint: AdminEndpoint): string {
-  return endpoint.adminUrl.replace(/\/+$/, '');
-}
-
-function headers(endpoint: AdminEndpoint): Record<string, string> {
-  return {
-    authorization: `Bearer ${endpoint.adminToken}`,
-    'x-support-agent-caller': endpoint.caller,
-  };
+function admin(endpoint: AdminEndpoint, path: string, init: Parameters<typeof adminRequest>[2]) {
+  return adminRequest({ ...endpoint, fetch: endpoint.fetchImpl }, path, {
+    ...init,
+    headers: { ...init?.headers, 'x-support-agent-caller': endpoint.caller },
+  });
 }
 
 export class ToolInstanceError extends Error {
@@ -80,18 +77,10 @@ export async function fetchToolSecret(
   if (!TOOL_INSTANCE_ID.test(instanceId)) throw new ToolInstanceError('invalid tool instance ID');
   let response: Response;
   try {
-    response = await (endpoint.fetchImpl ?? fetch)(
-      `${base(endpoint)}/internal/tool-instances/${instanceId}/secret`,
-      {
-        headers: {
-          ...headers(endpoint),
-          ...(endpoint.secretToken ? { 'x-support-agent-secret-token': endpoint.secretToken } : {}),
-        },
-        // The tokens on this request never follow a redirect to another origin.
-        redirect: 'error',
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      },
-    );
+    response = await admin(endpoint, `/internal/tool-instances/${instanceId}/secret`, {
+      headers: endpoint.secretToken ? { 'x-support-agent-secret-token': endpoint.secretToken } : {},
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
   } catch (err) {
     throw new ToolInstanceError(
       `admin service unreachable for the ${instanceId} credential: ${err instanceof Error ? err.name : 'error'}`,
@@ -217,16 +206,10 @@ export class ToolInstanceSync {
     }
     let response: Response;
     try {
-      response = await (this.options.fetchImpl ?? fetch)(
-        `${base(this.options)}/internal/tool-instances`,
-        {
-          headers: {
-            ...headers(this.options),
-            ...(this.etag === null ? {} : { 'if-none-match': this.etag }),
-          },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        },
-      );
+      response = await admin(this.options, '/internal/tool-instances', {
+        headers: this.etag === null ? {} : { 'if-none-match': this.etag },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
     } catch (err) {
       this.lastError = `admin unreachable: ${err instanceof Error ? err.name : 'error'}`;
       return;
@@ -283,21 +266,18 @@ export class ToolInstanceSync {
   async report(statuses: ToolInstanceStatusReport[]): Promise<void> {
     if (!this.configured || statuses.length === 0) return;
     try {
-      const response = await (this.options.fetchImpl ?? fetch)(
-        `${base(this.options)}/internal/tool-instances/status`,
-        {
-          method: 'POST',
-          headers: { ...headers(this.options), 'content-type': 'application/json' },
-          body: JSON.stringify({
-            reporter: this.options.caller,
-            statuses: statuses.slice(0, 256).map((status) => ({
-              ...status,
-              detail: sanitizeStatusDetail(status.detail),
-            })),
-          }),
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        },
-      );
+      const response = await admin(this.options, '/internal/tool-instances/status', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          reporter: this.options.caller,
+          statuses: statuses.slice(0, 256).map((status) => ({
+            ...status,
+            detail: sanitizeStatusDetail(status.detail),
+          })),
+        }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
       if (!response.ok) this.options.log?.(`tool status report answered HTTP ${response.status}`);
     } catch (err) {
       this.options.log?.(`tool status report failed: ${err instanceof Error ? err.name : 'error'}`);

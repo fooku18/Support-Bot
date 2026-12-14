@@ -5,6 +5,7 @@
  * and a new month apply to the next request. A run that is already running is
  * never stopped: budgets gate new work only.
  */
+import { adminRequest } from '../infrastructure/admin-request.js';
 import { ConfigUnavailable } from '../contracts/config-unavailable.js';
 import { fail } from './agent-support.js';
 
@@ -94,8 +95,6 @@ export function createBudgetCheck(options: {
   fetch?: typeof fetch;
   timeoutMs?: number;
 }): BudgetCheck {
-  const request = options.fetch ?? fetch;
-  const base = options.adminUrl.replace(/\/+$/, '');
   const unavailable = (code: string, transient: boolean): never => {
     throw new ConfigUnavailable(`BUDGET_${code}`.slice(0, 32), transient);
   };
@@ -103,9 +102,7 @@ export function createBudgetCheck(options: {
     const query = new URLSearchParams({ teamId, channelId });
     let response: Response;
     try {
-      response = await request(`${base}/internal/costs/budget?${query}`, {
-        headers: { authorization: `Bearer ${options.adminToken}` },
-        redirect: 'manual',
+      response = await adminRequest(options, `/internal/costs/budget?${query}`, {
         signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
       });
     } catch (error) {
