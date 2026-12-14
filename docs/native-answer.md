@@ -487,13 +487,58 @@ uses native status; it cannot infer idle from old task tables. Suspended questio
 are reported separately under the retained `never` policy. On a fenced agent,
 status still returns HTTP 200 with `ok: false`, `accepting: false` and a `fence`
 object containing the owner and remaining seconds. An unfenced agent reports
-`fence: null`.
+`fence: null`. `blocking` counts the work a deploy waits for: `runs` (active
+runs a shutdown does not cut, any run inside a publication, and a run that is
+still preparing, for example reading its attachments, or has finished its
+model stream),
+`channelRuns` (webhook and schedule passes, from the claim to the end of the
+run), `admissions` (requests accepted but not yet started) and `deliveries`
+(answers being sent). A Slack coding or planning run in sandbox mode counts only until it has started.
 
-Shutdown disconnects intake, joins admitted native execution/presentation and
+Shutdown disconnects intake, cuts the Slack coding and planning runs (below),
+joins the other admitted native execution/presentation and
 HTTP delivery, then closes memory, provider ledger and storage dependencies. The
 adapter keeps its authenticated byte/delivery listener and installations alive
 while admitted work drains. The candidate grants a 180-second container stop
 window; live shutdown latency remains unqualified.
+
+### Coding runs continue after a restart
+
+In sandbox mode with Slack delivery, a shutdown cuts each active Slack coding
+or planning run instead of waiting for it: it records the action `preempted`,
+then aborts the run. The run retains no answer and posts no notice. Runs
+with `savePerStep`, so the conversation holds every completed step; the
+workspace and a confirmed plan are on the coding store. Not cut: answer
+runs, channel runs, GitLab mention runs, CI-fix runs, scheduled follow-ups, a
+run whose outcome is already final and a run that recorded a plan handoff.
+They finish within the stop window or get the failure notice as before.
+
+A run that is still preparing is cut once its request is in the conversation.
+A run whose model stream has ended (an answer, a question or a failure) is
+not cut and ends as usual. A run inside a publication (from its receipt until
+the publish tool returned) is aborted only once the tool returned, so a
+shutdown turns no publication uncertain; from the cut on, every other tool
+call and model request of the run is refused. While the agent is fenced, a new publication of such a run waits
+before its receipt: it goes on when the fence is released, and the shutdown
+refuses it ("the assistant is being updated … nothing was published") and
+cuts the run; the continuation publishes.
+
+After the restart, the recovery pass (at startup and once more 300 seconds
+later, for cuts up to six hours old by the database's clock) admits one
+continuation per cut run that still owns its thread and got no notice: a new run of the same requester in the same thread, with
+the event ID `deploy-continue:<cut run>`, the cut run's phase, plan
+confirmation and change target, and a fixed prompt to continue the task. The
+thread gets one line, "I was updated and am continuing.", and the run's
+progress and answer as usual. A redelivery is a duplicate. The requester's
+newer message, `stop` or `cancel` takes the thread first, and then nothing
+is continued. A continuation that cannot be decided yet (storage or settings
+unavailable, the thread or the agent busy) is tried again on the second pass;
+if that pass cannot decide it either, it is refused for good. While the
+agent is fenced or shutting down, it waits for the next pass. One that is
+refused for good (the budget, a disabled channel, the limit of three
+continuations per request) records `continuation-refused`, and the cut run
+gets the failure notice with Try again. A process that is killed without the
+shutdown (no `preempted` record) gets that notice too.
 
 ## Deploy drain
 
@@ -506,7 +551,7 @@ Select one pod and record its name and UID. Use `kubectl exec` into that pod for
 | `POST /native/unfence`     | `{"owner":"<CI_PIPELINE_ID>"}` or operator-approved `{"force":true}` | `{"ok":true}`, including when already unfenced                                                                                              | `409 {"error":"fence_held"}` when another owner holds the lease             |
 | `GET /native/status`       | None                                                                 | Existing operational JSON plus `fence`, either `null` or `{"owner":"<CI_PIPELINE_ID>","secondsLeft":900}` with remaining seconds rounded up |                                                                             |
 
-Poll every 15 seconds for `idle: true`. An active sandbox sweep, including its CI watch and task completion callbacks, keeps the agent busy. The CI watch starts no ready write of a draft merge request while fenced or shutting down; it tries again on its next pass. A previously accepted plan or early-route handoff drains through its coding run. Renew every 60 seconds and once more after observing idle. Leave the lease held on success. Fail on any failed renewal or pod-exec failure. After 35 minutes, release the job's own lease and fail. The lease expires 900 seconds after acquisition or the last successful renewal. A replacement process starts unfenced.
+Poll `blocking` until its counts are all zero, for at most 3 minutes; then log what still blocks and deploy anyway: Slack coding and planning runs [continue after the restart](#coding-runs-continue-after-a-restart), and the stop window covers the rest. The CI watch starts no ready write of a draft merge request while fenced or shutting down; it tries again on its next pass. Renew every 60 seconds and once more before the deploy. Leave the lease held on success. Fail on any failed renewal or pod-exec failure. Against a release whose status has no `blocking`, poll every 15 seconds for `idle: true` instead, and after 35 minutes release the job's own lease and fail. The lease expires 900 seconds after acquisition or the last successful renewal. A replacement process starts unfenced.
 
 Invalid credentials return HTTP 401 with an empty body. Invalid lease request bodies return `400 {"error":"invalid_body"}`. An authenticated acquisition against the old release returns HTTP 404 with an empty body. Stop and follow the [manual first rollout procedure](production-recovery.md#manual-first-rollout-for-an-agent-without-a-fence).
 

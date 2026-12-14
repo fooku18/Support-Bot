@@ -10,7 +10,11 @@ afterEach(async () => {
 async function serve(thread: () => Promise<unknown>) {
   const errors: string[] = [];
   const app = startNativeAgentServer({
-    agents: { thread, close: async () => undefined } as unknown as NativeAgentService,
+    agents: {
+      thread,
+      preempt: async () => undefined,
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
     host: '127.0.0.1',
     port: 0,
     token: 'synthetic',
@@ -43,6 +47,7 @@ it('logs the failing readiness stage and the cause code, never a message', async
   const app = startNativeAgentServer({
     agents: {
       operations: async () => ({}),
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -80,6 +85,7 @@ it('passes how a resumed answer came (button or reply) and nothing else', async 
         resumed.push(args);
         return { runId: 'r' };
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -122,6 +128,7 @@ it('answers /livez without the token, readiness or operations', async () => {
         checked++;
         return {};
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -150,6 +157,7 @@ it('runs readiness but not operations on /healthz and /readyz', async () => {
         operations++;
         return { accepting: true };
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -188,6 +196,7 @@ it('answers a digest command with its fixed reply and starts any other request',
         started.push([accepted, newThread]);
         return { runId: 'run', owner: 'owner' };
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -221,6 +230,7 @@ it('takes a Create MR click only with the answer run it names', async () => {
         clicked.push(args);
         return { runId: 'r', owner: 'o' };
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -254,6 +264,7 @@ it('takes a thread command only for mute, unmute or restart', async () => {
         commands.push(args);
         return { outcome: 'muted' };
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -286,6 +297,7 @@ it('takes a fork operation only with a known op and an identity object', async (
         calls.push(args);
         return { forkId: 'f', existing: false };
       },
+      preempt: async () => undefined,
       close: async () => undefined,
     } as unknown as NativeAgentService,
     host: '127.0.0.1',
@@ -317,4 +329,42 @@ it('takes a fork operation only with a known op and an identity object', async (
   const response = await send(body);
   expect(await response.json()).toEqual({ forkId: 'f', existing: false });
   expect(calls).toEqual([['record', identity, body]]);
+});
+
+it('cuts preemptable runs before it waits for an open presentation', async () => {
+  let cut!: () => void;
+  const running = new Promise<void>((resolve) => {
+    cut = resolve;
+  });
+  const order: string[] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      present: async () => {
+        await running;
+        return { preempted: true };
+      },
+      preempt: async () => {
+        order.push('preempt');
+        cut();
+      },
+      close: async () => {
+        order.push('close');
+      },
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  await app.ready;
+  const presented = fetch(`http://127.0.0.1:${app.port}/agents/present`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+    body: JSON.stringify({ runId: 'run', actor: 'U1', owner: 'owner' }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await app.close();
+  expect(await (await presented).json()).toEqual({ preempted: true });
+  expect(order).toEqual(['preempt', 'close']);
 });

@@ -97,6 +97,7 @@ function setup(kind: Kind) {
   const query = vi.fn(async (sql: string, params: unknown[] = []) => {
     const none = { rows: [], rowCount: 0 };
     const one = (row: Record<string, unknown> = {}) => ({ rows: [row], rowCount: 1 });
+    if (sql.includes("p.action='preempted'")) return none;
     if (sql.includes('SELECT * FROM native_agents.requests WHERE run_id=$1'))
       return params[0] === RUN
         ? one({

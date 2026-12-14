@@ -463,6 +463,7 @@ export interface SandboxToolsContext extends CodingContext {
   /** Whether a requester cancelled the confirming run or later work in its thread. */
   planCancelled?(record: PlanConfirmation): Promise<boolean>;
   handoffOf?: string | null;
+  continues?: string | null;
   /** The confirmed plan (with its acceptance case) goes to the coding model: true when it does. */
   handoff?(plan: string): Promise<boolean>;
   /**
@@ -872,7 +873,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     signal: context.signal,
   });
   const pathOf = (input: unknown) => (input as { path?: unknown } | null)?.path;
-  if (context.request !== undefined) startPlanRun(paths, context.runId, context.request);
+  if (context.request !== undefined)
+    startPlanRun(
+      paths,
+      context.runId,
+      (context.continues ? readPlanRun(paths, context.continues).request : null) ?? context.request,
+    );
   const checkoutDir = (slug: string) => path.join(paths.checkouts, slug);
   const findReferences = (text: string) =>
     searchBase(readCheckouts(paths), checkoutDir, text, context.signal);

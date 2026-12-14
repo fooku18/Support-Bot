@@ -137,6 +137,19 @@ import {
   routeEventId,
 } from '../domain/sandbox/plan.js';
 import {
+  PUBLICATION_UPDATING_REFUSAL,
+  PublicationRefusal,
+} from '../domain/publication/publication-record.js';
+import {
+  CONTINUATION_NOTICE,
+  CONTINUATION_PROMPT,
+  CONTINUATION_REFUSED,
+  continuationEventId,
+  continuedRun,
+  MAX_CONTINUATIONS,
+  PREEMPTED,
+} from '../domain/continuation.js';
+import {
   readRouteHandoff,
   removeRouteHandoff,
   routedPrompt,
@@ -246,6 +259,12 @@ type ActiveRun = {
   abort(): Promise<void>;
   completion?: Promise<unknown>;
   corrections: CorrectionQueue;
+  run: IdentityRow;
+  preempted?: boolean;
+  cut?: Promise<void>;
+  streaming?: boolean;
+  settled?: boolean;
+  publishing?: boolean;
 };
 type RunInput =
   | { prompt: string; skipped?: InputSkip[] }
@@ -490,13 +509,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       }, options.followupPassMs ?? FOLLOWUP_PASS_MS)
     : undefined;
   followupTimer?.unref();
+  let channelRuns = 0;
+  let admissions = 0;
   const stopChannelRuns = options.channelRuns
     ? startChannelRunPoller(
         options,
         options.channelRuns,
         options.webhooks ? ['webhook', 'schedule'] : ['schedule'],
         () => admissionRefusal() !== null,
-        track,
+        (work, settles = true) => {
+          if (!settles) {
+            channelRuns++;
+            const ended = () => {
+              channelRuns--;
+            };
+            void work.then(ended, ended);
+          }
+          return track(work, settles);
+        },
       )
     : undefined;
   function track<T>(work: Promise<T>, settles = true): Promise<T> {
@@ -512,7 +542,68 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (refusal) return Promise.reject(new CoordinatorError(503, refusal));
     // Register admissions before asynchronous preparation, including work that
     // has not yet obtained a native stream when shutdown begins.
-    return track(Promise.resolve().then(work));
+    admissions++;
+    return track(
+      Promise.resolve()
+        .then(work)
+        .finally(() => {
+          admissions--;
+        }),
+    );
+  }
+  function preemptable(handle: ActiveRun) {
+    const { accepted, run_id: runId, task_key: taskKey } = handle.run;
+    return (
+      options.coding?.mode === 'sandbox' &&
+      !!options.send &&
+      !handle.settled &&
+      !handoffs.has(runId) &&
+      !accepted.mention &&
+      !accepted.readOnly &&
+      fixRunSlug(accepted.eventId) === null &&
+      !followupId(accepted.eventId) &&
+      (accepted.phase === 'planning' || accepted.phase === 'coding' || codingThread(taskKey))
+    );
+  }
+  async function preemptRun(handle: ActiveRun) {
+    const { run_id: runId, accepted } = handle.run;
+    while (!handle.streaming && active.get(runId) === handle)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (active.get(runId) !== handle || !preemptable(handle)) return;
+    handle.cut = options.pool
+      .query(
+        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+        [runId, PREEMPTED, accepted.userId],
+      )
+      .then(
+        () => {
+          handle.preempted = true;
+        },
+        (error: unknown) => {
+          handle.cut = undefined;
+          options.log.warn(`native run not preempted run_id=${runId} reason=${reason(error)}`);
+        },
+      );
+    await handle.cut;
+    if (!handle.preempted) return;
+    while (handle.publishing) await new Promise((resolve) => setTimeout(resolve, 100));
+    options.log.info(`native run preempted run_id=${runId}`);
+    await handle.abort();
+  }
+  async function continuationPending(runId: string) {
+    const { rows } = await options.pool.query(
+      `SELECT 1 FROM native_agents.actions p WHERE p.run_id=$1 AND p.action=$2
+          AND NOT EXISTS (SELECT 1 FROM native_agents.actions x WHERE x.run_id=$1 AND x.action=$3)`,
+      [runId, PREEMPTED, CONTINUATION_REFUSED],
+    );
+    return rows.length > 0;
+  }
+  let preempting: Promise<unknown> | undefined;
+  function preempt() {
+    closing = true;
+    return (preempting ??= Promise.allSettled(
+      [...active.values()].filter(preemptable).map(preemptRun),
+    ));
   }
   /** The thread messages the model conversation has not seen. `seen` says
    * whether the conversation holds the thread up to this request once its
@@ -776,6 +867,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
     const inputSourceCheck = atMostEvery(INPUT_RECHECK_MS);
     const checkAuthority = async (capability?: string) => {
+      if (handle.preempted && !handle.publishing) fail('run_preempted');
       if (signal.signal.aborted) fail('cancelled_no_replay');
       if (skillRevoked) fail(skillRevoked);
       await stopped(r);
@@ -941,7 +1033,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             // The run's budget less the time its final answer needs.
             deadlineAt: Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS,
             ...('prompt' in input ? { request: input.prompt } : {}),
-            handoffOf: handoffPlanningRun(r.accepted.eventId),
+            handoffOf: r.accepted.handoffOf ?? handoffPlanningRun(r.accepted.eventId),
+            continues: continuedRun(r.accepted.eventId),
             ...('answer' in input
               ? {
                   resume: {
@@ -969,11 +1062,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
             handoff: async (plan: string) => {
               if (!codingDestination || closing) return false;
-              await options.pool.query(
-                "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
-                [r.run_id, r.accepted.userId],
-              );
               handoffs.set(r.run_id, { kind: 'plan', model: codingDestination, plan });
+              try {
+                await options.pool.query(
+                  "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
+                  [r.run_id, r.accepted.userId],
+                );
+              } catch (error) {
+                handoffs.delete(r.run_id);
+                throw error;
+              }
               checklistOwner = 'closed';
               bufferedChecklist = undefined;
               return true;
@@ -1009,7 +1107,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
             // CODING_PUBLISH=on: the publish tool, under the run's GitLab authority.
             ...(options.coding?.publish
-              ? { publication: publicationGate(r, () => guard('gitlab')) }
+              ? {
+                  publication: publicationGate(r, () => guard('gitlab'), {
+                    clear: async () => {
+                      if (!preemptable(handle)) return;
+                      while (!closing && admissionRefusal() !== null && !signal.signal.aborted)
+                        await new Promise((resolve) => setTimeout(resolve, 250));
+                      if (handle.cut || signal.signal.aborted)
+                        throw new PublicationRefusal(PUBLICATION_UPDATING_REFUSAL);
+                    },
+                    entered: () => {
+                      handle.publishing = true;
+                    },
+                  }),
+                }
               : {}),
             ...(options.coding?.review
               ? {
@@ -1347,7 +1458,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // A Create MR click is the requester's own request, not its answer run's
         // child: that run may have been read-only and recorded none.
         const parentRunId =
-          routedFrom(r.accepted.eventId) ?? handoffPlanningRun(r.accepted.eventId);
+          routedFrom(r.accepted.eventId) ??
+          handoffPlanningRun(r.accepted.eventId) ??
+          continuedRun(r.accepted.eventId);
         const generated =
           parentRunId !== null ||
           fixRunSlug(r.accepted.eventId) !== null ||
@@ -1554,6 +1667,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         toolCallConcurrency: 1,
         maxProcessorRetries: retries,
         disableBackgroundTasks: true,
+        savePerStep: true,
       };
       const segment =
         'prompt' in input
@@ -1567,6 +1681,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         signal.abort();
         await segment.abort('Authorized cancellation');
       };
+      if (signal.signal.aborted) await handle.abort();
+      handle.streaming = true;
       started();
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -1607,10 +1723,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const result = await runNativeSegment(
         segment,
         runStatus ? (name, args) => status.report(toolStatus(name, args)) : undefined,
-        (name, ms, failed) =>
+        (name, ms, failed) => {
+          if (name === 'publish') handle.publishing = false;
           options.log.info(
             `native tool step run_id=${r.run_id} tool=${name} ms=${ms ?? 'unknown'}${failed ? ' failed' : ''}`,
-          ),
+          );
+        },
       )
         .catch((error: unknown): Awaited<ReturnType<typeof runNativeSegment>> => {
           // After a recorded handoff only the closing model request is left, and
@@ -1634,12 +1752,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             progress: [],
           };
         })
-        .finally(() => status.close());
+        .finally(() => {
+          handle.streaming = false;
+          handle.publishing = false;
+          status.close();
+        });
       const unread = handle.corrections.close();
       if (unread.length && result.suspended) carried.set(r.run_id, unread);
       if (thread.seen && !result.uncertain) await recordThreadSeen(r, conversation);
       if (thread.forkSeen && !result.uncertain) await recordForkContext(r, conversation);
+      await handle.cut;
       await guard();
+      handle.settled = true;
       // Searches and fetches already ran, each authorized at its dispatch. Record
       // them under the run's current authority; a later tool assignment change
       // must not discard the finished answer.
@@ -1822,14 +1946,17 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const handle: ActiveRun = {
         abort: async () => {},
         corrections: correctionQueue(carried.get(r.run_id)),
+        run: r,
       };
       carried.delete(r.run_id);
       active.set(r.run_id, handle);
+      if (preempting && preemptable(handle)) void preemptRun(handle).catch(() => {});
       const workspaceId = digest(r.task_key);
       running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
       const completion = track(
         execute(r, input, handle, done, lock).finally(async () => {
+          await handle.cut;
           if (active.get(r.run_id) === handle) active.delete(r.run_id);
           const left = (running.get(workspaceId) ?? 1) - 1;
           if (left > 0) running.set(workspaceId, left);
@@ -2001,8 +2128,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const { suspended } = await readNativeRun(options.storage, runId);
     if (!suspended) return undefined;
     const { rows } = await options.pool.query(
-      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action IN ('cancel','notice:failure')",
-      [runId],
+      "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action IN ('cancel','notice:failure',$2)",
+      [runId, PREEMPTED],
     );
     return rows.length ? undefined : suspended;
   }
@@ -2179,6 +2306,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           mention?: GitlabMention;
           /** The planning run's `changeOf`, kept by the coding run it hands over to. */
           changeOf?: string;
+          continues?: Pick<
+            NativeAgentInput,
+            'phase' | 'reanswerOf' | 'reanswerBy' | 'handoffOf' | 'continuation'
+          >;
         } = false,
     resumeStop?: true | string,
     /** A Create MR click: the answer run whose offered change it starts. */
@@ -2227,6 +2358,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...(fix && fix.contextThrough ? { contextThrough: fix.contextThrough } : {}),
       ...(fix && fix.mention ? { mention: fix.mention } : {}),
       ...(fix && fix.changeOf ? { changeOf: fix.changeOf } : {}),
+      ...(fix ? fix.continues : undefined),
     };
     if (safe.mention && safe.eventId !== mentionEventId(safe.mention.host, safe.mention.noteId))
       fail('invalid_input');
@@ -2502,7 +2634,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         if (carried && admissionConfig.modelPolicy.models.some((m) => m.key === carried))
           safe.boost = { key: carried };
       }
-      if (routedFrom(safe.eventId) !== null) {
+      if (fix && fix.continues) safe.phase = fix.continues.phase;
+      else if (routedFrom(safe.eventId) !== null) {
         const planner = role('planning');
         const coder = role('coding');
         safe.phase =
@@ -4113,7 +4246,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         handoffs.has(r.run_id) ||
         (dir !== undefined &&
           readRouteHandoff(workspacePaths(dir, workspaceId), r.run_id) !== null) ||
-        (await openQuestion(r.run_id)) !== undefined;
+        (await openQuestion(r.run_id)) !== undefined ||
+        (await continuationPending(r.run_id));
       const tx = await options.pool.connect();
       let cancel: boolean;
       try {
@@ -4912,9 +5046,111 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ),
     );
   }
+  let recoveryPasses = 0;
+  async function continueRun(cut: IdentityRow, send: NativeAgentSender) {
+    const a = cut.accepted;
+    const refuse = async (code: string) => {
+      options.log.warn(`native continuation refused run_id=${cut.run_id} reason=${code}`);
+      await options.pool.query(
+        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+        [cut.run_id, CONTINUATION_REFUSED, a.userId],
+      );
+    };
+    if ((a.continuation ?? 0) >= MAX_CONTINUATIONS) return refuse('continuation_limit');
+    const dir = options.coding?.storageDir;
+    const confirmed = dir && readPlanConfirmation(workspacePaths(dir, digest(cut.task_key)));
+    let started;
+    try {
+      started = await accept(() =>
+        start(
+          {
+            ...inputIdentity(a),
+            eventId: continuationEventId(cut.run_id),
+            text: CONTINUATION_PROMPT,
+            canonicalText: CONTINUATION_PROMPT,
+            timeZone: a.timeZone,
+          },
+          undefined,
+          false,
+          false,
+          {
+            owner: cut.owner,
+            current: () => true,
+            assigned: async () => true,
+            retryMessageTs: a.retryMessageTs,
+            contextThrough: a.contextThrough,
+            changeOf: a.changeOf,
+            continues: {
+              phase: a.phase,
+              reanswerOf: a.reanswerOf,
+              reanswerBy: a.reanswerBy,
+              handoffOf:
+                a.handoffOf ??
+                handoffPlanningRun(a.eventId) ??
+                (confirmed && confirmed.runId === cut.run_id ? cut.run_id : undefined),
+              continuation: (a.continuation ?? 0) + 1,
+            },
+          },
+        ),
+      );
+    } catch (error) {
+      const code = error instanceof CoordinatorError ? error.code : undefined;
+      if (code === 'thread_owner_required' || code === 'handoff_cancelled') return;
+      if (
+        code === 'native_agent_closing' ||
+        code === 'native_agent_fenced' ||
+        (recoveryPasses < 2 && (!code || FIX_BUSY.has(code)))
+      ) {
+        options.log.warn(
+          `native continuation deferred run_id=${cut.run_id} reason=${reason(error)}`,
+        );
+        return;
+      }
+      return refuse(code ?? 'unavailable');
+    }
+    options.log.info(
+      `native continuation run_id=${cut.run_id} continued_run_id=${started.runId}${'duplicate' in started ? ' duplicate' : ''}`,
+    );
+    if ('duplicate' in started) return;
+    await send({
+      operationId: noticeOperationId(cut.run_id, 'continued'),
+      runId: cut.run_id,
+      taskKey: cut.task_key,
+      channel: a.channelId,
+      rootTs: a.rootTs,
+      requesterUserId: a.userId,
+      text: CONTINUATION_NOTICE,
+    }).catch((error: unknown) =>
+      options.log.warn(
+        `native continuation notice unconfirmed run_id=${cut.run_id} reason=${reason(error)}`,
+      ),
+    );
+    void delivery
+      .present(started.runId, a.userId, started.owner, send)
+      .catch((error: unknown) =>
+        options.log.warn(
+          `native continuation presentation refused run_id=${started.runId} reason=${reason(error)}`,
+        ),
+      );
+  }
   async function presentInterrupted() {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
+    recoveryPasses++;
+    const cut = await options.pool.query<IdentityRow>(
+      `SELECT r.* FROM native_agents.requests r
+         JOIN native_agents.tasks t ON t.task_key=r.task_key AND t.owner=r.owner
+         JOIN native_agents.actions p ON p.run_id=r.run_id AND p.action='${PREEMPTED}'
+        WHERE p.created_at > now() - interval '6 hours'
+          AND NOT EXISTS (SELECT 1 FROM native_agents.deliveries d WHERE d.run_id=r.run_id)
+          AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
+                          AND a.action IN ('cancel','notice:failure','notice:cancel',
+                                           'coding-route','${CONTINUATION_REFUSED}'))`,
+    );
+    for (const row of cut.rows) {
+      if (recoveryBlocked()) return;
+      if (!active.has(row.run_id)) await continueRun(row, send);
+    }
     const { rows } = await options.pool.query<{
       run_id: string;
       owner: string;
@@ -5033,6 +5269,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             admitted: pending.size,
             receiptsMayHaveChanged: settledWork !== settledBeforeRead,
             accepting: !closing && !current,
+            blocking: {
+              runs: [...active.values()].filter(
+                (run) => run.publishing || !run.streaming || !preemptable(run),
+              ).length,
+              channelRuns,
+              admissions,
+              deliveries: delivery.sending(),
+            },
             fence: current
               ? { owner: current.owner, secondsLeft: Math.ceil((current.expiresAt - now) / 1000) }
               : null,
@@ -5126,8 +5370,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ) {
       return accept(() => resume(runId, actor, owner, toolCallId, answer, via, unprompted));
     },
+    preempt,
     async close() {
-      closing = true;
+      const cut = preempt();
       clearTimeout(deferredRecovery);
       clearInterval(retention);
       clearInterval(sandboxSweep);
@@ -5135,6 +5380,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       stopChannelRuns?.();
       // Native execution already has an abortable deadline. Join it rather than
       // closing its storage while it can still commit snapshots or results.
+      await cut;
       while (pending.size) await Promise.allSettled([...pending]);
     },
     result,

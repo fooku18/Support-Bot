@@ -3,6 +3,7 @@ import type { SlackThreadContext } from '../contracts/slack-messages.js';
 import { followupId } from '../domain/followup.js';
 import { isChangeEvent } from '../domain/sandbox/change.js';
 import { handoffPlanningRun, isHandoffEvent, routedFrom } from '../domain/sandbox/plan.js';
+import { continuedRun } from '../domain/continuation.js';
 import type { NativeAgentInput } from './agent-options.js';
 
 /**
@@ -51,6 +52,7 @@ export function personLinkTexts(options: {
     routedFrom(accepted.eventId) === null &&
     handoffPlanningRun(accepted.eventId) === null &&
     !isHandoffEvent(accepted.eventId) &&
+    continuedRun(accepted.eventId) === null &&
     !isChangeEvent(accepted.eventId) &&
     accepted.changeOf === undefined &&
     !followupId(accepted.eventId) &&

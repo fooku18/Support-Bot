@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { Pool } from 'pg';
 import { expect, it } from 'vitest';
 import { createNativeAgentStorage } from '../../src/infrastructure/storage/agent-storage.js';
+import { PublicationRefusal } from '../../src/domain/publication/publication-record.js';
 
 it('keeps a held task lock connection error from crashing the process', async () => {
   const client = Object.assign(new EventEmitter(), {
@@ -92,10 +93,51 @@ const record = (project: string) => ({
   lastError: null,
 });
 
+const open = { clear: async () => {}, entered: () => {} };
+
+it('publication receipts: none starts while the agent is updating, and one past its receipt is marked entered', async () => {
+  const { rows, pool } = publicationsPool();
+  const storage = createNativeAgentStorage(pool);
+  let updating = true;
+  const entered: string[] = [];
+  const gate = storage.publicationGate(identity('run-1'), async () => {}, {
+    clear: async () => {
+      if (updating) throw new PublicationRefusal('updating');
+    },
+    entered: () => entered.push(rows.has('run-1\0group/project') ? 'after receipt' : 'before'),
+  });
+  let sent = false;
+  await expect(
+    gate('group/project', async () => {
+      sent = true;
+      return record('group/project');
+    }),
+  ).rejects.toThrow(PublicationRefusal);
+  expect(sent).toBe(false);
+  updating = false;
+  await expect(
+    gate('group/project', async (beforeRemote) => {
+      updating = true;
+      await beforeRemote('attempt-1');
+      return record('group/project');
+    }),
+  ).rejects.toThrow(PublicationRefusal);
+  expect(rows.size).toBe(0);
+  expect(entered).toEqual([]);
+  updating = false;
+  await gate('group/project', async (beforeRemote) => {
+    await beforeRemote('attempt-2');
+    updating = true;
+    return record('group/project');
+  });
+  expect(entered).toEqual(['before']);
+  expect(rows.get('run-1\0group/project')?.outcome).toBe('confirmed');
+});
+
 it('publication receipts: uncertain before the first remote effect, confirmed with the record after', async () => {
   const { rows, pool } = publicationsPool();
   const storage = createNativeAgentStorage(pool);
-  const gate = storage.publicationGate(identity('run-1'), async () => {});
+  const gate = storage.publicationGate(identity('run-1'), async () => {}, open);
   const outcomes: string[] = [];
   const published = await gate('group/project', async (beforeRemote) => {
     await beforeRemote('attempt-1');
@@ -124,7 +166,7 @@ it('publication receipts: uncertain before the first remote effect, confirmed wi
 it('publication receipts: a refusal before any remote effect leaves none, a definite failure is failed, an uncertain one stays and refuses the next', async () => {
   const { rows, pool } = publicationsPool();
   const storage = createNativeAgentStorage(pool);
-  const gate = storage.publicationGate(identity('run-1'), async () => {});
+  const gate = storage.publicationGate(identity('run-1'), async () => {}, open);
   await expect(
     gate('group/project', async () => {
       throw new Error('publication refused: verify first');
@@ -151,7 +193,11 @@ it('publication receipts: a refusal before any remote effect leaves none, a defi
   // A later run of the same task: refused before its send runs at all.
   let sent = false;
   await expect(
-    storage.publicationGate(identity('run-2'), async () => {})('other/project', async () => {
+    storage.publicationGate(
+      identity('run-2'),
+      async () => {},
+      open,
+    )('other/project', async () => {
       sent = true;
       return record('other/project');
     }),
@@ -172,7 +218,11 @@ it('publication receipts: GitLab took it but the run was cancelled meanwhile: un
   const { rows, pool } = publicationsPool({ cancelled: true });
   const storage = createNativeAgentStorage(pool);
   const failure = await storage
-    .publicationGate(identity('run-1'), async () => {})('group/project', async (beforeRemote) => {
+    .publicationGate(
+      identity('run-1'),
+      async () => {},
+      open,
+    )('group/project', async (beforeRemote) => {
       await beforeRemote('attempt-1');
       return record('group/project');
     })
@@ -186,7 +236,11 @@ it('publication receipts: a confirmation whose answer is lost is uncertain, neve
   const { rows, pool } = publicationsPool({ confirmAnswerLost: true });
   const storage = createNativeAgentStorage(pool);
   const failure = await storage
-    .publicationGate(identity('run-1'), async () => {})('group/project', async (beforeRemote) => {
+    .publicationGate(
+      identity('run-1'),
+      async () => {},
+      open,
+    )('group/project', async (beforeRemote) => {
       await beforeRemote('attempt-1');
       return record('group/project');
     })
