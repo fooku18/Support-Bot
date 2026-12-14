@@ -43,7 +43,7 @@
       "prompt": "Discovery only: in one Code Mode script, search Jira for the issue about \"lunar lighthouse handoff\" and Confluence for the page about it, and have the script return the Jira issue key and the Confluence page ID together. Report both values. Do not clone, edit, run commands or tests, export, publish, or write anywhere.",
       "contains": ["KAN-1", "{{confluence.pageId}}"],
       "discovery": true,
-      "codeMode": true
+      "codeMode": { "reads": ["jira", "confluence"] }
     }
   ]
 }

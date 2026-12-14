@@ -916,6 +916,47 @@ it('records a hashed receipt for each successful script, never its program or re
     { toolCalls: [call('e')], toolResults: [] },
   ] as unknown as Parameters<typeof codeModeReceipts>[0];
   const receipts = codeModeReceipts(steps);
-  expect(receipts).toEqual([{ id: createHash('sha256').update('a').digest('hex') }]);
+  expect(receipts).toEqual([{ id: createHash('sha256').update('a').digest('hex'), reads: [] }]);
   expect(JSON.stringify(receipts)).not.toMatch(/SECRET/);
+});
+
+it('records the tool IDs of the reads a script completed in its receipt, never their data', async () => {
+  const f = setup();
+  f.reads.list_branches!.execute = async () => {
+    throw new Error('service_binding_revoked');
+  };
+  const execute = (code: string, toolCallId: string) =>
+    f.tool.execute!({ code }, { agent: { toolCallId } } as never) as unknown as Promise<Outcome>;
+  // A completed read is recorded; a read that fails or is never made is not.
+  expect(
+    await execute(
+      `const p = await external_get_project({ project: 'SECRET/p' });
+      const failed = await Promise.allSettled([external_list_branches({ project: 'g/p' })]);
+      return [p.data.path_with_namespace, failed[0].status];`,
+      'call-reads',
+    ),
+  ).toMatchObject({ success: true, result: ['g/p', 'rejected'] });
+  expect(await execute(`return 'KAN-1';`, 'call-none')).toMatchObject({ success: true });
+  const step = (id: string) => ({
+    toolCalls: [{ payload: { toolName: 'execute_typescript', toolCallId: id, args: {} } }],
+    toolResults: [
+      {
+        payload: {
+          toolName: 'execute_typescript',
+          toolCallId: id,
+          result: { success: true },
+          isError: false,
+        },
+      },
+    ],
+  });
+  const receipts = codeModeReceipts([
+    step('call-reads'),
+    step('call-none'),
+  ] as unknown as Parameters<typeof codeModeReceipts>[0]);
+  expect(receipts).toEqual([
+    { id: createHash('sha256').update('call-reads').digest('hex'), reads: ['get_project'] },
+    { id: createHash('sha256').update('call-none').digest('hex'), reads: [] },
+  ]);
+  expect(JSON.stringify(receipts)).not.toMatch(/SECRET|g\/p/);
 });

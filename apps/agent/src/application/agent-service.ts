@@ -1679,7 +1679,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       for (const script of result.codeMode) {
         await options.pool.query(
           'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-          [r.run_id, `code-mode:${script.id}`, r.accepted.userId],
+          [r.run_id, `code-mode:${script.id}:${script.reads.join(',')}`, r.accepted.userId],
         );
       }
       // Publication: this run's confirmed merge requests and any unconfirmed outcome of the task.
@@ -4847,10 +4847,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             publications: await publicationReceipts(r),
           }
         : {}),
-      // Successful Code Mode scripts: a hash of the call ID only.
+      // Successful Code Mode scripts: a hash of the call ID and the tool IDs
+      // of the reads each completed.
       codeMode: actions.flatMap((a) => {
-        const match = /^code-mode:([a-f0-9]{64})$/.exec(a.action);
-        return match ? [{ id: match[1] }] : [];
+        const match =
+          /^code-mode:([a-f0-9]{64}):((?:[A-Za-z0-9_]{1,64},)*[A-Za-z0-9_]{1,64})?$/.exec(a.action);
+        return match ? [{ id: match[1], reads: match[2]?.split(',') ?? [] }] : [];
       }),
       webFetch: actions.flatMap((a) => {
         const match = /^web-fetch:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):(\d+)$/.exec(

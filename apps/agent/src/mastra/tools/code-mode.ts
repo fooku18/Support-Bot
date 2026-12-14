@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   createCodeMode,
@@ -73,6 +74,16 @@ export interface CodeModeWorker {
 }
 
 type TransportRun = Parameters<CodeModeTransport['run']>[0];
+
+/** The read tool IDs the current script completed: set by `createNativeCodeMode`
+ * around each `execute_typescript` call, filled by the transport. */
+const scriptReads = new AsyncLocalStorage<Set<string>>();
+/** A tool ID a receipt may hold. */
+const RECEIPT_TOOL_ID = /^[A-Za-z0-9_]{1,64}$/;
+/** Completed reads by `execute_typescript` call ID, for `codeModeReceipts`.
+ * Bounded: the receipts of a segment are taken when it ends. */
+const completedReads = new Map<string, string[]>();
+const COMPLETED_READS_KEPT = 1000;
 
 const failure = (name: string, message: string): CodeModeToolResult => ({
   success: false,
@@ -179,6 +190,7 @@ class RemoteCodeModeTransport implements CodeModeTransport {
   ): Promise<CodeModeToolResult> {
     const { maxReads, maxOutputBytes, memoryLimitMb } = this.limits;
     const { abortSignal: signal, toolIds } = options;
+    const completed = scriptReads.getStore();
     const run = randomBytes(16).toString('hex');
     const allowed = new Set(toolIds);
     let next = 1;
@@ -279,7 +291,11 @@ class RemoteCodeModeTransport implements CodeModeTransport {
               { name: 'OutputLimitError' },
             );
           }
-          if (Buffer.byteLength(text) <= CODE_MODE_MAX_RESULT_BYTES) return text;
+          if (Buffer.byteLength(text) <= CODE_MODE_MAX_RESULT_BYTES) {
+            // A read the script got: not refused, failed or too large.
+            if ((value as { ok?: unknown } | null)?.ok !== false) completed?.add(tool);
+            return text;
+          }
           throw Object.assign(
             new Error(
               `a read result may hold at most ${CODE_MODE_MAX_RESULT_BYTES} bytes; read less`,
@@ -400,7 +416,18 @@ export function createNativeCodeMode(
   const execute = tool.execute!;
   tool.execute = async (args, context) => {
     await authorize();
-    return execute(args, context);
+    const reads = new Set<string>();
+    const outcome = await scriptReads.run(reads, () => execute(args, context));
+    const id = context?.agent?.toolCallId;
+    if (id) {
+      completedReads.delete(id);
+      completedReads.set(id, [...reads].filter((r) => RECEIPT_TOOL_ID.test(r)).sort());
+      for (const old of completedReads.keys()) {
+        if (completedReads.size <= COMPLETED_READS_KEPT) break;
+        completedReads.delete(old);
+      }
+    }
+    return outcome;
   };
   // Load the generated signatures with the tool instead of the system prompt.
   tool.description += `\n\n${code.instructions}\n\n${CODE_MODE_READ_SHAPE}`;
@@ -409,9 +436,10 @@ export function createNativeCodeMode(
 
 /**
  * Successful `execute_typescript` calls of a segment, for the run's evidence:
- * a hash of the call ID, never the program, its reads or its result.
+ * a hash of the call ID and the tool IDs of the reads the script completed,
+ * never the program, the reads' arguments and results, or its result.
  */
-export function codeModeReceipts(steps: LLMStepResult[]): Array<{ id: string }> {
+export function codeModeReceipts(steps: LLMStepResult[]): Array<{ id: string; reads: string[] }> {
   return steps.flatMap((step) =>
     step.toolCalls.flatMap(({ payload: call }) => {
       if (call.toolName !== 'execute_typescript') return [];
@@ -420,7 +448,12 @@ export function codeModeReceipts(steps: LLMStepResult[]): Array<{ id: string }> 
       )?.payload;
       const outcome = result?.result as { success?: unknown } | null | undefined;
       if (!result || result.isError || outcome?.success !== true) return [];
-      return [{ id: createHash('sha256').update(call.toolCallId).digest('hex') }];
+      return [
+        {
+          id: createHash('sha256').update(call.toolCallId).digest('hex'),
+          reads: completedReads.get(call.toolCallId) ?? [],
+        },
+      ];
     }),
   );
 }

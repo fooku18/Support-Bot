@@ -204,11 +204,12 @@ calls after the time limit or authorized only after the script ended,
 oversized and deeply nested frames (the agent keeps running and serves the
 next script), an abort before the start and the direct reads that still work
 when Code Mode is unavailable. A successful script leaves a receipt in the
-run's actions, `code-mode:<sha256 of the call ID>`, which the run's
-inspection lists as `codeMode`; T3 `application` checks it for a script over
-two MCP servers, and the gateway scenario `service-tools.json` asserts it for
-a model-chosen script over Jira and Confluence reads whose answer depends on
-both. T3 `backup` refuses a worker image with a credential variable and
+run's actions, `code-mode:<sha256 of the call ID>:<tool IDs>`: the sorted
+tool IDs of the reads the script completed, never their arguments or results.
+The run's inspection lists it as `codeMode`; T3 `application` checks it for a
+script over two MCP servers, and the gateway scenario `service-tools.json`
+requires one model-chosen script that completed both a Jira and a Confluence
+read and whose answer depends on both. T3 `backup` refuses a worker image with a credential variable and
 runs the probe below between the `code-mode` image and the agent's
 `native-answer` image on an internal network. `runtime-image.sh` does the same
 with the runtime image's `code-mode` role.

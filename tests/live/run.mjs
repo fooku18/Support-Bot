@@ -490,9 +490,14 @@ export function validateScenario(value, file) {
           step.question !== true ||
           (value.codingModel ?? value.planningModel) === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
-      // A Code Mode receipt: a discovery step of a scenario that assigns Code Mode.
+      // A Code Mode receipt: a discovery step of a scenario that assigns Code
+      // Mode, naming the products one script must have read.
       (step.codeMode !== undefined &&
-        (step.codeMode !== true ||
+        (!keys(step.codeMode, ['reads']) ||
+          !Array.isArray(step.codeMode.reads) ||
+          !step.codeMode.reads.length ||
+          !step.codeMode.reads.every((r) => Object.hasOwn(CODE_MODE_READS, r)) ||
+          new Set(step.codeMode.reads).size !== step.codeMode.reads.length ||
           step.discovery !== true ||
           !Array.isArray(value.requires) ||
           !value.requires.includes('codeMode'))) ||
@@ -1837,18 +1842,41 @@ export function assertExplore(inspection) {
   return { clones: calls.filter((c) => c.tool === 'clone_repository').length, calls: calls.length };
 }
 
+/** The read tool IDs of each product a `codeMode` step may require
+ * (contract atlassian-read-v4). */
+export const CODE_MODE_READS = {
+  jira: [
+    'searchJiraIssues',
+    'searchJiraIssuesUsingJql',
+    'getJiraIssue',
+    'listJiraIssueComments',
+    'listJiraProjects',
+  ],
+  confluence: ['searchConfluencePages', 'getConfluencePage'],
+};
+
 /**
- * A `codeMode` step's run ran at least one successful `execute_typescript`
- * script: the recorded receipts (a hash of each call ID), never the program
- * or its result. Whether the result depends on the reads is the step's
- * `contains`.
+ * A `codeMode` step's run ran a successful `execute_typescript` script that
+ * itself completed a read of every product in `products`: the recorded
+ * receipts (a hash of each call ID and the tool IDs of the reads the script
+ * completed), never the program, the reads' arguments or results. A script
+ * that read nothing and repeated earlier values does not count. Whether the
+ * result depends on the reads is the step's `contains`.
  */
-export function assertCodeMode(inspection) {
+export function assertCodeMode(inspection, products) {
   const receipts = inspection.codeMode;
-  if (!Array.isArray(receipts) || !receipts.every((r) => /^[a-f0-9]{64}$/.test(r?.id ?? '')))
+  const valid = (r) =>
+    /^[a-f0-9]{64}$/.test(r?.id ?? '') &&
+    Array.isArray(r.reads) &&
+    r.reads.every((t) => typeof t === 'string');
+  if (!Array.isArray(receipts) || !receipts.every(valid))
     throw new LiveError('code_mode_evidence_missing');
   if (!receipts.length) throw new LiveError('code_mode_script_missing');
-  return { scripts: receipts.length };
+  const script = receipts.find((r) =>
+    products.every((p) => r.reads.some((t) => CODE_MODE_READS[p].includes(t))),
+  );
+  if (!script) throw new LiveError('code_mode_reads_missing');
+  return { scripts: receipts.length, reads: script.reads };
 }
 
 /**
@@ -3128,7 +3156,9 @@ export async function runScenario({
               ? (current.webCitations ?? [])
               : undefined;
           const webFetch = value.webFetch ? assertWebFetch(current, value) : undefined;
-          const codeMode = value.codeMode ? assertCodeMode(current) : undefined;
+          const codeMode = value.codeMode
+            ? assertCodeMode(current, value.codeMode.reads)
+            : undefined;
           const explore = value.explore ? assertExplore(current) : undefined;
           const sandbox = value.sandbox ? assertSandbox(current) : undefined;
           const publication = value.publication
