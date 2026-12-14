@@ -759,7 +759,7 @@ export class ChannelCommands {
           prompt,
           autoReplies,
           newThreads,
-          effort,
+          effort === undefined ? 'unset' : effort,
           coding === undefined ? 'unset' : coding,
         ]),
       );

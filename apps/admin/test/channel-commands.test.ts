@@ -649,6 +649,9 @@ describe('atomic shared configuration', () => {
       expect(await commands.save(draft.session, 'T1', 'U1', input, Date.now() + 10000)).toEqual(
         saved,
       );
+      await expect(
+        commands.save(draft.session, 'T1', 'U1', { ...input, effort: null }, Date.now() + 10000),
+      ).rejects.toThrow(/already saved/);
       const clear = await open();
       const cleared = await commands.save(
         clear.session,
