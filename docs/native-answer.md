@@ -48,7 +48,7 @@ Where the application keeps its own mechanism instead of a Mastra feature:
   Mastra's workers (schedules, recovery, background tasks) would need a long-lived
   instance with `startWorkers()`, and none of them is used.
 - Every tool that reads data or has an external effect checks current authority
-  itself: read tools, MCP tools, Code Mode, explore and sandbox tools,
+  itself: read tools, MCP tools, Code Mode, coding tools,
   `schedule_followup`, and the workspace tool hooks. `ask_user` and `chart` have no external effect.
   Agent-level tool hooks are not used, because under `createDurableAgent` Mastra
   does not apply them to tools loaded through `ToolSearchProcessor`.

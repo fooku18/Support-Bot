@@ -1,6 +1,5 @@
 import { createDurableAgent } from '@mastra/core/agent/durable';
 import { Agent, type ToolsInput } from '@mastra/core/agent';
-import type { AnyWorkspace } from '@mastra/core/workspace';
 import { ToolSearchProcessor } from '@mastra/core/processors';
 import { chartTool } from '../tools/chart.js';
 import { nativeAgentConfiguration, type NativeAgentConfiguration } from './shared.js';
@@ -16,9 +15,8 @@ export function createNativeAgent(
     direct?: ToolsInput;
     /** False: no tool search (and no chart); only the direct and coding tools. */
     toolSearch?: false;
-    /** Explore: the thread's workspace (read tools) and clone_repository; sandbox: its tools. */
+    /** The sandbox coding tools. */
     coding?: {
-      workspace?: AnyWorkspace;
       tools: ToolsInput;
       rules?: NativeAgentConfiguration['repositoryRules'];
     };
@@ -41,7 +39,6 @@ export function createNativeAgent(
       ...common,
       id: NATIVE_AGENT_ID,
       name: 'Support Agent',
-      workspace: options.coding?.workspace,
       tools: { ...options.coding?.tools, ...options.direct, ...common.tools },
       inputProcessors: [
         ...(options.toolSearch === false

@@ -373,7 +373,7 @@ JS
   grep -Fq "{\"event\":\"mcp-hosts-unavailable\",\"reason\":\"request failed\"}" /tmp/mcp.log
   if grep -q "synthetic-admin-token" /tmp/mcp.log; then exit 1; fi
 '
-# Explore clones with the image's own git over HTTPS: a real checkout as UID
+# Coding clones with the image's own git over HTTPS: a real checkout as UID
 # 1000 on the read-only root into a writable store, from a smart-HTTP fixture
 # served inside the container.
 fixture=$(mktemp -d)

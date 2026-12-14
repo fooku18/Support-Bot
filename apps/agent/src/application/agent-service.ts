@@ -5,7 +5,6 @@ import type { ToolsInput } from '@mastra/core/agent';
 import { isRequesterId } from '../domain/authorization/trusted-bot-sender.js';
 import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
-import { createExploreBinding } from '../mastra/tools/coding.js';
 import { createSandboxBinding } from '../mastra/tools/sandbox.js';
 import type { RulesMessage } from '../mastra/runtime/context-budget.js';
 import { channelToolGranted } from './tool-grant.js';
@@ -979,7 +978,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         });
     let coding:
       | {
-          workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
           tools: ToolsInput;
           confirmed?(): boolean;
           rules?: RulesMessage;
@@ -1006,7 +1004,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let cancelledPlan: PlanConfirmation | undefined;
     if (codingContext) {
       try {
-        const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
+        const sandbox = options.coding?.sandbox;
         if (sandbox) {
           const codingDestination =
             !mention && !repairing && r.accepted.phase !== 'coding' && otherModel('coding');
@@ -1209,13 +1207,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           if (binding.implementing) checklistOwner = 'coding';
           coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
-        } else if (!repairing)
-          coding = await createExploreBinding({
-            ...codingContext,
-            workspaceId: digest(r.task_key),
-            signal: signal.signal,
-            authorize: () => guard('gitlab'),
-          });
+        }
       } catch (error) {
         // An unusable coding store (full, read-only, damaged) costs this run
         // its coding tools, never its answer. A cancelled run still stops.
@@ -1277,7 +1269,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const budget = () =>
       outputBudget(
         options.limits,
-        !coding ? 'answer' : coding.confirmed?.() ? 'sandbox' : 'explore',
+        !coding ? 'answer' : coding.confirmed?.() ? 'sandbox' : 'plan',
         modelBinding.selection,
       );
     const citationIds = new Set<string>();

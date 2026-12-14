@@ -35,19 +35,14 @@ import {
 import { sandboxConfiguration, type SandboxConfiguration } from './sandbox-configuration.js';
 import { MAX_MR_REVIEWERS, parseReviewers } from '../integrations/gitlab/gitlab-operations.js';
 
-export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
+export const CODING_MODES = ['off', 'sandbox'] as const;
 export type CodingMode = (typeof CODING_MODES)[number];
 
 export type CodingConfiguration =
   | { mode: 'off' }
   | {
-      mode: 'explore';
-      /** Absolute directory on a persistent volume (`NATIVE_CODING_STORE`). */
-      storageDir: string;
-      workspaceTtlDays: number;
-    }
-  | {
       mode: 'sandbox';
+      /** Absolute directory on a persistent volume (`NATIVE_CODING_STORE`). */
       storageDir: string;
       workspaceTtlDays: number;
       /** The validated `SANDBOX_*` settings and template files. */
@@ -158,7 +153,6 @@ export function codingConfiguration(
     365,
     DEFAULT_WORKSPACE_TTL_DAYS,
   );
-  if (mode === 'explore') return { mode, storageDir, workspaceTtlDays };
   return {
     mode,
     storageDir,

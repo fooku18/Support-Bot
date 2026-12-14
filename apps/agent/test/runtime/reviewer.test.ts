@@ -10,7 +10,7 @@ import {
 } from '../../src/mastra/agents/reviewer.js';
 import {
   BoundedFilesystem,
-  EXPLORE_WORKSPACE_TOOLS,
+  READ_WORKSPACE_TOOLS,
   readOnlyWorkspace,
 } from '../../src/mastra/tools/coding.js';
 import { scriptedAnthropic, type ScriptedReply } from '../scripted-anthropic.js';
@@ -90,7 +90,7 @@ describe('runReview', () => {
     expect(JSON.stringify(requests[1]!.messages)).toContain('export const a = 1;');
     expect(JSON.stringify(requests[0]!.system)).toContain('independent reviewer');
     const tools = (requests[0]!.tools as Array<{ name: string }>).map((t) => t.name).sort();
-    expect(tools).toEqual(['report_review', ...EXPLORE_WORKSPACE_TOOLS].sort());
+    expect(tools).toEqual(['report_review', ...READ_WORKSPACE_TOOLS].sort());
   });
 
   it('sends the shared reviewer system prompt, which names no GitLab request', async () => {

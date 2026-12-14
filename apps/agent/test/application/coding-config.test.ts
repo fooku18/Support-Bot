@@ -47,10 +47,10 @@ const service: Record<string, string> = {
 };
 
 const cli = { CLI_RUNTIME_URL: 'http://cli-runtime:9877', CLI_RUNTIME_TOKEN: 'fixture' };
-const explore = { ...cli, CODING_MODE: 'explore', NATIVE_CODING_STORE: store };
-/** Every sandbox prerequisite: the explore ones plus the `SANDBOX_*` settings and templates. */
+/** Every sandbox prerequisite: the CLI runtime, the store, the `SANDBOX_*` settings and templates. */
 const sandbox = {
-  ...explore,
+  ...cli,
+  NATIVE_CODING_STORE: store,
   CODING_MODE: 'sandbox',
   SANDBOX_PROVIDER: 'kubernetes-pods',
   SANDBOX_NAMESPACE: 'agent-ns',
@@ -70,9 +70,9 @@ interface Case {
   env: Record<string, string>;
   /** Refusal reason; `undefined` means accepted with this coding mode. */
   refused?: string;
-  mode?: 'off' | 'explore' | 'sandbox';
+  mode?: 'off' | 'sandbox';
   /** Only the store's filesystem check differs offline. */
-  offline?: { refused?: string; mode?: 'off' | 'explore' | 'sandbox' };
+  offline?: { refused?: string; mode?: 'off' | 'sandbox' };
   /** Settings accepted but ignored, as `config-check` prints them. */
   warnings?: string[];
 }
@@ -102,7 +102,12 @@ const cases: Case[] = [
   {
     name: 'an unknown mode',
     env: { CODING_MODE: 'native' },
-    refused: 'CODING_MODE must be one of off, explore, sandbox',
+    refused: 'CODING_MODE must be one of off, sandbox',
+  },
+  {
+    name: 'the removed explore mode',
+    env: { ...sandbox, CODING_MODE: 'explore' },
+    refused: 'CODING_MODE must be one of off, sandbox',
   },
   {
     name: 'an unknown publish value',
@@ -116,7 +121,7 @@ const cases: Case[] = [
   })),
   {
     name: 'publish without sandbox',
-    env: { ...explore, CODING_PUBLISH: 'on' },
+    env: { ...sandbox, CODING_MODE: 'off', CODING_PUBLISH: 'on' },
     refused: 'CODING_PUBLISH=on requires CODING_MODE=sandbox',
   },
   {
@@ -128,7 +133,8 @@ const cases: Case[] = [
   {
     name: 'sandbox with the static provider',
     env: {
-      ...explore,
+      ...cli,
+      NATIVE_CODING_STORE: store,
       CODING_MODE: 'sandbox',
       SANDBOX_PROVIDER: 'static',
       SANDBOX_STATIC_URL: 'http://sandbox:8080',
@@ -325,76 +331,48 @@ const cases: Case[] = [
     mode: 'off',
   },
   {
-    name: 'sandbox settings are ignored in explore',
-    env: { ...explore, ...brokenSandboxSettings },
-    mode: 'explore',
-  },
-  {
-    name: 'explore without the CLI runtime',
-    env: { CODING_MODE: 'explore', NATIVE_CODING_STORE: store },
-    refused: 'CODING_MODE=explore requires CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN',
-  },
-  {
-    name: 'explore without a store',
-    env: { ...cli, CODING_MODE: 'explore' },
-    refused: 'CODING_MODE=explore requires NATIVE_CODING_STORE',
-  },
-  {
-    name: 'explore with a relative store',
-    env: { ...explore, NATIVE_CODING_STORE: 'relative/store' },
+    name: 'sandbox with a relative store',
+    env: { ...sandbox, NATIVE_CODING_STORE: 'relative/store' },
     refused: 'NATIVE_CODING_STORE must be an absolute path',
   },
   {
-    name: 'explore with a missing store',
-    env: { ...explore, NATIVE_CODING_STORE: join(root, 'missing') },
+    name: 'sandbox with a missing store',
+    env: { ...sandbox, NATIVE_CODING_STORE: join(root, 'missing') },
     refused: 'NATIVE_CODING_STORE must be a writable directory',
-    offline: { mode: 'explore' },
+    offline: { mode: 'sandbox' },
   },
   {
-    name: 'explore with a file as the store',
-    env: { ...explore, NATIVE_CODING_STORE: file },
+    name: 'sandbox with a file as the store',
+    env: { ...sandbox, NATIVE_CODING_STORE: file },
     refused: 'NATIVE_CODING_STORE must be a writable directory',
-    offline: { mode: 'explore' },
+    offline: { mode: 'sandbox' },
   },
   {
-    name: 'explore with a read-only store',
-    env: { ...explore, NATIVE_CODING_STORE: readonly },
-    refused: 'NATIVE_CODING_STORE must be a writable directory',
-    offline: { mode: 'explore' },
-  },
-  { name: 'explore', env: explore, mode: 'explore' },
-  {
-    name: 'explore with a retention period',
-    env: { ...explore, CODING_WORKSPACE_TTL_DAYS: '30' },
-    mode: 'explore',
+    name: 'sandbox with a retention period',
+    env: { ...sandbox, CODING_WORKSPACE_TTL_DAYS: '30' },
+    mode: 'sandbox',
   },
   ...['0', '366', 'week'].map((value) => ({
-    name: `explore with retention ${value}`,
-    env: { ...explore, CODING_WORKSPACE_TTL_DAYS: value },
+    name: `sandbox with retention ${value}`,
+    env: { ...sandbox, CODING_WORKSPACE_TTL_DAYS: value },
     refused: 'CODING_WORKSPACE_TTL_DAYS must be an integer from 1 to 365',
   })),
   {
     // The agent reads no tool credential any more: a leftover value is ignored, with a warning.
-    name: 'explore with the removed coding secret token',
-    env: { ...explore, ADMIN_CODING_SECRET_TOKEN: 'c'.repeat(40) },
-    mode: 'explore',
+    name: 'sandbox with the removed coding secret token',
+    env: { ...sandbox, ADMIN_CODING_SECRET_TOKEN: 'c'.repeat(40) },
+    mode: 'sandbox',
     warnings: [
       'ADMIN_CODING_SECRET_TOKEN is set but ignored: the agent reads no GitLab credential (its Git goes through the CLI runtime); remove it',
     ],
   },
   {
     name: 'a placeholder of the removed coding secret token',
-    env: { ...explore, ADMIN_CODING_SECRET_TOKEN: '<operator: token>' },
-    mode: 'explore',
+    env: { ...sandbox, ADMIN_CODING_SECRET_TOKEN: '<operator: token>' },
+    mode: 'sandbox',
     warnings: [
       'ADMIN_CODING_SECRET_TOKEN is set but ignored: the agent reads no GitLab credential (its Git goes through the CLI runtime); remove it',
     ],
-  },
-  {
-    name: 'explore holding the CLI runtime secret token',
-    env: { ...explore, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
-    refused:
-      'ADMIN_SECRET_TOKEN must not be set for the agent; tool credentials stay with the CLI runtime',
   },
   {
     // Also while coding is off: the agent never holds it.
@@ -441,7 +419,7 @@ const cases: Case[] = [
         'EGRESS_PROXY_URL must be an absolute http(s) URL of the egress proxy',
       ],
       ['NATIVE_OUTPUT_TOKENS_ANSWER', '0', 'Invalid NATIVE_OUTPUT_TOKENS_ANSWER'],
-      ['NATIVE_OUTPUT_TOKENS_EXPLORE', 'abc', 'Invalid NATIVE_OUTPUT_TOKENS_EXPLORE'],
+      ['NATIVE_OUTPUT_TOKENS_PLAN', 'abc', 'Invalid NATIVE_OUTPUT_TOKENS_PLAN'],
       ['NATIVE_OUTPUT_TOKENS_SANDBOX', '0', 'Invalid NATIVE_OUTPUT_TOKENS_SANDBOX'],
       ['NATIVE_OUTPUT_TOKENS_REVIEW', 'abc', 'Invalid NATIVE_OUTPUT_TOKENS_REVIEW'],
       ['NATIVE_LENGTH_RETRIES', 'abc', 'Invalid NATIVE_LENGTH_RETRIES'],
@@ -504,24 +482,16 @@ describe('the coding switches', () => {
     const env = {
       ...service,
       NATIVE_OUTPUT_TOKENS_ANSWER: '',
-      NATIVE_OUTPUT_TOKENS_EXPLORE: '',
+      NATIVE_OUTPUT_TOKENS_PLAN: '',
       NATIVE_OUTPUT_TOKENS_SANDBOX: '',
       NATIVE_OUTPUT_TOKENS_REVIEW: '',
       NATIVE_LENGTH_RETRIES: '',
     };
     expect(agentStartupSettings(env)).toMatchObject({
-      outputCaps: { answer: 32_000, explore: 32_000, sandbox: 32_000, review: 32_000 },
+      outputCaps: { answer: 32_000, plan: 32_000, sandbox: 32_000, review: 32_000 },
       lengthRetries: 2,
     });
     expect(agentStartupSettings({ ...env, NATIVE_LENGTH_RETRIES: '0' }).lengthRetries).toBe(0);
-  });
-
-  it('reports the resolved explore settings', () => {
-    expect(codingConfiguration(explore, { cli: true })).toEqual({
-      mode: 'explore',
-      storageDir: store,
-      workspaceTtlDays: 7,
-    });
   });
 
   it('reports CODING_PUBLISH in sandbox mode: off by default, on when set', () => {
@@ -596,7 +566,7 @@ describe('the coding switches', () => {
     const secret = 'secret-token-value-1234';
     for (const env of [
       { ...cli, CLI_RUNTIME_TOKEN: secret, CODING_MODE: 'native' },
-      { ...explore, CLI_RUNTIME_TOKEN: secret, NATIVE_CODING_STORE: `${root}/${secret}` },
+      { ...sandbox, CLI_RUNTIME_TOKEN: secret, NATIVE_CODING_STORE: `${root}/${secret}` },
     ]) {
       const lines: string[] = [];
       runConfigCheck([], { ...service, ...env }, (line) => lines.push(line));

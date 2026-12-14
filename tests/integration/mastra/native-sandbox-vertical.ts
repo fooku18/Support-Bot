@@ -1174,7 +1174,7 @@ async function client() {
     throw new Error('Unavailable scoped service');
   };
   const limits = {
-    outputCaps: { answer: 256, explore: 512, sandbox: 768, review: 384 },
+    outputCaps: { answer: 256, plan: 512, sandbox: 768, review: 384 },
     outputTokens: 256,
     maxSteps: 80,
     timeoutMs: 3_600_000,

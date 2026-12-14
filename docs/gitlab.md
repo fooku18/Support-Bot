@@ -147,7 +147,7 @@ This is defence in depth, not a boundary. It does not cover:
 - a secret in an identity field (a branch name, a project path or URL):
   only the runtime's own credentials and URL credentials are taken out of
   those ([below](#identity-fields));
-- the agent's own checkouts in explore and sandbox mode: those reads don't
+- the agent's own checkouts in sandbox mode: those reads don't
   go through the tool runtime;
 - custom MCP servers and the other tool services, which keep their own
   redaction of held credentials.
@@ -464,19 +464,16 @@ the Developer role on the projects the bot may change.
 allowlist and no operation list. The agent can read every project the
 token's user can reach. Scope the token to the projects the channel may use.
 
-## Exploring repositories
+## Cloning repositories
 
-With `CODING_MODE=explore` on the agent (see [Kubernetes runtime](kubernetes-runtime.md#coding-switches)), a channel with a ready GitLab instance also gets `clone_repository` and the workspace read tools. The agent clones a project the token can read into the thread's workspace under `NATIVE_CODING_STORE` and reads, lists and searches its files. It finds related repositories itself by searching GitLab and following what a repository references.
+With `CODING_MODE=sandbox` on the agent (see [Kubernetes runtime](kubernetes-runtime.md#coding-switches) and [the coding sandbox](sandbox.md)), a channel with a ready GitLab instance also gets `clone_repository` and the workspace read tools. The agent clones a project the token can read into the thread's workspace under `NATIVE_CODING_STORE` and reads, lists and searches its files. It finds related repositories itself by searching GitLab and following what a repository references.
 
 - The clone uses the system `git` against the CLI runtime's [Git broker](kubernetes-runtime.md#git-broker), which adds the instance's credential on its way to GitLab. The agent holds no GitLab credential; its `git` carries only the runtime's bearer and the run's pins, in the Git process's environment: never in a URL, a file or a log. Hooks, credential helpers, URL rewrites and submodules are off. The project's identity and default branch come from `get_project`.
 - Only the CLI runtime reads the credential from the settings service, which records each read in its audit log and releases it only with `ADMIN_SECRET_TOKEN`.
-- Clones last for one answer: every run starts with no checkouts and clones what it needs again, so a run never reads a clone made with another GitLab instance, an earlier credential or access that was since withdrawn.
 - The read tools load at most 2 MiB per file; larger files are refused and skipped by searches.
 - Reads stay inside the thread's checkouts; a repository link that points elsewhere can't be read.
-- Explore never changes a file, runs a command or opens a merge request. Asked to change something, the agent answers with a plan.
-- Explore runs get 40 steps and 600 seconds.
 
-The token needs `read_api` and `read_repository` for explore. `admin-cli gitlab-probe` checks Git access from the agent container (see [Kubernetes runtime](kubernetes-runtime.md#gitlab-probe)).
+Cloning needs `read_api` and `read_repository` on the token. `admin-cli gitlab-probe` checks Git access from the agent container (see [Kubernetes runtime](kubernetes-runtime.md#gitlab-probe)).
 
 ## Checklist
 

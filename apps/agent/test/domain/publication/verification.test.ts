@@ -681,7 +681,7 @@ describe('commands and verification records', () => {
     expect(activeVerifications(record)).toHaveLength(25);
   });
 
-  it('runs no command without an executor (explore)', async () => {
+  it('runs no command without an executor', async () => {
     const checkouts = manager({});
     await checkouts.clone('example-group/test');
     await expect(checkouts.exec({ command: 'true', timeoutMs: 1000 })).rejects.toThrow(

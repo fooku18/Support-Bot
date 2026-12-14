@@ -178,7 +178,7 @@ describe('the sandbox session', () => {
       .cloneRecord(PROJECT, 'develop')
       .catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(CheckoutError);
-    expect((refused as Error).message).toContain(`already cloned in this run from main`);
+    expect((refused as Error).message).toContain(`already cloned in this thread from main`);
     expect(f.provider.calls.filter((call) => call.startsWith('acquire'))).toHaveLength(acquires);
     expect(f.uploads()).toBe(1);
   });

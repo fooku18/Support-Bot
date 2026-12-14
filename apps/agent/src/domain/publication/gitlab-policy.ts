@@ -1,7 +1,6 @@
 /**
  * GitLab destination policy for clone and publication. Restored from 79f4c4a
- * unchanged; explore uses the clone half (identity, base branch, checkout slug,
- * the local task branch a clone checks out).
+ * unchanged.
  *
  * The GitLab token is the permission boundary: any project the token can
  * reach on the configured GITLAB_HOST may be cloned and published to. The

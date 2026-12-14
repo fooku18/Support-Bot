@@ -10,7 +10,6 @@ import {
   assertWebSearch,
   assertWebFetch,
   assertCodeMode,
-  assertExplore,
   assertSandbox,
   assertPublication,
   assertPublicationProject,
@@ -4012,7 +4011,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       fs.writeFileSync(path.join(dir, 'model-mode'), 'gateway\n');
-      fs.writeFileSync(path.join(dir, 'coding-mode'), 'explore\n');
+      fs.writeFileSync(path.join(dir, 'coding-mode'), 'sandbox\n');
       const calls: string[] = [];
       let failRestore = false;
       const testStack = async (action: string, _root: string, model?: string, coding?: string) => {
@@ -4035,13 +4034,13 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
           async () => 1,
         );
       await run();
-      expect(calls).toEqual(['down', 'up stub explore', 'down', 'up gateway explore']);
+      expect(calls).toEqual(['down', 'up stub sandbox', 'down', 'up gateway sandbox']);
       expect(state).toMatchObject({ restored: true, restoredMode: 'gateway' });
       failRestore = true;
       await run();
       expect(state?.restoreByHand).toEqual([
         `npm run test:stack:down -- --instance-dir ${dir}`,
-        `npm run test:stack:up -- --instance-dir ${dir} --model-mode gateway --coding-mode explore`,
+        `npm run test:stack:up -- --instance-dir ${dir} --model-mode gateway --coding-mode sandbox`,
       ]);
     } finally {
       error.mockRestore();
@@ -4117,9 +4116,9 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       expect(blocked.code).toBe(2);
       expect(blocked.report.reason).toBe('sandbox_reset_failed');
       expect(order).toEqual(['reset']);
-      // An instance in explore mode blocks the scenario before the reset.
+      // An instance in another coding mode blocks the scenario before the reset.
       order.length = 0;
-      coding = 'explore';
+      coding = 'publish';
       const wrongMode = await s.withDocker<Ran>(() =>
         runOne({ root: s.root, file: sandboxScenario, values, deps }),
       );
@@ -4411,7 +4410,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     try {
       const folder = `${s.root}/repo/tests/live/scenarios/stub`;
       const a = JSON.parse(fs.readFileSync(`${folder}/a.json`, 'utf8'));
-      fs.writeFileSync(`${folder}/a.json`, JSON.stringify({ ...a, coding: 'explore' }));
+      fs.writeFileSync(`${folder}/a.json`, JSON.stringify({ ...a, coding: 'publish' }));
       fs.writeFileSync(
         `${folder}/b.json`,
         JSON.stringify({ ...a, name: 'stub b', coding: 'sandbox' }),
@@ -4420,11 +4419,11 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       const stack: string[] = [];
       const deps = {
         ...s.deps,
-        // Switching to explore works; the way back fails at `down`.
+        // Switching to publish works; the way back fails at `down`.
         testStack: async (action: string, _root: string, _model?: string, to?: string) => {
           stack.push([action, to].filter(Boolean).join(' '));
           if (action === 'up' && to) coding = to;
-          return action === 'down' && coding === 'explore' && stack.length > 2
+          return action === 'down' && coding === 'publish' && stack.length > 2
             ? { ok: false, message: 'cannot drain' }
             : { ok: true, message: 'done' };
         },
@@ -4433,7 +4432,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       };
       const args = ['--instance-dir', s.root, '--suite', 'stub', '--run', '--switch-mode'];
       expect(await main(args, deps)).toBe(1);
-      expect(stack).toEqual(['down', 'up explore', 'down']);
+      expect(stack).toEqual(['down', 'up publish', 'down']);
       const summary = s.summary();
       expect(summary).toMatchObject({
         outcome: 'failed',
@@ -4444,7 +4443,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
       expect(summary.scenarios).toHaveLength(1);
       expect(summary.scenarios[0].codingModeSwitch).toMatchObject({
         from: 'off',
-        to: 'explore',
+        to: 'publish',
         switched: true,
         restored: false,
       });
@@ -4462,17 +4461,17 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       const folder = `${s.root}/repo/tests/live/scenarios`;
-      const explore = (name: string) => ({
+      const coded = (name: string) => ({
         name,
         covers: [`synthetic ${name}`],
         budget: { turns: 1, modelRequests: 6 },
         mode: 'tools',
-        coding: 'explore',
+        coding: 'sandbox',
         requires: ['gitlab'],
-        steps: [{ prompt: 'read the project', contains: ['read'], explore: true }],
+        steps: [{ prompt: 'test the project', contains: ['test'], sandbox: true }],
       });
-      fs.writeFileSync(`${folder}/a.json`, JSON.stringify(explore('explore a')));
-      fs.writeFileSync(`${folder}/b.json`, JSON.stringify(explore('explore b')));
+      fs.writeFileSync(`${folder}/a.json`, JSON.stringify(coded('coded a')));
+      fs.writeFileSync(`${folder}/b.json`, JSON.stringify(coded('coded b')));
       let coding = 'off';
       const stack: string[] = [];
       const executed: string[] = [];
@@ -4510,21 +4509,21 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         '--gateway-ready',
       ];
       await s.withDocker(() => main(args, deps));
-      expect(stack).toEqual(['down', 'up explore', 'down', 'up off']);
+      expect(stack).toEqual(['down', 'up sandbox', 'down', 'up off']);
       const summary = s.summary();
       expect(summary.scenarios.map((x: { file: string }) => path.basename(x.file))).toEqual([
         'gateway.json',
         'a.json',
         'b.json',
       ]);
-      expect(executed.slice(1)).toEqual(['explore a explore', 'explore b explore']);
+      expect(executed.slice(1)).toEqual(['coded a sandbox', 'coded b sandbox']);
       for (const entry of summary.scenarios)
         expect(entry, JSON.stringify(entry)).toMatchObject({ outcome: 'passed' });
       expect(summary.scenarios[0].codingModeSwitch).toBeUndefined();
       for (const entry of summary.scenarios.slice(1)) {
         expect(entry.codingModeSwitch).toMatchObject({
           from: 'off',
-          to: 'explore',
+          to: 'sandbox',
           restored: true,
         });
         const report = JSON.parse(fs.readFileSync(entry.report, 'utf8'));
@@ -4817,7 +4816,7 @@ describe('sandbox scenarios', () => {
     expect(neededTools(value)).toEqual(['gitlab']);
     // A sandbox step belongs to a sandbox scenario, with GitLab and real tools.
     for (const change of [
-      { coding: 'explore' },
+      { coding: 'off' },
       { coding: 'sandbox', mode: 'answer', isolation: true },
       { coding: 'sandbox', requires: [] },
       { coding: 'sandbox', model: 'stub' },
@@ -4852,7 +4851,7 @@ describe('sandbox scenarios', () => {
       calls: 3,
     });
     expect(assertSandbox({ coding: [{ tool: 'verify', id: id(4) }] }).commands).toBe(1);
-    // CODING_MODE=explore: a clone and a read are all a run can record; the step fails.
+    // A clone and a read alone: the step fails.
     expect(() =>
       assertSandbox({
         coding: [
@@ -5762,7 +5761,6 @@ describe('babysit scenarios', () => {
       [{ CODING_MODE: ' sandbox ', CODING_PUBLISH: 'on\n' }, 'publish', false],
       [{ CODING_MODE: 'sandbox', CODING_PUBLISH: 'off' }, 'sandbox', false],
       [{ CODING_MODE: 'sandbox' }, 'sandbox', false],
-      [{ CODING_MODE: 'explore', CODING_PUBLISH: 'on' }, 'explore', false],
       [{ CODING_PUBLISH: 'on' }, 'off', false],
       [{}, 'off', false],
       [{ ...publish, CI_FIX_MAX_ATTEMPTS: '1', CODING_MR_STATUS: ' on\n' }, 'babysit', true],
@@ -6233,26 +6231,7 @@ describe('live-test GitLab project fixtures', () => {
   });
 });
 
-describe('explore scenarios', () => {
-  const scenario = () =>
-    JSON.parse(fs.readFileSync('tests/live/scenarios/coding-explore.json', 'utf8'));
-
-  it('validates the shipped explore scenario and its coding rules', () => {
-    expect(validateScenario(scenario())).toEqual(scenario());
-    for (const change of [
-      { coding: 'sandbox' },
-      { coding: 'explore', mode: 'answer', isolation: true },
-      { coding: 'explore', requires: [] },
-    ])
-      expect(() => validateScenario({ ...scenario(), ...change })).toThrow(
-        'invalid_native_scenario',
-      );
-    // An explore step belongs to an explore scenario.
-    const plain = scenario();
-    delete plain.coding;
-    expect(() => validateScenario(plain)).toThrow('invalid_native_scenario');
-  });
-
+describe('coding scenario modes', () => {
   it('accepts a Code Mode step only with a recorded script, never from the wording', () => {
     const file = 'tests/live/scenarios/service-tools.json';
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -6314,28 +6293,6 @@ describe('explore scenarios', () => {
     );
   });
 
-  it('accepts a run only with a recorded clone and read, never from the wording', () => {
-    const id = (n: number) => String(n).repeat(64);
-    expect(
-      assertExplore({
-        coding: [
-          { tool: 'clone_repository', id: id(1) },
-          { tool: 'mastra_workspace_read_file', id: id(2) },
-          { tool: 'mastra_workspace_grep', id: id(3) },
-        ],
-      }),
-    ).toEqual({ clones: 1, calls: 3 });
-    // Explore off: no coding tools ran, so the step fails whatever the answer says.
-    expect(() => assertExplore({ coding: [] })).toThrow('explore_clone_missing');
-    expect(() => assertExplore({})).toThrow('explore_tool_evidence_missing');
-    expect(() => assertExplore({ coding: [{ tool: 'clone_repository', id: id(1) }] })).toThrow(
-      'explore_read_missing',
-    );
-    expect(() => assertExplore({ coding: [{ tool: 'clone_repository', id: 'x' }] })).toThrow(
-      'explore_tool_evidence_missing',
-    );
-  });
-
   it('switches the coding mode for the scenario and always restores off', async () => {
     const dir = fs.mkdtempSync(path.join(tmpdir(), 'coding-mode-'));
     try {
@@ -6352,7 +6309,7 @@ describe('explore scenarios', () => {
         inCodingMode(
           {
             root: dir,
-            needed: 'explore',
+            needed: 'sandbox',
             values,
             deps: { testStack, composeProject },
             record: (s: never) => (state = s),
@@ -6362,8 +6319,8 @@ describe('explore scenarios', () => {
           },
         ),
       ).rejects.toThrow('scenario failed');
-      expect(calls).toEqual(['down', 'up gateway explore', 'down', 'up gateway off']);
-      expect(state).toMatchObject({ from: 'off', to: 'explore', switched: true, restored: true });
+      expect(calls).toEqual(['down', 'up gateway sandbox', 'down', 'up gateway off']);
+      expect(state).toMatchObject({ from: 'off', to: 'sandbox', switched: true, restored: true });
       // The hold ends with the restore: the lock is free again.
       expect(
         fs.existsSync(environmentLockPath({ composeProject, dockerHost: process.env.DOCKER_HOST })),
@@ -6371,7 +6328,7 @@ describe('explore scenarios', () => {
       // A scenario's own hold joins the switch's hold instead of refusing.
       let joined = false;
       await inCodingMode(
-        { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
+        { root: dir, needed: 'sandbox', values, deps: { testStack, composeProject } },
         async () => {
           const release = holdEnvironment({
             id: 'scenario',
@@ -6392,7 +6349,7 @@ describe('explore scenarios', () => {
       calls.length = 0;
       expect(
         await inCodingMode(
-          { root: dir, needed: 'explore', values: {}, deps: { testStack } },
+          { root: dir, needed: 'sandbox', values: {}, deps: { testStack } },
           async () => 7,
         ),
       ).toBe(7);
@@ -6433,7 +6390,7 @@ describe('the environment lock around mode switches', () => {
       // The first record, right after the lock was taken.
       await expect(
         inCodingMode(
-          { root: dir, needed: 'explore', values, deps, record: failing },
+          { root: dir, needed: 'sandbox', values, deps, record: failing },
           async () => 1,
         ),
       ).rejects.toThrow('summary write failed');
@@ -6455,7 +6412,7 @@ describe('the environment lock around mode switches', () => {
       };
       await expect(
         inCodingMode(
-          { root: dir, needed: 'explore', values, deps, record: lateFailure },
+          { root: dir, needed: 'sandbox', values, deps, record: lateFailure },
           async () => 1,
         ),
       ).rejects.toThrow('late');
@@ -6471,7 +6428,7 @@ describe('the environment lock around mode switches', () => {
       // An unreadable coding mode, read under the lock.
       fs.writeFileSync(path.join(dir, 'coding-mode'), 'sandboxed\n');
       await expect(
-        inCodingMode({ root: dir, needed: 'explore', values, deps }, async () => 1),
+        inCodingMode({ root: dir, needed: 'sandbox', values, deps }, async () => 1),
       ).rejects.toThrow(exactly('coding-mode is invalid; restart with test:stack:up'));
       expect(fs.existsSync(lockPath)).toBe(false);
       await expect(
@@ -6500,13 +6457,13 @@ describe('the environment lock around mode switches', () => {
           return 'off';
         },
       };
-      await inCodingMode({ root: dir, needed: 'explore', values, deps }, async () => 1);
+      await inCodingMode({ root: dir, needed: 'sandbox', values, deps }, async () => 1);
       await inModelMode({ root: dir, needed: 'stub', values, deps }, async () => 1);
       expect(reads.length).toBeGreaterThan(0);
       expect(reads.every((r) => r.locked)).toBe(true);
       expect(calls).toEqual([
         'down',
-        'up gateway explore',
+        'up gateway sandbox',
         'down',
         'up gateway off',
         'down',
@@ -6525,7 +6482,7 @@ describe('the environment lock around mode switches', () => {
       });
       try {
         let ran = false;
-        for (const needed of ['off', 'explore'])
+        for (const needed of ['off', 'sandbox'])
           await expect(
             inCodingMode({ root: dir, needed, values, deps }, async () => (ran = true)),
           ).rejects.toThrow('designated_environment_locked');
@@ -6543,10 +6500,10 @@ describe('the environment lock around mode switches', () => {
       // recorded file changes while the scenario runs.
       calls.length = 0;
       await inCodingMode(
-        { root: dir, needed: 'explore', values, deps: { testStack, composeProject } },
-        async () => fs.writeFileSync(path.join(dir, 'coding-mode'), 'explore\n'),
+        { root: dir, needed: 'sandbox', values, deps: { testStack, composeProject } },
+        async () => fs.writeFileSync(path.join(dir, 'coding-mode'), 'sandbox\n'),
       );
-      expect(calls).toEqual(['down', 'up gateway explore', 'down', 'up gateway off']);
+      expect(calls).toEqual(['down', 'up gateway sandbox', 'down', 'up gateway off']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -7000,7 +6957,7 @@ it('accepts a planning route scenario only with an alternate planning model in s
     { ...scenario, planningModel: undefined },
     { ...scenario, planningModel: 'opus' },
     { ...scenario, codingModel: 'alternate' },
-    { ...scenario, coding: 'explore' },
+    { ...scenario, coding: 'off' },
     { ...scenario, steps: [{ ...routed, question: undefined }, confirmed] },
     { ...scenario, steps: [{ ...routed, route: 'yes' }, confirmed] },
     { ...scenario, steps: [routed, { ...confirmed, route: true }] },
@@ -7050,7 +7007,7 @@ it('accepts a coding route scenario only with an alternate coding model in sandb
   for (const invalid of [
     { ...scenario, codingModel: undefined },
     { ...scenario, codingModel: 'opus' },
-    { ...scenario, coding: 'explore' },
+    { ...scenario, coding: 'off' },
     first({ route: 'yes' }),
     first({ question: undefined }),
     { ...handoff, steps: [handoff.steps[0], { ...handoff.steps[1], resume: undefined }] },

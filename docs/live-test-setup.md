@@ -41,10 +41,9 @@ The default is `gateway`. One instance runs both modes.
   uses no tool instance, so it needs only Docker and the Slack test app.
   Replies are scripted and deterministic, and they cost nothing.
 
-`--coding-mode explore` starts the agent with `CODING_MODE=explore` and its
-store on the `native-coding` volume; `--coding-mode sandbox` also starts
-[the coding sandbox](#the-coding-sandbox) and gives the agent
-`CODING_MODE=sandbox`. `--coding-mode publish` is sandbox mode with
+`--coding-mode sandbox` starts [the coding sandbox](#the-coding-sandbox) and
+gives the agent `CODING_MODE=sandbox` with its store on the `native-coding`
+volume. `--coding-mode publish` is sandbox mode with
 `CODING_PUBLISH=on` on the agent and the CLI runtime (the `publish` tool and
 its GitLab writes, for `coding-publish.json`); its pipeline watch reports
 each task merge request's pipeline in the thread, with no fix run.
@@ -514,13 +513,12 @@ channel's GitLab instance. The project ID is on the project's overview page.
 
 The discovery scenario expects the target branch to be the project’s default branch. Each fixture marker line must begin with `trace-marker`.
 
-`coding-explore.json` clones the same project with the instance's GitLab
-credential, so the token needs `read_repository` (or `api`) as well as
-`read_api`; without it the clone fails and the scenario fails.
 `coding-rules.json`, `coding-plan-callers.json` and `coding-planning.json`
-clone it too and upload it to the coding sandbox; they also need
-[the coding sandbox](#the-coding-sandbox). Nothing they change leaves the
-sandbox: `CODING_PUBLISH` stays off.
+clone the same project with the instance's GitLab credential, so the token
+needs `read_repository` (or `api`) as well as `read_api`; without it the
+clone fails and the scenario fails. They upload it to
+[the coding sandbox](#the-coding-sandbox), so they need it too. Nothing they
+change leaves the sandbox: `CODING_PUBLISH` stays off.
 `coding-publish.json` publishes to this project; see
 [coding publish](#coding-publish).
 

@@ -526,7 +526,6 @@ async function inProcessSuite() {
     ['suspend', 'resume'],
     ['memory', 'memory-cold'],
     ['boundary-shutdown', 'interrupt', 'inspect-interrupted'],
-    ['explore'],
     ['gitlab-mentions', 'gitlab-mentions-cold'],
     ['mr-digests', 'mr-digests-cold'],
     ['mr-status', 'mr-status-cold'],

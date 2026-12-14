@@ -3,8 +3,8 @@
  * tools): every call goes to the daemon's file API
  * (protocol 2) through the run's `SandboxSession`, serialized with uploads
  * and syncs of the workspace. Paths are relative to `/workspace`
- * (`<checkout>/<path>`); the root lists the checkouts. Reads keep explore's
- * bound (`MAX_READ_BYTES`).
+ * (`<checkout>/<path>`); the root lists the checkouts. Reads keep the
+ * checkouts' bound (`MAX_READ_BYTES`).
  *
  * Mirror sync: a mutating call (write, append, delete, copy, move, mkdir,
  * rmdir) marks its checkouts first, also when it fails (it may have

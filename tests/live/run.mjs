@@ -52,7 +52,7 @@ const QUESTION_POLLS = 4;
  * which watches each task MR's pipeline and reports it without a fix run;
  * `babysit` is `publish` with a repair budget (`CI_FIX_MAX_ATTEMPTS` above 0);
  * `review` is `publish` with `CODING_REVIEW=advise`. */
-export const CODING_SCENARIO_MODES = ['explore', 'sandbox', 'publish', 'babysit', 'review'];
+export const CODING_SCENARIO_MODES = ['sandbox', 'publish', 'babysit', 'review'];
 /** Coding modes with the sandbox tools (and the static sandbox's reset). */
 const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit', 'review'];
 /** Coding modes with publication. */
@@ -334,7 +334,6 @@ export function validateScenario(value, file) {
         step.webFetch ||
         step.publication ||
         step.discovery ||
-        step.explore ||
         step.sandbox ||
         step.handoff ||
         step.route)
@@ -368,7 +367,6 @@ export function validateScenario(value, file) {
         step.webFetch ||
         step.publication ||
         step.discovery ||
-        step.explore ||
         step.sandbox ||
         step.handoff ||
         step.route ||
@@ -450,7 +448,6 @@ export function validateScenario(value, file) {
         'messageAttachments',
         'discovery',
         'codeMode',
-        'explore',
         'sandbox',
         'publication',
         'handoff',
@@ -519,7 +516,6 @@ export function validateScenario(value, file) {
           !Number.isSafeInteger(step.followup.timeoutSeconds) ||
           step.followup.timeoutSeconds < 60 ||
           step.followup.timeoutSeconds > 900)) ||
-      (step.explore !== undefined && (step.explore !== true || value.coding !== 'explore')) ||
       (step.sandbox !== undefined &&
         (step.sandbox !== true || !SANDBOX_CODING_MODES.includes(value.coding))) ||
       (step.publication !== undefined && !PUBLISH_CODING_MODES.includes(value.coding)) ||
@@ -585,7 +581,6 @@ export function validateScenario(value, file) {
         step.webFetch ||
         step.question ||
         step.discovery ||
-        step.explore ||
         step.sandbox ||
         step.publication
       )
@@ -1830,18 +1825,6 @@ export function assertWebSearch(inspection, step) {
   return receipts;
 }
 
-/** An `explore` step's run cloned and read: the recorded tool calls, never the wording. */
-export function assertExplore(inspection) {
-  const calls = inspection.coding;
-  const valid = (c) => typeof c?.tool === 'string' && /^[a-f0-9]{64}$/.test(c.id ?? '');
-  if (!Array.isArray(calls) || !calls.every(valid))
-    throw new LiveError('explore_tool_evidence_missing');
-  const tools = new Set(calls.map((c) => c.tool));
-  if (!tools.has('clone_repository')) throw new LiveError('explore_clone_missing');
-  if (!tools.has('mastra_workspace_read_file')) throw new LiveError('explore_read_missing');
-  return { clones: calls.filter((c) => c.tool === 'clone_repository').length, calls: calls.length };
-}
-
 /** The read tool IDs of each product a `codeMode` step may require
  * (contract atlassian-read-v4). */
 export const CODE_MODE_READS = {
@@ -1881,8 +1864,7 @@ export function assertCodeMode(inspection, products) {
 
 /**
  * A `sandbox` step's run ran a command in the sandbox: its recorded tool
- * calls hold an `exec` or a `verify`, never the wording. In explore mode
- * neither tool exists, so the step fails there.
+ * calls hold an `exec` or a `verify`, never the wording.
  */
 export function assertSandbox(inspection) {
   const calls = inspection.coding;
@@ -3159,7 +3141,6 @@ export async function runScenario({
           const codeMode = value.codeMode
             ? assertCodeMode(current, value.codeMode.reads)
             : undefined;
-          const explore = value.explore ? assertExplore(current) : undefined;
           const sandbox = value.sandbox ? assertSandbox(current) : undefined;
           const publication = value.publication
             ? await verifyPublication(
@@ -3253,7 +3234,6 @@ export async function runScenario({
             ...(citations ? { webCitations: citations } : {}),
             ...(webFetch ? { webFetch } : {}),
             ...(codeMode ? { codeMode } : {}),
-            ...(explore ? { explore } : {}),
             ...(sandbox ? { sandbox } : {}),
             ...(publication ? { publication } : {}),
           });

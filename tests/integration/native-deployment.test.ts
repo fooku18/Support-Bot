@@ -1022,7 +1022,6 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
     // Unset settings fall to compose's defaults: publication and the reviewer off, no CI watch.
     const modes: Array<[string, Record<string, string>]> = [
       ['off', {}],
-      ['explore', { coding: 'explore' }],
       ['sandbox', { coding: 'sandbox' }],
       ['publish', publication],
       ['review', { ...publication, review: 'advise' }],

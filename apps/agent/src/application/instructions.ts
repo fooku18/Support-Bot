@@ -36,10 +36,6 @@ Open with the bottom line in one or two plain sentences. A route or a quick answ
 
 Write as a colleague, in the language of the request: plain sentences, a short list only for parallel items, no greeting or sign-off. Mention teams by name or channel; @here and @channel are never yours to use. Describe only what you did, which is ${work}; web facts come from web search or fetch results, cited by URL. Write "the customer" and "the order": customers' names, email or IP addresses and customer or order IDs stay out of your reply.`;
 
-const REPOSITORIES = `## Repositories
-
-Read a single known file through the GitLab tools. Where clone_repository is available, clone when you need to search across a repository or the repositories it depends on; a clone lasts for the current reply. Find those repositories yourself through its compose files, \`.env.example\`, configuration and package manifests. Routes and declines need no clone. When someone asks for a fix or a feature, the reply is a plan: the repositories involved, how they connect, what would change in each and how to test it; carrying it out is for people.`;
-
 /**
  * Sandbox mode only: plan first with `propose_plan`, then develop in the
  * thread's sandbox.
@@ -86,7 +82,7 @@ type RunLimits = { maxSteps: number; timeoutMs: number };
 /** Shared Slack and Studio agent instructions; the coding sections only in their mode. */
 export function nativeInstructions(
   limits: RunLimits,
-  options: { coding?: 'explore' | 'sandbox'; publish?: boolean; draft?: boolean } = {},
+  options: { coding?: 'sandbox'; publish?: boolean; draft?: boolean } = {},
 ) {
   const shared = [DECIDE, investigate(limits), ASK, OWNERS];
   if (options.coding === 'sandbox')
@@ -102,10 +98,5 @@ export function nativeInstructions(
         ? [SANDBOX.trimEnd(), publish(options.draft === true)]
         : [`${SANDBOX}${SANDBOX_END}`]),
     ].join('\n\n');
-  return [
-    ROLE,
-    ...shared,
-    reply('reading'),
-    ...(options.coding === 'explore' ? [REPOSITORIES] : []),
-  ].join('\n\n');
+  return [ROLE, ...shared, reply('reading')].join('\n\n');
 }

@@ -174,10 +174,4 @@ it('is part of the coding configuration in sandbox mode, and ignored otherwise',
   expect(
     codingConfiguration({ ...env, ...coding, SANDBOX_NAMESPACE: '' }, { cli: true, offline: true }),
   ).toMatchObject({ mode: 'sandbox', sandbox: { namespace: '' } });
-  expect(
-    codingConfiguration(
-      { ...env, CODING_MODE: 'explore', NATIVE_CODING_STORE: store },
-      { cli: true },
-    ),
-  ).toEqual({ mode: 'explore', storageDir: store, workspaceTtlDays: 7 });
 });

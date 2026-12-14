@@ -45,7 +45,7 @@ services:
       code-mode: { condition: service_healthy, required: false }
     environment:
       NATIVE_OUTPUT_TOKENS_ANSWER: ${NATIVE_OUTPUT_TOKENS_ANSWER:-32000}
-      NATIVE_OUTPUT_TOKENS_EXPLORE: ${NATIVE_OUTPUT_TOKENS_EXPLORE:-32000}
+      NATIVE_OUTPUT_TOKENS_PLAN: ${NATIVE_OUTPUT_TOKENS_PLAN:-32000}
       NATIVE_OUTPUT_TOKENS_SANDBOX: ${NATIVE_OUTPUT_TOKENS_SANDBOX:-32000}
       NATIVE_OUTPUT_TOKENS_REVIEW: ${NATIVE_OUTPUT_TOKENS_REVIEW:-32000}
       NATIVE_DEFAULT_CODING_EFFORT: ${NATIVE_DEFAULT_CODING_EFFORT:-}
@@ -423,7 +423,7 @@ networks:
 volumes:
   native-pg-data: {}
   native-pg-socket: {}
-  # Explore checkouts of the test stack (test:stack:up --coding-mode explore).
+  # The coding store of the test stack (test:stack:up --coding-mode other than off).
   native-coding: {}
 secrets:
   native_runtime_password:

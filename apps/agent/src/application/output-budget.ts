@@ -11,7 +11,7 @@ export function lengthRetries(raw?: string) {
 }
 
 export const DEFAULT_OUTPUT_TOKENS = 32_000;
-type WorkMode = 'answer' | 'explore' | 'sandbox' | 'review';
+type WorkMode = 'answer' | 'plan' | 'sandbox' | 'review';
 export type OutputCaps = Record<WorkMode, number>;
 
 export function configuredOutputCaps(env: Record<string, string | undefined>): OutputCaps {
@@ -30,7 +30,7 @@ export function configuredOutputCaps(env: Record<string, string | undefined>): O
     throw new RuntimeConfigurationError('Invalid NATIVE_DEFAULT_CODING_EFFORT');
   return {
     answer: cap('answer'),
-    explore: cap('explore'),
+    plan: cap('plan'),
     sandbox: cap('sandbox'),
     review: cap('review'),
   };

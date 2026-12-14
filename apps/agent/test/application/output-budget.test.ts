@@ -8,12 +8,12 @@ describe('output budgets', () => {
     parseModelCatalog(JSON.stringify([{ ...entry, maxOutputTokens: cap }]), 'chosen').models[0]!;
   it('uses the work mode and selected model independently', () => {
     const outputCaps = configuredOutputCaps({
-      NATIVE_OUTPUT_TOKENS_EXPLORE: '1024',
+      NATIVE_OUTPUT_TOKENS_PLAN: '1024',
       NATIVE_OUTPUT_TOKENS_SANDBOX: '4096',
     });
     const limits = { outputTokens: 32000, outputCaps };
     expect(outputBudget(limits, 'answer', catalog(undefined)).outputTokens).toBe(32000);
-    expect(outputBudget(limits, 'explore', catalog(2048)).outputTokens).toBe(1024);
+    expect(outputBudget(limits, 'plan', catalog(2048)).outputTokens).toBe(1024);
     expect(outputBudget(limits, 'sandbox', catalog(2048))).toEqual({
       outputTokens: 2048,
       source: 'model',
