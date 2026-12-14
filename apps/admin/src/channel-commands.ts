@@ -68,7 +68,7 @@ export interface SettingsDraft {
    */
   coding?:
     | { kind: 'one'; value: string | null; inherited: string | null }
-    | { kind: 'split'; planning: string; coding: string };
+    | { kind: 'split'; planning: string | null; coding: string | null };
 }
 /** The private reply to `!config`: what the channel is set to, read live. */
 export interface SettingsSummary {
@@ -653,19 +653,33 @@ export class ChannelCommands {
       const gitlab = (await this.store.currentDocument())?.toolAssignments
         .find((a) => a.teamId === team && a.channelId === channel)
         ?.tools.some((tool) => tool.kind === 'gitlab');
-      const workspaceCoding =
-        (await this.store.modelAssignment(team, null, 'coding_model_assignments')) ??
-        (await this.store.modelAssignment(team, null, 'planning_model_assignments'));
+      const answer = settings.model ?? workspaceModel;
+      const workspacePlanning = await this.store.modelAssignment(
+        team,
+        null,
+        'planning_model_assignments',
+      );
+      const workspaceCoding = await this.store.modelAssignment(
+        team,
+        null,
+        'coding_model_assignments',
+      );
+      const planningKey = settings.planningModel ?? workspacePlanning;
+      const codingKey = settings.codingModel ?? workspaceCoding;
+      // One select only while the channel sets both roles alike; otherwise a save
+      // would overwrite the role the channel left to its fallback.
       const coding: SettingsDraft['coding'] = !gitlab
         ? undefined
-        : settings.planningModel !== null &&
-            settings.codingModel !== null &&
-            settings.planningModel !== settings.codingModel
-          ? { kind: 'split', planning: settings.planningModel, coding: settings.codingModel }
-          : {
+        : settings.planningModel === settings.codingModel
+          ? {
               kind: 'one',
-              value: settings.codingModel ?? settings.planningModel,
-              inherited: workspaceCoding ?? settings.model ?? workspaceModel,
+              value: settings.codingModel,
+              inherited: workspaceCoding ?? workspacePlanning ?? answer,
+            }
+          : {
+              kind: 'split',
+              planning: planningKey ?? codingKey ?? answer,
+              coding: codingKey ?? planningKey ?? answer,
             };
       return {
         session,

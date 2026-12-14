@@ -44,7 +44,7 @@ interface Draft {
   inheritedEffort: string | null;
   coding?:
     | { kind: 'one'; value: string | null; inherited: string | null }
-    | { kind: 'split'; planning: string; coding: string };
+    | { kind: 'split'; planning: string | null; coding: string | null };
 }
 interface Summary {
   text: string;

@@ -227,8 +227,8 @@ The editor writes a subset of the **Settings** tab of the channel page:
   deployment's current allowlist.
 - **Coding model**, only when a GitLab tool is assigned to the channel. One
   choice sets both the planning and the coding model; **Default** clears both.
-  When the channel has different planning and coding models, the editor names
-  them read-only and a save leaves them unchanged.
+  When the channel sets only one of them, or different ones, the editor names
+  the models runs use read-only and a save leaves both unchanged.
 - **Effort**, applied to every model; **Workspace default** clears it.
 - **Instructions** in two boxes: runs receive them after the workspace
   instructions; leave both empty for none. Clearing previously saved text

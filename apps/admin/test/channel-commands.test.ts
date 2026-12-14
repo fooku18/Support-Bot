@@ -229,7 +229,41 @@ describe('!config summary, effort and coding model', () => {
       codingModel: 'sonnet',
     });
   });
+  it('keeps a one-sided planning override read-only with its run-time coding fallback', async () => {
+    const { store, commands, open } = await setup();
+    await assignGitlab(store);
+    await store.setChannelSettings(
+      'test',
+      'T1',
+      'C1',
+      (await store.channelSettings('T1', 'C1')).fingerprint,
+      { model: 'sonnet', planningModel: 'opus' },
+      ['sonnet', 'opus'],
+    );
+    const draft = await open();
+    expect(draft.coding).toEqual({ kind: 'split', planning: 'opus', coding: 'opus' });
+    await commands.save(
+      draft.session,
+      'T1',
+      'U1',
+      {
+        model: 'sonnet',
+        effort: 'low',
+        part1: '',
+        part2: '',
+        autoReplies: true,
+        newThreads: false,
+      },
+      Date.now() + 10000,
+    );
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      planningModel: 'opus',
+      codingModel: null,
+      effort: 'low',
+    });
+  });
 });
+
 describe('channel command grammar', () => {
   it('accepts only a trailing Slack app attribution on help questions', () => {
     const suffix = '\n*Sent using* <@UAPP>';
