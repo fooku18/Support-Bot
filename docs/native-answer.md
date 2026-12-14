@@ -703,7 +703,7 @@ image drops filesystem-bypass capabilities and runs as UID/GID 1000. A
 root-owned file with group 1000 and mode 0640 supports Compose and Studio
 without making it world-readable. Keep its host directory
 private. `test:stack:up` refuses a file unreadable by the selected image user
-before stopping services.
+before any Docker call.
 
 Use a qualified current image, stop the designated test stack through
 `test:stack:down`, update the private instance configuration, and start it through

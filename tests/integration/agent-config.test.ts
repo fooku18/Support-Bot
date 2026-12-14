@@ -1,4 +1,4 @@
-/** Exercise configured hooks with synthetic input; never execute the input commands. */
+/** Exercise the configured Linear reminder Stop hook with synthetic input. */
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
