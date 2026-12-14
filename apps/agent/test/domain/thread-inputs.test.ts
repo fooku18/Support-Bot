@@ -6,6 +6,8 @@ import {
   NATIVE_INPUT_BYTES,
   NATIVE_INPUT_COUNT,
   NATIVE_PDF_PAGE_TOKENS,
+  NATIVE_VIDEO_BYTES,
+  NATIVE_VIDEO_TYPES,
   nativeInputDescriptors,
   nativeInputFiles,
 } from '../../src/domain/files/native-inputs.js';
@@ -53,6 +55,15 @@ describe('input eligibility', () => {
     );
   });
 
+  it('accepts MP4, QuickTime and WebM videos up to 15 MB', () => {
+    for (const mime of NATIVE_VIDEO_TYPES) {
+      expect(ineligibleInput(file('F1', mime, NATIVE_VIDEO_BYTES))).toBeNull();
+      expect(ineligibleInput(file('F1', mime, NATIVE_VIDEO_BYTES + 1))).toBe('file too large');
+    }
+    expect(NATIVE_VIDEO_BYTES).toBe(15_000_000);
+    expect(ineligibleInput(file('F1', 'video/x-msvideo'))).toBe('unsupported type');
+  });
+
   it('refuses only malformed descriptors and keeps ineligible ones for the run to skip', () => {
     expect(
       nativeInputDescriptors([file('F1', xlsx), { ...file('F2'), hosted: false }], '1.1'),
@@ -92,7 +103,7 @@ describe('input selection', () => {
     const { selected, skipped } = selectInputs(
       [
         message('1.4', file('F0', 'application/json', 300, '1.4'), file('F9', xlsx)),
-        message('1.1', file('F1'), file('F2', 'video/mp4')),
+        message('1.1', file('F1'), file('F2', 'audio/mpeg')),
         message('1.3', file('F3', 'text/plain', 3 * tokens + 3)),
         message('1.2', file('F4', 'text/csv', 300)),
       ],
@@ -115,7 +126,7 @@ describe('input selection', () => {
       },
       {
         name: 'F2.bin',
-        mime: 'video/mp4',
+        mime: 'audio/mpeg',
         bytes: 1000,
         messageTs: '1.1',
         reason: 'unsupported type',
@@ -163,6 +174,40 @@ describe('input selection', () => {
       ['F3.bin', 'attachment limit for one request reached'],
     ]);
     expect(used).toBe(2 * NATIVE_PDF_PAGE_TOKENS);
+  });
+
+  it('reserves a video at its longest description, 4,000 tokens, and counts its bytes', () => {
+    const video = file('F1', 'video/mp4', NATIVE_VIDEO_BYTES);
+    const {
+      selected,
+      skipped,
+      tokens: used,
+    } = selectInputs(
+      [
+        message('1.2', video),
+        message('1.1', file('F2', 'video/webm'), file('F3', 'text/plain', 3 * 7000)),
+      ],
+      [],
+      none,
+      8000,
+    );
+    expect(selected.map((s) => [s.file.id, s.tokens])).toEqual([
+      ['F1', 4000],
+      ['F2', 4000],
+    ]);
+    expect(used).toBe(8000);
+    expect(skipped.map((s) => [s.name, s.reason])).toEqual([
+      ['F3.bin', 'attachment limit for one request reached'],
+    ]);
+    const full = selectInputs(
+      [message('1.1', file('F4', 'video/quicktime', NATIVE_INPUT_BYTES - NATIVE_VIDEO_BYTES + 1))],
+      [],
+      held(video),
+      tokens,
+    );
+    expect(full.skipped.map((s) => s.reason)).toEqual([
+      'attachment limit reached; start a new thread to include it',
+    ]);
   });
 
   it('skips files the conversation already holds and stops at the files the task can hold', () => {

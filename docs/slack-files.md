@@ -1,18 +1,27 @@
 # Slack inputs and long answers
 
 Attach UTF-8 text (any `text/*` type, such as plain text, CSV, TSV or
-Markdown, and JSON, XML or YAML), PDF, PNG, JPEG or WebP to the request, or to
-an earlier message of its thread ([thread context](slack-tool.md#thread-context)).
+Markdown, and JSON, XML or YAML), PDF, PNG, JPEG, WebP, or an MP4, QuickTime or
+WebM video to the request, or to an earlier message of its thread
+([thread context](slack-tool.md#thread-context)).
 Uploaded files and Slack snippets both work. A leading byte order mark is
 dropped. The app checks the source, uploader, exact bytes and current channel
 access before use. The [runtime guide](native-answer.md#attachments) describes
 the supported formats. The original input bytes and provenance remain pinned.
 
+The model never sees a video. Gemini, through the page reader of `web_fetch`
+(`NATIVE_WEB_FETCH_*`), watches it once when the run acquires it and writes a
+description of at most 12,000 characters: the steps with timestamps, visible
+text quoted verbatim, and errors. The model gets that description as untrusted text with the file's name, type and
+poster, on every model route, and the thread's memory keeps it for follow-ups.
+
 No request is refused because of its files. A file the model cannot get, for
-example a video, an external file such as a Drive link, an empty or
+example audio, an external file such as a Drive link, an empty or
 unreadable file (not UTF-8, an image whose bytes are not the image type, or a
 PDF that does not parse), an encrypted PDF, a PDF on a model route without PDF
-input (`openai`), or one past the limits below, is skipped. The model gets the
+input (`openai`), a video when the page reader is not configured, fails,
+times out after 90 seconds or describes nothing ("video could not be
+described"), or one past the limits below, is skipped. The model gets the
 name, type, size and reason of each skipped file and says so when it matters.
 The agent logs one `request input skipped` line per skipped file of the
 request, with the type, size and reason but not the name.
@@ -23,13 +32,14 @@ One set of limits applies to the request's files and the thread's files
 alike. The request's files go first, then the thread's: the first message's,
 then the newest.
 
-| Limit                         | Value                                            | Why                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ----------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Attachment tokens per request | a third of the model's context (`contextTokens`) | The context window runs out first. The context budget also reserves the tool schemas, output and rules and keeps the current request whole, so a larger share would make the request not fit. Counted over the files this request adds: text at 3 characters per token, an image at 1,600 tokens, a PDF page at 3,000. Earlier files leave the prompt with their turns when the context budget drops history. |
-| Bytes per task                | 20 MB                                            | A model request may have 32 MiB and base64 adds a third. The adapter downloads every file of the task again on each input check, about once a minute during a run and on delivery and result reads. Counted over every file the task holds, across conversation restarts and model changes.                                                                                                                   |
-| Files per task                | 20                                               | The model request takes 20 images, and each input check makes several Slack calls per file. Counted like the bytes.                                                                                                                                                                                                                                                                                           |
-| One image                     | 3.5 MB                                           | The provider takes 5 MB per image; 3.5 MB keeps its base64 form under that.                                                                                                                                                                                                                                                                                                                                   |
-| One PDF                       | no own cap                                       | The tokens and bytes bound it: about 13 pages fit at 120k context. It counts as one page until it is downloaded; then its pages take the tokens left, and those of files after it in the order above, which are then skipped; if they still do not fit, the PDF is skipped with "too many pages for one request". A PDF of more than 100 pages, the provider's limit, is skipped with "more than 100 pages".  |
+| Limit                         | Value                                            | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ----------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Attachment tokens per request | a third of the model's context (`contextTokens`) | The context window runs out first. The context budget also reserves the tool schemas, output and rules and keeps the current request whole, so a larger share would make the request not fit. Counted over the files this request adds: text at 3 characters per token, an image at 1,600 tokens, a PDF page at 3,000, a video's description at 3 characters per token (4,000 tokens, the longest description, until it is described). Earlier files leave the prompt with their turns when the context budget drops history. |
+| Bytes per task                | 20 MB                                            | A model request may have 32 MiB and base64 adds a third. The adapter downloads every file of the task again on each input check, about once a minute during a run and on delivery and result reads. Counted over every file the task holds, across conversation restarts and model changes.                                                                                                                                                                                                                                   |
+| Files per task                | 20                                               | The model request takes 20 images, and each input check makes several Slack calls per file. Counted like the bytes.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| One image                     | 3.5 MB                                           | The provider takes 5 MB per image; 3.5 MB keeps its base64 form under that.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| One video                     | 15 MB                                            | The reader gets the video inline, and base64 adds a third, so its request stays at about 20 MB. A video takes most of the task's 20 MB, which the adapter downloads again on each input check.                                                                                                                                                                                                                                                                                                                                |
+| One PDF                       | no own cap                                       | The tokens and bytes bound it: about 13 pages fit at 120k context. It counts as one page until it is downloaded; then its pages take the tokens left, and those of files after it in the order above, which are then skipped; if they still do not fit, the PDF is skipped with "too many pages for one request". A PDF of more than 100 pages, the provider's limit, is skipped with "more than 100 pages".                                                                                                                  |
 
 A text file has no cap of its own: the token and byte limits bound it. A file
 over the token limit is skipped with "attachment limit for one request

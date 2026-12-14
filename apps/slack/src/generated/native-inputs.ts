@@ -18,6 +18,9 @@ export const NATIVE_INPUT_BYTES = 20_000_000;
 export const NATIVE_IMAGE_BYTES = 3_500_000;
 export const NATIVE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 export const NATIVE_PDF_PAGE_TOKENS = 3000;
+export const NATIVE_VIDEO_BYTES = 15_000_000;
+export const NATIVE_VIDEO_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'];
+export const NATIVE_VIDEO_DESCRIPTION_CHARS = 12_000;
 
 export const isNativeTextType = (mime: string) =>
   mime.startsWith('text/') ||
@@ -28,7 +31,9 @@ export const nativeInputBytes = (mime: string) =>
     ? NATIVE_INPUT_BYTES
     : NATIVE_IMAGE_TYPES.includes(mime)
       ? NATIVE_IMAGE_BYTES
-      : 0;
+      : NATIVE_VIDEO_TYPES.includes(mime)
+        ? NATIVE_VIDEO_BYTES
+        : 0;
 
 export function ineligibleInput(file: SlackFileDescriptorDto): string | null {
   const limit = nativeInputBytes(file.mime);

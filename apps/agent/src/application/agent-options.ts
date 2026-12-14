@@ -8,6 +8,7 @@ import type { MastraCompositeStore } from '@mastra/core/storage';
 import type { createReadServiceTools } from '../mastra/tools/read-services.js';
 import type { IntakeRequest } from '../contracts/dto.js';
 import type { NativeInputClient } from '../integrations/slack/input-client.js';
+import type { VideoReader } from '../mastra/runtime/native-inputs.js';
 import type {
   NativeMessageClient,
   SlackReadIdentity,
@@ -28,6 +29,7 @@ export interface NativeAgentOptions {
   mcp?: ReturnType<typeof import('./bindings/mcp.js').nativeMcpBinding>;
   /** Credential-owning adapter closure. No model-driven fetch. */
   inputs?: NativeInputClient;
+  videoReader?: VideoReader;
   /** Reads the request's own thread through the adapter. */
   messages?: Pick<NativeMessageClient, 'thread'>;
   /** The run's status line. The request's message and author let the adapter

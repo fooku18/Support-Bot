@@ -1,7 +1,9 @@
-"""Reproducible non-secret fixture pixels and PDFs; facts are absent from filenames/prompts."""
+"""Reproducible non-secret fixture pixels, PDFs and a video; facts are absent from filenames/prompts."""
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 import hashlib
+import subprocess
+import tempfile
 import zlib
 root = Path(__file__).parent
 font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 36)
@@ -10,6 +12,9 @@ for name, text in [('panel', 'Sensor: KESTREL\nPressure: 73 kPa\nStatus: AMBER')
     ImageDraw.Draw(im).multiline_text((40, 45), text, font=font, fill='black', spacing=20)
     im.save(root / (name + '.png'))
     if name == 'scan': im.save(root / 'scanned.pdf', 'PDF', resolution=100)
+with tempfile.TemporaryDirectory() as tmp:
+    im = Image.new('RGB', (640, 240), 'white'); ImageDraw.Draw(im).multiline_text((40, 50), 'Door panel\nGate code: OSPREY-63', font=font, fill='black', spacing=20); im.save(tmp + '/frame.png')
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-loop', '1', '-framerate', '1', '-i', tmp + '/frame.png', '-t', '3', '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', '-bsf:v', 'filter_units=remove_types=6', '-fflags', '+bitexact', '-map_metadata', '-1', '-movflags', '+faststart', str(root / 'gate.mp4')], check=True)
 # A small deterministic text PDF, separate from the scanned-page path.
 def pdf(content, extra=[], trailer=b''):
     objects = [b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>', b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 240] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', b'<< /Length '+str(len(content)).encode()+b' >>\nstream\n'+content+b'\nendstream', *extra]

@@ -43,7 +43,7 @@ import {
   nativeInputDescriptors,
   NATIVE_INPUT_VERSION,
   NATIVE_PDF_PAGE_TOKENS,
-  type NativeInputReceipt,
+  NATIVE_VIDEO_TYPES,
 } from '../domain/files/native-inputs.js';
 import {
   selectInputs,
@@ -63,6 +63,8 @@ import {
   nativeInputParts,
   NativeInputSkip,
   pdfPages,
+  videoDescription,
+  type ShownInput,
 } from '../mastra/runtime/native-inputs.js';
 import {
   coordinatorAdminSnapshot,
@@ -1418,7 +1420,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const own = r.accepted.files ?? [];
       const attachments = thread.attachments ?? [];
       const skipped = 'prompt' in input ? [...(input.skipped ?? [])] : [];
-      const shown: Array<{ bytes: Buffer; receipt: NativeInputReceipt }> = [];
+      const shown: ShownInput[] = [];
       if (options.inputs && (own.length || attachments.length) && 'prompt' in input) {
         // Return the admitted handle before downloading. Cancellation and drain
         // cover acquisition too. An ambiguous read is never replayed on this run.
@@ -1472,14 +1474,22 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ? requester
             : { ...requester, messageTs: file.sourceTs, userId, authorBotId: botId };
           try {
+            if (NATIVE_VIDEO_TYPES.includes(file.mime) && !options.videoReader)
+              throw new NativeInputSkip('video could not be described');
             if (!mine) await authorizeInputSource(r, identity);
             const bytes = await options.inputs.acquire(requester, file, signal.signal, identity);
             const sha256 = createHash('sha256').update(bytes).digest('hex');
             if (!mine) await authorizeInputSource(r, identity);
-            const input = { bytes, receipt: { identity, file, sha256 } };
+            const description = NATIVE_VIDEO_TYPES.includes(file.mime)
+              ? await videoDescription(options.videoReader, bytes, file.mime, signal.signal)
+              : undefined;
+            const input = { bytes, receipt: { identity, file, sha256 }, description };
             const pages =
               file.mime === 'application/pdf' ? await pdfPages(bytes, signal.signal) : 1;
-            const extra = (pages - 1) * NATIVE_PDF_PAGE_TOKENS;
+            const extra =
+              description === undefined
+                ? (pages - 1) * NATIVE_PDF_PAGE_TOKENS
+                : Math.ceil(description.length / 3) - tokens;
             const later = queue.slice(i + 1).reduce((n, s) => n + s.tokens, 0);
             if (extra > spare + later) throw new NativeInputSkip('too many pages for one request');
             nativeInputParts(input, model.route);
