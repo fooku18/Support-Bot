@@ -19,6 +19,7 @@ import {
 
 export const CONFIGURE_ACTION = 'support_agent_configure_channel';
 export const CONFIGURE_CALLBACK = 'support_agent_channel_settings';
+export const OPEN_SETTINGS_ACTION = 'support_agent_open_channel_settings';
 export const SEND_FEEDBACK_ACTION = 'support_agent_send_feedback';
 export const FEEDBACK_FORM_CALLBACK = 'support_agent_feedback';
 /** Slack's limit for a plain-text input, and the stored report's. */
@@ -29,14 +30,26 @@ interface FeedbackDraft {
 }
 interface Draft {
   session: string;
+  channelName: string | null;
   model: string | null;
+  effort: string | null;
   prompt: string | null;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
   newThreads: boolean;
   keys: string[];
-  workspaceModel: string | null;
-  workspacePrompt: string | null;
+  labels: Record<string, string>;
+  efforts: string[];
+  inheritedModel: string | null;
+  inheritedEffort: string | null;
+  coding?:
+    | { kind: 'one'; value: string | null; inherited: string | null }
+    | { kind: 'split'; planning: string; coding: string };
+}
+interface Summary {
+  text: string;
+  warning: string | null;
+  settingsUrl: string | null;
 }
 interface Receipt {
   id: string;
@@ -95,72 +108,125 @@ export function splitPrompt(text: string): [string, string] {
 const plain = (text: string) => ({ type: 'plain_text' as const, text, emoji: false });
 const mrkdwn = (text: string) => ({ type: 'mrkdwn' as const, text });
 const AUTO_REPLIES_OPTION = {
-  text: plain('Answer clear follow-ups in threads I was mentioned in'),
-  // Slack limits an option description to 150 characters (views.open
-  // refuses the whole modal otherwise); the full explanation is in the
-  // modal's section text.
-  description: plain('Off also stops joined threads; mentions always work.'),
+  text: plain('Follow-ups in a thread where I was mentioned'),
+  description: plain(
+    'I answer clear follow-ups without a new mention and stay quiet during discussion.',
+  ),
   value: 'on',
 };
 const NEW_THREADS_OPTION = {
-  text: plain('Answer every new thread in this channel'),
-  description: plain('Each new top-level message starts an answer without a mention.'),
+  text: plain('New top-level messages in the channel'),
+  description: plain('For alert channels: every new message starts an answer without a mention.'),
   value: 'new_threads',
 };
+/** Slack refuses a whole view with an option text over 75 characters. */
+const OPTION_MAX = 75;
+const clip = (text: string, max = OPTION_MAX) =>
+  text.length <= max ? text : `${Array.from(text.slice(0, max - 1)).join('')}…`;
+const INHERIT = 'inherit';
 export function configureModal(draft: Draft): unknown {
   const checked = [
     ...(draft.autoReplies ? [AUTO_REPLIES_OPTION] : []),
     ...(draft.newThreads ? [NEW_THREADS_OPTION] : []),
   ];
   const [first, second] = splitPrompt(draft.prompt ?? '');
-  const option = (value: string, text = value) => ({ text: plain(text), value });
-  const keys =
-    draft.model && !draft.keys.includes(draft.model) ? [...draft.keys, draft.model] : draft.keys;
-  const models = [
-    option('inherit', 'Inherit'),
-    ...keys.map((k) => option(k, draft.keys.includes(k) ? k : `${k} (unavailable)`)),
-  ];
-  const field = (id: string, label: string, element: unknown, optional = false) => ({
+  const option = (value: string, text: string) => ({ text: plain(clip(text)), value });
+  const name = (key: string | null) =>
+    key === null ? 'deployment default' : (draft.labels[key] ?? key);
+  const select = (
+    inherited: string,
+    selected: string | null,
+    values: string[],
+    text: (v: string) => string,
+  ) => {
+    const shown = selected !== null && !values.includes(selected) ? [...values, selected] : values;
+    const options = [
+      option(INHERIT, inherited),
+      ...shown.map((v) => option(v, values.includes(v) ? text(v) : `${text(v)} (unavailable)`)),
+    ];
+    return {
+      type: 'static_select',
+      action_id: 'value',
+      options,
+      initial_option: options.find((o) => o.value === selected) ?? options[0],
+    };
+  };
+  const field = (id: string, label: string, element: unknown, hint?: string, optional = false) => ({
     type: 'input',
     block_id: id,
     label: plain(label),
     element,
     optional,
+    ...(hint ? { hint: plain(hint) } : {}),
   });
+  const coding = draft.coding;
   return {
     type: 'modal',
     callback_id: CONFIGURE_CALLBACK,
     private_metadata: draft.session,
-    title: plain('Configure channel'),
+    title: plain('Channel settings'),
     submit: plain('Save'),
     close: plain('Cancel'),
     blocks: [
       {
-        type: 'section',
-        text: plain(
-          `Changes apply to later runs. Inherited model: ${draft.workspaceModel ?? 'deployment default'}. Runs receive the channel prompt after the workspace prompt. Leave both prompt fields empty for no channel prompt. The two text parts are joined exactly (4,000 units combined). Automatic thread replies: after someone mentions me in a thread, I answer clear follow-ups there without a new mention and stay quiet during discussion. Answer every new thread: I answer each new top-level message in this channel as if I was mentioned.`,
-        ),
+        type: 'context',
+        elements: [
+          plain(
+            `Applies to later runs${draft.channelName ? ` in #${draft.channelName}` : ' in this channel'}.`,
+          ),
+        ],
       },
       field(
         'replies',
-        'Answers without a mention',
+        'When I answer',
         {
           type: 'checkboxes',
           action_id: 'value',
           options: [AUTO_REPLIES_OPTION, NEW_THREADS_OPTION],
           ...(checked.length ? { initial_options: checked } : {}),
         },
+        'I always answer when mentioned.',
         true,
       ),
-      field('model', 'Model', {
-        type: 'static_select',
-        action_id: 'value',
-        options: models,
-        initial_option: models.find((o) => o.value === draft.model) ?? models[0],
-      }),
+      field(
+        'model',
+        'Model',
+        select(`Workspace default (${name(draft.inheritedModel)})`, draft.model, draft.keys, name),
+        'A new model starts a fresh conversation in running threads.',
+      ),
+      ...(coding?.kind === 'one'
+        ? [
+            field(
+              'coding',
+              'Coding model',
+              select(`Default (${name(coding.inherited)})`, coding.value, draft.keys, name),
+              'Plans and carries out code changes.',
+            ),
+          ]
+        : coding?.kind === 'split'
+          ? [
+              {
+                type: 'section',
+                text: plain(
+                  `Coding model: ${name(coding.planning)} plans and ${name(coding.coding)} carries out code changes. They are set separately in the full settings.`,
+                ),
+              },
+            ]
+          : []),
+      field(
+        'effort',
+        'Effort',
+        select(
+          `Workspace default (${draft.inheritedEffort ?? 'provider default'})`,
+          draft.effort,
+          draft.efforts,
+          (v) => v,
+        ),
+        'Applies to every model. More effort answers slower and costs more.',
+      ),
       field(
         'part1',
-        'Prompt — first part',
+        'Instructions',
         {
           type: 'plain_text_input',
           action_id: 'value',
@@ -168,11 +234,12 @@ export function configureModal(draft: Draft): unknown {
           max_length: 3000,
           ...(first ? { initial_value: first } : {}),
         },
+        'What I should know or do in this channel. I read the workspace instructions first, then these.',
         true,
       ),
       field(
         'part2',
-        'Prompt — continued',
+        'Instructions, continued',
         {
           type: 'plain_text_input',
           action_id: 'value',
@@ -180,8 +247,55 @@ export function configureModal(draft: Draft): unknown {
           max_length: 3000,
           ...(second ? { initial_value: second } : {}),
         },
+        "Only for text beyond 3,000 characters (Slack's limit per box). Joined directly to the box above, 4,000 in total.",
         true,
       ),
+    ],
+  };
+}
+/** The private reply to `!config`: the channel's settings in one sentence, and where to change them. */
+export function configureReply(
+  grant: string,
+  summary: Summary | undefined,
+): { text: string; blocks: unknown[] } {
+  const text =
+    summary?.text ??
+    'Configure this channel. This private entry expires in 15 minutes; send !config again if it disappears.';
+  return {
+    text,
+    blocks: [
+      { type: 'section', text: plain(text) },
+      ...(summary?.warning ? [{ type: 'context', elements: [plain(`⚠ ${summary.warning}`)] }] : []),
+      {
+        type: 'actions',
+        elements: [
+          {
+            type: 'button',
+            action_id: CONFIGURE_ACTION,
+            style: 'primary',
+            text: plain('Edit settings'),
+            value: grant,
+          },
+          ...(summary?.settingsUrl
+            ? [
+                {
+                  type: 'button',
+                  action_id: OPEN_SETTINGS_ACTION,
+                  text: plain('Open full settings'),
+                  url: summary.settingsUrl,
+                },
+              ]
+            : []),
+        ],
+      },
+      {
+        type: 'context',
+        elements: [
+          plain(
+            'Tools, skills, schedules, webhooks and the budget are in the full settings. Edit settings expires in 15 minutes; send !config again if it disappears.',
+          ),
+        ],
+      },
     ],
   };
 }
@@ -266,7 +380,7 @@ export class ChannelCommandHandler {
     const command = classifyChannelCommand(event.text ?? '', installation.identity.botUserId);
     // Thread commands (`!mute`, `!unmute`, `!restart`) belong to the agent's intake.
     if (command === null || isThreadCommand(command)) return false;
-    let outcome: { kind: string; grant?: string };
+    let outcome: { kind: string; grant?: string; summary?: Summary };
     try {
       outcome = await this.client.request('execute', {
         teamId: installation.identity.teamId,
@@ -296,25 +410,14 @@ export class ChannelCommandHandler {
     }
     await ack();
     if (outcome.kind === 'configure') {
+      const reply = configureReply(outcome.grant!, outcome.summary);
       await this.privateReply(
         installation,
         event.channel,
         event.user!,
-        'Configure this channel. This private entry expires in 15 minutes; send !config again if it disappears.',
+        reply.text,
         event.thread_ts,
-        [
-          {
-            type: 'actions',
-            elements: [
-              {
-                type: 'button',
-                action_id: CONFIGURE_ACTION,
-                text: plain('Configure channel'),
-                value: outcome.grant,
-              },
-            ],
-          },
-        ],
+        reply.blocks,
       );
     } else if (outcome.kind === 'feedback') {
       await this.privateReply(
@@ -436,6 +539,7 @@ export class ChannelCommandHandler {
     if (submission) {
       const fields = b.view?.state?.values;
       const selected = (name: string) => fields?.[name]?.value?.selected_option?.value;
+      const choice = (name: string) => (selected(name) === INHERIT ? null : selected(name));
       const checked = new Set(
         (fields?.replies?.value?.selected_options ?? []).map((option) => option.value),
       );
@@ -446,7 +550,9 @@ export class ChannelCommandHandler {
             teamId: team,
             userId: actor,
             session: b.view?.private_metadata,
-            model: selected('model') === 'inherit' ? null : selected('model'),
+            model: choice('model'),
+            effort: choice('effort') ?? null,
+            ...(fields?.coding ? { coding: choice('coding') ?? null } : {}),
             part1: fields?.part1?.value?.value ?? '',
             part2: fields?.part2?.value?.value ?? '',
             autoReplies: checked.has('on'),
@@ -728,7 +834,7 @@ function joinMessage(
     `${inviter ? `Thanks for adding me, <@${inviter}>. ` : ''}I'm on in this channel now, and everyone here can use me.`,
     `• Mention <@${bot}> with a question. By default I also answer clear follow-ups in threads where I was mentioned.`,
     `• <@${bot}> \`!help\` lists the tools this channel has and the ones it is missing.`,
-    `• <@${bot}> \`!config\` changes the model, the channel prompt and when I answer without a mention.`,
+    `• <@${bot}> \`!config\` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.`,
     `• Tools are assigned in the ${settings}.`,
   ].join('\n');
 }

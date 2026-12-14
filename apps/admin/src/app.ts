@@ -724,6 +724,12 @@ export function createApp(deps: AppDeps): AdminApp {
     () => config.models?.keys ?? null,
     Date.now,
     config.publicUrl,
+    () => ({
+      defaultKey: config.models?.defaultKey ?? null,
+      labels: Object.fromEntries(
+        (config.models?.entries ?? []).flatMap(({ key, label }) => (label ? [[key, label]] : [])),
+      ),
+    }),
   );
 
   const internal = async (req: Request, res: ServerResponse): Promise<void> => {
@@ -782,9 +788,17 @@ export function createApp(deps: AppDeps): AdminApp {
       }
       let result: unknown;
       switch (route) {
-        case 'execute':
-          result = await commands.execute(b as unknown as CommandSource);
+        case 'execute': {
+          const outcome = await commands.execute(b as unknown as CommandSource);
+          result =
+            outcome.kind === 'configure'
+              ? {
+                  ...outcome,
+                  summary: await commands.summary(String(b.teamId), String(b.channelId)),
+                }
+              : outcome;
           break;
+        }
         case 'open':
           result = await commands.open(
             String(b.grant),
@@ -800,6 +814,8 @@ export function createApp(deps: AppDeps): AdminApp {
             String(b.userId),
             {
               model: b.model,
+              effort: b.effort,
+              coding: b.coding,
               part1: b.part1,
               part2: b.part2,
               autoReplies: b.autoReplies,

@@ -5,6 +5,7 @@ import {
   ChannelCommandHandler,
   CommandClient,
   configureModal,
+  configureReply,
   CONFIGURE_CALLBACK,
   CONFIGURE_ACTION,
   CommandError,
@@ -53,33 +54,100 @@ function setup() {
 }
 const draft = {
   session: 'session-id',
+  channelName: 'general',
   model: null,
+  effort: null,
   prompt: null,
   autoReplies: true,
   newThreads: false,
   keys: ['sonnet', 'opus'],
-  workspaceModel: 'opus',
-  workspacePrompt: 'default',
+  labels: { sonnet: 'Claude Sonnet', opus: 'Claude Opus' },
+  efforts: ['low', 'medium', 'high'],
+  inheritedModel: 'opus',
+  inheritedEffort: null,
 };
 describe('private Configure and deterministic routing', () => {
-  it('offers prompt text without a separate mode and says it follows the workspace prompt', () => {
-    const modal = configureModal(draft) as {
-      blocks: Array<{
-        block_id?: string;
-        text?: { text: string };
-        element?: { initial_value?: string };
-      }>;
+  type Block = {
+    block_id?: string;
+    type?: string;
+    text?: { text: string };
+    hint?: { text: string };
+    element?: {
+      initial_value?: string;
+      options?: Array<{ value: string; text: { text: string } }>;
+      initial_option?: { value: string };
     };
-    expect(modal.blocks.filter((b) => b.block_id).map((b) => b.block_id)).toEqual([
+  };
+  const blocksOf = (value: Parameters<typeof configureModal>[0]) =>
+    (configureModal(value) as { blocks: Block[] }).blocks;
+  it('offers triggers, model, effort and instructions with catalog labels and the inherited values', () => {
+    const blocks = blocksOf(draft);
+    expect(blocks.filter((b) => b.block_id).map((b) => b.block_id)).toEqual([
       'replies',
       'model',
+      'effort',
       'part1',
       'part2',
     ]);
-    expect(modal.blocks[0]?.text?.text).toContain('the channel prompt after the workspace prompt');
-    expect(
-      modal.blocks.find((b) => b.block_id === 'part1')?.element?.initial_value,
-    ).toBeUndefined();
+    const model = blocks.find((b) => b.block_id === 'model')!.element!;
+    expect(model.options?.map((o) => o.text.text)).toEqual([
+      'Workspace default (Claude Opus)',
+      'Claude Sonnet',
+      'Claude Opus',
+    ]);
+    expect(model.initial_option?.value).toBe('inherit');
+    const effort = blocks.find((b) => b.block_id === 'effort')!.element!;
+    expect(effort.options?.map((o) => o.value)).toEqual(['inherit', 'low', 'medium', 'high']);
+    expect(effort.options?.[0]?.text.text).toBe('Workspace default (provider default)');
+    expect(blocks.find((b) => b.block_id === 'part1')?.hint?.text).toContain(
+      'workspace instructions first',
+    );
+    expect(blocks.find((b) => b.block_id === 'part1')?.element?.initial_value).toBeUndefined();
+  });
+
+  it('offers one coding model where the channel can code, and keeps separate ones read-only', () => {
+    const one = blocksOf({
+      ...draft,
+      coding: { kind: 'one', value: 'opus', inherited: 'sonnet' },
+    });
+    const coding = one.find((b) => b.block_id === 'coding')!.element!;
+    expect(coding.options?.[0]?.text.text).toBe('Default (Claude Sonnet)');
+    expect(coding.initial_option?.value).toBe('opus');
+    const split = blocksOf({
+      ...draft,
+      coding: { kind: 'split', planning: 'opus', coding: 'sonnet' },
+    });
+    expect(split.some((b) => b.block_id === 'coding')).toBe(false);
+    expect(split.find((b) => b.type === 'section')?.text?.text).toBe(
+      'Coding model: Claude Opus plans and Claude Sonnet carries out code changes. They are set separately in the full settings.',
+    );
+    expect(blocksOf(draft).some((b) => b.type === 'section')).toBe(false);
+  });
+
+  it('replies to !config with the summary, a warning only when needed, and the full settings link', () => {
+    const reply = configureReply('grant-id', {
+      text: 'In #general I answer mentions.',
+      warning: '1 tool is not working: Jira',
+      settingsUrl: 'https://settings.example.com/workspaces/T1/channels/C1/settings',
+    });
+    expect(reply.text).toBe('In #general I answer mentions.');
+    expect(JSON.stringify(reply.blocks)).toContain('⚠ 1 tool is not working: Jira');
+    const actions = reply.blocks.find((b) => (b as { type: string }).type === 'actions') as {
+      elements: Array<{ action_id: string; value?: string; url?: string }>;
+    };
+    expect(actions.elements).toEqual([
+      expect.objectContaining({ action_id: CONFIGURE_ACTION, value: 'grant-id', style: 'primary' }),
+      expect.objectContaining({
+        url: 'https://settings.example.com/workspaces/T1/channels/C1/settings',
+      }),
+    ]);
+    const plainReply = configureReply('grant-id', {
+      text: 'Here I answer mentions.',
+      warning: null,
+      settingsUrl: null,
+    });
+    expect(JSON.stringify(plainReply.blocks)).not.toContain('⚠');
+    expect(JSON.stringify(plainReply.blocks)).not.toContain('"url"');
   });
 
   it('shows "Automatic thread replies" checked by default and unchecked when saved off', () => {
@@ -95,7 +163,7 @@ describe('private Configure and deterministic routing', () => {
       }>;
     };
     const on = (configureModal(draft) as Modal).blocks.find((b) => b.block_id === 'replies')!;
-    expect(on.label?.text).toBe('Answers without a mention');
+    expect(on.label?.text).toBe('When I answer');
     expect(on.element?.type).toBe('checkboxes');
     expect(on.element?.initial_options?.map((o) => o.value)).toEqual(['on']);
     expect(on.element?.options?.map((o) => o.value)).toEqual(['on', 'new_threads']);
@@ -137,6 +205,7 @@ describe('private Configure and deterministic routing', () => {
         walk(value, path);
       }
     };
+    const long = 'L'.repeat(48);
     for (const autoReplies of [true, false])
       walk(
         configureModal({
@@ -145,6 +214,11 @@ describe('private Configure and deterministic routing', () => {
           newThreads: autoReplies,
           prompt: 'p'.repeat(4000),
           keys: ['sonnet', 'opus'],
+          labels: { sonnet: long, opus: long },
+          model: 'retired',
+          coding: autoReplies
+            ? { kind: 'one', value: 'retired', inherited: 'opus' }
+            : { kind: 'split', planning: 'opus', coding: 'sonnet' },
         }),
         '',
       );
