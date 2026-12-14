@@ -266,6 +266,31 @@ describe('cost ledger client', () => {
     expect(unreachable.lines.join('\n')).toContain('admin unreachable');
   });
 
+  it('keeps rows and never sends the token on when the admin redirects', async () => {
+    const seen: string[] = [];
+    const elsewhere = createServer((req, res) => {
+      seen.push(String(req.headers.authorization));
+      res.end();
+    });
+    const admin = createServer((req, res) => {
+      req.resume();
+      const { port } = elsewhere.address() as AddressInfo;
+      res.writeHead(307, { location: `http://127.0.0.1:${port}/internal/costs` }).end();
+    });
+    for (const server of [elsewhere, admin]) {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    }
+    const { ledger, lines } = ledgerFor(
+      `http://127.0.0.1:${(admin.address() as AddressInfo).port}`,
+    );
+    ledger.recordRequest(RUN, OBSERVATION);
+    await ledger.flush();
+    expect(ledger.pending).toBe(1);
+    expect(lines.join('\n')).toContain('admin answered HTTP 307');
+    expect(seen).toEqual([]);
+  });
+
   it('flushes on close despite a running backoff, and stops its timer', async () => {
     let up = false;
     const admin = await fakeAdmin(() => (up ? 204 : 503));

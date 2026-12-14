@@ -53,7 +53,7 @@ export function createAdminConfigSync(options: {
     let response: Response;
     try {
       signal.throwIfAborted();
-      response = await adminRequest(options, '/internal/config', {
+      response = await adminRequest({ ...options, adminUrl: base.href }, '/internal/config', {
         headers: accepted ? { 'if-none-match': `"${accepted.adminHash}"` } : {},
         signal,
       });
