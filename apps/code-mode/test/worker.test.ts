@@ -137,6 +137,58 @@ describe('code-mode worker', () => {
     });
   });
 
+  it('lets a script bind the names the console shim uses', async () => {
+    const { base } = await worker();
+    for (const [program, result] of [
+      [`const Object = { n: 1 }; return Object.n;`, 1],
+      [`const globalThis = { n: 2 }; return globalThis.n;`, 2],
+      [`const console = { n: 3 }; return console.n;`, 3],
+      [`const JSON = 4, String = 5; console.log({ a: 1 }, 'b'); return JSON + String;`, 9],
+    ] as const) {
+      const c = await client(base);
+      c.start(program);
+      expect((await c.next('done')).outcome).toMatchObject({ success: true, result });
+    }
+  });
+
+  it('reports a syntax error at the column of the program itself', async () => {
+    const { base } = await worker();
+    const c = await client(base);
+    c.start(`return 1 +;`);
+    const { outcome } = await c.next('done');
+    expect(outcome).toMatchObject({ success: false, error: { name: 'SyntaxError' } });
+    // The program's first line is line 2 of Mastra's wrapper.
+    expect((outcome as { error: { message: string } }).error.message).toContain(':2:10:');
+  });
+
+  it('drops a refused upgrade whose client never closes its side', async () => {
+    const { worker: w, base } = await worker();
+    const [host, port] = base.split(':');
+    // A client that keeps its side open after the worker's FIN.
+    const raw = net.connect({ port: Number(port), host: host!, allowHalfOpen: true });
+    await once(raw, 'connect');
+    raw.write(
+      'GET /v2/run HTTP/1.1\r\nHost: worker\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+    );
+    let response = '';
+    raw.on('data', (chunk) => (response += chunk));
+    try {
+      await until(() => response.includes('\r\n\r\n'));
+      expect(response).toMatch(/^HTTP\/1\.1 404 /);
+      // The worker closes the socket itself; `close` finishes within its grace.
+      const began = Date.now();
+      const done = await Promise.race([
+        w.close(500).then(() => 'closed'),
+        new Promise((resolve) => setTimeout(resolve, 3000, 'hung')),
+      ]);
+      expect(done).toBe('closed');
+      expect(Date.now() - began).toBeLessThan(1500);
+    } finally {
+      raw.destroy();
+    }
+  });
+
   it('rejects a call the agent refuses inside the script', async () => {
     const { base } = await worker();
     const c = await client(base);

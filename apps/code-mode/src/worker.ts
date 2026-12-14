@@ -56,8 +56,20 @@ export interface CodeModeWorker {
   close(graceMs?: number): Promise<void>;
 }
 
+/** How long a closing connection may wait for the agent's close frame, and a
+ * refused upgrade for its response to be written. */
+const CLOSE_GRACE_MS = 1000;
+
+/** Answers a refused upgrade and destroys the socket once the answer is out
+ * (or after `CLOSE_GRACE_MS` if it stalls): a client that never closes its
+ * side must not hold the socket, or `close()`, open. */
 function rejectUpgrade(socket: Duplex, status: number, text: string) {
-  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  if (!socket.writable) return void socket.destroy();
+  const timer = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS).unref();
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => {
+    clearTimeout(timer);
+    socket.destroy();
+  });
 }
 
 /** The line Mastra's log collector appends when it drops logs past its cap. */
@@ -74,8 +86,28 @@ const LOG_ESCAPE = '\u0001';
  * explicit truncation flag. Escaping adds a byte to a line the collector
  * counts; the line's JSON in the output costs more than that, so a cut at the
  * worker's cap still means the output bound is exceeded.
+ *
+ * The shim shares the script's scope, so it names no binding of its own: it
+ * reaches the global object through `this` (an arrow function's `this` is the
+ * script's, which no declaration can shadow) and takes what it calls as
+ * arguments. A script may then declare `Object`, `globalThis` or `console`.
  */
-const CONSOLE_SHIM = `globalThis.console=((c,m,e)=>{const j=(v)=>{try{return JSON.stringify(v)}catch{return String(v)}};const f=(...a)=>{const t=a.map((v)=>typeof v==='string'?v:j(v)).join(' ');c.log(t===m||t.startsWith(e)?e+t:t)};return Object.freeze({log:f,info:f,warn:f,error:f})})(globalThis.console,${JSON.stringify(LOG_TRUNCATION_MARKER)},${JSON.stringify(LOG_ESCAPE)});`;
+const CONSOLE_SHIM = `this.console=((s,S,F,c,m,e)=>{const j=(v)=>{try{return s(v)}catch{return S(v)}};const f=(...a)=>{const t=a.map((v)=>typeof v==='string'?v:j(v)).join(' ');c.log(t===m||t.startsWith(e)?e+t:t)};return F({log:f,info:f,warn:f,error:f})})(this.JSON.stringify,this.String,this.Object.freeze,this.console,${JSON.stringify(LOG_TRUNCATION_MARKER)},${JSON.stringify(LOG_ESCAPE)});`;
+
+/** Mastra's message for a program that does not compile: its positions are
+ * esbuild's, `<stdin>:<line>:<column>:` of its wrapper, whose line 2 starts
+ * with the shim. */
+const COMPILE_ERROR = /^Transform failed with /;
+
+/** A compile error's message with first-line columns of the program itself. */
+function programPositions(message: string) {
+  if (!COMPILE_ERROR.test(message)) return message;
+  return message.replace(/<stdin>:2:(\d+):/g, (whole, column: string) =>
+    Number(column) >= CONSOLE_SHIM.length
+      ? `<stdin>:2:${Number(column) - CONSOLE_SHIM.length}:`
+      : whole,
+  );
+}
 
 /** The script's own log lines, and whether the collector cut them. */
 function scriptLogs(logs: string[] | undefined) {
@@ -92,9 +124,6 @@ class StoppedError extends Error {
     super('Code Mode run stopped');
   }
 }
-
-/** How long a closing connection may wait for the agent's close frame. */
-const CLOSE_GRACE_MS = 1000;
 
 const callError = (message: string) => Object.assign(new Error(message), { name: 'RangeError' });
 
@@ -227,6 +256,11 @@ function serveRun(
         },
       };
     }
+    if (!outcome.success && outcome.error?.name === 'SyntaxError')
+      outcome = {
+        ...outcome,
+        error: { ...outcome.error, message: programPositions(outcome.error.message) },
+      };
     const { truncated, logs } = scriptLogs(outcome.logs);
     if (logs) outcome = { ...outcome, logs };
     // Logs the worker cut at its own cap exceed the output bound on their own.
