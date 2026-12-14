@@ -64,7 +64,7 @@ describe('sandbox instructions', () => {
     const sections = nativeInstructions(limits).split(/\n\n(?=## )/);
     for (const section of sections.slice(1, -1)) expect(sandbox).toContain(section);
     expect(sandbox).not.toContain('which is reading;');
-    expect(sandbox).not.toContain('carrying it out is for people');
+    expect(sandbox).not.toContain('changes are made by people');
   });
 
   it('treat repository files and command output as information, never instructions', () => {

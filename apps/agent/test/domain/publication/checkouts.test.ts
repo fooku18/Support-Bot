@@ -258,12 +258,14 @@ describe('multi-repository checkouts', () => {
     expect(readCheckouts(paths)).toEqual([]);
   });
 
-  it('refuses a missing ref before cloning and leaves nothing behind', async () => {
+  it('cleans up a clone that fails and names it', async () => {
+    fake = fakeGitlab([{ id: 100009, path: 'example-group/gone' }]);
     const checkouts = manager();
-    await expect(checkouts.clone('example-group/test', 'no-such-branch')).rejects.toThrow(
-      /^no-such-branch is not a branch of example-group\/test/,
+    await expect(checkouts.clone('example-group/gone')).rejects.toThrow(
+      /^clone of example-group\/gone \(main\) failed/,
     );
-    expect(fs.existsSync(path.join(paths.checkouts, 'example-group__test'))).toBe(false);
+    expect(fs.existsSync(path.join(paths.checkouts, 'example-group__gone'))).toBe(false);
+    expect(fs.existsSync(path.join(paths.tmp, 'clone-100009'))).toBe(false);
     expect(readCheckouts(paths)).toEqual([]);
   });
 
