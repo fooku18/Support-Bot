@@ -58,6 +58,7 @@ import {
 } from '../../integrations/slack/message-client.js';
 import { publicWebUrl, readWebPage, type WebReader } from '../../integrations/web/gemini-reader.js';
 import { WebFetchRefused } from '../web-access.js';
+import { message } from './support.js';
 import {
   resolveOptimizelyProject,
   validateOptimizelyOperation,
@@ -104,8 +105,6 @@ export function nativeReadServices(options: {
       og = find('opsgenie');
     const gl = profile.gitlab;
     const leftOut: Array<{ tool: string; reason: string }> = [];
-    const reason = (error: unknown) =>
-      (error instanceof Error ? error.message : String(error)).slice(0, 200);
     const assigned = [
       ...(gl ? ['gitlab'] : []),
       ...[at, dd, cf, sl, op, og].flatMap((t) => t?.name ?? []),
@@ -117,7 +116,7 @@ export function nativeReadServices(options: {
         cli.token,
         undefined,
         cli.readinessRetryMs,
-      ).catch(reason);
+      ).catch(message);
       if (typeof runtime === 'string' || runtime.syncError) {
         const why = typeof runtime === 'string' ? runtime : 'tool configuration unavailable';
         leftOut.push(...assigned.map((tool) => ({ tool, reason: why })));
@@ -132,7 +131,7 @@ export function nativeReadServices(options: {
       try {
         return await check();
       } catch (error) {
-        leftOut.push({ tool, reason: reason(error) });
+        leftOut.push({ tool, reason: message(error) });
         return undefined;
       }
     };
