@@ -8,6 +8,7 @@ import {
   NATIVE_VIDEO_TYPES,
   type NativeInputReceipt,
 } from '../../domain/files/native-inputs.js';
+import { WebReadError } from '../../integrations/web/gemini-reader.js';
 
 export class NativeInputSkip extends Error {}
 
@@ -20,12 +21,14 @@ export async function videoDescription(
   signal: AbortSignal,
 ): Promise<string> {
   let text = '';
+  let reason = 'video could not be described';
   try {
     if (reader) text = (await reader(video, mimeType, signal)).trim();
-  } catch {
+  } catch (error) {
     signal.throwIfAborted();
+    if (error instanceof WebReadError) reason += `: ${error.message}`;
   }
-  if (!text) throw new NativeInputSkip('video could not be described');
+  if (!text) throw new NativeInputSkip(reason);
   return text.slice(0, NATIVE_VIDEO_DESCRIPTION_CHARS);
 }
 

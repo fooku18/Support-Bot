@@ -9,6 +9,7 @@ import {
   type VideoReader,
 } from '../../src/mastra/runtime/native-inputs.js';
 import type { NativeInputReceipt } from '../../src/domain/files/native-inputs.js';
+import { WebReadError } from '../../src/integrations/web/gemini-reader.js';
 import { pdfWithPages } from '../pdf-fixture.js';
 
 const fixture = (name: string) =>
@@ -105,6 +106,18 @@ describe('video inputs', () => {
     };
     expect(await describeClip(reader)).toBe('0:01 the screen shows "Gate code: OSPREY-63".');
     expect(seen).toEqual([['clip', 'video/mp4']]);
+  });
+
+  it('names the reader error in the skip reason', async () => {
+    await expect(
+      describeClip(async () => {
+        throw new WebReadError('the video reader refused the request (HTTP 413)');
+      }),
+    ).rejects.toThrow(
+      new NativeInputSkip(
+        'video could not be described: the video reader refused the request (HTTP 413)',
+      ),
+    );
   });
 
   it('cuts an over-long answer to 12,000 characters', async () => {

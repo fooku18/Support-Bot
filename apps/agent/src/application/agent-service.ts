@@ -1474,6 +1474,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ? requester
             : { ...requester, messageTs: file.sourceTs, userId, authorBotId: botId };
           try {
+            if (NATIVE_VIDEO_TYPES.includes(file.mime) && !options.videoReader)
+              throw new NativeInputSkip('video could not be described');
             if (!mine) await authorizeInputSource(r, identity);
             const bytes = await options.inputs.acquire(requester, file, signal.signal, identity);
             const sha256 = createHash('sha256').update(bytes).digest('hex');
