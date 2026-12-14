@@ -1145,7 +1145,6 @@ async function client() {
     });
   };
   const coding: CodingBinding = {
-    mode: 'sandbox',
     version: 'sandbox-2',
     publish: false,
     storageDir,

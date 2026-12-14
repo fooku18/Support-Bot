@@ -16,10 +16,8 @@ import {
 import { CheckoutManager } from '../../src/domain/publication/checkouts.js';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import { createStageLogger } from '../../src/infrastructure/logger.js';
-import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-operations.js';
-import type { GitlabNormalizedResult } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { SYNTHETIC_GIT_BROKER } from '../git-broker-fixture.js';
-import { git } from '../domain/publication/gitlab-fixtures.js';
+import { fakeGitlab, git } from '../domain/publication/gitlab-fixtures.js';
 
 const WORKSPACE = '0123456789abcdef0123456789abcdef';
 let root: string;
@@ -52,27 +50,12 @@ function remote() {
 const LONG_PATH = `group-${'a'.repeat(80)}/team-${'b'.repeat(78)}/project-${'c'.repeat(72)}`;
 
 /** Projects the fake GitLab serves, by path and by ID. */
-const PROJECTS = [
-  { id: 7, path_with_namespace: 'group/app' },
-  { id: 8, path_with_namespace: 'a/b__c' },
-  { id: 9, path_with_namespace: 'a__b/c' },
-  { id: 10, path_with_namespace: LONG_PATH },
-];
-
-const gitlab = async (validated: ValidatedGitlabArgs): Promise<GitlabNormalizedResult> => {
-  const wanted = String((validated as { project?: unknown }).project);
-  const project = PROJECTS.find((p) => String(p.id) === wanted || p.path_with_namespace === wanted);
-  return {
-    ok: project !== undefined,
-    operation: validated.kind,
-    project: wanted,
-    data: project ? { ...project, default_branch: 'main', web_url: null } : null,
-    pagination: {},
-    truncated: false,
-    warnings: [],
-    ...(project ? {} : { errorCategory: 'not_found' as never, error: 'not found' }),
-  };
-};
+const { gitlab } = fakeGitlab([
+  { id: 7, path: 'group/app' },
+  { id: 8, path: 'a/b__c' },
+  { id: 9, path: 'a__b/c' },
+  { id: 10, path: LONG_PATH },
+]);
 
 type Executable = { execute(args: unknown, context: unknown): Promise<unknown> };
 

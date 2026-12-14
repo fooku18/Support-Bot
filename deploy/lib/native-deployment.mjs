@@ -29,8 +29,7 @@ export const CODING_MODES = ['off', 'sandbox', 'publish', 'babysit', 'review'];
  * `review` is `publish` with the reviewer run before each push
  * (`CODING_REVIEW=advise`).
  */
-export const usesSandbox = (mode) =>
-  mode === 'sandbox' || mode === 'publish' || mode === 'babysit' || mode === 'review';
+export const usesSandbox = (mode) => mode !== 'off';
 /** The fix runs a babysit test stack allows per watch. */
 export const BABYSIT_FIX_ATTEMPTS = 1;
 export function readCodingMode(dir) {
@@ -43,7 +42,7 @@ export function readCodingMode(dir) {
 }
 export function writeCodingMode(dir, mode) {
   if (!CODING_MODES.includes(mode))
-    throw new Error('--coding-mode must be off, sandbox, publish, babysit or review');
+    throw new Error(`--coding-mode must be one of ${CODING_MODES.join(', ')}`);
   fs.writeFileSync(path.join(dir, CODING_MODE_FILE), `${mode}\n`, { mode: 0o644 });
 }
 /** The recorded model mode of a test instance, or null before the first start. */
@@ -150,7 +149,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
   if (!file) throw new Error('--env-file is required');
   if (!MODEL_MODES.includes(modelMode)) throw new Error('--model-mode must be stub or gateway');
   if (!CODING_MODES.includes(codingMode))
-    throw new Error('--coding-mode must be off, sandbox, publish, babysit or review');
+    throw new Error(`--coding-mode must be one of ${CODING_MODES.join(', ')}`);
   const envFile = path.resolve(file),
     env = readEnvFile(envFile);
   const socketMode = env.SLACK_SOCKET_MODE?.trim() || 'on';

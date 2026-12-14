@@ -379,7 +379,6 @@ describe('inspection application boundaries', () => {
     const off = await serviceFixture().service.inspect(runId, 'UOWNER', owner);
     expect(new Set(Object.keys(off))).toEqual(new Set(ANSWER_ONLY_INSPECTION_KEYS));
     const coding = {
-      mode: 'sandbox' as const,
       version: 'synthetic-1',
       publish: false,
       prepare: async () => undefined,

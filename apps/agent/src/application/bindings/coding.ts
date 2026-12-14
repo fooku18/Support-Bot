@@ -57,8 +57,6 @@ const GITLAB_TIMEOUT_MS = 30_000;
 const GITLAB_UPLOAD_TIMEOUT_MS = 180_000;
 
 export interface CodingBinding {
-  /** Coding develops in the thread's sandbox. */
-  mode: 'sandbox';
   /** `CODING_PUBLISH=on`: the `publish` tool and its receipts. */
   publish: boolean;
   review?: boolean;
@@ -295,7 +293,7 @@ export function nativeCoding(options: {
   workspaceTtlDays: number;
   /** The process's sandbox lifecycle. */
   sandbox: SandboxRuntime;
-  /** `CODING_PUBLISH=on`; only with `sandbox`. */
+  /** `CODING_PUBLISH=on`. */
   publish?: boolean;
   /** `CI_FIX_MAX_ATTEMPTS`: the pipeline watch's repair budget; above 0 only with `publish`. */
   ciFixMaxAttempts?: number;
@@ -409,7 +407,6 @@ export function nativeCoding(options: {
       }
     : undefined;
   return {
-    mode: 'sandbox',
     // Publication changes the tool list and the instructions: its own version;
     // draft merge requests change what publish answers.
     version: sandboxVersion(publish, draft !== undefined),

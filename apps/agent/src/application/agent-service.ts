@@ -979,7 +979,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let coding:
       | {
           tools: ToolsInput;
-          confirmed?(): boolean;
+          confirmed(): boolean;
           rules?: RulesMessage;
         }
       | undefined;
@@ -1269,7 +1269,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const budget = () =>
       outputBudget(
         options.limits,
-        !coding ? 'answer' : coding.confirmed?.() ? 'sandbox' : 'plan',
+        !coding ? 'answer' : coding.confirmed() ? 'sandbox' : 'plan',
         modelBinding.selection,
       );
     const citationIds = new Set<string>();
@@ -1321,7 +1321,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ? { webSearch: { authorize: () => guard('webSearch') } }
             : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
               // under the run's coding authority; web fetch stays an assigned read.
-              coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
+              coding && modelOffersWebSearch(cfg, r.accepted)
               ? { webSearch: { authorize: () => guard('gitlab') } }
               : {}),
       instructions,
@@ -1433,7 +1433,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         'answer' in input ? input.answer : undefined,
       );
       admitted = true;
-      if (coding && codingContext && options.coding?.mode === 'sandbox' && ciWatch) {
+      if (coding && codingContext && ciWatch) {
         // A Create MR click is the requester's own request, not its answer run's
         // child: that run may have been read-only and recorded none.
         const parentRunId =
@@ -3185,8 +3185,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     db: Pick<PoolClient, 'query'> = options.pool,
   ): Promise<'change_unavailable' | 'change_already_started' | null> {
     if (
-      options.coding?.mode !== 'sandbox' ||
-      !options.coding.publish ||
+      !options.coding?.publish ||
       !coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId).tools.some(
         (tool) => tool.kind === 'gitlab' && tool.ready,
       )

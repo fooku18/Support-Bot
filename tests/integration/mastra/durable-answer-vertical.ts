@@ -103,6 +103,7 @@ import {
 import { nativeReadServices } from '../../../apps/agent/src/application/bindings/read-services.js';
 import { discoveryScenario, discoveryState, discoveryReply } from './native-discovery-scenario.js';
 import { SYNTHETIC_GIT_BROKER } from '../../../apps/agent/test/git-broker-fixture.js';
+import { fakeGitlab } from '../../../apps/agent/test/domain/publication/gitlab-fixtures.js';
 
 const root = process.env.NATIVE_TEST_ROOT;
 if (!root || !path.isAbsolute(root)) throw new Error('Explicit owned native fixture required');
@@ -181,7 +182,7 @@ const progressStatuses: Array<{
 }> = [];
 const progressRouteRootTs = `${baseTs}.100066`;
 /** A progress run whose coding store is a file: the binding fails, the answer does not. */
-const brokenStoreRootTs = `${baseTs}.100065`;
+const brokenStoreRootTs = `${baseTs}.100068`;
 let truncateNext = false;
 let failServicesOnce = false;
 let lengthScript: ('length' | 'load' | 'read' | 'ask' | 'hold')[] = [];
@@ -972,21 +973,7 @@ const codingContext = async ({ authorize }: { authorize(): Promise<void> }) => {
     gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
     redact: (text: string) => text,
     log: { info() {}, warn() {}, error() {} },
-    gitlab: async (validated: { kind: string }) =>
-      ({
-        ok: true,
-        operation: validated.kind,
-        project: 'synthetic/project',
-        data: {
-          id: 7115,
-          path_with_namespace: 'synthetic/project',
-          default_branch: 'main',
-          web_url: null,
-        },
-        pagination: {},
-        truncated: false,
-        warnings: [],
-      }) as never,
+    gitlab: fakeGitlab([{ id: 7115, path: 'synthetic/project' }]).gitlab,
   };
 };
 const stopDir = path.join(root, 'requester-controls');
@@ -1015,7 +1002,6 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   ...(['interrupt', 'inspect-interrupted'].includes(phase)
     ? {
         coding: {
-          mode: 'sandbox' as const,
           version: 'crash-fixture',
           publish: false,
           storageDir: root + '/crash-store',
@@ -1041,7 +1027,6 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           });
         },
         coding: {
-          mode: 'sandbox' as const,
           publish: false,
           version: 'progress-fixture',
           storageDir: `${root}/progress-store`,
@@ -1102,7 +1087,6 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           },
         },
         coding: {
-          mode: 'sandbox' as const,
           publish: true,
           version: 'stop-fixture',
           storageDir: stopDir,

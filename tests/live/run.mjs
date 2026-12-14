@@ -53,8 +53,6 @@ const QUESTION_POLLS = 4;
  * `babysit` is `publish` with a repair budget (`CI_FIX_MAX_ATTEMPTS` above 0);
  * `review` is `publish` with `CODING_REVIEW=advise`. */
 export const CODING_SCENARIO_MODES = ['sandbox', 'publish', 'babysit', 'review'];
-/** Coding modes with the sandbox tools (and the static sandbox's reset). */
-const SANDBOX_CODING_MODES = ['sandbox', 'publish', 'babysit', 'review'];
 /** Coding modes with publication. */
 const PUBLISH_CODING_MODES = ['publish', 'babysit', 'review'];
 /** Every report that ends a pipeline watch says so. */
@@ -152,7 +150,7 @@ export function validateScenario(value, file) {
   for (const role of [value.codingModel, value.planningModel])
     if (
       role !== undefined &&
-      (role !== 'alternate' || !SANDBOX_CODING_MODES.includes(value.coding))
+      (role !== 'alternate' || !CODING_SCENARIO_MODES.includes(value.coding))
     )
       fail('invalid_native_scenario');
   if (value.codingModel !== undefined && value.planningModel !== undefined)
@@ -517,7 +515,7 @@ export function validateScenario(value, file) {
           step.followup.timeoutSeconds < 60 ||
           step.followup.timeoutSeconds > 900)) ||
       (step.sandbox !== undefined &&
-        (step.sandbox !== true || !SANDBOX_CODING_MODES.includes(value.coding))) ||
+        (step.sandbox !== true || !CODING_SCENARIO_MODES.includes(value.coding))) ||
       (step.publication !== undefined && !PUBLISH_CODING_MODES.includes(value.coding)) ||
       !validPrompt(step.prompt) ||
       // A held step has no answer of its own; it may only name what must never
@@ -3647,7 +3645,7 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     }
     // A sandbox or publish scenario starts on an empty static sandbox (reset
     // between scenarios); a resumed report continues on the sandbox it left.
-    if (SANDBOX_CODING_MODES.includes(scenario.coding) && !values['resume-report']) {
+    if (CODING_SCENARIO_MODES.includes(scenario.coding) && !values['resume-report']) {
       report.sandboxReset = (deps.sandboxReset ?? sandboxReset)(d);
       save();
     }
