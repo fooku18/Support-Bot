@@ -795,6 +795,8 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     log: context.log,
     transportUrl: context.transportUrl,
     runSeq: context.runSeq,
+    // The checkout's base is the merge request target: a tag or commit is refused.
+    requireBranchRef: true,
   };
   // Before the plan is confirmed: clones into the mirror only, no sandbox.
   const mirror = new CheckoutManager({
@@ -2015,7 +2017,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
               `${searchFailed ? '\nA search that could not run is not a fault of the plan: keep it as it is and fix only the other gaps; propose_plan retries it.' : ''}\nCaller check ${count} of ${PLAN_CALLER_REFUSALS}: after the last one the plan is posted with these gaps marked as not checked.`,
             );
           }
-          const shown = renderPlanForSlack(plan, checked.searches, checked.gaps);
+          const shown = renderPlanForSlack(
+            plan,
+            checked.searches,
+            checked.gaps,
+            readCheckouts(paths),
+          );
           if (shown.length > PLAN_MAX_CHARS)
             throw refuse(
               [
@@ -2139,7 +2146,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
         "Clone a GitLab project the channel's GitLab instance can read into this thread's workspace (/workspace/<checkout>). Before the plan is confirmed it is cloned for reading only; afterwards it is also uploaded to the sandbox.",
       inputSchema: z.object({
         project: z.union([z.string(), z.number()]),
-        ref: z.string().optional(),
+        ref: z
+          .string()
+          .optional()
+          .describe(
+            'An existing branch to base the change on; the merge request targets it. Omit it for the default branch. A ref in a linked file URL only shows where the user looked: name a branch only when the user asks for one.',
+          ),
       }),
       execute: async (args) => {
         refuseAcquisition();

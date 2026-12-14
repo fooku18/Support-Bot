@@ -169,7 +169,10 @@ export async function createExploreBinding(
           "Clone a GitLab project the channel's GitLab instance can read into this thread's workspace, to read its files with the workspace read tools.",
         inputSchema: z.object({
           project: z.union([z.string(), z.number()]),
-          ref: z.string().optional(),
+          ref: z
+            .string()
+            .optional()
+            .describe('A branch or tag to read. Omit it for the default branch.'),
         }),
         execute: (args) => guarded(() => checkouts.clone(args.project, args.ref)),
       }),

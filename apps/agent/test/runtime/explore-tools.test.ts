@@ -139,6 +139,21 @@ const clone = (explore: Awaited<ReturnType<typeof binding>>['explore'], project:
     output: string;
   }>;
 
+it('reads a tag: a ref is a branch or tag to read', async () => {
+  const { explore, bare } = await binding();
+  git(bare, ['tag', 'v1', 'main']);
+  const tool = explore.tools.clone_repository as unknown as Executable & {
+    inputSchema: { shape: { ref: { description?: string } } };
+  };
+  expect(tool.inputSchema.shape.ref.description).toBe(
+    'A branch or tag to read. Omit it for the default branch.',
+  );
+  const cloned = (await tool.execute({ project: 'group/app', ref: 'v1' }, {})) as {
+    output: string;
+  };
+  expect(cloned.output).toContain('from v1 at');
+});
+
 it('gives projects whose slugs collide separate checkouts', async () => {
   const { explore } = await binding();
   expect((await clone(explore, 'a/b__c')).output).toContain('into a__b__c/');

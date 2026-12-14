@@ -455,7 +455,7 @@ execution policy don't depend on a plan's state:
 | `acceptance`                                                              | Runs the confirmed plan's acceptance case (baseline, candidate) or records it as blocked; below                               |
 | `find_references`                                                         | Lists the files of the recorded checkouts that contain a fixed string at their base commit, before and after the confirmation |
 | `route_to_coding`                                                         | Only in an answer run of a channel with another planning model: hands the request to that model before any plan               |
-| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox          |
+| `clone_repository`                                                        | Clones a project the channel's GitLab instance can read into the mirror, and after the confirmation into the sandbox; below   |
 | `mastra_workspace_*` (read, write, edit, list, grep, stat, mkdir, delete) | The working copy in the sandbox; before the confirmation only the read tools work, on the mirror                              |
 | `exec`                                                                    | A short command in a checkout, at most `SANDBOX_COMMAND_TIMEOUT_MS`                                                           |
 | `verify`                                                                  | A check or test suite, recorded against the tree; start-then-poll, bounded by the run's remaining budget                      |
@@ -504,7 +504,18 @@ checkouts: a directory in `checkouts/` without a record in `checkouts.json`
 listings, a link must resolve into a recorded checkout, and records that
 can't be read refuse every read instead of counting as none.
 
-**Plan contract.** The confirmation question shows the deliverable. A merge request
+**The base branch.** `clone_repository` clones the project's default branch,
+or the branch named by `ref`. The checkout's base is the target of its merge
+request, so in sandbox mode a `ref` that is not a branch (`ls-remote` lists
+no ref that is exactly `refs/heads/<ref>`: a tag or a commit) is refused
+before anything is cloned; explore still reads tags. A thread keeps the base
+of each checkout: `clone_repository` with another `ref` for a project the
+thread has already cloned is refused and names the base. Explore, which
+starts its checkouts afresh in each run, refuses it the same way within a
+run: one checkout per project.
+
+**Plan contract.** The confirmation question shows the deliverable and, for a
+merge request, each planned repository's target ("MR into `<branch>`"). A merge request
 plan allows publication for each repository when publication is enabled. A
 sandbox-only plan keeps the changes in the sandbox. The deliverable is part of
 the confirmed plan’s hash. A missing deliverable defaults to a merge request.
@@ -1014,7 +1025,10 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
    stored plan skips the comparison, and one that git could not make says so in
    the section and keeps no reason, so a reason can never exempt a file the
    comparison didn't list.
-3. **The verified tree.** Under the mirror's lock, every check the run
+3. **The verified tree.** First, the checkout's base must still be a branch
+   on GitLab (`ls-remote`): a tag base from an older thread or a branch
+   deleted since the clone refuses before the manifest, the copy, the commit
+   and the push. Then, under the mirror's lock, every check the run
    recorded with `verify` must have passed at exactly the mirror's digest
    (any edit needs a fresh `verify`), or failed there and been declared
    pre-existing (below) while another check passed there, and every check
@@ -1045,7 +1059,9 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
    `[task:<workspace>]` marker before one is created. A merge request that
    appears on the task branch meanwhile (GitLab answers the creation with a
    conflict) is updated like a found one, so the tool runtime confirms its
-   section is the task's before anything is confirmed. Its source and target
+   section is the task's before anything is confirmed. A creation GitLab
+   refuses or leaves uncertain names the task branch and the commit last
+   confirmed on GitLab, so the answer never says nothing was published. Its source and target
    are the checkout's project, never a fork. The bot section of its
    description (between `<!-- support-agent:start -->` and
    `<!-- support-agent:end -->`) holds the description, the media's Markdown

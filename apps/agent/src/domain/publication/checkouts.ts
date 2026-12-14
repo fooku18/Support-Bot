@@ -45,7 +45,7 @@ import {
   taskBranchName,
   validateTargetBranch,
 } from './gitlab-policy.js';
-import { cloneApprovedProject, cloneTaskBranch } from './publisher.js';
+import { cloneApprovedProject, cloneTaskBranch, lsRemoteHead } from './publisher.js';
 import type { WorkExecResult } from './candidate-manifest.js';
 import {
   FileHashCache,
@@ -578,6 +578,11 @@ export interface CheckoutManagerOptions {
   executor?: CommandExecutor;
   /** The run's sequence number, recorded with each verification. */
   runSeq?: number;
+  /**
+   * Sandbox mode: a `ref` must name a branch of the project, because the
+   * checkout's base becomes the merge request target. Explore reads tags too.
+   */
+  requireBranchRef?: boolean;
 }
 
 /** A cwd relative to the checkout without `..`, `.git` or an absolute path; '' is the root. */
@@ -626,10 +631,20 @@ export class CheckoutManager {
     return withCheckoutsLock(this.options.paths, () => this.cloneLocked(project, ref));
   }
 
-  private async cloneLocked(
-    project: unknown,
-    ref?: unknown,
-  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
+  /**
+   * Refuses, without cloning, a ref other than the base of the project's
+   * existing checkout: the check `clone` makes first, for a caller that must
+   * not start anything (the sandbox) before a clone it would refuse.
+   */
+  async refuseOtherBase(project: unknown, ref?: unknown): Promise<void> {
+    if (ref === undefined || ref === null || ref === '') return;
+    if (this.list().every((entry) => entry.baseBranch === ref)) return;
+    const data = await this.lookupProject(project);
+    const existing = this.list().find((entry) => entry.projectId === data.id);
+    if (existing !== undefined) this.refuseOtherRef(existing, ref);
+  }
+
+  private async lookupProject(project: unknown): Promise<Record<string, unknown>> {
     const reference = parseProjectRef(project, 'clone_repository');
     const lookup = await hintProjectPaths(
       await this.options.gitlab({ kind: 'get_project', project: reference }),
@@ -640,9 +655,26 @@ export class CheckoutManager {
         `GitLab project ${reference.slice(0, 120)} is not readable: [${lookup.errorCategory ?? 'upstream'}] ${lookup.error ?? 'lookup failed'}`,
       );
     }
-    const data = lookup.data as Record<string, unknown>;
+    return lookup.data as Record<string, unknown>;
+  }
+
+  private refuseOtherRef(existing: CheckoutRecord, ref: unknown): void {
+    if (ref !== undefined && ref !== null && ref !== '' && ref !== existing.baseBranch)
+      throw new CheckoutError(
+        this.options.requireBranchRef === true
+          ? `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`
+          : `${existing.project} is already cloned in this run from ${existing.baseBranch}; one checkout per project, so it was not cloned from ${String(ref).slice(0, 120)}. Omit ref or use ${existing.baseBranch}.`,
+      );
+  }
+
+  private async cloneLocked(
+    project: unknown,
+    ref?: unknown,
+  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
+    const data = await this.lookupProject(project);
     const existing = this.list().find((entry) => entry.projectId === data.id);
     if (existing !== undefined) {
+      this.refuseOtherRef(existing, ref);
       return {
         outcome: {
           ok: true,
@@ -668,6 +700,14 @@ export class CheckoutManager {
       baseBranch,
       this.options.transportUrl,
     );
+    if (
+      this.options.requireBranchRef === true &&
+      baseBranch !== defaultBranch &&
+      (await lsRemoteHead(identity.transportUrl, baseBranch, this.options.gitlabToken)) === null
+    )
+      throw new CheckoutError(
+        `${baseBranch} is not a branch of ${identity.canonicalPath} (a tag or commit?). A merge request needs a branch. ${defaultBranch ? `Omit ref for the default branch ${defaultBranch}, or name a branch.` : 'Name a branch.'}`,
+      );
     const slug = freeSlug(this.list(), identity.canonicalPath, identity.projectId);
     const dir = path.join(this.options.paths.checkouts, slug);
     // Named by the project ID, so a long path never makes it too long.
