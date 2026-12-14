@@ -733,6 +733,18 @@ function joinMessage(
   ].join('\n');
 }
 
+function toolSections(tools: string[]) {
+  const texts = ['*Tools here*\n'];
+  for (const label of tools.map(mrkdwnEscape)) {
+    const last = texts.length - 1;
+    const joined = texts[last]!.endsWith('\n') ? texts[last] + label : `${texts[last]} · ${label}`;
+    if (joined.length <= 3000) texts[last] = joined;
+    else texts.push(label);
+  }
+  if (!tools.length) texts[0] += '_None yet._';
+  return texts.map((text) => ({ type: 'section', text: mrkdwn(text) }));
+}
+
 function helpBlocks(help: CommandReceiptHelp) {
   const settings = help.settingsUrl
     ? `<${mrkdwnEscape(help.settingsUrl)}|channel settings>`
@@ -744,12 +756,7 @@ function helpBlocks(help: CommandReceiptHelp) {
         '*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
       ),
     },
-    {
-      type: 'section',
-      text: mrkdwn(
-        `*Tools here*\n${help.tools.length ? help.tools.map(mrkdwnEscape).join(' · ') : '_None yet._'}`,
-      ),
-    },
+    ...toolSections(help.tools),
     ...(help.missing.length
       ? [
           {

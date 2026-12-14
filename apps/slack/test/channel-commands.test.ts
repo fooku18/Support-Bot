@@ -877,5 +877,19 @@ it('renders the help reply as formatted sections with escaped labels and a setti
     receiptBlocks({ body: 'x', help: { tools: [], missing: [], examples: ['Q?'] } }),
   );
   expect(empty).toContain('_None yet._');
+  const long = receiptBlocks({
+    body: 'x',
+    help: {
+      tools: Array.from({ length: 26 }, () => '&'.repeat(80)),
+      missing: [],
+      examples: ['Q?'],
+    },
+  }) as Array<{ type: string; text?: { text: string } }>;
+  const sections = long.filter((b) => b.text?.text.includes('&amp;'));
+  expect(sections.length).toBeGreaterThan(1);
+  expect(sections.every((b) => b.text!.text.length <= 3000)).toBe(true);
+  expect(sections.map((b) => b.text!.text.match(/&amp;/g)!.length).reduce((x, y) => x + y)).toBe(
+    26 * 80,
+  );
   expect(empty).not.toContain('Not assigned here');
 });
