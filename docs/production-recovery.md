@@ -1,10 +1,12 @@
 # Native deployment and recovery
 
-The stack in `deploy/compose.yaml` runs the shared Mastra agent.
+Production runs the published image on Kubernetes; see the
+[Kubernetes runtime](kubernetes-runtime.md). The stack in `deploy/compose.yaml`
+runs the same services for test and replay instances.
 
 ## 1. Configuration and fresh provisioning
 
-Use `.env.example` as the native reference. Provide three private subnets, the
+For a Compose instance, use `.env.example` as the native reference. Provide three private subnets, the
 settings service configuration and secret-file references. The stack runs the
 adapter, agent, CLI runtime, PostgreSQL, settings service and egress proxy.
 Provide the HTTPS reverse proxy for the settings UI and the direct provider
