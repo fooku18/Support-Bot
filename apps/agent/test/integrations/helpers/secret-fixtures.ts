@@ -5,7 +5,7 @@
  */
 
 /** `prefix` + `body` padded with `fill` to `length` characters. */
-const fake = (prefix: string, body: string, length: number, fill = 'X') =>
+export const fake = (prefix: string, body: string, length: number, fill = 'X') =>
   prefix + body.padEnd(length, fill);
 
 const dashes = '-'.repeat(5);

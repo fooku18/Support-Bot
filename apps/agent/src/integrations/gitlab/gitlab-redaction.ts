@@ -250,8 +250,12 @@ export function withholdKeyRanges(
 
 // --- Text patterns --------------------------------------------------------------
 
-/** An assigned value that names a value rather than holding one: `$VAR`, `${VAR}`, `$(cmd)`. */
-const PLACEHOLDER = /^\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)$/;
+/**
+ * An assigned value that names a value rather than holding one: `$VAR`,
+ * `${VAR}` (letters, digits, `_` and `.` only, so a fallback such as
+ * `${VAR:-value}` or `${VAR=value}` is a value), `$(cmd)`.
+ */
+const PLACEHOLDER = /^\$(?:\{[A-Za-z0-9_.]+\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)$/;
 
 /** A value a masking step already put in place: it stays as it is. */
 const MASK_MARKER = /^\[(?:redacted|masked)\]$/i;
@@ -264,6 +268,11 @@ const MASK_MARKER = /^\[(?:redacted|masked)\]$/i;
  * match stays linear.
  */
 const ESCAPED_CONTENT = String.raw`(?:[^"\\\n]|\\[^"\\\n]|\\\\(?:\\[^\n]|[^"\\\n]))*`;
+
+/** A whole `\"...\"` value from `lastIndex` (sticky). */
+const ESCAPED_QUOTED = new RegExp(String.raw`\\"${ESCAPED_CONTENT}\\"`, 'y');
+/** The content of a `\"...\"` value from `lastIndex`, up to its closing `\"` (sticky). */
+const ESCAPED_RUN = new RegExp(ESCAPED_CONTENT, 'y');
 
 /** One whole quoted value, in each quoting the assignment rules keep. */
 const QUOTED_FORMS: ReadonlyArray<{ form: RegExp; open: string; close: string }> = [
@@ -304,18 +313,23 @@ const WORD_END = new Set([' ', '\t', '\r', '\n', ';', '&', '|', '<', '>', ')']);
 
 /**
  * The end of the shell word that starts at `start`: adjacent quoted and
- * unquoted parts form one word (`'a'b"c"`), a backslash escapes the next
+ * unquoted parts form one word (`'a'b"c"`), an escaped-quote part
+ * (`\"a b\"`, JSON text) is one part, a backslash escapes the next
  * character, `${...}` and `$(...)` are one part, and the word ends at
- * unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`, or at `enclosing`,
- * the quote the whole assignment sits in. A part whose quote or bracket
- * doesn't close on its line runs to the end of the line.
+ * unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`. A part whose quote
+ * or bracket doesn't close on its line runs to the end of the line.
  */
-function shellWordEnd(text: string, start: number, enclosing: string | null): number {
+function shellWordEnd(text: string, start: number): number {
   let i = start;
   while (i < text.length) {
-    if (enclosing !== null && text.startsWith(enclosing, i)) return i;
     const c = text[i]!;
     if (WORD_END.has(c)) return i;
+    if (c === '\\' && text[i + 1] === '"') {
+      ESCAPED_QUOTED.lastIndex = i;
+      if (!ESCAPED_QUOTED.test(text)) return lineEnd(text, i);
+      i = ESCAPED_QUOTED.lastIndex;
+      continue;
+    }
     if (c === '\\') {
       i = Math.min(i + 2, text.length);
       continue;
@@ -360,9 +374,8 @@ function closingQuote(text: string, from: number, quote: string, escapes: boolea
  */
 function quotedValueEnd(text: string, start: number): number {
   if (text.startsWith('\\"', start)) {
-    const match = new RegExp(String.raw`\\"${ESCAPED_CONTENT}\\"`, 'y');
-    match.lastIndex = start;
-    return match.test(text) ? match.lastIndex : lineEnd(text, start);
+    ESCAPED_QUOTED.lastIndex = start;
+    return ESCAPED_QUOTED.test(text) ? ESCAPED_QUOTED.lastIndex : lineEnd(text, start);
   }
   if (text[start] === '"') {
     const close = closingQuote(text, start + 1, '"', true);
@@ -379,21 +392,68 @@ function quotedValueEnd(text: string, start: number): number {
 
 /**
  * The name and separator of a secret assignment or token header:
- * `NAME_SECRET`, `NAME_PASSWORD`, `NAME_TOKEN` (any case) or
- * `Private-Token`, `Job-Token`, `Deploy-Token`, then an optional quote
- * (possibly escaped, as in `"NAME": ...` and `\"NAME\": ...`), then `=`,
- * `:=` or `:` with optional spaces or tabs.
+ * `NAME_SECRET`, `NAME_PASSWORD`, `NAME_TOKEN` (any case, `NAME__TOKEN`
+ * too), a bare `token` (a form body or query value, before `=` or `:=`
+ * only) or `Private-Token`, `Job-Token`, `Deploy-Token`, then an optional
+ * quote (possibly escaped, as in `"NAME": ...` and `\"NAME\": ...`), then
+ * `=`, `:=` or `:` with optional spaces or tabs.
  */
 const SECRET_HEAD =
-  /\b(?:[A-Za-z0-9_]*[A-Za-z0-9]_(?:SECRET|PASSWORD|TOKEN)|(?<header>(?:private|job|deploy)-token))(?<quote>\\?["'])?(?<separator>[ \t]*:?=[ \t]*|:[ \t]*)/gi;
+  /\b(?:[A-Za-z0-9_]*[A-Za-z0-9]_+(?:SECRET|PASSWORD|TOKEN)|(?<bare>token)|(?<header>(?:private|job|deploy)-token))(?<quote>\\?["'])?(?<separator>[ \t]*:?=[ \t]*|:[ \t]*)/gi;
+
+/** Where a URL query value ends (sticky from `lastIndex`). */
+const QUERY_VALUE_END = /[&\s"'#]/g;
 
 /**
- * Redacts the whole value of every secret assignment and token header. A
- * value after `=` or `:=` is a shell word; a value after `:` is one JSON
- * or YAML quoted string (a token header's may also be a bare word). The
- * name, separator and, for one quoted part, the quotes stay. An empty
- * value, a placeholder, a masking marker and a comparison (`==`, `===`)
- * stay as they are.
+ * The quote the whole assignment or header at `at` sits in (`"NAME=x"`,
+ * `'NAME=x'`, `\"NAME=x\"`, `"Private-Token: x"`), or null.
+ */
+function enclosingQuote(text: string, at: number): string | null {
+  const before = text.slice(Math.max(0, at - 2), at);
+  if (before.endsWith('\\"')) return '\\"';
+  return /["']$/.test(before) ? before.at(-1)! : null;
+}
+
+/**
+ * The end of a value that runs to the closing `enclosing` quote: inside
+ * `"` a backslash escapes the next character, inside `'` a doubled `''` is
+ * a quote (YAML), inside `\"` the content is JSON-escaped text. A quote
+ * that doesn't close on its line runs to the end of the line.
+ */
+function enclosedEnd(text: string, start: number, enclosing: string): number {
+  if (enclosing === '\\"') {
+    ESCAPED_RUN.lastIndex = start;
+    ESCAPED_RUN.test(text);
+    const at = ESCAPED_RUN.lastIndex;
+    return text.startsWith('\\"', at) ? at : lineEnd(text, start);
+  }
+  for (let i = start; i < text.length; i += 1) {
+    const c = text[i]!;
+    if (c === '\n') break;
+    if (enclosing === '"' && c === '\\') i += 1;
+    else if (c === enclosing) {
+      if (enclosing === "'" && text[i + 1] === "'") i += 1;
+      else return i;
+    }
+  }
+  return lineEnd(text, start);
+}
+
+/** Whether the name at `at` follows a URL query's `?` or `&` (not a shell `&&`). */
+function inQuery(text: string, at: number): boolean {
+  const before = text[at - 1];
+  return before === '?' || (before === '&' && text[at - 2] !== '&');
+}
+
+/**
+ * Redacts the whole value of every secret assignment and token header. In
+ * the quotes the whole assignment or header sits in (`-e "NAME=a b"`,
+ * `-H "Private-Token: x"`), the value runs to the closing quote. Otherwise
+ * a value after `=` or `:=` is a URL query value after `?` or `&` and a
+ * shell word elsewhere; a value after `:` is one JSON or YAML quoted string
+ * (a token header's may also be a bare word). The name, separator and,
+ * for one quoted part, the quotes stay. An empty value, a placeholder, a
+ * masking marker and a comparison (`==`, `===`) stay as they are.
  */
 function redactAssignments(text: string): string {
   const head = new RegExp(SECRET_HEAD);
@@ -402,31 +462,32 @@ function redactAssignments(text: string): string {
   for (;;) {
     const match = head.exec(text);
     if (match === null) return out + text.slice(cursor);
-    const { header, quote, separator } = match.groups as {
+    const { bare, header, quote, separator } = match.groups as {
+      bare?: string;
       header?: string;
       quote?: string;
       separator: string;
     };
     const start = match.index + match[0].length;
+    const enclosing = quote === undefined ? enclosingQuote(text, match.index) : null;
+    const quoted = /^(?:\\"|"|')/.test(text.slice(start, start + 2));
     let end = -1;
     if (separator.includes('=')) {
-      // `NAME == x` compares; a name in quotes (`"NAME=x"`) ends its value at them.
-      if (text[start] !== '=') {
-        const before = text.slice(Math.max(0, match.index - 2), match.index);
-        const enclosing =
-          quote !== undefined
-            ? null
-            : before.endsWith('\\"')
-              ? '\\"'
-              : /["']$/.test(before)
-                ? before.at(-1)!
-                : null;
-        end = shellWordEnd(text, start, enclosing);
-      }
-    } else if (/^(?:\\"|"|')/.test(text.slice(start, start + 2))) {
+      // `NAME == x` compares.
+      if (text[start] === '=') end = -1;
+      else if (enclosing !== null) end = enclosedEnd(text, start, enclosing);
+      else if (inQuery(text, match.index) && !quoted) {
+        QUERY_VALUE_END.lastIndex = start;
+        end = QUERY_VALUE_END.exec(text)?.index ?? text.length;
+      } else end = shellWordEnd(text, start);
+    } else if (bare !== undefined) {
+      // A bare `token:` is a word in prose or a key of its own: not a secret by name.
+    } else if (header !== undefined && enclosing !== null) {
+      end = enclosedEnd(text, start, enclosing);
+    } else if (quoted) {
       end = quotedValueEnd(text, start);
     } else if (header !== undefined) {
-      end = shellWordEnd(text, start, null);
+      end = shellWordEnd(text, start);
     }
     if (end < 0) {
       head.lastIndex = start;
@@ -441,11 +502,13 @@ function redactAssignments(text: string): string {
 
 /**
  * `Authorization:` and `Proxy-Authorization:` (the name possibly quoted):
- * a quoted value, or the rest of the line. Spaces and tabs only around the
+ * a quoted value that ends the line or is followed by `,`, `;`, `)`, `}`
+ * or `]` (JSON, YAML, code), or else the rest of the line, so text after a
+ * quoted part (`"Token" value`) goes too. Spaces and tabs only around the
  * colon, so a header without a value never takes the next line.
  */
 const AUTHORIZATION = new RegExp(
-  String.raw`\b((?:proxy-)?authorization(?:\\?["'])?[ \t]*:[ \t]*)(?:"(?:[^"\\\n]|\\[^\n])*"|\\"${ESCAPED_CONTENT}\\"|'[^'\n]*'|[^\r\n]*)`,
+  String.raw`\b((?:proxy-)?authorization(?:\\?["'])?[ \t]*:[ \t]*)(?:("(?:[^"\\\n]|\\[^\n])*"|\\"${ESCAPED_CONTENT}\\"|'[^'\n]*')(?=[ \t]*(?:[,;)}\]\r\n]|$))|[^\r\n]*)`,
   'gi',
 );
 
@@ -478,21 +541,13 @@ export function redactSecretText(text: string, options: { botMarkers?: boolean }
     .replace(/\bhvs\.[A-Za-z0-9_-]{20,}/g, '[redacted]')
     .replace(/\bxox[abepr]-[A-Za-z0-9-]+/g, '[redacted]')
     .replace(/\bxapp-[A-Za-z0-9-]{10,}/g, '[redacted]')
-    .replace(AUTHORIZATION, (match, head: string) => {
-      const value = match.slice(head.length);
-      if (value.trim() === '') return match;
-      const quote = /^(?:\\"|"|')/.exec(value)?.[0];
-      return quote === undefined || value.length <= quote.length
-        ? `${head}[redacted]`
-        : `${head}${quote}[redacted]${quote}`;
+    .replace(AUTHORIZATION, (match, head: string, quoted: string | undefined) => {
+      if (match.slice(head.length).trim() === '') return match;
+      if (quoted === undefined) return `${head}[redacted]`;
+      const quote = /^(?:\\"|"|')/.exec(quoted)![0];
+      return `${head}${quote}[redacted]${quote}`;
     });
-  // Whole assignments first, so a query rule never cuts one short.
-  return redactUrlCredentials(
-    redactAssignments(redacted).replace(
-      /([?&](?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi,
-      '$1[redacted]',
-    ),
-  );
+  return redactUrlCredentials(redactAssignments(redacted));
 }
 
 /**
@@ -501,7 +556,7 @@ export function redactSecretText(text: string, options: { botMarkers?: boolean }
  * the names the text rules cover. Any case.
  */
 const SECRET_KEY =
-  /^(?:(?:proxy-)?authorization|(?:private|job|deploy)-token|[a-z0-9_]*[a-z0-9]_(?:token|secret|password))$/i;
+  /^(?:(?:proxy-)?authorization|(?:private|job|deploy)-token|[a-z0-9_]*[a-z0-9]_+(?:token|secret|password))$/i;
 
 /**
  * Structural identity fields of a GitLab answer: branch and ref names,
@@ -534,7 +589,10 @@ const isIdentityKey = (key: string, operation: string) =>
   IDENTITY_KEYS.has(key) ||
   key.endsWith('_sha') ||
   // A branch answer names its branch in `name`.
-  (key === 'name' && operation === 'list_branches');
+  (key === 'name' && operation === 'list_branches') ||
+  // An upload answer's `url` and `markdown` carry its file name; the
+  // normalizer accepts only `/uploads/<hex>/<file name>` and its link.
+  ((key === 'url' || key === 'markdown') && operation === 'upload_project_file');
 
 /** The operations whose answer is a merge request or a list of them. */
 const MERGE_REQUEST_ANSWERS = new Set([

@@ -39,11 +39,13 @@ import {
 } from '../../src/integrations/gitlab/mr-bot-section.js';
 import {
   BENIGN_CASES,
+  fake,
   FAKE_KEY_LINES,
   fakePem,
   pemLine,
   SECRET_CASES,
 } from './helpers/secret-fixtures.js';
+import { runtimeTraceAnswer, trustedRuntimeRead } from './helpers/gitlab.js';
 
 afterEach(() => setInstanceRegistry(null));
 
@@ -540,6 +542,199 @@ describe('private key blocks in a streamed trace', () => {
   });
 });
 
+describe('job traces with terminal escapes', () => {
+  // An escape sequence ends in a word character (`\x1b[31m`, `\x1b[0K`), so a
+  // value right after one has no word boundary before it in the raw trace.
+  const esc = '\x1b';
+  const secrets = {
+    aws: fake('AKIA', 'FAKE', 16, '0'),
+    github: fake('ghp_', 'fake', 36, '0'),
+    google: fake('AIza', 'Fake', 35, '0'),
+    vault: fake('hvs.', 'fake', 40, '0'),
+    slack: fake('xoxe-', '1-fake', 30, '0'),
+    app: fake('xapp-', '1-FAKE', 30, '0'),
+    bearer: 'fake.bearer.value',
+    basic: 'ZmFrZTpmYWtlLXZhbHVl',
+    header: 'fake-private-value',
+    assignment: 'fake-assigned-value',
+  };
+  const body = [
+    `${esc}[31m${secrets.aws}${esc}[0m`,
+    `${esc}[0K${secrets.github}`,
+    `${esc}[32;1m${secrets.google}${esc}[0;m`,
+    `${esc}[0K${secrets.vault}`,
+    `${esc}[33m${secrets.slack}${esc}[0m`,
+    `${esc}[0K${secrets.app}`,
+    `${esc}[36mBearer ${secrets.bearer}${esc}[0m`,
+    `${esc}[0KAuthorization: Basic ${secrets.basic}`,
+    `${esc}[1mPRIVATE-TOKEN: ${secrets.header}${esc}[0m`,
+    `${esc}[0KAPP_TOKEN=${secrets.assignment}`,
+    `section_start:1760000005:step_script\r${esc}[0K${esc}[36;1mdone${esc}[0;m`,
+    '',
+  ].join('\n');
+
+  it.each(['head', 'tail'] as const)(
+    'cleans the %s of a trace before redacting it, keeping the raw byte counts',
+    async (part) => {
+      const answer = await runtimeTraceAnswer(body, part, 7);
+      const expected = [
+        '[redacted]',
+        '[redacted]',
+        '[redacted]',
+        '[redacted]',
+        '[redacted]',
+        '[redacted]',
+        'Bearer [redacted]',
+        'Authorization: [redacted]',
+        'PRIVATE-TOKEN: [redacted]',
+        'APP_TOKEN=[redacted]',
+        '[section step_script] done',
+        '',
+      ].join('\n');
+      expect(answer.output).toBe(expected);
+      // What the agent reads after its own cleanup.
+      expect(cleanTraceText(answer.output)).toBe(expected);
+      for (const secret of Object.values(secrets)) expect(answer.output).not.toContain(secret);
+      expect(answer.textMeta).toEqual({
+        totalBytes: Buffer.byteLength(body),
+        returnedBytes: Buffer.byteLength(body),
+        part,
+        cut: false,
+      });
+    },
+  );
+});
+
+describe('secret assignments and headers in quotes, names and expansions', () => {
+  it.each([
+    // Consecutive quoted headers: each value ends at its own closing quote.
+    [
+      'curl -H "Private-Token: fake-first" -H "Job-Token: fake-second" https://example.com',
+      'curl -H "Private-Token: [redacted]" -H "Job-Token: [redacted]" https://example.com',
+    ],
+    [
+      "curl -H 'Deploy-Token: fake-first' -H 'Private-Token: fake-second'",
+      "curl -H 'Deploy-Token: [redacted]' -H 'Private-Token: [redacted]'",
+    ],
+    // A quoted environment argument runs to its closing quote.
+    [
+      'docker run -e "APP_PASSWORD=fake first" -e "B=1" image',
+      'docker run -e "APP_PASSWORD=[redacted]" -e "B=1" image',
+    ],
+    [
+      "docker run -e 'APP_PASSWORD=fake first' image",
+      "docker run -e 'APP_PASSWORD=[redacted]' image",
+    ],
+    [
+      'docker run -e "APP_PASSWORD=fake \\"first\\" second" image',
+      'docker run -e "APP_PASSWORD=[redacted]" image',
+    ],
+    // Underscores before the suffix.
+    ['APP__TOKEN=fake-value next', 'APP__TOKEN=[redacted] next'],
+    ['{"APP__TOKEN": "fake-value"}', '{"APP__TOKEN": "[redacted]"}'],
+    // A form body and the names a URL query carries.
+    [
+      'curl -d "token=fake-value" https://example.com',
+      'curl -d "token=[redacted]" https://example.com',
+    ],
+    ['curl -d token=fake-value&page=2', 'curl -d token=[redacted]&page=2'],
+    ['curl -d "user=a&job_token=fake-value"', 'curl -d "user=a&job_token=[redacted]"'],
+    ['GET /api?job_token=fake-value&page=2', 'GET /api?job_token=[redacted]&page=2'],
+    ['GET /api?token=fake-value#top', 'GET /api?token=[redacted]#top'],
+    [
+      'curl "https://example.com/api?private_token=fake-value" -H "Accept: x"',
+      'curl "https://example.com/api?private_token=[redacted]" -H "Accept: x"',
+    ],
+    // Fallback expansions hold a value; a plain `${NAME}` names one.
+    ['A_TOKEN=${VAR:-fake-value}', 'A_TOKEN=[redacted]'],
+    ['A_TOKEN=${VAR:=fake-value}', 'A_TOKEN=[redacted]'],
+    ['A_TOKEN=${VAR-fake-value}', 'A_TOKEN=[redacted]'],
+    ['A_TOKEN=${VAR=fake-value}', 'A_TOKEN=[redacted]'],
+    ['A_TOKEN="${VAR:-fake-value}"', 'A_TOKEN="[redacted]"'],
+    ['A_TOKEN: "${VAR:-fake-value}"', 'A_TOKEN: "[redacted]"'],
+    // Escaped-quote values, inside and outside an enclosing string.
+    ['env: "CACHE_TOKEN=\\"fake secret\\""', 'env: "CACHE_TOKEN=\\"[redacted]\\""'],
+    ['{"cmd":"DB_PASSWORD=\\"p@ss;word\\""}', '{"cmd":"DB_PASSWORD=\\"[redacted]\\""}'],
+    [
+      '{"cmd":"run DB_PASSWORD=\\"p@ss;word\\" next"}',
+      '{"cmd":"run DB_PASSWORD=\\"[redacted]\\" next"}',
+    ],
+    // Authorization with text after a quoted part: the rest of the line goes.
+    ['Authorization: "Token" fake-secret', 'Authorization: [redacted]'],
+    ['Authorization: "" fake-secret', 'Authorization: [redacted]'],
+    ["Authorization: 'Bearer' fake-secret", 'Authorization: [redacted]'],
+    ['{"Authorization": "Token fake", "b": 1}', '{"Authorization": "[redacted]", "b": 1}'],
+    ["headers = {'Authorization': 'Token fake'}", "headers = {'Authorization': '[redacted]'}"],
+    ['Authorization: "Token fake"\nnext', 'Authorization: "[redacted]"\nnext'],
+  ])('%s', (text, expected) => {
+    expect(redactGitlabText(text)).toBe(expected);
+  });
+
+  it.each([
+    'A_TOKEN=${API_TOKEN}',
+    'A_TOKEN="${API_TOKEN}"',
+    'A_TOKEN=${ci.job.token}',
+    'A_TOKEN: "${API_TOKEN}"',
+    'docker run -e "APP_PASSWORD=$APP_PASSWORD" image',
+    'if [ "$token" == "x" ]; then',
+    'token: required',
+  ])('keeps %s', (text) => {
+    expect(redactGitlabText(text)).toBe(text);
+  });
+
+  it('redacts fallback expansions and double-underscore keys in a JSON answer', () => {
+    const answer = redactGitlabAnswer(
+      {
+        APP__TOKEN: 'fake-value',
+        api_token: '${VAR:-fake-value}',
+        other_token: '${API_TOKEN}',
+        description: 'APP__SECRET=fake-value and B_TOKEN=${VAR=fake-value}',
+      },
+      { operation: 'get_merge_request', held },
+    );
+    expect(answer).toEqual({
+      APP__TOKEN: '[redacted]',
+      api_token: '[redacted]',
+      other_token: '${API_TOKEN}',
+      description: 'APP__SECRET=[redacted] and B_TOKEN=[redacted]',
+    });
+  });
+});
+
+describe('an upload whose file name looks like a token', () => {
+  const name = ['sk', 'checkout-flow.png'].join('-');
+  const url = `/uploads/0123456789abcdef0123456789abcdef/${name}`;
+  const upload = {
+    kind: 'upload_project_file',
+    project: '4242',
+    file_name: name,
+    content_base64: '',
+  } as ValidatedGitlabArgs;
+
+  it('keeps its url and Markdown exact, so the publish step can embed them', () => {
+    const read = trustedRuntimeRead(upload, {
+      id: 7,
+      alt: name,
+      url,
+      full_path: `/-/project/4242${url}`,
+      markdown: `![${name}](${url})`,
+    });
+    expect(read).toMatchObject({
+      ok: true,
+      data: { markdown: `![${name}](${url})`, url, full_path: `/-/project/4242${url}` },
+    });
+  });
+
+  it('still redacts the free text beside them', () => {
+    expect(
+      redactGitlabAnswer(
+        { alt: name, url, markdown: `![${name}](${url})` },
+        { operation: 'upload_project_file', held },
+      ),
+    ).toEqual({ alt: '[redacted].png', url, markdown: `![${name}](${url})` });
+  });
+});
+
 describe('redaction cost', () => {
   const SIZE = 200_000;
   const fill = (unit: string, prefix = '') =>
@@ -573,11 +768,27 @@ describe('redaction cost', () => {
     'token prefixes': fill('glpat-'),
     bearer: fill('Bearer '),
     escapes: fill('\x1b['),
+    'double underscores': fill('A__'),
+    'underscore runs': fill('a_______'),
+    'bare token names': fill('token='),
+    'form bodies': fill('-d "token=x '),
+    'quoted headers': fill('-H "Private-Token: x '),
+    'single-quoted assignments': fill("-e 'A_TOKEN=x ''"),
+    'quoted assignments': fill('-e "A_TOKEN=x \\"'),
+    'escaped-quote enclosed assignments': fill('\\"A_TOKEN=x \\\\'),
+    'escaped-quote values': fill('A_TOKEN=\\"x '),
+    'fallback expansions': fill('A_TOKEN=${V:-x '),
+    'query values after quotes': fill('"?token=x&'),
+    'authorization with trailing text': fill('Authorization: "Token" x '),
+    'authorization single quotes': fill("Authorization: 'a' "),
+    'escapes before tokens': fill('\x1b[0Kghp_'),
   };
 
   it.each(Object.entries(ADVERSARIAL))('stays within budget on %s', (_label, text) => {
     const started = performance.now();
     redactGitlabText(text);
+    // A trace answer: cleanup, then redaction.
+    redactGitlabText(cleanTraceText(text));
     redactGitlabAnswer(
       { description: text, [text.slice(0, 64)]: text, web_url: text },
       { operation: 'get_merge_request', held },

@@ -36,8 +36,12 @@ was cut at its bound or is malformed, it is withheld with the reason,
 because a JSON escape (`\u0041uthorization`) would hide a secret from the
 text rules; any other failure body is redacted as text. A withheld answer
 keeps its status, HTTP status and `truncated` flag, so a smaller-page retry
-still works. A job trace stays text. The identity fields of an answer skip
-the pattern rules ([below](#identity-fields)).
+still works. A job trace stays text: the runtime cleans it as the agent
+would (terminal escapes, control characters and carriage-return overwrites
+go, section markers become `[section <name>]`) and then redacts it, so a
+token right after a colour escape (`\x1b[31mghp_...`) has a word boundary
+before it. The identity fields of an answer skip the pattern rules
+([below](#identity-fields)).
 
 The redaction replaces with `[redacted]`:
 
@@ -49,33 +53,45 @@ The redaction replaces with `[redacted]`:
   `xoxr-`, `xapp-`), and `sk-`, `ATP`, `ddpat_` and `ddsat_` keys;
 - `Basic` and `Bearer` credentials, the rest of an `Authorization:` or
   `Proxy-Authorization:` line (or its quoted value, as in
-  `{"Authorization": "..."}`; a header with nothing after the colon on its
-  line stays), `Private-Token`, `Job-Token` and `Deploy-Token` values after
-  `:` or `=`, bare or quoted (also as a JSON key), and in a URL query (after
-  `?` or `&`) the values of `token=`, `access_token=`, `private_token=`,
-  `auth_token=`, `refresh_token=` and `job_token=`;
+  `{"Authorization": "..."}`, when the line ends after it or `,`, `;`, `)`,
+  `}` or `]` follows; with other text after it, as in `"Token" x`, the rest
+  of the line goes; a header with nothing after the colon on its line
+  stays), `Private-Token`, `Job-Token` and `Deploy-Token` values after `:`
+  or `=`, bare or quoted (also as a JSON key; in the quotes the whole
+  header sits in, as in `-H "Private-Token: x"`, the value runs to the
+  closing quote);
+- the value of `token=` and of every `*_token=` name (`access_token=`,
+  `private_token=`, `auth_token=`, `refresh_token=`, `job_token=`), in a
+  form body (`-d "token=x"`) as in an assignment, and in a URL query (after
+  `?` or `&`) up to the next `&`, `#`, quote or whitespace, so
+  `?job_token=x&page=2` keeps `&page=2`;
 - in a JSON answer, a string value whose key names a header or an
   assignment the text rules cover (`Authorization`, `Proxy-Authorization`,
   `Private-Token`, `Job-Token`, `Deploy-Token`, `*_token`, `*_secret`,
-  `*_password`, any case), whole: the answer's parsed strings are redacted
+  `*_password`, any case, `APP__TOKEN` too), whole: the answer's parsed strings are redacted
   one at a time, so `{"DB_PASSWORD": "x"}` holds no `=` or `:` for the text
   rules to see;
 - the user and password in a URL (`https://user:password@host`, also with
   an empty user name, `https://:password@host`);
 - the value assigned to a name ending in `_SECRET`, `_PASSWORD` or `_TOKEN`
-  with `=` or `:=`, and with `:` when the value is quoted (YAML, JSON). After
-  `=` the value is the whole shell word: quoted and unquoted parts next to
-  each other are one value (`'a'b"c"`, `""x`), a backslash escapes the next
-  character (`one\ two`, `x\&y`), `${...}` and `$(...)` are one part, and
-  the word ends at unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`, or
-  at the quote the whole assignment sits in (`"NAME=x"`). After `:` the
-  value is one quoted string (`"..."`, `'...'`, or `\"...\"`, JSON inside a
-  JSON string). A quote that doesn't close on its line takes the rest of the
-  line. A value that is one quoted part keeps its quotes around
-  `[redacted]`. An empty value, `$NAME`, `${...}`, `$(...)` and the masking
-  markers `[redacted]` and `[MASKED]` stay, also in one pair of quotes, and
-  so does a value after `==` or `===` (a comparison). A value that starts
-  with `=` inside quotes, such as `"=x"`, is redacted.
+  (also after more than one underscore, `APP__TOKEN`) with `=` or `:=`, and
+  with `:` when the value is quoted (YAML, JSON). When the whole assignment
+  sits in quotes (`-e "NAME=a b"`, `'NAME=a b'`, `\"NAME=a b\"`), the value
+  runs to the closing quote: inside `"` a backslash escapes the next
+  character, inside `'` a doubled `''` is a quote. Otherwise the value after
+  `=` is the whole shell word: quoted and unquoted parts next to each other
+  are one value (`'a'b"c"`, `""x`, `\"a b\"`), a backslash escapes the
+  next character (`one\ two`, `x\&y`), `${...}` and `$(...)` are one part,
+  and the word ends at unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`.
+  After `:` the value is one quoted string (`"..."`, `'...'`, or
+  `\"...\"`, JSON inside a JSON string). A quote that doesn't close on its
+  line takes the rest of the line. A value that is one quoted part keeps
+  its quotes around `[redacted]`. An empty value, `$NAME`, `${NAME}`
+  (letters, digits, `_` and `.` only), `$(...)` and the masking markers
+  `[redacted]` and `[MASKED]` stay, also in one pair of quotes, and so does
+  a value after `==` or `===` (a comparison). A fallback expansion such as
+  `${NAME:-x}`, `${NAME:=x}`, `${NAME-x}` or `${NAME=x}` holds a value and
+  is redacted, as is a value that starts with `=` inside quotes (`"=x"`).
 
 A private key block (`-----BEGIN ... PRIVATE KEY-----` through the next
 `END` line) becomes `[private key withheld]`. A block without an `END` line
@@ -134,9 +150,10 @@ This is defence in depth, not a boundary. It does not cover:
   redaction of held credentials.
 
 False positives are possible: the assignment rule also redacts code such as
-`db_password = read_secret()`, a quote that doesn't close takes the rest
-of its line, and text after a private key header without an `END` line is
-withheld.
+`db_password = read_secret()` and prose such as `my-token=x`, a quote that
+doesn't close takes the rest of its line, a quoted assignment takes
+everything up to its closing quote (`"NAME=x; echo done"`), and text after
+a private key header without an `END` line is withheld.
 
 Every rule runs in time linear in the text: a URL scheme is matched up to
 25 characters, and an unclosed quote, `${` or `$(` ends at its line, so
@@ -153,9 +170,12 @@ The structural identity fields of an answer skip the pattern rules: branch
 and ref names (`source_branch`, `target_branch`, `ref`, `default_branch`,
 and a branch's `name` in `list_branches`), project identity (`path`,
 `path_with_namespace`, `name_with_namespace`, `full_path`,
-`http_url_to_repo`, `ssh_url_to_repo`, `web_url`, `references`), and IDs
+`http_url_to_repo`, `ssh_url_to_repo`, `web_url`, `references`), IDs
 and commit SHAs (`id`, `iid`, `sha`, `short_id`, `parent_ids`, `*_sha`),
-with everything below such a key. The app needs them exact, and they carry
+and an upload's `url` and `markdown` in `upload_project_file` (they carry
+the file name, and the normalizer accepts only `/uploads/<hex>/<file name>`
+and the link to it, so `sk-checkout-flow.png` stays attachable), with
+everything below such a key. The app needs them exact, and they carry
 names, not file content. A valid branch name or project path that starts
 like a token (`release/xapp-...`, `group/glrt-...`) would otherwise reach
 the app redacted, and two names that redact to the same text would look

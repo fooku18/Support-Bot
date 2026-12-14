@@ -100,6 +100,16 @@ function publishingGitlab(
    */
   const mrAnswer = (validated: ValidatedGitlabArgs, data: unknown) =>
     trustedRuntimeRead(validated, data);
+  /** GitLab's answer to an upload stored as `name`, through the tool runtime's redaction. */
+  const uploaded = (validated: ValidatedGitlabArgs, name: string) => {
+    const url = `/uploads/0123456789abcdef/${name}`;
+    return trustedRuntimeRead(validated, {
+      alt: name,
+      markdown: `![${name}](${url})`,
+      url,
+      full_path: `${uploadProject}${url}`,
+    });
+  };
   const failed = (validated: ValidatedGitlabArgs, httpStatus: number, message: string) =>
     normalizeGitlabOutput({
       operation: validated.kind,
@@ -220,14 +230,8 @@ function publishingGitlab(
         );
         return mrAnswer(validated, mr);
       }
-      case 'upload_project_file': {
-        const url = `/uploads/0123456789abcdef/${validated.file_name}`;
-        return ok(validated, {
-          markdown: `![${validated.file_name}](${url})`,
-          url,
-          full_path: `${uploadProject}${url}`,
-        });
-      }
+      case 'upload_project_file':
+        return uploaded(validated, validated.file_name);
       default:
         return base(validated);
     }
@@ -255,6 +259,7 @@ function publishingGitlab(
     mrAnswer,
     /** GitLab's update of an MR (as the tool runtime sends it), likewise. */
     updated,
+    uploaded,
     uploadsInto(prefix: string) {
       uploadProject = prefix;
     },

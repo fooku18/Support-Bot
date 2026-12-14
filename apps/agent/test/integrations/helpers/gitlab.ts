@@ -10,7 +10,7 @@ import {
   sendGitlabRequest,
   type GitlabNormalizedResult,
 } from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
-import { gitlabAnswerOutput, redactGitlabText } from '../../../../tool-runtime/src/main.js';
+import { gitlabAnswerOutput } from '../../../../tool-runtime/src/main.js';
 
 /** The test that failed once and passed on retry in the fake trace. */
 export const FAKE_FLAKY_TEST = 'filters.spec.ts:40:3 › filter by brand keeps selection';
@@ -54,18 +54,17 @@ export function fakeJobTrace(fillerLines = FAKE_TRACE_FILLER_LINES): string {
 /**
  * What the credential-owning runtime answers for a trace body: the real
  * request and streaming retention over a body served in chunks, then the
- * runtime's trace redaction.
+ * runtime's own answer transform (trace cleanup, then redaction).
  */
 export async function runtimeTraceAnswer(body: string, part: 'head' | 'tail', chunkBytes = 4096) {
   const raw = Buffer.from(body, 'utf8');
+  const validated = validateGitlabOperation('get_job_trace', {
+    project: 'g/p',
+    job_id: 1,
+    head: part === 'head',
+  });
   const answer = await sendGitlabRequest(
-    buildGitlabRequest(
-      validateGitlabOperation('get_job_trace', {
-        project: 'g/p',
-        job_id: 1,
-        head: part === 'head',
-      }),
-    ),
+    buildGitlabRequest(validated),
     'gitlab.example.test',
     'synthetic-token',
     {
@@ -83,7 +82,7 @@ export async function runtimeTraceAnswer(body: string, part: 'head' | 'tail', ch
         ),
     },
   );
-  return { ...answer, output: redactGitlabText(answer.output) };
+  return { ...answer, output: gitlabAnswerOutput(validated, answer, 200_000) };
 }
 
 /**

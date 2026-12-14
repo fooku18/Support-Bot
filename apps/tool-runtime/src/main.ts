@@ -44,6 +44,7 @@ import {
 } from '../../agent/src/integrations/gitlab/gitlab-operations.js';
 import {
   buildGitlabRequest,
+  cleanTraceText,
   decodeRepositoryFileOutput,
   readMergeRequestForReady,
   readMergeRequestForReply,
@@ -751,7 +752,8 @@ const jsonShaped = (text: string) => /^\s*[[{]/.test(text);
 
 /**
  * What leaves the runtime of a GitLab answer. A job trace is text (its
- * private key blocks already withheld over the whole stream). A 2xx answer
+ * private key blocks already withheld over the whole stream), cleaned of
+ * terminal output ({@link cleanTraceText}) before redaction. A 2xx answer
  * that failed mid-body is withheld: it skipped decoding and sensitive-file
  * withholding. An error body is redacted as JSON when it parses, withheld
  * when it is JSON-shaped but cut or malformed (an escape would hide a
@@ -766,7 +768,10 @@ export function gitlabAnswerOutput(
   outcome: GitlabHttpResult,
   maxOutputBytes: number,
 ): string {
-  if (outcome.textMeta !== undefined) return redactGitlabText(outcome.output);
+  // A trace is cleaned of terminal escapes first: an escape ends in a word
+  // character, so a token right after one would slip past the `\b` rules.
+  // `textMeta` keeps the raw byte counts.
+  if (outcome.textMeta !== undefined) return redactGitlabText(cleanTraceText(outcome.output));
   const redactJson = (value: unknown) => JSON.stringify(gitlabAnswerValue(validated, value));
   if (outcome.status !== 'completed') {
     if (outcome.output === '') return '';
