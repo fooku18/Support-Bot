@@ -555,7 +555,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   function preemptable(handle: ActiveRun) {
     const { accepted, run_id: runId, task_key: taskKey } = handle.run;
     return (
-      options.coding?.mode === 'sandbox' &&
+      !!options.coding &&
       !!options.send &&
       !handle.settled &&
       !handoffs.has(runId) &&
