@@ -587,7 +587,9 @@ With `CODING_PUBLISH=on` (the agent's traffic through the proxy):
     (`publication_uncertain_do_not_replay`) before any push, write or
     receipt;
 21. every Git and API request carried the credential in a header, never in
-    the URL, and no model request contains it.
+    the URL, and no model request contains it; the agent's Git went through
+    the CLI runtime's Git broker (its log allows each push for the task
+    branch only) and carried no GitLab credential.
 
 Then the pipeline watch (`CI_FIX_MAX_ATTEMPTS` 2 and `CODING_MR_DRAFT=on`
 with one reviewer, as GitLab 19.6), in a second thread on the second

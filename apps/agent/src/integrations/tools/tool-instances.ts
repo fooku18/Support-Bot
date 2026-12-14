@@ -47,10 +47,8 @@ export interface AdminEndpoint {
   adminUrl: string;
   adminToken: string;
   caller: ToolInstanceCaller;
-  /** ADMIN_SECRET_TOKEN, sent only on secret reads. */
+  /** ADMIN_SECRET_TOKEN, sent only on secret reads (the CLI runtime's alone). */
   secretToken?: string;
-  /** ADMIN_CODING_SECRET_TOKEN (agent, GitLab reads for coding), sent only on secret reads. */
-  codingToken?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -88,7 +86,6 @@ export async function fetchToolSecret(
         headers: {
           ...headers(endpoint),
           ...(endpoint.secretToken ? { 'x-support-agent-secret-token': endpoint.secretToken } : {}),
-          ...(endpoint.codingToken ? { 'x-support-agent-coding-token': endpoint.codingToken } : {}),
         },
         // The tokens on this request never follow a redirect to another origin.
         redirect: 'error',

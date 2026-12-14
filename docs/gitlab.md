@@ -468,8 +468,8 @@ token's user can reach. Scope the token to the projects the channel may use.
 
 With `CODING_MODE=explore` on the agent (see [Kubernetes runtime](kubernetes-runtime.md#coding-switches)), a channel with a ready GitLab instance also gets `clone_repository` and the workspace read tools. The agent clones a project the token can read into the thread's workspace under `NATIVE_CODING_STORE` and reads, lists and searches its files. It finds related repositories itself by searching GitLab and following what a repository references.
 
-- The clone uses the system `git` over HTTPS with the instance's credential in the Git process's environment only: never in a URL, a file or a log. Hooks, credential helpers, URL rewrites and submodules are off. The project's identity and default branch come from `get_project`.
-- The agent reads the credential from the settings service, which records each read in its audit log. A deployment with `ADMIN_SECRET_TOKEN` also needs `ADMIN_CODING_SECRET_TOKEN` (see [Kubernetes runtime](kubernetes-runtime.md#coding-switches)).
+- The clone uses the system `git` against the CLI runtime's [Git broker](kubernetes-runtime.md#git-broker), which adds the instance's credential on its way to GitLab. The agent holds no GitLab credential; its `git` carries only the runtime's bearer and the run's pins, in the Git process's environment: never in a URL, a file or a log. Hooks, credential helpers, URL rewrites and submodules are off. The project's identity and default branch come from `get_project`.
+- Only the CLI runtime reads the credential from the settings service, which records each read in its audit log and releases it only with `ADMIN_SECRET_TOKEN`.
 - Clones last for one answer: every run starts with no checkouts and clones what it needs again, so a run never reads a clone made with another GitLab instance, an earlier credential or access that was since withdrawn.
 - The read tools load at most 2 MiB per file; larger files are refused and skipped by searches.
 - Reads stay inside the thread's checkouts; a repository link that points elsewhere can't be read.

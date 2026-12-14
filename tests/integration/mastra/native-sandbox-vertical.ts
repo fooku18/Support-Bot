@@ -47,6 +47,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
   CliInstanceRegistry,
+  gitBrokerFor,
   handleGitlab,
   initialGitlabState,
   setInstanceRegistry,
@@ -1058,6 +1059,7 @@ async function client() {
    * instance's credential and its own `CODING_PUBLISH`, as the deployment
    * sets it on the agent and the CLI runtime alike.
    */
+  let runtimeRegistry: CliInstanceRegistry | undefined;
   const installRuntime = (codingPublish: boolean) => {
     const registry = new CliInstanceRegistry({
       admitted: {
@@ -1091,8 +1093,26 @@ async function client() {
       },
     });
     setInstanceRegistry(registry);
+    runtimeRegistry = registry;
   };
   installRuntime(false);
+  /**
+   * The CLI runtime's Git broker in process, over the same registry: the
+   * agent's Git (clone, bundle, fetch, push) goes only through it and never
+   * holds the credential. Its upstream requests leave as the runtime's do
+   * (directly, then through the egress proxy once publication is on).
+   */
+  const runtimeToken = randomBytes(24).toString('hex');
+  const brokerLog: string[] = [];
+  const gitBroker = gitBrokerFor(() => runtimeRegistry!, {
+    token: () => runtimeToken,
+    log: (line) => brokerLog.push(line),
+  });
+  const brokerServer = http.createServer((req, res) => void gitBroker.handle(req, res));
+  brokerServer.requestTimeout = 0;
+  await new Promise<void>((resolve) => brokerServer.listen(0, '127.0.0.1', resolve));
+  brokerServer.unref();
+  const brokerUrl = `http://127.0.0.1:${(brokerServer.address() as net.AddressInfo).port}`;
   const gitlabCalls: string[] = [];
   /** The typed GitLab call of `nativeCoding` (bindings/coding.ts) without its HTTP hop. */
   let beforeCommit: (() => Promise<void>) | undefined;
@@ -1135,9 +1155,16 @@ async function client() {
       return {
         storageDir,
         gitlabHost: 'gitlab.example.com',
-        gitlabToken: credential,
+        gitBroker: {
+          url: brokerUrl,
+          token: runtimeToken,
+          instanceId: INSTANCE,
+          teamId: TEAM,
+          credentialVersion: 1,
+        },
         gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
-        redact: (text: string) => text.replaceAll(credential, '[redacted]'),
+        redact: (text: string) =>
+          text.replaceAll(credential, '[redacted]').replaceAll(runtimeToken, '[redacted]'),
         log,
         gitlab: trustedGitlab,
       };
@@ -1996,7 +2023,19 @@ async function client() {
       }
       // The model saw no credential; run-native searches the sandbox's files and the daemon's log.
       assert(!JSON.stringify(recorded).includes(credential), 'a model request held the credential');
-      return { requests: entries.length };
+      assert(!JSON.stringify(recorded).includes(runtimeToken), 'a model request held the bearer');
+      // Every Git exchange went through the broker; its pushes updated the task branch only.
+      const pushes = brokerLog.filter((line) =>
+        line.startsWith('git broker allowed service=git-receive-pack rpc'),
+      );
+      assert(pushes.length >= 3, brokerLog.join('\n'));
+      for (const line of pushes) assert.match(line, / branch=support-agent\/[0-9a-f]{16}$/);
+      assert(
+        brokerLog.some((line) => line.startsWith('git broker allowed service=git-upload-pack rpc')),
+        brokerLog.join('\n'),
+      );
+      assert(!brokerLog.join('\n').includes(credential), 'the broker log held the credential');
+      return { requests: entries.length, brokerPushes: pushes.length };
     },
   );
 

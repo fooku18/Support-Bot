@@ -78,8 +78,8 @@ checks access to channels, repositories and files, keeps service credentials out
 of model context, and verifies delivery outcomes. Network access
 is restricted through configured egress controls.
 
-With coding on, the agent keeps the master copy of each checkout and holds
-the GitLab credential. It uploads the code to a sandbox pod that runs under
+With coding on, the agent keeps the master copy of each checkout; its Git
+goes through the tool runtime, which holds the GitLab credential. It uploads the code to a sandbox pod that runs under
 gVisor, runs commands there, and checks every change it copies back. The
 sandbox holds no application credential (only an optional registry login the
 deployment mounts) and reaches the internet only through its own egress proxy, which

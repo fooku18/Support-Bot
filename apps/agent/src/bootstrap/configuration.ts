@@ -84,13 +84,9 @@ export type CodingConfiguration =
 export interface AgentConfiguration {
   /** CLI runtime service, required for coding; both or neither. */
   cli: { url: string; token: string } | undefined;
-  /**
-   * `ADMIN_CODING_SECRET_TOKEN`: sent on the agent's GitLab credential reads,
-   * so the admin service can release GitLab credentials (and only those) to
-   * the agent while it requires `ADMIN_SECRET_TOKEN` for tool secrets.
-   */
-  adminCodingToken: string | undefined;
   coding: CodingConfiguration;
+  /** Settings the agent ignores, by name (startup logs them, `config-check` prints them). */
+  warnings: string[];
 }
 
 /** `NATIVE_CODING_STORE`: absolute; online also an existing, writable, real directory. */
@@ -232,18 +228,21 @@ export function agentConfiguration(
   ] as const)
     if (value !== undefined && PLACEHOLDER.test(value))
       throw new RuntimeConfigurationError(`${name} required`);
-  const adminCodingToken = setting(env, 'ADMIN_CODING_SECRET_TOKEN');
-  if (adminCodingToken !== undefined && PLACEHOLDER.test(adminCodingToken))
-    throw new RuntimeConfigurationError('ADMIN_CODING_SECRET_TOKEN required');
   const cli = url && token ? { url: serviceUrl(url), token } : undefined;
   const coding = codingConfiguration(env, { ...options, cli: cli !== undefined });
   // ADMIN_SECRET_TOKEN unlocks every tool credential; it stays with the CLI
-  // runtime. A coding agent that holds it would bypass the GitLab-only rule.
-  if (coding.mode !== 'off' && setting(env, 'ADMIN_SECRET_TOKEN') !== undefined)
+  // runtime. The agent's Git goes through the runtime's broker.
+  if (setting(env, 'ADMIN_SECRET_TOKEN') !== undefined)
     throw new RuntimeConfigurationError(
-      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+      'ADMIN_SECRET_TOKEN must not be set for the agent; tool credentials stay with the CLI runtime',
     );
-  return { cli, adminCodingToken, coding };
+  const warnings: string[] = [];
+  // The agent reads no tool credential any more: the old coding read token is never used.
+  if (setting(env, 'ADMIN_CODING_SECRET_TOKEN') !== undefined)
+    warnings.push(
+      'ADMIN_CODING_SECRET_TOKEN is set but ignored: the agent reads no GitLab credential (its Git goes through the CLI runtime); remove it',
+    );
+  return { cli, coding, warnings };
 }
 
 /** Every setting the agent process validates before it connects to anything. */

@@ -33,7 +33,8 @@ export function runConfigCheck(
     return 64;
   }
   try {
-    const { coding } = agentStartupSettings(env, { offline: values.offline === true });
+    const { coding, warnings } = agentStartupSettings(env, { offline: values.offline === true });
+    for (const warning of warnings) print(`config-check: warning: ${warning}`);
     print(`config-check: agent configuration accepted (coding ${coding.mode})`);
     return 0;
   } catch (error) {

@@ -22,9 +22,14 @@
  * (`toolFetch`) always tunnel through the instance's egress proxy
  * (EGRESS_PROXY_URL), whatever the host name, which admits the same host
  * lists for the tools network.
+ *
+ * Git: the agent's Smart HTTP traffic (clones, fetches, bundles, pushes)
+ * goes through the broker under `/git/` (`git-broker.ts`), which adds the
+ * GitLab instance's credential upstream; the agent never holds it.
  */
 
 import { startMcpRuntime } from './mcp-service.js';
+import { GitBroker, type GitBrokerLimits } from './git-broker.js';
 import {
   admittedHostsFromEnv,
   cliRuntimeConfiguration,
@@ -222,6 +227,31 @@ export function readBody(req: IncomingMessage, maxBytes: number): Promise<Buffer
   });
 }
 
+/** JSON routes' bound on receiving a request body (the server's own `requestTimeout` is off for git). */
+export const REQUEST_BODY_MS = 300_000;
+
+/** `readBody` within `ms`; past it the request is destroyed and the read rejects. */
+export async function readBodyWithin(
+  req: IncomingMessage,
+  maxBytes: number,
+  ms = REQUEST_BODY_MS,
+): Promise<Buffer> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      readBody(req, maxBytes),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          req.destroy();
+          reject(new Error('request body not received in time'));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * A refused request's answer. A request whose body wasn't read to its end
  * (an upload over the bound) closes the connection after the answer: its
@@ -328,6 +358,11 @@ export class CliInstanceRegistry {
   /** Whether this runtime lets the GitLab writes through (`CODING_PUBLISH=on`). */
   get codingPublish(): boolean {
     return this.deps.codingPublish === true;
+  }
+
+  /** `GITLAB_HOSTS`. */
+  get gitlabHosts(): ReadonlySet<string> {
+    return this.deps.admitted.gitlab;
   }
 
   /** Installs a prepared entry (tests and qualification). */
@@ -676,6 +711,52 @@ export function setInstanceRegistry(next: CliInstanceRegistry | null): void {
 function currentRegistry(): CliInstanceRegistry {
   registry ??= new CliInstanceRegistry({ admitted: admittedHostsFromEnv() });
   return registry;
+}
+
+/**
+ * The Git broker over a registry's GitLab instances (`git-broker.ts`): the
+ * server's, or a test's and qualification's own.
+ */
+export function gitBrokerFor(
+  instances: () => CliInstanceRegistry = currentRegistry,
+  options: {
+    token?: () => string;
+    limits?: Partial<GitBrokerLimits>;
+    log?(line: string): void;
+  } = {},
+): GitBroker {
+  return new GitBroker({
+    token: options.token ?? cliRuntimeToken,
+    instance: (instanceId) => {
+      const entry = instances().get(instanceId);
+      if (entry === undefined) return undefined;
+      return {
+        teamId: entry.instance.teamId,
+        kind: entry.instance.kind,
+        host: entry.gitlab?.state.host ?? entry.instance.host ?? '',
+        credentialVersion: entry.instance.credentialVersion,
+        unusable:
+          entry.unusable === null ? null : `${entry.unusable.state}: ${entry.unusable.detail}`,
+        ready: entry.gitlab?.state.ready === true,
+        credential: entry.gitlab?.credential ?? '',
+        ...(entry.gitlab?.fetchImpl ? { fetchImpl: entry.gitlab.fetchImpl } : {}),
+      };
+    },
+    admittedHosts: () => instances().gitlabHosts,
+    codingPublish: () => instances().codingPublish,
+    // The served registry's held credentials (and their Basic form), then the GitLab rule set.
+    redact: (text) => {
+      let out = text;
+      const held = instances()
+        .secrets()
+        .flatMap((secret) => [secret, Buffer.from(`oauth2:${secret}`).toString('base64')]);
+      for (const secret of held.sort((x, y) => y.length - x.length))
+        out = out.replaceAll(secret, '[redacted]');
+      return redactGitlabText(out);
+    },
+    log: options.log ?? ((line) => console.log(line)),
+    ...(options.limits ? { limits: options.limits } : {}),
+  });
 }
 
 /**
@@ -1613,6 +1694,7 @@ export async function startCliRuntimeServer() {
     void registry?.retryTransient().catch(() => {});
   }, TRANSIENT_RETRY_MS);
   retryTimer.unref();
+  const gitBroker = gitBrokerFor();
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     let retained: Set<string> | undefined;
     let guard: ReturnType<typeof mcp.responseGuard> | undefined;
@@ -1632,6 +1714,11 @@ export async function startCliRuntimeServer() {
       if (req.method === 'GET' && url.pathname === '/healthz') {
         // Open liveness; never a readiness claim.
         json(res, 200, { ok: true, service: 'cli-runtime' });
+        return;
+      }
+      // Git streams before any body is read; the broker checks the bearer itself.
+      if (url.pathname.startsWith('/git/')) {
+        await gitBroker.handle(req, res);
         return;
       }
       const header = req.headers.authorization ?? '';
@@ -1688,7 +1775,7 @@ export async function startCliRuntimeServer() {
           codingPublish && url.pathname === '/gitlab'
             ? GITLAB_UPLOAD_MAX_BASE64 + 1_000_000
             : 1_000_000;
-        const raw = await readBody(req, bound);
+        const raw = await readBodyWithin(req, bound);
         const body = JSON.parse(raw.toString('utf8')) as unknown;
         const controller = new AbortController();
         res.once('close', () => {
@@ -1705,6 +1792,9 @@ export async function startCliRuntimeServer() {
       } else answerRequestError(req, res, err);
     }
   });
+  // A git stream may outlast Node's default 300 s for a whole request: the
+  // broker keeps its own per-route deadlines and the JSON routes theirs.
+  server.requestTimeout = 0;
   server.listen(port, () => {
     console.log(
       `cli runtime ready on :${port} (admitted gitlab=${admitted.gitlab.size} atlassian=${admitted.atlassian.size} datadog=${admitted.datadog.size} cloudflare=${admitted.cloudflare.size} hosts; gitlab writes ${codingPublish ? 'on' : 'off'})`,

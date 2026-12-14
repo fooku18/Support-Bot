@@ -1,26 +1,24 @@
 /**
  * `admin-cli gitlab-probe --project <path> --service upload-pack|receive-pack
- * [--instance <id>]`, run inside the agent container: proves that the bot's
- * GitLab credential can fetch (`upload-pack`) or push (`receive-pack`) a
- * project over git's smart HTTP, the transport clone and publication use.
+ * [--instance <id>]`, run inside the agent container: proves that git's
+ * smart HTTP, the transport clone and publication use, reaches a project
+ * through the CLI runtime's Git broker with the bot's GitLab credential,
+ * for fetching (`upload-pack`) or pushing (`receive-pack`).
  *
- * It resolves the credential exactly as a clone does, requests
- * `info/refs?service=git-<service>` without following redirects, and passes
- * only on HTTP 200 with the service's advertisement content type and its
- * `# service=` line. Without `--instance` it uses the single ready GitLab
- * instance and refuses with `ambiguous` if there are several. It prints the
- * status and the result only, never the credential.
+ * It asks the broker exactly as the agent's git does (the runtime bearer
+ * and the instance's pins) for `info/refs?service=git-<service>` without
+ * following redirects, and passes only on HTTP 200 with the service's
+ * advertisement content type and its `# service=` line. Both are reads: the
+ * receive-pack advertisement works before publishing is on. Without
+ * `--instance` it uses the single ready GitLab instance and refuses with
+ * `ambiguous` if there are several. It prints the status and the result
+ * only; the agent never holds the GitLab credential.
  */
 import { parseArgs } from 'node:util';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
-import { configureOutbound, toolFetch } from '../infrastructure/outbound.js';
+import { GIT_BROKER_HEADERS, gitBrokerRepositoryUrl } from '../contracts/git-broker.js';
 import { fetchCliRuntimeReadiness } from '../integrations/tools/tool-runtime-readiness.js';
-import {
-  resolveGitlabCredential,
-  type GitlabCredentialSource,
-} from '../application/bindings/gitlab-credential.js';
 import { agentConfiguration } from './configuration.js';
-import { PLACEHOLDER } from './settings.js';
 
 const SERVICES = ['upload-pack', 'receive-pack'] as const;
 type Service = (typeof SERVICES)[number];
@@ -28,36 +26,40 @@ const PROJECT_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*
 const USAGE =
   'gitlab-probe: usage: admin-cli gitlab-probe --project <path> --service upload-pack|receive-pack [--instance <id>]';
 
-function required(env: NodeJS.ProcessEnv, name: string): string {
-  const value = env[name]?.trim();
-  if (!value || PLACEHOLDER.test(value)) throw new RuntimeConfigurationError(`${name} required`);
-  return value;
-}
-
-/** Loopback hosts are deterministic test fixtures over plain HTTP. */
-function baseUrl(host: string): string {
-  const name = new URL(`http://${host}`).hostname;
-  return `${['127.0.0.1', 'localhost'].includes(name) ? 'http' : 'https'}://${host}`;
+/** The broker and the pins of one GitLab instance. */
+export interface ProbeTarget {
+  /** `CLI_RUNTIME_URL`. */
+  url: string;
+  /** `CLI_RUNTIME_TOKEN`. */
+  token: string;
+  instanceId: string;
+  teamId: string;
+  credentialVersion: number;
+  host: string;
 }
 
 export async function probeGitlabService(options: {
-  host: string;
-  credential: string;
+  target: ProbeTarget;
   project: string;
   service: Service;
   fetchImpl?: typeof fetch;
 }): Promise<{ status: number | null; pass: boolean; reason: string }> {
   const wire = `git-${options.service}`;
-  const url = `${baseUrl(options.host)}/${options.project}.git/info/refs?service=${wire}`;
+  const { target } = options;
+  const url = `${gitBrokerRepositoryUrl(target.url, target.instanceId, options.project)}/info/refs?service=${wire}`;
   let response: Response;
   try {
-    response = await (options.fetchImpl ?? toolFetch)(url, {
+    // The broker is a cluster service: plain fetch, never through the egress proxy.
+    response = await (options.fetchImpl ?? fetch)(url, {
       redirect: 'manual',
       headers: {
-        authorization: `Basic ${Buffer.from(`oauth2:${options.credential}`).toString('base64')}`,
+        authorization: `Bearer ${target.token}`,
+        [GIT_BROKER_HEADERS.team]: target.teamId,
+        [GIT_BROKER_HEADERS.credentialVersion]: String(target.credentialVersion),
+        [GIT_BROKER_HEADERS.host]: target.host,
         'user-agent': 'git/2 support-agent-gitlab-probe',
       },
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(40_000),
     });
   } catch (error) {
     return {
@@ -68,12 +70,15 @@ export async function probeGitlabService(options: {
   }
   const status = response.status;
   if (status !== 200) {
-    await response.body?.cancel();
-    const location = response.headers.get('location');
+    // The broker's refusal is a fixed sentence (never a credential); one line of it.
+    const reason = (await readPrefix(response, 300)).split('\n')[0]?.replace(/[^\x20-\x7e]/g, '');
     return {
       status,
       pass: false,
-      reason: status >= 300 && status < 400 ? `redirect${location ? ' refused' : ''}` : 'refused',
+      reason:
+        status >= 300 && status < 400
+          ? 'redirect refused'
+          : `refused${reason ? `: ${reason}` : ''}`,
     };
   }
   const type = response.headers.get('content-type') ?? '';
@@ -141,16 +146,9 @@ export async function runGitlabProbe(
     return 64;
   }
   try {
-    const { cli, adminCodingToken } = agentConfiguration(env, { offline: true });
+    const { cli } = agentConfiguration(env, { offline: true });
     if (!cli) throw new RuntimeConfigurationError('CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN required');
-    const source: GitlabCredentialSource = {
-      adminUrl: new URL(required(env, 'ADMIN_URL')).origin,
-      adminToken: required(env, 'ADMIN_INTERNAL_TOKEN'),
-      ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
-      ...cli,
-    };
-    configureOutbound(env.EGRESS_PROXY_URL);
-    const ready = await fetchCliRuntimeReadiness(source.url, source.token);
+    const ready = await fetchCliRuntimeReadiness(cli.url, cli.token);
     const instances = ready.instances.filter(
       (i) => i.kind === 'gitlab' && i.state === 'ready' && i.gitlab?.ready === true,
     );
@@ -167,28 +165,20 @@ export async function runGitlabProbe(
       return 1;
     }
     const entry = chosen[0]!;
-    const credential = await resolveGitlabCredential(
-      source,
-      {
-        instanceId: entry.instanceId,
-        label: entry.label,
-        host: entry.gitlab!.host.toLowerCase(),
-        credentialVersion: entry.credentialVersion,
-      },
-      entry.teamId,
-    );
     const result = await probeGitlabService({
-      host: credential.host,
-      credential: credential.credential,
+      target: {
+        ...cli,
+        instanceId: entry.instanceId,
+        teamId: entry.teamId,
+        credentialVersion: entry.credentialVersion,
+        host: entry.gitlab!.host.toLowerCase(),
+      },
       project,
       service,
       fetchImpl,
     });
-    print(
-      credential.redact(
-        `gitlab-probe: ${service} ${project} on instance ${entry.instanceId}: HTTP ${result.status ?? 'none'}: ${result.pass ? 'pass' : `fail (${result.reason})`}`,
-      ),
-    );
+    const line = `gitlab-probe: ${service} ${project} on instance ${entry.instanceId} through the CLI runtime: HTTP ${result.status ?? 'none'}: ${result.pass ? 'pass' : `fail (${result.reason})`}`;
+    print(cli.token.length >= 8 ? line.replaceAll(cli.token, '[redacted]') : line);
     return result.pass ? 0 : 1;
   } catch (error) {
     print(

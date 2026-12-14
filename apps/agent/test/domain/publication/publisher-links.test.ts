@@ -16,6 +16,7 @@ import {
   type PublisherOptions,
 } from '../../../src/domain/publication/publisher.js';
 import type { GitLabProjectIdentity } from '../../../src/domain/publication/gitlab-policy.js';
+import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
 
 const POLICY = { maxFiles: 100, maxFileBytes: 1_000_000, maxTotalBytes: 5_000_000 };
 const BRANCH = 'support-agent/abcdef1234567890';
@@ -74,7 +75,7 @@ describe('staging commits with links and gitlinks', () => {
       transportUrl: `file://${remote}`,
       targetBranch: 'main',
     };
-    options = { identity, token: 'synthetic-token' };
+    options = { identity, broker: SYNTHETIC_GIT_BROKER };
   });
   afterEach(() => {
     fs.rmSync(base, { recursive: true, force: true });

@@ -16,8 +16,9 @@ merge request per repository ([publication](#publication)).
 ```mermaid
 flowchart LR
     Thread([Slack thread]) -->|Request, confirmed plan| Agent
-    GitLab([GitLab]) <-->|Clone, push task branch| Agent
-    Agent["Agent<br/>model loop, mirror,<br/>GitLab credential"]
+    GitLab([GitLab]) <-->|Clone, push task branch| Runtime["CLI runtime<br/>Git broker,<br/>GitLab credential"]
+    Runtime <-->|"Git smart HTTP,<br/>runtime bearer"| Agent
+    Agent["Agent<br/>model loop, mirror"]
     Agent -->|Create, suspend, close| Kube[Kubernetes API]
     Kube --> Pod
 
@@ -1167,8 +1168,9 @@ sweep closed the sandbox leaves the mirror for the next run, which starts a
 new sandbox from it.
 
 The model's title and description are redacted before they reach GitLab.
-The GitLab credential stays in the agent's Git process environment and the
-tool runtime; it never reaches the sandbox, a tool result or a log line.
+The GitLab credential stays in the tool runtime, which pushes for the
+agent's Git through its [Git broker](kubernetes-runtime.md#git-broker); it
+never reaches the agent, the sandbox, a tool result or a log line.
 
 **Task completion.** A sandbox is closed (pod, then claim) once **all** of
 its workspace's task merge requests are merged or closed, no run of the

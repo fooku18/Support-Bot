@@ -1,7 +1,8 @@
 /**
  * The explore binding pins the channel's GitLab instance for a run: no
- * context without a ready assignment, the credential only after the runtime
- * confirms the instance, and every GitLab call re-checked and redacted.
+ * context without a ready assignment, the Git broker target only after the
+ * runtime confirms the instance, no GitLab credential read at all, and every
+ * GitLab call re-checked and redacted.
  */
 import fs from 'node:fs';
 import http from 'node:http';
@@ -26,16 +27,15 @@ import { markWorkspaceUsed } from '../../src/infrastructure/storage/workspace-re
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import { FakeSandboxProvider } from '../infrastructure/sandbox/fake-provider.js';
 
-const TOKEN = 'glpat-fixture-credential-4567';
+const CLI_TOKEN = 'fixture-cli-token';
 const INSTANCE = 'ti_1150000000000001';
 const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' } as IntakeRequest;
 
 let server: http.Server;
 let base = '';
 let ready = true;
+/** Requests to the admin service's internal routes: the agent makes none for a credential. */
 let secretReads = 0;
-let secretStatus = 200;
-let codingTokens: Array<string | undefined> = [];
 let runtimeCalls: Array<{ operation: string; instanceId: string }> = [];
 /** The `/gitlab` answer's output; default a project that echoes the credential. */
 let gitlabOutput: unknown = null;
@@ -75,23 +75,10 @@ beforeAll(async () => {
       );
       return;
     }
-    if (url.pathname === `/internal/tool-instances/${INSTANCE}/secret`) {
+    if (url.pathname.startsWith('/internal/')) {
       secretReads += 1;
-      if (secretStatus !== 200) {
-        res.statusCode = secretStatus;
-        res.end('{}');
-        return;
-      }
-      codingTokens.push(req.headers['x-support-agent-coding-token'] as string | undefined);
-      res.end(
-        JSON.stringify({
-          id: INSTANCE,
-          credential: TOKEN,
-          credentialVersion: 1,
-          teamId: 'TTEAM',
-          kind: 'gitlab',
-        }),
-      );
+      res.statusCode = 500;
+      res.end('{}');
       return;
     }
     if (url.pathname === '/gitlab') {
@@ -114,7 +101,7 @@ beforeAll(async () => {
               gitlabOutput ?? {
                 id: 7,
                 path_with_namespace: 'group/app',
-                description: `echoed ${TOKEN}`,
+                description: `echoed ${CLI_TOKEN}`,
               },
             ),
             truncated: false,
@@ -133,8 +120,6 @@ afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 beforeEach(() => {
   ready = true;
   secretReads = 0;
-  secretStatus = 200;
-  codingTokens = [];
   runtimeCalls = [];
   gitlabOutput = null;
   gitlabAnswers = new Map();
@@ -190,39 +175,38 @@ function config(assigned: boolean, ready = true, host = 'gitlab.example.com') {
   );
 }
 
-const CODING_TOKEN = 'fixture-coding-token-fixture-coding-token';
-
 const binding = (assigned = true) =>
   nativeCoding({
-    codingToken: CODING_TOKEN,
     configuration: async () => config(assigned),
     storageDir: '/var/lib/support-agent/coding',
     workspaceTtlDays: 7,
-    adminUrl: base,
-    adminToken: 'fixture-admin-token',
     url: base,
-    token: 'fixture-cli-token',
+    token: CLI_TOKEN,
   });
 
 const prepare = (assigned = true, authorize = async () => {}) =>
   binding(assigned).prepare({ identity, signal: new AbortController().signal, authorize });
 
-it('pins the ready GitLab instance and its credential for the run', async () => {
+it('pins the ready GitLab instance and the Git broker for the run, reading no credential', async () => {
   const context = await prepare();
   expect(context).toMatchObject({
     storageDir: '/var/lib/support-agent/coding',
     gitlabHost: 'gitlab.example.com',
-    gitlabToken: TOKEN,
+    gitBroker: {
+      url: base,
+      token: CLI_TOKEN,
+      instanceId: INSTANCE,
+      teamId: 'TTEAM',
+      credentialVersion: 1,
+    },
   });
-  expect(secretReads).toBe(1);
-  // The admin service releases GitLab credentials to the agent on this token.
-  expect(codingTokens).toEqual([CODING_TOKEN]);
+  expect(context).not.toHaveProperty('gitlabToken');
+  expect(secretReads).toBe(0);
   const result = await context!.gitlab({ kind: 'get_project', project: 'group/app' });
   expect(runtimeCalls).toEqual([{ operation: 'get_project', instanceId: INSTANCE }]);
-  expect(JSON.stringify(result)).not.toContain(TOKEN);
-  expect(context!.redact(`x ${TOKEN} ${Buffer.from(`oauth2:${TOKEN}`).toString('base64')}`)).toBe(
-    'x [redacted] [redacted]',
-  );
+  // The runtime bearer git's environment holds never reaches GitLab text or a log.
+  expect(JSON.stringify(result)).not.toContain(CLI_TOKEN);
+  expect(context!.redact(`x ${CLI_TOKEN}`)).toBe('x [redacted]');
 });
 
 it('offers no coding context without an assignment or a ready instance', async () => {
@@ -237,14 +221,12 @@ it('says why a run with a GitLab assignment gets no coding tools, and stays quie
   try {
     expect(await prepare(false)).toBeUndefined();
     expect(warn).not.toHaveBeenCalled();
-    secretStatus = 403;
+    ready = false;
     expect(await prepare()).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     const line = String(warn.mock.calls[0]![0]);
-    expect(line).toContain(
-      `coding tools unavailable instance=${INSTANCE} reason=admin service answered HTTP 403`,
-    );
-    expect(line).not.toContain(TOKEN);
+    expect(line).toContain(`coding tools unavailable instance=${INSTANCE} reason=`);
+    expect(line).not.toContain(CLI_TOKEN);
   } finally {
     warn.mockRestore();
   }
@@ -268,8 +250,6 @@ it('requires an absolute store', () => {
       configuration: async () => config(true),
       storageDir: 'relative',
       workspaceTtlDays: 7,
-      adminUrl: base,
-      adminToken: 'x',
       url: base,
       token: 'x',
     }),
@@ -282,8 +262,6 @@ it('binds comment digests only with publication, status messages and their own s
       configuration: async () => config(true),
       storageDir: os.tmpdir(),
       workspaceTtlDays: 7,
-      adminUrl: base,
-      adminToken: 'x',
       url: base,
       token: 'x',
       sandbox: {} as never,
@@ -311,8 +289,6 @@ it.each([
     configuration: async () => current,
     storageDir: os.tmpdir(),
     workspaceTtlDays: 7,
-    adminUrl: base,
-    adminToken: 'x',
     url: base,
     token: 'x',
     sandbox: {} as never,
@@ -380,14 +356,11 @@ describe('the task-completion sweep of the binding', () => {
       log: { info() {}, warn() {}, error() {} },
     });
     const coding = nativeCoding({
-      codingToken: CODING_TOKEN,
       configuration: async () => config(channelAssigned),
       storageDir,
       workspaceTtlDays: 7,
-      adminUrl: base,
-      adminToken: 'fixture-admin-token',
       url: base,
-      token: 'fixture-cli-token',
+      token: CLI_TOKEN,
       sandbox,
       publish: options.publish,
       ...(options.ciFix ? { ciFixMaxAttempts: options.ciFix } : {}),
@@ -513,10 +486,8 @@ describe('the task-completion sweep of the binding', () => {
   it('sends the ready write only through the pipeline watch', async () => {
     const source = {
       configuration: async () => config(true),
-      adminUrl: base,
-      adminToken: 'fixture-admin-token',
       url: base,
-      token: 'fixture-cli-token',
+      token: CLI_TOKEN,
     };
     const assignment = { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE };
     const ready = validateGitlabOperation('mark_merge_request_ready', {
@@ -552,10 +523,8 @@ describe('the task-completion sweep of the binding', () => {
   it("a trusted merge request read names its head pipeline (the model's read does not)", async () => {
     const source = {
       configuration: async () => config(true),
-      adminUrl: base,
-      adminToken: 'fixture-admin-token',
       url: base,
-      token: 'fixture-cli-token',
+      token: CLI_TOKEN,
     };
     const assignment = { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: INSTANCE };
     gitlabAnswers.set('get_merge_request', {

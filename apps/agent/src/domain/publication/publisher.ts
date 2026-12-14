@@ -10,9 +10,15 @@
  * publish-project.ts); this module only moves Git objects.
  *
  * Credential discipline:
- * - The GitLab token travels via `GIT_CONFIG_COUNT` HTTP Basic headers in
- *   the Git process environment. It is never embedded in URLs, never placed
- *   in repository environments, never written to disk and never logged.
+ * - The agent holds no GitLab credential. Remote Git goes through the CLI
+ *   runtime's Git broker (`apps/tool-runtime/src/git-broker.ts`), which
+ *   adds the instance's credential upstream. Git reaches the broker with
+ *   the runtime bearer and the run's pins (team, credential version, host;
+ *   on a push the workspace) as `http.extraHeader` entries in its process
+ *   environment only: never in argv, a remote URL, a checkout's config, a
+ *   bundle or a log. `http.proxy` is empty, so the broker traffic stays
+ *   inside the cluster. The canonical remote identity (the pinned project's
+ *   `transportUrl`) stays separate from that transport.
  * - Trusted Git operations disable inherited configuration, hooks,
  *   credential helpers, URL rewrites, executable filters, and automatic
  *   submodule recursion. Fetched repository data is untrusted:
@@ -51,9 +57,9 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
-import { outboundProxyUrl } from '../../infrastructure/outbound.js';
+import { GIT_BROKER_HEADERS, gitBrokerRepositoryUrl } from '../../contracts/git-broker.js';
 import { redactGitlabTokens } from '../../integrations/gitlab/gitlab-redaction.js';
-import type { GitLabProjectIdentity } from './gitlab-policy.js';
+import { taskBranchName, type GitLabProjectIdentity } from './gitlab-policy.js';
 
 export type PublicationState =
   'publication_pending' | 'branch_confirmed' | 'mr_outcome_uncertain' | 'completed' | 'failed';
@@ -115,15 +121,39 @@ export interface CommitIdentity {
   email: string;
 }
 
+/**
+ * The CLI runtime's Git broker and the run's pins: where remote Git goes and
+ * what it presents there. The GitLab host comes from the pinned identity.
+ */
+export interface GitBrokerTarget {
+  /** `CLI_RUNTIME_URL`. */
+  url: string;
+  /** `CLI_RUNTIME_TOKEN`. */
+  token: string;
+  instanceId: string;
+  teamId: string;
+  credentialVersion: number;
+}
+
 export interface PublisherOptions {
   identity: GitLabProjectIdentity;
-  token: string;
+  broker: GitBrokerTarget;
   commandTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
-/** Authentication is process-local configuration, never a checkout file or argv. */
-export function trustedGitEnv(token: string | null): Record<string, string> {
+/** The headers git presents to the broker (a push also names its workspace). */
+export interface GitBrokerPins {
+  broker: GitBrokerTarget;
+  host: string;
+  workspaceId?: string;
+}
+
+/**
+ * Authentication is process-local configuration, never a checkout file or
+ * argv. Without pins the environment is for local operations only.
+ */
+export function trustedGitEnv(pins: GitBrokerPins | null): Record<string, string> {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: '/nonexistent',
@@ -133,7 +163,8 @@ export function trustedGitEnv(token: string | null): Record<string, string> {
     GIT_TERMINAL_PROMPT: '0',
     GIT_LFS_SKIP_SMUDGE: '1',
   };
-  const config: Record<string, string> = {
+  // An ordered list: `http.extraHeader` repeats, one entry per header.
+  const config: Array<[string, string]> = Object.entries({
     'core.hooksPath': '/dev/null',
     'core.fsmonitor': 'false',
     'credential.helper': '',
@@ -143,20 +174,57 @@ export function trustedGitEnv(token: string | null): Record<string, string> {
     'protocol.http.allow': 'always',
     'protocol.file.allow': 'always',
     'pack.threads': '1',
-  };
-  // External remotes tunnel through the egress proxy (CONNECT); the global
-  // git config is disabled above, so the proxy is set here explicitly.
-  const proxy = outboundProxyUrl();
-  if (proxy !== undefined) config['http.proxy'] = proxy;
-  if (token)
-    config['http.extraHeader'] =
-      `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`;
-  env.GIT_CONFIG_COUNT = String(Object.keys(config).length);
-  Object.entries(config).forEach(([key, value], i) => {
+    // The broker is a cluster service: never through a proxy.
+    'http.proxy': '',
+  });
+  if (pins !== null) {
+    const header = (name: string, value: string | number) => {
+      const text = String(value);
+      if (!/^[\x21-\x7e](?:[\x20-\x7e]{0,510}[\x21-\x7e])?$/.test(text))
+        throw new PublisherError('invalid Git broker pin', true);
+      config.push(['http.extraHeader', `${name}: ${text}`]);
+    };
+    header('Authorization', `Bearer ${pins.broker.token}`);
+    header(GIT_BROKER_HEADERS.team, pins.broker.teamId);
+    header(GIT_BROKER_HEADERS.credentialVersion, pins.broker.credentialVersion);
+    header(GIT_BROKER_HEADERS.host, pins.host);
+    if (pins.workspaceId !== undefined) header(GIT_BROKER_HEADERS.workspace, pins.workspaceId);
+  }
+  env.GIT_CONFIG_COUNT = String(config.length);
+  config.forEach(([key, value], i) => {
     env[`GIT_CONFIG_KEY_${i}`] = key;
     env[`GIT_CONFIG_VALUE_${i}`] = value;
   });
   return env;
+}
+
+/**
+ * Where a remote Git operation on the pinned project goes, and its
+ * environment: the broker's repository URL with the pins, or for a
+ * deterministic test's local `file:` remote (loopback hosts only, see
+ * `assertDestination`) that remote without any.
+ */
+export function gitRemote(
+  identity: GitLabProjectIdentity,
+  broker: GitBrokerTarget,
+  workspaceId?: string,
+): { url: string; env: Record<string, string> } {
+  if (new URL(identity.transportUrl).protocol === 'file:')
+    return { url: identity.transportUrl, env: trustedGitEnv(null) };
+  let url: string;
+  try {
+    url = gitBrokerRepositoryUrl(broker.url, broker.instanceId, identity.canonicalPath);
+  } catch {
+    throw new PublisherError('Git broker target is invalid', true);
+  }
+  return {
+    url,
+    env: trustedGitEnv({
+      broker,
+      host: identity.host,
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+    }),
+  };
 }
 
 function assertDestination(identity: GitLabProjectIdentity, branch?: string): void {
@@ -184,13 +252,16 @@ function assertDestination(identity: GitLabProjectIdentity, branch?: string): vo
 }
 
 /**
- * Removes credentials from Git stderr: the Basic header of the trusted
- * environment (encoded and decoded), URL userinfo, and token-shaped strings.
+ * Removes credentials from Git stderr: the broker bearer and any Basic
+ * header of the trusted environment (encoded and decoded), URL userinfo,
+ * and token-shaped strings.
  * The transport URL carries no credential; this is defence in depth.
  */
 export function redactGitStderr(text: string, env: Record<string, string> = {}): string {
   let out = text;
   for (const value of Object.values(env)) {
+    const bearer = /^Authorization:\s*Bearer\s+(\S+)$/i.exec(value)?.[1];
+    if (bearer !== undefined && bearer.length >= 4) out = out.replaceAll(bearer, '[redacted]');
     const header = /^Authorization:\s*Basic\s+(\S+)$/i.exec(value);
     if (header === null) continue;
     const encoded = header[1] as string;
@@ -535,12 +606,13 @@ export async function readBlobHead(
 export async function cloneApprovedProject(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string },
 ): Promise<{ baseCommit: string; baseTree: string }> {
-  const { identity, token, checkoutDir, taskBranch } = options;
+  const { identity, checkoutDir, taskBranch } = options;
   assertDestination(identity, taskBranch);
   if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(checkoutDir, { recursive: true });
   const timeoutMs = options.commandTimeoutMs ?? 120_000;
+  const remote = gitRemote(identity, options.broker);
   await git(
     [
       'clone',
@@ -552,11 +624,11 @@ export async function cloneApprovedProject(
       '--no-recurse-submodules',
       '--branch',
       identity.targetBranch,
-      identity.transportUrl,
+      remote.url,
       '.',
     ],
     checkoutDir,
-    trustedGitEnv(token),
+    remote.env,
     timeoutMs,
     undefined,
     options.signal,
@@ -641,13 +713,14 @@ async function checkApprovedTreeSize(
 export async function cloneTaskBranch(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string; expectedHead: string },
 ): Promise<{ baseCommit: string }> {
-  const { identity, token, checkoutDir, taskBranch } = options;
+  const { identity, checkoutDir, taskBranch } = options;
   assertDestination(identity, taskBranch);
   if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(checkoutDir, { recursive: true });
   const timeoutMs = options.commandTimeoutMs ?? 300_000;
-  const env = trustedGitEnv(token);
+  const remote = gitRemote(identity, options.broker);
+  const env = remote.env;
   await git(
     [
       'clone',
@@ -657,7 +730,7 @@ export async function cloneTaskBranch(
       '--no-recurse-submodules',
       '--branch',
       taskBranch,
-      identity.transportUrl,
+      remote.url,
       '.',
     ],
     checkoutDir,
@@ -716,7 +789,7 @@ export async function cloneTaskBranch(
   );
   const target = `refs/remotes/origin/${identity.targetBranch}`;
   await git(
-    ['fetch', '--no-tags', identity.transportUrl, `+refs/heads/${identity.targetBranch}:${target}`],
+    ['fetch', '--no-tags', remote.url, `+refs/heads/${identity.targetBranch}:${target}`],
     checkoutDir,
     env,
     timeoutMs,
@@ -755,8 +828,9 @@ export async function cloneTaskBranch(
 export async function bundleApprovedProject(
   options: PublisherOptions & { workDir: string; bundleFile: string },
 ): Promise<{ commit: string }> {
-  const { identity, token, workDir, bundleFile } = options;
+  const { identity, workDir, bundleFile } = options;
   assertDestination(identity);
+  const remote = gitRemote(identity, options.broker);
   if (fs.existsSync(workDir) && fs.readdirSync(workDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(workDir, { recursive: true });
@@ -769,11 +843,11 @@ export async function bundleApprovedProject(
       '--no-tags',
       '--branch',
       identity.targetBranch,
-      identity.transportUrl,
+      remote.url,
       '.',
     ],
     workDir,
-    trustedGitEnv(token),
+    remote.env,
     timeoutMs,
     undefined,
     options.signal,
@@ -941,18 +1015,27 @@ export async function buildStagingCommit(
     remoteHead?: string | null;
   },
 ): Promise<{ commit: string; tree: string; reused: boolean }> {
-  const { identity, token, stagingDir, snapshot, message, taskBranch } = options;
+  const { identity, stagingDir, snapshot, message, taskBranch } = options;
   assertDestination(identity, taskBranch);
   fs.mkdirSync(stagingDir, { recursive: true });
   if (fs.readdirSync(stagingDir).length)
     throw new PublisherError('staging directory must be empty', true);
   const env = trustedGitEnv(null);
+  const remote = gitRemote(identity, options.broker);
   await git(['init', '-q'], stagingDir, env);
-  const fetch = async (source: string, ref: string, depth: number, credential: string | null) => {
+  /** `source`: the project behind the broker, or a local repository (no pins). */
+  const fetch = async (source: 'remote' | string, ref: string, depth: number) => {
     await git(
-      ['fetch', '--depth', String(depth), '--no-tags', source, ref],
+      [
+        'fetch',
+        '--depth',
+        String(depth),
+        '--no-tags',
+        source === 'remote' ? remote.url : source,
+        ref,
+      ],
       stagingDir,
-      trustedGitEnv(credential),
+      source === 'remote' ? remote.env : env,
       options.commandTimeoutMs ?? 120_000,
       undefined,
       options.signal,
@@ -960,7 +1043,7 @@ export async function buildStagingCommit(
     return await git(['rev-parse', 'FETCH_HEAD'], stagingDir, env);
   };
   // Depth 2 on the task branch: a head past the parent comes with its parent.
-  const taskHead = () => fetch(identity.transportUrl, `refs/heads/${taskBranch}`, 2, token);
+  const taskHead = () => fetch('remote', `refs/heads/${taskBranch}`, 2);
   let parent: string;
   let moved: string | null = null;
   if (options.parentCommit) {
@@ -970,8 +1053,8 @@ export async function buildStagingCommit(
   } else {
     const fetched =
       options.baseRepository !== undefined
-        ? await fetch(options.baseRepository, 'HEAD', 1, null)
-        : await fetch(identity.transportUrl, `refs/heads/${identity.targetBranch}`, 1, token);
+        ? await fetch(options.baseRepository, 'HEAD', 1)
+        : await fetch('remote', `refs/heads/${identity.targetBranch}`, 1);
     parent = options.baseCommit ?? fetched;
     if (fetched !== parent)
       throw new PublisherError('remote base changed; explicit recovery required', true);
@@ -1055,16 +1138,18 @@ export async function buildStagingCommit(
   return head(commit, false);
 }
 
+/** The head of `branch` on the pinned project (through the broker), or null. */
 export async function lsRemoteHead(
-  transportUrl: string,
+  identity: GitLabProjectIdentity,
   branch: string,
-  token: string,
+  broker: GitBrokerTarget,
   timeoutMs = 30_000,
 ): Promise<string | null> {
+  const remote = gitRemote(identity, broker);
   const result = await git(
-    ['ls-remote', transportUrl, `refs/heads/${branch}`],
+    ['ls-remote', remote.url, `refs/heads/${branch}`],
     os.tmpdir(),
-    trustedGitEnv(token),
+    remote.env,
     timeoutMs,
   );
   // A pattern matches every ref that ends in it at a slash
@@ -1087,15 +1172,24 @@ export async function pushTaskBranch(
   options: PublisherOptions & {
     stagingDir: string;
     taskBranch: string;
+    /** The coding workspace the task branch belongs to: the broker derives the branch from it. */
+    workspaceId: string;
     expectedRemoteHead: string | null;
     beforePush?(): void;
     refusedPush?(): void;
   },
 ): Promise<{ remoteHead: string; alreadyPresent: boolean }> {
-  const { identity, token, stagingDir, taskBranch, expectedRemoteHead } = options;
+  const { identity, broker, stagingDir, taskBranch, expectedRemoteHead } = options;
   assertDestination(identity, taskBranch);
+  let derived: string | null = null;
+  try {
+    derived = taskBranchName(options.workspaceId);
+  } catch {
+    // Refused below.
+  }
+  if (derived !== taskBranch) throw new PublisherError('unapproved task branch', true);
   const localHead = await git(['rev-parse', 'HEAD'], stagingDir, trustedGitEnv(null));
-  const remoteHead = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+  const remoteHead = await lsRemoteHead(identity, taskBranch, broker);
   if (remoteHead === localHead) return { remoteHead, alreadyPresent: true };
   if (remoteHead !== expectedRemoteHead)
     throw new PublisherError(
@@ -1119,17 +1213,19 @@ export async function pushTaskBranch(
       error instanceof PublisherError ? error.detail : null,
       true,
     );
+  // Only the push names the workspace: the broker lets it update that task branch alone.
+  const remote = gitRemote(identity, broker, options.workspaceId);
   options.beforePush?.();
   try {
     await git(
       [
         'push',
         `--force-with-lease=refs/heads/${taskBranch}:${expectedRemoteHead ?? ''}`,
-        identity.transportUrl,
+        remote.url,
         `${localHead}:refs/heads/${taskBranch}`,
       ],
       stagingDir,
-      trustedGitEnv(token),
+      remote.env,
       options.commandTimeoutMs ?? 120_000,
       undefined,
       options.signal,
@@ -1143,7 +1239,7 @@ export async function pushTaskBranch(
   }
   let confirmed: string | null;
   try {
-    confirmed = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+    confirmed = await lsRemoteHead(identity, taskBranch, broker);
   } catch (err) {
     throw uncertain(err);
   }

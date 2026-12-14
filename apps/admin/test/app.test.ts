@@ -15,6 +15,8 @@ import { fakeOidc } from './helpers/fake-oidc.js';
 
 const ADAPTER = 'a'.repeat(32);
 const INTERNAL = 'internal-token-internal-token-internal-token';
+/** ADMIN_SECRET_TOKEN of the tests that release a credential (synthetic). */
+const SECRET_READ = 'secret-read-token-secret-read-token-0001';
 const BOT_TOKEN = 'xoxb-fake-team-token';
 
 interface Fake {
@@ -166,7 +168,6 @@ describe('admin app', () => {
       internalToken: INTERNAL,
       adapterToken: ADAPTER,
       secretToken: null,
-      codingSecretToken: null,
       storeKey: Buffer.alloc(32, 1),
       sessionKey: Buffer.alloc(32, 2),
       slackClientId: 'client-id',
@@ -1318,17 +1319,12 @@ describe('admin app', () => {
     ]);
     expect(JSON.stringify(document)).not.toContain(BOT_TOKEN);
     config.secretToken = 's'.repeat(32);
-    config.codingSecretToken = 'c'.repeat(32);
     const authorization = `Bearer ${INTERNAL}`;
     const route = `${base}/internal/installations/T0TEAM1/token`;
     for (const extra of [
       {},
       { 'x-support-agent-adapter-token': 'wrong' },
       { 'x-support-agent-adapter-token': INTERNAL },
-      {
-        'x-support-agent-caller': 'runner',
-        'x-support-agent-coding-token': config.codingSecretToken,
-      },
       { 'x-support-agent-secret-token': config.secretToken },
     ] as Record<string, string>[]) {
       const refused = await fetch(route, { headers: { authorization, ...extra } });
@@ -1742,14 +1738,20 @@ describe('admin app', () => {
       expect((await fetch(`${base}/internal/tool-instances`)).status).toBe(401);
     });
 
-    it('requires the secret token on secret reads once one is configured', async () => {
+    it('releases no credential without the secret token, and only with it', async () => {
       const { gitlab } = await setup();
-      config.secretToken = 'secret-read-token-secret-read-token-0001';
       const read = (token?: string) =>
         internalGet(`/tool-instances/${gitlab.id}/secret`, {
           'x-support-agent-caller': 'cli-runtime',
           ...(token === undefined ? {} : { 'x-support-agent-secret-token': token }),
         });
+      // Not configured: the internal token alone releases nothing.
+      for (const token of [undefined, INTERNAL, SECRET_READ]) {
+        const refused = await read(token);
+        expect(refused.status, token).toBe(403);
+        expect(await refused.text()).not.toContain(GITLAB_SECRET);
+      }
+      config.secretToken = SECRET_READ;
       for (const token of [undefined, INTERNAL, 'wrong'.repeat(10)]) {
         const refused = await read(token);
         expect(refused.status, token).toBe(403);
@@ -1763,6 +1765,7 @@ describe('admin app', () => {
       );
       expect(refusals.map((row) => row.detail)).toEqual(
         expect.arrayContaining([
+          { caller: 'cli-runtime', secretToken: 'unconfigured' },
           { caller: 'cli-runtime', secretToken: 'missing' },
           { caller: 'cli-runtime', secretToken: 'wrong' },
         ]),
@@ -1770,58 +1773,46 @@ describe('admin app', () => {
       expect((await internalGet('/tool-instances')).status).toBe(200);
     });
 
-    it('releases only GitLab credentials to the agent on the coding token', async () => {
+    it('never releases a credential to the agent (caller runner), not even a GitLab one', async () => {
       const { gitlab, atlassian } = await setup();
-      config.secretToken = 'secret-read-token-secret-read-token-0001';
-      config.codingSecretToken = 'coding-read-token-coding-read-token-0001';
-      const read = (id: string, caller: string, coding?: string) =>
+      config.secretToken = SECRET_READ;
+      const read = (id: string, headers: Record<string, string>) =>
         internalGet(`/tool-instances/${id}/secret`, {
-          'x-support-agent-caller': caller,
-          ...(coding === undefined ? {} : { 'x-support-agent-coding-token': coding }),
+          'x-support-agent-caller': 'runner',
+          ...headers,
         });
-      const ok = await read(gitlab.id, 'runner', config.codingSecretToken);
-      expect(ok.status).toBe(200);
-      expect(((await ok.json()) as { credential: string }).credential).toBe(GITLAB_SECRET);
-      // Not another kind, not another caller, not without or with a wrong token.
-      for (const [id, caller, coding] of [
-        [atlassian.id, 'runner', config.codingSecretToken],
-        [gitlab.id, 'cli-runtime', config.codingSecretToken],
-        [atlassian.id, 'cli-runtime', config.codingSecretToken],
-        [gitlab.id, 'runner', undefined],
-        [gitlab.id, 'runner', 'wrong'.repeat(10)],
-        [gitlab.id, 'runner', config.secretToken],
+      for (const [id, headers] of [
+        [gitlab.id, {}],
+        [gitlab.id, { 'x-support-agent-secret-token': SECRET_READ }],
+        // The removed coding token unlocks nothing.
+        [gitlab.id, { 'x-support-agent-coding-token': 'coding-read-token-coding-read-token-0001' }],
+        [atlassian.id, { 'x-support-agent-secret-token': SECRET_READ }],
       ] as const) {
-        const refused = await read(id, caller, coding);
-        expect(refused.status, `${caller} ${id} ${coding}`).toBe(403);
+        const refused = await read(id, headers);
+        expect(refused.status, `${id} ${JSON.stringify(headers)}`).toBe(403);
         const body = await refused.text();
         for (const secret of [GITLAB_SECRET, JIRA_SECRET, CONFLUENCE_SECRET])
           expect(body).not.toContain(secret);
       }
       const audit = await store.listAudit(50);
-      expect(
-        audit.filter((row) => row.action === 'tool.secret.read').map((row) => row.detail),
-      ).toEqual([{ credentialVersion: 1, via: 'coding-token' }]);
+      expect(audit.filter((row) => row.action === 'tool.secret.read')).toEqual([]);
       expect(
         audit.filter((row) => row.action === 'tool.secret.refused').map((row) => row.detail),
       ).toEqual(
         expect.arrayContaining([
           { caller: 'runner' },
-          { caller: 'cli-runtime', secretToken: 'missing' },
-          { caller: 'runner', secretToken: 'missing', codingToken: 'missing' },
-          { caller: 'runner', secretToken: 'missing', codingToken: 'wrong' },
+          { caller: 'runner', secretToken: 'missing' },
         ]),
       );
-      // Without a coding token configured, the header unlocks nothing.
-      config.codingSecretToken = null;
-      expect(
-        (await read(gitlab.id, 'runner', 'coding-read-token-coding-read-token-0001')).status,
-      ).toBe(403);
     });
 
     it('audits every internal secret read and refuses unusable instances', async () => {
       const { gitlab } = await setup();
+      config.secretToken = SECRET_READ;
+      const secretHeader = { 'x-support-agent-secret-token': SECRET_READ };
       const read = await internalGet(`/tool-instances/${gitlab.id}/secret`, {
-        'x-support-agent-caller': 'runner',
+        'x-support-agent-caller': 'cli-runtime',
+        ...secretHeader,
       });
       expect(read.status).toBe(200);
       expect(await read.json()).toEqual({
@@ -1831,30 +1822,22 @@ describe('admin app', () => {
         credentialVersion: 1,
         credential: GITLAB_SECRET,
       });
-      // Each caller reads only the kinds it serves; unknown callers read nothing.
-      for (const caller of ['someone', 'web-runtime', '']) {
-        const refused = await internalGet(
-          `/tool-instances/${gitlab.id}/secret`,
-          caller === '' ? {} : { 'x-support-agent-caller': caller },
-        );
+      // Only the CLI runtime reads credentials; other callers read nothing.
+      for (const caller of ['someone', 'web-runtime', 'runner', '']) {
+        const refused = await internalGet(`/tool-instances/${gitlab.id}/secret`, {
+          ...(caller === '' ? {} : { 'x-support-agent-caller': caller }),
+          ...secretHeader,
+        });
         expect(refused.status, caller).toBe(403);
         expect(await refused.text()).not.toContain(GITLAB_SECRET);
       }
-      expect(
-        (
-          await internalGet(`/tool-instances/${gitlab.id}/secret`, {
-            'x-support-agent-caller': 'cli-runtime',
-          })
-        ).status,
-      ).toBe(200);
       const reads = (await store.listAudit(50)).filter((row) => row.action === 'tool.secret.read');
       expect(reads.map((row) => [row.actor, row.target, row.detail])).toEqual([
         ['cli-runtime', gitlab.id, { credentialVersion: 1 }],
-        ['runner', gitlab.id, { credentialVersion: 1 }],
       ]);
       expect(
         (await store.listAudit(50)).filter((row) => row.action === 'tool.secret.refused'),
-      ).toHaveLength(3);
+      ).toHaveLength(4);
       expect((await internalGet('/tool-instances/ti_0000000000000000/secret')).status).toBe(404);
       const code = await api('/installations/T0TEAM1/tools', 'POST', {
         kind: 'codeMode',
@@ -1866,7 +1849,7 @@ describe('admin app', () => {
       expect((await internalGet(`/tool-instances/${gitlab.id}/secret`)).status).toBe(404);
       expect(
         (await store.listAudit(50)).filter((row) => row.action === 'tool.secret.read'),
-      ).toHaveLength(2);
+      ).toHaveLength(1);
     });
 
     it("serves a slack instance the workspace's bot token, versioned by the install", async () => {
@@ -1897,8 +1880,10 @@ describe('admin app', () => {
       });
       expect(refusedPut.status).toBe(400);
       // Paired with a token: the cli-runtime reads it, audited.
+      config.secretToken = SECRET_READ;
       const read = await internalGet(`/tool-instances/${slackView.id}/secret`, {
         'x-support-agent-caller': 'cli-runtime',
+        'x-support-agent-secret-token': SECRET_READ,
       });
       expect(read.status).toBe(200);
       expect(await read.json()).toEqual({
@@ -1918,6 +1903,7 @@ describe('admin app', () => {
         (
           await internalGet(`/tool-instances/${slackView.id}/secret`, {
             'x-support-agent-caller': 'runner',
+            'x-support-agent-secret-token': SECRET_READ,
           })
         ).status,
       ).toBe(403);
@@ -3221,7 +3207,6 @@ describe('admin app', () => {
             internalToken: INTERNAL,
             adapterToken: ADAPTER,
             secretToken: null,
-            codingSecretToken: null,
             storeKey: Buffer.alloc(32, 1),
             sessionKey: Buffer.alloc(32, 2),
             slackClientId: 'client-id',

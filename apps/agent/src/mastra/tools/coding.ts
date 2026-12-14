@@ -143,7 +143,7 @@ export async function createExploreBinding(
     paths,
     workspaceId: context.workspaceId,
     gitlabHost: context.gitlabHost,
-    gitlabToken: context.gitlabToken,
+    gitBroker: context.gitBroker,
     gitlab: context.gitlab,
     log: context.log,
     signal: context.signal,

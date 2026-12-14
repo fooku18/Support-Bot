@@ -27,6 +27,17 @@ import {
 } from '../../../src/infrastructure/storage/workspace-paths.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
 import { fakeGitlab, git, makeRemote } from './gitlab-fixtures.js';
+import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
+import {
+  SYNTHETIC_GITLAB_CREDENTIAL,
+  SYNTHETIC_HOST,
+  SYNTHETIC_INSTANCE,
+  SYNTHETIC_RUNTIME_TOKEN,
+  SYNTHETIC_TEAM,
+  seedProject,
+  startBroker,
+  startSmartHttpUpstream,
+} from '../../integrations/helpers/git-smart-http.js';
 
 // The real lookup, counted: a clone of the default branch needs none.
 vi.mock('../../../src/domain/publication/publisher.js', async (importOriginal) => {
@@ -37,7 +48,14 @@ vi.mock('../../../src/domain/publication/publisher.js', async (importOriginal) =
 
 const WORKSPACE_ID = '0123456789abcdef';
 const TASK_BRANCH = 'support-agent/0123456789abcdef';
-const TOKEN = 'synthetic-token-0123456789';
+/** The pinned identity of a test's local remote (`ls-remote` on it, no broker). */
+const urlIdentity = (url: string) =>
+  identityFromProject(
+    '127.0.0.1',
+    { id: 1, path_with_namespace: 'example-group/test' },
+    'main',
+    () => url,
+  );
 
 describe('multi-repository checkouts', () => {
   let root: string;
@@ -69,7 +87,7 @@ describe('multi-repository checkouts', () => {
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,
@@ -152,7 +170,7 @@ describe('multi-repository checkouts', () => {
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,
@@ -176,7 +194,7 @@ describe('multi-repository checkouts', () => {
       paths: explore,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,
@@ -193,15 +211,15 @@ describe('multi-repository checkouts', () => {
     expect(git(root, ['ls-remote', url, 'refs/heads/v1'])).toContain(
       'refs/heads/foo/refs/heads/v1',
     );
-    expect(await lsRemoteHead(url, 'v1', TOKEN)).toBeNull();
-    expect(await lsRemoteHead(url, 'foo/refs/heads/v1', TOKEN)).toBe(
+    expect(await lsRemoteHead(urlIdentity(url), 'v1', SYNTHETIC_GIT_BROKER)).toBeNull();
+    expect(await lsRemoteHead(urlIdentity(url), 'foo/refs/heads/v1', SYNTHETIC_GIT_BROKER)).toBe(
       git(remote, ['rev-parse', 'main']),
     );
     const sandbox = new CheckoutManager({
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,
@@ -220,7 +238,7 @@ describe('multi-repository checkouts', () => {
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,
@@ -242,7 +260,7 @@ describe('multi-repository checkouts', () => {
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,
@@ -270,7 +288,7 @@ describe('multi-repository checkouts', () => {
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: async (validated) => {
         const result = await fake.gitlab(validated);
         return validated.kind === 'get_project'
@@ -319,31 +337,62 @@ describe('multi-repository checkouts', () => {
     expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
   });
 
-  it('keeps the token out of URLs, argv, the checkout and its records', async () => {
-    await manager().clone('example-group/test');
-    const dir = path.join(paths.checkouts, 'example-group__test');
-    const remote = git(dir, ['remote', 'get-url', 'origin']);
-    expect(remote).not.toContain(TOKEN);
-    const encoded = Buffer.from(`oauth2:${TOKEN}`).toString('base64');
-    const stack = [paths.root];
-    while (stack.length > 0) {
-      const current = stack.pop()!;
-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-        const file = path.join(current, entry.name);
-        if (entry.isDirectory()) stack.push(file);
-        else if (entry.isFile()) {
-          const content = fs.readFileSync(file).toString('latin1');
-          expect(content.includes(TOKEN), file).toBe(false);
-          expect(content.includes(encoded), file).toBe(false);
+  it('clones through the Git broker: no credential in URLs, argv, the checkout or its records', async () => {
+    const upstream = await startSmartHttpUpstream();
+    const broker = await startBroker(upstream);
+    try {
+      const head = seedProject(upstream.root, 'example-group/test', {
+        hello: 'amber-falcon-3102\n',
+      });
+      upstream.projects.set('example-group/test', 100001);
+      const checkouts = new CheckoutManager({
+        paths,
+        workspaceId: WORKSPACE_ID,
+        gitlabHost: SYNTHETIC_HOST,
+        gitBroker: {
+          url: broker.url,
+          token: SYNTHETIC_RUNTIME_TOKEN,
+          instanceId: SYNTHETIC_INSTANCE,
+          teamId: SYNTHETIC_TEAM,
+          credentialVersion: 3,
+        },
+        gitlab: fake.gitlab,
+        log: createStageLogger('checkouts-test'),
+      });
+      await checkouts.clone('example-group/test');
+      const dir = path.join(paths.checkouts, 'example-group__test');
+      expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
+      expect(git(dir, ['remote', 'get-url', 'origin'])).toBe(
+        `${broker.url}/git/${SYNTHETIC_INSTANCE}/example-group/test.git`,
+      );
+      const basic = Buffer.from(`oauth2:${SYNTHETIC_GITLAB_CREDENTIAL}`).toString('base64');
+      const stack = [paths.root];
+      while (stack.length > 0) {
+        const current = stack.pop()!;
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+          const file = path.join(current, entry.name);
+          if (entry.isDirectory()) stack.push(file);
+          else if (entry.isFile()) {
+            const content = fs.readFileSync(file).toString('latin1');
+            for (const secret of [SYNTHETIC_GITLAB_CREDENTIAL, basic, SYNTHETIC_RUNTIME_TOKEN])
+              expect(content.includes(secret), file).toBe(false);
+          }
         }
       }
+      // The broker added the credential upstream; the runtime bearer stayed with it.
+      const gitRequests = upstream.requests.filter((r) => !r.url.startsWith('/api/'));
+      expect(gitRequests.length).toBeGreaterThan(1);
+      for (const request of gitRequests) {
+        expect(request.authorization).toBe(`Basic ${basic}`);
+        expect(request.protocol).toBe('https:');
+        expect(request.host).toBe(SYNTHETIC_HOST);
+        expect(JSON.stringify(request.headers)).not.toContain(SYNTHETIC_RUNTIME_TOKEN);
+        expect(request.headers).not.toHaveProperty('x-support-agent-team');
+      }
+    } finally {
+      await broker.close();
+      await upstream.close();
     }
-    // The credential travels only as process-local Git configuration.
-    const env = trustedGitEnv(TOKEN);
-    const values = Object.entries(env).filter(([, value]) => value.includes(encoded));
-    expect(values.map(([key]) => key)).toEqual([expect.stringMatching(/^GIT_CONFIG_VALUE_\d+$/)]);
-    expect(env.GIT_CONFIG_GLOBAL).toBe('/dev/null');
-    expect(Object.values(trustedGitEnv(null))).not.toContain('http.extraHeader');
   });
 });
 
@@ -367,7 +416,7 @@ it('refuses a transport that does not match the pinned project', async () => {
   await expect(
     cloneApprovedProject({
       identity,
-      token: TOKEN,
+      broker: SYNTHETIC_GIT_BROKER,
       checkoutDir: path.join(os.tmpdir(), 'checkouts-refused'),
       taskBranch: TASK_BRANCH,
     }),

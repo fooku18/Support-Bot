@@ -152,7 +152,7 @@ export async function startNativeAnswerProcess(
 ) {
   // Exactly the rules `admin-cli config-check --role agent` runs, before anything connects.
   const settings = agentStartupSettings(env);
-  const { cli, coding, adminCodingToken, token, adminUrl, adminToken, adapterUrl } = settings;
+  const { cli, coding, token, adminUrl, adminToken, adapterUrl } = settings;
   const { providers, webReader, webRuntime, instance } = settings;
   const admission = { global: 8, perThread: 1 };
   const pool = new Pool({
@@ -166,6 +166,7 @@ export async function startNativeAnswerProcess(
     keepAlive: true,
   });
   const log = createStageLogger('native-answer');
+  for (const warning of settings.warnings) log.warn(`configuration: ${warning}`);
   watchIdleConnections(pool, log);
   let telemetry: Pool | undefined;
   let lease: PoolClient | undefined;
@@ -337,9 +338,6 @@ export async function startNativeAnswerProcess(
                 configuration,
                 storageDir: coding.storageDir,
                 workspaceTtlDays: coding.workspaceTtlDays,
-                adminUrl,
-                adminToken,
-                ...(adminCodingToken ? { codingToken: adminCodingToken } : {}),
                 ...cli,
                 ...(sandbox ? { sandbox } : {}),
                 ...(coding.mode === 'sandbox' && coding.publish

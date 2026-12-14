@@ -36,6 +36,7 @@ import {
 } from '../../../src/infrastructure/storage/workspace-paths.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
 import { fakeGitlab, makeRemote } from './gitlab-fixtures.js';
+import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
 
 const WORKSPACE_ID = '0123456789abcdef';
 const SLUG = 'example-group__test';
@@ -115,7 +116,7 @@ describe('commands and verification records', () => {
       paths,
       workspaceId: WORKSPACE_ID,
       gitlabHost: '127.0.0.1',
-      gitlabToken: 'synthetic-token',
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlab: fake.gitlab,
       log: createStageLogger('checkouts-test'),
       transportUrl,

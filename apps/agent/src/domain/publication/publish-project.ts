@@ -91,6 +91,7 @@ import {
   writeIntent,
   PublisherError,
   type CommitIdentity,
+  type GitBrokerTarget,
   type PublicationAssignment,
   type PublicationIntent,
 } from './publisher.js';
@@ -138,7 +139,8 @@ export interface PublishProjectOptions {
   storageDir: string;
   workspaceId: string;
   gitlabHost: string;
-  gitlabToken: string;
+  /** Remote Git goes through the CLI runtime's Git broker (no GitLab credential here). */
+  gitBroker: GitBrokerTarget;
   gitlab: TrustedGitlab;
   /** The run's GitLab assignment, recorded in the intent for the task-completion sweep. */
   assignment: PublicationAssignment;
@@ -677,11 +679,7 @@ async function publishVerifiedTree(
     record.baseBranch,
     options.transportUrl,
   );
-  const base = await lsRemoteHead(
-    destination.transportUrl,
-    destination.targetBranch,
-    options.gitlabToken,
-  );
+  const base = await lsRemoteHead(destination, destination.targetBranch, options.gitBroker);
   if (base === null)
     throw new CheckoutError(
       `publication refused: ${record.baseBranch}, the base of this checkout and the merge request target, is not a branch of ${record.project} (a tag, or a branch deleted since the clone). This thread cannot change the base of its checkout; a change against a branch needs a new thread.`,
@@ -827,12 +825,12 @@ async function publishVerifiedTree(
       // Before the first publication, a task branch already there is a lost push's.
       const remoteHead =
         expectedRemoteHead === null
-          ? await lsRemoteHead(identity.transportUrl, verified.taskBranch, options.gitlabToken)
+          ? await lsRemoteHead(identity, verified.taskBranch, options.gitBroker)
           : null;
       const built = await timedPhase(options.log, 'commit', verified.project, () =>
         buildStagingCommit({
           identity,
-          token: options.gitlabToken,
+          broker: options.gitBroker,
           stagingDir,
           snapshot: {
             manifest: retained,
@@ -1001,9 +999,10 @@ async function publishVerifiedTree(
           : await timedPhase(options.log, 'push', verified.project, () =>
               pushTaskBranch({
                 identity,
-                token: options.gitlabToken,
+                broker: options.gitBroker,
                 stagingDir,
                 taskBranch: verified.taskBranch,
+                workspaceId: options.workspaceId,
                 expectedRemoteHead,
                 beforePush: () => options.phases.sent({ kind: 'push', commit }),
                 refusedPush: () => options.phases.settle('refused'),
@@ -1174,11 +1173,7 @@ async function publishVerifiedTree(
       options.phases.settle('confirmed', { iid: mr.iid, url: mr.web_url });
       let finalHead: string | null;
       try {
-        finalHead = await lsRemoteHead(
-          identity.transportUrl,
-          verified.taskBranch,
-          options.gitlabToken,
-        );
+        finalHead = await lsRemoteHead(identity, verified.taskBranch, options.gitBroker);
       } catch (err) {
         throw new PublisherError(
           `task branch check after the MR write outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'no answer'}`,

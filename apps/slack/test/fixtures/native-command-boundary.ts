@@ -196,7 +196,6 @@ try {
     internalToken: internal,
     adapterToken,
     secretToken: null,
-    codingSecretToken: null,
     storeKey: Buffer.alloc(32, 1),
     sessionKey: Buffer.alloc(32, 2),
     slackClientId: 'synthetic',

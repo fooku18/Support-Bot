@@ -18,6 +18,7 @@ import { createStageLogger } from '../../src/infrastructure/logger.js';
 import { nativeInstructions } from '../../src/application/instructions.js';
 import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-operations.js';
 import type { GitlabNormalizedResult } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { SYNTHETIC_GIT_BROKER } from '../git-broker-fixture.js';
 
 const WORKSPACE = '0123456789abcdef0123456789abcdef';
 let root: string;
@@ -87,7 +88,7 @@ async function binding(bare = remote()) {
     transportUrl: () => `file://${bare}`,
     storageDir: path.join(root, 'store'),
     gitlabHost: '127.0.0.1',
-    gitlabToken: 'synthetic-token',
+    gitBroker: SYNTHETIC_GIT_BROKER,
     gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
     redact: (text) => text,
     log: createStageLogger('explore-test'),

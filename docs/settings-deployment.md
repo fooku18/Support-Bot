@@ -44,18 +44,17 @@ with RBAC and enable encryption of Kubernetes Secrets at rest.
 
 <!-- coderabbit-ai-generated-section:v1:95c48802c031f57f8a5191bc9aff73b254d84cb94d30784e907a8826cca3c5fd -->
 
-| Key                         | Containers that need it                        | Purpose                                                                                                    |
-| --------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `ADMIN_STORE_KEY`           | Settings                                       | 32-byte key as 64 hex characters for encrypted tool credentials and Slack installation tokens              |
-| `ADMIN_SESSION_KEY`         | Settings                                       | Separate 32-byte key as 64 hex characters for admin sessions and OAuth state                               |
-| `ADMIN_DATABASE_URL`        | Settings                                       | PostgreSQL connection URL for the runtime role                                                             |
-| `SLACK_CLIENT_SECRET`       | Settings                                       | Slack installation OAuth secret                                                                            |
-| `ADMIN_OIDC_CLIENT_SECRET`  | Settings                                       | Optional. OpenID Connect client secret for [single sign-on](application-settings.md#sign-in)               |
-| `ADMIN_INTERNAL_TOKEN`      | Settings, agent, Slack adapter and CLI runtime | Authenticates calls to the private settings API                                                            |
-| `ADMIN_ADAPTER_TOKEN`       | Settings and Slack adapter only                | Separate credential required to read Slack installation tokens and to act for a Slack user                 |
-| `ADMIN_SECRET_TOKEN`        | Settings and CLI runtime only                  | Optional. When set, tool credential reads also need it, so the agent and adapter cannot read them          |
-| `ADMIN_CODING_SECRET_TOKEN` | Settings and agent                             | Optional. With `ADMIN_SECRET_TOKEN` set, lets the agent read GitLab credentials (no other kind) for coding |
-| `SLACK_APP_TOKEN`           | Slack adapter                                  | Socket Mode app token                                                                                      |
+| Key                        | Containers that need it                        | Purpose                                                                                         |
+| -------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `ADMIN_STORE_KEY`          | Settings                                       | 32-byte key as 64 hex characters for encrypted tool credentials and Slack installation tokens   |
+| `ADMIN_SESSION_KEY`        | Settings                                       | Separate 32-byte key as 64 hex characters for admin sessions and OAuth state                    |
+| `ADMIN_DATABASE_URL`       | Settings                                       | PostgreSQL connection URL for the runtime role                                                  |
+| `SLACK_CLIENT_SECRET`      | Settings                                       | Slack installation OAuth secret                                                                 |
+| `ADMIN_OIDC_CLIENT_SECRET` | Settings                                       | Optional. OpenID Connect client secret for [single sign-on](application-settings.md#sign-in)    |
+| `ADMIN_INTERNAL_TOKEN`     | Settings, agent, Slack adapter and CLI runtime | Authenticates calls to the private settings API                                                 |
+| `ADMIN_ADAPTER_TOKEN`      | Settings and Slack adapter only                | Separate credential required to read Slack installation tokens and to act for a Slack user      |
+| `ADMIN_SECRET_TOKEN`       | Settings and CLI runtime only                  | Required for tool credentials: every tool credential read needs it; without it none is released |
+| `SLACK_APP_TOKEN`          | Slack adapter                                  | Socket Mode app token                                                                           |
 
 <!-- /coderabbit-ai-generated:v1 -->
 

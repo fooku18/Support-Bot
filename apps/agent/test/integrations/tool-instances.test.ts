@@ -387,7 +387,7 @@ describe('fetchToolSecret', () => {
     const port = (server: import('node:http').Server) =>
       (server.address() as import('node:net').AddressInfo).port;
     const elsewhere = await listen((req, res) => {
-      seen.push(String(req.headers['x-support-agent-coding-token'] ?? 'none'));
+      seen.push(String(req.headers['x-support-agent-secret-token'] ?? 'none'));
       res.end('{}');
     });
     const admin = await listen((_req, res) => {
@@ -401,9 +401,8 @@ describe('fetchToolSecret', () => {
           {
             adminUrl: `http://127.0.0.1:${port(admin)}`,
             adminToken: ADMIN_TOKEN,
-            caller: 'runner',
+            caller: 'cli-runtime',
             secretToken: 's'.repeat(40),
-            codingToken: 'c'.repeat(40),
           },
           GITLAB.id,
         ),
@@ -414,7 +413,7 @@ describe('fetchToolSecret', () => {
     }
   });
 
-  it('sends the secret and coding tokens only when they are set', async () => {
+  it('sends the secret token only when it is set', async () => {
     const admin = fakeAdmin(() =>
       Response.json({
         id: GITLAB.id,
@@ -425,18 +424,12 @@ describe('fetchToolSecret', () => {
       }),
     );
     await fetchToolSecret(endpoint(admin.fetchImpl), GITLAB.id);
-    await fetchToolSecret(
-      { ...endpoint(admin.fetchImpl), secretToken: 's'.repeat(40), codingToken: 'c'.repeat(40) },
-      GITLAB.id,
-    );
+    await fetchToolSecret({ ...endpoint(admin.fetchImpl), secretToken: 's'.repeat(40) }, GITLAB.id);
     expect(admin.seen.map((r) => r.headers.get('x-support-agent-secret-token'))).toEqual([
       null,
       's'.repeat(40),
     ]);
-    expect(admin.seen.map((r) => r.headers.get('x-support-agent-coding-token'))).toEqual([
-      null,
-      'c'.repeat(40),
-    ]);
+    expect(admin.seen.every((r) => !r.headers.has('x-support-agent-coding-token'))).toBe(true);
   });
 
   it('refuses an invalid instance ID before any request', async () => {
