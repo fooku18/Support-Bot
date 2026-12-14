@@ -1086,7 +1086,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                       if (!preemptable(handle)) return;
                       while (!closing && admissionRefusal() !== null && !signal.signal.aborted)
                         await new Promise((resolve) => setTimeout(resolve, 250));
-                      if (closing) throw new PublicationRefusal(PUBLICATION_UPDATING_REFUSAL);
+                      if (handle.preempted || signal.signal.aborted)
+                        throw new PublicationRefusal(PUBLICATION_UPDATING_REFUSAL);
                     },
                     entered: () => {
                       handle.publishing = true;
@@ -5013,6 +5014,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ),
     );
   }
+  let recoveryPasses = 0;
   async function continueRun(cut: IdentityRow, send: NativeAgentSender) {
     const a = cut.accepted;
     const refuse = async (code: string) => {
@@ -5063,17 +5065,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const code = error instanceof CoordinatorError ? error.code : undefined;
       if (code === 'thread_owner_required' || code === 'handoff_cancelled') return;
       if (
-        !code ||
         code === 'native_agent_closing' ||
         code === 'native_agent_fenced' ||
-        FIX_BUSY.has(code)
+        (recoveryPasses < 2 && (!code || FIX_BUSY.has(code)))
       ) {
         options.log.warn(
           `native continuation deferred run_id=${cut.run_id} reason=${reason(error)}`,
         );
         return;
       }
-      return refuse(code);
+      return refuse(code ?? 'unavailable');
     }
     options.log.info(
       `native continuation run_id=${cut.run_id} continued_run_id=${started.runId}${'duplicate' in started ? ' duplicate' : ''}`,
@@ -5103,6 +5104,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   async function presentInterrupted() {
     const send = options.send;
     if (!send || recoveryBlocked()) return;
+    recoveryPasses++;
     const cut = await options.pool.query<IdentityRow>(
       `SELECT r.* FROM native_agents.requests r
          JOIN native_agents.tasks t ON t.task_key=r.task_key AND t.owner=r.owner

@@ -528,7 +528,7 @@ progress and answer as usual. A redelivery is a duplicate. The requester's
 newer message, `stop` or `cancel` takes the thread first, and then nothing
 is continued. A continuation that cannot be decided yet (storage or settings
 unavailable, the thread or the agent busy, the agent fenced) is tried again on
-the second pass. One that is
+the second pass; if that pass cannot decide it either, it is refused for good. One that is
 refused for good (the budget, a disabled channel, the limit of three
 continuations per request) records `continuation-refused`, and the cut run
 gets the failure notice with Try again. A process that is killed without the

@@ -269,6 +269,10 @@ it.each(['unfenced', 'shutdown'] as const)(
     if (then === 'shutdown') {
       expect(String(outcome)).toMatch(/being updated.*nothing was published/);
       expect(receipts()).toBe(0);
+      expect(inserted(t.statements, 'preempted')).toHaveLength(1);
+      expect(t.statements.some(([sql]) => sql.includes('native_agents.deliveries VALUES'))).toBe(
+        false,
+      );
     }
   },
 );
@@ -399,6 +403,23 @@ it.each([
   expect(t.admitted).toEqual([]);
   expect(t.send).not.toHaveBeenCalled();
   expect(inserted(t.statements, 'continuation-refused')).toEqual([]);
+});
+
+it('ends a continuation that the second pass cannot decide either, so the failure notice follows', async () => {
+  const t = recovering(
+    {},
+    {
+      budget: async () => {
+        throw new CoordinatorError(409, 'task_busy');
+      },
+    },
+  );
+  await t.s.service.recoverInterrupted();
+  expect(inserted(t.statements, 'continuation-refused')).toEqual([]);
+  await t.s.service.recoverInterrupted();
+  await t.s.service.close();
+  expect(t.admitted).toEqual([]);
+  expect(inserted(t.statements, 'continuation-refused')).toHaveLength(1);
 });
 
 it.each([
