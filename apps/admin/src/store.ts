@@ -720,6 +720,9 @@ export class AdminStore {
       await this.mutate(actor, 'channel.delete', `${teamId}/${channelId}`, detail, async () => {
         detail.webhooks = (await this.listWebhooks(teamId, channelId)).map(webhookAudit);
         detail.schedules = (await this.listSchedules(teamId, channelId)).map(scheduleAudit);
+        detail.skills = (await this.skills.list(teamId))
+          .filter((skill) => skill.channelId === channelId)
+          .map((skill) => skill.slug);
         const removed = await this.run(
           'DELETE FROM channels WHERE team_id = ? AND channel_id = ?',
           teamId,
@@ -742,6 +745,7 @@ export class AdminStore {
           'channel_webhooks',
           'channel_schedules',
           'channel_skills',
+          'skills',
           // Reports outlive the channel: they are feedback about the bot.
           'feedback_grants',
           'channel_budgets',

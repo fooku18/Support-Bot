@@ -1079,7 +1079,7 @@ export function createApp(deps: AppDeps): AdminApp {
     session: Session,
     teamId: string,
     channelId: string,
-    what: 'webhooks' | 'schedules',
+    what: 'webhooks' | 'schedules' | 'skills',
   ): Promise<string | null> => {
     if (session.admin !== null) return null;
     if (session.member === undefined) throw new HttpError(401, `sign in to manage ${what}`);
@@ -1859,6 +1859,36 @@ export function createApp(deps: AppDeps): AdminApp {
       };
       if (parts[2] === 'skills') {
         const skillsPath = `/workspaces/${teamId}/skills`;
+        /** A channel skill's editors are admins and that channel's members; a workspace skill's are admins. */
+        const requireEditor = async (channelId: string | null, what: string) => {
+          if (channelId === null) return adminOnly(what);
+          try {
+            await channelMember(session, teamId, channelId, 'skills');
+          } catch (err) {
+            if (err instanceof SlackApiError)
+              throw new HttpError(502, `Slack check failed: ${err.code}.`);
+            throw err;
+          }
+        };
+        const mayEdit = async (channelId: string | null) => {
+          if (session.admin !== null) return true;
+          if (channelId === null || session.member === undefined) return false;
+          try {
+            await channelMember(session, teamId, channelId, 'skills');
+            return true;
+          } catch (err) {
+            if (err instanceof HttpError || err instanceof SlackApiError) return false;
+            throw err;
+          }
+        };
+        const skillChannel = async (value: unknown) => {
+          if (value === undefined || value === null || value === '') return null;
+          const channelId = String(value);
+          if (!CHANNEL_ID.test(channelId)) throw new HttpError(404, 'not found');
+          const channel = await store.channel(teamId, channelId);
+          if (channel === null) throw new HttpError(404, 'not found');
+          return channel;
+        };
         const parseFormRevision = (value: unknown): number => {
           const parsed = Number(value);
           if (!Number.isSafeInteger(parsed) || parsed < 1) {
@@ -1876,23 +1906,33 @@ export function createApp(deps: AppDeps): AdminApp {
               await store.skills.list(teamId),
               await store.skills.channelCounts(teamId),
               session.admin !== null,
+              new Map(
+                (await store.listChannels())
+                  .filter((row) => row.teamId === teamId)
+                  .map((row) => [row.channelId, row.name || row.channelId]),
+              ),
             ),
           );
           return;
         }
         if (req.method === 'GET' && parts[3] === 'new' && parts.length === 4) {
-          adminOnly('create skills');
-          htmlPage(res, skillFormPage(await pageContext(session), installation, null, true));
+          const channel = await skillChannel(req.query.get('channel'));
+          await requireEditor(channel?.channelId ?? null, 'create skills');
+          htmlPage(
+            res,
+            skillFormPage(await pageContext(session), installation, null, true, undefined, channel),
+          );
           return;
         }
         if (req.method === 'POST' && parts.length === 3) {
-          adminOnly('create skills');
+          const channel = await skillChannel(req.body.channelId);
+          await requireEditor(channel?.channelId ?? null, 'create skills');
           try {
             const { skill } = await store.skills.create(actor, teamId, {
               slug: req.body.slug,
               description: req.body.description,
               instructions: req.body.instructions,
-              scope: req.body.scope,
+              ...(channel === null ? { scope: req.body.scope } : { channelId: channel.channelId }),
               enabled: parseFormEnabled(req.body.enabled),
             });
             back(`${skillsPath}/${skill.id}`, 'ok', `Skill ${skill.slug} created.`);
@@ -1908,14 +1948,21 @@ export function createApp(deps: AppDeps): AdminApp {
             flash(session, 'err', err.message);
             htmlPage(
               res,
-              skillFormPage(await pageContext(session), installation, null, true, {
-                slug: typeof req.body.slug === 'string' ? req.body.slug : '',
-                description: typeof req.body.description === 'string' ? req.body.description : '',
-                instructions:
-                  typeof req.body.instructions === 'string' ? req.body.instructions : '',
-                scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
-                enabled: parseFormEnabled(req.body.enabled),
-              }),
+              skillFormPage(
+                await pageContext(session),
+                installation,
+                null,
+                true,
+                {
+                  slug: typeof req.body.slug === 'string' ? req.body.slug : '',
+                  description: typeof req.body.description === 'string' ? req.body.description : '',
+                  instructions:
+                    typeof req.body.instructions === 'string' ? req.body.instructions : '',
+                  scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
+                  enabled: parseFormEnabled(req.body.enabled),
+                },
+                channel,
+              ),
               err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
             );
           }
@@ -1927,12 +1974,20 @@ export function createApp(deps: AppDeps): AdminApp {
           const skill = await store.skills.get(teamId, skillId);
           htmlPage(
             res,
-            skillFormPage(await pageContext(session), installation, skill, session.admin !== null),
+            skillFormPage(
+              await pageContext(session),
+              installation,
+              skill,
+              await mayEdit(skill.channelId),
+              undefined,
+              await skillChannel(skill.channelId),
+            ),
           );
           return;
         }
         if (req.method === 'POST' && parts.length === 4) {
-          adminOnly('manage skills');
+          const owner = (await store.skills.get(teamId, skillId)).channelId;
+          await requireEditor(owner, 'manage skills');
           const toggle = req.body.action === 'toggle';
           if (toggle) {
             await toolForm(
@@ -1972,29 +2027,37 @@ export function createApp(deps: AppDeps): AdminApp {
             const submittedRevision = parseFormRevision(req.body.expectedRevision);
             htmlPage(
               res,
-              skillFormPage(await pageContext(session), installation, current, true, {
-                slug: typeof req.body.slug === 'string' ? req.body.slug : current.slug,
-                description:
-                  typeof req.body.description === 'string'
-                    ? req.body.description
-                    : current.description,
-                instructions:
-                  typeof req.body.instructions === 'string'
-                    ? req.body.instructions
-                    : current.instructions,
-                scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
-                enabled: parseFormEnabled(req.body.enabled),
-                expectedRevision: submittedRevision ?? current.revision,
-              }),
+              skillFormPage(
+                await pageContext(session),
+                installation,
+                current,
+                true,
+                {
+                  slug: typeof req.body.slug === 'string' ? req.body.slug : current.slug,
+                  description:
+                    typeof req.body.description === 'string'
+                      ? req.body.description
+                      : current.description,
+                  instructions:
+                    typeof req.body.instructions === 'string'
+                      ? req.body.instructions
+                      : current.instructions,
+                  scope: req.body.scope === 'all_channels' ? 'all_channels' : 'selected_channels',
+                  enabled: parseFormEnabled(req.body.enabled),
+                  expectedRevision: submittedRevision ?? current.revision,
+                },
+                await skillChannel(current.channelId),
+              ),
               err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
             );
           }
           return;
         }
         if (req.method === 'POST' && parts.length === 5 && parts[4] === 'delete') {
-          adminOnly('delete skills');
+          const owner = (await store.skills.get(teamId, skillId)).channelId;
+          await requireEditor(owner, 'delete skills');
           await toolForm(
-            skillsPath,
+            owner === null ? skillsPath : `/workspaces/${teamId}/channels/${owner}/tools`,
             async () => {
               await store.skills.remove(
                 actor,
