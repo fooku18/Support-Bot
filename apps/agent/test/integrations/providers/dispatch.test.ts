@@ -223,6 +223,60 @@ function writeVertexFixture(directory: string) {
   return file;
 }
 
+it('sends unpaired surrogates as U+FFFD and keeps valid pairs', async () => {
+  const bodies: string[] = [];
+  const model = createAnswerModel(
+    {
+      selection: testSelection('claude', 'claude-fixture'),
+      access: { connection: 'anthropic', apiKey: 'synthetic-anthropic' },
+      async fetchImpl(_input, init) {
+        bodies.push(String(init?.body));
+        return Response.json({
+          id: 'msg_fixture',
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'text', text: 'done' }],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: { input_tokens: 7, output_tokens: 3 },
+        });
+      },
+    },
+    options,
+  );
+  await model.doGenerate({
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: '\udd10 first, then 🔐' }] },
+      {
+        role: 'assistant',
+        content: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'lookup', input: {} }],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'lookup',
+            output: {
+              type: 'json',
+              value: { rows: [{ ['cut \ud83d']: 'cut inside an emoji \ud83d' }] },
+            },
+          },
+        ],
+      },
+    ],
+    tools: [tool],
+  });
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).not.toMatch(/\\ud[89a-f]/i);
+  const messages = JSON.parse(bodies[0]!).messages;
+  expect(messages[0].content[0].text).toBe('� first, then 🔐');
+  expect(JSON.parse(messages[2].content[0].content)).toEqual({
+    rows: [{ ['cut �']: 'cut inside an emoji �' }],
+  });
+});
+
 it('uses one explicit Vertex service account for both wire formats and refreshes its token', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'support-model-fixture-'));
   try {
