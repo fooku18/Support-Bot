@@ -20,7 +20,7 @@ const gateway = 'https://models.example.test';
 const secret = 'synthetic-fixture-key';
 const publishers = '/v1/projects/test-project/locations/global/publishers';
 const prompt = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Hello' }] }];
-const options = { nativeTextDocuments: false, timeoutMs: 5000 };
+const options = { nativeDocuments: false, timeoutMs: 5000 };
 function catalog(route: ModelRoute, model = 'fixture') {
   return {
     MODEL_CATALOG: JSON.stringify([{ key: 'test', route, model }]),

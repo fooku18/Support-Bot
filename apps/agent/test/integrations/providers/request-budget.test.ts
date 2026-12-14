@@ -35,10 +35,43 @@ it('admits only bounded inline text documents when the native answer caller enab
   expect(() => admitModelRequest(request([document]), true)).not.toThrow();
   for (const source of [
     { type: 'url', media_type: 'text/plain', url: 'https://arbitrary.invalid' },
-    { type: 'base64', media_type: 'application/pdf', data: 'abc' },
     { type: 'text', media_type: 'text/plain', data: 'x'.repeat(NATIVE_INPUT_BYTES + 1) },
   ])
     expect(() => admitModelRequest(request([{ type: 'document', source }]), true)).toThrow(
       'model_request_document',
+    );
+});
+it('admits inline PDFs only when native inputs are on, beside the image cap', () => {
+  const pdf = { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' };
+  const images = Array.from({ length: 20 }, () => ({ type: 'image' }));
+  expect(() =>
+    admitModelRequest(request([...images, { type: 'document', source: pdf }]), true),
+  ).not.toThrow();
+  expect(() => admitModelRequest(request([{ type: 'document', source: pdf }]))).toThrow(
+    'model_request_document',
+  );
+  for (const source of [
+    { type: 'url', media_type: 'application/pdf', url: 'https://arbitrary.invalid/a.pdf' },
+    { type: 'base64', media_type: 'application/pdf', data: 7 },
+    { type: 'base64', media_type: 'application/msword', data: 'abc' },
+    { type: 'file', file_id: 'file_1' },
+  ])
+    expect(() => admitModelRequest(request([{ type: 'document', source }]), true)).toThrow(
+      'model_request_document',
+    );
+
+  const gemini = (parts: unknown[]) => Buffer.from(JSON.stringify({ contents: [{ parts }] }));
+  const inline = { inlineData: { mimeType: 'application/pdf', data: 'JVBERi0=' } };
+  const image = { inlineData: { mimeType: 'image/png', data: 'iVBORw==' } };
+  expect(() =>
+    admitModelRequest(gemini([...Array(20).fill(image), inline]), true, 'vertex-gemini'),
+  ).not.toThrow();
+  for (const [parts, enabled] of [
+    [[inline], false],
+    [[{ inlineData: { mimeType: 'application/pdf', data: 7 } }], true],
+    [[{ fileData: { mimeType: 'application/pdf', fileUri: 'gs://bucket/a.pdf' } }], true],
+  ] as const)
+    expect(() => admitModelRequest(gemini([...parts]), enabled, 'vertex-gemini')).toThrow(
+      'model_request_media',
     );
 });

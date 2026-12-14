@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { DEFAULT_OUTPUT_TOKENS } from '../../application/output-budget.js';
+import { NATIVE_PDF_PAGE_TOKENS } from '../../domain/files/native-inputs.js';
 import { isStandardSchemaWithJSON, standardSchemaToJSONSchema } from '@mastra/core/schema';
 import { TripWire } from '@mastra/core/agent';
 import { isCorrectionText } from './corrections.js';
+import { pdfPages } from './native-inputs.js';
 import type {
   ProcessInputStepArgs,
   ProcessLLMRequestArgs,
@@ -43,7 +46,28 @@ export const rulesMessageChars = (limit: number) => Math.floor(limit / 4) * CHAR
 
 const textTokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN);
 
+const pdfPageCounts = new Map<string, number>();
+const contentHash = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+async function countPdfPages(prompt: Prompt, signal?: AbortSignal) {
+  for (const message of prompt)
+    if (message.role === 'user')
+      for (const part of message.content) {
+        if (part.type !== 'file' || part.mediaType !== 'application/pdf') continue;
+        const { data } = part;
+        if (data instanceof URL) continue;
+        const key = contentHash(data);
+        if (pdfPageCounts.has(key)) continue;
+        const bytes = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
+        const pages = await pdfPages(bytes, signal).catch(() => undefined);
+        signal?.throwIfAborted();
+        if (pages) pdfPageCounts.set(key, pages);
+      }
+}
+
 function fileTokens({ data, mediaType }: FilePart) {
+  if (mediaType === 'application/pdf' && !(data instanceof URL))
+    return NATIVE_PDF_PAGE_TOKENS * Math.max(1, pdfPageCounts.get(contentHash(data)) ?? 1);
   if (!mediaType.startsWith('text/') || data instanceof URL) return MEDIA_TOKENS;
   const bytes = typeof data === 'string' ? Buffer.byteLength(data, 'base64') : data.byteLength;
   return Math.ceil(bytes / CHARS_PER_TOKEN);
@@ -271,10 +295,7 @@ export class ContextBudgetProcessor implements Processor<'context-budget'> {
     state.promptLimit = this.limit - Math.max(0, cap - DEFAULT_OUTPUT_TOKENS) - schemas;
     if (this.outputCap) return { modelSettings: { ...modelSettings, maxOutputTokens: cap } };
   }
-  processLLMRequest({
-    prompt,
-    state,
-  }: ProcessLLMRequestArgs): ProcessLLMRequestResult | Promise<ProcessLLMRequestResult> {
+  async processLLMRequest({ prompt, state, abortSignal }: ProcessLLMRequestArgs) {
     const limit = typeof state?.promptLimit === 'number' ? state.promptLimit : this.limit;
     if (limit <= 0)
       throw new TripWire(
@@ -282,8 +303,8 @@ export class ContextBudgetProcessor implements Processor<'context-budget'> {
         { retry: false },
         this.id,
       );
-    if (!this.rules) return this.fit(prompt, null, limit);
-    return this.rules(rulesMessageChars(limit)).then((text) => this.fit(prompt, text, limit));
+    await countPdfPages(prompt, abortSignal);
+    return this.fit(prompt, this.rules ? await this.rules(rulesMessageChars(limit)) : null, limit);
   }
 
   private fit(prompt: Prompt, text: string | null, limit: number): ProcessLLMRequestResult {

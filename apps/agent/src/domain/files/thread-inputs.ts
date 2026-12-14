@@ -6,6 +6,7 @@ import {
   isNativeTextType,
   NATIVE_INPUT_BYTES,
   NATIVE_INPUT_COUNT,
+  NATIVE_PDF_PAGE_TOKENS,
 } from './native-inputs.js';
 
 export interface InputSkip {
@@ -25,7 +26,11 @@ export const skippedInput = (file: SlackFileDescriptorDto, reason: string): Inpu
 });
 
 const inputTokens = (file: SlackFileDescriptorDto) =>
-  isNativeTextType(file.mime) ? Math.ceil(file.bytes / 3) : 1600;
+  isNativeTextType(file.mime)
+    ? Math.ceil(file.bytes / 3)
+    : file.mime === 'application/pdf'
+      ? NATIVE_PDF_PAGE_TOKENS
+      : 1600;
 
 export function selectInputs(
   messages: readonly SlackThreadAttachments[],
@@ -37,8 +42,12 @@ export function selectInputs(
   const held = new Set(retained.keys());
   let bytes = [...retained.values()].reduce((n, file) => n + file.bytes, 0);
   let tokens = 0;
-  const selected: Array<{ file: SlackFileDescriptorDto; userId: string; botId: string | null }> =
-    [];
+  const selected: Array<{
+    file: SlackFileDescriptorDto;
+    userId: string;
+    botId: string | null;
+    tokens: number;
+  }> = [];
   const skipped: InputSkip[] = [];
   for (const { userId, botId, ts, files } of messages)
     for (const file of parseFileDescriptors(files, ts)) {
@@ -66,9 +75,9 @@ export function selectInputs(
         bytes += file.bytes;
       }
       tokens += cost;
-      selected.push({ file, userId, botId });
+      selected.push({ file, userId, botId, tokens: cost });
     }
-  return { selected, skipped };
+  return { selected, skipped, tokens };
 }
 
 export function withSkippedInputs(prompt: string, skipped: readonly InputSkip[]): string {

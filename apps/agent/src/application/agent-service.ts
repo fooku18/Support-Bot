@@ -40,6 +40,7 @@ import {
   ineligibleInput,
   nativeInputDescriptors,
   NATIVE_INPUT_VERSION,
+  NATIVE_PDF_PAGE_TOKENS,
   type NativeInputReceipt,
 } from '../domain/files/native-inputs.js';
 import {
@@ -55,7 +56,12 @@ import {
   withRequestContext,
   withThreadContext,
 } from '../integrations/slack/message-client.js';
-import { nativeInputMessage, nativeInputParts } from '../mastra/runtime/native-inputs.js';
+import {
+  nativeInputMessage,
+  nativeInputParts,
+  NativeInputSkip,
+  pdfPages,
+} from '../mastra/runtime/native-inputs.js';
 import {
   coordinatorAdminSnapshot,
   coordinatorRunConfiguration,
@@ -1384,6 +1390,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const ownKeys = new Set(own.map((file) => `${file.id}:${file.sourceTs}`));
         for (const key of ownKeys)
           if (exposed.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
+        const tokenBudget = Math.floor(modelBinding.selection.contextTokens / 3);
         const selection = selectInputs(
           [
             {
@@ -1396,11 +1403,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ],
           exposed,
           retained,
-          Math.floor(modelBinding.selection.contextTokens / 3),
+          tokenBudget,
         );
         skipped.push(...selection.skipped);
+        let spare = tokenBudget - selection.tokens;
         await guard();
-        for (const { file, userId, botId } of selection.selected) {
+        const queue = [...selection.selected];
+        for (let i = 0; i < queue.length; i++) {
+          const { file, userId, botId, tokens } = queue[i]!;
           const mine = ownKeys.has(`${file.id}:${file.sourceTs}`);
           const identity = mine
             ? requester
@@ -1411,11 +1421,28 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             const sha256 = createHash('sha256').update(bytes).digest('hex');
             if (!mine) await authorizeInputSource(r, identity);
             const input = { bytes, receipt: { identity, file, sha256 } };
+            const pages =
+              file.mime === 'application/pdf' ? await pdfPages(bytes, signal.signal) : 1;
+            const extra = (pages - 1) * NATIVE_PDF_PAGE_TOKENS;
+            const later = queue.slice(i + 1).reduce((n, s) => n + s.tokens, 0);
+            if (extra > spare + later) throw new NativeInputSkip('too many pages for one request');
             nativeInputParts(input, model.route);
+            while (extra > spare) {
+              const dropped = queue.pop()!;
+              spare += dropped.tokens;
+              skipped.push(skippedInput(dropped.file, 'attachment limit for one request reached'));
+            }
+            spare -= extra;
             shown.push(input);
           } catch (error) {
             if (signal.signal.aborted) throw error;
-            skipped.push(skippedInput(file, 'could not be read'));
+            spare += tokens;
+            skipped.push(
+              skippedInput(
+                file,
+                error instanceof NativeInputSkip ? error.message : 'could not be read',
+              ),
+            );
           }
           await guard();
         }

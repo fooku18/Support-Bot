@@ -7,7 +7,7 @@ export const MAX_MODEL_REQUEST_BYTES = 32 * 1024 ** 2;
 const REASONS = {
   bytes: 'serialized model request exceeds 32 MiB',
   images: 'model request exceeds 20 images',
-  document: 'native PDF route is not qualified; use sandbox page preparation',
+  document: 'model request contains an unsupported document',
   nesting: 'model request nesting exceeds bounds',
   json: 'model request must be a JSON object',
   media: 'model request contains unsupported or remote media',
@@ -22,7 +22,7 @@ export class ModelRequestAdmissionError extends Error {
 
 export function admitModelRequest(
   body: Buffer,
-  nativeTextDocuments = false,
+  nativeDocuments = false,
   route: ModelRoute = 'anthropic',
 ): Record<string, unknown> {
   if (body.length > MAX_MODEL_REQUEST_BYTES) throw new ModelRequestAdmissionError('bytes');
@@ -43,6 +43,13 @@ export function admitModelRequest(
     }
     if (!value || typeof value !== 'object') return;
     const object = value as Record<string, unknown>;
+    const inline = object.inlineData as Record<string, unknown> | undefined;
+    if (
+      nativeDocuments &&
+      inline?.mimeType === 'application/pdf' &&
+      typeof inline.data === 'string'
+    )
+      return;
     if (
       object.type === 'image' ||
       object.type === 'input_image' ||
@@ -55,10 +62,7 @@ export function admitModelRequest(
         (object.type === 'input_image' &&
           (typeof object.image_url !== 'string' ||
             !/^data:image\/(?:png|jpeg|webp);base64,/.test(object.image_url))) ||
-        (object.inlineData &&
-          !/^image\/(?:png|jpeg|webp)$/.test(
-            String((object.inlineData as Record<string, unknown>).mimeType),
-          ))
+        (object.inlineData && !/^image\/(?:png|jpeg|webp)$/.test(String(inline?.mimeType)))
       )
         throw new ModelRequestAdmissionError('media');
       return;
@@ -68,11 +72,14 @@ export function admitModelRequest(
     if (object.type === 'document') {
       const source = object.source as Record<string, unknown> | undefined;
       if (
-        !nativeTextDocuments ||
-        source?.type !== 'text' ||
-        source.media_type !== 'text/plain' ||
-        typeof source.data !== 'string' ||
-        Buffer.byteLength(source.data) > NATIVE_INPUT_BYTES
+        !nativeDocuments ||
+        typeof source?.data !== 'string' ||
+        !(
+          (source.type === 'text' &&
+            source.media_type === 'text/plain' &&
+            Buffer.byteLength(source.data) <= NATIVE_INPUT_BYTES) ||
+          (source.type === 'base64' && source.media_type === 'application/pdf')
+        )
       )
         throw new ModelRequestAdmissionError('document');
     }

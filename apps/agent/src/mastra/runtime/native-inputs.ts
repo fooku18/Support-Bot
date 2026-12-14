@@ -1,6 +1,77 @@
+import { createHash } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import type { ModelRoute } from '../../contracts/model-catalog.js';
 import type { MessageListInput } from '@mastra/core/agent/message-list';
 import { isNativeTextType, type NativeInputReceipt } from '../../domain/files/native-inputs.js';
+
+export class NativeInputSkip extends Error {}
+
+const PDF_PARSE_MS = 5000;
+const PDF_PARSE_RSS = 512 * 2 ** 20;
+const PDF_MAX_PAGES = 100;
+const unpdf = import.meta.resolve('unpdf');
+const pdfWorker = `
+const { parentPort, workerData } = require('node:worker_threads');
+(async () => {
+  const { getDocument } = await (await import(workerData.unpdf)).getResolvedPDFJS();
+  try {
+    const pdf = await getDocument({ data: workerData.bytes, verbosity: 0 }).promise;
+    const { info } = await pdf.getMetadata();
+    parentPort.postMessage(info.EncryptFilterName ? 'encrypted' : pdf.numPages);
+  } catch (error) {
+    parentPort.postMessage(error?.name === 'PasswordException' ? 'encrypted' : 'unreadable');
+  }
+})();
+`;
+let pdfQueue: Promise<unknown> = Promise.resolve();
+const pdfPageCounts = new Map<string, number>();
+
+function parsePdf(bytes: Uint8Array, signal?: AbortSignal) {
+  return new Promise<unknown>((resolve) => {
+    if (signal?.aborted) return resolve('unreadable');
+    const base = process.memoryUsage.rss();
+    const worker = new Worker(pdfWorker, {
+      eval: true,
+      workerData: { unpdf, bytes },
+      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 },
+    });
+    const done = (value: unknown) => {
+      clearTimeout(timer);
+      clearInterval(watch);
+      signal?.removeEventListener('abort', fail);
+      worker.removeAllListeners().on('error', () => {});
+      void worker.terminate().finally(() => resolve(value));
+    };
+    const fail = () => done('unreadable');
+    const timer = setTimeout(fail, PDF_PARSE_MS);
+    const watch = setInterval(() => {
+      if (process.memoryUsage.rss() - base > PDF_PARSE_RSS) fail();
+    }, 5);
+    signal?.addEventListener('abort', fail, { once: true });
+    worker.once('message', done).once('error', fail).once('exit', fail);
+  });
+}
+
+export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+  if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
+    throw new NativeInputSkip('not a readable PDF');
+  if (signal?.aborted) throw new NativeInputSkip('not a readable PDF');
+  const key = createHash('sha256').update(bytes).digest('hex');
+  const known = pdfPageCounts.get(key);
+  if (known) return known;
+  const parse = pdfQueue.then(() => parsePdf(bytes, signal));
+  pdfQueue = parse.catch(() => undefined);
+  const cancelled = new Promise<unknown>((resolve) =>
+    signal?.addEventListener('abort', () => resolve('unreadable'), { once: true }),
+  );
+  const result = await Promise.race([parse, cancelled]);
+  if (result === 'encrypted') throw new NativeInputSkip('encrypted PDF');
+  if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1)
+    throw new NativeInputSkip('not a readable PDF');
+  if (result > PDF_MAX_PAGES) throw new NativeInputSkip(`more than ${PDF_MAX_PAGES} pages`);
+  pdfPageCounts.set(key, result);
+  return result;
+}
 
 /** Native inline parts retain exact bytes in Memory, including on cold turns.
  * Text formats are UTF-8 documents, not sandbox paths or parsed substitutes.
@@ -41,6 +112,10 @@ export function nativeInputParts(
       : [provenance, { type: 'text', text }];
   }
   const mime = receipt.file.mime;
+  if (mime === 'application/pdf') {
+    if (route === 'openai') throw new NativeInputSkip('PDF not supported by this model');
+    return [provenance, { type: 'file', data: bytes.toString('base64'), mimeType: mime }];
+  }
   const valid =
     mime === 'image/png'
       ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
