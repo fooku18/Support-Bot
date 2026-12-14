@@ -212,9 +212,12 @@ describe('registryProxyConfigFromEnv', () => {
       fs.readFileSync(pki.leaf('proxy').cert, 'utf8') +
         fs.readFileSync(path.join(pki.dir, 'ca.crt'), 'utf8'),
     );
-    expect(config({ REGISTRY_PROXY_TLS_CERT_FILE: chain }).leaf.cert.toString()).toContain(
-      'BEGIN CERTIFICATE',
-    );
+    // The whole file, the intermediate included, is what the server presents.
+    expect(
+      Buffer.from(config({ REGISTRY_PROXY_TLS_CERT_FILE: chain }).leaf.cert).equals(
+        fs.readFileSync(chain),
+      ),
+    ).toBe(true);
   });
 
   it('refuses an expired leaf and one not valid yet', () => {
@@ -348,6 +351,13 @@ describe('parseBearerChallenge', () => {
       ]),
     );
     expect(parseBearerChallenge(`bearer Realm="${REALM}", service="x"`)?.get('realm')).toBe(REALM);
+    // Quoted pairs are decoded before any comparison.
+    expect(
+      parseBearerChallenge(`Bearer realm="${REALM}",service="team\\\\registry"`)?.get('service'),
+    ).toBe('team\\registry');
+    expect(parseBearerChallenge(`Bearer realm="${REALM}",service="a\\"b\\c"`)?.get('service')).toBe(
+      'a"bc',
+    );
     for (const bad of [
       undefined,
       '',

@@ -4,17 +4,20 @@
  * `repository:<name>:pull` scope, and it follows blob redirects itself.
  *
  * - Token exchange: before the first request of a repository and after a 401
- *   whose challenge names exactly the configured realm and service. A
- *   challenge that names anything else is refused, so the login never goes
- *   to another host. Tokens are cached per repository until shortly before
- *   they expire.
+ *   whose challenge names exactly the configured realm and service (quoted
+ *   pairs decoded). A challenge that names anything else is refused, so the
+ *   login never goes to another host. Tokens are cached per repository until
+ *   shortly before they expire; a 401 evicts only the token it rejected, and
+ *   a newer cached one is retried without another exchange.
  * - Redirects: blob redirects are followed only to `https://` URLs on the
  *   allowed redirect hosts (default port, no user info), at most three, and
  *   never with the token. A manifest redirect is refused before its target
  *   is contacted.
  * - Deadline: response headers must arrive within `timeoutMs` of submitting
  *   a request, the wait for a pooled socket included. The body's time is the
- *   reader's to bound.
+ *   reader's to bound. A request given up while it waits for a socket stays
+ *   in the Agent's queue until a socket frees; `openRequests()` counts it
+ *   until it has closed, so the server's admission bounds the queue too.
  * - A response the proxy does not read (an error, a challenge, a redirect)
  *   is destroyed unless it has already arrived in full, so a stalled body
  *   never holds a pooled socket.
@@ -91,12 +94,15 @@ export interface UpstreamResponse {
   tokenFetched: boolean;
 }
 
-/** The parameters of a `Bearer` challenge, or null when it is not one. */
+/**
+ * The parameters of a `Bearer` challenge, or null when it is not one. Values
+ * are quoted strings; their quoted pairs (`\"`, `\\`) are decoded.
+ */
 export function parseBearerChallenge(header: string | undefined): Map<string, string> | null {
   const match = /^\s*Bearer\s+(.+)$/i.exec(header ?? '');
   if (match === null) return null;
   const params = new Map<string, string>();
-  const pattern = /\s*([A-Za-z_]+)\s*=\s*"([^"]*)"\s*(?:,|$)/y;
+  const pattern = /\s*([A-Za-z_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*(?:,|$)/y;
   const text = match[1] ?? '';
   let position = 0;
   while (position < text.length) {
@@ -105,7 +111,7 @@ export function parseBearerChallenge(header: string | undefined): Map<string, st
     if (param === null) return null;
     const key = (param[1] ?? '').toLowerCase();
     if (params.has(key)) return null;
-    params.set(key, param[2] ?? '');
+    params.set(key, (param[2] ?? '').replace(/\\(.)/g, '$1'));
     position = pattern.lastIndex;
   }
   return params;
@@ -125,6 +131,7 @@ export class Upstream {
   private readonly tokens = new Map<string, { token: string; expiresAt: number }>();
   private readonly pending = new Map<string, Promise<string>>();
   private readonly now: () => number;
+  private open = 0;
 
   constructor(private readonly options: UpstreamOptions) {
     this.agent = new https.Agent({
@@ -137,6 +144,11 @@ export class Upstream {
 
   close(): void {
     this.agent.destroy();
+  }
+
+  /** Upstream requests submitted and not yet closed, those given up in the Agent's queue included. */
+  openRequests(): number {
+    return this.open;
   }
 
   /**
@@ -170,9 +182,14 @@ export class Upstream {
         challenge.get('service') !== this.options.service
       )
         throw new UpstreamError('challenge', 401);
-      this.tokens.delete(repository);
-      token = await this.token(repository);
-      tokenFetched = true;
+      // A concurrent request may already have replaced the rejected token.
+      const current = this.cachedToken(repository);
+      if (current !== null && current !== token) token = current;
+      else {
+        this.tokens.delete(repository);
+        token = await this.token(repository);
+        tokenFetched = true;
+      }
       response = await this.request(
         method,
         url,
@@ -361,6 +378,10 @@ export class Upstream {
           resolve(response);
         },
       );
+      this.open += 1;
+      request.once('close', () => {
+        this.open -= 1;
+      });
       request.on('error', (error) => {
         clearTimeout(deadline);
         reject(error instanceof UpstreamError ? error : new UpstreamError('connect'));

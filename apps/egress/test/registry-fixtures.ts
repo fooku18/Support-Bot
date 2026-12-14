@@ -128,6 +128,8 @@ export interface UpstreamBehaviour {
   challenge?: string;
   /** Rejects every token (the registry answers 401 to all). */
   rejectTokens?: boolean;
+  /** The next 401 the registry answers waits this long (once). */
+  slowRejectionMs?: number;
   /** Where blob GETs redirect (default storage, signed URL). */
   blobLocation?: (digest: string) => string;
   /** Answers the token service with this status. */
@@ -169,6 +171,8 @@ export interface SyntheticRegistry {
   manifestDigest: string;
   blob: Buffer;
   blobDigest: string;
+  /** The registry rejects this issued token from now on. */
+  revoke(token: string): void;
   close(): Promise<void>;
 }
 
@@ -281,13 +285,19 @@ export async function syntheticRegistry(
         return;
       }
       if (bearer === undefined || !valid.has(bearer) || behaviour.rejectTokens) {
-        res.writeHead(401, {
-          'www-authenticate':
-            behaviour.challenge ??
-            `Bearer realm="${REALM}",service="${SERVICE}",scope="repository:${match[1]}:pull"`,
-          'content-type': 'application/json',
-        });
-        res.end(JSON.stringify({ errors: [{ code: 'UNAUTHORIZED', message: UPSTREAM_SECRET }] }));
+        const reject = () => {
+          res.writeHead(401, {
+            'www-authenticate':
+              behaviour.challenge ??
+              `Bearer realm="${REALM}",service="${SERVICE}",scope="repository:${match[1]}:pull"`,
+            'content-type': 'application/json',
+          });
+          res.end(JSON.stringify({ errors: [{ code: 'UNAUTHORIZED', message: UPSTREAM_SECRET }] }));
+        };
+        const delay = behaviour.slowRejectionMs;
+        delete behaviour.slowRejectionMs;
+        if (delay === undefined) reject();
+        else setTimeout(reject, delay);
         return;
       }
       if (match[2] === 'manifests') {
@@ -382,6 +392,7 @@ export async function syntheticRegistry(
     manifestDigest,
     blob,
     blobDigest,
+    revoke: (token) => valid.delete(token),
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());

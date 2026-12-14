@@ -16,7 +16,9 @@
  *   a content coding other than `identity` is refused (502) before any
  *   header goes out; every upstream hop asks for `identity`.
  * - Bounds: manifests up to 4 MiB, blobs up to 16 GiB, a body idle for 60 s
- *   is cut, at most 256 upstream requests at once (then 503). An upstream
+ *   is cut, at most 256 upstream requests at once (then 503), counting the
+ *   handlers under way and every upstream request not yet closed, also one
+ *   given up while it waited for a pooled socket. An upstream
  *   response the proxy replaces with its own is not drained: unless it has
  *   already arrived, it is destroyed.
  * - Logs: one JSON line per request with method, repository, reference,
@@ -74,6 +76,7 @@ export interface RegistryProxyOptions {
 
 export interface RegistryProxy {
   server: https.Server;
+  /** Upstream requests in flight, as admission counts them. */
   inFlight(): number;
   close(): Promise<void>;
 }
@@ -129,6 +132,8 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
     ...options.upstream,
   });
   let inFlight = 0;
+  // Handlers under way, or upstream requests still open after theirs gave up.
+  const busy = (): number => Math.max(inFlight, upstream.openRequests());
 
   const answer = (
     req: IncomingMessage,
@@ -308,7 +313,7 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
     fields.kind = target.kind;
     fields.repository = target.repository;
     fields.reference = target.reference;
-    if (inFlight >= maxInFlight) {
+    if (busy() >= maxInFlight) {
       fields.reason = 'limit';
       answer(req, res, 503, 'TOOMANYREQUESTS', 'the registry proxy is busy', {
         'retry-after': '1',
@@ -371,7 +376,7 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
 
   return {
     server,
-    inFlight: () => inFlight,
+    inFlight: busy,
     close: () =>
       new Promise<void>((done) => {
         server.close(() => done());

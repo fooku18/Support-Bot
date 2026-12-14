@@ -324,6 +324,41 @@ describe('registry proxy: the pull flow', () => {
     expectCleanHeaders(answer);
     expectNoSecrets(answer.raw, h.upstream);
   });
+
+  it('decodes quoted pairs in the challenge before comparing its realm and service', async () => {
+    const h = await harness();
+    await call(h, 'GET', '/v2/base/manifests/1');
+    h.upstream.behaviour.rejectTokens = true;
+    const quoted = (value: string) => value.replace(/[a-z]/, (c) => `\\${c}`);
+    h.upstream.behaviour.challenge = `Bearer realm="${quoted(REALM)}",service="${quoted(SERVICE)}"`;
+    const answer = await call(h, 'GET', '/v2/base/manifests/1');
+    // The challenge names the configured realm and service: a fresh token is fetched.
+    expect(answer.status).toBe(403);
+    expect(h.upstream.issued).toHaveLength(2);
+  });
+
+  it('retries a late 401 with the token a concurrent pull already refreshed', async () => {
+    const h = await harness();
+    expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(200);
+    const [first] = h.upstream.issued;
+    h.upstream.revoke(first ?? '');
+    const registryRequests = () => h.upstream.seen.filter((s) => s.host === REGISTRY).length;
+    const before = registryRequests();
+    // The first pull's 401 is slow; the second pull's comes at once and refreshes the token.
+    h.upstream.behaviour.slowRejectionMs = 400;
+    const late = call(h, 'GET', '/v2/base/manifests/1');
+    await expect.poll(registryRequests).toBe(before + 1);
+    expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(200);
+    expect(h.upstream.issued).toHaveLength(2);
+    expect((await late).status).toBe(200);
+    // The late 401 rejected the old token: the newer one is kept and reused.
+    expect(h.upstream.issued).toHaveLength(2);
+    const second = h.upstream.issued[1];
+    const lastRegistry = h.upstream.seen.filter((s) => s.host === REGISTRY).at(-1);
+    expect(lastRegistry?.authorization).toBe(`Bearer ${second}`);
+    expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(200);
+    expect(h.upstream.issued).toHaveLength(2);
+  });
 });
 
 describe('registry proxy: refusals', () => {
@@ -589,6 +624,33 @@ describe('registry proxy: bounds', () => {
     await expect.poll(() => h.lines.some((l) => l.reason === 'timeout')).toBe(true);
     void stalled;
   }, 4000);
+
+  it('counts a request given up in the socket queue against the limit until it closes', async () => {
+    const h = await harness({
+      behaviour: { manifestBodyDelayMs: Infinity },
+      maxSockets: 1,
+      maxInFlight: 2,
+      upstreamTimeoutMs: 300,
+      bodyIdleMs: 1500,
+    });
+    // The first pull holds the only registry socket with a stalled body.
+    const stalled = call(h, 'GET', '/v2/base/manifests/1').catch(() => null);
+    await expect.poll(() => h.upstream.seen.filter((s) => s.host === REGISTRY).length).toBe(1);
+    // The second waits for the socket, gets 502 at the deadline, and its
+    // request stays in the Agent's queue.
+    expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(502);
+    expect(h.proxy.inFlight()).toBe(2);
+    // So a third is refused at once instead of queueing behind it.
+    const started = Date.now();
+    const busy = await call(h, 'GET', '/v2/base/manifests/1');
+    expect(busy.status).toBe(503);
+    expect(Date.now() - started).toBeLessThan(250);
+    // Once the stalled body is cut, the socket frees, the queued request closes.
+    await stalled;
+    await expect.poll(() => h.proxy.inFlight()).toBe(0);
+    delete h.upstream.behaviour.manifestBodyDelayMs;
+    expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(200);
+  }, 5000);
 
   it('never cuts a body under way at the header deadline', async () => {
     const h = await harness({ behaviour: { manifestBodyDelayMs: 800 }, upstreamTimeoutMs: 300 });
