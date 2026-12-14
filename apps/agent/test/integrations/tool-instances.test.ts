@@ -406,7 +406,48 @@ describe('fetchToolSecret', () => {
           },
           GITLAB.id,
         ),
-      ).rejects.toThrow(/admin service unreachable/);
+      ).rejects.toThrow(/admin service answered HTTP 307/);
+      expect(seen).toEqual([]);
+    } finally {
+      await Promise.all([admin, elsewhere].map((s) => new Promise((resolve) => s.close(resolve))));
+    }
+  });
+
+  it('never follows a redirect from the listing or the status report', async () => {
+    const http = await import('node:http');
+    const seen: string[] = [];
+    const listen = (handler: Parameters<typeof http.createServer>[1]) =>
+      new Promise<import('node:http').Server>((resolve) => {
+        const server = http.createServer(handler);
+        server.listen(0, '127.0.0.1', () => resolve(server));
+      });
+    const port = (server: import('node:http').Server) =>
+      (server.address() as import('node:net').AddressInfo).port;
+    const elsewhere = await listen((req, res) => {
+      seen.push(String(req.headers.authorization));
+      res.end('{}');
+    });
+    const admin = await listen((req, res) => {
+      req.resume();
+      res.statusCode = 307;
+      res.setHeader('location', `http://127.0.0.1:${port(elsewhere)}${req.url}`);
+      res.end();
+    });
+    const logs: string[] = [];
+    try {
+      const sync = new ToolInstanceSync({
+        adminUrl: `http://127.0.0.1:${port(admin)}`,
+        adminToken: ADMIN_TOKEN,
+        caller: 'cli-runtime',
+        kinds: ['gitlab'],
+        log: (line) => logs.push(line),
+      });
+      await sync.syncOnce();
+      await sync.report([
+        { instanceId: GITLAB.id, state: 'ready', detail: 'ok', credentialVersion: 1 },
+      ]);
+      expect(sync.lastError).toBe('admin answered HTTP 307');
+      expect(logs).toEqual(['tool status report answered HTTP 307']);
       expect(seen).toEqual([]);
     } finally {
       await Promise.all([admin, elsewhere].map((s) => new Promise((resolve) => s.close(resolve))));

@@ -967,3 +967,32 @@ it('renders the help reply as formatted sections with escaped labels and a setti
   );
   expect(empty).not.toContain('Not available here');
 });
+
+it('never sends the admin credentials after a redirect', async () => {
+  const seen: string[] = [];
+  const elsewhere = createServer((req, res) => {
+    seen.push(String(req.headers.authorization));
+    res.end('{}');
+  });
+  const admin = createServer((_req, res) => {
+    const { port } = elsewhere.address() as { port: number };
+    res.writeHead(307, { location: `http://127.0.0.1:${port}/` }).end();
+  });
+  await Promise.all(
+    [elsewhere, admin].map(
+      (s) => new Promise<void>((resolve) => s.listen(0, '127.0.0.1', resolve)),
+    ),
+  );
+  const { port } = admin.address() as { port: number };
+  try {
+    await expect(
+      new CommandClient(`http://127.0.0.1:${port}`, 'synthetic', 'synthetic-adapter').request(
+        'claim-receipt',
+        {},
+      ),
+    ).rejects.toThrow();
+    expect(seen).toEqual([]);
+  } finally {
+    await Promise.all([admin, elsewhere].map((s) => new Promise((resolve) => s.close(resolve))));
+  }
+});

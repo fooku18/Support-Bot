@@ -278,12 +278,18 @@ async function main() {
   const skillsContract = 'apps/agent/src/contracts/skills.ts';
   const feedbackContract = 'apps/agent/src/contracts/answer-feedback.ts';
   const runStatusContract = 'apps/agent/src/contracts/run-status.ts';
+  const routingSource = 'apps/agent/src/infrastructure/outbound-routing.ts';
   const mirrors = [
     [
       'apps/slack/src/generated/run-status.ts',
       `/** GENERATED from ${runStatusContract}. Run npm run generate:protocol. */\n` +
         readFileSync(path.join(REPO_ROOT, runStatusContract), 'utf8'),
     ],
+    ...['apps/admin', 'apps/slack'].map((pkg) => [
+      `${pkg}/src/generated/outbound-routing.ts`,
+      `/** GENERATED from ${routingSource}. Run npm run generate:protocol. */\n` +
+        readFileSync(path.join(REPO_ROOT, routingSource), 'utf8'),
+    ]),
     ...['apps/admin', 'apps/slack'].map((pkg) => [
       `${pkg}/src/generated/answer-feedback.ts`,
       `/** GENERATED from ${feedbackContract}. Run npm run generate:protocol. */\n` +

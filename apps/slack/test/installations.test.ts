@@ -313,6 +313,25 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     expect(log.lines.filter((line) => line.includes('admin config synced'))).toHaveLength(1);
   });
 
+  it('never sends the admin credential after a redirect', async () => {
+    const seen: string[] = [];
+    const elsewhere = await listen((req, res) => {
+      seen.push(String(req.headers.authorization));
+      res.writeHead(200).end('{}');
+    });
+    const redirecting = await listen((_req, res) => {
+      res.writeHead(307, { location: `${elsewhere.url}/internal/config` }).end();
+    });
+    try {
+      const { registry: reg, sync } = registry({ adminUrl: redirecting.url });
+      await expect(sync()).rejects.toThrow('fetch failed');
+      expect(seen).toEqual([]);
+      expect(reg.readiness().ok).toBe(false);
+    } finally {
+      await Promise.all([redirecting.close(), elsewhere.close()]);
+    }
+  });
+
   it('fetches tokens only for new or re-keyed teams and drops a removed team at once', async () => {
     reset([TEAM_A], 1);
     const { registry: reg, log, sync } = registry();

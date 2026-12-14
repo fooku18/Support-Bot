@@ -205,7 +205,7 @@ export class InstallationRegistry implements InstallationLookup {
   private async syncDocument(): Promise<void> {
     const headers: Record<string, string> = {};
     if (this.etag !== undefined) headers['if-none-match'] = this.etag;
-    const response = await this.adminFetch('/internal/config', { headers });
+    const response = await this.adminFetch('/internal/config', headers);
     if (response.status === 304 && this.version !== undefined) {
       this.lastSyncAt = this.now();
       this.reconcile();
@@ -363,8 +363,7 @@ export class InstallationRegistry implements InstallationLookup {
 
   private async fetchToken(teamId: string): Promise<string> {
     const response = await this.adminFetch(`/internal/installations/${teamId}/token`, {
-      headers: { 'x-support-agent-adapter-token': this.options.adapterToken },
-      redirect: 'error',
+      'x-support-agent-adapter-token': this.options.adapterToken,
     });
     if (response.status !== 200) {
       throw new InstallationSetupError(`bot token request answered HTTP ${response.status}`);
@@ -385,20 +384,10 @@ export class InstallationRegistry implements InstallationLookup {
     return body.botToken;
   }
 
-  private async adminFetch(
-    path: string,
-    init: {
-      method?: string;
-      headers?: Record<string, string>;
-      body?: string;
-      redirect?: RequestInit['redirect'];
-    },
-  ): Promise<Response> {
+  private async adminFetch(path: string, headers: Record<string, string>): Promise<Response> {
     return await fetch(`${this.options.adminUrl}${path}`, {
-      method: init.method ?? 'GET',
-      headers: { ...init.headers, authorization: `Bearer ${this.options.adminToken}` },
-      body: init.body,
-      redirect: init.redirect,
+      headers: { ...headers, authorization: `Bearer ${this.options.adminToken}` },
+      redirect: 'error',
       signal: AbortSignal.timeout(this.options.requestTimeoutMs ?? 10_000),
     });
   }

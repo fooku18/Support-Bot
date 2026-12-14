@@ -14,6 +14,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { adminRequest } from '../../infrastructure/admin-request.js';
 import type { StageLogger } from '../../infrastructure/logger.js';
 import type { CostMode, RunAttribution } from './attribution.js';
 import type { ModelRoute } from '../../contracts/model-catalog.js';
@@ -102,14 +103,12 @@ export class CostLedger implements CostSink {
   private flushing: Promise<void> | undefined;
   private failures = 0;
   private notBefore = 0;
-  private readonly fetchImpl: typeof fetch;
   private readonly flushMs: number;
   private readonly batchRows: number;
   private readonly bufferRows: number;
   private readonly now: () => number;
 
   constructor(private readonly options: CostLedgerOptions) {
-    this.fetchImpl = options.fetchImpl ?? fetch;
     this.flushMs = options.flushMs ?? COST_LEDGER_FLUSH_MS;
     this.batchRows = options.batchRows ?? COST_BATCH_ROWS;
     this.bufferRows = options.bufferRows ?? COST_BUFFER_ROWS;
@@ -264,15 +263,12 @@ export class CostLedger implements CostSink {
       ...(batch.steps.length ? { steps: batch.steps.map((entry) => entry.row) } : {}),
     });
     try {
-      const response = await this.fetchImpl(
-        `${this.options.adminUrl.replace(/\/+$/, '')}/internal/costs`,
+      const response = await adminRequest(
+        { ...this.options, fetch: this.options.fetchImpl },
+        '/internal/costs',
         {
           method: 'POST',
-          headers: {
-            authorization: `Bearer ${this.options.adminToken}`,
-            'content-type': 'application/json',
-            'x-support-agent-caller': 'runner',
-          },
+          headers: { 'content-type': 'application/json', 'x-support-agent-caller': 'runner' },
           body,
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         },

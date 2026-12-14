@@ -89,6 +89,7 @@ export class CommandClient {
         'content-type': 'application/json',
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: AbortSignal.timeout(timeout),
     });
     const data = (await response.json()) as { error?: string };

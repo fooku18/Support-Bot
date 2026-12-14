@@ -3,14 +3,13 @@ import { once } from 'node:events';
 import { createServer, type AddressInfo } from 'node:net';
 import { getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
 import {
-  RoutingDispatcher,
   configureOutbound,
   egressProxyUrlFromEnv,
   egressProxyUrlProblem,
   modelFetch,
-  proxiedHost,
   toolFetch,
 } from '../../src/infrastructure/outbound.js';
+import { RoutingDispatcher, proxiedHost } from '../../src/infrastructure/outbound-routing.js';
 import {
   buildGitlabRequest,
   sendGitlabRequest,

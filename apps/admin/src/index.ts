@@ -9,7 +9,7 @@ import http from 'node:http';
 import { createApp } from './app.js';
 import { LiveFeed, LiveSockets } from './live.js';
 import { ConfigError, loadConfig } from './config.js';
-import { configureOutbound } from './outbound.js';
+import { configureOutbound } from './generated/outbound-routing.js';
 import { SlackApi } from './slack.js';
 import { AdminStore } from './store.js';
 

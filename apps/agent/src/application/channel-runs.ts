@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { IntakeRequest } from '../contracts/dto.js';
 import { evaluateAuthorization, parseAuthorizationPolicy } from '../domain/authorization/policy.js';
 import { acceptedOriginAllowed } from '../domain/authorization/trusted-intake.js';
+import { adminRequest } from '../infrastructure/admin-request.js';
 import { answerBefore } from '../mastra/agents/shared.js';
 import { createNativeRuntime } from '../mastra/runtime/agent.js';
 import { runNativeSegment } from '../mastra/runtime/segment.js';
@@ -122,10 +123,8 @@ export function channelRunClient(options: {
     }
   };
   const claim = async (route: string) => {
-    const response = await fetch(`${options.adminUrl}${route}`, {
+    const response = await adminRequest(options, route, {
       method: 'POST',
-      redirect: 'error',
-      headers: { authorization: `Bearer ${options.adminToken}` },
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok)
@@ -135,19 +134,15 @@ export function channelRunClient(options: {
     return (await response.json()) as Record<string, unknown>;
   };
   const manage = async (route: string, body: Record<string, unknown>) => {
-    const response = await fetch(`${options.adminUrl}${route}`, {
+    const response = await adminRequest(options, route, {
       method: 'POST',
-      redirect: 'error',
-      headers: {
-        authorization: `Bearer ${options.adminToken}`,
-        'content-type': 'application/json',
-      },
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
     });
     const value = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (response.ok) return value;
-    if (response.status < 500 || response.status === 502)
+    if ((response.status >= 400 && response.status < 500) || response.status === 502)
       return { error: String(value.error ?? `HTTP ${response.status}`) };
     throw Object.assign(new Error('channel change failed'), {
       code: `HTTP_${response.status}`,
