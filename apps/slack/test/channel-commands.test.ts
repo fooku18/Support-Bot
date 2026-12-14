@@ -867,7 +867,7 @@ it('renders the help reply as formatted sections with escaped labels and a setti
   expect(text).toContain('*Tools here*');
   expect(text).toContain('GitLab · &lt;!channel&gt; &amp; &lt;@U1&gt;');
   expect(text).not.toContain('<!channel>');
-  expect(text).toContain('*Not assigned here*');
+  expect(text).toContain('*Not available here*');
   expect(text).toContain(
     '<https://settings.example.com/workspaces/T1/channels/C1/tools|channel settings>',
   );
@@ -891,5 +891,5 @@ it('renders the help reply as formatted sections with escaped labels and a setti
   expect(sections.map((b) => b.text!.text.match(/&amp;/g)!.length).reduce((x, y) => x + y)).toBe(
     26 * 80,
   );
-  expect(empty).not.toContain('Not assigned here');
+  expect(empty).not.toContain('Not available here');
 });

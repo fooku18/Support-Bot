@@ -313,8 +313,9 @@ pinned run evidence, prompt audits or backups. This is not secure erasure.
 
 `!help`, `help` and `what can you do here?` give the same formatted reply:
 the channel's ready tools (built-in tools and MCP servers, by label), the
-built-in tools not assigned here with a link to the channel's **Tools** tab
-(when `ADMIN_PUBLIC_URL` is set), up to three example questions and a short
-command list. MCP server labels are escaped, so they cannot mention anyone or
-format the reply. An unknown or invalid `!` command returns the full command
+built-in tools that are not assigned or not ready here, with a link to the
+channel's **Tools** tab (when `ADMIN_PUBLIC_URL` is set), up to three example
+questions and a short command list. MCP server labels are escaped, so they
+cannot mention anyone or add links; Slack formatting characters in a label
+(`*`, `_`, `` ` ``) still format that label. An unknown or invalid `!` command returns the full command
 syntax as plain text.

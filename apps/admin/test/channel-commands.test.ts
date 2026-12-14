@@ -226,7 +226,7 @@ describe('channel command grammar', () => {
     expect(first.body).not.toMatch(/^Committed/);
     expect(first.body).toContain('chart');
     expect(first.body).toContain('Tools here: none yet.');
-    expect(first.body).toMatch(/not assigned here: .*Web search/i);
+    expect(first.body).toMatch(/not available here: .*Web search/i);
     expect(first.body).toContain('!config');
     expect(first.help).toMatchObject({
       tools: [],
@@ -249,8 +249,8 @@ describe('channel command grammar', () => {
     const second = (await commands.claimReceipt())!;
     expect(second.body).toContain('Tools here: Web search.');
     expect(second.body).toContain('official docs');
-    expect(second.body).toMatch(/not assigned here: .*GitLab/i);
-    expect(second.body).not.toMatch(/not assigned here: .*Web search/i);
+    expect(second.body).toMatch(/not available here: .*GitLab/i);
+    expect(second.body).not.toMatch(/not available here: .*Web search/i);
     expect(second.help!.tools).toEqual(['Web search']);
     expect(second.help!.examples[0]).toContain('official docs');
     expect(classifyChannelCommand('<@UBOT> help me debug this', 'UBOT')).toBeNull();

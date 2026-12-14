@@ -762,7 +762,7 @@ function helpBlocks(help: CommandReceiptHelp) {
           {
             type: 'section',
             text: mrkdwn(
-              `*Not assigned here*\n${help.missing.map(mrkdwnEscape).join(' · ')}\nAssign them on the Tools tab in the ${settings}.`,
+              `*Not available here*\n${help.missing.map(mrkdwnEscape).join(' · ')}\nAssign a ready connection on the Tools tab in the ${settings}.`,
             ),
           },
         ]

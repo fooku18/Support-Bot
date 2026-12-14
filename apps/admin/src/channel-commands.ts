@@ -381,7 +381,7 @@ export class ChannelCommands {
           `Tools here: ${tools.length ? tools.join(', ') : 'none yet'}.`,
           ...(missing.length
             ? [
-                `Not assigned here: ${missing.join(', ')}. Assign them on this channel's Tools tab in the channel settings.`,
+                `Not available here: ${missing.join(', ')}. Assign a ready connection on this channel's Tools tab in the channel settings.`,
               ]
             : []),
           ...examples.map((q) => `• ${q}`),
