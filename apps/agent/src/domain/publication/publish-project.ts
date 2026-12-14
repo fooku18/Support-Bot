@@ -91,6 +91,7 @@ import {
   writeIntent,
   PublisherError,
   type CommitIdentity,
+  type GitBrokerTarget,
   type PublicationAssignment,
   type PublicationIntent,
 } from './publisher.js';
@@ -138,7 +139,8 @@ export interface PublishProjectOptions {
   storageDir: string;
   workspaceId: string;
   gitlabHost: string;
-  gitlabToken: string;
+  /** Remote Git goes through the CLI runtime's Git broker (no GitLab credential here). */
+  gitBroker: GitBrokerTarget;
   gitlab: TrustedGitlab;
   /** The run's GitLab assignment, recorded in the intent for the task-completion sweep. */
   assignment: PublicationAssignment;
@@ -678,9 +680,11 @@ async function publishVerifiedTree(
     options.transportUrl,
   );
   const base = await lsRemoteHead(
-    destination.transportUrl,
+    destination,
     destination.targetBranch,
-    options.gitlabToken,
+    options.gitBroker,
+    undefined,
+    options.signal,
   );
   if (base === null)
     throw new CheckoutError(
@@ -827,12 +831,18 @@ async function publishVerifiedTree(
       // Before the first publication, a task branch already there is a lost push's.
       const remoteHead =
         expectedRemoteHead === null
-          ? await lsRemoteHead(identity.transportUrl, verified.taskBranch, options.gitlabToken)
+          ? await lsRemoteHead(
+              identity,
+              verified.taskBranch,
+              options.gitBroker,
+              undefined,
+              options.signal,
+            )
           : null;
       const built = await timedPhase(options.log, 'commit', verified.project, () =>
         buildStagingCommit({
           identity,
-          token: options.gitlabToken,
+          broker: options.gitBroker,
           stagingDir,
           snapshot: {
             manifest: retained,
@@ -1001,9 +1011,10 @@ async function publishVerifiedTree(
           : await timedPhase(options.log, 'push', verified.project, () =>
               pushTaskBranch({
                 identity,
-                token: options.gitlabToken,
+                broker: options.gitBroker,
                 stagingDir,
                 taskBranch: verified.taskBranch,
+                workspaceId: options.workspaceId,
                 expectedRemoteHead,
                 beforePush: () => options.phases.sent({ kind: 'push', commit }),
                 refusedPush: () => options.phases.settle('refused'),
@@ -1175,9 +1186,11 @@ async function publishVerifiedTree(
       let finalHead: string | null;
       try {
         finalHead = await lsRemoteHead(
-          identity.transportUrl,
+          identity,
           verified.taskBranch,
-          options.gitlabToken,
+          options.gitBroker,
+          undefined,
+          options.signal,
         );
       } catch (err) {
         throw new PublisherError(

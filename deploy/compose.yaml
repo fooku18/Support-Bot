@@ -82,7 +82,6 @@ services:
       CODING_REVIEW: ${NATIVE_TEST_CODING_REVIEW:-off}
       # On only with test:stack:up --coding-mode babysit: one status message per task MR.
       CODING_MR_STATUS: ${NATIVE_TEST_CODING_MR_STATUS:-off}
-      ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       NATIVE_CODING_STORE: /var/lib/native-coding
     secrets: [native_runtime_password]
     volumes:
@@ -267,7 +266,6 @@ services:
       ADMIN_INTERNAL_TOKEN: ${ADMIN_INTERNAL_TOKEN:?admin token required}
       ADMIN_ADAPTER_TOKEN: ${ADMIN_ADAPTER_TOKEN:?adapter token required}
       ADMIN_SECRET_TOKEN: ${ADMIN_SECRET_TOKEN:-}
-      ADMIN_CODING_SECRET_TOKEN: ${ADMIN_CODING_SECRET_TOKEN:-}
       ADMIN_STORE_KEY: ${ADMIN_STORE_KEY:?settings credential encryption key required}
       ADMIN_SESSION_KEY: ${ADMIN_SESSION_KEY:?settings session key required}
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:?Slack OAuth client ID required}

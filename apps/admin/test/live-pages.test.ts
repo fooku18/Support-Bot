@@ -50,7 +50,6 @@ describe('live notice versions of signed-in pages', () => {
       internalToken: 'internal-token-internal-token-internal-token',
       adapterToken: 'a'.repeat(32),
       secretToken: null,
-      codingSecretToken: null,
       storeKey: Buffer.alloc(32, 1),
       sessionKey: Buffer.alloc(32, 2),
       slackClientId: 'client-id',

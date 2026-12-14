@@ -146,14 +146,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /**
  * Who may read which credentials. All internal callers share
  * ADMIN_INTERNAL_TOKEN, so this is defense in depth against a confused
- * caller: each process reads only the kinds it serves (the runner: GitLab,
- * for git transport). The isolation boundary is ADMIN_SECRET_TOKEN: once
- * set, only processes that hold it (the cli-runtime) read credentials, and a
- * runner without it reads none. A Slack instance's credential is its
- * workspace's bot token.
+ * caller: only the CLI runtime reads credentials, of the kinds it serves
+ * (the agent's Git goes through its broker). The isolation boundary is
+ * ADMIN_SECRET_TOKEN: no credential is released without it, and only the
+ * CLI runtime holds it. A Slack instance's credential is its workspace's
+ * bot token.
  */
 const SECRET_KINDS_BY_CALLER: Record<string, readonly string[]> = {
-  runner: ['gitlab'],
   'cli-runtime': CLI_RUNTIME_KINDS,
 };
 const STATUS_REPORTERS = ['cli-runtime', 'web-runtime'];
@@ -951,16 +950,8 @@ export function createApp(deps: AppDeps): AdminApp {
       const id = secret[1] as string;
       const caller = String(req.headers['x-support-agent-caller'] ?? '');
       const presented = String(req.headers['x-support-agent-secret-token'] ?? '');
-      // The coding token stands in for the secret token for the agent (caller
-      // runner) only, whose readable kinds are GitLab alone: coding gets the Git
-      // credential without the other tools' credentials.
-      const coding = String(req.headers['x-support-agent-coding-token'] ?? '');
-      const codingTokenOk =
-        caller === 'runner' &&
-        config.codingSecretToken !== null &&
-        safeEqual(coding, config.codingSecretToken);
-      const secretTokenOk =
-        config.secretToken === null || safeEqual(presented, config.secretToken) || codingTokenOk;
+      // Without ADMIN_SECRET_TOKEN configured no credential is released at all.
+      const secretTokenOk = config.secretToken !== null && safeEqual(presented, config.secretToken);
       const result = await store.transaction(async () => {
         const instance = TOOL_INSTANCE_ID.test(id) ? await store.toolInstance(id) : null;
         const stored = instance === null ? null : await store.toolSecret(id);
@@ -968,16 +959,21 @@ export function createApp(deps: AppDeps): AdminApp {
         if (!secretTokenOk || !(SECRET_KINDS_BY_CALLER[caller] ?? []).includes(instance.kind)) {
           await store.audit('internal', 'tool.secret.refused', id, {
             caller: caller.slice(0, 32),
-            ...(secretTokenOk ? {} : { secretToken: presented === '' ? 'missing' : 'wrong' }),
-            ...(secretTokenOk || caller !== 'runner' || config.codingSecretToken === null
+            ...(secretTokenOk
               ? {}
-              : { codingToken: coding === '' ? 'missing' : 'wrong' }),
+              : {
+                  secretToken:
+                    config.secretToken === null
+                      ? 'unconfigured'
+                      : presented === ''
+                        ? 'missing'
+                        : 'wrong',
+                }),
           });
           return null;
         }
         await store.audit(caller, 'tool.secret.read', id, {
           credentialVersion: stored.credentialVersion,
-          ...(codingTokenOk && config.secretToken !== null ? { via: 'coding-token' } : {}),
         });
         return { id, kind: instance.kind, teamId: instance.teamId, ...stored };
       });

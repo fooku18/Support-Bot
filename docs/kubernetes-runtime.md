@@ -165,7 +165,35 @@ The agent refuses to start when a switch enables something whose prerequisite is
 
 `CODING_MODE=sandbox` needs the same plus the [sandbox settings](sandbox.md#settings) and valid template files; startup and `config-check` check them alike, and ignore them in `off` and `explore`. A sandbox run gets 150 steps and 3600 seconds (explore 40 and 600, answers 25 and 300). At startup the agent checks its service account's sandbox permissions and reconciles its sandboxes before it serves coding runs; a failure there (no service account, missing RBAC, an unreachable API) leaves the sandbox tools refusing with the logged reason and is retried every minute, never a crash. See [sandbox mode](sandbox.md#sandbox-mode) for the tools and the plan confirmation.
 
-Clones need the GitLab instance's credential in the agent. When the settings service has `ADMIN_SECRET_TOKEN` (see [Settings deployment](settings-deployment.md)), set `ADMIN_CODING_SECRET_TOKEN` on the settings service and the agent: the settings service then releases GitLab credentials, and no other kind, to the agent. `ADMIN_SECRET_TOKEN` itself stays with the settings service and the CLI runtime; the agent refuses to start with coding on while it holds it.
+The agent holds no GitLab credential. Its clones, fetches, `ls-remote` checks and pushes go to the CLI runtime's [Git broker](#git-broker), which adds the credential. `ADMIN_SECRET_TOKEN` stays with the settings service and the CLI runtime (see [Settings deployment](settings-deployment.md)); the agent refuses to start while it holds it. The removed `ADMIN_CODING_SECRET_TOKEN` is ignored with a warning (`config-check: warning: ...`); remove it from the agent and the settings service.
+
+## Git broker
+
+The CLI runtime serves Git's smart HTTP for the agent on its own port (`CLI_RUNTIME_PORT`, default 9877), under `CLI_RUNTIME_TOKEN`:
+
+- `GET /git/<instance>/<project>.git/info/refs?service=git-upload-pack|git-receive-pack`
+- `POST /git/<instance>/<project>.git/git-upload-pack`
+- `POST /git/<instance>/<project>.git/git-receive-pack`
+
+The agent's `git` sends the bearer and the run's pins only through its process environment (`http.extraHeader`): `x-support-agent-team`, `x-support-agent-credential-version` and `x-support-agent-gitlab-host` on every request, and `x-support-agent-workspace` on a push. The instance must be a ready GitLab instance of that team, at that credential version and on that host, and the host must be in `GITLAB_HOSTS`. The pins are checked again after the push's command section is read and right before the upstream request, so a credential rotated or an instance removed meanwhile is never used. The project resolves through the instance's own `get_project` read; the path, at most 255 characters, must be GitLab's canonical `path_with_namespace`. The runtime then requests `https://<host>/<project>.git/...` with the credential, through `EGRESS_PROXY_URL` (`egress-tools`), never following a redirect. Only Git's protocol headers pass either way; an upstream error body is cut short and redacted, the request's own credential included.
+
+A push needs `CODING_PUBLISH=on` on the CLI runtime and a workspace. Before anything goes upstream, the runtime reads the push's command section and refuses anything but one update of the workspace's task branch, `refs/heads/support-agent/<16 hex>`: no delete, tag, other or extra ref, push option or push certificate. A section without a command passes only as Git's probe before a large push: a flush packet and nothing else. The receive-pack advertisement is a read and needs neither.
+
+| Route              | Deadline | Idle | Request                                | Response |
+| ------------------ | -------- | ---- | -------------------------------------- | -------- |
+| `info/refs`        | 30 s     | 30 s | none                                   | 10 MiB   |
+| `git-upload-pack`  | 360 s    | 60 s | 16 MiB                                 | 2 GiB    |
+| `git-receive-pack` | 180 s    | 60 s | 64 KiB command section, 256 MiB in all | 4 MiB    |
+
+Bodies stream with backpressure; the runtime never holds a whole pack. A client that stops reading is cut at the idle timeout or the deadline, also after the last chunk or a refusal: the bounds hold until the answer is flushed, and then the request's slot is free. At most 4 Git requests run at once; more get `503` with `Retry-After: 5`, while the tool routes keep answering. A refusal answers `401` (bearer), `400` (malformed route or push), `403` (pins, write gate, refused command, upstream `401`/`403`), `404` (unknown instance or project), `413` (a bound), `415`, `502` (redirect, upstream failure, also an upstream `5xx`), `503` (instance not ready, busy) or `504` (deadline, idle). Every `503` the broker generates is its own refusal before GitLab, and its body starts with `support-agent-git-broker refused before upstream:`; only that marker identifies one. A `503` without it, for example from the mesh, says nothing about whether GitLab got the request. The agent's publication treats a push as not sent only when the broker refused its first request, the receive-pack advertisement, that way: Git then stops with `fatal: unable to access` and sends no receive-pack request. Any other failed push, also a `503` on the receive-pack request itself (the mesh answers one when the runtime goes away after forwarding the push), stays uncertain. A read of the publication (`ls-remote` before and after a push, the staging `fetch`) whose advertisement the broker refused as busy is tried again, at most three tries within its own timeout; a push never is. Each request logs one line before it goes upstream and one at its end, never a credential:
+
+```text
+git broker allowed service=git-receive-pack rpc instance=ti_0123456789abcdef project=group/app branch=support-agent/0123456789abcdef
+git broker refused service=git-receive-pack instance=ti_0123456789abcdef status=403 reason=push updates a ref other than the task branch
+git broker stream end service=git-upload-pack instance=ti_0123456789abcdef outcome=ok request_bytes=1520 response_bytes=48213 ms=812
+```
+
+`outcome` is `ok`, `refused`, `deadline`, `idle`, `request bound`, `response bound` or `client gone`. Size the CLI runtime for four streams at once: request 250m CPU and 256 MiB, limit 500m CPU and 512 MiB. Its NetworkPolicy admits the agent on the runtime port; the agent needs no route to GitLab.
 
 ## Sandbox egress proxy
 
@@ -282,8 +310,8 @@ What each allowlist holds:
   - for each model connection the catalogue's routes use, the host of its base URL, or its default host when the base URL is unset: `api.anthropic.com` without `NATIVE_ANTHROPIC_BASE_URL`, `api.openai.com` without `NATIVE_OPENAI_BASE_URL`, and without `NATIVE_VERTEX_BASE_URL` the Vertex host of `NATIVE_VERTEX_LOCATION` (`aiplatform.googleapis.com` for `global`, `<location>-aiplatform.googleapis.com` otherwise). A configured gateway's price catalogue uses the gateway's host;
   - `oauth2.googleapis.com`, the token endpoint of the Vertex service account credentials, whenever Vertex runs without `NATIVE_VERTEX_BASE_URL` (a Vertex gateway uses an API key instead);
   - for the web page reader, the host of `NATIVE_WEB_FETCH_BASE_URL`, or `generativelanguage.googleapis.com` when `NATIVE_WEB_FETCH_MODEL` is set without it;
-  - the GitLab hosts the agent clones from and publishes to.
-- `egress-tools`: the hosts of the configured tool instances: `GITLAB_HOSTS`, `api.atlassian.com` (with `ATLASSIAN_SITES`), `mcp.<site>` for each `DATADOG_SITES` entry, `api.cloudflare.com` (with `CLOUDFLARE_HOSTS`), and `slack.com`, `api.optimizely.com` and `api.opsgenie.com` for the Slack, Optimizely and Opsgenie instances. Never the hosts of remote MCP servers or their OAuth endpoints: those go through `mcp-egress`.
+  - no GitLab host: the agent's Git goes through the CLI runtime's [Git broker](#git-broker).
+- `egress-tools`: the hosts of the configured tool instances: `GITLAB_HOSTS` (also for the Git broker), `api.atlassian.com` (with `ATLASSIAN_SITES`), `mcp.<site>` for each `DATADOG_SITES` entry, `api.cloudflare.com` (with `CLOUDFLARE_HOSTS`), and `slack.com`, `api.optimizely.com` and `api.opsgenie.com` for the Slack, Optimizely and Opsgenie instances. Never the hosts of remote MCP servers or their OAuth endpoints: those go through `mcp-egress`.
 
 Each CONNECT ends in exactly one terminal JSON line on stdout: `allowed` once the upstream connection is open, then `open` and, when the tunnel ends, `tunnel`; or `denied` when any check fails, the allowlist's or a later one (tunnel limit, DNS, address check, dial). A listed host that then fails logs only `denied`, never `allowed` too; a client that hangs up first logs neither. No line carries a path, a query, a header, a credential or tunnelled bytes:
 
@@ -329,7 +357,7 @@ Log lines (JSON, stdout; the container runtime adds the time):
 
 ### External calls and their route
 
-With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes through the proxy for every dotted host name and IP literal. A single-label name (`admin`, `cli-runtime`), a name under `.svc` or `.cluster.local`, and loopback stay direct, so address internal services by a Service name. The exceptions are credential-bearing requests: `modelFetch` (model routes, price catalog, web page reader) and `toolFetch` (the CLI runtime's tool calls and readiness probes, and `admin-cli gitlab-probe`) always go through the proxy, also for a `.svc` or `.cluster.local` name, a single label or loopback, so the proxy's host, port and address policy decides each one. Calls over `node:http(s)` and PostgreSQL never use the proxy.
+With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes through the proxy for every dotted host name and IP literal. A single-label name (`admin`, `cli-runtime`), a name under `.svc` or `.cluster.local`, and loopback stay direct, so address internal services by a Service name. The exceptions are credential-bearing requests: `modelFetch` (model routes, price catalog, web page reader) and `toolFetch` (the CLI runtime's tool calls, readiness probes and Git broker requests to GitLab) always go through the proxy, also for a `.svc` or `.cluster.local` name, a single label or loopback, so the proxy's host, port and address policy decides each one. Calls over `node:http(s)` and PostgreSQL never use the proxy.
 
 | Role        | Call                                                                                                                        | Client                                                        | Route          |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------- |
@@ -337,13 +365,14 @@ With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes thro
 | agent       | The gateway's price catalog (`/model/info`)                                                                                 | `modelFetch`                                                  | `egress-agent` |
 | agent       | The web page reader (`NATIVE_WEB_FETCH_BASE_URL`)                                                                           | `modelFetch`                                                  | `egress-agent` |
 | agent       | The Vertex token endpoint, only with service account credentials                                                            | global `fetch`                                                | `egress-agent` |
-| agent       | Git clone, fetch, `ls-remote` and push to GitLab, and `admin-cli gitlab-probe`                                              | `git` with `http.proxy`; `toolFetch`                          | `egress-agent` |
+| agent       | Git clone, fetch, `ls-remote` and push through the CLI runtime's Git broker, and `admin-cli gitlab-probe`                   | `git` (`http.proxy` empty); `fetch` to a Service name         | direct         |
 | agent       | The settings service, the adapter, the CLI runtime, the Code Mode worker                                                    | `fetch`, `undici` to a Service name                           | direct         |
 | agent       | PostgreSQL                                                                                                                  | `pg`                                                          | direct         |
 | agent       | The Kubernetes API (`KUBERNETES_SERVICE_HOST`)                                                                              | `node:https`                                                  | direct         |
 | agent       | Sandbox daemons (pod addresses)                                                                                             | `node:http(s)`                                                | direct         |
 | agent       | Tracing                                                                                                                     | none in the application; the mesh sidecar reports to the node | direct         |
 | cli-runtime | GitLab, Atlassian, Datadog (`mcp.<site>`), Cloudflare, Slack, Optimizely and Opsgenie tool calls and their readiness probes | `toolFetch`                                                   | `egress-tools` |
+| cli-runtime | The Git broker's smart HTTP requests to GitLab                                                                              | `toolFetch`                                                   | `egress-tools` |
 | cli-runtime | Remote MCP servers                                                                                                          | a per-endpoint `ProxyAgent` (`MCP_EGRESS_PROXY_URL`)          | `mcp-egress`   |
 | cli-runtime | The settings service (tool instances, credentials, MCP configuration)                                                       | `fetch` to a Service name; a direct dispatcher for MCP        | direct         |
 
@@ -372,7 +401,7 @@ For remote MCP clients, `MCP_MESH_ROUTED_HOSTS` lists comma-separated hostnames 
 
 ## GitLab probe
 
-`admin-cli gitlab-probe --project <path> --service upload-pack|receive-pack [--instance <id>]`, run inside the agent container, checks that the bot's GitLab credential can fetch (`upload-pack`) or push (`receive-pack`) a project over Git's smart HTTP, the transport clones use. It gets the credential the way a clone does: through the CLI runtime's readiness and the admin service, which records the secret read in its audit log. It requests `info/refs` without following redirects and passes only on HTTP 200 with the service's advertisement. Without `--instance` it uses the single ready GitLab instance and refuses with `ambiguous` when there are several. It prints the HTTP status and the result, never the credential, and exits non-zero on any failure.
+`admin-cli gitlab-probe --project <path> --service upload-pack|receive-pack [--instance <id>]`, run inside the agent container, checks that the bot's GitLab credential reaches a project's fetch (`upload-pack`) or push (`receive-pack`) advertisement over Git's smart HTTP, the transport clones use. Both are reads: a `receive-pack` pass shows access to the push advertisement, not that publication is on (`CODING_PUBLISH`) or that GitLab will accept a branch update. It goes the way a clone does: to the CLI runtime's [Git broker](#git-broker) with `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and the instance's pins from the runtime's readiness; it reads no credential. It requests `info/refs` without following redirects and passes only on HTTP 200 with the service's advertisement; a refusal prints the broker's reason (`fail (refused: <reason>)`). Without `--instance` it uses the single ready GitLab instance and refuses with `ambiguous` when there are several. It prints the HTTP status and the result, never the credential, and exits non-zero on any failure.
 
 ## Model gateways
 

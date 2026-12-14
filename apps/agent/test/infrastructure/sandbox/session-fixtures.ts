@@ -17,6 +17,7 @@ import { SandboxSession } from '../../../src/infrastructure/sandbox/session.js';
 import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
 import { fakeGitlab, makeRemote } from '../../domain/publication/gitlab-fixtures.js';
 import { FakeSandboxProvider } from './fake-provider.js';
+import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
 
 export const WORKSPACE_ID = 'abcdef0123456789abcdef0123456789';
 export const PROJECT = 'example-group/app';
@@ -97,7 +98,7 @@ export async function sessionFixture(
       provider,
       checkouts: {
         gitlabHost: '127.0.0.1',
-        gitlabToken: 'synthetic-token',
+        gitBroker: SYNTHETIC_GIT_BROKER,
         gitlab: fake.gitlab,
         log,
         transportUrl,

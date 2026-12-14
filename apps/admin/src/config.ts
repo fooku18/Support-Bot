@@ -16,10 +16,8 @@ export interface AdminConfig {
   internalToken: string;
   /** Additional credential for installation token reads, held by the Slack adapter. */
   adapterToken: string;
-  /** Second credential for tool secret reads, held only by the cli-runtime; null keeps the internal token alone. */
+  /** Second credential for tool secret reads, held only by the cli-runtime; null releases no tool credential. */
   secretToken: string | null;
-  /** ADMIN_CODING_SECRET_TOKEN: lets the agent (caller runner) read GitLab credentials for coding. */
-  codingSecretToken: string | null;
   /** 32-byte AES-256-GCM key for stored Slack bot tokens. */
   storeKey: Buffer;
   /** HMAC key for session cookies and OAuth state. */
@@ -152,19 +150,6 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     problems.push('- ADMIN_SECRET_TOKEN: must have at least 32 characters');
   if (secretToken !== null && secretToken === internalToken)
     problems.push('- ADMIN_SECRET_TOKEN: must differ from ADMIN_INTERNAL_TOKEN');
-  const codingSecretToken = (getValue('ADMIN_CODING_SECRET_TOKEN') ?? '').trim() || null;
-  if (
-    codingSecretToken !== null &&
-    (codingSecretToken.length < 32 || PLACEHOLDER.test(codingSecretToken))
-  )
-    problems.push('- ADMIN_CODING_SECRET_TOKEN: must have at least 32 characters');
-  if (
-    codingSecretToken !== null &&
-    (codingSecretToken === internalToken || codingSecretToken === secretToken)
-  )
-    problems.push(
-      '- ADMIN_CODING_SECRET_TOKEN: must differ from ADMIN_INTERNAL_TOKEN and ADMIN_SECRET_TOKEN',
-    );
   const hexKey = (name: string): Buffer => {
     const raw = value(name);
     if (raw.length > 0 && !/^[0-9a-fA-F]{64}$/.test(raw)) {
@@ -176,9 +161,9 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
   const adapterToken = value('ADMIN_ADAPTER_TOKEN');
   if (adapterToken.length > 0 && adapterToken.length < 32)
     problems.push('- ADMIN_ADAPTER_TOKEN: must have at least 32 characters');
-  if (adapterToken && [internalToken, secretToken, codingSecretToken].includes(adapterToken))
+  if (adapterToken && [internalToken, secretToken].includes(adapterToken))
     problems.push(
-      '- ADMIN_ADAPTER_TOKEN: must differ from ADMIN_INTERNAL_TOKEN, ADMIN_SECRET_TOKEN and ADMIN_CODING_SECRET_TOKEN',
+      '- ADMIN_ADAPTER_TOKEN: must differ from ADMIN_INTERNAL_TOKEN and ADMIN_SECRET_TOKEN',
     );
   const storeKey = hexKey('ADMIN_STORE_KEY');
   const sessionKey = hexKey('ADMIN_SESSION_KEY');
@@ -279,7 +264,6 @@ export function loadConfig(getValue: (name: string) => string | undefined): Admi
     internalToken,
     adapterToken,
     secretToken,
-    codingSecretToken,
     storeKey,
     sessionKey,
     slackClientId,

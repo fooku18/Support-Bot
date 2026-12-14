@@ -33,7 +33,7 @@ import { testSelection } from '../model-fixture.js';
 import { scriptedAnthropic, type ScriptedReply } from '../scripted-anthropic.js';
 
 import {
-  GITLAB_TOKEN,
+  RUNTIME_BEARER,
   PNG,
   SHOT,
   publishFixture,
@@ -392,7 +392,7 @@ it('the GitLab credential never reaches a tool result, a log line, the MR, the i
     ),
   ];
   expect(surfaces.length).toBeGreaterThan(5);
-  for (const surface of surfaces) expect(surface).not.toContain(GITLAB_TOKEN);
+  for (const surface of surfaces) expect(surface).not.toContain(RUNTIME_BEARER);
   const sandbox: string[] = [];
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -402,7 +402,7 @@ it('the GitLab credential never reaches a tool result, a log line, the MR, the i
     }
   };
   walk(t.harness().workspace);
-  for (const content of sandbox) expect(content).not.toContain(GITLAB_TOKEN);
+  for (const content of sandbox) expect(content).not.toContain(RUNTIME_BEARER);
 });
 
 it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s assignment', async () => {

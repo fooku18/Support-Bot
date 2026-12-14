@@ -20,7 +20,7 @@ import {
   SLUG,
   WORKSPACE_ID,
 } from '../infrastructure/sandbox/session-fixtures.js';
-import { GITLAB_TOKEN, tree, toolsFixture } from './sandbox-tools-fixtures.js';
+import { RUNTIME_BEARER, tree, toolsFixture } from './sandbox-tools-fixtures.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -748,11 +748,8 @@ describe('provide_git_dependency', () => {
     expect(Object.keys(files).some((file) => file.startsWith('127.0.0.1/group/api.git/'))).toBe(
       true,
     );
-    const basic = Buffer.from(`oauth2:${GITLAB_TOKEN}`).toString('base64');
-    for (const [file, content] of Object.entries(tree(t.harness().workspace))) {
-      expect(content.includes(GITLAB_TOKEN), file).toBe(false);
-      expect(content.includes(basic), file).toBe(false);
-    }
+    for (const [file, content] of Object.entries(tree(t.harness().workspace)))
+      expect(content.includes(RUNTIME_BEARER), file).toBe(false);
     // At the gitconfig level, through a command's GIT_CONFIG_GLOBAL.
     const url = async (target: string) =>
       (await t.text('exec', { command: `git ls-remote --get-url ${target}` })).split('\n').at(-2);

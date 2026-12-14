@@ -304,7 +304,6 @@ describe('skills store, UI RBAC and REST API', () => {
       internalToken: INTERNAL,
       adapterToken: 'a'.repeat(32),
       secretToken: null,
-      codingSecretToken: null,
       slackClientId: 'cid',
       slackClientSecret: 'csec',
       slackApiUrl: 'http://127.0.0.1:1/api/',

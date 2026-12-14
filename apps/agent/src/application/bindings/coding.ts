@@ -18,13 +18,9 @@ import {
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 import type { TrustedGitlab } from '../../domain/publication/checkouts.js';
-import type { PublicationAssignment } from '../../domain/publication/publisher.js';
+import type { GitBrokerTarget, PublicationAssignment } from '../../domain/publication/publisher.js';
 import { GitlabNotSentError } from '../../domain/publication/publish-project.js';
-import {
-  checkGitlabRuntime,
-  resolveGitlabCredential,
-  type GitlabCredentialSource,
-} from './gitlab-credential.js';
+import { checkGitlabRuntime, type GitlabRuntimeSource } from './gitlab-runtime.js';
 import { sweepWorkspaces } from '../../infrastructure/storage/workspace-retention.js';
 import type { EffectiveGitlab } from '../../integrations/tools/tool-profile.js';
 import type { SandboxProvider } from '../../infrastructure/sandbox/provider.js';
@@ -40,8 +36,12 @@ import { readWatch } from '../../domain/publication/ci-watch.js';
 export interface CodingContext {
   storageDir: string;
   gitlabHost: string;
-  /** Only the Git transport reads it. */
-  gitlabToken: string;
+  /**
+   * Remote Git of the run: the CLI runtime's Git broker and the run's pins.
+   * The GitLab credential stays in the CLI runtime.
+   */
+  gitBroker: GitBrokerTarget;
+  /** Removes the CLI runtime's bearer (git's environment holds it) from text. */
   redact(text: string): string;
   log: StageLogger;
   gitlab: TrustedGitlab;
@@ -157,7 +157,7 @@ function channelGitlab(
  * again after a lost connection; `redact` cleans the output.
  */
 async function gitlabCall(
-  source: GitlabCredentialSource,
+  source: GitlabRuntimeSource,
   pinned: EffectiveGitlab,
   teamId: string,
   operation: ValidatedGitlabArgs,
@@ -236,7 +236,7 @@ async function gitlabCall(
  * marks a draft ready, the mention pass replies and marks To-Dos done).
  */
 export function assignedGitlab(
-  options: GitlabCredentialSource & { configuration(): Promise<CoordinatorConfig> },
+  options: GitlabRuntimeSource & { configuration(): Promise<CoordinatorConfig> },
   writes: readonly string[] = [],
 ): AssignedGitlab {
   return async (assignment, host, operation, beforeSend) => {
@@ -271,21 +271,18 @@ function sandboxVersion(publish: boolean, draft: boolean): string {
 /**
  * Trusted deployment binding for the coding tools (explore, and sandbox with
  * `sandbox`), restored from 79f4c4a (bindings/coding.ts). The channel's GitLab instance is pinned at the start
- * of a run and re-checked around every GitLab call; the Git credential stays
- * in this closure. Typed API operations still use the credential-owning
- * runtime. Adaptations: the credential resolution moved to
- * `gitlab-credential.ts` (shared with `admin-cli gitlab-probe`), and the
- * context carries no command or transfer settings (explore runs none).
+ * of a run and re-checked around every GitLab call. The agent holds no
+ * GitLab credential: typed API operations and Git (through its broker) both
+ * go through the credential-owning CLI runtime. Adaptations: the runtime
+ * check is in `gitlab-runtime.ts`, and the context carries no command or
+ * transfer settings (explore runs none).
  */
 export function nativeCoding(options: {
   configuration(): Promise<CoordinatorConfig>;
   storageDir: string;
-  adminUrl: string;
-  adminToken: string;
+  /** The CLI runtime (`CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN`): GitLab calls and Git. */
   url: string;
   token: string;
-  /** `ADMIN_CODING_SECRET_TOKEN`, for the GitLab credential read. */
-  codingToken?: string;
   /** `CODING_WORKSPACE_TTL_DAYS`. */
   workspaceTtlDays: number;
   /** Sandbox mode's lifecycle; absent in explore. */
@@ -311,8 +308,8 @@ export function nativeCoding(options: {
   const publish = sandbox !== undefined && options.publish === true;
   // The task-completion sweep reads a task MR through the assignment its
   // publication recorded, while the channel still has it. The read goes
-  // through the CLI runtime, which holds the credential: the agent fetches
-  // no secret for it (its copy only serves Git and redaction in a run).
+  // through the CLI runtime, which holds the credential: the agent never
+  // fetches it (its Git goes through the runtime's broker too).
   const tasks = publish
     ? new TaskCompletionSweep({
         storageDir: options.storageDir,
@@ -460,10 +457,11 @@ export function nativeCoding(options: {
       const check = async () => {
         await checkBinding();
         await checkGitlabRuntime(options, pinned, identity.teamId);
+        // The assignment may have changed while the runtime answered.
+        await checkBinding();
       };
-      let secret;
       try {
-        secret = await resolveGitlabCredential(options, pinned, identity.teamId, checkBinding);
+        await check();
       } catch (error) {
         // Not ready (or another credential version): no coding tools this run.
         // The reason names an instance, a status or an HTTP code, never a value.
@@ -473,11 +471,19 @@ export function nativeCoding(options: {
         await checkBinding();
         return;
       }
-      const { redact } = secret;
+      // Git's environment carries the runtime bearer: never in a log or GitLab text.
+      const redact = (text: string) =>
+        options.token.length >= 8 ? text.replaceAll(options.token, '[redacted]') : text;
       return {
         storageDir: options.storageDir,
         gitlabHost: pinned.host,
-        gitlabToken: secret.credential,
+        gitBroker: {
+          url: options.url,
+          token: options.token,
+          instanceId: pinned.instanceId,
+          teamId: identity.teamId,
+          credentialVersion: pinned.credentialVersion,
+        },
         redact,
         log: {
           info: (s) => logger.info(redact(s)),

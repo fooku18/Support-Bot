@@ -31,6 +31,21 @@ import {
   type CommitIdentity,
   type PublisherOptions,
 } from '../../../src/domain/publication/publisher.js';
+import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
+import { GIT_BROKER_NOT_SENT_MARKER } from '../../../src/contracts/git-broker.js';
+
+const BROKER_URL = 'http://cli-runtime.example.test:9877/git/ti_0123456789abcdef/g/p.git/';
+/** What git prints when the broker refuses the push's advertisement with its own 503. */
+const ADVERTISEMENT_REFUSED = [
+  `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`,
+  `fatal: unable to access '${BROKER_URL}': The requested URL returned error: 503`,
+].join('\n');
+/** What git prints for a 503 on the receive-pack request (the mesh, after forwarding it). */
+const RECEIVE_PACK_503 = [
+  'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503',
+  'send-pack: unexpected disconnect while reading sideband packet',
+  'fatal: the remote end hung up unexpectedly',
+].join('\n');
 
 function git(cwd: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
@@ -59,6 +74,14 @@ function makeRemote(): { remoteDir: string; transportUrl: string; seedCommit: st
   return { remoteDir, transportUrl: `file://${remoteDir}`, seedCommit: String(head.stdout).trim() };
 }
 
+/** A push names the workspace its task branch belongs to. */
+function pushTask(options: Omit<Parameters<typeof pushTaskBranch>[0], 'workspaceId'>) {
+  return pushTaskBranch({
+    ...options,
+    workspaceId: options.taskBranch.replace(/^support-agent\//, ''),
+  });
+}
+
 describe('trusted Git transport (real Git remotes)', () => {
   let base: string;
   let remote: { remoteDir: string; transportUrl: string; seedCommit: string };
@@ -78,7 +101,7 @@ describe('trusted Git transport (real Git remotes)', () => {
       transportUrl: remote.transportUrl,
       targetBranch: 'main',
     };
-    options = { identity, token: 'synthetic-token' };
+    options = { identity, broker: SYNTHETIC_GIT_BROKER };
     author = { name: 'Support Agent Bot', email: 'support-agent-bot@example.test' };
   });
 
@@ -188,7 +211,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     const branch = 'support-agent/abcdef1234567890';
     try {
       await expect(
-        pushTaskBranch({
+        pushTask({
           ...options,
           stagingDir: dir,
           taskBranch: branch,
@@ -207,6 +230,257 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       ).toBe(remote.seedCommit);
     } finally {
       process.env.PATH = old;
+    }
+  });
+
+  /** Runs `pushTask` with a git whose push fails with `stderr`. */
+  async function failedPush(stderr: string) {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const bindir = fs.mkdtempSync(path.join(work, 'bin-'));
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(bindir, 'stderr.txt'), `${stderr}\n`);
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+if [ "$1" = push ]; then
+  cat '${path.join(bindir, 'stderr.txt')}' >&2
+  exit 1
+fi
+exec "${realGit}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    let refused = 0;
+    try {
+      const error = await pushTask({
+        ...options,
+        stagingDir: dir,
+        taskBranch: 'support-agent/abcdef1234567890',
+        expectedRemoteHead: null,
+        refusedPush: () => {
+          refused += 1;
+        },
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      return { error, refused };
+    } finally {
+      process.env.PATH = old;
+    }
+  }
+
+  it('settles a push whose advertisement the Git broker refused as refused, never uncertain', async () => {
+    // The broker is busy for the push's first request: git sends nothing more.
+    const { error, refused } = await failedPush(ADVERTISEMENT_REFUSED);
+    expect(error).toMatchObject({
+      terminal: false,
+      uncertain: false,
+      notSent: true,
+      message: expect.stringMatching(/^Git broker refused the request before GitLab \(HTTP 503\)/),
+    });
+    expect(refused).toBe(1);
+  });
+
+  it('tries a confirmation read again while the Git broker is busy, never a push', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const bindir = fs.mkdtempSync(path.join(work, 'bin-'));
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const calls = path.join(bindir, 'calls');
+    const refused = path.join(bindir, 'refused.txt');
+    fs.writeFileSync(refused, `${ADVERTISEMENT_REFUSED}\n`);
+    // Busy for the first read after the push and for every push.
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+case "$1" in ls-remote|push) echo "$1" >> '${calls}' ;; esac
+if [ "$1" = ls-remote ] && [ -e '${bindir}/pushed' ] && [ ! -e '${bindir}/busy-once' ]; then
+  touch '${bindir}/busy-once'
+  cat '${refused}' >&2
+  exit 128
+fi
+if [ "$1" = push ] && [ -e '${bindir}/push-busy' ]; then
+  cat '${refused}' >&2
+  exit 128
+fi
+"${realGit}" "$@" || exit $?
+if [ "$1" = push ]; then touch '${bindir}/pushed'; fi
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    const head = spawnSync(realGit, ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+    try {
+      await expect(
+        pushTask({
+          ...options,
+          stagingDir: dir,
+          taskBranch: 'support-agent/abcdef1234567890',
+          expectedRemoteHead: null,
+        }),
+      ).resolves.toEqual({ remoteHead: head.stdout.trim(), alreadyPresent: false });
+      expect(fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([
+        'ls-remote',
+        'push',
+        'ls-remote',
+        'ls-remote',
+      ]);
+      // A busy push is refused once, never tried again.
+      fs.writeFileSync(calls, '');
+      fs.writeFileSync(path.join(bindir, 'push-busy'), '');
+      await expect(
+        pushTask({
+          ...options,
+          stagingDir: dir,
+          taskBranch: 'support-agent/1234567890abcdef',
+          expectedRemoteHead: null,
+        }),
+      ).rejects.toMatchObject({ notSent: true, uncertain: false });
+      expect(fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([
+        'ls-remote',
+        'push',
+      ]);
+    } finally {
+      process.env.PATH = old;
+    }
+  });
+
+  /** A git on PATH from `script` (a shell body); `calls` lists the reads and pushes it saw. */
+  function fakeGit(script: (dirs: { bindir: string; realGit: string; refused: string }) => string) {
+    const bindir = fs.mkdtempSync(path.join(work, 'bin-'));
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const refused = path.join(bindir, 'refused.txt');
+    fs.writeFileSync(refused, `${ADVERTISEMENT_REFUSED}\n`);
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+case "$1" in ls-remote|push) echo "$1" >> '${bindir}/calls' ;; esac
+${script({ bindir, realGit, refused })}
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    const calls = () => {
+      const file = path.join(bindir, 'calls');
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+    };
+    /** Aborts once `count` calls were seen and the last one had time to end (inside its backoff). */
+    const abortAfter = (count: number) => {
+      const controller = new AbortController();
+      const timer = setInterval(() => {
+        if (calls().length < count) return;
+        clearInterval(timer);
+        setTimeout(() => controller.abort(), 200);
+      }, 10);
+      return { signal: controller.signal, stop: () => clearInterval(timer) };
+    };
+    return { calls, abortAfter, restore: () => (process.env.PATH = old) };
+  }
+
+  it('starts no read attempt the deadline leaves too little time for', async () => {
+    // A slow busy refusal, then an advertisement that stalls with its pipes
+    // held open past a kill (as Git's HTTP helper does).
+    const fake = fakeGit(
+      ({ bindir, realGit, refused }) => `if [ "$1" = ls-remote ]; then
+  if [ "$(wc -l < '${bindir}/calls')" -eq 1 ]; then sleep 2.5; cat '${refused}' >&2; exit 128; fi
+  sleep 4 &
+  wait
+  exit 128
+fi
+exec "${realGit}" "$@"`,
+    );
+    const started = Date.now();
+    try {
+      await expect(
+        lsRemoteHead(identity, 'main', SYNTHETIC_GIT_BROKER, 5_000),
+      ).rejects.toMatchObject({ notSent: true });
+      expect(Date.now() - started).toBeLessThan(5_500);
+      expect(fake.calls()).toEqual(['ls-remote']);
+    } finally {
+      fake.restore();
+    }
+  });
+
+  it('stops a busy read at cancellation: before a push nothing is sent, after it the push stays uncertain', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const taskBranch = 'support-agent/abcdef1234567890';
+    // Busy for every read before the push: the pre-check is cancelled in its backoff.
+    let fake = fakeGit(
+      ({ realGit, refused }) => `if [ "$1" = ls-remote ]; then cat '${refused}' >&2; exit 128; fi
+exec "${realGit}" "$@"`,
+    );
+    let refusedPushes = 0;
+    try {
+      const cancel = fake.abortAfter(1);
+      const error = await pushTask({
+        ...options,
+        signal: cancel.signal,
+        stagingDir: dir,
+        taskBranch,
+        expectedRemoteHead: null,
+        refusedPush: () => (refusedPushes += 1),
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      cancel.stop();
+      expect(error).toMatchObject({ name: 'AbortError' });
+      expect(fake.calls()).toEqual(['ls-remote']);
+    } finally {
+      fake.restore();
+    }
+    // Busy for every read after the push: the confirmation is cancelled in its backoff.
+    fake = fakeGit(
+      ({ bindir, realGit, refused }) => `if [ "$1" = ls-remote ] && [ -e '${bindir}/pushed' ]; then
+  cat '${refused}' >&2
+  exit 128
+fi
+"${realGit}" "$@" || exit $?
+if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
+    );
+    try {
+      const cancel = fake.abortAfter(3);
+      const error = await pushTask({
+        ...options,
+        signal: cancel.signal,
+        stagingDir: dir,
+        taskBranch,
+        expectedRemoteHead: null,
+        refusedPush: () => (refusedPushes += 1),
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      cancel.stop();
+      expect(error).toMatchObject({ uncertain: true, notSent: false, terminal: false });
+      expect((error as Error).message).toMatch(/^push outcome uncertain: commit [0-9a-f]{40}/);
+      expect(fake.calls()).toEqual(['ls-remote', 'push', 'ls-remote']);
+      expect(refusedPushes).toBe(0);
+    } finally {
+      fake.restore();
+    }
+  });
+
+  it('keeps a push uncertain after a 503 on its receive-pack request', async () => {
+    // The mesh answers 503 when the runtime went away after forwarding the push.
+    for (const stderr of [
+      RECEIVE_PACK_503,
+      // A GitLab hook message about HTTP 503, then a lost connection.
+      [
+        'remote: webhook delivery failed: HTTP 503',
+        `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`,
+        'send-pack: unexpected disconnect while reading sideband packet',
+        'fatal: the remote end hung up unexpectedly',
+      ].join('\n'),
+    ]) {
+      const { error, refused } = await failedPush(stderr);
+      expect(error).toMatchObject({ terminal: false, uncertain: true, notSent: false });
+      expect((error as Error).message).toMatch(/^push outcome uncertain: commit [0-9a-f]{40}/);
+      expect(refused).toBe(0);
     }
   });
 
@@ -242,18 +516,16 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       });
       expect(Buffer.compare(Buffer.from(shown.stdout as Buffer), file.content)).toBe(0);
     }
-    const pushed = await pushTaskBranch({
+    const pushed = await pushTask({
       ...options,
       stagingDir: staging,
       taskBranch: branch,
       expectedRemoteHead: null,
     });
     expect(pushed.alreadyPresent).toBe(false);
-    expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(commit);
+    expect(await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER)).toBe(commit);
     // Target branch was never directly modified.
-    expect(await lsRemoteHead(remote.transportUrl, 'main', 'synthetic-token')).toBe(
-      remote.seedCommit,
-    );
+    expect(await lsRemoteHead(identity, 'main', SYNTHETIC_GIT_BROKER)).toBe(remote.seedCommit);
   });
 
   it.each([
@@ -335,7 +607,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       message: 'x [op:evil]',
       taskBranch: branch,
     });
-    const pushed = await pushTaskBranch({
+    const pushed = await pushTask({
       ...options,
       stagingDir: staging,
       taskBranch: branch,
@@ -343,7 +615,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     });
     expect(pushed.remoteHead).toBe(commit);
     // Approved remote holds the commit; no alternate destination was used.
-    expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(commit);
+    expect(await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER)).toBe(commit);
     expect(fs.existsSync('/tmp/evil.git')).toBe(false);
   });
 
@@ -388,7 +660,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     }
     await expect(
       (async () =>
-        pushTaskBranch({
+        pushTask({
           ...options,
           stagingDir: staging,
           taskBranch: branch,
@@ -416,7 +688,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       encoding: 'utf8',
     });
     expect(names.stdout.trim()).toBe('greet.js');
-    await pushTaskBranch({
+    await pushTask({
       ...options,
       taskBranch: branch,
       stagingDir: path.join(work, 'first-staging'),
@@ -442,13 +714,13 @@ if [ "$1" = push ]; then touch "${marker}"; fi
         encoding: 'utf8',
       }).stdout.trim(),
     ).toBe(first.commit);
-    await pushTaskBranch({
+    await pushTask({
       ...options,
       taskBranch: branch,
       stagingDir: path.join(work, 'second-staging'),
       expectedRemoteHead: first.commit,
     });
-    expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(second.commit);
+    expect(await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER)).toBe(second.commit);
   });
 
   it.each([
@@ -468,11 +740,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       git(seed, ['add', '-A']);
       git(seed, ['commit', '-qm', 'small fixture with repeated content']);
       git(seed, ['push', '-q', 'origin', taskBranch]);
-      const expectedHead = (await lsRemoteHead(
-        remote.transportUrl,
-        taskBranch,
-        'synthetic-token',
-      ))!;
+      const expectedHead = (await lsRemoteHead(identity, taskBranch, SYNTHETIC_GIT_BROKER))!;
       const checkoutDir = path.join(work, 'refused');
       const original = { ...SANDBOX_TREE_POLICY };
       Object.assign(SANDBOX_TREE_POLICY, limits);
@@ -504,7 +772,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     fs.writeFileSync(path.join(seed, 'README.md'), '# moved\n');
     git(seed, ['commit', '-qam', 'moved']);
     git(seed, ['push', '-q', 'origin', 'main']);
-    const head = (await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token'))!;
+    const head = (await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER))!;
     const checkoutDir = path.join(work, 'rehydrated');
     await expect(
       cloneTaskBranch({
@@ -542,13 +810,13 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       message: 'mention',
       parentCommit: head,
     });
-    await pushTaskBranch({
+    await pushTask({
       ...options,
       taskBranch: branch,
       stagingDir: path.join(work, 'mention-staging'),
       expectedRemoteHead: head,
     });
-    expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBe(staged.commit);
+    expect(await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER)).toBe(staged.commit);
     expect(
       spawnSync('git', ['rev-parse', `${staged.commit}^`], {
         cwd: path.join(work, 'mention-staging'),
@@ -673,7 +941,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
         ...extra,
       });
     const first = await build(path.join(work, 'run-1'), { remoteHead: null });
-    await pushTaskBranch({
+    await pushTask({
       ...options,
       stagingDir: path.join(work, 'run-1'),
       taskBranch: branch,
@@ -682,7 +950,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     // Run 2 never learnt of the push: the branch head it finds is the same tree on the base.
     const again = await build(path.join(work, 'run-2'), { remoteHead: first.commit });
     expect(again).toEqual({ commit: first.commit, tree: first.tree, reused: true });
-    const pushed = await pushTaskBranch({
+    const pushed = await pushTask({
       ...options,
       stagingDir: path.join(work, 'run-2'),
       taskBranch: branch,
@@ -718,7 +986,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       message: 'support-agent: slow',
       taskBranch: branch,
     });
-    const failure = await pushTaskBranch({
+    const failure = await pushTask({
       ...options,
       commandTimeoutMs: 300,
       stagingDir: staging,
@@ -782,7 +1050,7 @@ if [ "$1" = push ]; then touch "${marker}"; fi
       message: 'support-agent: declined',
       taskBranch: branch,
     });
-    const failure = await pushTaskBranch({
+    const failure = await pushTask({
       ...options,
       stagingDir: staging,
       taskBranch: branch,
@@ -799,43 +1067,108 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     expect(error.message).not.toMatch(/externally/);
     expect(error.detail).toContain('[remote rejected]');
     expect(error.detail).not.toContain('synthetic-token');
-    expect(await lsRemoteHead(remote.transportUrl, branch, 'synthetic-token')).toBeNull();
+    expect(await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER)).toBeNull();
   });
 });
 
-describe('trusted Git environment and the egress proxy', () => {
-  const gitConfig = (env: Record<string, string>, key: string): string => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-proxy-'));
+describe('trusted Git environment and the broker pins', () => {
+  /** A key's values in git's view of the environment, or null when unset. */
+  const gitConfig = (env: Record<string, string>, key: string): string[] | null => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-config-'));
     try {
-      const result = spawnSync('git', ['config', '--get', key], {
+      const result = spawnSync('git', ['config', '--get-all', key], {
         cwd: dir,
         env,
         encoding: 'utf8',
       });
-      return result.status === 0 ? result.stdout.trim() : '';
+      return result.status === 0 ? result.stdout.replace(/\n$/, '').split('\n') : null;
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   };
+  const pins = { broker: SYNTHETIC_GIT_BROKER, host: 'gitlab.example.test' };
 
   afterEach(() => configureOutbound(undefined));
 
-  it('sets http.proxy through the GIT_CONFIG_* block when a proxy is configured', () => {
-    expect(gitConfig(trustedGitEnv(null), 'http.proxy')).toBe('');
+  it('never sends git through the egress proxy, even when one is configured', () => {
     configureOutbound('http://egress:3128');
-    const env = trustedGitEnv(`glpat-${randomBytes(16).toString('hex')}`);
-    expect(gitConfig(env, 'http.proxy')).toBe('http://egress:3128');
-    // The proxy is git configuration only: no proxy variable reaches git.
-    expect(Object.keys(env).filter((name) => /_proxy$/i.test(name))).toEqual([]);
-    // Global config stays disabled; the proxy is not a second way in.
-    expect(env.GIT_CONFIG_GLOBAL).toBe('/dev/null');
+    for (const env of [trustedGitEnv(null), trustedGitEnv(pins)]) {
+      expect(gitConfig(env, 'http.proxy')).toEqual(['']);
+      // No proxy variable reaches git, and global config stays disabled.
+      expect(Object.keys(env).filter((name) => /_proxy$/i.test(name))).toEqual([]);
+      expect(env.GIT_CONFIG_GLOBAL).toBe('/dev/null');
+    }
+  });
+
+  it('carries the bearer and the pins as an ordered list of repeated http.extraHeader entries', () => {
+    expect(gitConfig(trustedGitEnv(null), 'http.extraHeader')).toBeNull();
+    expect(gitConfig(trustedGitEnv(pins), 'http.extraHeader')).toEqual([
+      `Authorization: Bearer ${SYNTHETIC_GIT_BROKER.token}`,
+      'x-support-agent-team: T0123456789',
+      'x-support-agent-credential-version: 1',
+      'x-support-agent-gitlab-host: gitlab.example.test',
+    ]);
+    const push = trustedGitEnv({ ...pins, workspaceId: '0123456789abcdef' });
+    expect(gitConfig(push, 'http.extraHeader')?.at(-1)).toBe(
+      'x-support-agent-workspace: 0123456789abcdef',
+    );
+    // Only GIT_CONFIG_VALUE_n entries hold the bearer: never argv or a file.
+    expect(
+      Object.entries(push)
+        .filter(([, value]) => value.includes(SYNTHETIC_GIT_BROKER.token))
+        .map(([key]) => key),
+    ).toEqual([expect.stringMatching(/^GIT_CONFIG_VALUE_\d+$/)]);
+    expect(() => trustedGitEnv({ ...pins, host: 'gitlab.example.test\r\nx-injected: 1' })).toThrow(
+      'invalid Git broker pin',
+    );
   });
 });
 
 describe('Git failure classification and stderr redaction', () => {
   const token = `glpat-${randomBytes(16).toString('hex')}`;
-  const env = trustedGitEnv(token);
+  const bearer = `runtime-${randomBytes(16).toString('hex')}`;
+  const env = {
+    ...trustedGitEnv({
+      broker: { ...SYNTHETIC_GIT_BROKER, token: bearer },
+      host: 'gitlab.example.test',
+    }),
+    // A Basic header in git's environment is redacted too (defence in depth).
+    GIT_CONFIG_VALUE_99: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`,
+  };
   const encoded = Buffer.from(`oauth2:${token}`).toString('base64');
+
+  it("takes only the broker's marked 503 on the advertisement as not sent", () => {
+    expect(classifyGitFailure(ADVERTISEMENT_REFUSED)).toMatchObject({
+      terminal: false,
+      uncertain: false,
+      notSent: true,
+    });
+    for (const stderr of [
+      // The receive-pack request got a 503: it may have reached GitLab.
+      RECEIVE_PACK_503,
+      // The same with the broker's marked body shown.
+      `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy\n${RECEIVE_PACK_503}`,
+      // GitLab sideband lines (a hook or webhook message), then a lost connection.
+      [
+        'remote: webhook delivery failed: HTTP 503',
+        `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`,
+        "remote: fatal: unable to access 'x': The requested URL returned error: 503",
+        'error: RPC failed; curl 18 transfer closed with outstanding read data remaining',
+        'send-pack: unexpected disconnect while reading sideband packet',
+        'fatal: the remote end hung up unexpectedly',
+      ].join('\n'),
+      'remote: webhook delivery failed: HTTP 503\nfatal: the remote end hung up unexpectedly',
+      // The broker's 502 for a GitLab 503.
+      `remote: GitLab answered HTTP 503: Service Unavailable\nfatal: unable to access '${BROKER_URL}': The requested URL returned error: 502`,
+      'error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502',
+      // A 503 on the advertisement without the broker's marker (the mesh's own).
+      `remote: upstream connect error or disconnect/reset before headers. reset reason: connection termination\nfatal: unable to access '${BROKER_URL}': The requested URL returned error: 503`,
+      // The marker without git's fatal line for the advertisement.
+      `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy\nfatal: the remote end hung up unexpectedly`,
+    ]) {
+      expect(classifyGitFailure(stderr), stderr).toMatchObject({ terminal: false, notSent: false });
+    }
+  });
 
   it('separates a declined push from a moved branch and keeps the reason', () => {
     const declined = classifyGitFailure(
@@ -876,9 +1209,11 @@ describe('Git failure classification and stderr redaction', () => {
     expect(classifyGitFailure('').message).toBe('Git operation failed or timed out');
   });
 
-  it('redacts the transport credential, URL userinfo and token-shaped strings', () => {
+  it('redacts the broker bearer, a transport credential, URL userinfo and token-shaped strings', () => {
     const redacted = redactGitStderr(
       [
+        `fatal: header Authorization: Bearer ${bearer}`,
+        `raw ${bearer}`,
         `remote: GL-HOOK-ERR: rejected for ${token}`,
         `To https://oauth2:${token}@gitlab.example.test/g/p.git`,
         `fatal: header Authorization: Basic ${encoded}`,
@@ -888,6 +1223,7 @@ describe('Git failure classification and stderr redaction', () => {
       env,
     );
     expect(redacted).not.toContain(token);
+    expect(redacted).not.toContain(bearer);
     expect(redacted).not.toContain(encoded);
     expect(redacted).not.toContain('AnotherTokenValue99');
     expect(redacted).toContain('https://[redacted]@gitlab.example.test/g/p.git');

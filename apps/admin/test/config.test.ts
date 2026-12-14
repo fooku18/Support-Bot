@@ -99,7 +99,6 @@ describe('adapter credential', () => {
         ...settings,
         ADMIN_ADAPTER_TOKEN: adapter,
         ADMIN_SECRET_TOKEN: 's'.repeat(32),
-        ADMIN_CODING_SECRET_TOKEN: 'c'.repeat(32),
       };
       return loadConfig((name) => env[name]);
     };
@@ -108,31 +107,18 @@ describe('adapter credential', () => {
       undefined,
       'short',
       'placeholder',
-      ...['i', 's', 'c'].map((c) => c.repeat(32)),
+      ...['i', 's'].map((c) => c.repeat(32)),
     ])
       expect(() => load(invalid)).toThrow(/ADMIN_ADAPTER_TOKEN/);
   });
 });
 
-describe('coding secret read token', () => {
-  it('is optional, at least 32 characters and differs from the other tokens', () => {
-    const load = (value: string | undefined, secret?: string) =>
-      loadConfig((name) =>
-        name === 'ADMIN_CODING_SECRET_TOKEN'
-          ? value
-          : name === 'ADMIN_SECRET_TOKEN'
-            ? secret
-            : settings[name],
-      ).codingSecretToken;
-    expect(load(undefined)).toBeNull();
-    expect(load('  ')).toBeNull();
-    expect(load(` ${'c'.repeat(32)} `, 's'.repeat(32))).toBe('c'.repeat(32));
-    expect(() => load('short')).toThrow(/ADMIN_CODING_SECRET_TOKEN/);
-    expect(() => load('<operator: coding token, 32 characters or more>')).toThrow(
-      /ADMIN_CODING_SECRET_TOKEN/,
+describe('removed coding secret read token', () => {
+  it('is no setting any more: a leftover value is ignored and never released anything', () => {
+    const config = loadConfig((name) =>
+      name === 'ADMIN_CODING_SECRET_TOKEN' ? 'short' : settings[name],
     );
-    expect(() => load('i'.repeat(32))).toThrow(/must differ/);
-    expect(() => load('s'.repeat(32), 's'.repeat(32))).toThrow(/must differ/);
+    expect(config).not.toHaveProperty('codingSecretToken');
   });
 });
 

@@ -577,7 +577,6 @@ Settings in `.env.testing` (empty in every other env file; see
 | `NATIVE_SANDBOX_TOKEN`                | The daemon's bearer token: a fresh random value of at least 32 characters (`openssl rand -hex 32`) |
 | `NATIVE_SANDBOX_EGRESS_HOSTS`         | Build hosts the sandbox may reach, comma-separated (for example `registry.npmjs.org`)              |
 | `NATIVE_SANDBOX_EGRESS_RUNTIME_HOSTS` | Hosts running apps need; may stay empty                                                            |
-| `ADMIN_CODING_SECRET_TOKEN`           | As for explore: the agent reads the GitLab credential with it                                      |
 
 `up` refuses the sandbox without a token or without any host, before Docker.
 The token travels like the stack's other service tokens, through the env

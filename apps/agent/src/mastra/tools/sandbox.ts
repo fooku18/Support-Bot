@@ -790,7 +790,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
   fs.mkdirSync(paths.checkouts, { recursive: true });
   const cloneOptions = {
     gitlabHost: context.gitlabHost,
-    gitlabToken: context.gitlabToken,
+    gitBroker: context.gitBroker,
     gitlab: context.gitlab,
     log: context.log,
     transportUrl: context.transportUrl,
@@ -1787,7 +1787,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                     storageDir: context.storageDir,
                     workspaceId: context.workspaceId,
                     gitlabHost: context.gitlabHost,
-                    gitlabToken: context.gitlabToken,
+                    gitBroker: context.gitBroker,
                     gitlab: context.gitlab,
                     assignment: context.gitlabAssignment,
                     checkouts: mirror,
@@ -2770,7 +2770,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           try {
             const { commit } = await bundleApprovedProject({
               identity,
-              token: context.gitlabToken,
+              broker: context.gitBroker,
               workDir,
               bundleFile,
               signal: context.signal,

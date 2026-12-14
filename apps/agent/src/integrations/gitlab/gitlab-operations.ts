@@ -43,6 +43,7 @@
  * settings are not part of this contract.
  */
 
+import { GITLAB_PROJECT_PATH_MAX } from '../../contracts/git-broker.js';
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
 import { isSensitiveGitlabPath, SENSITIVE_FILE_NOTE } from './gitlab-redaction.js';
 
@@ -155,7 +156,6 @@ export class GitlabOperationError extends Error {
 const MAX_SEARCH_LENGTH = 512;
 const MAX_PATH_LENGTH = 1024;
 const MAX_REF_LENGTH = 256;
-const MAX_PROJECT_PATH_LENGTH = 255;
 const MAX_LABELS = 20;
 const MAX_LABEL_LENGTH = 100;
 const MAX_MILESTONE_LENGTH = 255;
@@ -320,7 +320,7 @@ function parseNamespacedRef(
     );
   }
   if (/^[1-9][0-9]{0,15}$/.test(value)) return value;
-  if (value.length > MAX_PROJECT_PATH_LENGTH) {
+  if (value.length > GITLAB_PROJECT_PATH_MAX) {
     throw new GitlabOperationError(`${operation}: ${field} path is too long`);
   }
   if (/[:%\\@?#\s]/.test(value) || value.includes('//')) {

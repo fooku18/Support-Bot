@@ -16,11 +16,12 @@ import {
   SLUG,
   WORKSPACE_ID,
 } from '../infrastructure/sandbox/session-fixtures.js';
+import { SYNTHETIC_GIT_BROKER } from '../git-broker-fixture.js';
 
 type Executable = { execute(args: unknown, context: unknown): Promise<unknown> };
 
-/** The channel's GitLab credential in these tests; it must never reach the sandbox. */
-export const GITLAB_TOKEN = 'glpat-synthetic-credential-0123456789';
+/** The CLI runtime bearer the run's git may hold; it must never reach the sandbox. */
+export const RUNTIME_BEARER = SYNTHETIC_GIT_BROKER.token;
 
 export function tree(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
@@ -49,7 +50,7 @@ export async function toolsFixture(
     return createSandboxBinding({
       storageDir: f.storageDir,
       gitlabHost: '127.0.0.1',
-      gitlabToken: GITLAB_TOKEN,
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       redact: (text) => text,
       log: f.log,

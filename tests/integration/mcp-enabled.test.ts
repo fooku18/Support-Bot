@@ -192,7 +192,6 @@ it.each(discoveryModes)(
         internalToken,
         adapterToken: 'a'.repeat(32),
         secretToken,
-        codingSecretToken: null,
         storeKey: Buffer.alloc(32, 7),
         sessionKey: Buffer.alloc(32, 2),
         slackClientId: 'fixture',

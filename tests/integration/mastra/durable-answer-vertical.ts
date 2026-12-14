@@ -104,6 +104,7 @@ import {
 } from '../../../apps/agent/src/domain/files/native-inputs.js';
 import { nativeReadServices } from '../../../apps/agent/src/application/bindings/read-services.js';
 import { discoveryScenario, discoveryState, discoveryReply } from './native-discovery-scenario.js';
+import { SYNTHETIC_GIT_BROKER } from '../../../apps/agent/test/git-broker-fixture.js';
 
 const root = process.env.NATIVE_TEST_ROOT;
 if (!root || !path.isAbsolute(root)) throw new Error('Explicit owned native fixture required');
@@ -1001,7 +1002,7 @@ const exploreCoding = {
     return {
       storageDir: exploreStoreBroken ? `${root}/coding-store-file` : `${root}/coding-store`,
       gitlabHost: '127.0.0.1',
-      gitlabToken: 'synthetic-git-token',
+      gitBroker: SYNTHETIC_GIT_BROKER,
       gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
       redact: (text: string) => text,
       log: { info() {}, warn() {}, error() {} },

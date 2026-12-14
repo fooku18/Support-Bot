@@ -73,6 +73,8 @@ interface Case {
   mode?: 'off' | 'explore' | 'sandbox';
   /** Only the store's filesystem check differs offline. */
   offline?: { refused?: string; mode?: 'off' | 'explore' | 'sandbox' };
+  /** Settings accepted but ignored, as `config-check` prints them. */
+  warnings?: string[];
 }
 
 const cases: Case[] = [
@@ -270,7 +272,7 @@ const cases: Case[] = [
     name: 'sandbox holding the CLI runtime secret token',
     env: { ...sandbox, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
     refused:
-      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+      'ADMIN_SECRET_TOKEN must not be set for the agent; tool credentials stay with the CLI runtime',
   },
   ...(
     [
@@ -372,26 +374,34 @@ const cases: Case[] = [
     refused: 'CODING_WORKSPACE_TTL_DAYS must be an integer from 1 to 365',
   })),
   {
-    name: 'explore with a coding secret token',
+    // The agent reads no tool credential any more: a leftover value is ignored, with a warning.
+    name: 'explore with the removed coding secret token',
     env: { ...explore, ADMIN_CODING_SECRET_TOKEN: 'c'.repeat(40) },
     mode: 'explore',
+    warnings: [
+      'ADMIN_CODING_SECRET_TOKEN is set but ignored: the agent reads no GitLab credential (its Git goes through the CLI runtime); remove it',
+    ],
   },
   {
-    name: 'a placeholder coding secret token',
+    name: 'a placeholder of the removed coding secret token',
     env: { ...explore, ADMIN_CODING_SECRET_TOKEN: '<operator: token>' },
-    refused: 'ADMIN_CODING_SECRET_TOKEN required',
+    mode: 'explore',
+    warnings: [
+      'ADMIN_CODING_SECRET_TOKEN is set but ignored: the agent reads no GitLab credential (its Git goes through the CLI runtime); remove it',
+    ],
   },
   {
     name: 'explore holding the CLI runtime secret token',
     env: { ...explore, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
     refused:
-      'ADMIN_SECRET_TOKEN must not be set for the agent; coding uses ADMIN_CODING_SECRET_TOKEN',
+      'ADMIN_SECRET_TOKEN must not be set for the agent; tool credentials stay with the CLI runtime',
   },
   {
-    // Unchanged while coding is off.
+    // Also while coding is off: the agent never holds it.
     name: 'coding off with the CLI runtime secret token',
     env: { ...cli, ADMIN_SECRET_TOKEN: 's'.repeat(40) },
-    mode: 'off',
+    refused:
+      'ADMIN_SECRET_TOKEN must not be set for the agent; tool credentials stay with the CLI runtime',
   },
   {
     name: 'an incomplete CLI runtime',
@@ -469,6 +479,7 @@ describe('the coding switches', () => {
       } else {
         expect(code).toBe(0);
         expect(lines).toEqual([
+          ...(entry.warnings ?? []).map((warning) => `config-check: warning: ${warning}`),
           `config-check: agent configuration accepted (coding ${expected.mode})`,
         ]);
       }

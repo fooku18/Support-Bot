@@ -45,7 +45,12 @@ import {
   taskBranchName,
   validateTargetBranch,
 } from './gitlab-policy.js';
-import { cloneApprovedProject, cloneTaskBranch, lsRemoteHead } from './publisher.js';
+import {
+  cloneApprovedProject,
+  cloneTaskBranch,
+  lsRemoteHead,
+  type GitBrokerTarget,
+} from './publisher.js';
 import type { WorkExecResult } from './candidate-manifest.js';
 import {
   FileHashCache,
@@ -568,7 +573,8 @@ export interface CheckoutManagerOptions {
   paths: WorkspacePaths;
   workspaceId: string;
   gitlabHost: string;
-  gitlabToken: string;
+  /** Remote Git goes through the CLI runtime's Git broker (no GitLab credential here). */
+  gitBroker: GitBrokerTarget;
   gitlab: TrustedGitlab;
   log: StageLogger;
   signal?: AbortSignal;
@@ -703,7 +709,13 @@ export class CheckoutManager {
     if (
       this.options.requireBranchRef === true &&
       baseBranch !== defaultBranch &&
-      (await lsRemoteHead(identity.transportUrl, baseBranch, this.options.gitlabToken)) === null
+      (await lsRemoteHead(
+        identity,
+        baseBranch,
+        this.options.gitBroker,
+        undefined,
+        this.options.signal,
+      )) === null
     )
       throw new CheckoutError(
         `${baseBranch} is not a branch of ${identity.canonicalPath} (a tag or commit?). A merge request needs a branch. ${defaultBranch ? `Omit ref for the default branch ${defaultBranch}, or name a branch.` : 'Name a branch.'}`,
@@ -720,7 +732,7 @@ export class CheckoutManager {
     try {
       cloned = await cloneApprovedProject({
         identity,
-        token: this.options.gitlabToken,
+        broker: this.options.gitBroker,
         checkoutDir: staging,
         taskBranch,
         signal: this.options.signal,
@@ -813,7 +825,7 @@ export class CheckoutManager {
       try {
         cloned = await cloneTaskBranch({
           identity,
-          token: this.options.gitlabToken,
+          broker: this.options.gitBroker,
           checkoutDir: staging,
           taskBranch,
           expectedHead: target.head,

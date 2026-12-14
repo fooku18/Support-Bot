@@ -10,9 +10,15 @@
  * publish-project.ts); this module only moves Git objects.
  *
  * Credential discipline:
- * - The GitLab token travels via `GIT_CONFIG_COUNT` HTTP Basic headers in
- *   the Git process environment. It is never embedded in URLs, never placed
- *   in repository environments, never written to disk and never logged.
+ * - The agent holds no GitLab credential. Remote Git goes through the CLI
+ *   runtime's Git broker (`apps/tool-runtime/src/git-broker.ts`), which
+ *   adds the instance's credential upstream. Git reaches the broker with
+ *   the runtime bearer and the run's pins (team, credential version, host;
+ *   on a push the workspace) as `http.extraHeader` entries in its process
+ *   environment only: never in argv, a remote URL, a checkout's config, a
+ *   bundle or a log. `http.proxy` is empty, so the broker traffic stays
+ *   inside the cluster. The canonical remote identity (the pinned project's
+ *   `transportUrl`) stays separate from that transport.
  * - Trusted Git operations disable inherited configuration, hooks,
  *   credential helpers, URL rewrites, executable filters, and automatic
  *   submodule recursion. Fetched repository data is untrusted:
@@ -49,11 +55,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
-import { outboundProxyUrl } from '../../infrastructure/outbound.js';
+import {
+  GIT_BROKER_BUSY_REASON,
+  GIT_BROKER_HEADERS,
+  GIT_BROKER_NOT_SENT_MARKER,
+  gitBrokerRepositoryUrl,
+} from '../../contracts/git-broker.js';
 import { redactGitlabTokens } from '../../integrations/gitlab/gitlab-redaction.js';
-import type { GitLabProjectIdentity } from './gitlab-policy.js';
+import { taskBranchName, type GitLabProjectIdentity } from './gitlab-policy.js';
 
 export type PublicationState =
   'publication_pending' | 'branch_confirmed' | 'mr_outcome_uncertain' | 'completed' | 'failed';
@@ -100,12 +112,25 @@ export class PublisherError extends Error {
   readonly detail: string | null;
   /** The remote may have changed (a push or write whose answer was lost): never replayed. */
   readonly uncertain: boolean;
-  constructor(message: string, terminal = false, detail: string | null = null, uncertain = false) {
+  /**
+   * The Git broker refused Git's first request, the advertisement, with its
+   * own 503 (busy or the instance not ready): no receive-pack request was
+   * sent. Nothing changed; a retry is safe.
+   */
+  readonly notSent: boolean;
+  constructor(
+    message: string,
+    terminal = false,
+    detail: string | null = null,
+    uncertain = false,
+    notSent = false,
+  ) {
     super(message);
     this.name = 'PublisherError';
     this.terminal = terminal;
     this.detail = detail;
     this.uncertain = uncertain;
+    this.notSent = notSent;
   }
 }
 
@@ -115,15 +140,39 @@ export interface CommitIdentity {
   email: string;
 }
 
+/**
+ * The CLI runtime's Git broker and the run's pins: where remote Git goes and
+ * what it presents there. The GitLab host comes from the pinned identity.
+ */
+export interface GitBrokerTarget {
+  /** `CLI_RUNTIME_URL`. */
+  url: string;
+  /** `CLI_RUNTIME_TOKEN`. */
+  token: string;
+  instanceId: string;
+  teamId: string;
+  credentialVersion: number;
+}
+
 export interface PublisherOptions {
   identity: GitLabProjectIdentity;
-  token: string;
+  broker: GitBrokerTarget;
   commandTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
-/** Authentication is process-local configuration, never a checkout file or argv. */
-export function trustedGitEnv(token: string | null): Record<string, string> {
+/** The headers git presents to the broker (a push also names its workspace). */
+export interface GitBrokerPins {
+  broker: GitBrokerTarget;
+  host: string;
+  workspaceId?: string;
+}
+
+/**
+ * Authentication is process-local configuration, never a checkout file or
+ * argv. Without pins the environment is for local operations only.
+ */
+export function trustedGitEnv(pins: GitBrokerPins | null): Record<string, string> {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: '/nonexistent',
@@ -133,7 +182,8 @@ export function trustedGitEnv(token: string | null): Record<string, string> {
     GIT_TERMINAL_PROMPT: '0',
     GIT_LFS_SKIP_SMUDGE: '1',
   };
-  const config: Record<string, string> = {
+  // An ordered list: `http.extraHeader` repeats, one entry per header.
+  const config: Array<[string, string]> = Object.entries({
     'core.hooksPath': '/dev/null',
     'core.fsmonitor': 'false',
     'credential.helper': '',
@@ -143,20 +193,57 @@ export function trustedGitEnv(token: string | null): Record<string, string> {
     'protocol.http.allow': 'always',
     'protocol.file.allow': 'always',
     'pack.threads': '1',
-  };
-  // External remotes tunnel through the egress proxy (CONNECT); the global
-  // git config is disabled above, so the proxy is set here explicitly.
-  const proxy = outboundProxyUrl();
-  if (proxy !== undefined) config['http.proxy'] = proxy;
-  if (token)
-    config['http.extraHeader'] =
-      `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString('base64')}`;
-  env.GIT_CONFIG_COUNT = String(Object.keys(config).length);
-  Object.entries(config).forEach(([key, value], i) => {
+    // The broker is a cluster service: never through a proxy.
+    'http.proxy': '',
+  });
+  if (pins !== null) {
+    const header = (name: string, value: string | number) => {
+      const text = String(value);
+      if (!/^[\x21-\x7e](?:[\x20-\x7e]{0,510}[\x21-\x7e])?$/.test(text))
+        throw new PublisherError('invalid Git broker pin', true);
+      config.push(['http.extraHeader', `${name}: ${text}`]);
+    };
+    header('Authorization', `Bearer ${pins.broker.token}`);
+    header(GIT_BROKER_HEADERS.team, pins.broker.teamId);
+    header(GIT_BROKER_HEADERS.credentialVersion, pins.broker.credentialVersion);
+    header(GIT_BROKER_HEADERS.host, pins.host);
+    if (pins.workspaceId !== undefined) header(GIT_BROKER_HEADERS.workspace, pins.workspaceId);
+  }
+  env.GIT_CONFIG_COUNT = String(config.length);
+  config.forEach(([key, value], i) => {
     env[`GIT_CONFIG_KEY_${i}`] = key;
     env[`GIT_CONFIG_VALUE_${i}`] = value;
   });
   return env;
+}
+
+/**
+ * Where a remote Git operation on the pinned project goes, and its
+ * environment: the broker's repository URL with the pins, or for a
+ * deterministic test's local `file:` remote (loopback hosts only, see
+ * `assertDestination`) that remote without any.
+ */
+export function gitRemote(
+  identity: GitLabProjectIdentity,
+  broker: GitBrokerTarget,
+  workspaceId?: string,
+): { url: string; env: Record<string, string> } {
+  if (new URL(identity.transportUrl).protocol === 'file:')
+    return { url: identity.transportUrl, env: trustedGitEnv(null) };
+  let url: string;
+  try {
+    url = gitBrokerRepositoryUrl(broker.url, broker.instanceId, identity.canonicalPath);
+  } catch {
+    throw new PublisherError('Git broker target is invalid', true);
+  }
+  return {
+    url,
+    env: trustedGitEnv({
+      broker,
+      host: identity.host,
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+    }),
+  };
 }
 
 function assertDestination(identity: GitLabProjectIdentity, branch?: string): void {
@@ -184,13 +271,16 @@ function assertDestination(identity: GitLabProjectIdentity, branch?: string): vo
 }
 
 /**
- * Removes credentials from Git stderr: the Basic header of the trusted
- * environment (encoded and decoded), URL userinfo, and token-shaped strings.
+ * Removes credentials from Git stderr: the broker bearer and any Basic
+ * header of the trusted environment (encoded and decoded), URL userinfo,
+ * and token-shaped strings.
  * The transport URL carries no credential; this is defence in depth.
  */
 export function redactGitStderr(text: string, env: Record<string, string> = {}): string {
   let out = text;
   for (const value of Object.values(env)) {
+    const bearer = /^Authorization:\s*Bearer\s+(\S+)$/i.exec(value)?.[1];
+    if (bearer !== undefined && bearer.length >= 4) out = out.replaceAll(bearer, '[redacted]');
     const header = /^Authorization:\s*Basic\s+(\S+)$/i.exec(value);
     if (header === null) continue;
     const encoded = header[1] as string;
@@ -219,6 +309,25 @@ function stderrExcerpt(stderr: string, max = 400): string {
 }
 
 /**
+ * Git stopped at its first request, the `info/refs` advertisement, because
+ * the broker refused it with its own 503: no receive-pack request was ever
+ * sent, so nothing can have changed. It takes all three: Git's fatal line
+ * for a failed advertisement (a failed receive-pack POST reports `RPC
+ * failed` instead), no `RPC failed` anywhere, and the broker's marker as the
+ * body Git shows. A 503 of the mesh in between, a `remote:` sideband line
+ * of GitLab or the broker's 502 for a GitLab 5xx never pass.
+ */
+function brokerRefusedAdvertisement(stderr: string): boolean {
+  if (/RPC failed/.test(stderr)) return false;
+  const lines = stderr.split(/\r?\n|\r/);
+  return (
+    lines.some((line) =>
+      /^fatal: unable to access '[^']*': The requested URL returned error: 503\s*$/.test(line),
+    ) && lines.some((line) => line.startsWith(`remote: ${GIT_BROKER_NOT_SENT_MARKER}: `))
+  );
+}
+
+/**
  * Maps a failed Git invocation to a publication error. A remote that
  * declines the push (GitLab push rules, protected branches, pre-receive
  * hooks) is distinct from a task branch that moved (non-fast-forward or a
@@ -244,7 +353,77 @@ export function classifyGitFailure(redactedStderr: string): PublisherError {
       true,
       detail,
     );
+  if (brokerRefusedAdvertisement(redactedStderr))
+    return new PublisherError(
+      withReason('Git broker refused the request before GitLab (HTTP 503)'),
+      false,
+      detail,
+      false,
+      true,
+    );
   return new PublisherError(withReason('Git operation failed or timed out'), false, detail);
+}
+
+/**
+ * The broker refused Git's advertisement as busy (all its slots taken):
+ * nothing was sent, and capacity comes back within seconds.
+ */
+function brokerBusy(error: unknown): boolean {
+  return (
+    error instanceof PublisherError &&
+    error.notSent &&
+    (error.detail ?? '')
+      .split(/\r?\n|\r/)
+      .some(
+        (line) =>
+          line.trimEnd() === `remote: ${GIT_BROKER_NOT_SENT_MARKER}: ${GIT_BROKER_BUSY_REASON}`,
+      )
+  );
+}
+
+/**
+ * The waits before a read's second and third try while the broker is busy.
+ * Git does not show the broker's `Retry-After`; these stay under it.
+ */
+const BROKER_BUSY_BACKOFF_MS = [1_000, 2_000];
+
+/**
+ * The least time left before a read's deadline for another try. Git's exit
+ * can come seconds after its timeout (its HTTP helper keeps the pipes open),
+ * so a try with less would only end past the deadline.
+ */
+const MIN_READ_ATTEMPT_MS = 2_000;
+
+/**
+ * A read through the broker (`ls-remote`, `fetch`). A busy refusal of its
+ * advertisement is tried again, at most three tries within `timeoutMs` in
+ * all: a confirmation must not turn uncertain over seconds of full slots.
+ * A try starts only with `MIN_READ_ATTEMPT_MS` left; otherwise the last
+ * refusal stands. Never for a push: only reads come here.
+ */
+async function gitRead(
+  args: string[],
+  cwd: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await git(args, cwd, env, Math.max(1, deadline - Date.now()), undefined, signal);
+    } catch (error) {
+      const wait = BROKER_BUSY_BACKOFF_MS[attempt];
+      if (
+        wait === undefined ||
+        !brokerBusy(error) ||
+        deadline - Date.now() < wait + MIN_READ_ATTEMPT_MS
+      )
+        throw error;
+      await delay(wait, undefined, { signal });
+      if (deadline - Date.now() < MIN_READ_ATTEMPT_MS) throw error;
+    }
+  }
 }
 
 function yieldCpu(pid: number | undefined): void {
@@ -535,12 +714,13 @@ export async function readBlobHead(
 export async function cloneApprovedProject(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string },
 ): Promise<{ baseCommit: string; baseTree: string }> {
-  const { identity, token, checkoutDir, taskBranch } = options;
+  const { identity, checkoutDir, taskBranch } = options;
   assertDestination(identity, taskBranch);
   if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(checkoutDir, { recursive: true });
   const timeoutMs = options.commandTimeoutMs ?? 120_000;
+  const remote = gitRemote(identity, options.broker);
   await git(
     [
       'clone',
@@ -552,11 +732,11 @@ export async function cloneApprovedProject(
       '--no-recurse-submodules',
       '--branch',
       identity.targetBranch,
-      identity.transportUrl,
+      remote.url,
       '.',
     ],
     checkoutDir,
-    trustedGitEnv(token),
+    remote.env,
     timeoutMs,
     undefined,
     options.signal,
@@ -641,13 +821,14 @@ async function checkApprovedTreeSize(
 export async function cloneTaskBranch(
   options: PublisherOptions & { checkoutDir: string; taskBranch: string; expectedHead: string },
 ): Promise<{ baseCommit: string }> {
-  const { identity, token, checkoutDir, taskBranch } = options;
+  const { identity, checkoutDir, taskBranch } = options;
   assertDestination(identity, taskBranch);
   if (fs.existsSync(checkoutDir) && fs.readdirSync(checkoutDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(checkoutDir, { recursive: true });
   const timeoutMs = options.commandTimeoutMs ?? 300_000;
-  const env = trustedGitEnv(token);
+  const remote = gitRemote(identity, options.broker);
+  const env = remote.env;
   await git(
     [
       'clone',
@@ -657,7 +838,7 @@ export async function cloneTaskBranch(
       '--no-recurse-submodules',
       '--branch',
       taskBranch,
-      identity.transportUrl,
+      remote.url,
       '.',
     ],
     checkoutDir,
@@ -716,7 +897,7 @@ export async function cloneTaskBranch(
   );
   const target = `refs/remotes/origin/${identity.targetBranch}`;
   await git(
-    ['fetch', '--no-tags', identity.transportUrl, `+refs/heads/${identity.targetBranch}:${target}`],
+    ['fetch', '--no-tags', remote.url, `+refs/heads/${identity.targetBranch}:${target}`],
     checkoutDir,
     env,
     timeoutMs,
@@ -755,8 +936,9 @@ export async function cloneTaskBranch(
 export async function bundleApprovedProject(
   options: PublisherOptions & { workDir: string; bundleFile: string },
 ): Promise<{ commit: string }> {
-  const { identity, token, workDir, bundleFile } = options;
+  const { identity, workDir, bundleFile } = options;
   assertDestination(identity);
+  const remote = gitRemote(identity, options.broker);
   if (fs.existsSync(workDir) && fs.readdirSync(workDir).length)
     throw new PublisherError('clone target must be empty', true);
   fs.mkdirSync(workDir, { recursive: true });
@@ -769,11 +951,11 @@ export async function bundleApprovedProject(
       '--no-tags',
       '--branch',
       identity.targetBranch,
-      identity.transportUrl,
+      remote.url,
       '.',
     ],
     workDir,
-    trustedGitEnv(token),
+    remote.env,
     timeoutMs,
     undefined,
     options.signal,
@@ -941,26 +1123,34 @@ export async function buildStagingCommit(
     remoteHead?: string | null;
   },
 ): Promise<{ commit: string; tree: string; reused: boolean }> {
-  const { identity, token, stagingDir, snapshot, message, taskBranch } = options;
+  const { identity, stagingDir, snapshot, message, taskBranch } = options;
   assertDestination(identity, taskBranch);
   fs.mkdirSync(stagingDir, { recursive: true });
   if (fs.readdirSync(stagingDir).length)
     throw new PublisherError('staging directory must be empty', true);
   const env = trustedGitEnv(null);
+  const remote = gitRemote(identity, options.broker);
   await git(['init', '-q'], stagingDir, env);
-  const fetch = async (source: string, ref: string, depth: number, credential: string | null) => {
-    await git(
-      ['fetch', '--depth', String(depth), '--no-tags', source, ref],
+  /** `source`: the project behind the broker, or a local repository (no pins). */
+  const fetch = async (source: 'remote' | string, ref: string, depth: number) => {
+    await gitRead(
+      [
+        'fetch',
+        '--depth',
+        String(depth),
+        '--no-tags',
+        source === 'remote' ? remote.url : source,
+        ref,
+      ],
       stagingDir,
-      trustedGitEnv(credential),
+      source === 'remote' ? remote.env : env,
       options.commandTimeoutMs ?? 120_000,
-      undefined,
       options.signal,
     );
     return await git(['rev-parse', 'FETCH_HEAD'], stagingDir, env);
   };
   // Depth 2 on the task branch: a head past the parent comes with its parent.
-  const taskHead = () => fetch(identity.transportUrl, `refs/heads/${taskBranch}`, 2, token);
+  const taskHead = () => fetch('remote', `refs/heads/${taskBranch}`, 2);
   let parent: string;
   let moved: string | null = null;
   if (options.parentCommit) {
@@ -970,8 +1160,8 @@ export async function buildStagingCommit(
   } else {
     const fetched =
       options.baseRepository !== undefined
-        ? await fetch(options.baseRepository, 'HEAD', 1, null)
-        : await fetch(identity.transportUrl, `refs/heads/${identity.targetBranch}`, 1, token);
+        ? await fetch(options.baseRepository, 'HEAD', 1)
+        : await fetch('remote', `refs/heads/${identity.targetBranch}`, 1);
     parent = options.baseCommit ?? fetched;
     if (fetched !== parent)
       throw new PublisherError('remote base changed; explicit recovery required', true);
@@ -1055,17 +1245,21 @@ export async function buildStagingCommit(
   return head(commit, false);
 }
 
+/** The head of `branch` on the pinned project (through the broker), or null. */
 export async function lsRemoteHead(
-  transportUrl: string,
+  identity: GitLabProjectIdentity,
   branch: string,
-  token: string,
+  broker: GitBrokerTarget,
   timeoutMs = 30_000,
+  signal?: AbortSignal,
 ): Promise<string | null> {
-  const result = await git(
-    ['ls-remote', transportUrl, `refs/heads/${branch}`],
+  const remote = gitRemote(identity, broker);
+  const result = await gitRead(
+    ['ls-remote', remote.url, `refs/heads/${branch}`],
     os.tmpdir(),
-    trustedGitEnv(token),
+    remote.env,
     timeoutMs,
+    signal,
   );
   // A pattern matches every ref that ends in it at a slash
   // (`refs/heads/foo/refs/heads/v1` for `v1`): only the exact ref counts.
@@ -1087,15 +1281,24 @@ export async function pushTaskBranch(
   options: PublisherOptions & {
     stagingDir: string;
     taskBranch: string;
+    /** The coding workspace the task branch belongs to: the broker derives the branch from it. */
+    workspaceId: string;
     expectedRemoteHead: string | null;
     beforePush?(): void;
     refusedPush?(): void;
   },
 ): Promise<{ remoteHead: string; alreadyPresent: boolean }> {
-  const { identity, token, stagingDir, taskBranch, expectedRemoteHead } = options;
+  const { identity, broker, stagingDir, taskBranch, expectedRemoteHead } = options;
   assertDestination(identity, taskBranch);
+  let derived: string | null = null;
+  try {
+    derived = taskBranchName(options.workspaceId);
+  } catch {
+    // Refused below.
+  }
+  if (derived !== taskBranch) throw new PublisherError('unapproved task branch', true);
   const localHead = await git(['rev-parse', 'HEAD'], stagingDir, trustedGitEnv(null));
-  const remoteHead = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+  const remoteHead = await lsRemoteHead(identity, taskBranch, broker, undefined, options.signal);
   if (remoteHead === localHead) return { remoteHead, alreadyPresent: true };
   if (remoteHead !== expectedRemoteHead)
     throw new PublisherError(
@@ -1119,23 +1322,30 @@ export async function pushTaskBranch(
       error instanceof PublisherError ? error.detail : null,
       true,
     );
+  // Only the push names the workspace: the broker lets it update that task branch alone.
+  const remote = gitRemote(identity, broker, options.workspaceId);
   options.beforePush?.();
   try {
     await git(
       [
         'push',
         `--force-with-lease=refs/heads/${taskBranch}:${expectedRemoteHead ?? ''}`,
-        identity.transportUrl,
+        remote.url,
         `${localHead}:refs/heads/${taskBranch}`,
       ],
       stagingDir,
-      trustedGitEnv(token),
+      remote.env,
       options.commandTimeoutMs ?? 120_000,
       undefined,
       options.signal,
     );
   } catch (err) {
-    if (err instanceof PublisherError && err.terminal) {
+    // Refused by GitLab, or by the broker at the advertisement, before any
+    // receive-pack request (`notSent`, a retry is safe): nothing changed,
+    // never uncertain. Any other failure, also a 503 on the receive-pack
+    // request (the mesh answers one when the runtime went away after
+    // forwarding it), is uncertain.
+    if (err instanceof PublisherError && (err.terminal || err.notSent)) {
       options.refusedPush?.();
       throw err;
     }
@@ -1143,7 +1353,7 @@ export async function pushTaskBranch(
   }
   let confirmed: string | null;
   try {
-    confirmed = await lsRemoteHead(identity.transportUrl, taskBranch, token);
+    confirmed = await lsRemoteHead(identity, taskBranch, broker, undefined, options.signal);
   } catch (err) {
     throw uncertain(err);
   }

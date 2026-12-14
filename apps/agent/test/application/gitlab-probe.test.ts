@@ -1,24 +1,37 @@
 /**
- * `admin-cli gitlab-probe` against loopback fixtures: an admin service that
- * hands out the credential, a CLI runtime readiness report and a git smart
- * HTTP endpoint. Each run reads the secret once (one admin audit entry).
+ * `admin-cli gitlab-probe` against a loopback CLI runtime fixture: its
+ * readiness report and its Git broker route, which the probe asks as the
+ * agent's git does (the runtime bearer and the instance's pins). The probe
+ * reads no credential from anywhere. At the end, both services through the
+ * real broker in front of a synthetic Smart HTTP GitLab.
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { runGitlabProbe } from '../../src/bootstrap/gitlab-probe.js';
 import { GITLAB_CONTRACT_VERSION } from '../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  SYNTHETIC_GITLAB_CREDENTIAL,
+  SYNTHETIC_HOST,
+  SYNTHETIC_INSTANCE,
+  SYNTHETIC_RUNTIME_TOKEN,
+  SYNTHETIC_TEAM,
+  seedProject,
+  startBroker,
+  startSmartHttpUpstream,
+} from '../integrations/helpers/git-smart-http.js';
 
-const TOKEN = 'glpat-fixture-credential-0123';
+const CLI_TOKEN = 'fixture-cli-token';
+const GITLAB_HOST = 'gitlab.example.test';
 const ONE = 'ti_1150000000000001';
 const TWO = 'ti_1150000000000002';
 
 let server: http.Server;
-let host = '';
-let secretReads: string[] = [];
-/** The coding token header of each secret read. */
-let codingTokens: Array<string | undefined> = [];
-let gitAuth: string[] = [];
+let base = '';
+/** Requests to anything but readiness and the broker route (a credential read would be one). */
+let elsewhere: string[] = [];
+/** The broker headers of each probe request. */
+let brokerRequests: Array<Record<string, string | undefined>> = [];
 let instances: string[] = [ONE];
 /** How the git endpoint answers, per service. */
 let git: Record<
@@ -48,7 +61,7 @@ beforeAll(async () => {
               ready: true,
               status: 'ready',
               detail: '',
-              host,
+              host: GITLAB_HOST,
               contractVersion: GITLAB_CONTRACT_VERSION,
             },
           })),
@@ -56,29 +69,22 @@ beforeAll(async () => {
       );
       return;
     }
-    const secret = /^\/internal\/tool-instances\/(ti_[a-f0-9]{16})\/secret$/.exec(url.pathname);
-    if (secret) {
-      secretReads.push(secret[1]!);
-      codingTokens.push(req.headers['x-support-agent-coding-token'] as string | undefined);
-      res.setHeader('content-type', 'application/json');
-      res.end(
-        JSON.stringify({
-          id: secret[1],
-          credential: TOKEN,
-          credentialVersion: 1,
-          teamId: 'TTEAM',
-          kind: 'gitlab',
-        }),
-      );
-      return;
-    }
-    if (url.pathname === '/group/app.git/info/refs') {
-      gitAuth.push(String(req.headers.authorization));
+    const route = /^\/git\/(ti_[0-9a-f]{16})\/group\/app\.git\/info\/refs$/.exec(url.pathname);
+    if (route) {
+      brokerRequests.push({
+        instance: route[1],
+        authorization: req.headers.authorization,
+        team: req.headers['x-support-agent-team'] as string | undefined,
+        credentialVersion: req.headers['x-support-agent-credential-version'] as string | undefined,
+        host: req.headers['x-support-agent-gitlab-host'] as string | undefined,
+        workspace: req.headers['x-support-agent-workspace'] as string | undefined,
+        userAgent: req.headers['user-agent'],
+      });
       const service = url.searchParams.get('service') ?? '';
       const mode = git[service] ?? 'ok';
       if (mode === 'forbidden') {
         res.statusCode = 403;
-        res.end('HTTP Basic: Access denied');
+        res.end('GitLab refused the request (HTTP 403)\n');
       } else if (mode === 'redirect') {
         res.statusCode = 302;
         res.setHeader('location', 'http://elsewhere.invalid/login');
@@ -113,26 +119,25 @@ beforeAll(async () => {
       }
       return;
     }
+    elsewhere.push(url.pathname);
     res.statusCode = 404;
     res.end();
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 beforeEach(() => {
-  secretReads = [];
-  codingTokens = [];
-  gitAuth = [];
+  elsewhere = [];
+  brokerRequests = [];
   instances = [ONE];
   git = {};
 });
 
+// No admin settings: the probe needs only the CLI runtime.
 const env = () => ({
-  ADMIN_URL: `http://${host}`,
-  ADMIN_INTERNAL_TOKEN: 'fixture-admin-token',
-  CLI_RUNTIME_URL: `http://${host}`,
-  CLI_RUNTIME_TOKEN: 'fixture-cli-token',
+  CLI_RUNTIME_URL: base,
+  CLI_RUNTIME_TOKEN: CLI_TOKEN,
 });
 
 async function probe(args: string[], extra: Record<string, string> = {}) {
@@ -141,26 +146,44 @@ async function probe(args: string[], extra: Record<string, string> = {}) {
   return { code, lines };
 }
 
-it.each(['upload-pack', 'receive-pack'])('passes on an advertisement of %s', async (service) => {
-  const { code, lines } = await probe(['--project', 'group/app', '--service', service]);
-  expect(code).toBe(0);
-  expect(lines).toEqual([`gitlab-probe: ${service} group/app on instance ${ONE}: HTTP 200: pass`]);
-  expect(secretReads).toEqual([ONE]);
-  expect(codingTokens).toEqual([undefined]);
-  expect(gitAuth).toEqual([`Basic ${Buffer.from(`oauth2:${TOKEN}`).toString('base64')}`]);
-});
+const through = 'through the CLI runtime';
 
-it('presents the coding token on the credential read when configured', async () => {
-  const codingToken = 'fixture-coding-token-fixture-coding-token';
+it.each(['upload-pack', 'receive-pack'])(
+  'passes on an advertisement of %s through the broker',
+  async (service) => {
+    const { code, lines } = await probe(['--project', 'group/app', '--service', service]);
+    expect(code).toBe(0);
+    expect(lines).toEqual([
+      `gitlab-probe: ${service} group/app on instance ${ONE} ${through}: HTTP 200: pass`,
+    ]);
+    // The runtime bearer and the pins; no workspace (both are reads).
+    expect(brokerRequests).toEqual([
+      {
+        instance: ONE,
+        authorization: `Bearer ${CLI_TOKEN}`,
+        team: 'TTEAM',
+        credentialVersion: '1',
+        host: GITLAB_HOST,
+        workspace: undefined,
+        // One token, as the broker's user-agent filter (`git/<printable>`) passes it on.
+        userAgent: 'git/support-agent-gitlab-probe',
+      },
+    ]);
+    expect(brokerRequests[0]?.userAgent).toMatch(/^git\/[\x21-\x7e]{1,100}$/);
+    expect(elsewhere).toEqual([]);
+  },
+);
+
+it('ignores the removed coding secret token and reads no credential', async () => {
   const { code } = await probe(['--project', 'group/app', '--service', 'upload-pack'], {
-    ADMIN_CODING_SECRET_TOKEN: codingToken,
+    ADMIN_CODING_SECRET_TOKEN: 'fixture-coding-token-fixture-coding-token',
   });
   expect(code).toBe(0);
-  expect(codingTokens).toEqual([codingToken]);
+  expect(elsewhere).toEqual([]);
 });
 
 it.each([
-  ['forbidden', 'HTTP 403: fail (refused)'],
+  ['forbidden', 'HTTP 403: fail (refused: GitLab refused the request (HTTP 403))'],
   ['redirect', 'HTTP 302: fail (redirect refused)'],
   ['html', 'HTTP 200: fail (not a git service advertisement)'],
   ['other', 'HTTP 200: fail (advertisement for another service)'],
@@ -171,14 +194,18 @@ it.each([
   git = { 'git-receive-pack': mode };
   const { code, lines } = await probe(['--project', 'group/app', '--service', 'receive-pack']);
   expect(code).toBe(1);
-  expect(lines).toEqual([`gitlab-probe: receive-pack group/app on instance ${ONE}: ${result}`]);
+  expect(lines).toEqual([
+    `gitlab-probe: receive-pack group/app on instance ${ONE} ${through}: ${result}`,
+  ]);
 });
 
 it('passes a large advertisement on its first packet', async () => {
   git = { 'git-upload-pack': 'large' };
   const { code, lines } = await probe(['--project', 'group/app', '--service', 'upload-pack']);
   expect(code).toBe(0);
-  expect(lines).toEqual([`gitlab-probe: upload-pack group/app on instance ${ONE}: HTTP 200: pass`]);
+  expect(lines).toEqual([
+    `gitlab-probe: upload-pack group/app on instance ${ONE} ${through}: HTTP 200: pass`,
+  ]);
 });
 
 it('refuses several ready instances without --instance and selects one with it', async () => {
@@ -188,7 +215,7 @@ it('refuses several ready instances without --instance and selects one with it',
   expect(ambiguous.lines).toEqual([
     `gitlab-probe: refused: ambiguous: 2 ready GitLab instances (${ONE}, ${TWO}); pass --instance <id>`,
   ]);
-  expect(secretReads).toEqual([]);
+  expect(brokerRequests).toEqual([]);
   const chosen = await probe([
     '--project',
     'group/app',
@@ -199,9 +226,9 @@ it('refuses several ready instances without --instance and selects one with it',
   ]);
   expect(chosen.code).toBe(0);
   expect(chosen.lines).toEqual([
-    `gitlab-probe: upload-pack group/app on instance ${TWO}: HTTP 200: pass`,
+    `gitlab-probe: upload-pack group/app on instance ${TWO} ${through}: HTTP 200: pass`,
   ]);
-  expect(secretReads).toEqual([TWO]);
+  expect(brokerRequests.map((request) => request.instance)).toEqual([TWO]);
   const unknown = await probe([
     '--project',
     'group/app',
@@ -229,16 +256,75 @@ it('refuses usage errors before any request', async () => {
     ['--project', 'group/app', '--service', 'upload-pack', 'extra'],
   ])
     expect((await probe(args)).code).toBe(64);
-  expect(secretReads).toEqual([]);
+  expect(brokerRequests).toEqual([]);
 });
 
-it('never prints the credential', async () => {
+it('never prints the runtime bearer', async () => {
   const outputs: string[] = [];
   for (const mode of ['ok', 'forbidden', 'redirect', 'html'] as const) {
     git = { 'git-upload-pack': mode };
     outputs.push(...(await probe(['--project', 'group/app', '--service', 'upload-pack'])).lines);
   }
-  const text = outputs.join('\n');
-  expect(text).not.toContain(TOKEN);
-  expect(text).not.toContain(Buffer.from(`oauth2:${TOKEN}`).toString('base64'));
+  expect(outputs.join('\n')).not.toContain(CLI_TOKEN);
+});
+
+it('probes both services through the real broker, with the credential added there', async () => {
+  const upstream = await startSmartHttpUpstream();
+  seedProject(upstream.root, 'group/app', { 'README.md': 'synthetic\n' });
+  upstream.projects.set('group/app', 42);
+  // The broker's server answers readiness as the CLI runtime does.
+  const broker = await startBroker(upstream, {
+    other: (_req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          service: 'cli-runtime',
+          configVersion: 1,
+          syncError: null,
+          instances: [
+            {
+              instanceId: SYNTHETIC_INSTANCE,
+              teamId: SYNTHETIC_TEAM,
+              kind: 'gitlab',
+              label: 'GitLab',
+              credentialVersion: 3,
+              state: 'ready',
+              detail: '',
+              gitlab: {
+                ready: true,
+                status: 'ready',
+                detail: '',
+                host: SYNTHETIC_HOST,
+                contractVersion: GITLAB_CONTRACT_VERSION,
+              },
+            },
+          ],
+        }),
+      );
+    },
+  });
+  try {
+    for (const service of ['upload-pack', 'receive-pack']) {
+      const lines: string[] = [];
+      const code = await runGitlabProbe(
+        ['--project', 'group/app', '--service', service],
+        { CLI_RUNTIME_URL: broker.url, CLI_RUNTIME_TOKEN: SYNTHETIC_RUNTIME_TOKEN },
+        (line) => lines.push(line),
+      );
+      expect(lines).toEqual([
+        `gitlab-probe: ${service} group/app on instance ${SYNTHETIC_INSTANCE} ${through}: HTTP 200: pass`,
+      ]);
+      expect(code).toBe(0);
+    }
+    const basic = `Basic ${Buffer.from(`oauth2:${SYNTHETIC_GITLAB_CREDENTIAL}`).toString('base64')}`;
+    const advertisements = upstream.requests.filter((r) => r.url.includes('/info/refs'));
+    expect(advertisements.map((r) => r.url)).toEqual([
+      '/group/app.git/info/refs?service=git-upload-pack',
+      '/group/app.git/info/refs?service=git-receive-pack',
+    ]);
+    for (const request of advertisements) expect(request.authorization).toBe(basic);
+  } finally {
+    await broker.close();
+    await upstream.close();
+  }
 });

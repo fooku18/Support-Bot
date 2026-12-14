@@ -17,6 +17,7 @@ import {
   makeRemote,
   git,
 } from '../../../apps/agent/test/domain/publication/gitlab-fixtures.js';
+import { SYNTHETIC_GIT_BROKER } from '../../../apps/agent/test/git-broker-fixture.js';
 
 const boundaries = [
   'before-push',
@@ -79,7 +80,7 @@ async function publishUntilCrash(
     paths,
     workspaceId,
     gitlabHost: '127.0.0.1',
-    gitlabToken: 'synthetic-fixture-token',
+    gitBroker: SYNTHETIC_GIT_BROKER,
     transportUrl: () => 'file://' + remote,
     log: createStageLogger('crash-fixture'),
   };
