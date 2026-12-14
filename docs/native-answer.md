@@ -526,7 +526,7 @@ the receipt keeps the original bytes' hash. A PDF goes inline as a base64
 its page count and refused an encrypted or unparsable file or one of more than
 100 pages (the provider's limit). One parse runs at a time, in a short-lived
 worker thread with a 128 MB heap and a 5-second limit. It ends early when the
-run is cancelled or the process has grown by 256 MB, because decompressed PDF
+run is cancelled or the process has grown by 512 MB, because decompressed PDF
 streams live outside the heap limit. A worker that fails or runs out counts the
 file as unparsable. The context
 budget counts a PDF at 3,000 tokens a page. The provider request gate admits only that

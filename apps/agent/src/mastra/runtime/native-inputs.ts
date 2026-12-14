@@ -6,7 +6,7 @@ import { isNativeTextType, type NativeInputReceipt } from '../../domain/files/na
 export class NativeInputSkip extends Error {}
 
 const PDF_PARSE_MS = 5000;
-const PDF_PARSE_RSS = 256 * 2 ** 20;
+const PDF_PARSE_RSS = 512 * 2 ** 20;
 const PDF_MAX_PAGES = 100;
 const unpdf = import.meta.resolve('unpdf');
 const pdfWorker = `
@@ -53,9 +53,13 @@ function parsePdf(bytes: Uint8Array, signal?: AbortSignal) {
 export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
   if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
     throw new NativeInputSkip('not a readable PDF');
+  if (signal?.aborted) throw new NativeInputSkip('not a readable PDF');
   const parse = pdfQueue.then(() => parsePdf(bytes, signal));
   pdfQueue = parse.catch(() => undefined);
-  const result = await parse;
+  const cancelled = new Promise<unknown>((resolve) =>
+    signal?.addEventListener('abort', () => resolve('unreadable'), { once: true }),
+  );
+  const result = await Promise.race([parse, cancelled]);
   if (result === 'encrypted') throw new NativeInputSkip('encrypted PDF');
   if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1)
     throw new NativeInputSkip('not a readable PDF');
