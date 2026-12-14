@@ -39,6 +39,13 @@ export type GitBrokerService = (typeof GIT_BROKER_SERVICES)[number];
  */
 export const GIT_BROKER_NOT_SENT_MARKER = 'support-agent-git-broker refused before upstream';
 
+/**
+ * The reason of the broker's busy `503` (all its git slots are taken), after
+ * the marker. It is the only refusal a read retries: capacity comes back
+ * within seconds; an instance that is not ready does not.
+ */
+export const GIT_BROKER_BUSY_REASON = 'git broker busy';
+
 /** Instance IDs the broker route admits (the admin service issues `ti_<hex>`). */
 export const GIT_BROKER_INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
 

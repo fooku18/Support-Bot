@@ -284,6 +284,70 @@ exec "${realGit}" "$@"
     expect(refused).toBe(1);
   });
 
+  it('tries a confirmation read again while the Git broker is busy, never a push', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const bindir = fs.mkdtempSync(path.join(work, 'bin-'));
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const calls = path.join(bindir, 'calls');
+    const refused = path.join(bindir, 'refused.txt');
+    fs.writeFileSync(refused, `${ADVERTISEMENT_REFUSED}\n`);
+    // Busy for the first read after the push and for every push.
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+case "$1" in ls-remote|push) echo "$1" >> '${calls}' ;; esac
+if [ "$1" = ls-remote ] && [ -e '${bindir}/pushed' ] && [ ! -e '${bindir}/busy-once' ]; then
+  touch '${bindir}/busy-once'
+  cat '${refused}' >&2
+  exit 128
+fi
+if [ "$1" = push ] && [ -e '${bindir}/push-busy' ]; then
+  cat '${refused}' >&2
+  exit 128
+fi
+"${realGit}" "$@" || exit $?
+if [ "$1" = push ]; then touch '${bindir}/pushed'; fi
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    const head = spawnSync(realGit, ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+    try {
+      await expect(
+        pushTask({
+          ...options,
+          stagingDir: dir,
+          taskBranch: 'support-agent/abcdef1234567890',
+          expectedRemoteHead: null,
+        }),
+      ).resolves.toEqual({ remoteHead: head.stdout.trim(), alreadyPresent: false });
+      expect(fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([
+        'ls-remote',
+        'push',
+        'ls-remote',
+        'ls-remote',
+      ]);
+      // A busy push is refused once, never tried again.
+      fs.writeFileSync(calls, '');
+      fs.writeFileSync(path.join(bindir, 'push-busy'), '');
+      await expect(
+        pushTask({
+          ...options,
+          stagingDir: dir,
+          taskBranch: 'support-agent/1234567890abcdef',
+          expectedRemoteHead: null,
+        }),
+      ).rejects.toMatchObject({ notSent: true, uncertain: false });
+      expect(fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean)).toEqual([
+        'ls-remote',
+        'push',
+      ]);
+    } finally {
+      process.env.PATH = old;
+    }
+  });
+
   it('keeps a push uncertain after a 503 on its receive-pack request', async () => {
     // The mesh answers 503 when the runtime went away after forwarding the push.
     for (const stderr of [

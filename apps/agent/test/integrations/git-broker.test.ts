@@ -1149,6 +1149,63 @@ describe('the Git broker and a client that reads slowly', () => {
     expect(received).toBeLessThan(64 * MiB);
   });
 
+  it('cuts a client that stops reading after the last chunk at the idle timeout', async () => {
+    const responses: ServerResponse[] = [];
+    // The payload bytes the broker handed to its response.
+    let written = 0;
+    const r = await rig({
+      limits: { uploadPackIdleMs: 300 },
+      observe: (res) => {
+        responses.push(res);
+        const write = res.write.bind(res) as (chunk: Uint8Array) => boolean;
+        res.write = ((chunk: Uint8Array) => {
+          written += chunk.byteLength;
+          return write(chunk);
+        }) as typeof res.write;
+      },
+    });
+    // One small chunk at a time, each once the broker wrote the one before,
+    // until its socket holds unsent bytes: every write still succeeded, and
+    // the result ends there, so the broker ends its response with that tail
+    // unflushed.
+    const chunk = new Uint8Array(4 * 1024).fill(0x30);
+    let produced = 0;
+    r.upstream.intercept = (request) =>
+      request.url.endsWith('/git-upload-pack')
+        ? new Response(
+            new ReadableStream({
+              async pull(controller) {
+                while (written < produced) await new Promise((done) => setTimeout(done, 1));
+                if ((responses[0]?.writableLength ?? 0) > 0 || produced >= 256 * MiB) {
+                  controller.close();
+                  return;
+                }
+                controller.enqueue(chunk);
+                produced += chunk.byteLength;
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/x-git-upload-pack-result' } },
+          )
+        : null;
+    // Takes the response headers, then never reads.
+    const req = uploadPack(r, (res) => {
+      res.pause();
+      res.on('error', () => {});
+    });
+    cleanups.push(() => void req.destroy());
+    await expect.poll(() => responses[0]?.writableEnded, { timeout: 20_000 }).toBe(true);
+    expect(produced).toBeLessThan(256 * MiB);
+    expect(responses[0]!.writableFinished).toBe(false);
+    await expect
+      .poll(() => r.broker.logs.some((line) => /stream end .* outcome=idle/.test(line)), {
+        timeout: 5_000,
+      })
+      .toBe(true);
+    await expect.poll(() => r.broker.broker.streams).toBe(0);
+    expect(responses[0]!.destroyed).toBe(true);
+    expect(responses[0]!.writableFinished).toBe(false);
+  }, 30_000);
+
   it('waits out backpressure without piling up listeners', async () => {
     const responses: ServerResponse[] = [];
     const r = await rig({ observe: (res) => responses.push(res) });

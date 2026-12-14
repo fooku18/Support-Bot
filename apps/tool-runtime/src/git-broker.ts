@@ -37,9 +37,11 @@
  * request), never following a redirect (a 3xx answer is a 502). Only the git
  * protocol headers are forwarded either way; an upstream error body is
  * bounded and redacted. Bodies stream with backpressure under per-route
- * deadlines, idle timeouts and byte bounds; at most `maxStreams` requests
- * run at once (503 beyond). Every 503 is refused before any upstream
- * request and its body starts with `GIT_BROKER_NOT_SENT_MARKER`.
+ * deadlines, idle timeouts and byte bounds, which hold until the answer is
+ * flushed: a client that stops reading is cut at them, also after the last
+ * chunk or a refusal. At most `maxStreams` requests run at once (503 beyond).
+ * Every 503 is refused before any upstream request and its body starts with
+ * `GIT_BROKER_NOT_SENT_MARKER`.
  */
 
 import { timingSafeEqual } from 'node:crypto';
@@ -48,6 +50,7 @@ import { Readable, pipeline } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 import { toolFetch } from '../../agent/src/infrastructure/outbound.js';
 import {
+  GIT_BROKER_BUSY_REASON,
   GIT_BROKER_HEADERS,
   GIT_BROKER_INSTANCE,
   GIT_BROKER_NOT_SENT_MARKER,
@@ -249,11 +252,8 @@ interface Exchange {
   instance: GitBrokerInstance;
   /** The task branch a push may update (receive-pack POST only). */
   branch?: string;
-  started: number;
   requestBytes: number;
   responseBytes: number;
-  /** Why the exchange stopped early (a bound, a deadline, the client). */
-  stopped: string | null;
 }
 
 export class GitBroker {
@@ -283,21 +283,37 @@ export class GitBroker {
       route = parseRoute(req.method, req.url ?? '');
       if (this.active >= this.limits.maxStreams) {
         res.setHeader('retry-after', '5');
-        throw new Refusal(503, 'git broker busy');
+        throw new Refusal(503, GIT_BROKER_BUSY_REASON);
       }
-      this.active += 1;
-      res.once('close', () => {
-        this.active -= 1;
-      });
-      await this.serve(req, res, route);
     } catch (error) {
-      const refusal =
-        error instanceof Refusal ? error : new Refusal(502, 'git broker request failed');
-      this.deps.log(
-        `git broker refused service=${route?.service ?? 'unknown'} instance=${route?.instanceId ?? 'unknown'} status=${refusal.status} reason=${refusal.message}`,
-      );
-      this.answer(req, res, refusal.status, refusal.message);
+      this.refuse(req, res, route, error);
+      return;
     }
+    // The slot is held until the response closes; `serve` bounds that.
+    this.active += 1;
+    res.once('close', () => {
+      this.active -= 1;
+    });
+    try {
+      await this.serve(req, res, route);
+    } catch {
+      // `serve` answers its own refusals; nothing else may hold the slot.
+      res.destroy();
+    }
+  }
+
+  private refuse(
+    req: IncomingMessage,
+    res: ServerResponse,
+    route: Route | undefined,
+    error: unknown,
+  ): void {
+    const refusal =
+      error instanceof Refusal ? error : new Refusal(502, 'git broker request failed');
+    this.deps.log(
+      `git broker refused service=${route?.service ?? 'unknown'} instance=${route?.instanceId ?? 'unknown'} status=${refusal.status} reason=${refusal.message}`,
+    );
+    this.answer(req, res, refusal.status, refusal.message);
   }
 
   private answer(req: IncomingMessage, res: ServerResponse, status: number, text: string): void {
@@ -403,30 +419,17 @@ export class GitBroker {
     return canonical;
   }
 
+  /**
+   * Serves one admitted request and answers it, a refusal included. The
+   * deadline and the idle timeout hold until the answer is flushed or the
+   * response closed; at either the response is destroyed, which frees the
+   * slot. Never throws.
+   */
   private async serve(req: IncomingMessage, res: ServerResponse, route: Route): Promise<void> {
-    const instance = this.pinnedInstance(req, route);
-    const exchange: Exchange = {
-      route,
-      instance,
-      started: this.now(),
-      requestBytes: 0,
-      responseBytes: 0,
-      stopped: null,
-    };
+    const started = this.now();
+    let exchange: Exchange | undefined;
     const write = route.kind === 'rpc' && route.service === 'git-receive-pack';
     const upload = route.kind === 'rpc' && route.service === 'git-upload-pack';
-    if (write) {
-      // The write gate: nothing goes upstream, not even the project lookup.
-      if (!this.deps.codingPublish())
-        throw new Refusal(403, 'git push refused: CODING_PUBLISH is not on');
-      const workspace = header(req, GIT_BROKER_HEADERS.workspace);
-      if (workspace === undefined) throw new Refusal(403, 'git push refused: no workspace');
-      try {
-        exchange.branch = taskBranchName(workspace);
-      } catch {
-        throw new Refusal(400, 'git push refused: malformed workspace');
-      }
-    }
     const totalMs =
       route.kind === 'advertisement'
         ? this.limits.advertisementMs
@@ -446,8 +449,10 @@ export class GitBroker {
           ? this.limits.uploadPackResponseBytes
           : this.limits.receivePackResponseBytes;
     const controller = new AbortController();
+    /** Why the exchange stopped early (a bound, a deadline, the client). */
+    let stopped: string | null = null;
     const stop = (reason: string) => {
-      exchange.stopped ??= reason;
+      stopped ??= reason;
       controller.abort();
     };
     const total = setTimeout(() => stop('deadline'), totalMs);
@@ -459,46 +464,86 @@ export class GitBroker {
       clearTimeout(idle);
       idle = setTimeout(() => stop('idle'), idleMs);
     };
+    let flush: ReturnType<typeof setTimeout> | undefined;
     res.once('close', () => {
       if (!res.writableFinished) stop('client gone');
     });
+    let refused = false;
     try {
-      const body =
-        route.kind === 'rpc'
-          ? await this.requestBody(req, exchange, {
-              upload,
-              touch,
-              stop,
-              signal: controller.signal,
-            })
-          : undefined;
-      this.repinned(req, exchange);
-      const project = await this.resolveProject(route, instance, controller.signal);
-      // Nothing awaits between this check and the upstream request.
-      this.repinned(req, exchange);
-      this.deps.log(
-        `git broker allowed service=${route.service} ${route.kind === 'advertisement' ? 'advertisement' : 'rpc'} instance=${route.instanceId} project=${project}${exchange.branch ? ` branch=${exchange.branch}` : ''}`,
-      );
-      await this.forward(req, res, exchange, project, body, {
-        touch,
-        signal: controller.signal,
-        responseBytes,
-        stop,
-      });
-    } catch (error) {
-      if (error instanceof Refusal) throw error;
-      const stopped = exchange.stopped;
-      throw stopped === 'request bound'
-        ? new Refusal(413, 'git request exceeds its bound')
-        : stopped === 'deadline' || stopped === 'idle'
-          ? new Refusal(504, `git exchange ${stopped === 'idle' ? 'idle' : 'deadline'} exceeded`)
-          : new Refusal(502, 'GitLab could not be reached');
+      try {
+        const instance = this.pinnedInstance(req, route);
+        exchange = { route, instance, requestBytes: 0, responseBytes: 0 };
+        if (write) {
+          // The write gate: nothing goes upstream, not even the project lookup.
+          if (!this.deps.codingPublish())
+            throw new Refusal(403, 'git push refused: CODING_PUBLISH is not on');
+          const workspace = header(req, GIT_BROKER_HEADERS.workspace);
+          if (workspace === undefined) throw new Refusal(403, 'git push refused: no workspace');
+          try {
+            exchange.branch = taskBranchName(workspace);
+          } catch {
+            throw new Refusal(400, 'git push refused: malformed workspace');
+          }
+        }
+        const body =
+          route.kind === 'rpc'
+            ? await this.requestBody(req, exchange, {
+                upload,
+                touch,
+                stop,
+                signal: controller.signal,
+              })
+            : undefined;
+        this.repinned(req, exchange);
+        const project = await this.resolveProject(route, instance, controller.signal);
+        // Nothing awaits between this check and the upstream request.
+        this.repinned(req, exchange);
+        this.deps.log(
+          `git broker allowed service=${route.service} ${route.kind === 'advertisement' ? 'advertisement' : 'rpc'} instance=${route.instanceId} project=${project}${exchange.branch ? ` branch=${exchange.branch}` : ''}`,
+        );
+        await this.forward(req, res, exchange, project, body, {
+          touch,
+          signal: controller.signal,
+          responseBytes,
+          stop,
+        });
+      } catch (error) {
+        refused = true;
+        this.refuse(
+          req,
+          res,
+          route,
+          error instanceof Refusal
+            ? error
+            : stopped === 'request bound'
+              ? new Refusal(413, 'git request exceeds its bound')
+              : stopped === 'deadline' || stopped === 'idle'
+                ? new Refusal(504, `git exchange ${stopped} exceeded`)
+                : new Refusal(502, 'GitLab could not be reached'),
+        );
+      }
+      // The answer is written, not yet flushed: the bounds hold until it is.
+      // The idle timer runs on from the last chunk; a late request chunk no
+      // longer re-arms it.
+      ended = true;
+      let signal = controller.signal;
+      if (signal.aborted) {
+        // The exchange already stopped: its refusal gets one idle bound to flush.
+        const bound = new AbortController();
+        flush = setTimeout(() => {
+          stopped ??= 'idle';
+          bound.abort();
+        }, idleMs);
+        signal = bound.signal;
+      }
+      await delivered(res, signal);
     } finally {
       ended = true;
       clearTimeout(total);
       clearTimeout(idle);
+      clearTimeout(flush);
       this.deps.log(
-        `git broker stream end service=${route.service} instance=${route.instanceId} outcome=${exchange.stopped ?? (res.headersSent ? 'ok' : 'refused')} request_bytes=${exchange.requestBytes} response_bytes=${exchange.responseBytes} ms=${this.now() - exchange.started}`,
+        `git broker stream end service=${route.service} instance=${route.instanceId} outcome=${stopped ?? (refused ? 'refused' : 'ok')} request_bytes=${exchange?.requestBytes ?? 0} response_bytes=${exchange?.responseBytes ?? 0} ms=${this.now() - started}`,
       );
     }
   }
@@ -722,6 +767,36 @@ export class GitBroker {
       .slice(0, 300);
     return text ? `: ${text}` : '';
   }
+}
+
+/**
+ * Waits until `res` finished (handed its last byte to the socket) or closed.
+ * When `signal` aborts first (the idle timeout, the deadline), `res` is
+ * destroyed. Every listener is removed when one fires.
+ */
+function delivered(res: ServerResponse, signal: AbortSignal): Promise<void> {
+  if (res.writableFinished || res.destroyed) return Promise.resolve();
+  if (signal.aborted) {
+    res.destroy();
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const settle = () => {
+      res.off('finish', settle);
+      res.off('close', settle);
+      res.off('error', settle);
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    };
+    const onAbort = () => {
+      res.destroy();
+      settle();
+    };
+    res.on('finish', settle);
+    res.on('close', settle);
+    res.on('error', settle);
+    signal.addEventListener('abort', onAbort);
+  });
 }
 
 /**

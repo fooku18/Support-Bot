@@ -55,9 +55,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import {
+  GIT_BROKER_BUSY_REASON,
   GIT_BROKER_HEADERS,
   GIT_BROKER_NOT_SENT_MARKER,
   gitBrokerRepositoryUrl,
@@ -360,6 +362,54 @@ export function classifyGitFailure(redactedStderr: string): PublisherError {
       true,
     );
   return new PublisherError(withReason('Git operation failed or timed out'), false, detail);
+}
+
+/**
+ * The broker refused Git's advertisement as busy (all its slots taken):
+ * nothing was sent, and capacity comes back within seconds.
+ */
+function brokerBusy(error: unknown): boolean {
+  return (
+    error instanceof PublisherError &&
+    error.notSent &&
+    (error.detail ?? '')
+      .split(/\r?\n|\r/)
+      .some(
+        (line) =>
+          line.trimEnd() === `remote: ${GIT_BROKER_NOT_SENT_MARKER}: ${GIT_BROKER_BUSY_REASON}`,
+      )
+  );
+}
+
+/**
+ * The waits before a read's second and third try while the broker is busy.
+ * Git does not show the broker's `Retry-After`; these stay under it.
+ */
+const BROKER_BUSY_BACKOFF_MS = [1_000, 2_000];
+
+/**
+ * A read through the broker (`ls-remote`, `fetch`). A busy refusal of its
+ * advertisement is tried again, at most three tries within `timeoutMs` in
+ * all: a confirmation must not turn uncertain over seconds of full slots.
+ * Never for a push: only reads come here.
+ */
+async function gitRead(
+  args: string[],
+  cwd: string,
+  env: Record<string, string>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await git(args, cwd, env, Math.max(1, deadline - Date.now()), undefined, signal);
+    } catch (error) {
+      const wait = BROKER_BUSY_BACKOFF_MS[attempt];
+      if (wait === undefined || !brokerBusy(error) || deadline - Date.now() <= wait) throw error;
+      await delay(wait, undefined, { signal });
+    }
+  }
 }
 
 function yieldCpu(pid: number | undefined): void {
@@ -1069,7 +1119,7 @@ export async function buildStagingCommit(
   await git(['init', '-q'], stagingDir, env);
   /** `source`: the project behind the broker, or a local repository (no pins). */
   const fetch = async (source: 'remote' | string, ref: string, depth: number) => {
-    await git(
+    await gitRead(
       [
         'fetch',
         '--depth',
@@ -1081,7 +1131,6 @@ export async function buildStagingCommit(
       stagingDir,
       source === 'remote' ? remote.env : env,
       options.commandTimeoutMs ?? 120_000,
-      undefined,
       options.signal,
     );
     return await git(['rev-parse', 'FETCH_HEAD'], stagingDir, env);
@@ -1190,7 +1239,7 @@ export async function lsRemoteHead(
   timeoutMs = 30_000,
 ): Promise<string | null> {
   const remote = gitRemote(identity, broker);
-  const result = await git(
+  const result = await gitRead(
     ['ls-remote', remote.url, `refs/heads/${branch}`],
     os.tmpdir(),
     remote.env,
