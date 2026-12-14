@@ -43,10 +43,7 @@ export async function transferSlackFile(
   if (status !== 200) throw new Error('Slack byte transfer refused');
 }
 
-export async function assertPrivateWorkspaceChannel(
-  slack: SlackDeps,
-  channelId: string,
-): Promise<void> {
+export async function assertPrivateWorkspaceChannel(slack: SlackDeps, channelId: string) {
   const result = await slack.webClient.conversations.info({ channel: channelId });
   const channel = result.channel;
   if (
@@ -57,4 +54,5 @@ export async function assertPrivateWorkspaceChannel(
     channel.is_org_shared !== false
   )
     throw new Error('file access blocked: channel sharing status is shared or unknown');
+  return channel;
 }

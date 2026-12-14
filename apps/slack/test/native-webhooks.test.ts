@@ -36,6 +36,7 @@ async function setup() {
     is_ext_shared: false,
     is_pending_ext_shared: false,
     is_org_shared: false,
+    is_archived: false,
   };
   fixtures.installation = testInstallation(
     {
@@ -102,6 +103,21 @@ it('checks a human channel member without a thread', async () => {
   members.add('U0123456789');
   channel.is_ext_shared = true;
   expect((await post(route, identity)).status).toBe(503);
+});
+
+it('refuses a channel run and its post in an archived channel', async () => {
+  const { posts, channel, identity, post } = await setup();
+  channel.is_archived = true;
+  expect((await post('/native-authority/channel', identity)).status).toBe(403);
+  const body = {
+    ...identity,
+    kind: 'schedule',
+    deliveryId: 'occurrence_1',
+    name: 'Digest',
+    text: 'x',
+  };
+  expect((await post('/native-webhook-post', body)).status).toBe(403);
+  expect(posts).toHaveLength(0);
 });
 
 it('posts a webhook answer as a new root message with its footer and no channel-wide mentions', async () => {
