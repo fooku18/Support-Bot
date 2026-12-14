@@ -559,7 +559,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postMessage).not.toHaveBeenCalled();
     expect(postEphemeral).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        text: 'Mention me to continue: in this thread I act only on messages that mention me, so it stays free for discussion.',
+        text: 'Mention me to continue: at this point I act in this thread only on messages that mention me.',
       }),
     );
   });
