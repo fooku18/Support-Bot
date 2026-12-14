@@ -202,6 +202,42 @@ describe('flattenMessageContent', () => {
     );
   });
 
+  it('keeps the fallback of a forward without text or blocks, and its footer last', () => {
+    expect(
+      flattenMessageContent({
+        attachments: [
+          {
+            is_share: true,
+            author_name: 'Alert Bot',
+            fallback: 'CPU above 90% on db-1',
+            footer: 'Posted in #alerts',
+          },
+        ],
+      }),
+    ).toBe(
+      ['Forwarded message from Alert Bot:', 'CPU above 90% on db-1', 'Posted in #alerts'].join(
+        '\n',
+      ),
+    );
+    expect(
+      flattenMessageContent({
+        attachments: [
+          {
+            is_share: true,
+            footer: 'Posted in #alerts',
+            message_blocks: [
+              {
+                message: {
+                  blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Disk full' } }],
+                },
+              },
+            ],
+          },
+        ],
+      }),
+    ).toBe(['Forwarded message:', 'Disk full', 'Posted in #alerts'].join('\n'));
+  });
+
   it('reads a forward whose content is only in message_blocks', () => {
     expect(
       flattenMessageContent({

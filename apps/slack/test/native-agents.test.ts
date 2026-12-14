@@ -230,6 +230,15 @@ it('treats an unmentioned thread reply that is also sent to the channel as a fol
   expect(nativeThreadReply(reply, identity)?.type).toBe('app_mention');
 });
 
+it('answers an unmentioned forward of a message that mentioned the bot', () => {
+  const forward = {
+    ...threadReply,
+    text: 'this one',
+    attachments: [{ is_share: true, author_id: 'UOTHER', text: '<@UBOT> why did checkout fail?' }],
+  };
+  expect(nativeThreadReply(forward, identity)?.type).toBe('app_mention');
+});
+
 it('ignores the message copy of a mention beyond the flattened content cap', () => {
   const copy = { ...threadReply, text: `${longLog}\n<@UBOT> what does this log mean?` };
   expect(Buffer.byteLength(copy.text)).toBeGreaterThan(16 * 1024);

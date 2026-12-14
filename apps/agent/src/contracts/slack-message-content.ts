@@ -165,10 +165,12 @@ function forwardSegments(attachment: Json): Segment[] {
   const blocks = asArray(attachment.message_blocks).flatMap((entry) =>
     isRecord(entry) && isRecord(entry.message) ? blockSegments(entry.message.blocks) : [],
   );
-  const rest = attachmentSegments(
-    blocks.length > 0 ? { ...attachment, fallback: undefined } : attachment,
-  );
-  return [mrkdwnSegment(header), ...rest, ...blocks];
+  const { fallback, footer, ...content } = attachment;
+  const body = [...attachmentSegments(content), ...blocks];
+  const summary = asString(fallback);
+  if (body.length === 0 && summary !== null) body.push(mrkdwnSegment(summary));
+  const source = asString(footer);
+  return [mrkdwnSegment(header), ...body, ...(source === null ? [] : [mrkdwnSegment(source)])];
 }
 
 function attachmentSegments(attachment: Json): Segment[] {
