@@ -30,7 +30,9 @@ adapter’s `SERVICE_TOKEN`.
 Use the root workspace lockfile to install dependencies. The adapter reads its
 configuration from the process environment only. For local development, let
 Node load the private adapter environment file:
-`npx tsx --env-file=<path> apps/slack/src/index.ts`.
+`npx tsx --env-file=<path> apps/slack/src/index.ts`. Variables already set in
+the shell win over the file, so start from a shell without another instance's
+values.
 
 ```sh
 npm run typecheck --workspace @support-agent/slack

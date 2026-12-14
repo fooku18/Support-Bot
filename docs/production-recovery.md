@@ -24,11 +24,10 @@ See [native-answer.md](native-answer.md#storage-and-prerequisites).
 ## 2. Drain before stop or recreate
 
 Drain the agent with the [deploy drain](native-answer.md#deploy-drain) before
-replacing it: fence it and wait for authenticated native status to report idle.
-Missing or unreachable status, active execution and uncertain delivery block
-the drain. Suspended questions remain retained and are reported separately.
-Fresh provisioning and skipping the drain require explicit operator
-authorization. Stop/recreate is not volume removal. A failed drain requires
+replacing it: fence it and poll its authenticated native status as that
+section describes. Missing or unreachable status blocks the drain. Suspended
+questions remain retained and are reported separately. Fresh provisioning and
+skipping the drain require explicit operator authorization. Stop/recreate is not volume removal. A failed drain requires
 inspection; uncertainty is not permission to replay.
 
 ### Manual first rollout for an agent without a fence
