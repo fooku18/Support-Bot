@@ -4,7 +4,7 @@
  */
 import { isMainThread } from 'node:worker_threads';
 import { installShutdown, startDaemon } from './daemon.js';
-import { REGISTRY_CONFIG } from './docker/registry.js';
+import { DOCKER_CERTS_DIR, REGISTRY_CA_SOURCE, REGISTRY_CONFIG } from './docker/registry.js';
 import { LEFTOVER_PROCESS_NAMES, nodeResetFs } from './docker/reset.js';
 import { commandIdentity } from './identity.js';
 import { errorMessage, stdoutLogger as log } from './log.js';
@@ -23,6 +23,8 @@ if (isMainThread) {
       runAs: commandIdentity(process.getuid?.() ?? -1),
       host: '0.0.0.0',
       registryConfig: REGISTRY_CONFIG,
+      registryCaSource: REGISTRY_CA_SOURCE,
+      dockerCertsDir: DOCKER_CERTS_DIR,
       shimDir: '/usr/local/lib/sandbox/bin',
       docker: {
         binary: 'dockerd',

@@ -69,6 +69,11 @@ function main(): void {
         maxTunnels: config.tunnels.total,
         buildHosts: hosts('build'),
         runtimeHosts: hosts('runtime'),
+        passthrough: Object.fromEntries(
+          [...config.policy.passthrough]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([host, to]) => [host, `${to.host}:${to.port}`]),
+        ),
       });
       return;
     }

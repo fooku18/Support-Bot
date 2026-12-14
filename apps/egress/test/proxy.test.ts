@@ -660,6 +660,159 @@ describe('CONNECT proxy, sandbox mode', () => {
     ]);
   });
 
+  describe('passthrough', () => {
+    const PASSTHROUGH_ENV: Record<string, string> = {
+      ...SANDBOX_ENV,
+      EGRESS_CONNECT_PASSTHROUGH: 'registry.npmjs.org=registry-proxy.tools.svc:8443',
+    };
+    const passthroughPolicy = () => sandboxPolicyFromEnv((n) => PASSTHROUGH_ENV[n]);
+
+    it('splices the mapped host to its upstream without touching the bytes; other hosts as before', async () => {
+      const target = await echoServer();
+      const resolved: string[] = [];
+      const dialed: string[] = [];
+      const { port, lines } = await sandboxProxy({
+        policy: passthroughPolicy(),
+        resolve: async (host) => {
+          resolved.push(host);
+          return host === 'registry-proxy.tools.svc' ? ['10.43.0.7'] : ['93.184.216.34'];
+        },
+        dial: (address, upstreamPort, timeout) => {
+          dialed.push(`${address}:${upstreamPort}`);
+          return defaultDial('127.0.0.1', target, timeout);
+        },
+      });
+      for (const host of ['registry.npmjs.org', 'shop.example.com']) {
+        const client = await connect(port);
+        client.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
+        expect(await read(client)).toBe('HTTP/1.1 200 Connection Established\r\n\r\n');
+        // A TLS ClientHello's first bytes pass unchanged: the proxy never terminates TLS.
+        const hello = Buffer.from([0x16, 0x03, 0x01, 0x02, 0x00, 0x01]);
+        client.write(hello);
+        const echoed = await new Promise<Buffer>((r) => client.once('data', r));
+        expect(echoed.equals(hello)).toBe(true);
+        client.destroy();
+        await closed(client);
+      }
+      expect(resolved).toEqual(['registry-proxy.tools.svc', 'shop.example.com']);
+      expect(dialed).toEqual(['10.43.0.7:8443', '93.184.216.34:443']);
+      const allowed = lines.filter((l) => l.event === 'allowed');
+      expect(allowed[0]).toMatchObject({
+        host: 'registry.npmjs.org',
+        port: 443,
+        list: 'build',
+        via: 'registry-proxy.tools.svc:8443',
+      });
+      expect(allowed[1]).not.toHaveProperty('via');
+      expect(
+        lines.find((l) => l.event === 'open' && l.host === 'registry.npmjs.org'),
+      ).toMatchObject({ via: 'registry-proxy.tools.svc:8443' });
+    });
+
+    it('dials an IPv4 upstream without a lookup', async () => {
+      const IPV4_ENV: Record<string, string> = {
+        ...SANDBOX_ENV,
+        EGRESS_CONNECT_PASSTHROUGH: 'registry.npmjs.org=10.43.0.9:8443',
+      };
+      const target = await echoServer();
+      const dialed: string[] = [];
+      const { port } = await sandboxProxy({
+        policy: sandboxPolicyFromEnv((n) => IPV4_ENV[n]),
+        resolve: async () => {
+          throw new Error('must not resolve');
+        },
+        dial: (address, upstreamPort, timeout) => {
+          dialed.push(`${address}:${upstreamPort}`);
+          return defaultDial('127.0.0.1', target, timeout);
+        },
+      });
+      const client = await connect(port);
+      client.write('CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n');
+      expect(await read(client)).toBe('HTTP/1.1 200 Connection Established\r\n\r\n');
+      client.destroy();
+      expect(dialed).toEqual(['10.43.0.9:8443']);
+    });
+
+    it('keeps requiring port 443 from the client', async () => {
+      const { port, lines } = await sandboxProxy({
+        policy: passthroughPolicy(),
+        dial: () => Promise.reject(new Error('must not dial')),
+      });
+      for (const target of ['registry.npmjs.org:8443', 'registry.npmjs.org:80']) {
+        const client = await connect(port);
+        client.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`);
+        expect(await read(client)).toMatch(
+          /^HTTP\/1\.1 403 Forbidden [^]*only port 443 is allowed\n$/,
+        );
+      }
+      expect(lines.map((l) => l.reason)).toEqual(['port', 'port']);
+    });
+
+    it.each([
+      [
+        'an upstream that does not resolve',
+        { resolve: async () => [] },
+        'the host does not resolve',
+      ],
+      [
+        'an upstream that refuses',
+        { dial: () => Promise.reject(new Error('connect ECONNREFUSED')) },
+        'the host is unreachable',
+      ],
+      [
+        'an upstream that times out',
+        { dial: () => Promise.reject(new Error('connect timeout')) },
+        'the host is unreachable',
+      ],
+    ])(
+      'fails closed with 502 on %s and never dials the host itself',
+      async (_what, failure, body) => {
+        const dialed: string[] = [];
+        const resolved: string[] = [];
+        const { port, lines } = await sandboxProxy({
+          policy: passthroughPolicy(),
+          resolve: async (host) => {
+            resolved.push(host);
+            return ['10.43.0.7'];
+          },
+          dial: (address, upstreamPort) => {
+            dialed.push(`${address}:${upstreamPort}`);
+            return Promise.reject(new Error('connect ECONNREFUSED'));
+          },
+          ...failure,
+        });
+        const client = await connect(port);
+        client.write('CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n');
+        const answer = await read(client);
+        expect(answer).toMatch(
+          /^HTTP\/1\.1 502 Bad Gateway \(egress failed registry\.npmjs\.org:443\)/,
+        );
+        expect(answer).toContain(`${body}\n`);
+        expect(resolved).not.toContain('registry.npmjs.org');
+        expect(dialed.every((d) => d.endsWith(':8443'))).toBe(true);
+        expect(lines.at(-1)).toMatchObject({
+          event: 'denied',
+          status: 502,
+          host: 'registry.npmjs.org',
+          via: 'registry-proxy.tools.svc:8443',
+        });
+      },
+    );
+
+    it('refuses an upstream on a local or metadata address', async () => {
+      const { port } = await sandboxProxy({
+        policy: passthroughPolicy(),
+        resolve: async () => ['127.0.0.1'],
+        dial: () => Promise.reject(new Error('must not dial')),
+      });
+      const client = await connect(port);
+      client.write('CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n');
+      expect(await read(client)).toMatch(
+        /^HTTP\/1\.1 403 [^]*the host resolves to a refused address/,
+      );
+    });
+  });
+
   async function limitedProxy(overrides: Partial<Parameters<typeof createProxyServer>[0]> = {}) {
     const target = await echoServer();
     const clients = new Map<number, string>();

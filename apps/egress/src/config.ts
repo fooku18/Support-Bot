@@ -9,6 +9,9 @@
  *   refuses startup. `EGRESS_MAX_TUNNELS_PER_CLIENT` (default 256) limits
  *   the open tunnels of one client address (one sandbox), `EGRESS_MAX_TUNNELS`
  *   (default 1024) all of them; an invalid value takes the default.
+ *   `EGRESS_CONNECT_PASSTHROUGH` splices admitted hosts to fixed upstreams
+ *   (policy.ts); an invalid entry refuses startup, and so does the setting
+ *   without the sandbox mode.
  * - Any other `EGRESS_MODE` refuses startup.
  */
 
@@ -51,12 +54,15 @@ function strictPort(raw: string | undefined, name: string): number {
 /** Throws with the refusal reason when the proxy must not start. */
 export function egressConfigFromEnv(get: PolicyEnv): EgressConfig {
   const mode = (get('EGRESS_MODE') ?? '').trim();
-  if (mode.length === 0)
+  if (mode.length === 0) {
+    if ((get('EGRESS_CONNECT_PASSTHROUGH') ?? '').trim().length > 0)
+      throw new Error('EGRESS_CONNECT_PASSTHROUGH needs EGRESS_MODE=sandbox');
     return {
       mode: 'subnet',
       policy: policyFromEnv(get),
       port: positiveIntOr(get('EGRESS_PROXY_PORT'), DEFAULT_PROXY_PORT, 65535),
     };
+  }
   if (mode !== 'sandbox') {
     const shown = /^[a-z0-9-]{1,32}$/i.test(mode) ? ` "${mode}"` : '';
     throw new Error(`EGRESS_MODE: unknown mode${shown}; expected sandbox or unset`);

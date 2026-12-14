@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import zlib from 'node:zlib';
 import { generateComposeOverride } from '../../../apps/agent/src/domain/sandbox/compose-override.js';
 import {
   DaemonClient,
@@ -61,6 +62,9 @@ const CAPABILITIES = [
   'SYS_PTRACE',
 ];
 const META_DB = 'docker/containerd/daemon/io.containerd.metadata.v1.bolt/meta.db';
+const REGISTRY_HOST = 'registry.example.test';
+const REGISTRY_ALIAS = 'contract-registry';
+const REGISTRY_IMAGE = `${REGISTRY_HOST}/team/app/hello:1`;
 const READY_MS = 240_000;
 const GIT_IMAGE = 'contract/git:1';
 
@@ -394,21 +398,64 @@ async function check(
 }
 
 // The CONNECT proxy: logs each request line and refuses it with its own 403,
-// so a client that reached it fails in a recognizable way. No route out.
+// so a client that reached it fails in a recognizable way. No route out. The
+// one exception is the synthetic registry's name, which it splices to the
+// registry stand-in without looking into the tunnel, as the egress proxy's
+// passthrough does for the registry proxy.
 const PROXY_SCRIPT = `
 const net = require('node:net');
 net.createServer((socket) => {
-  let head = '';
-  socket.setEncoding('latin1');
+  let head = Buffer.alloc(0);
   socket.on('error', () => {});
-  socket.on('data', (chunk) => {
-    head += chunk;
-    if (!head.includes('\\r\\n\\r\\n')) return;
-    const [method, target] = head.split(' ');
+  const onData = (chunk) => {
+    head = Buffer.concat([head, chunk]);
+    const end = head.indexOf('\\r\\n\\r\\n');
+    if (end < 0) return;
+    socket.off('data', onData);
+    socket.pause();
+    const [method, target] = head.subarray(0, end).toString('latin1').split(' ');
     console.log(JSON.stringify({ method, target }));
+    if (method === 'CONNECT' && target === '${REGISTRY_HOST}:443') {
+      const upstream = net.connect(8443, '${REGISTRY_ALIAS}', () => {
+        socket.write('HTTP/1.1 200 Connection Established\\r\\n\\r\\n');
+        upstream.write(head.subarray(end + 4));
+        socket.pipe(upstream);
+        upstream.pipe(socket);
+      });
+      upstream.on('error', () => socket.destroy());
+      socket.on('close', () => upstream.destroy());
+      return;
+    }
     socket.end('HTTP/1.1 403 Forbidden (contract proxy denied ' + target + ')\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n');
-  });
+  };
+  socket.on('data', onData);
 }).listen(3128, '0.0.0.0', () => console.log(JSON.stringify({ listening: 3128 })));
+`;
+
+// A pull-only registry stand-in for one image under the synthetic registry
+// name, with a leaf from the contract's disposable CA: what dockerd sees
+// behind the registry proxy. It logs each request and whether it carried
+// credentials.
+const REGISTRY_SCRIPT = `
+const fs = require('node:fs');
+const https = require('node:https');
+const dir = '/registry';
+const manifest = fs.readFileSync(dir + '/manifest.json');
+const manifestDigest = fs.readFileSync(dir + '/manifest.digest', 'utf8').trim();
+https.createServer({ cert: fs.readFileSync(dir + '/leaf.crt'), key: fs.readFileSync(dir + '/leaf.key') }, (req, res) => {
+  console.log(JSON.stringify({ method: req.method, path: req.url, credentials: Boolean(req.headers.authorization || req.headers.cookie) }));
+  const m = /^\\/v2\\/team\\/app\\/hello\\/(manifests|blobs)\\/([^/]+)$/.exec(req.url);
+  if (m && m[1] === 'manifests' && (m[2] === '1' || m[2] === manifestDigest)) {
+    res.writeHead(200, { 'content-type': 'application/vnd.oci.image.manifest.v1+json', 'content-length': manifest.length, 'docker-content-digest': manifestDigest });
+    return res.end(req.method === 'HEAD' ? undefined : manifest);
+  }
+  if (m && m[1] === 'blobs' && /^sha256:[a-f0-9]{64}$/.test(m[2]) && fs.existsSync(dir + '/blobs/' + m[2])) {
+    const blob = fs.readFileSync(dir + '/blobs/' + m[2]);
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': blob.length, 'docker-content-digest': m[2] });
+    return res.end(req.method === 'HEAD' ? undefined : blob);
+  }
+  res.writeHead(req.url === '/v2/' ? 200 : 404, { 'content-type': 'application/json' }).end('{}');
+}).listen(8443, '0.0.0.0', () => console.log(JSON.stringify({ listening: 8443 })));
 `;
 
 // Builds a minimal image from the sandbox's own git (with git-remote-https,
@@ -843,6 +890,98 @@ async function main(): Promise<void> {
 
   // sandbox-check --develop's own parts, offline: its image script, its
   // fixture stack through the generated override, a clone in its image.
+  await check(
+    'registry proxy CA: installed for dockerd, no login, a cold pull through it',
+    async () => {
+      const registry = registryFixture();
+      const standIn = `${prefix}-registry`;
+      created.containers.add(standIn);
+      dockerOk([
+        'run',
+        '--detach',
+        '--name',
+        standIn,
+        '--network',
+        created.network,
+        '--network-alias',
+        REGISTRY_ALIAS,
+        '--cap-drop',
+        'ALL',
+        '--user',
+        '1000:1000',
+        '--mount',
+        `type=bind,src=${registry.dir},dst=/registry,readonly`,
+        '--entrypoint',
+        'node',
+        image,
+        '-e',
+        REGISTRY_SCRIPT,
+      ]);
+      await eventually('the registry stand-in to listen', () =>
+        logs(standIn).includes('"listening":8443') ? true : undefined,
+      );
+      // Without the CA the same pull fails on the certificate.
+      const untrusted = await client.exec({
+        command: `docker pull ${REGISTRY_IMAGE}`,
+        timeoutMs: 120_000,
+      });
+      expect(untrusted.exitCode !== 0, 'a pull without the CA succeeded');
+      expect(
+        /x509|certificate/i.test(untrusted.output),
+        `no certificate error: ${tail(untrusted.output)}`,
+      );
+
+      const trusted = `${prefix}-trusted`;
+      createSandbox(trusted, `${prefix}-trusted-workspace`, [
+        '--mount',
+        `type=bind,src=${registry.certs},dst=/etc/sandbox/certs.d,readonly`,
+        '--mount',
+        `type=bind,src=${registry.login},dst=/etc/sandbox/docker/config.json,readonly`,
+      ]);
+      const trustedClient = await ready(trusted);
+      expect(
+        logs(trusted).includes(
+          `"event":"registry-trust","caHosts":["${REGISTRY_HOST}"],"registryConfig":"skipped"`,
+        ),
+        'no registry-trust line',
+      );
+      equal(
+        await sh(trustedClient, `stat -c '%u:%g %a' /etc/docker/certs.d/${REGISTRY_HOST}/ca.crt`),
+        '0:0 644',
+        'installed CA',
+      );
+      equal(
+        await sh(
+          trustedClient,
+          `node -p 'Object.keys(JSON.parse(require("node:fs").readFileSync(process.env.DOCKER_CONFIG + "/config.json", "utf8"))).join(",")'`,
+        ),
+        'proxies',
+        'command Docker config',
+      );
+      const before = logs(standIn).length;
+      await sh(
+        trustedClient,
+        `docker pull ${REGISTRY_IMAGE} && docker image inspect ${REGISTRY_IMAGE} >/dev/null`,
+        {
+          timeoutMs: 180_000,
+        },
+      );
+      const requests = logs(standIn)
+        .slice(before)
+        .split('\n')
+        .filter((line) => line.startsWith('{"method"'))
+        .map((line) => JSON.parse(line) as { method: string; path: string; credentials: boolean });
+      expect(requests.length >= 3, `the stand-in saw ${requests.length} requests`);
+      expect(
+        requests.every((r) => !r.credentials),
+        'a request carried credentials',
+      );
+      return requests
+        .map((r) => `${r.method} ${r.path.replace(/sha256:[a-f0-9]{64}/, 'sha256:…')}`)
+        .join(', ');
+    },
+  );
+
   await check('develop: the check image, its stack by service name, a clone in it', async () => {
     const tag = 'contract/develop:1';
     await sh(client, DEVELOP_IMAGE_SCRIPT, {
@@ -1334,6 +1473,140 @@ async function tmpIsTheClaims(client: DaemonClient): Promise<void> {
     client,
     `echo ${marker} > /tmp/${marker} && test "$(cat /workspace/.tmp/${marker})" = ${marker} && rm /workspace/.tmp/${marker}`,
   );
+}
+
+/** One tar entry (a regular file) and the end-of-archive blocks. */
+function tarFile(name: string, content: Buffer): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 100, 'utf8');
+  header.write('0000644\0', 100, 8, 'ascii');
+  header.write('0000000\0', 108, 8, 'ascii');
+  header.write('0000000\0', 116, 8, 'ascii');
+  header.write(`${content.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
+  header.write('00000000000\0', 136, 12, 'ascii');
+  header.write('        ', 148, 8, 'ascii');
+  header.write('0', 156, 1, 'ascii');
+  header.write('ustar\0', 257, 6, 'ascii');
+  header.write('00', 263, 2, 'ascii');
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
+  const padding = Buffer.alloc((512 - (content.length % 512)) % 512);
+  return Buffer.concat([header, content, padding, Buffer.alloc(1024)]);
+}
+
+function sha256(content: Buffer | string): string {
+  return `sha256:${crypto.createHash('sha256').update(content).digest('hex')}`;
+}
+
+/**
+ * The registry check's disposable material in the scratch directory: a CA
+ * and a leaf for the synthetic registry name (openssl), the CA mount as the
+ * deployment would lay it out, a synthetic registry login, and one image
+ * (manifest, config and a one-file layer) for the stand-in to serve.
+ */
+function registryFixture(): { dir: string; certs: string; login: string } {
+  const dir = path.join(scratch, 'registry');
+  fs.mkdirSync(path.join(dir, 'blobs'), { recursive: true });
+  const openssl = (args: string[]) => {
+    const result = spawnSync('openssl', args, { cwd: dir, encoding: 'utf8' });
+    if (result.status !== 0) throw new Error(`openssl ${args[0]}: ${tail(result.stderr)}`);
+  };
+  const ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes'];
+  openssl([
+    'req',
+    '-x509',
+    ...ec,
+    '-keyout',
+    'ca.key',
+    '-out',
+    'ca.crt',
+    '-days',
+    '1',
+    '-subj',
+    '/CN=contract registry CA',
+    '-addext',
+    'basicConstraints=critical,CA:TRUE',
+    '-addext',
+    'keyUsage=critical,keyCertSign',
+    '-addext',
+    `nameConstraints=critical,permitted;DNS:${REGISTRY_HOST}`,
+  ]);
+  openssl(['req', ...ec, '-keyout', 'leaf.key', '-out', 'leaf.csr', '-subj', '/CN=leaf']);
+  fs.writeFileSync(
+    path.join(dir, 'leaf.ext'),
+    `basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:${REGISTRY_HOST}\n`,
+  );
+  openssl([
+    'x509',
+    '-req',
+    '-in',
+    'leaf.csr',
+    '-CA',
+    'ca.crt',
+    '-CAkey',
+    'ca.key',
+    '-CAcreateserial',
+    '-days',
+    '1',
+    '-extfile',
+    'leaf.ext',
+    '-out',
+    'leaf.crt',
+  ]);
+  fs.rmSync(path.join(dir, 'ca.key'));
+  const certs = path.join(scratch, 'certs.d');
+  fs.mkdirSync(path.join(certs, REGISTRY_HOST), { recursive: true });
+  fs.copyFileSync(path.join(dir, 'ca.crt'), path.join(certs, REGISTRY_HOST, 'ca.crt'));
+  const login = path.join(scratch, 'registry-login.json');
+  fs.writeFileSync(
+    login,
+    JSON.stringify({
+      auths: { [REGISTRY_HOST]: { auth: Buffer.from(`contract:${token}`).toString('base64') } },
+    }),
+  );
+  const layerTar = tarFile('hello.txt', Buffer.from('contract-registry\n'));
+  const layer = zlib.gzipSync(layerTar);
+  const config = Buffer.from(
+    JSON.stringify({
+      architecture: os.arch() === 'arm64' ? 'arm64' : 'amd64',
+      os: 'linux',
+      config: {},
+      rootfs: { type: 'layers', diff_ids: [sha256(layerTar)] },
+    }),
+  );
+  const manifest = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 2,
+      mediaType: 'application/vnd.oci.image.manifest.v1+json',
+      config: {
+        mediaType: 'application/vnd.oci.image.config.v1+json',
+        digest: sha256(config),
+        size: config.length,
+      },
+      layers: [
+        {
+          mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip',
+          digest: sha256(layer),
+          size: layer.length,
+        },
+      ],
+    }),
+  );
+  for (const blob of [config, layer]) fs.writeFileSync(path.join(dir, 'blobs', sha256(blob)), blob);
+  fs.writeFileSync(path.join(dir, 'manifest.json'), manifest);
+  fs.writeFileSync(path.join(dir, 'manifest.digest'), sha256(manifest));
+  // The stand-in runs as uid 1000 and reads its files through the bind mount.
+  const readable = (target: string): void => {
+    const directory = fs.statSync(target).isDirectory();
+    fs.chmodSync(target, directory ? 0o755 : 0o644);
+    if (directory) for (const name of fs.readdirSync(target)) readable(path.join(target, name));
+  };
+  fs.chmodSync(scratch, 0o755);
+  readable(dir);
+  readable(certs);
+  fs.chmodSync(login, 0o644);
+  return { dir, certs, login };
 }
 
 function shellQuote(text: string): string {

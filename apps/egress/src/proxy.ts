@@ -21,11 +21,17 @@
  * requests, and only port 443 is admitted anyway. Admitted hosts may resolve
  * to cluster-private addresses (a runtime host can be an in-cluster ingress);
  * only local interfaces and cloud metadata addresses are refused.
+ *
+ * A host with a passthrough (EGRESS_CONNECT_PASSTHROUGH) is admitted like any
+ * other, then spliced to its configured upstream instead of its own
+ * addresses; its lines carry `via: "<upstream>:<port>"`. An upstream that
+ * does not resolve or answer fails the CONNECT with 502: the proxy never
+ * falls back to the host's own addresses.
  */
 
 import { refusedModelAddress } from './generated/model-address.js';
 import http from 'node:http';
-import net from 'node:net';
+import net, { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { DEFAULT_TUNNELS_PER_CLIENT, DEFAULT_TUNNELS_TOTAL } from './config.js';
 import { isPrivateAddress, normalizeAddress } from './net.js';
@@ -310,8 +316,13 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       return;
     }
     const mode = 'mode' in decision ? decision.mode : 'pinned';
-    // Sandbox mode: the list that admitted the host, on every later line.
-    const listed: { list?: SandboxList } = 'list' in decision ? { list: decision.list } : {};
+    const passthrough = sandbox?.passthrough.get(host);
+    // Sandbox mode: the list that admitted the host (and the passthrough
+    // upstream), on every later line.
+    const listed: { list?: SandboxList; via?: string } = {
+      ...('list' in decision ? { list: decision.list } : {}),
+      ...(passthrough === undefined ? {} : { via: `${passthrough.host}:${passthrough.port}` }),
+    };
     if (sandbox !== null)
       log({ event: 'allowed', source, host, port, ...listed, client: clientAddress });
     const limit = overLimit(source, clientAddress);
@@ -334,7 +345,12 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       let code = 'empty';
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          addresses = await resolve(host);
+          addresses =
+            passthrough === undefined
+              ? await resolve(host)
+              : isIP(passthrough.host) !== 0
+                ? [passthrough.host]
+                : await resolve(passthrough.host);
           code = 'empty';
         } catch (err) {
           addresses = [];
@@ -357,17 +373,20 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       }
       let upstream: net.Socket | null = null;
       let lastError = 'connect failed';
+      const dialPort = passthrough?.port ?? port;
       for (const address of addresses) {
         if (clientSocket.destroyed) return;
         try {
-          upstream = await dial(address, port, connectTimeoutMs);
+          upstream = await dial(address, dialPort, connectTimeoutMs);
           break;
         } catch (err) {
           lastError = err instanceof Error ? err.message : String(err);
         }
       }
       if (upstream === null) {
-        refuse(clientSocket, lastError.includes('timeout') ? 504 : 502, source, {
+        // A passthrough fails closed with 502 whatever the cause.
+        const status = passthrough === undefined && lastError.includes('timeout') ? 504 : 502;
+        refuse(clientSocket, status, source, {
           reason: 'upstream',
           host,
           port,

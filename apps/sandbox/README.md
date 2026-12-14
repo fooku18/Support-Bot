@@ -71,10 +71,16 @@ answer 200 at once with NDJSON: a `{}` line every 15 s, then one final line,
 A deployment can set `GOPRIVATE` in the sandbox pod environment. The static
 Compose sandbox does not inherit it from the deployment environment.
 
-The mounted registry configuration `/etc/sandbox/docker/config.json`, if
-present, is copied to `/workspace/.home/.docker/config.json` (`DOCKER_CONFIG`,
-writable for the CLI plugins' state) with the Docker CLI `proxies` section
-added, so a plain `docker run` or `docker build` gets the proxy too.
+The daemon writes `/workspace/.home/.docker/config.json` (`DOCKER_CONFIG`,
+writable for the CLI plugins' state) with the Docker CLI `proxies` section,
+so a plain `docker run` or `docker build` gets the proxy too.
+
+Registry proxy CAs mounted at `/etc/sandbox/certs.d/<host>/ca.crt` are
+installed as `/etc/docker/certs.d/<host>/ca.crt` before `dockerd` starts
+([private registry images](../../docs/sandbox.md#private-registry-images)).
+With one installed, the mounted registry configuration is not copied.
+Without a CA, the mounted registry configuration
+`/etc/sandbox/docker/config.json`, if present, is copied into that file too.
 
 ## The workspace
 

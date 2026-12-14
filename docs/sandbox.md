@@ -35,12 +35,43 @@ flowchart LR
 
 The agent holds the application credentials and the master copy of the code
 (the [mirror](#mirror-and-resume)); the sandbox gets neither an application
-credential nor a service-account token ([the template](#the-template)). One
-exception: a registry configuration the deployment mounts at
+credential nor a service-account token ([the template](#the-template)). The
+deployment's NetworkPolicy decides what else the pod may reach.
+
+### Private registry images
+
+A sandbox pulls private images through the
+[registry proxy](kubernetes-runtime.md#registry-proxy), without any registry
+credential in the pod. Image references stay as the repositories have them:
+
+1. The deployment mounts the proxy's public CA read-only at
+   `/etc/sandbox/certs.d/<registry host>/ca.crt`. On every start, before
+   `dockerd`, the daemon installs it as
+   `/etc/docker/certs.d/<registry host>/ca.crt` (root, mode 0644). `dockerd`
+   and the BuildKit inside it read that directory: `docker pull`, Compose and
+   `docker build` with a private `FROM` trust the proxy for that one name. A
+   buildx builder of another driver (`docker-container`) does not.
+2. The sandbox egress proxy's
+   [passthrough](kubernetes-runtime.md#sandbox-egress-proxy) splices
+   `CONNECT <registry host>:443` to the registry proxy, which presents a leaf
+   for the registry's name, pulls with its own login and serves only the
+   allowed repositories.
+3. With a CA mounted, the daemon does not copy the registry configuration
+   (below) into the commands' Docker configuration, which then holds only
+   the CLI proxy settings. The daemon logs
+   `{"event":"registry-trust","caHosts":["<host>"],"registryConfig":"skipped"}`.
+
+The mount holds one directory per registry host (entries starting with `.`,
+such as a Kubernetes volume's own, are ignored), each with a `ca.crt` of PEM
+CA certificates only, at most 64 KiB. A mount without such an entry, an entry
+that is not a host name, or a `ca.crt` with anything but CA certificates (a
+key, a leaf) stops the start. Without the mount nothing changes.
+
+Without a CA, a registry configuration the deployment mounts at
 `/etc/sandbox/docker/config.json` is copied into the commands' `DOCKER_CONFIG`
 ([daemon settings](../apps/sandbox/README.md#settings)), so sandbox commands
-can read it. Mount only pull-only registry access there. The deployment's
-NetworkPolicy decides what else the pod may reach.
+can read it, print it or send it out through an allowed host. Mount only
+pull-only registry access there, and prefer the registry proxy.
 
 ## The daemon
 
@@ -165,7 +196,7 @@ It starts the image with exactly the 17 capabilities, not privileged,
 Docker's default seccomp profile, a named volume at `/workspace` and its
 `.tmp` at `/tmp` (as a template may mount the claim's `.tmp`; Docker's
 `volume-subpath` needs Engine 26 or later), a token and a CONNECT proxy (a
-container that logs and refuses every request; no internet). The health check must report `--revision` (default: the build's
+container that logs and refuses every request except the synthetic registry name of 9c; no internet). The health check must report `--revision` (default: the build's
 revision, or the image's revision label). The checks:
 
 1. the image's contents: no ssh client, uid and gid 1000, the tools and
@@ -206,6 +237,13 @@ revision, or the image's revision label). The checks:
    command and a Compose stack with a stored override work; with `.sandbox`
    handed to uid 1000 the next start exits 1 without listening, with
    `workspace-unsafe: …` in its termination message;
+   9c. the registry proxy CA: a pull from a synthetic registry under its own
+   name, spliced by the contract's proxy to a stand-in with a leaf from a
+   disposable name-constrained CA, fails on the certificate without the CA;
+   a second sandbox with the CA and a registry login mounted installs
+   `/etc/docker/certs.d/<host>/ca.crt` (root, 0644), logs the skipped login,
+   gives commands a Docker configuration with only `proxies`, and pulls the
+   image cold without sending any credential;
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
@@ -1871,7 +1909,7 @@ Besides the `SANDBOX_*` settings above (only `kubernetes-pods`):
 | `SANDBOX_CHECK_RUNTIME_URL`    | no       | `https://` URL of a runtime host (`EXECUTOR_EGRESS_RUNTIME_HOSTS`)                                 |
 | `SANDBOX_CHECK_DENIED_URLS`    | yes      | Comma-separated `http(s)://` URLs or `tcp://host:port` entries the sandbox must not reach directly |
 | `SANDBOX_CHECK_CLUSTER_URL`    | no       | `http(s)://` or `tcp://` address of an in-cluster service the sandbox must reach directly          |
-| `SANDBOX_CHECK_REGISTRY_IMAGE` | no       | An image to `docker pull` through the proxy with the mounted registry configuration                |
+| `SANDBOX_CHECK_REGISTRY_IMAGE` | no       | An image to `docker pull` through the proxy, with the registry proxy CA or the registry login      |
 | `SANDBOX_CHECK_NPM_REGISTRY`   | no       | `--develop`: `https://` registry `npm ci` uses instead of `registry.npmjs.org` (npm's default)     |
 | `SANDBOX_CHECK_ADMISSION`      | no       | `on` runs step 0, the cluster's admission proof; `off` (default) reports it `skipped`              |
 | `SUPPORT_AGENT_REVISION`       | no       | The runtime image's source commit, reported as `agentRevision` (`unknown` when unset)              |

@@ -12,7 +12,8 @@ case "$role" in
   admin-cli)
     case "${2:-}" in
       config-check)
-        # Each role's own startup validation: --role agent (default) or cli-runtime.
+        # Each role's own startup validation: --role agent (default), cli-runtime,
+        # mcp-egress or registry-proxy.
         check_role=agent
         previous=
         for argument in "$@"; do
@@ -24,7 +25,8 @@ case "$role" in
           agent) script=/app/apps/agent/dist/native/config-check.mjs ;;
           cli-runtime) script=/app/apps/tool-runtime/dist/config-check.js ;;
           mcp-egress) script=/app/apps/egress/dist/mcp-egress.js ;;
-          *) echo 'config-check: unknown role. Expected agent, cli-runtime or mcp-egress.' >&2; exit 64 ;;
+          registry-proxy) script=/app/apps/egress/dist/registry-proxy.js ;;
+          *) echo 'config-check: unknown role. Expected agent, cli-runtime, mcp-egress or registry-proxy.' >&2; exit 64 ;;
         esac
         consumed=2
         ;;
@@ -39,7 +41,8 @@ case "$role" in
   cli-runtime) script=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
   mcp-egress) script=/app/apps/egress/dist/mcp-egress.js ;;
   egress) script=/app/apps/egress/dist/index.js ;;
-  *) echo 'Unknown support-agent role. Expected agent, provision, upgrade, telemetry, admin, admin-cli, adapter, cli-runtime or egress.' >&2; exit 64 ;;
+  registry-proxy) script=/app/apps/egress/dist/registry-proxy.js ;;
+  *) echo 'Unknown support-agent role. Expected agent, provision, upgrade, telemetry, admin, admin-cli, adapter, cli-runtime, egress or registry-proxy.' >&2; exit 64 ;;
 esac
 shift "$consumed"
 if [ "$#" -eq 0 ]; then
