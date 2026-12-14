@@ -17,6 +17,9 @@ export function git(cwd: string, args: string[]): string {
     timeout: 30_000,
     env: fixtureGitEnv(),
   });
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
+  if (result.status !== 0)
+    throw new Error(
+      `git ${args.join(' ')}: ${result.stderr || result.error?.message || result.signal}`,
+    );
   return result.stdout.trim();
 }

@@ -33,7 +33,7 @@ import {
 } from '../../../src/domain/publication/publisher.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
 import { GIT_BROKER_NOT_SENT_MARKER } from '../../../src/contracts/git-broker.js';
-import { git } from '../../git-fixture.js';
+import { fixtureGitEnv, git } from '../../git-fixture.js';
 
 const BROKER_URL = 'http://cli-runtime.example.test:9877/git/ti_0123456789abcdef/g/p.git/';
 /** What git prints when the broker refuses the push's advertisement with its own 503. */
@@ -507,6 +507,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
         cwd: staging,
         encoding: 'buffer',
         timeout: 15000,
+        env: fixtureGitEnv(),
       });
       expect(Buffer.compare(Buffer.from(shown.stdout as Buffer), file.content)).toBe(0);
     }
@@ -560,6 +561,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       cwd: seed,
       input: stream,
       timeout: 60_000,
+      env: fixtureGitEnv(),
     });
     expect(imported.status).toBe(0);
     git(seed, ['push', '-q', 'origin', 'main']);
@@ -870,8 +872,11 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
     expect(git(staging, ['rev-parse', `${built.commit}^`])).toBe(baseCommit);
     // The clone's README, not the moved target's.
     expect(
-      spawnSync('git', ['show', `${built.commit}:README.md`], { cwd: staging, encoding: 'utf8' })
-        .stdout,
+      spawnSync('git', ['show', `${built.commit}:README.md`], {
+        cwd: staging,
+        encoding: 'utf8',
+        env: fixtureGitEnv(),
+      }).stdout,
     ).toBe('# test\n');
   });
 
