@@ -20,7 +20,7 @@ import {
   parseDeliveryMetadata,
   type DeliveryMetadata,
 } from '../../agent/src/domain/delivery/metadata.js';
-import { describePostError, slackErrorCode } from './slackerrors.js';
+import { describePostError, safeErrorSummary, slackErrorCode } from './slackerrors.js';
 import { dispatchedFetch } from './outbound.js';
 import {
   replyFallback,
@@ -483,19 +483,11 @@ export async function addReaction(
       name: args.name,
     });
   } catch (err) {
-    if (reactionAlreadyPresent(err)) {
+    if (slackErrorCode(err) === 'already_reacted') {
       return;
     }
     throw asSlackPostError(err);
   }
-}
-
-function reactionAlreadyPresent(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) {
-    return false;
-  }
-  const data = (err as { data?: { error?: unknown } }).data;
-  return data?.error === 'already_reacted';
 }
 
 export const RUN_STATUS_TYPE = 'support_agent_run_status';
@@ -696,7 +688,7 @@ export function asSlackPostError(err: unknown): SlackPostError {
   if (isAmbiguousNetworkError(err)) {
     return new SlackPostError({
       kind: 'ambiguous',
-      summary: `network outcome unknown: ${safeSummary(err)}`,
+      summary: `network outcome unknown: ${safeErrorSummary(err)}`,
     });
   }
   return new SlackPostError({ kind: 'definite', summary: describePostError(err) });
@@ -743,14 +735,6 @@ function isAmbiguousNetworkError(err: unknown): boolean {
       err.name === 'TimeoutError' ||
       /network|socket|ECONN|ETIMEDOUT|EAI_AGAIN|ECONNRESET/i.test(err.message))
   );
-}
-
-function safeSummary(err: unknown): string {
-  if (err instanceof Error) {
-    const message = err.message.length > 160 ? `${err.message.slice(0, 160)}...` : err.message;
-    return `${err.name}: ${message}`;
-  }
-  return 'unknown error';
 }
 
 function commandReceiptId(metadata: unknown): string | undefined {

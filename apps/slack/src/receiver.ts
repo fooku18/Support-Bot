@@ -5,6 +5,7 @@ import { SocketModeClient, LogLevel } from '@slack/socket-mode';
 import { decideMention, type MentionEvent } from './intake.js';
 import type { Installation, InstallationLookup } from './installations.js';
 import type { StageLogger } from './logger.js';
+import { safeErrorSummary } from './slackerrors.js';
 
 export interface EnvelopeArgs {
   type: string;
@@ -99,7 +100,7 @@ export function createSocketModeReceiver(deps: ReceiverDeps): ReceiverHandle {
   client.on('slack_event', (args: EnvelopeArgs) => {
     // Intentionally not awaited: the client dispatches events as they arrive.
     void handleEnvelope(args, deps).catch((err: unknown) => {
-      deps.log.error(`envelope processing failed: ${safeSummary(err)}`);
+      deps.log.error(`envelope processing failed: ${safeErrorSummary(err)}`);
     });
   });
   return {
@@ -190,7 +191,7 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
         await deps.joined(event as JoinEvent, eventId, installation);
       } catch (err) {
         deps.log.error(
-          `channel join not recorded; envelope not acknowledged event_id=${eventId ?? 'n/a'}: ${safeSummary(err)}`,
+          `channel join not recorded; envelope not acknowledged event_id=${eventId ?? 'n/a'}: ${safeErrorSummary(err)}`,
         );
         return;
       }
@@ -205,7 +206,7 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
           await deps.reply(event, eventId, installation);
         } catch (err) {
           deps.log.error(
-            `thread reply not recorded; envelope not acknowledged event_id=${eventId ?? 'n/a'}: ${safeSummary(err)}`,
+            `thread reply not recorded; envelope not acknowledged event_id=${eventId ?? 'n/a'}: ${safeErrorSummary(err)}`,
           );
           return;
         }
@@ -233,7 +234,7 @@ export async function handleEnvelope(args: EnvelopeArgs, deps: ReceiverDeps): Pr
     await args.ack();
   } catch (err) {
     deps.log.error(
-      `intake failed; envelope not acknowledged${retryNote} event_id=${eventId ?? 'n/a'}: ${safeSummary(err)}`,
+      `intake failed; envelope not acknowledged${retryNote} event_id=${eventId ?? 'n/a'}: ${safeErrorSummary(err)}`,
     );
   }
 }
@@ -257,14 +258,6 @@ function resolveInstallation(
   return undefined;
 }
 
-function safeSummary(err: unknown): string {
-  if (err instanceof Error) {
-    const message = err.message.length > 200 ? `${err.message.slice(0, 200)}...` : err.message;
-    return `${err.name}: ${message}`;
-  }
-  return 'unknown error';
-}
-
 export interface LifecycleLogger {
   connected(): void;
   reconnecting(): void;
@@ -284,6 +277,6 @@ export function createLifecycleLogger(
         log.warn('disconnected from Slack Socket Mode (auto-reconnect active)');
       }
     },
-    error: (err) => log.error(`socket error: ${safeSummary(err)}`),
+    error: (err) => log.error(`socket error: ${safeErrorSummary(err)}`),
   };
 }
