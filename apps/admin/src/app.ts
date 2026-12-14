@@ -1934,13 +1934,7 @@ export function createApp(deps: AppDeps): AdminApp {
             });
             back(`${skillsPath}/${skill.id}`, 'ok', `Skill ${skill.slug} created.`);
           } catch (err) {
-            if (!(
-              err instanceof StoreError ||
-              err instanceof CompileError ||
-              err instanceof SkillError
-            )) {
-              throw err;
-            }
+            if (!(err instanceof StoreError || err instanceof CompileError)) throw err;
             if (err instanceof StoreError && err.status >= 500) throw err;
             flash(session, 'err', err.message);
             htmlPage(
@@ -1960,7 +1954,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 },
                 channel,
               ),
-              err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
+              err instanceof StoreError ? err.status : 409,
             );
           }
           return;
@@ -2011,13 +2005,7 @@ export function createApp(deps: AppDeps): AdminApp {
             });
             back(`${skillsPath}/${skillId}`, 'ok', `Skill ${skill.slug} saved.`);
           } catch (err) {
-            if (!(
-              err instanceof StoreError ||
-              err instanceof CompileError ||
-              err instanceof SkillError
-            )) {
-              throw err;
-            }
+            if (!(err instanceof StoreError || err instanceof CompileError)) throw err;
             if (err instanceof StoreError && (err.status >= 500 || err.status === 404)) throw err;
             const current = await store.skills.get(teamId, skillId);
             flash(session, 'err', err.message);
@@ -2045,7 +2033,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 },
                 await skillChannel(current.channelId),
               ),
-              err instanceof StoreError ? err.status : err instanceof CompileError ? 409 : 400,
+              err instanceof StoreError ? err.status : 409,
             );
           }
           return;

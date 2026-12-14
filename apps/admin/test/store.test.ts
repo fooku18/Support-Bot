@@ -155,7 +155,10 @@ describe('admin store channel settings', () => {
         'T0TEAM1',
         'C0CHAN1',
         await fingerprint(store),
-        { autoReplies: !(await store.autoReplies('T0TEAM1', 'C0CHAN1')), model: 'retired' },
+        {
+          autoReplies: !(await store.channelSettings('T0TEAM1', 'C0CHAN1')).autoReplies,
+          model: 'retired',
+        },
         allowed,
       );
       expect(result.changed).toBe(true);
@@ -219,7 +222,7 @@ describe('admin store channel settings', () => {
     await store.deleteInstallation('test', 'T0TEAM1');
     expect(await store.all('SELECT * FROM channel_reply_settings')).toEqual([]);
     await configure(store);
-    expect(await store.autoReplies('T0TEAM1', 'C0CHAN1')).toBe(true);
+    expect((await store.channelSettings('T0TEAM1', 'C0CHAN1')).autoReplies).toBe(true);
     await store.close();
   });
 });

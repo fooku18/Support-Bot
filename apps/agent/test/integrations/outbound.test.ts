@@ -8,7 +8,6 @@ import {
   egressProxyUrlFromEnv,
   egressProxyUrlProblem,
   modelFetch,
-  outboundProxyUrl,
   proxiedHost,
   toolFetch,
 } from '../../src/infrastructure/outbound.js';
@@ -190,15 +189,13 @@ describe('EGRESS_PROXY_URL', () => {
 });
 
 describe('configureOutbound', () => {
-  it('installs the routing dispatcher only with a proxy and remembers the URL', () => {
+  it('installs the routing dispatcher only with a proxy', () => {
     expect(configureOutbound(undefined)).toBeUndefined();
     expect(getGlobalDispatcher()).toBe(original);
-    expect(outboundProxyUrl()).toBeUndefined();
     const proxyEnvironment = [process.env.HTTPS_PROXY, process.env.https_proxy];
     const dispatcher = configureOutbound('http://egress:3128');
     expect(dispatcher).toBeInstanceOf(RoutingDispatcher);
     expect(getGlobalDispatcher()).toBe(dispatcher);
-    expect(outboundProxyUrl()).toBe('http://egress:3128');
     expect([process.env.HTTPS_PROXY, process.env.https_proxy]).toEqual(proxyEnvironment);
   });
 });

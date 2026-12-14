@@ -1,9 +1,6 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import {
-  GITLAB_READ_OPERATIONS,
-  isGitlabOperationName,
-} from '../../integrations/gitlab/gitlab-operations.js';
+import { isGitlabOperationName } from '../../integrations/gitlab/gitlab-operations.js';
 import { nativeOperationCapability } from './discovery.js';
 import {
   createServiceToolDefinitions,
@@ -18,8 +15,6 @@ import type { WebAccessIdentity } from '../agents/shared.js';
 import type { WebLookupTaintMode } from '../../application/web-access.js';
 import { frameworkRunId } from '../run-identity.js';
 import type { EffectiveToolName } from '../../integrations/tools/tool-profile.js';
-import { OPTIMIZELY_TOOLS } from '../../integrations/optimizely/optimizely-operations.js';
-import { OPSGENIE_TOOLS } from '../../integrations/opsgenie/opsgenie-operations.js';
 
 // Keep the broker's structured result for scripts. When the model text embeds
 // that JSON, store only the surrounding header and warnings alongside it.
@@ -79,21 +74,6 @@ export function createReadServiceTools(options: {
     check(identity: WebAccessIdentity): WebFetchCheck;
   };
 }) {
-  const allowed = new Set<string>([
-    ...GITLAB_READ_OPERATIONS,
-    ...(options.catalog.atlassianOperations ?? []),
-    'datadog_describe_tools',
-    'datadog_call',
-    'cloudflare_graphql',
-    'cloudflare_get',
-    'slack_get_user',
-    'slack_lookup_user_by_email',
-    'web_fetch',
-    ...Object.values(OPTIMIZELY_TOOLS),
-    ...Object.values(OPSGENIE_TOOLS),
-    ...(options.catalog.slackMessages ? ['slack_read_message', 'slack_channel_threads'] : []),
-    ...(options.catalog.slackSearch ? ['slack_search_messages'] : []),
-  ]);
   // The shared catalog closes over method references; unselected workspace/write
   // handlers are never exposed or executed. No new schema facade or transport.
   const definitions = createServiceToolDefinitions(
@@ -108,10 +88,11 @@ export function createReadServiceTools(options: {
     options.enabled,
     {
       ...options.catalog,
+      atlassianOperations: options.catalog.atlassianOperations ?? [],
       // Without the policy every URL is refused, as in `enforce`.
       webFetchProvenance: (options.webAccess?.mode ?? 'enforce') === 'enforce',
     },
-  ).filter((d) => allowed.has(d.name));
+  );
   const webFetch = async (
     args: { url?: unknown; question?: unknown },
     context: Parameters<NonNullable<ReturnType<typeof createTool>['execute']>>[1] | undefined,

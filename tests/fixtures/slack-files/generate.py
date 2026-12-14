@@ -10,8 +10,8 @@ font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', 36)
 for name, text in [('panel', 'Sensor: KESTREL\nPressure: 73 kPa\nStatus: AMBER'), ('scan', 'Archive ledger\nLot: MARIGOLD\nUnits received: 417')]:
     im = Image.new('RGB', (900, 360), 'white')
     ImageDraw.Draw(im).multiline_text((40, 45), text, font=font, fill='black', spacing=20)
-    im.save(root / (name + '.png'))
     if name == 'scan': im.save(root / 'scanned.pdf', 'PDF', resolution=100)
+    else: im.save(root / (name + '.png'))
 with tempfile.TemporaryDirectory() as tmp:
     im = Image.new('RGB', (640, 240), 'white'); ImageDraw.Draw(im).multiline_text((40, 50), 'Door panel\nGate code: OSPREY-63', font=font, fill='black', spacing=20); im.save(tmp + '/frame.png')
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-loop', '1', '-framerate', '1', '-i', tmp + '/frame.png', '-t', '3', '-c:v', 'libx264', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', '-bsf:v', 'filter_units=remove_types=6', '-fflags', '+bitexact', '-map_metadata', '-1', '-movflags', '+faststart', str(root / 'gate.mp4')], check=True)
@@ -36,8 +36,3 @@ owner = rc4(hashlib.md5(b'owner' + pad[:27]).digest()[:5], pad)
 key = hashlib.md5(pad + owner + (-4).to_bytes(4, 'little', signed=True) + doc_id).digest()[:5]
 sealed = rc4(hashlib.md5(key + (5).to_bytes(3, 'little') + bytes(2)).digest()[:10], b'BT /F1 24 Tf 40 160 Td (Sealed record: OPAL-317) Tj ET')
 (root / 'encrypted.pdf').write_bytes(pdf(sealed, [b'<< /Filter /Standard /V 1 /R 2 /O <'+owner.hex().encode()+b'> /U <'+rc4(key, pad).hex().encode()+b'> /P -4 >>'], b' /Encrypt 6 0 R /ID [<'+doc_id.hex().encode()+b'> <'+doc_id.hex().encode()+b'>]'))
-(root / 'events.log').write_text(''.join('event %05d healthy\n' % n if n != 731 else 'event 00731 anomaly beacon CEDAR-418\n' for n in range(1, 15001)))
-(root / 'small.log').write_text('boot complete\ncalibration marker JUNIPER-246\nshutdown clean\n')
-(root / 'readings.csv').write_text('group,units\nnorth,17\nsouth,23\neast,31\nwest,11\n')
-(root / 'malformed.csv').write_text('group,units\nnorth,"unterminated\n')
-(root / 'unsafe.csv').write_text('label,value\nformula,=1+1\nnormal,42\n')

@@ -18,7 +18,6 @@ import {
   isCheckCommand,
   readCheckouts,
   verificationReadiness,
-  verificationSummary,
   type CheckoutRecord,
   type CommandExecutor,
   type VerificationRecord,
@@ -165,14 +164,10 @@ describe('commands and verification records', () => {
       supersededBy: { command: 'true', reason: replaces.reason },
     });
     expect(verificationReadiness(fixed, await digestOf()).ready).toBe(true);
-    expect(verificationSummary([fixed], new Map([[SLUG, await digestOf()]])).status).toBe('passed');
     // An edit after verification makes it stale.
     fs.writeFileSync(path.join(dir, 'hello'), 'edited again\n');
     expect(verificationReadiness(fixed, await digestOf()).detail).toMatch(
       /passed on an older tree/,
-    );
-    expect(verificationSummary([fixed], new Map([[SLUG, await digestOf()]])).status).toBe(
-      'not_run',
     );
   });
 
@@ -311,9 +306,6 @@ describe('commands and verification records', () => {
     );
     const record = readCheckouts(paths)[0]!;
     expect(verificationReadiness(record, await digestOf()).ready).toBe(true);
-    expect(verificationSummary([record], new Map([[SLUG, await digestOf()]])).status).toBe(
-      'passed',
-    );
     fs.appendFileSync(path.join(paths.checkouts, SLUG, 'hello'), 'changed\n');
     expect(verificationReadiness(record, await digestOf()).detail).toMatch(
       /`false` failed \(declared pre-existing on an older tree: re-run it\)/,

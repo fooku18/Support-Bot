@@ -13,7 +13,6 @@ import { boundOutput } from '../tools/adapter-support.js';
  */
 import {
   McpSession,
-  guardedMcpFetch,
   type McpCatalogTool,
   type McpErrorCategory,
   type McpFetch,
@@ -118,14 +117,6 @@ export const DATADOG_PROFILE: McpProfile = {
   classifyRefusal: classifyDatadogToolRefusal,
   permissionHint: datadogPermissionHint,
 };
-
-export function guardedDatadogFetch(
-  endpoint: string,
-  token: string,
-  options: { maxBytes?: number; fetchImpl?: McpFetch } = {},
-): (input: string | URL, init?: RequestInit) => Promise<Response> {
-  return guardedMcpFetch(endpoint, token, { ...options, allowQuery: true, label: 'Datadog' });
-}
 
 const MAX_DESCRIPTION_CHARS = 2000;
 const MAX_SCHEMA_BYTES = 32_000;

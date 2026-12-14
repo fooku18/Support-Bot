@@ -84,10 +84,9 @@ import { startNativeAgentServer } from '../../../apps/agent/src/application/serv
 import {
   createNativeAgentAdapter,
   nativeAgentSender,
-  nativeAgentIntake,
 } from '../../../apps/slack/src/native-agents.js';
 import { createSlackClient } from '../../../apps/slack/src/slackclient.js';
-import { handleEnvelope } from '../../../apps/slack/src/receiver.js';
+import { handleEnvelope, type ReceiverDeps } from '../../../apps/slack/src/receiver.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
 import { gitlabViaRuntime } from '../../../apps/agent/src/integrations/tools/runtime-client.js';
@@ -1396,6 +1395,15 @@ const adapter = createNativeAgentAdapter({
   identity,
   slack,
 });
+const receiverIntake: ReceiverDeps['intake'] = async (event, eventId, installation) => {
+  if (!eventId) throw new Error('Authenticated Slack event ID required');
+  await createNativeAgentAdapter({
+    baseUrl: `http://127.0.0.1:${app.port}`,
+    token: 'synthetic-app',
+    identity: installation.identity,
+    slack: installation.slack,
+  }).mention(event, eventId);
+};
 const makeInput = (text: string, rootTs: string, eventId: string) => ({
   installationId: 'UBOT',
   teamId: 'TDURABLE',
@@ -1470,10 +1478,7 @@ async function attach(
         appToken: 'synthetic-app',
         log: { info() {}, warn() {}, error() {} } as any,
         installations: { get: (team) => (team === identity.teamId ? installation : undefined) },
-        intake: nativeAgentIntake({
-          baseUrl: `http://127.0.0.1:${app.port}`,
-          token: 'synthetic-app',
-        }),
+        intake: receiverIntake,
       },
     );
     assert.equal(acked, true);
@@ -7741,10 +7746,6 @@ try {
       const input = makeInput('HOLD_MODEL', '1794740030.100030', 'receiver');
       let acked = false;
       const log = { info() {}, warn() {}, error() {} };
-      const intake = nativeAgentIntake({
-        baseUrl: `http://127.0.0.1:${app.port}`,
-        token: 'synthetic-app',
-      });
       await handleEnvelope(
         {
           type: 'events_api',
@@ -7768,7 +7769,7 @@ try {
           appToken: 'synthetic-app',
           log: log as any,
           installations: { get: () => ({ identity, slack }) },
-          intake,
+          intake: receiverIntake,
         },
       );
       assert.equal(acked, true);

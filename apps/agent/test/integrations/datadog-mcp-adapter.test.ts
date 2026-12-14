@@ -9,11 +9,11 @@ import {
   datadogEndpoint,
   datadogPermissionHint,
   datadogRequestUrl,
-  guardedDatadogFetch,
   normalizeDatadogSite,
   normalizeDatadogToolsets,
   partitionDatadogCatalog,
 } from '../../src/integrations/datadog/datadog-mcp-adapter.js';
+import { guardedMcpFetch, type McpFetch } from '../../src/integrations/mcp/mcp-client.js';
 import { DEFAULT_TOOLS, fakeDatadog } from './helpers/datadog-mcp.js';
 
 const TOKEN = 'ddpat_test-token-0123456789';
@@ -62,6 +62,11 @@ describe('Datadog endpoint derivation', () => {
 
 describe('guarded Datadog fetch', () => {
   const endpoint = 'https://mcp.datadoghq.eu/v1/mcp';
+  const guardedDatadogFetch = (
+    url: string,
+    token: string,
+    options: { maxBytes?: number; fetchImpl?: McpFetch },
+  ) => guardedMcpFetch(url, token, { ...options, allowQuery: true, label: 'Datadog' });
 
   it('attaches the bearer token only to the pinned endpoint and never follows redirects', async () => {
     const fake = fakeDatadog();
