@@ -23,27 +23,13 @@ See [native-answer.md](native-answer.md#storage-and-prerequisites).
 
 ## 2. Drain before stop or recreate
 
-```sh
-node scripts/deploy-preflight.mjs --env-file <explicit-env> --wait-idle
-node scripts/inspect.mjs --env-file <explicit-env>
-```
-
-Preflight validates the native configuration, resolves
-Compose, refuses old/unrelated project members and reads authenticated native
-status. Missing/unreachable runtime, active execution and uncertain delivery
-block the drain. A config-only `--no-docker` check writes no drain marker.
-Suspended questions remain retained and are reported separately.
-
-The deployment guard covers the application, adapter and PostgreSQL,
-including direct container commands. Fresh provisioning and overrides
-require explicit operator authorization; `SUPPORT_AGENT_DEPLOY_DRAINED=1` is never an
-automatic workaround. Hook definitions must be trusted in the active agent
-session as described in AGENTS.md.
-
-Stop intake, allow its joined work to finish, confirm native idle, then stop the
-application before PostgreSQL. Stop/recreate is not volume removal. Do not use
-`down -v`, automatic purge, or old recovery scripts. A failed drain leaves
-intake stopped and requires inspection; uncertainty is not permission to replay.
+Drain the agent with the [deploy drain](native-answer.md#deploy-drain) before
+replacing it: fence it and wait for authenticated native status to report idle.
+Missing or unreachable status, active execution and uncertain delivery block
+the drain. Suspended questions remain retained and are reported separately.
+Fresh provisioning and skipping the drain require explicit operator
+authorization. Stop/recreate is not volume removal. A failed drain requires
+inspection; uncertainty is not permission to replay.
 
 ### Manual first rollout for an agent without a fence
 

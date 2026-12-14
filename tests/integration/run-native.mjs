@@ -628,7 +628,7 @@ async function inProcessSuite() {
 
 // --- backup: real entrypoints inside the native-answer image -----------------
 
-const nodeModules = ['node_modules', 'apps/agent/node_modules', 'apps/slack/node_modules']
+const nodeModules = ['node_modules', 'apps/agent/node_modules']
   .concat(
     fs.existsSync(path.join(repo, 'apps/admin/node_modules')) ? ['apps/admin/node_modules'] : [],
   )
@@ -682,10 +682,7 @@ async function prepareImageRun() {
     true,
   );
   await bundle({ index: 'apps/slack/src/index.ts' }, path.join(root, 'adapter'), true);
-  fs.symlinkSync(
-    path.join(repo, 'apps/slack/node_modules'),
-    path.join(root, 'adapter/node_modules'),
-  );
+  fs.symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'adapter/node_modules'));
   linkExternals(
     await bundle(
       { vertical: 'tests/integration/mastra/native-image-vertical.ts' },

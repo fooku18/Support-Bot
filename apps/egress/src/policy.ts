@@ -1,7 +1,7 @@
 /**
  * Egress policy: which `host:port` a client may tunnel to, by the network
  * the client connects from. The host sets are derived from the instance's
- * env file (the variables scripts/deploy-preflight.mjs validates) and
+ * env file and
  * matched by hostname, never by resolved address; they are the sets the
  * retired host firewall pinned.
  *

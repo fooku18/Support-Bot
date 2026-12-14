@@ -371,8 +371,7 @@ receiver for the test app.
 A second stack that only serves Studio replays can share the test app with
 `SLACK_SOCKET_MODE=off` and an empty `SLACK_APP_TOKEN` in its `.env.testing`.
 Its adapter opens no Socket Mode connection and receives no Slack events, but
-still serves Studio. Stub and gateway scenarios refuse such an instance, and so
-does `deploy-preflight`. Slack sends clicks and thread replies on anything such
+still serves Studio. Stub and gateway scenarios refuse such an instance. Slack sends clicks and thread replies on anything such
 an instance posts to the stack that owns the test app.
 
 ## 9. Configure the settings service

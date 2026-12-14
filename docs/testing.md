@@ -359,7 +359,7 @@ Package tests cover the agent, Slack adapter, settings service, egress proxy
 and model stub. Settings-store preservation tests reopen a populated database
 from the previous implementation and compare its schema and every table,
 including encrypted credential records. Root tests cover deployment refusal
-and drain, both agent hooks, the model-mode flag, native runtime dependency
+and drain, the agent hook, the model-mode flag, native runtime dependency
 ownership, the scenario driver and shared policy.
 
 ### Native integration suites (T3)

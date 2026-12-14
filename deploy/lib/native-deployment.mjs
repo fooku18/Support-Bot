@@ -454,18 +454,3 @@ export async function drain(d, waitMs = 90_000) {
     await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
   }
 }
-export function marker(d, value) {
-  const file = path.join(path.dirname(d.envFile), 'artifacts', 'deploy-drain', `${d.project}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(
-    file,
-    JSON.stringify({
-      at: new Date().toISOString(),
-      project: d.project,
-      runtime: 'native-answer',
-      activeRuns: 0,
-      waits: value.waits.length,
-    }),
-    { mode: 0o600 },
-  );
-}

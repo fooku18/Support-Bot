@@ -482,8 +482,8 @@ identify `runtime=native-answer`. Health and readiness check actual restricted
 storage, validated current admin config, channel memory and authenticated adapter
 authority, and nothing else. Native status includes admitted work, active runs, framework suspension waits, unconfirmed
 execution, retained/uncertain answers and unacknowledged notices. These receipts
-are not execution snapshots. The deploy-drain survey detects this runtime and
-uses native status; it cannot infer idle from old task tables. Suspended questions
+are not execution snapshots. The [deploy drain](#deploy-drain) uses native
+status; it cannot infer idle from old task tables. Suspended questions
 are reported separately under the retained `never` policy. On a fenced agent,
 status still returns HTTP 200 with `ok: false`, `accepting: false` and a `fence`
 object containing the owner and remaining seconds. An unfenced agent reports
@@ -702,8 +702,8 @@ Compose bind mounts retain the secret's host ownership and permissions. The
 image drops filesystem-bypass capabilities and runs as UID/GID 1000. A
 root-owned file with group 1000 and mode 0640 supports Compose and Studio
 without making it world-readable. Keep its host directory
-private. The deployment preflight refuses a file unreadable by the selected
-image user before stopping services.
+private. `test:stack:up` refuses a file unreadable by the selected image user
+before stopping services.
 
 Use a qualified current image, stop the designated test stack through
 `test:stack:down`, update the private instance configuration, and start it through

@@ -96,8 +96,8 @@ Cloudflare instance stays `blocked: host not admitted`:
 CLOUDFLARE_HOSTS=api.cloudflare.com
 ```
 
-`api.cloudflare.com` is the only legal value (`deploy-preflight` and the
-egress proxy refuse anything else). Only the `cli-runtime` process reaches
+`api.cloudflare.com` is the only legal value (the egress proxy refuses
+anything else). Only the `cli-runtime` process reaches
 it. Apply allowlist changes through the instance's egress deployment procedure.
 Check readiness through the settings service before using the integration.
 For application restarts, follow the [deployment runbook](production-recovery.md).

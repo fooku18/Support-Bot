@@ -54,7 +54,6 @@ shift "$consumed"
 if [ "$#" -eq 0 ]; then
   case "$role" in
     cli-runtime) set -- --serve ;;
-    adapter) set -- --process-env ;;
   esac
 fi
 exec node $node_flags "$script" "$@"

@@ -15,7 +15,7 @@ Vitest, bundling and the cross-service harness dependencies.
 | `apps/admin`        | Operator UI, installation policy and credential-owning tool configuration                                    |
 | `apps/tool-runtime` | Isolated, scoped service clients and CLI execution                                                           |
 | `apps/egress`       | Network allowlists and the per-instance egress proxy                                                         |
-| `deploy`            | Dockerfile, Compose variants, deployment helpers, static configuration, systemd units and Slack manifest     |
+| `deploy`            | Dockerfile, Compose variants, deployment helpers, static configuration and Slack manifest                    |
 | `tests/integration` | Cross-service contracts, deployment refusal checks and PostgreSQL qualification drivers                      |
 | `tests/live`        | Scenario driver for the test instance; gateway scenarios in `scenarios/`, stub scenarios in `scenarios/stub` |
 | `tests/fixtures`    | Synthetic service files, native input images and the fixture repository                                      |
@@ -116,12 +116,6 @@ state directory; preserve the earlier stopped containers and state for evidence.
 Never restart a historical container whose bind mounts refer to removed source
 paths. Use the current driver and images instead. See [mastra-studio.md](mastra-studio.md).
 
-Production preflight always takes `--env-file /absolute/production-instance/.env`.
-Systemd backup and GC units must use `deploy/docker/`; installed unit changes
-require `systemctl daemon-reload`, without starting a job. Before relocating a
-production env file, update its installed backup service's `SUPPORT_AGENT_ENV_FILE`
-reference. Moving source must not silently break scheduled backups.
-
 Tests retain new evidence under ignored `artifacts` directories. Existing
 historical evidence may be archived outside the checkout with a checksummed
 path inventory; its original commands and outcomes remain unchanged. Follow
@@ -132,8 +126,8 @@ path inventory; its original commands and outcomes remain unchanged. Follow
 `AGENTS.md` is the shared project instruction entrypoint. Claude Code must support
 its `AGENTS.md` fallback; do not add a competing `CLAUDE.md`. Project skills live
 in `.agents/skills/`, with relative directory symlinks in `.claude/skills/`.
-Both clients invoke the shared deployment guard and the Linear reminder Stop
-hook from their respective hook configurations.
+Both clients invoke the shared Linear reminder Stop hook from their respective
+hook configurations.
 
 Run the configuration and hook behavior checks with:
 

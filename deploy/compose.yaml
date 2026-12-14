@@ -106,7 +106,6 @@ services:
   adapter:
     build: { context: .., dockerfile: deploy/Dockerfile, target: adapter }
     image: support-agent/adapter:${NATIVE_IMAGE_TAG:?explicit image tag required}
-    command: [--process-env]
     init: true
     read_only: true
     cap_drop: [ALL]

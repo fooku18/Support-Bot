@@ -570,7 +570,6 @@ try {
     `${root}/adapter/index.mjs`,
     { ...baseEnv, ADMIN_ADAPTER_TOKEN: adapterToken },
     'adapter',
-    ['--process-env'],
   );
   await waitFor(async () => {
     const r = await fetch(`http://127.0.0.1:${adapterPort}/native-authority/ready`, {
