@@ -19,7 +19,7 @@ import {
   WORKSPACE_ID,
 } from '../infrastructure/sandbox/session-fixtures.js';
 
-import { git } from '../domain/publication/gitlab-fixtures.js';
+import { git } from '../git-fixture.js';
 import {
   BRANCH,
   MARKER,

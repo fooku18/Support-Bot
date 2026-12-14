@@ -5,8 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
 import { nativeAgentOperations, readNativeRun } from '../../src/mastra/runtime/inspection.js';
@@ -298,28 +297,11 @@ function serviceFixture(extra: Partial<NativeAgentOptions> = {}) {
     },
   ];
   const cfg = () =>
-    deriveCoordinatorConfig(
-      compileDocument(1, {
-        installations: [
-          {
-            teamId: 'TTEAM',
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'BBOT',
-            trustedBotSenders: [],
-          },
-        ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: !revoked }],
-      }),
-      {
-        modelPolicy: {
-          defaultKey: 'fixture',
-          models: [testSelection('fixture', 'fixture/model')],
-        },
-        admission: { global: 1, perThread: 1 },
-        execution: { maxInferenceInvocations: 1 },
-      },
-    );
+    testConfig({
+      enabled: !revoked,
+      models: [testSelection('fixture', 'fixture/model')],
+      maxInferenceInvocations: 1,
+    });
   const query = vi.fn(async (sql: string) => {
     expect(sql).toMatch(/^SELECT /);
     let rows: unknown[];

@@ -3,12 +3,12 @@
  * `propose_plan`, the early route to the planning model and the acceptance
  * case, through `createSandboxBinding` against the real daemon in process.
  */
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SANDBOX_TREE_POLICY } from '../../../sandbox/src/protocol.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
+import { git } from '../git-fixture.js';
 import type { RunChecklist } from '../../src/contracts/run-status.js';
 import { CONFIRM_PLAN } from '../../src/contracts/plan-confirmation.js';
 import { checkoutDigest, readCheckouts } from '../../src/domain/publication/checkouts.js';
@@ -221,8 +221,8 @@ describe('the plan gate', () => {
   it('clones only from a branch, the merge request target, before and after the confirmation', async () => {
     const t = await toolsFixture();
     const remote = path.join(t.root, 'remotes', 'app.git');
-    spawnSync('git', ['tag', 'v1', 'main'], { cwd: remote });
-    spawnSync('git', ['branch', 'develop', 'main'], { cwd: remote });
+    git(remote, ['tag', 'v1', 'main']);
+    git(remote, ['branch', 'develop', 'main']);
     const ref = (
       t.binding().tools.clone_repository as unknown as {
         inputSchema: { shape: { ref: { description?: string } } };
@@ -546,9 +546,7 @@ describe('propose_plan', () => {
 
   it('names the merge request target of a planned repository in the question', async () => {
     const t = await toolsFixture();
-    spawnSync('git', ['branch', 'develop', 'main'], {
-      cwd: path.join(t.root, 'remotes', 'app.git'),
-    });
+    git(path.join(t.root, 'remotes', 'app.git'), ['branch', 'develop', 'main']);
     await t.call('clone_repository', { project: PROJECT, ref: 'develop' });
     const { suspended } = await propose(t, { ...PLAN, deliverable: 'merge_request' });
     expect((suspended[0] as { question: string }).question).toContain(
@@ -1038,7 +1036,7 @@ describe('the acceptance case', () => {
       ['add', '-A'],
       ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'push'],
     ])
-      expect(spawnSync('git', args, { cwd: mirror }).status).toBe(0);
+      git(mirror, args);
     const result = await t.text('acceptance', { phase: 'baseline', command: 'false' });
     expect(result).toMatch(/not on the base revisions: example-group__app\/pushed\.txt/);
     expect(readAcceptance(t.paths)!.baseline).toMatchObject({ atBase: false });

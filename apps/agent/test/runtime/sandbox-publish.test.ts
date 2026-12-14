@@ -17,7 +17,7 @@ import { recordAcceptanceCase } from '../../src/domain/sandbox/acceptance.js';
 import { SANDBOX_TOOLS } from '../../src/mastra/tools/sandbox.js';
 import { validateGitlabOperation } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { FAKE_KEY_LINES, pemLine } from '../integrations/helpers/secret-fixtures.js';
-import { git } from '../domain/publication/gitlab-fixtures.js';
+import { git } from '../git-fixture.js';
 import {
   cleanupSessionFixtures,
   FILES,

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { expect, it } from 'vitest';
 import {
@@ -13,6 +12,7 @@ import {
 } from '../../src/domain/authorization/policy.js';
 import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
 import { createAdminConfigSync } from '../../src/application/configuration/admin-sync.js';
+import { rehash } from '../config-fixture.js';
 
 function fixture(version = 7, paired = true) {
   const instances: ToolInstanceRow[] = TOOL_KINDS.map((kind, i): ToolInstanceRow => ({
@@ -60,12 +60,6 @@ function fixture(version = 7, paired = true) {
   };
   return compileDocument(version, rows);
 }
-function rehash(input: ReturnType<typeof fixture>) {
-  const { version, installations, authorizationPolicy, toolAssignments } = input;
-  const body = { version, installations, authorizationPolicy, toolAssignments };
-  return { ...body, hash: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
-}
-
 it('accepts complete actual compiler output for every tool kind', () => {
   const source = fixture();
   expect(source.toolAssignments[0]!.tools).toHaveLength(TOOL_KINDS.length);

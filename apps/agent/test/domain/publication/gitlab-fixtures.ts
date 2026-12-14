@@ -2,7 +2,6 @@
  * Real Git remotes (file:// on a loopback host) and a fake typed GitLab for
  * the checkout tests and the sandbox session's clone tests.
  */
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -14,12 +13,7 @@ import {
   type GitlabNormalizedResult,
 } from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { trustedRuntimeRead } from '../../integrations/helpers/gitlab.js';
-
-export function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  return result.stdout.trim();
-}
+import { git } from '../../git-fixture.js';
 
 export function makeRemote(root: string, name: string, files: Record<string, string>): string {
   const remote = path.join(root, 'remotes', `${name}.git`);

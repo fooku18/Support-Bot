@@ -1,9 +1,7 @@
-import { testSelection } from '../model-fixture.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import type { SearchRun } from '../../src/application/agent-options.js';
 import type { NativeMessageClient } from '../../src/integrations/slack/message-client.js';
@@ -73,22 +71,13 @@ const instance = (id: string, kind: 'gitlab' | 'slack') => ({
   settings: {},
   credentialVersion: 1,
   hasCredential: true,
-  status: 'enabled',
+  status: 'enabled' as const,
 });
 
 function config(kinds: Array<'gitlab' | 'slack'>) {
   const ids = { gitlab: GITLAB_ID, slack: SLACK_ID };
-  const document = compileDocument(1, {
-    installations: [
-      {
-        teamId: TEAM,
-        teamName: 'Synthetic',
-        botUserId: 'UBOT',
-        botId: 'BBOT',
-        trustedBotSenders: [],
-      },
-    ],
-    channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],
+  return testConfig({
+    teamId: TEAM,
     toolInstances: kinds.map((kind) => instance(ids[kind], kind)),
     toolStatuses: kinds.map((kind) => ({
       instanceId: ids[kind],
@@ -105,11 +94,6 @@ function config(kinds: Array<'gitlab' | 'slack'>) {
       kind,
       instanceId: ids[kind],
     })),
-  } as never);
-  return deriveCoordinatorConfig(document as never, {
-    modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-    admission: { global: 1, perThread: 1 },
-    execution: { maxInferenceInvocations: 1 },
   });
 }
 

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStore } from '@mastra/core/storage';
 import { compileDocument, type SkillRow } from '../../../admin/src/compile.js';
@@ -26,6 +25,7 @@ import { fixEventId } from '../../src/domain/publication/ci-watch.js';
 import { ContextBudgetProcessor } from '../../src/mastra/runtime/context-budget.js';
 import { createLoadSkillTool } from '../../src/mastra/tools/skills.js';
 import { testSelection } from '../model-fixture.js';
+import { rehash } from '../config-fixture.js';
 import { scriptedAnthropic, type ScriptedReply } from '../scripted-anthropic.js';
 
 const TEAM = 'T0123456789';
@@ -64,12 +64,6 @@ function compiledDoc(skills: SkillRow[] = [SKILL_A, SKILL_B], assignB = true) {
     skills,
     channelSkills: assignB ? [{ teamId: TEAM, channelId: CHANNEL, skillId: SKILL_B.id }] : [],
   });
-}
-
-function rehash(input: ReturnType<typeof compiledDoc>) {
-  const { version, installations, authorizationPolicy, toolAssignments, skills } = input;
-  const body = { version, installations, authorizationPolicy, toolAssignments, skills };
-  return { ...body, hash: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
 }
 
 const closers: Array<() => Promise<void>> = [];

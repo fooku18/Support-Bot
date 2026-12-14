@@ -15,8 +15,8 @@ import { SANDBOX_TREE_POLICY } from '../../../apps/sandbox/src/protocol.js';
 import {
   fakeGitlab,
   makeRemote,
-  git,
 } from '../../../apps/agent/test/domain/publication/gitlab-fixtures.js';
+import { git } from '../../../apps/agent/test/git-fixture.js';
 import { SYNTHETIC_GIT_BROKER } from '../../../apps/agent/test/git-broker-fixture.js';
 
 const boundaries = [

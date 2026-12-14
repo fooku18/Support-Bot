@@ -1,10 +1,9 @@
-import { testModel, testSelection } from '../model-fixture.js';
+import { testModel } from '../model-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
-import { compileDocument } from '../../../admin/src/compile.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 
 function setup() {
   let autoReplies = false;
@@ -20,29 +19,17 @@ function setup() {
   const authority = vi.fn().mockResolvedValue(undefined);
   const services = vi.fn();
   const configuration = async () =>
-    deriveCoordinatorConfig(
-      compileDocument(++version, {
-        installations: [
-          {
-            teamId: 'T1',
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'B1',
-            trustedBotSenders: [{ botId: 'BDATADOG', channelIds: ['C1'] }],
-          },
-        ],
-        channels: [{ teamId: 'T1', channelId: 'C1', enabled: !revoked }],
-        toolInstances: [],
-        channelTools: [],
-        replySettings: [{ teamId: 'T1', channelId: 'C1', autoReplies }],
-        newThreadChannels: newThreads ? [{ teamId: 'T1', channelId: 'C1' }] : [],
-      }),
-      {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-        admission: { global: 5, perThread: 1 },
-        execution: { maxInferenceInvocations: 4 },
-      },
-    );
+    testConfig({
+      version: ++version,
+      teamId: 'T1',
+      channelId: 'C1',
+      enabled: !revoked,
+      installation: { botId: 'B1', trustedBotSenders: [{ botId: 'BDATADOG', channelIds: ['C1'] }] },
+      replySettings: [{ teamId: 'T1', channelId: 'C1', autoReplies }],
+      newThreadChannels: newThreads ? [{ teamId: 'T1', channelId: 'C1' }] : [],
+      admission: { global: 5, perThread: 1 },
+      maxInferenceInvocations: 4,
+    });
   const service = createNativeAgentService({
     pool,
     log: { info() {}, warn() {}, error() {} },

@@ -5,7 +5,6 @@
  * a snapshot leaf equal to, below or above a gitlink path is refused.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,15 +16,10 @@ import {
 } from '../../../src/domain/publication/publisher.js';
 import type { GitLabProjectIdentity } from '../../../src/domain/publication/gitlab-policy.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
+import { git } from '../../git-fixture.js';
 
 const POLICY = { maxFiles: 100, maxFileBytes: 1_000_000, maxTotalBytes: 5_000_000 };
 const BRANCH = 'support-agent/abcdef1234567890';
-
-function git(cwd: string, args: string[]): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
-  return result.stdout.trim();
-}
 
 describe('staging commits with links and gitlinks', () => {
   let base: string;

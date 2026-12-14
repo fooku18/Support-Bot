@@ -1,50 +1,28 @@
 import { expect, it } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
-import {
-  deriveCoordinatorConfig,
-  resolveChannelModel,
-} from '../../src/application/configuration/config.js';
+import { resolveChannelModel } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { modelOffersWebSearch } from '../../src/mastra/tools/provider-search.js';
 import { testSelection } from '../model-fixture.js';
 
 type Rows = Array<{ channelId: string | null; modelKey: string }>;
 
 function config(coding: Rows, planning: Rows = []) {
-  return deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          installedAt: 100,
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [
-        { teamId: 'TTEAM', channelId: 'CONE', enabled: true },
-        { teamId: 'TTEAM', channelId: 'CTWO', enabled: true },
-      ],
-      modelAssignments: [{ teamId: 'TTEAM', channelId: 'CONE', modelKey: 'planner' }],
-      codingModelAssignments: coding.map((row) => ({ teamId: 'TTEAM', ...row })),
-      planningModelAssignments: planning.map((row) => ({ teamId: 'TTEAM', ...row })),
-      effortAssignments: [{ teamId: 'TTEAM', channelId: null, effort: 'high' }],
-    }),
-    {
-      modelPolicy: {
-        defaultKey: 'base',
-        models: [
-          testSelection('base', 'base-model'),
-          testSelection('planner', 'planner-model'),
-          testSelection('coder', 'coder-model', true),
-          testSelection('architect', 'architect-model'),
-        ],
-      },
-      admission: { global: 5, perThread: 1 },
-      execution: { maxInferenceInvocations: 1 },
-    },
-  );
+  return testConfig({
+    channels: [
+      { teamId: 'TTEAM', channelId: 'CONE', enabled: true },
+      { teamId: 'TTEAM', channelId: 'CTWO', enabled: true },
+    ],
+    modelAssignments: [{ teamId: 'TTEAM', channelId: 'CONE', modelKey: 'planner' }],
+    codingModelAssignments: coding.map((row) => ({ teamId: 'TTEAM', ...row })),
+    planningModelAssignments: planning.map((row) => ({ teamId: 'TTEAM', ...row })),
+    effortAssignments: [{ teamId: 'TTEAM', channelId: null, effort: 'high' }],
+    models: [
+      testSelection('base', 'base-model'),
+      testSelection('planner', 'planner-model'),
+      testSelection('coder', 'coder-model', true),
+      testSelection('architect', 'architect-model'),
+    ],
+  });
 }
 
 it('a coding run takes the coding model (channel, else workspace) with the channel effort', () => {

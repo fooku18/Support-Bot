@@ -4,8 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 import { nativeInstructions } from '../../src/application/instructions.js';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { providerSearchEnabled } from '../../src/mastra/tools/provider-search.js';
 import { fixture, searchCall, searchResult, send, text } from './provider-search-fixture.js';
 
@@ -17,49 +16,30 @@ const cleanup: Array<() => Promise<void>> = [];
 it('exposes hosted search for a granted assignment only with a model that offers it', () => {
   const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' };
   const config = (webSearch: boolean) =>
-    deriveCoordinatorConfig(
-      compileDocument(1, {
-        installations: [
-          {
-            teamId: 'TTEAM',
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'BBOT',
-            trustedBotSenders: [],
-          },
-        ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-        toolInstances: [
-          {
-            id: 'ti_1150000000000002',
-            teamId: 'TTEAM',
-            kind: 'webSearch',
-            label: 'Provider search',
-            host: null,
-            settings: {},
-            hasCredential: false,
-            credentialVersion: 1,
-            status: 'enabled',
-          },
-        ],
-        channelTools: [
-          {
-            teamId: 'TTEAM',
-            channelId: 'CCHAN',
-            kind: 'webSearch',
-            instanceId: 'ti_1150000000000002',
-          },
-        ],
-      }),
-      {
-        modelPolicy: {
-          defaultKey: 'test',
-          models: [testSelection('test', 'synthetic', webSearch)],
+    testConfig({
+      toolInstances: [
+        {
+          id: 'ti_1150000000000002',
+          teamId: 'TTEAM',
+          kind: 'webSearch',
+          label: 'Provider search',
+          host: null,
+          settings: {},
+          hasCredential: false,
+          credentialVersion: 1,
+          status: 'enabled',
         },
-        admission: { global: 1, perThread: 1 },
-        execution: { maxInferenceInvocations: 3 },
-      },
-    );
+      ],
+      channelTools: [
+        {
+          teamId: 'TTEAM',
+          channelId: 'CCHAN',
+          kind: 'webSearch',
+          instanceId: 'ti_1150000000000002',
+        },
+      ],
+      models: [testSelection('test', 'synthetic', webSearch)],
+    });
   expect(providerSearchEnabled(config(true), identity)).toBe(true);
   expect(providerSearchEnabled(config(false), identity)).toBe(false);
 });

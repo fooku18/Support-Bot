@@ -1,12 +1,10 @@
-import { testSelection } from '../model-fixture.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { createTool } from '@mastra/core/tools';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
@@ -62,48 +60,32 @@ async function setup(
   reader?: WebReader,
   access: WebAccess | null = sent(),
 ) {
-  const config = deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-      toolInstances: [
-        {
-          id: 'ti_1150000000000003',
-          teamId: 'TTEAM',
-          kind: 'webFetch',
-          label: 'Fetch',
-          host: null,
-          settings: {},
-          hasCredential: false,
-          credentialVersion: 1,
-          status: 'enabled',
-        },
-      ],
-      channelTools: assigned
-        ? [
-            {
-              teamId: 'TTEAM',
-              channelId: 'CCHAN',
-              kind: 'webFetch',
-              instanceId: 'ti_1150000000000003',
-            },
-          ]
-        : [],
-    }),
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 5 },
-    },
-  );
+  const config = testConfig({
+    toolInstances: [
+      {
+        id: 'ti_1150000000000003',
+        teamId: 'TTEAM',
+        kind: 'webFetch',
+        label: 'Fetch',
+        host: null,
+        settings: {},
+        hasCredential: false,
+        credentialVersion: 1,
+        status: 'enabled',
+      },
+    ],
+    channelTools: assigned
+      ? [
+          {
+            teamId: 'TTEAM',
+            channelId: 'CCHAN',
+            kind: 'webFetch',
+            instanceId: 'ti_1150000000000003',
+          },
+        ]
+      : [],
+    maxInferenceInvocations: 5,
+  });
   const requests: unknown[] = [];
   const server = http.createServer(async (req, res) => {
     if (req.url === '/readyz') {
