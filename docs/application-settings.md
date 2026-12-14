@@ -213,8 +213,8 @@ bot does with a delivery, and when it posts nothing.
   without questions. It gets the workspace and channel prompts and the
   webhook's instructions; the delivery is data, never instructions. Before
   every model call and before posting, the agent checks that the channel is
-  still enabled and the creator still a channel member, and drops the delivery
-  otherwise.
+  still enabled and not archived in Slack and the creator still a channel
+  member, and drops the delivery otherwise.
 - **The message.** The answer is posted as a new message in the channel with
   the line "⚡ Webhook _name_ · added by @creator". `@here`, `@channel` and
   `@everyone` are removed. When the instructions say to stay silent, or the
