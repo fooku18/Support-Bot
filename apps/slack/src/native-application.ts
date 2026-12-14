@@ -3,11 +3,11 @@ import { timingSafeEqual } from 'node:crypto';
 import { InstallationRegistry, sameInstallation, type Installation } from './installations.js';
 import { safeErrorSummary } from './slackerrors.js';
 import { createStageLogger } from './logger.js';
-import { configureOutbound } from './generated/outbound-routing.js';
+import { configureOutbound } from '../../agent/src/infrastructure/outbound-routing.js';
 import { createOutboundDispatcher, createServiceDispatcher } from './outbound.js';
 import { createSocketModeReceiver, type EnvelopeArgs } from './receiver.js';
 import { decideMention, requesterOf, type MentionEvent } from './intake.js';
-import { matchesTrustedBotSender } from './generated/trusted-bot-sender.js';
+import { matchesTrustedBotSender } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 import {
   createNativeAgentAdapter,
   nativeAgentSender,
@@ -18,12 +18,16 @@ import {
 import { nativeInputHandler } from './native-inputs.js';
 import { sendAnswerFile } from './long-answer.js';
 import { createRunStatuses, RUN_STATUS_CHARS } from './run-status.js';
-import { parseRunChecklist } from './generated/run-status.js';
+import { parseRunChecklist } from '../../agent/src/contracts/run-status.js';
 import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
-import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
+import { SLACK_MARKDOWN_CHARS } from '../../agent/src/domain/delivery/long-answer.js';
 import { assertPrivateWorkspaceChannel } from './file-upload.js';
 import { isChannelMember } from './membership.js';
-import { cleanNote, FEEDBACK_NOTE_MAX, isFeedbackReason } from './generated/answer-feedback.js';
+import {
+  cleanNote,
+  FEEDBACK_NOTE_MAX,
+  isFeedbackReason,
+} from '../../agent/src/contracts/answer-feedback.js';
 import { postWebhookMessage } from './webhook-post.js';
 import {
   confirmForkRoot,
@@ -59,21 +63,26 @@ import {
   postReanswerOffer,
   REANSWER_ACTION,
 } from './slackclient.js';
-import { buildTaskKey, parseTaskKey, SLACK_TS_PATTERN, type TaskIdentity } from './taskkey.js';
+import {
+  buildTaskKey,
+  parseTaskKey,
+  SLACK_TS_PATTERN,
+  type TaskIdentity,
+} from '../../agent/src/contracts/task-key.js';
 import { ChannelCommandHandler, CommandClient } from './channel-commands.js';
 import {
   classifyChannelCommand,
   isThreadCommand,
   type ThreadCommand,
-} from './generated/channel-commands.js';
+} from '../../agent/src/contracts/channel-commands.js';
 import { createNewThreadDecider, createReplyDecider, type ThreadMessage } from './reply-decider.js';
 import {
   botUserMention,
   flattenMessageContent,
   withoutAttribution,
-} from './generated/slack-message-content.js';
-import { MAX_RESUME_ANSWER_CHARS } from './generated/protocol.js';
-import { SLACK_READ_TS } from './generated/slack-messages.js';
+} from '../../agent/src/contracts/slack-message-content.js';
+import { MAX_RESUME_ANSWER_CHARS } from '../../agent/src/contracts/protocol.js';
+import { SLACK_READ_TS } from '../../agent/src/contracts/slack-messages.js';
 
 const UNAVAILABLE_NOTICES: Record<string, string> = {
   native_capacity: 'I’m handling too many requests right now. Try again in a few minutes.',

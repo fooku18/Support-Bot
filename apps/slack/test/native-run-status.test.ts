@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testInstallation } from './helpers/installations.js';
-import { buildTaskKey } from '../src/taskkey.js';
+import { buildTaskKey } from '../../agent/src/contracts/task-key.js';
 import { blocks, createRunStatuses, escapeStatusText, fallbackText } from '../src/run-status.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));

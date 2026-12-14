@@ -1,9 +1,9 @@
 /**
  * Credential variables the CLI runtime refuses at startup. The code-mode
  * worker refuses them too (`apps/code-mode/src/config.ts`), so this module
- * imports nothing but the generated model setting names.
+ * imports nothing but the model setting names.
  */
-import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
+import { MODEL_SETTING_NAMES } from '../../agent/src/contracts/model-catalog.js';
 
 /**
  * Controller, Slack and model provider credentials must never reach the CLI runtime's

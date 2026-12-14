@@ -2,9 +2,9 @@ import {
   FEEDBACK_NOTE_MAX,
   FEEDBACK_REASONS,
   type FeedbackReason,
-} from './generated/answer-feedback.js';
-import { COMMAND_RECEIPT_TYPE } from './generated/channel-commands.js';
-import { isRequesterId } from './generated/trusted-bot-sender.js';
+} from '../../agent/src/contracts/answer-feedback.js';
+import { COMMAND_RECEIPT_TYPE } from '../../agent/src/contracts/channel-commands.js';
+import { isRequesterId } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 /**
  * Typed wrappers around the Slack Web API calls the adapter makes, with
  * explicit error classification: rate limited (retry-after honored),
@@ -19,7 +19,7 @@ import {
   deliveryMetadata,
   parseDeliveryMetadata,
   type DeliveryMetadata,
-} from './generated/protocol.js';
+} from '../../agent/src/domain/delivery/metadata.js';
 import { describePostError, slackErrorCode } from './slackerrors.js';
 import { dispatchedFetch } from './outbound.js';
 import {
@@ -28,7 +28,7 @@ import {
   replyParts,
   withoutVisualBlocks,
   type ReplyPart,
-} from './generated/slack-charts.js';
+} from '../../agent/src/domain/delivery/slack-charts.js';
 
 export type SlackFailure =
   | { kind: 'rate_limited'; retryAfterMs: number; summary: string }

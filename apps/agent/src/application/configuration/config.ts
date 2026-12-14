@@ -9,7 +9,10 @@ import {
   type ResolvedModel,
 } from '../../contracts/model-catalog.js';
 import type { CompiledSkill } from '../../contracts/skills.js';
-import { parseCoordinatorAdminDocument, type CoordinatorAdminDocument } from './admin-document.js';
+import {
+  parseCoordinatorAdminDocument,
+  type CoordinatorAdminDocument,
+} from '../../contracts/admin-document.js';
 
 /** Deployment-owned settings are distinct from the admin's source identity. */
 export interface CoordinatorDeploymentConfig {

@@ -19,7 +19,7 @@ import {
   fetchRepliesPage,
   type SlackDeps,
 } from '../src/slackclient.js';
-import { flattenOwnAnswer } from '../src/generated/slack-message-content.js';
+import { flattenOwnAnswer } from '../../agent/src/contracts/slack-message-content.js';
 
 describe('Slack reply payload', () => {
   it('sends standard Markdown through a native block, the fallback, and invisible delivery metadata', async () => {

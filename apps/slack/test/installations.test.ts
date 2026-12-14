@@ -5,9 +5,11 @@
  * routing of intake, delivery and context history.
  */
 
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { compileDocument } from '../../admin/src/compile.js';
 import { decideMention } from '../src/intake.js';
 import {
   adminStaleAfterMs,
@@ -28,6 +30,7 @@ interface TeamEntry {
   botUserId: string;
   botId: string;
   trustedBotSenders: { botId: string; channelIds: string[]; allChannels?: true }[];
+  installedAt: number | null;
 }
 
 const TEAM_A: TeamEntry = {
@@ -36,6 +39,7 @@ const TEAM_A: TeamEntry = {
   botUserId: 'UBOTA',
   botId: 'BBOTA',
   trustedBotSenders: [],
+  installedAt: null,
 };
 const TEAM_B: TeamEntry = {
   teamId: 'TBBB',
@@ -43,7 +47,9 @@ const TEAM_B: TeamEntry = {
   botUserId: 'UBOTB',
   botId: 'BBOTB',
   trustedBotSenders: [{ botId: 'BAUTO', channelIds: ['CBBB'] }],
+  installedAt: null,
 };
+const DENY_ALL = compileDocument(1, { installations: [], channels: [] }).authorizationPolicy;
 
 interface Listening {
   url: string;
@@ -84,8 +90,19 @@ function fakeAdmin() {
     tokenRequests: [] as string[],
     toolAssignments: [] as unknown[],
     skills: [] as unknown[],
+    staleHash: false,
   };
-  const hash = (): string => `h${state.version}`;
+  const body = () => ({
+    version: state.version,
+    installations: state.teams,
+    authorizationPolicy: DENY_ALL,
+    toolAssignments: state.toolAssignments,
+    skills: state.skills,
+  });
+  const hash = (): string =>
+    state.staleHash
+      ? 'f'.repeat(64)
+      : createHash('sha256').update(JSON.stringify(body())).digest('hex');
   const handler: http.RequestListener = (req, res) => {
     void (async () => {
       await readBody(req);
@@ -106,16 +123,9 @@ function fakeAdmin() {
           return;
         }
         state.configRequests.push({ ifNoneMatch, status: 200 });
-        res.writeHead(200, { 'content-type': 'application/json', etag }).end(
-          JSON.stringify({
-            version: state.version,
-            hash: hash(),
-            installations: state.teams,
-            authorizationPolicy: { version: 1, bindings: [] },
-            toolAssignments: state.toolAssignments,
-            skills: state.skills,
-          }),
-        );
+        res
+          .writeHead(200, { 'content-type': 'application/json', etag })
+          .end(JSON.stringify({ ...body(), hash: hash() }));
         return;
       }
       const token = /^\/internal\/installations\/([A-Z0-9]+)\/token$/.exec(req.url ?? '');
@@ -140,7 +150,7 @@ function fakeAdmin() {
       res.writeHead(404).end();
     })();
   };
-  return { state, handler };
+  return { state, hash, handler };
 }
 
 /**
@@ -307,7 +317,10 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
 
     // Unchanged document: 304 with the ETag, no token fetch, no auth.test.
     await sync();
-    expect(admin.state.configRequests.at(-1)).toEqual({ ifNoneMatch: '"h7"', status: 304 });
+    expect(admin.state.configRequests.at(-1)).toEqual({
+      ifNoneMatch: `"${admin.hash()}"`,
+      status: 304,
+    });
     expect(admin.state.tokenRequests).toHaveLength(2);
     expect(slack.calls.filter((c) => c.method === 'auth.test')).toHaveLength(2);
     expect(log.lines.filter((line) => line.includes('admin config synced'))).toHaveLength(1);
@@ -380,17 +393,25 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     expect(admin.state.tokenRequests).toEqual(['TAAA']);
   });
 
-  it('refuses a trusted bot sender that is the application itself', async () => {
+  it('refuses a document whose trusted bot sender is the application itself', async () => {
     reset([
       {
         ...TEAM_A,
         trustedBotSenders: [{ botId: 'BBOTA', channelIds: ['CAAA'] }],
       },
     ]);
-    const { registry: reg, log, sync } = registry();
-    await sync();
+    const { registry: reg } = registry();
+    await expect(reg.syncOnce()).rejects.toThrow(/malformed/);
     expect(reg.get('TAAA')).toBeUndefined();
-    expect(log.lines.some((line) => line.includes('the application itself'))).toBe(true);
+  });
+
+  it('refuses a document whose hash does not match its content', async () => {
+    reset([TEAM_A], 1);
+    admin.state.staleHash = true;
+    const { registry: reg } = registry();
+    await expect(reg.syncOnce()).rejects.toThrow(/malformed/);
+    expect(reg.configVersion).toBeUndefined();
+    expect(reg.get('TAAA')).toBeUndefined();
   });
 
   it('reads an all channels sender and follows a scope change without fetching the token again', async () => {
@@ -443,16 +464,20 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
 
   it('knows the channels that answer new threads from the last applied document', async () => {
     reset([TEAM_A], 1);
-    admin.state.toolAssignments = [
-      { teamId: 'TAAA', channelId: 'CON', newThreads: true },
-      { teamId: 'TAAA', channelId: 'COFF', newThreads: false },
-      { teamId: 'TAAA', channelId: 'COLD' },
-    ];
+    admin.state.toolAssignments = compileDocument(1, {
+      installations: [TEAM_A],
+      channels: ['CON', 'COFF'].map((channelId) => ({
+        teamId: 'TAAA',
+        channelId,
+        enabled: true,
+        name: channelId.toLowerCase(),
+      })),
+      newThreadChannels: [{ teamId: 'TAAA', channelId: 'CON' }],
+    }).toolAssignments;
     const { registry: reg, sync } = registry();
     await sync();
     expect(reg.answersNewThreads('TAAA', 'CON')).toBe(true);
     expect(reg.answersNewThreads('TAAA', 'COFF')).toBe(false);
-    expect(reg.answersNewThreads('TAAA', 'COLD')).toBe(false);
     expect(reg.answersNewThreads('TBBB', 'CON')).toBe(false);
     admin.state.version = 2;
     admin.state.toolAssignments = [];
@@ -605,25 +630,26 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     });
   });
 
-  it('ignores compiled skills and skillIds in the admin document', async () => {
+  it('accepts compiled skills in the admin document', async () => {
     reset([TEAM_A], 1);
-    admin.state.toolAssignments = [
-      {
-        teamId: 'TAAA',
-        channelId: 'CAAA',
-        tools: [],
-        skillIds: ['sk-0000000000000001'],
-      },
-    ];
-    admin.state.skills = [
-      {
-        id: 'sk-0000000000000001',
-        teamId: 'TAAA',
-        slug: 'triage',
-        description: 'Triage checklist',
-        instructions: 'Check metrics first.',
-      },
-    ];
+    const compiled = compileDocument(1, {
+      installations: [TEAM_A],
+      channels: [{ teamId: 'TAAA', channelId: 'CAAA', enabled: true, name: 'triage' }],
+      skills: [
+        {
+          id: 'sk-0000000000000001',
+          teamId: 'TAAA',
+          slug: 'triage',
+          description: 'Triage checklist',
+          instructions: 'Check metrics first.',
+          scope: 'all_channels',
+          enabled: true,
+        },
+      ],
+    });
+    expect(compiled.skills).toHaveLength(1);
+    admin.state.toolAssignments = compiled.toolAssignments;
+    admin.state.skills = compiled.skills;
     const { registry: reg, sync } = registry();
     await sync();
     expect(reg.synced).toBe(true);

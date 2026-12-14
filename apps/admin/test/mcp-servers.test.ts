@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { parseCoordinatorAdminDocument } from '../../agent/src/application/configuration/admin-document.js';
+import { parseCoordinatorAdminDocument } from '../../agent/src/contracts/admin-document.js';
 import { AdminStore, sanitizeDetail } from '../src/store.js';
 import { verifyMcpRelations } from './helpers/mcp-relations.js';
 

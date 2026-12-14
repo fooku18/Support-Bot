@@ -1,6 +1,9 @@
 import { adminRequest } from '../../infrastructure/admin-request.js';
 import { failureCode } from '../agent-support.js';
-import { parseCoordinatorAdminDocument, type CoordinatorAdminDocument } from './admin-document.js';
+import {
+  parseCoordinatorAdminDocument,
+  type CoordinatorAdminDocument,
+} from '../../contracts/admin-document.js';
 
 export type ConfigSyncResult =
   | { status: 'applied' | 'unchanged'; version: number; adminHash: string }

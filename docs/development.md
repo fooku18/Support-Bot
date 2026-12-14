@@ -81,9 +81,9 @@ It makes no Slack, Gateway or tool-provider calls. The `backup` and
 `telemetry` suites also need a local `native-answer` image (`--image-tag`). See
 [testing.md](testing.md) for all suites, live qualification and evidence rules.
 
-Generate canonical transport mirrors with `npm run generate:protocol`; edit
-`apps/agent/src/contracts` and the canonical domain definitions rather than the
-generated admin/Slack files.
+The Slack adapter and the CLI runtime import `apps/agent/src/contracts` and the
+canonical domain definitions directly. The admin and egress get generated
+mirrors: edit the canonical files and run `npm run generate:protocol`.
 
 Build one affected image at a time, checking available disk space first:
 

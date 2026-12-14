@@ -8,10 +8,7 @@ import {
   TaskKeyError,
 } from '../../src/contracts/protocol.js';
 
-/**
- * Golden vectors. The Slack adapter carries a verbatim copy of these helpers
- * (apps/slack/src/taskkey.ts), which `npm run generate:protocol -- --check` keeps identical.
- */
+/** Golden vectors. The Slack adapter imports these helpers. */
 const GOLDEN_KEYS: Array<{
   identity: { installationId: string; teamId: string; channelId: string; rootTs: string };
   key: string;

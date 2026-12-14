@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { flattenMessageContent } from '../src/generated/slack-message-content.js';
+import { flattenMessageContent } from '../../agent/src/contracts/slack-message-content.js';
 import { createNewThreadDecider, createReplyDecider } from '../src/reply-decider.js';
 
 const env = {

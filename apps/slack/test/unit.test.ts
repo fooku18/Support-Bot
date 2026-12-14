@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isRequesterId } from '../src/generated/trusted-bot-sender.js';
+import { isRequesterId } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 import { decideMention, requesterOf, type BotIdentity, type MentionEvent } from '../src/intake.js';
 
 const identity: BotIdentity = {

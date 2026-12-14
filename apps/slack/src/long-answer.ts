@@ -2,7 +2,7 @@ import {
   answerFileBytes,
   type AnswerFileReceipt,
   type NativeAnswerFile,
-} from './generated/long-answer.js';
+} from '../../agent/src/domain/delivery/long-answer.js';
 import { assertPrivateWorkspaceChannel, transferSlackFile } from './file-upload.js';
 import type { SlackDeps } from './slackclient.js';
 

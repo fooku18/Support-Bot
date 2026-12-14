@@ -5,7 +5,7 @@ import {
   COMMAND_RECEIPT_TYPE,
   type CommandReceiptHelp,
   type CommandReceiptTable,
-} from './generated/channel-commands.js';
+} from '../../agent/src/contracts/channel-commands.js';
 import type { Installation, InstallationLookup } from './installations.js';
 import type { MentionEvent } from './intake.js';
 import type { EnvelopeArgs, JoinEvent } from './receiver.js';

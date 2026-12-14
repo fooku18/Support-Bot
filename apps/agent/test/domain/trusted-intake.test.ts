@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { CoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
+import type { CoordinatorAdminDocument } from '../../src/contracts/admin-document.js';
 import { acceptedOriginAllowed } from '../../src/domain/authorization/trusted-intake.js';
 
 const installation = {

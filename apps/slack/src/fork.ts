@@ -17,9 +17,9 @@ import {
   type ReplyPage,
   type SlackDeps,
 } from './slackclient.js';
-import { unescapeEntities } from './generated/slack-message-content.js';
+import { unescapeEntities } from '../../agent/src/contracts/slack-message-content.js';
 import { threadMissing } from './message-reads.js';
-import { SLACK_TS_PATTERN } from './taskkey.js';
+import { SLACK_TS_PATTERN } from '../../agent/src/contracts/task-key.js';
 import { withoutBroadcasts } from './webhook-post.js';
 
 /** The longest excerpt of the prompt the root shows. */

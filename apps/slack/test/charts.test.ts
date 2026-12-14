@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WebClient } from '@slack/web-api';
-import { CHART_NOT_SHOWN, chartBlock, replyParts } from '../src/generated/slack-charts.js';
+import {
+  CHART_NOT_SHOWN,
+  chartBlock,
+  replyParts,
+} from '../../agent/src/domain/delivery/slack-charts.js';
 import { postMessage, replyBlocks } from '../src/slackclient.js';
-import { flattenOwnAnswer } from '../src/generated/slack-message-content.js';
+import { flattenOwnAnswer } from '../../agent/src/contracts/slack-message-content.js';
 
 const hours = ['00', '01', '02'];
 const line = {

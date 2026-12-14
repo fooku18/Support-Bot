@@ -99,7 +99,7 @@ The adapter replaces each fence with the block
 at the same place, between the answer's Markdown blocks. The notification
 text names the chart instead. The format, the limits and the instruction
 paragraph come from one module, `apps/agent/src/domain/delivery/slack-charts.ts`,
-generated into the adapter. Slack's limits apply: title 50 characters,
+which the adapter imports. Slack's limits apply: title 50 characters,
 category and series names 20, axis labels 50, 1 to 20 categories, 1 to 12
 series with one finite number per category, and a pie has one series of
 positive values. A fence that breaks a limit, and every chart after the

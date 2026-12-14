@@ -5,7 +5,7 @@
  *
  * - `createOutboundDispatcher`: the undici dispatcher for the Slack Web API
  *   client, Slack file transfers and the Socket Mode websocket.
- * - `configureOutbound` (generated/outbound-routing.ts): undici's global
+ * - `configureOutbound` (the agent's `infrastructure/outbound-routing.ts`): undici's global
  *   dispatcher for `fetch` (the interaction response_url on hooks.slack.com).
  *   Requests to service names (native-answer, admin, fake-slack, in-cluster
  *   names) and loopback stay direct.

@@ -1,4 +1,4 @@
-import { withoutAttribution } from './generated/slack-message-content.js';
+import { withoutAttribution } from '../../agent/src/contracts/slack-message-content.js';
 
 export type ReplyDecision =
   | { reply: true; reason: 'decider' | 'files_only'; probability?: number; failure?: undefined }

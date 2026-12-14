@@ -18,7 +18,7 @@ import {
   REANSWER_ACTION,
   RESUME_STOP_ACTION,
 } from '../src/slackclient.js';
-import { classifyChannelCommand } from '../src/generated/channel-commands.js';
+import { classifyChannelCommand } from '../../agent/src/contracts/channel-commands.js';
 import type { MentionEvent } from '../src/intake.js';
 // The agent's rule, to read what the adapter forwards as the agent will.
 import { isPlanConfirmation } from '../../agent/src/contracts/plan-confirmation.js';
