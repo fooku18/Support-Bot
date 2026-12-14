@@ -66,14 +66,9 @@ async function waitFor(work: () => Promise<any>, timeout = 30000): Promise<any> 
     `bounded fixture barrier expired: ${last instanceof Error ? last.message : 'no result'}`,
   );
 }
-async function launch(
-  file: string,
-  env: Record<string, string>,
-  label: string,
-  args: string[] = [],
-) {
+async function launch(file: string, env: Record<string, string>, label: string) {
   const log = await fs.open(`${root}/${phase}-${caseId}-${label}.log`, 'wx');
-  const child: any = spawn(process.execPath, [file, ...args], {
+  const child: any = spawn(process.execPath, [file], {
     env: { PATH: process.env.PATH, ...env },
     stdio: ['ignore', log.fd, log.fd],
   });

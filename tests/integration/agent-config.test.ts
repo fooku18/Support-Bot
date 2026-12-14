@@ -11,7 +11,6 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,7 +25,6 @@ afterAll(() => {
 });
 
 type HookGroup = {
-  matcher?: string;
   hooks: Array<{ type: string; command: string; timeout: number }>;
 };
 type HookConfig = {
@@ -97,8 +95,6 @@ describe.each([
   execFileSync('git', ['init', '--quiet', '--initial-branch=main', repo]);
   mkdirSync(path.join(repo, '.agents'));
   symlinkSync(path.join(root, '.agents/hooks'), path.join(repo, '.agents/hooks'), 'dir');
-  writeFileSync(path.join(repo, '.env'), 'COMPOSE_PROJECT_NAME=support-agent\n');
-  writeFileSync(path.join(repo, '.env.testing'), 'COMPOSE_PROJECT_NAME=support-agent-test\n');
 
   function stopCommand(input: Record<string, unknown>) {
     const commands = config.hooks.Stop.flatMap(({ hooks }) => hooks.map(({ command }) => command));

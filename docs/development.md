@@ -132,7 +132,7 @@ hook configurations.
 Run the configuration and hook behavior checks with:
 
 ```sh
-SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npx --no-install vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts tests/integration/native-deployment.test.ts
+SUPPORT_AGENT_TEST_RETAIN_EVIDENCE=1 npx --no-install vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts
 ```
 
 These checks validate repository configuration, not a developer's local trust.

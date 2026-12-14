@@ -381,7 +381,7 @@ export function compose(d, args) {
     d.overrides,
   );
 }
-export function services(d) {
+function services(d) {
   const ids = docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${d.project}`])
     .trim()
     .split(/\s+/)
@@ -444,7 +444,7 @@ export async function drain(d, waitMs = 90_000) {
   const end = Date.now() + waitMs;
   for (;;) {
     const value = status(d);
-    if (value.idle) return value;
+    if (value.idle) return;
     if (Date.now() >= end) {
       const active = Array.isArray(value.active) ? value.active.length : 'unknown';
       throw new Error(

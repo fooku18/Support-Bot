@@ -54,7 +54,7 @@ Invoke a skill by name, for example `$linear` or `$refine KAU-123` in Codex and
 Claude's `.claude/settings.json` and Codex's `.codex/hooks.json` register
 the Linear reminder in `.agents/hooks/`. It is a Stop hook: on a `kau-` branch with new work, it blocks the end
 of a turn once and asks you to update the Linear issue. Run
-`npx vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts tests/integration/native-deployment.test.ts`
+`npx vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts`
 to exercise both configurations with synthetic input.
 
 Codex enables hooks in `.codex/config.toml`. In a trusted checkout, use
