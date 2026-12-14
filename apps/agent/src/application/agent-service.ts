@@ -510,6 +510,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     : undefined;
   followupTimer?.unref();
   let channelRuns = 0;
+  let admissions = 0;
   const stopChannelRuns = options.channelRuns
     ? startChannelRunPoller(
         options,
@@ -517,7 +518,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         options.webhooks ? ['webhook', 'schedule'] : ['schedule'],
         () => admissionRefusal() !== null,
         (work, settles = true) => {
-          if (settles) {
+          if (!settles) {
             channelRuns++;
             const ended = () => {
               channelRuns--;
@@ -541,7 +542,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (refusal) return Promise.reject(new CoordinatorError(503, refusal));
     // Register admissions before asynchronous preparation, including work that
     // has not yet obtained a native stream when shutdown begins.
-    return track(Promise.resolve().then(work));
+    admissions++;
+    return track(
+      Promise.resolve()
+        .then(work)
+        .finally(() => {
+          admissions--;
+        }),
+    );
   }
   function preemptable(handle: ActiveRun) {
     const { accepted, run_id: runId, task_key: taskKey } = handle.run;
@@ -5282,6 +5290,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               runs: [...active.values()].filter((run) => run.publishing || !preemptable(run))
                 .length,
               channelRuns,
+              admissions,
               deliveries: delivery.sending(),
             },
             fence: current

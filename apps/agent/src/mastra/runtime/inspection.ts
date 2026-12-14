@@ -52,7 +52,7 @@ export async function nativeAgentOperations({
     admitted: number;
     receiptsMayHaveChanged: boolean;
     accepting: boolean;
-    blocking: { runs: number; channelRuns: number; deliveries: number };
+    blocking: { runs: number; channelRuns: number; admissions: number; deliveries: number };
     fence: { owner: string; secondsLeft: number } | null;
   };
 }) {

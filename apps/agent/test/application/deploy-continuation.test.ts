@@ -88,7 +88,7 @@ it('records the cut of a coding run before it aborts it, and closes without wait
   const started = await t.s.service.start(request);
   expect(await t.s.service.operations()).toMatchObject({
     active: [started.runId],
-    blocking: { runs: 0, channelRuns: 0, deliveries: 0 },
+    blocking: { runs: 0, channelRuns: 0, admissions: 0, deliveries: 0 },
   });
   await t.s.service.close();
   expect(signal.aborted).toBe(true);
@@ -125,6 +125,35 @@ it('cuts a run that is still preparing only once its request is in the conversat
   await starting;
   expect(inserted(t.statements, 'preempted')).toHaveLength(1);
   expect(signal.aborted).toBe(true);
+});
+
+it('reports a request that is accepted but not yet running as blocking', async () => {
+  let prepared!: () => void;
+  let preparing!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    preparing = resolve;
+  });
+  const t = running(undefined, {
+    budget: () => {
+      preparing();
+      return new Promise((resolve) => {
+        prepared = resolve;
+      });
+    },
+  });
+  vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async () => {
+    throw new Error('end synthetic binding');
+  });
+  const starting = t.s.service.start(request);
+  await reached;
+  expect(await t.s.service.operations()).toMatchObject({
+    active: [],
+    blocking: { runs: 0, admissions: 1 },
+  });
+  prepared();
+  await starting;
+  expect(await t.s.service.operations()).toMatchObject({ blocking: { admissions: 0 } });
+  await t.s.service.close();
 });
 
 it('cuts a run that was admitted before the shutdown and launched after it', async () => {

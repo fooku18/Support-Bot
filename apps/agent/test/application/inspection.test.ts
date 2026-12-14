@@ -490,7 +490,7 @@ it('operational projection preserves waits, interrupted truth and late drain sta
     state: () => ({
       admitted,
       accepting,
-      blocking: { runs: 1, channelRuns: 0, deliveries: 0 },
+      blocking: { runs: 1, channelRuns: 0, admissions: 0, deliveries: 0 },
       fence: null,
       receiptsMayHaveChanged: false,
     }),
@@ -498,7 +498,7 @@ it('operational projection preserves waits, interrupted truth and late drain sta
   expect(result).toEqual({
     runtime: 'native-answer',
     accepting: false,
-    blocking: { runs: 1, channelRuns: 0, deliveries: 0 },
+    blocking: { runs: 1, channelRuns: 0, admissions: 0, deliveries: 0 },
     fence: null,
     admitted: 0,
     active: [],

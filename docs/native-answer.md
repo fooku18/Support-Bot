@@ -489,8 +489,9 @@ status still returns HTTP 200 with `ok: false`, `accepting: false` and a `fence`
 object containing the owner and remaining seconds. An unfenced agent reports
 `fence: null`. `blocking` counts the work a deploy waits for: `runs` (active
 runs a shutdown does not cut, and any run inside a publication),
-`channelRuns` (webhook and schedule runs) and `deliveries` (answers being
-sent). A Slack coding or planning run in sandbox mode is not in it.
+`channelRuns` (webhook and schedule passes, from the claim to the end of the
+run), `admissions` (requests accepted but not yet started) and `deliveries`
+(answers being sent). A Slack coding or planning run in sandbox mode counts only until it has started.
 
 Shutdown disconnects intake, cuts the Slack coding and planning runs (below),
 joins the other admitted native execution/presentation and
