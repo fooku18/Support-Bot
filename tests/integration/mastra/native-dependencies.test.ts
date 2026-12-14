@@ -46,7 +46,7 @@ function packages(meta: Metafile) {
     ),
   ].sort();
 }
-// Only the agent runs Code Mode, in Mastra's isolated-vm transport.
+// Only the code-mode worker runs Code Mode scripts, in Mastra's isolated-vm transport.
 function assertNoIsolate(meta: Metafile) {
   for (const output of Object.values(meta.outputs))
     expect(output.imports.filter((i) => /isolated-vm/.test(i.path))).toEqual([]);
@@ -74,12 +74,19 @@ describe('native package ownership', () => {
       'integrations/tools/runtime-client.ts',
     ])
       expect(Object.keys(meta.inputs), file).toContain(`apps/agent/src/${file}`);
-    // Shared by relative import: the daemon's wire contract and the tree transfer module.
+    // Shared by relative import: the daemon's and the Code Mode worker's wire
+    // contracts and the tree transfer module.
     expect(
       Object.keys(meta.inputs)
         .filter((f) => !f.startsWith('apps/agent/src/'))
         .sort(),
-    ).toEqual(['apps/sandbox/src/protocol.ts', 'apps/tree-transfer/src/transfer.ts']);
+    ).toEqual([
+      'apps/code-mode/src/protocol.ts',
+      'apps/sandbox/src/protocol.ts',
+      'apps/tree-transfer/src/transfer.ts',
+    ]);
+    // The agent runs no model-written script: isolated-vm is not in its graph.
+    assertNoIsolate(meta);
     expect(Object.keys(meta.inputs)).toContain(
       'apps/agent/src/infrastructure/sandbox/self-check.ts',
     );
@@ -95,11 +102,11 @@ describe('native package ownership', () => {
       expect(manifest.dependencies[name]).toBe(entry.version);
       expect(entry.integrity).toMatch(/^sha512-/);
     }
-    expect(names).toContain('@mastra/isolated-vm');
+    expect(names).not.toContain('@mastra/isolated-vm');
     expect(Object.keys(locked).filter((name) => /claude-agent-sdk|quickjs/.test(name))).toEqual([]);
-    // The V8 isolate addon is a production dependency of the agent. Node 26
-    // needs isolated-vm 7, pinned by the root override.
-    const isolate = lockedPackage('agent', 'isolated-vm');
+    // The V8 isolate addon is a production dependency of the code-mode
+    // worker only. Node 26 needs isolated-vm 7, pinned by the root override.
+    const isolate = lockedPackage('code-mode', 'isolated-vm');
     expect(isolate.dev).not.toBe(true);
     expect(isolate.version).toBe(read('package.json').overrides['isolated-vm']);
     expect(
@@ -107,6 +114,29 @@ describe('native package ownership', () => {
         .filter((n) => /(?:^|\/)isolated-vm$/.test(n))
         .sort(),
     ).toEqual(['node_modules/@mastra/isolated-vm', 'node_modules/isolated-vm']);
+  });
+
+  it('packages the Code Mode worker alone with isolated-vm and without agent code', async () => {
+    const meta = await graph(['apps/code-mode/src/main.ts', 'apps/code-mode/src/config-check.ts']);
+    const owner = read('apps/code-mode/package.json');
+    // @mastra/core is the transport's peer dependency, installed with it.
+    expect([...packages(meta), '@mastra/core'].sort()).toEqual(
+      Object.keys(owner.dependencies).sort(),
+    );
+    expect(packages(meta)).toEqual(['@mastra/isolated-vm', 'ws']);
+    for (const name of Object.keys(owner.dependencies)) {
+      expect(owner.dependencies[name]).toBe(lockedPackage('code-mode', name).version);
+      expect(lockedPackage('code-mode', name).dev).not.toBe(true);
+    }
+    // Only its own sources and the credential names it refuses.
+    expect(
+      Object.keys(meta.inputs)
+        .filter((f) => !f.startsWith('apps/code-mode/src/'))
+        .sort(),
+    ).toEqual([
+      'apps/tool-runtime/src/forbidden-env.ts',
+      'apps/tool-runtime/src/generated/model-catalog.ts',
+    ]);
   });
 
   it('uses the deployed agent definition in the Studio entrypoint', async () => {
@@ -167,7 +197,7 @@ it('installs every executable workspace from one lock without root production de
   const root = read('package.json');
   expect(root.dependencies).toBeUndefined();
   expect(root.workspaces).toEqual(['apps/*']);
-  for (const workspace of ['agent', 'slack', 'admin', 'tool-runtime', 'egress']) {
+  for (const workspace of ['agent', 'slack', 'admin', 'tool-runtime', 'egress', 'code-mode']) {
     const manifest = read(`apps/${workspace}/package.json`);
     expect(manifest.name).toBe(`@support-agent/${workspace}`);
     expect(locked[`apps/${workspace}`].name).toBe(manifest.name);
@@ -175,92 +205,109 @@ it('installs every executable workspace from one lock without root production de
   }
 });
 
+/** Runs `scripts/studio.mjs start` against a mocked Docker until it creates
+ * the Studio container; `codeMode` says whether the stack's worker runs. */
+async function launchStudio(state: string, codeMode: boolean) {
+  let create: string[] = [];
+  let maintenance: string[] = [];
+  let upgrade: string[] | undefined;
+  const warnings: string[] = [];
+  fs.writeFileSync(path.join(state, 'password'), 'synthetic');
+  fs.writeFileSync(
+    path.join(state, 'resources.json'),
+    JSON.stringify({
+      pg: 'synthetic-pg',
+      network: 'synthetic-db',
+      uiNetwork: 'synthetic-ui',
+      socket: 'synthetic-socket',
+      provisioned: true,
+      history: [],
+    }),
+  );
+  const env = Object.fromEntries(
+    [
+      'NATIVE_IMAGE_TAG',
+      'SUPPORT_AGENT_SERVICE_TOKEN',
+      'ADMIN_INTERNAL_TOKEN',
+      'CLI_RUNTIME_TOKEN',
+      'MODEL_CATALOG',
+      'MODEL_DEFAULT_KEY',
+      'SUPPORT_AGENT_INSTANCE',
+      'NATIVE_ANTHROPIC_API_KEY_FILE',
+    ].map((key) => [key, 'synthetic']),
+  );
+  vi.doMock('../../../deploy/lib/native-deployment.mjs', () => ({
+    repo,
+    readModelMode: () => 'stub',
+    deployment: (_file: string, { modelMode }: { modelMode: string }) => {
+      expect(modelMode).toBe('stub');
+      return {
+        env,
+        project: 'synthetic',
+        connections: [],
+        overrides: { NATIVE_MODEL_STUB: '1' },
+      };
+    },
+    docker: (args: string[]) => {
+      if (args[0] === 'run' && args.at(-1) === 'upgrade') upgrade = args;
+      if (args[0] === 'run' && args.includes('STUDIO_OBSERVABILITY_READY=/ready/ready.json')) {
+        maintenance = args;
+        fs.writeFileSync(
+          path.join(state, 'observability/ready.json'),
+          JSON.stringify({ ready: true }),
+        );
+      }
+      if (args[0] === 'create') {
+        create = args;
+        throw new Error('captured Studio create; no containers started');
+      }
+      if (args[0] === 'ps')
+        return !codeMode && args.includes('label=com.docker.compose.service=code-mode')
+          ? ''
+          : 'synthetic';
+      if (args[0] === 'inspect') return args.includes('{{.Name}}') ? '/synthetic' : 'true';
+      return '';
+    },
+  }));
+  vi.doMock('../../../deploy/lib/env-contract.mjs', () => ({
+    readEnvFile: () => ({ E2E_SLACK_TEAM_ID: 'TTEST', E2E_SLACK_CHANNEL_ID: 'CTEST' }),
+  }));
+  const argv = process.argv;
+  const exitCode = process.exitCode;
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const warn = vi.spyOn(console, 'warn').mockImplementation((line) => warnings.push(String(line)));
+  try {
+    process.argv = [
+      process.execPath,
+      'studio.mjs',
+      'start',
+      '--instance-dir',
+      state,
+      '--state-dir',
+      state,
+    ];
+    vi.resetModules();
+    // @ts-expect-error operational entrypoint is JavaScript
+    await import('../../../scripts/studio.mjs');
+    expect(error).toHaveBeenCalledWith('captured Studio create; no containers started');
+  } finally {
+    process.argv = argv;
+    process.exitCode = exitCode;
+    error.mockRestore();
+    warn.mockRestore();
+    vi.doUnmock('../../../deploy/lib/native-deployment.mjs');
+    vi.doUnmock('../../../deploy/lib/env-contract.mjs');
+  }
+  return { create, maintenance, upgrade, warnings };
+}
+
 describe('Studio workspace deployment', () => {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-studio-workspaces-'));
   let create: string[];
   let maintenance: string[];
   let upgrade: string[] | undefined;
   beforeAll(async () => {
-    fs.writeFileSync(path.join(state, 'password'), 'synthetic');
-    fs.writeFileSync(
-      path.join(state, 'resources.json'),
-      JSON.stringify({
-        pg: 'synthetic-pg',
-        network: 'synthetic-db',
-        uiNetwork: 'synthetic-ui',
-        socket: 'synthetic-socket',
-        provisioned: true,
-        history: [],
-      }),
-    );
-    const env = Object.fromEntries(
-      [
-        'NATIVE_IMAGE_TAG',
-        'SUPPORT_AGENT_SERVICE_TOKEN',
-        'ADMIN_INTERNAL_TOKEN',
-        'CLI_RUNTIME_TOKEN',
-        'MODEL_CATALOG',
-        'MODEL_DEFAULT_KEY',
-        'SUPPORT_AGENT_INSTANCE',
-        'NATIVE_ANTHROPIC_API_KEY_FILE',
-      ].map((key) => [key, 'synthetic']),
-    );
-    vi.doMock('../../../deploy/lib/native-deployment.mjs', () => ({
-      repo,
-      readModelMode: () => 'stub',
-      deployment: (_file: string, { modelMode }: { modelMode: string }) => {
-        expect(modelMode).toBe('stub');
-        return {
-          env,
-          project: 'synthetic',
-          connections: [],
-          overrides: { NATIVE_MODEL_STUB: '1' },
-        };
-      },
-      docker: (args: string[]) => {
-        if (args[0] === 'run' && args.at(-1) === 'upgrade') upgrade = args;
-        if (args[0] === 'run' && args.includes('STUDIO_OBSERVABILITY_READY=/ready/ready.json')) {
-          maintenance = args;
-          fs.writeFileSync(
-            path.join(state, 'observability/ready.json'),
-            JSON.stringify({ ready: true }),
-          );
-        }
-        if (args[0] === 'create') {
-          create = args;
-          throw new Error('captured Studio create; no containers started');
-        }
-        if (args[0] === 'ps') return 'synthetic';
-        if (args[0] === 'inspect') return args.includes('{{.Name}}') ? '/synthetic' : 'true';
-        return '';
-      },
-    }));
-    vi.doMock('../../../deploy/lib/env-contract.mjs', () => ({
-      readEnvFile: () => ({ E2E_SLACK_TEAM_ID: 'TTEST', E2E_SLACK_CHANNEL_ID: 'CTEST' }),
-    }));
-    const argv = process.argv;
-    const exitCode = process.exitCode;
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      process.argv = [
-        process.execPath,
-        'studio.mjs',
-        'start',
-        '--instance-dir',
-        state,
-        '--state-dir',
-        state,
-      ];
-      // @ts-expect-error operational entrypoint is JavaScript
-      await import('../../../scripts/studio.mjs');
-      expect(error).toHaveBeenCalledWith('captured Studio create; no containers started');
-    } finally {
-      process.argv = argv;
-      process.exitCode = exitCode;
-      error.mockRestore();
-      vi.doUnmock('../../../deploy/lib/native-deployment.mjs');
-      vi.doUnmock('../../../deploy/lib/env-contract.mjs');
-    }
+    ({ create, maintenance, upgrade } = await launchStudio(state, true));
     // Model only the driver's dependency bind mounts. Preserve symlink paths in
     // the Node probes so host realpaths cannot hide missing container ancestors.
     for (let i = 0; i < create.length; i++) {
@@ -293,6 +340,11 @@ describe('Studio workspace deployment', () => {
     expect(runtime.split('\n')).toContain('NATIVE_MODEL_STUB=1');
     expect(runtime).not.toMatch(/NATIVE_(ANTHROPIC|OPENAI|VERTEX)_/);
     expect(create.some((arg) => /native_(anthropic|openai|vertex)/.test(arg))).toBe(false);
+  });
+
+  it("points Studio at the stack's Code Mode worker when it runs", () => {
+    const runtime = fs.readFileSync(path.join(state, 'runtime.env'), 'utf8');
+    expect(runtime.split('\n')).toContain('CODE_MODE_URL=http://synthetic:9885');
   });
 
   it('launches the Studio entrypoint with dependencies at their locked identities', () => {
@@ -384,4 +436,13 @@ describe('Studio workspace deployment', () => {
       JSON.parse(fs.readFileSync(path.join(state, 'apps/agent/package.json'), 'utf8')),
     ).toEqual(manifest);
   });
+});
+
+it('starts Studio without a code-mode worker, with Code Mode unavailable', async () => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'support-agent-studio-no-worker-'));
+  const { create, warnings } = await launchStudio(state, false);
+  expect(create[0]).toBe('create');
+  const runtime = fs.readFileSync(path.join(state, 'runtime.env'), 'utf8');
+  expect(runtime).not.toContain('CODE_MODE_URL');
+  expect(warnings).toEqual([expect.stringContaining('No running code-mode worker')]);
 });

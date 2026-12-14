@@ -136,6 +136,12 @@ export interface NativeAgentOptions {
    * Slack runs and Studio (`web-access.ts`).
    */
   webLookupTaint?: WebLookupTaintMode;
+  /**
+   * The `code-mode` worker (`CODE_MODE_URL`) that runs `execute_typescript`
+   * scripts. Without it Code Mode is not offered; the agent never runs a
+   * script itself.
+   */
+  codeMode?: import('../mastra/tools/code-mode.js').CodeModeWorker;
   /** The channel run pass interval (default three seconds); shorter only in tests. */
   channelRunPassMs?: number;
   reanswerLadder?: import('./reanswer.js').ReanswerLadder;

@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 # Native application targets: native-answer and adapter.
 # Existing external infrastructure targets: admin, egress, cli-runtime.
+# Code Mode worker target: code-mode. Only it and the unified runtime image's
+# code-mode role load isolated-vm.
 # Coding sandbox target: sandbox (its own Ubuntu base; published next to runtime).
 # Test target: model-stub (test:stack:up --model-mode stub only).
 # All dependencies are locked; no credentials enter images.
@@ -24,6 +26,7 @@ COPY apps/slack/package.json ./apps/slack/package.json
 COPY apps/admin/package.json ./apps/admin/package.json
 COPY apps/egress/package.json ./apps/egress/package.json
 COPY apps/tool-runtime/package.json ./apps/tool-runtime/package.json
+COPY apps/code-mode/package.json ./apps/code-mode/package.json
 COPY apps/model-stub/package.json ./apps/model-stub/package.json
 
 FROM workspace-manifests AS node-build
@@ -147,25 +150,13 @@ COPY apps/agent ./apps/agent
 # sandbox-check imports the daemon's wire contract and the tree transfer module.
 COPY apps/sandbox/src/protocol.ts ./apps/sandbox/src/protocol.ts
 COPY apps/tree-transfer/src ./apps/tree-transfer/src
+# The Code Mode transport imports the worker's wire contract.
+COPY apps/code-mode/src/protocol.ts ./apps/code-mode/src/protocol.ts
 # Production dependencies are projected from the same root workspace lock.
+# The agent runs no script itself: its install holds no isolated-vm.
 FROM workspace-manifests AS agent-deps
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @support-agent/agent --include-workspace-root=false --ignore-scripts --no-audit --no-fund
-# Code Mode runs in isolated-vm, a native addon. Its package ships prebuilt
-# binaries per Node ABI and platform, so install scripts stay off and no
-# compiler enters any stage. Keep only the binary for this image's Node and
-# architecture; the build fails if there is none or it cannot run a script.
-RUN set -eux; \
-    ivm=node_modules/isolated-vm; \
-    addon="$(node -p "require('node-gyp-build').resolve('$ivm')")"; \
-    mv "$addon" /tmp/isolated-vm.node; \
-    rm -rf "$ivm/prebuilds" "$ivm/src" "$ivm/vendor" "$ivm/native-example" "$ivm"/*.tgz; \
-    mkdir -p "$(dirname "$addon")"; \
-    mv /tmp/isolated-vm.node "$addon"; \
-    NODE_OPTIONS=--no-node-snapshot node -e " \
-      const ivm = require('isolated-vm'); \
-      const context = new ivm.Isolate({ memoryLimit: 8 }).createContextSync(); \
-      if (context.evalSync('6 * 7') !== 42) process.exit(1); \
-    "
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @support-agent/agent --include-workspace-root=false --ignore-scripts --no-audit --no-fund \
+    && test ! -e node_modules/isolated-vm
 
 # build the shared agent.
 FROM agent-source AS native-answer-build
@@ -176,8 +167,6 @@ FROM base AS native-answer
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
-# isolated-vm (Code Mode) crashes on Node 20+ without this flag.
-ENV NODE_OPTIONS=--no-node-snapshot
 WORKDIR /app
 COPY --from=agent-deps /build/node_modules ./node_modules
 COPY --from=agent-deps /build/apps/agent ./apps/agent
@@ -191,12 +180,57 @@ LABEL org.opencontainers.image.revision=${REVISION}
 USER node
 ENTRYPOINT ["/usr/local/bin/native-answer-entrypoint.sh"]
 
-# Install the four runtime workspaces together so npm resolves hoisting and
-# workspace-local dependency versions consistently.
+# --------------------------------------------------------------------------
+# code-mode: the Code Mode worker. Runs model-written scripts in isolated-vm;
+# no credentials, no route out (docs/code-mode.md).
+# --------------------------------------------------------------------------
+FROM node-build AS code-mode-build
+RUN --mount=type=cache,target=/root/.npm npm ci --workspace @support-agent/code-mode --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+COPY apps/code-mode/tsconfig.json ./apps/code-mode/
+COPY apps/code-mode/scripts ./apps/code-mode/scripts
+COPY apps/code-mode/src ./apps/code-mode/src
+# The startup guard refuses the credential names the CLI runtime refuses.
+COPY apps/tool-runtime/src/forbidden-env.ts ./apps/tool-runtime/src/forbidden-env.ts
+COPY apps/tool-runtime/src/generated/model-catalog.ts ./apps/tool-runtime/src/generated/model-catalog.ts
+RUN npm run build --workspace @support-agent/code-mode
+
+FROM workspace-manifests AS code-mode-deps
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace @support-agent/code-mode --include-workspace-root=false --ignore-scripts --no-audit --no-fund
+# isolated-vm is a native addon. Its package ships prebuilt binaries per Node
+# ABI and platform, so install scripts stay off and no compiler enters any
+# stage. Keep only the binary for this image's Node and architecture; the
+# build fails if there is none or it cannot run a script.
+RUN set -eux; \
+    ivm=node_modules/isolated-vm; \
+    addon="$(node -p "require('node-gyp-build').resolve('$ivm')")"; \
+    mv "$addon" /tmp/isolated-vm.node; \
+    rm -rf "$ivm/prebuilds" "$ivm/src" "$ivm/vendor" "$ivm/native-example" "$ivm"/*.tgz; \
+    mkdir -p "$(dirname "$addon")"; \
+    mv /tmp/isolated-vm.node "$addon"; \
+    node --no-node-snapshot -e " \
+      const ivm = require('isolated-vm'); \
+      const context = new ivm.Isolate({ memoryLimit: 8 }).createContextSync(); \
+      if (context.evalSync('6 * 7') !== 42) process.exit(1); \
+    "
+
+FROM base AS code-mode
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=code-mode-deps /build/node_modules ./node_modules
+COPY --from=code-mode-deps /build/apps/code-mode ./apps/code-mode
+COPY --from=code-mode-build /build/apps/code-mode/dist ./apps/code-mode/dist
+USER node
+EXPOSE 9885
+ENTRYPOINT ["node", "--no-node-snapshot", "apps/code-mode/dist/main.js"]
+
+# Install the runtime workspaces together so npm resolves hoisting and
+# workspace-local dependency versions consistently. isolated-vm comes from
+# code-mode-deps, trimmed to this image's binary.
 FROM workspace-manifests AS runtime-deps
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --include-workspace-root=false --ignore-scripts --no-audit --no-fund \
     --workspace @support-agent/agent --workspace @support-agent/admin \
     --workspace @support-agent/slack --workspace @support-agent/tool-runtime \
+    --workspace @support-agent/code-mode \
     && rm -rf node_modules/isolated-vm
 
 FROM base AS runtime
@@ -204,18 +238,19 @@ FROM base AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
-ENV NODE_OPTIONS=--no-node-snapshot
 WORKDIR /app
 COPY --from=runtime-deps /build/node_modules ./node_modules
-COPY --from=agent-deps /build/node_modules/isolated-vm ./node_modules/isolated-vm
+COPY --from=code-mode-deps /build/node_modules/isolated-vm ./node_modules/isolated-vm
 COPY --from=runtime-deps /build/apps/agent ./apps/agent
 COPY --from=runtime-deps /build/apps/admin ./apps/admin
 COPY --from=runtime-deps /build/apps/slack ./apps/slack
 COPY --from=runtime-deps /build/apps/tool-runtime ./apps/tool-runtime
+COPY --from=runtime-deps /build/apps/code-mode ./apps/code-mode
 COPY --from=native-answer-build /build/apps/agent/dist/native ./apps/agent/dist/native
 COPY --from=admin-build /build/apps/admin/dist ./apps/admin/dist
 COPY --from=adapter-build /build/apps/slack/dist ./apps/slack/dist
 COPY --from=tools-build /build/apps/tool-runtime/dist ./apps/tool-runtime/dist
+COPY --from=code-mode-build /build/apps/code-mode/dist ./apps/code-mode/dist
 # The egress role (the sandboxes' proxy) has no runtime dependencies.
 COPY apps/egress/package.json ./apps/egress/package.json
 COPY --from=egress-build /build/apps/egress/dist ./apps/egress/dist

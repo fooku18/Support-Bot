@@ -32,7 +32,7 @@ const tag = values['image-tag'];
 if (imageSuites.includes(suite) !== Boolean(tag))
   throw new Error(
     imageSuites.includes(suite)
-      ? `--suite ${suite} needs --image-tag <tag> of local ${{ tools: 'native-answer, cli-runtime and egress images', sandbox: 'runtime and sandbox images' }[suite] ?? 'native-answer image'}`
+      ? `--suite ${suite} needs --image-tag <tag> of local ${{ tools: 'native-answer, cli-runtime and egress images', sandbox: 'runtime and sandbox images', backup: 'native-answer and code-mode images' }[suite] ?? 'native-answer image'}`
       : `--suite ${suite} takes no --image-tag`,
   );
 const sandboxTag = values['sandbox-image-tag'] ?? (suite === 'sandbox' ? tag : undefined);
@@ -549,6 +549,7 @@ async function inProcessSuite() {
     const child = spawn(
       process.execPath,
       [
+        // The mcp phases host the Code Mode worker, whose isolates need it.
         ...(phase.startsWith('mcp') ? ['--no-node-snapshot'] : []),
         path.join(root, 'vertical.mjs'),
         phase,
@@ -675,6 +676,7 @@ async function prepareImageRun() {
       main: 'apps/agent/src/bootstrap/main.ts',
       provision: 'apps/agent/src/bootstrap/provision.ts',
       telemetry: 'apps/agent/src/bootstrap/telemetry.ts',
+      'code-mode-probe': 'apps/agent/src/bootstrap/code-mode-probe.ts',
     },
     path.join(root, 'native'),
     true,
@@ -797,56 +799,147 @@ async function snapshot(socket) {
   }
 }
 
-/** The fixture phases load the host's node_modules. This check uses only the
- * image's own production install: it must ship the isolated-vm addon for the
- * image's Node and architecture, and set NODE_OPTIONS=--no-node-snapshot. */
+/** Code Mode across images, each from its own production install: the
+ * code-mode worker image (read-only, no capabilities, an internal network
+ * with no route out) refuses to start with a credential variable, then runs
+ * scripts for the agent image's own transport (the code-mode-probe entry):
+ * callbacks, and the concurrency cap with its refusal. */
 function imageCodeMode() {
-  const script = `
-    import { createCodeMode, createTool } from '@mastra/core/tools';
-    import { IsolatedVmCodeModeTransport } from '@mastra/isolated-vm';
-    import { z } from 'zod';
-    const read = createTool({ id: 'read', description: 'read', inputSchema: z.object({ n: z.number() }),
-      execute: async ({ n }) => ({ n: n * 2 }) });
-    const { tool } = createCodeMode({ tools: { read }, timeout: 5000 },
-      new IsolatedVmCodeModeTransport({ memoryLimitMb: 16 }));
-    const out = await tool.execute({ code: 'return (await external_read({ n: 21 })).n;' }, {});
-    console.log(JSON.stringify(out));`;
-  const output = run(
+  const workerImage = `support-agent/code-mode:${tag}`;
+  summary.codeModeImage = {
+    name: workerImage,
+    id: docker('image', 'inspect', workerImage, '--format', '{{.Id}}').trim(),
+  };
+  const hardened = ['--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'];
+  const tests = [];
+  const refused = spawnSync(
     'docker',
     [
       'run',
       '--rm',
       '--pull=never',
-      '--name',
-      `${prefix}-image-code-mode`,
       '--label',
       label,
       '--network',
       'none',
-      '--read-only',
-      '--cap-drop',
-      'ALL',
-      '--workdir',
-      '/app/apps/agent',
-      '--entrypoint',
-      'node',
-      image,
-      '--input-type=module',
+      ...hardened,
       '-e',
-      script,
+      'SERVICE_TOKEN=synthetic-refused',
+      workerImage,
     ],
-    { log: 'image-code-mode.log' },
+    { encoding: 'utf8', timeout: 60000 },
   );
-  const result = JSON.parse(output.trim().split('\n').at(-1));
-  const tests = [
-    {
-      name: 'image-production-install-runs-code-mode-in-isolated-vm',
-      status: result.success === true && result.result === 42 ? 'pass' : 'fail',
-      detail: result,
-    },
-  ];
+  tests.push({
+    name: 'code-mode-image-refuses-a-credential-variable',
+    status:
+      refused.status === 1 &&
+      refused.stderr.includes('must not receive credentials or service settings (SERVICE_TOKEN)') &&
+      !`${refused.stdout}${refused.stderr}`.includes('synthetic-refused')
+        ? 'pass'
+        : 'fail',
+  });
+  const net = `${prefix}-code-mode`;
+  docker('network', 'create', '--internal', '--label', label, net);
+  networks.push(net);
+  const worker = `${prefix}-code-mode`;
+  docker(
+    'run',
+    '-d',
+    '--pull=never',
+    '--name',
+    worker,
+    '--label',
+    label,
+    '--network',
+    net,
+    '--network-alias',
+    'code-mode',
+    ...hardened,
+    '--memory',
+    '1g',
+    '-e',
+    'CODE_MODE_MAX_CONCURRENT=2',
+    workerImage,
+  );
+  try {
+    // The probe's first health read has no retry: wait until the worker
+    // answers /healthz inside its container (as the Compose health check
+    // does), for at most 30 s.
+    const ready = Date.now() + 30000;
+    for (;;) {
+      const health = spawnSync(
+        'docker',
+        [
+          'exec',
+          worker,
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:9885/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ],
+        { encoding: 'utf8', timeout: 10000 },
+      );
+      if (health.status === 0) break;
+      if (Date.now() > ready)
+        throw new Error('the code-mode worker did not answer /healthz in 30 s');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+    // The probe exits 1 when its latency target fails too; that target is
+    // measured on the deployment, so only its report is checked here.
+    const probe = spawnSync(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--pull=never',
+        '--name',
+        `${prefix}-code-mode-probe`,
+        '--label',
+        label,
+        '--network',
+        net,
+        ...hardened,
+        '--mount',
+        `type=bind,src=${root}/native,dst=/app/apps/agent/dist/native,readonly`,
+        '-e',
+        'CODE_MODE_URL=http://code-mode:9885',
+        '--entrypoint',
+        'node',
+        image,
+        '/app/apps/agent/dist/native/code-mode-probe.mjs',
+        '--callbacks',
+        '20',
+        '--hold-mb',
+        '8',
+        '--hold-ms',
+        '500',
+        '--expect-capacity',
+        '2',
+      ],
+      { encoding: 'utf8', timeout: 120000 },
+    );
+    fs.writeFileSync(path.join(root, 'image-code-mode.log'), `${probe.stdout}${probe.stderr}`);
+    const report = JSON.parse(probe.stdout);
+    tests.push(
+      {
+        name: 'agent-image-runs-a-script-with-callbacks-in-the-worker-image',
+        status: report.overhead.callbacks === 20 && !report.overhead.error ? 'pass' : 'fail',
+        detail: report.overhead,
+      },
+      {
+        name: 'worker-image-refuses-a-script-beyond-its-cap',
+        status: report.concurrency.pass ? 'pass' : 'fail',
+        detail: report.concurrency,
+      },
+    );
+  } finally {
+    fs.writeFileSync(
+      path.join(root, 'code-mode-worker.log'),
+      spawnSync('docker', ['logs', worker], { encoding: 'utf8' }).stdout ?? '',
+    );
+    spawnSync('docker', ['rm', '-f', worker]);
+  }
   fs.writeFileSync(path.join(root, 'image-code-mode.json'), JSON.stringify({ tests }, null, 2));
-  assert.equal(tests[0].status, 'pass', 'image Code Mode failed');
+  for (const test of tests) assert.equal(test.status, 'pass', `image Code Mode: ${test.name}`);
 }
 
 async function backupSuite() {

@@ -195,6 +195,17 @@ function reviewers(env: NodeJS.ProcessEnv): string[] {
   return names;
 }
 
+/**
+ * `CODE_MODE_URL`: the `code-mode` worker's http(s) origin, for example
+ * `http://code-mode:9885`. Unset, Code Mode is not offered.
+ */
+function codeModeWorker(env: NodeJS.ProcessEnv): { url: string } | undefined {
+  const url = setting(env, 'CODE_MODE_URL');
+  if (url === undefined) return undefined;
+  if (PLACEHOLDER.test(url)) throw new RuntimeConfigurationError('CODE_MODE_URL required');
+  return { url: serviceUrl(url, 'CODE_MODE_URL') };
+}
+
 function tcpPort(env: NodeJS.ProcessEnv, name: string): number {
   const raw = required(env, name);
   const port = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
@@ -296,6 +307,7 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
       DEFAULT_WEB_LOOKUP_TAINT_MODE,
     ),
     reanswerLadder,
+    codeMode: codeModeWorker(env),
     bindHost: env.NATIVE_BIND_HOST ?? '0.0.0.0',
     port: tcpPort(env, 'NATIVE_APPLICATION_PORT'),
   };

@@ -6,10 +6,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { runCliRuntimeConfigCheck } from '../../../tool-runtime/src/config-check.js';
 import { startCliRuntimeServer } from '../../../tool-runtime/src/main.js';
-import {
-  cliRuntimeConfiguration,
-  FORBIDDEN_CLI_RUNTIME_ENV,
-} from '../../../tool-runtime/src/startup-config.js';
+import { cliRuntimeConfiguration } from '../../../tool-runtime/src/startup-config.js';
+import { FORBIDDEN_CLI_RUNTIME_ENV } from '../../../tool-runtime/src/forbidden-env.js';
 
 afterEach(() => vi.unstubAllEnvs());
 

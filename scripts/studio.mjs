@@ -124,7 +124,7 @@ try {
     for (const key of ['E2E_SLACK_TEAM_ID', 'E2E_SLACK_CHANNEL_ID'])
       if (!harness[key] || /<operator:/.test(harness[key]))
         throw new Error(`${key} must be configured in the test harness`);
-    const service = (name) => {
+    const service = (name, { optional = false } = {}) => {
       const ids = docker([
         'ps',
         '-q',
@@ -136,11 +136,19 @@ try {
         .trim()
         .split('\n')
         .filter(Boolean);
+      if (optional && ids.length === 0) return undefined;
       if (ids.length !== 1) throw new Error(`Exactly one running test ${name} is required`);
       return docker(['inspect', '--format', '{{.Name}}', ids[0]]).trim().replace(/^\//, '');
     };
     const adapter = service('adapter'),
-      cli = service('native-cli-runtime');
+      cli = service('native-cli-runtime'),
+      // Optional: without the worker Code Mode is unavailable and the read
+      // tools still work directly.
+      codeMode = service('code-mode', { optional: true });
+    if (!codeMode)
+      console.warn(
+        'No running code-mode worker: Studio starts with Code Mode unavailable; the read tools work directly.',
+      );
     const image = `support-agent/native-answer:${d.env.NATIVE_IMAGE_TAG}`;
     docker(['image', 'inspect', '--format', '{{.Id}}', image]);
     // Preserve npm's root/app hierarchy: CLI transitives may be hoisted,
@@ -419,6 +427,8 @@ try {
       ADMIN_INTERNAL_TOKEN: d.env.ADMIN_INTERNAL_TOKEN,
       CLI_RUNTIME_URL: `http://${cli}:9877`,
       CLI_RUNTIME_TOKEN: d.env.CLI_RUNTIME_TOKEN,
+      // The stack's Code Mode worker, if it runs; Studio runs no script itself.
+      ...(codeMode ? { CODE_MODE_URL: `http://${codeMode}:9885` } : {}),
       ...(d.env.NATIVE_WEB_RUNTIME_URL
         ? {
             WEB_RUNTIME_URL: d.env.NATIVE_WEB_RUNTIME_URL,
@@ -438,8 +448,6 @@ try {
       ...(d.overrides.NATIVE_MODEL_STUB === '1' ? { NATIVE_MODEL_STUB: '1' } : {}),
       SUPPORT_AGENT_INSTANCE: `${d.env.SUPPORT_AGENT_INSTANCE}-studio`,
       NODE_ENV: 'development',
-      // Code Mode's isolated-vm needs it; this file replaces the image's value.
-      NODE_OPTIONS: '--no-node-snapshot',
       MASTRA_TELEMETRY_DISABLED: '1',
       DO_NOT_TRACK: '1',
     };
@@ -535,6 +543,7 @@ try {
     docker(['network', 'connect', state.network, name]);
     if (telemetryNetwork) docker(['network', 'connect', telemetryNetwork, name]);
     docker(['network', 'connect', `${d.project}_tools`, name]);
+    if (codeMode) docker(['network', 'connect', `${d.project}_code-mode`, name]);
     if (d.env.NATIVE_WEB_NETWORK) docker(['network', 'connect', d.env.NATIVE_WEB_NETWORK, name]);
     docker(['start', name]);
     for (let attempt = 0; !(await ready(port)); attempt++) {

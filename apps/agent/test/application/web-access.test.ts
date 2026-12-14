@@ -332,11 +332,16 @@ describe('Code Mode', () => {
   it('never offers web_fetch to a script, and no script without another read', () => {
     const reads = { web_fetch: read('web_fetch'), get_project: read('get_project') };
     expect(Object.keys(codeModeReads(reads))).toEqual(['get_project']);
-    const tool = nativeCodeModeTools(reads, async () => {})!.execute_typescript!;
+    const worker = { url: 'http://code-mode.invalid:9885' };
+    const tool = nativeCodeModeTools(reads, async () => {}, worker)!.execute_typescript!;
     expect(tool.description).toContain('external_get_project');
     expect(tool.description).not.toContain('web_fetch');
-    expect(nativeCodeModeTools({ web_fetch: read('web_fetch') }, async () => {})).toBeUndefined();
-    expect(nativeCodeModeTools({}, async () => {})).toBeUndefined();
+    expect(
+      nativeCodeModeTools({ web_fetch: read('web_fetch') }, async () => {}, worker),
+    ).toBeUndefined();
+    expect(nativeCodeModeTools({}, async () => {}, worker)).toBeUndefined();
+    // Without a worker (no CODE_MODE_URL) Code Mode is never offered.
+    expect(nativeCodeModeTools(reads, async () => {}, undefined)).toBeUndefined();
   });
 });
 

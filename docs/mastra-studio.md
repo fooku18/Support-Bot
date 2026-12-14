@@ -58,7 +58,7 @@ regenerate the entrypoint bundle.
 
 Slack and Studio share the agent definition, durable execution, memory and tools.
 The agent discovers assigned read tools as needed, and Code Mode when it is
-assigned. Studio uses the configured real Gateway and test tool services;
+assigned; Studio's scripts run in the stack's `code-mode` worker. Studio uses the configured real Gateway and test tool services;
 requests can consume Gateway budget.
 
 Identity and policy are fixed server-side. Browser overrides of model,

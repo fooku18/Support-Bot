@@ -43,6 +43,7 @@ export const TOOL_KINDS = [
   'webSearch',
   'webFetch',
   'opsgenie',
+  'codeMode',
 ];
 /** Polls a suspended question step waits for the question before it fails. */
 const QUESTION_POLLS = 4;
@@ -448,6 +449,7 @@ export function validateScenario(value, file) {
         'steer',
         'messageAttachments',
         'discovery',
+        'codeMode',
         'explore',
         'sandbox',
         'publication',
@@ -488,6 +490,17 @@ export function validateScenario(value, file) {
           step.question !== true ||
           (value.codingModel ?? value.planningModel) === undefined)) ||
       (step.discovery !== undefined && step.discovery !== true) ||
+      // A Code Mode receipt: a discovery step of a scenario that assigns Code
+      // Mode, naming the products one script must have read.
+      (step.codeMode !== undefined &&
+        (!keys(step.codeMode, ['reads']) ||
+          !Array.isArray(step.codeMode.reads) ||
+          !step.codeMode.reads.length ||
+          !step.codeMode.reads.every((r) => Object.hasOwn(CODE_MODE_READS, r)) ||
+          new Set(step.codeMode.reads).size !== step.codeMode.reads.length ||
+          step.discovery !== true ||
+          !Array.isArray(value.requires) ||
+          !value.requires.includes('codeMode'))) ||
       (step.followup !== undefined &&
         (!keys(step.followup, ['contains', 'timeoutSeconds']) ||
           step.wait === false ||
@@ -1723,7 +1736,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,coding:i.coding,publications:i.publications,routingRunId:i.routingRunId,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,codeMode:i.codeMode,coding:i.coding,publications:i.publications,routingRunId:i.routingRunId,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -1827,6 +1840,43 @@ export function assertExplore(inspection) {
   if (!tools.has('clone_repository')) throw new LiveError('explore_clone_missing');
   if (!tools.has('mastra_workspace_read_file')) throw new LiveError('explore_read_missing');
   return { clones: calls.filter((c) => c.tool === 'clone_repository').length, calls: calls.length };
+}
+
+/** The read tool IDs of each product a `codeMode` step may require
+ * (contract atlassian-read-v4). */
+export const CODE_MODE_READS = {
+  jira: [
+    'searchJiraIssues',
+    'searchJiraIssuesUsingJql',
+    'getJiraIssue',
+    'listJiraIssueComments',
+    'listJiraProjects',
+  ],
+  confluence: ['searchConfluencePages', 'getConfluencePage'],
+};
+
+/**
+ * A `codeMode` step's run ran a successful `execute_typescript` script that
+ * itself completed a read of every product in `products`: the recorded
+ * receipts (a hash of each call ID and the tool IDs of the reads the script
+ * completed), never the program, the reads' arguments or results. A script
+ * that read nothing and repeated earlier values does not count. Whether the
+ * result depends on the reads is the step's `contains`.
+ */
+export function assertCodeMode(inspection, products) {
+  const receipts = inspection.codeMode;
+  const valid = (r) =>
+    /^[a-f0-9]{64}$/.test(r?.id ?? '') &&
+    Array.isArray(r.reads) &&
+    r.reads.every((t) => typeof t === 'string');
+  if (!Array.isArray(receipts) || !receipts.every(valid))
+    throw new LiveError('code_mode_evidence_missing');
+  if (!receipts.length) throw new LiveError('code_mode_script_missing');
+  const script = receipts.find((r) =>
+    products.every((p) => r.reads.some((t) => CODE_MODE_READS[p].includes(t))),
+  );
+  if (!script) throw new LiveError('code_mode_reads_missing');
+  return { scripts: receipts.length, reads: script.reads };
 }
 
 /**
@@ -3106,6 +3156,9 @@ export async function runScenario({
               ? (current.webCitations ?? [])
               : undefined;
           const webFetch = value.webFetch ? assertWebFetch(current, value) : undefined;
+          const codeMode = value.codeMode
+            ? assertCodeMode(current, value.codeMode.reads)
+            : undefined;
           const explore = value.explore ? assertExplore(current) : undefined;
           const sandbox = value.sandbox ? assertSandbox(current) : undefined;
           const publication = value.publication
@@ -3199,6 +3252,7 @@ export async function runScenario({
             ...(webSearch ? { webSearch } : {}),
             ...(citations ? { webCitations: citations } : {}),
             ...(webFetch ? { webFetch } : {}),
+            ...(codeMode ? { codeMode } : {}),
             ...(explore ? { explore } : {}),
             ...(sandbox ? { sandbox } : {}),
             ...(publication ? { publication } : {}),

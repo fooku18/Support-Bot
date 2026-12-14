@@ -9,6 +9,7 @@ import {
   classifyStatusBlocks,
   assertWebSearch,
   assertWebFetch,
+  assertCodeMode,
   assertExplore,
   assertSandbox,
   assertPublication,
@@ -3244,7 +3245,13 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     expect(needs('web-search.json')).toEqual(['webSearch']);
     expect(needs('web-fetch.json')).toEqual(['webFetch']);
     expect(needs('opsgenie.json')).toEqual(['opsgenie']);
-    expect(needs('service-tools.json')).toEqual(['atlassian', 'datadog', 'cloudflare', 'slack']);
+    expect(needs('service-tools.json')).toEqual([
+      'atlassian',
+      'datadog',
+      'cloudflare',
+      'slack',
+      'codeMode',
+    ]);
     const two = [
       ...gitlabInstances,
       { id: 'ti_other', kind: 'gitlab', host: 'gitlab.other.invalid', ready: true },
@@ -6261,6 +6268,67 @@ describe('explore scenarios', () => {
     const plain = scenario();
     delete plain.coding;
     expect(() => validateScenario(plain)).toThrow('invalid_native_scenario');
+  });
+
+  it('accepts a Code Mode step only with a recorded script, never from the wording', () => {
+    const file = 'tests/live/scenarios/service-tools.json';
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const step = raw.steps.find((s: { codeMode?: unknown }) => s.codeMode);
+    // A model-chosen script over authorized reads whose answer depends on them.
+    expect(step).toMatchObject({
+      discovery: true,
+      contains: ['KAN-1', '{{confluence.pageId}}'],
+      codeMode: { reads: ['jira', 'confluence'] },
+    });
+    expect(raw.requires).toContain('codeMode');
+    expect(validateScenario(raw, file)).toBe(raw);
+    for (const bad of [
+      { ...raw, requires: raw.requires.filter((k: string) => k !== 'codeMode') },
+      {
+        ...raw,
+        steps: raw.steps.map((s: object) => (s === step ? { ...s, discovery: undefined } : s)),
+      },
+      ...[true, 'yes', {}, { reads: [] }, { reads: ['gitlab'] }, { reads: ['jira', 'jira'] }].map(
+        (codeMode) => ({
+          ...raw,
+          steps: raw.steps.map((s: object) => (s === step ? { ...s, codeMode } : s)),
+        }),
+      ),
+    ])
+      expect(() => validateScenario(bad, file)).toThrow('invalid_native_scenario');
+    const id = (n: number) => String(n).repeat(64);
+    const products = ['jira', 'confluence'];
+    // One script must itself have completed both reads.
+    expect(
+      assertCodeMode(
+        {
+          codeMode: [
+            { id: id(1), reads: ['searchJiraIssues'] },
+            { id: id(2), reads: ['getConfluencePage', 'getJiraIssue'] },
+          ],
+        },
+        products,
+      ),
+    ).toEqual({ scripts: 2, reads: ['getConfluencePage', 'getJiraIssue'] });
+    // A script that read nothing (and repeated earlier values), or that read
+    // one product while another script read the other, is no evidence.
+    for (const codeMode of [
+      [{ id: id(1), reads: [] }],
+      [
+        { id: id(1), reads: ['searchJiraIssues'] },
+        { id: id(2), reads: ['searchConfluencePages'] },
+      ],
+      [{ id: id(1), reads: ['get_project', 'searchJiraIssues'] }],
+    ])
+      expect(() => assertCodeMode({ codeMode }, products)).toThrow('code_mode_reads_missing');
+    expect(() => assertCodeMode({ codeMode: [] }, products)).toThrow('code_mode_script_missing');
+    expect(() => assertCodeMode({}, products)).toThrow('code_mode_evidence_missing');
+    expect(() => assertCodeMode({ codeMode: [{ id: 'x', reads: [] }] }, products)).toThrow(
+      'code_mode_evidence_missing',
+    );
+    expect(() => assertCodeMode({ codeMode: [{ id: id(1) }] }, products)).toThrow(
+      'code_mode_evidence_missing',
+    );
   });
 
   it('accepts a run only with a recorded clone and read, never from the wording', () => {

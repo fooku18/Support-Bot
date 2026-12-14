@@ -55,10 +55,11 @@ Use the published image (or a downstream wrapper image built from it) as the con
 | Tool runtime Deployment | `["cli-runtime"]`    | Starts the REST/MCP service with `--serve`. Explicit arguments replace that default.                                                    |
 | Egress Deployment       | `["egress"]`         | Coding sandbox proxy with `EGRESS_MODE=sandbox`. See [sandbox egress proxy](#sandbox-egress-proxy).                                     |
 | Registry proxy          | `["registry-proxy"]` | Pull-only TLS proxy for one private registry, so sandboxes pull without a credential. See [registry proxy](#registry-proxy).            |
+| Code Mode Deployment    | `["code-mode"]`      | Runs [Code Mode](code-mode.md) scripts in isolates; holds no credentials. See [Code Mode worker](#code-mode-worker).                    |
 
 Use `runAsNonRoot: true`, `runAsUser: 1000`, a read-only root filesystem, dropped capabilities and a writable `emptyDir` at `/tmp`. Set volume ownership for UID/GID 1000. Configure agent probes to send its service bearer token to `/healthz` and `/readyz` (for example via an exec probe reading the container environment). Set each workload's own env and service ports using [the Compose roles](../deploy/compose.yaml) as a reference. Omit `EGRESS_PROXY_URL` when cluster policy handles outbound traffic. Restrict ingress, egress and Secret references per role.
 
-The unified image supports answer-only execution and REST/MCP tools. REST/MCP tools include GitLab reads: set `GITLAB_HOSTS` on the tool runtime. [Code Mode](code-mode.md) needs only its channel assignment. For plain Slack and Studio answers omit both `CLI_RUNTIME_URL` and `CLI_RUNTIME_TOKEN`; configure both to use the tool service. Assigned CLI-backed tools are unavailable without it. Web fetch independently uses the page reader (`NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY` and optionally `NATIVE_WEB_FETCH_BASE_URL` on the agent, see [native answers](native-answer.md)) or `WEB_RUNTIME_URL` and `WEB_RUNTIME_TOKEN`. The reader settings are for workloads; Compose does not pass them. [Optimizely](optimizely.md) and [Opsgenie](opsgenie.md) read through the tool runtime and need its egress to `api.optimizely.com` and `api.opsgenie.com`.
+The unified image supports answer-only execution and REST/MCP tools. REST/MCP tools include GitLab reads: set `GITLAB_HOSTS` on the tool runtime. [Code Mode](code-mode.md) needs its channel assignment and `CODE_MODE_URL` on the agent; without it, or while the worker is unreachable or full, assigned reads still work as direct tool calls. For plain Slack and Studio answers omit both `CLI_RUNTIME_URL` and `CLI_RUNTIME_TOKEN`; configure both to use the tool service. Assigned CLI-backed tools are unavailable without it. Web fetch independently uses the page reader (`NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY` and optionally `NATIVE_WEB_FETCH_BASE_URL` on the agent, see [native answers](native-answer.md)) or `WEB_RUNTIME_URL` and `WEB_RUNTIME_TOKEN`. The reader settings are for workloads; Compose does not pass them. [Optimizely](optimizely.md) and [Opsgenie](opsgenie.md) read through the tool runtime and need its egress to `api.optimizely.com` and `api.opsgenie.com`.
 
 Supply `NATIVE_PG_PASSWORD`, `NATIVE_ANTHROPIC_API_KEY`, `NATIVE_OPENAI_API_KEY`, `NATIVE_VERTEX_CREDENTIALS` (service account JSON) and `NATIVE_OBSERVABILITY_PASSWORD` as needed via `valueFrom.secretKeyRef` or their respective `_FILE` variables pointing to absolute mounted paths. Select one source per secret. Provider credentials belong only in the agent and only active provider routes require them.
 
@@ -67,6 +68,75 @@ For TCP provisioning set `NATIVE_PG_HOST`, optional `NATIVE_PG_PORT` (default 54
 Enable the provision hook only for a fresh install. An existing role or database causes refusal, including on a retry after partial creation. Disable this hook for upgrades to an initialized store and run the upgrade Job instead: the agent waits up to 90 seconds at start for the [migrations](database-migrations.md) of its image, within the default liveness budget,, and its startup check fails when a new framework version reads columns the store lacks. The upgrade Job uses the same maintenance connection. If your cluster uses a service mesh sidecar, configure database connectivity and Job completion accordingly.
 
 For managed PostgreSQL over TCP, set `NATIVE_PG_SSLMODE=verify-full` on the agent and both maintenance workloads. The telemetry reader uses the same port and TLS settings. Both `require` and `verify-full` validate the certificate chain and hostname. Use `verify-ca` only when chain validation without hostname verification is intentional. Set `NATIVE_PG_SSLROOTCERT` to an absolute mounted CA bundle path for private trust, or extend Node's default trust via `NODE_EXTRA_CA_CERTS`. An unset native mode honors `PGSSLMODE`, then defaults to `disable`. Unix socket maintenance uses disabled TLS. Blank secret sources, host and socket settings count as unset, and a blank port defaults to 5432.
+
+## Code Mode worker
+
+The `code-mode` role runs [Code Mode](code-mode.md) scripts for the agent, one
+fresh V8 isolate per script. It reads no Secret and needs no store, tool or
+model access: the agent sends each script over a WebSocket and answers its
+tool calls itself.
+
+| Item               | Value                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Container args     | `["code-mode"]`; the image's entrypoint adds `--no-node-snapshot`                                                        |
+| Port               | `CODE_MODE_PORT`, default `9885`; name the Service port, for example `http`                                              |
+| Concurrency        | `CODE_MODE_MAX_CONCURRENT`, default `8` (1–64). One more script gets HTTP 503; nothing queues                            |
+| Health             | `GET /healthz` returns 200 with `status`, `active`, `capacity` and `rssBytes`; use it for both probes                    |
+| Script path        | WebSocket `GET /v1/run`, protocol version 1, frames up to 2 MiB                                                          |
+| Agent setting      | `CODE_MODE_URL=http://<service>:9885` on the agent, an `http` or `https` origin without a path                           |
+| Shutdown           | `SIGTERM` refuses new scripts and waits up to 20 s for running ones; keep the grace period at 30 s                       |
+| Configuration test | `support-agent admin-cli config-check --role code-mode`                                                                  |
+| Measurement        | `support-agent admin-cli code-mode-probe` from the agent pod (see [measuring a worker](code-mode.md#measuring-a-worker)) |
+
+Set `enableServiceLinks: false` and `automountServiceAccountToken: false` on
+the pod, and give it no `envFrom`, Secret volume or Secret reference. The
+worker refuses to start when its environment holds a credential or a service
+setting (see [the worker](code-mode.md#the-worker)); Kubernetes service links
+would otherwise add `*_SERVICE_*` and `*_PORT_*` variables for every Service
+in the namespace. Run it like the other roles: non-root UID 1000, a read-only
+root filesystem, all capabilities dropped and an `emptyDir` at `/tmp`. Allow
+ingress only from the agent on the worker's port and no egress.
+
+Request 250m CPU and 512 MiB, and limit it to 500m CPU and 1 GiB. A script
+that hits its memory limit is disposed of alone; the worker keeps running.
+An estimate of the worst case of one script, from the
+[protocol bounds](code-mode.md#the-worker-protocol):
+
+| Part                                            | Bound                    | Memory at most                                                            |
+| ----------------------------------------------- | ------------------------ | ------------------------------------------------------------------------- |
+| Isolate heap, array buffers included            | 64 MiB                   | 64 MiB, plus about 6 MiB of isolate overhead                              |
+| Calls queued or waiting on the agent            | 4 MiB of JSON per script | 8 MiB: V8 keeps a string with non-Latin-1 text at two bytes per character |
+| Read results not yet copied into a busy isolate | 16 in flight × 512 KiB   | 16 MiB, for the same reason                                               |
+| The frame being received and decoded            | 2 MiB                    | about 10 MiB: the raw frame, its text and the parsed value                |
+| **One script**                                  |                          | **about 104 MiB, estimated**                                              |
+
+By that estimate, eight scripts need about 832 MiB, and Node with `ws` and
+`isolated-vm` about 80 MiB more: about 910 MiB, under the 1 GiB limit.
+These totals are estimates, not bounds. isolated-vm documents its isolate
+memory limit as approximate: a script can exceed it, by two to three times,
+before V8 ends it. If the worker's container goes over its memory limit,
+Kubernetes kills the container, and that ends every script it is running,
+not only the one that overshot.
+
+Measure the worker before you rely on the estimate. Run the probe from the
+agent's pod while the worker is otherwise idle, with each script holding
+nearly the isolate limit and `--expect-capacity` set to the worker's
+`CODE_MODE_MAX_CONCURRENT`:
+
+```sh
+support-agent admin-cli code-mode-probe --hold-mb 62 --hold-ms 5000 --expect-capacity 8
+```
+
+`--hold-mb` takes up to 64, the isolate limit. Read `concurrency.peakRssMiB`
+in the report. The probe fills each isolate but does not exercise the queued
+calls, results and frames in the table, so add about 34 MiB per script for
+them. Set the memory limit with a margin above that total, or lower
+`CODE_MODE_MAX_CONCURRENT` until the total fits. If the cap is raised, raise
+the memory limit by at least the measured amount per extra script, and measure
+again.
+
+One replica is enough. With more, the Service spreads connections across
+them, and each replica keeps its own cap.
 
 ## Coding switches
 

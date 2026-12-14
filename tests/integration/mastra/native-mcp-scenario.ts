@@ -137,6 +137,16 @@ export async function mcpScenario(c: any) {
     await check('mcp-code-mode-two-scoped-servers-share-a-name', async () => {
       const result = await run('code');
       assert.equal(result.text, 'MCP facts confirmed.');
+      // The run records the successful script, hashed, with the tool IDs of
+      // the reads it completed (the refused describe and call are not).
+      const receipts = (
+        await pool.query(
+          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'code-mode:%'",
+          [result.runId],
+        )
+      ).rows.map((row: { action: string }) => row.action);
+      assert.equal(receipts.length, 1);
+      assert.match(receipts[0], /^code-mode:[a-f0-9]{64}:mcp_call,mcp_describe_tools$/);
       assert.deepEqual(mcpFixture.calls, ['alpha', 'bravo']);
       assert(!mcpFixture.requests.includes(servers[2]!.id));
     });

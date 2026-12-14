@@ -27,6 +27,7 @@
         "src/bootstrap/telemetry.ts",
         "src/bootstrap/config-check.ts",
         "src/bootstrap/gitlab-probe.ts",
+        "src/bootstrap/code-mode-probe.ts",
         "src/bootstrap/sandbox-check.ts",
         "src/bootstrap/sandbox-reset.ts",
         "src/bootstrap/studio-observability.ts",
@@ -34,6 +35,9 @@
         "test/infrastructure/sandbox/*.mjs"
       ],
       "ignoreDependencies": ["@slack/web-api"]
+    },
+    "apps/code-mode": {
+      "entry": ["src/main.ts", "src/config-check.ts"]
     },
     "apps/egress": {
       "entry": ["src/index.ts", "src/mcp-egress.ts", "src/registry-proxy.ts"]

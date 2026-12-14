@@ -22,7 +22,6 @@ import {
 import { createNativeInputClient } from '../integrations/slack/input-client.js';
 import { describeVideo } from '../integrations/web/gemini-reader.js';
 import { createNativeMessageClient } from '../integrations/slack/message-client.js';
-import { assertCodeModeRuntime } from '../mastra/tools/code-mode.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
 import { createStageLogger, type StageLogger } from '../infrastructure/logger.js';
 import { AuthorityDenied } from '../application/errors.js';
@@ -155,7 +154,6 @@ export async function startNativeAnswerProcess(
   const settings = agentStartupSettings(env);
   const { cli, coding, adminCodingToken, token, adminUrl, adminToken, adapterUrl } = settings;
   const { providers, webReader, webRuntime, instance } = settings;
-  assertCodeModeRuntime();
   const admission = { global: 8, perThread: 1 };
   const pool = new Pool({
     ...settings.postgres,
@@ -371,6 +369,14 @@ export async function startNativeAnswerProcess(
         channelRuns: channelRunClient({ adminUrl, adminToken, adapter }),
         ...(settings.webhooks ? { webhooks: true as const } : {}),
         webLookupTaint: settings.webLookupTaint,
+        ...(settings.codeMode
+          ? {
+              codeMode: {
+                url: settings.codeMode.url,
+                log: (line: string) => log.warn(line),
+              },
+            }
+          : {}),
         messages,
         status: (value) => adapter('/native-status', value),
         mergeRequestStatus: async (value) =>

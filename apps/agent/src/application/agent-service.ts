@@ -867,7 +867,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !binding || mention ? ({} as ReturnType<typeof assignedReads>) : assignedReads(binding);
     // Code Mode never gets `web_fetch`; without another read it is not offered.
     const codeMode = channelToolGranted(cfg, r.accepted, 'codeMode')
-      ? nativeCodeModeTools(reads, () => guard('codeMode'))
+      ? nativeCodeModeTools(reads, () => guard('codeMode'), options.codeMode)
       : undefined;
     /**
      * A run hands its thread to the channel's model for a later phase when
@@ -1629,6 +1629,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             webSearch: [],
             webFetch: [],
             coding: [],
+            codeMode: [],
             uncertain: true,
             progress: [],
           };
@@ -1673,6 +1674,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await options.pool.query(
           'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
           [r.run_id, `coding:${call.tool}:${call.id}`, r.accepted.userId],
+        );
+      }
+      for (const script of result.codeMode) {
+        await options.pool.query(
+          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+          [r.run_id, `code-mode:${script.id}:${script.reads.join(',')}`, r.accepted.userId],
         );
       }
       // Publication: this run's confirmed merge requests and any unconfirmed outcome of the task.
@@ -4840,6 +4847,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             publications: await publicationReceipts(r),
           }
         : {}),
+      // Successful Code Mode scripts: a hash of the call ID and the tool IDs
+      // of the reads each completed.
+      codeMode: actions.flatMap((a) => {
+        const match =
+          /^code-mode:([a-f0-9]{64}):((?:[A-Za-z0-9_]{1,64},)*[A-Za-z0-9_]{1,64})?$/.exec(a.action);
+        return match ? [{ id: match[1], reads: match[2]?.split(',') ?? [] }] : [];
+      }),
       webFetch: actions.flatMap((a) => {
         const match = /^web-fetch:([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):(\d+)$/.exec(
           a.action,

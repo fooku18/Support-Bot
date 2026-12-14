@@ -35,10 +35,11 @@ contains the shared agent (`coding.ts`), its configuration and examples;
 Studio. Domain policy, external integrations, infrastructure and wire contracts
 remain separate from framework configuration.
 
-Code Mode runs scripts in Mastra's in-process isolated-vm
-transport (`tools/code-mode.ts`); it needs no sandbox or temporary files. Node
-must run with `NODE_OPTIONS=--no-node-snapshot`; the agent's tests set it
-themselves. See [Code Mode](code-mode.md).
+Code Mode sends scripts to the code-mode worker (`apps/code-mode`) and answers
+their tool calls in the agent (`tools/code-mode.ts`); it needs no sandbox or
+temporary files. Only the worker installs `isolated-vm` and runs with
+`--no-node-snapshot`. Without `CODE_MODE_URL` the agent offers no Code Mode.
+See [Code Mode](code-mode.md).
 
 The application boundary has three focused collaborators:
 
@@ -90,7 +91,7 @@ Build one affected image at a time, checking available disk space first:
 docker build -f deploy/Dockerfile --target native-answer -t support-agent/native-answer:<tag> .
 ```
 
-Other targets are `adapter`, `cli-runtime`, `admin` and `egress`. Each
+Other targets are `adapter`, `cli-runtime`, `admin`, `egress` and `code-mode`. Each
 image installs only its selected workspace from the same root lock. Runtime
 bundles keep their workspace dependency tree, for example
 `/app/apps/agent/dist/native/main.mjs`. Separate images, privileges, credentials

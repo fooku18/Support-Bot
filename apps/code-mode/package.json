@@ -1,0 +1,27 @@
+{
+  "name": "@support-agent/code-mode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Code Mode worker: runs model-written TypeScript in a fresh V8 isolate per script, holds no credential and has no route out. The agent opens one WebSocket per script and answers its tool calls.",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mastra/core": "1.87.0",
+    "@mastra/isolated-vm": "0.2.0",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}
