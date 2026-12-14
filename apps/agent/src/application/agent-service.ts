@@ -1180,6 +1180,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const citationIds = new Set<string>();
     let retryDeadline = 0;
     const retries = options.limits.lengthRetries ?? DEFAULT_LENGTH_RETRIES;
+    // The question an answer resumes, read once before admission records the
+    // resume: a failed read refuses the answer, which the person can retry.
+    // It runs before the runtime exists, so a failure leaves none to shut down.
+    const question =
+      'answer' in input
+        ? await readNativeRun(options.storage, r.run_id).then(({ suspended }) =>
+            suspended?.toolCallId === input.toolCallId ? suspended : undefined,
+          )
+        : undefined;
     const runtime = createNativeRuntime({
       canRetryLength: () =>
         !signal.signal.aborted && !handoffs.has(r.run_id) && Date.now() < retryDeadline,
@@ -1299,14 +1308,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       resolveOutputTokens: () => budget().outputTokens,
       contextTokens: modelBinding.selection.contextTokens,
     });
-    // The question an answer resumes, read once before admission records the
-    // resume: a failed read refuses the answer, which the person can retry.
-    const question =
-      'answer' in input
-        ? await readNativeRun(options.storage, r.run_id).then(({ suspended }) =>
-            suspended?.toolCallId === input.toolCallId ? suspended : undefined,
-          )
-        : undefined;
     let timer: NodeJS.Timeout | undefined;
     let traceId: string | undefined;
     const beganAt = performance.now();

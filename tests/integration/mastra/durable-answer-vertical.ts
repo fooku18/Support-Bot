@@ -141,6 +141,15 @@ let failSnapshotReadOnce: string | undefined;
     return read(args);
   };
 }
+/** Native runtimes created on the store: each new Mastra registers with it. */
+let runtimesCreated = 0;
+{
+  const register = store.__registerMastra.bind(store);
+  store.__registerMastra = (...args) => {
+    runtimesCreated++;
+    return register(...args);
+  };
+}
 const tests: Array<{ name: string; status: string; detail?: unknown }> = [];
 async function check(name: string, work: () => Promise<unknown>) {
   try {
@@ -3797,8 +3806,11 @@ try {
       const id = asked.suspended.toolCallId;
       const answer = () => service.resume(h.runId, 'UOWNER', h.owner, id, 'ANSWER_TARGET', 'reply');
       failSnapshotReadOnce = h.runId;
+      const runtimes = runtimesCreated;
       await assert.rejects(answer(), /snapshot_read_unavailable/);
       assert.equal(failSnapshotReadOnce, undefined, 'the read ran');
+      // The failed read left no runtime behind to shut down.
+      assert.equal(runtimesCreated, runtimes, 'a failed read created no runtime');
       // The resume was not recorded, and the question is still suspended.
       const refused = await service.inspect(h.runId, 'UOWNER', h.owner);
       assert(!refused.actions.some((a: any) => a.action.startsWith('resume:')));
@@ -3807,6 +3819,7 @@ try {
       const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
       assert(!result.uncertain, JSON.stringify(result));
       assert.match(result.text, /Native answer/);
+      assert(runtimesCreated > runtimes, 'the retry created a runtime');
       return { runId: h.runId };
     });
     await check(
