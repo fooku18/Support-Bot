@@ -63,6 +63,27 @@ describe('links a person sent, by the run input', () => {
     ).toEqual([webUrlKey(PERSON_URL)]);
   });
 
+  it('decodes a raw plan reply’s Slack entities once, and no other text again', () => {
+    const accepted = { eventId: 'msg:C0123456789:1794740000.000550' };
+    const reply = (answer: string, planReply?: boolean) =>
+      linked(
+        personLinkTexts({
+          accepted,
+          generated: false,
+          input: { answer, via: 'reply' },
+          ...(planReply ? { planReply } : {}),
+        }),
+      );
+    // A plan reply arrives as Slack's raw `event.text`: `&amp;` stands for `&`.
+    expect(reply('Change it, see <https://example.org/a?b=1&amp;c=2>', true)).toEqual([
+      webUrlKey('https://example.org/a?b=1&c=2'),
+    ]);
+    // Every other answer arrives decoded: a typed `&amp;` stays as it is.
+    expect(reply('See <https://example.org/a?b=1&amp;c=2>')).toEqual([
+      webUrlKey('https://example.org/a?b=1&amp;c=2'),
+    ]);
+  });
+
   it('counts the thread’s people, never a bot’s, an app’s or this app’s own posts', () => {
     const message = (fields: object, text: string) => ({
       ts: '1794740000.000600',

@@ -19,7 +19,7 @@ describe('links a person sent', () => {
   it('reads Slack link forms and plain URLs, one URL per occurrence', () => {
     expect(
       linkedUrls(
-        'See <https://example.com/a?b=1&amp;c=2|the page>, <https://www.example.org/x> and https://example.net/path/(v2). Also http://example.com/plain.',
+        'See <https://example.com/a?b=1&c=2|the page>, <https://www.example.org/x> and https://example.net/path/(v2). Also http://example.com/plain.',
       ),
     ).toEqual([
       'https://example.com/a?b=1&c=2',
@@ -63,6 +63,18 @@ describe('links a person sent', () => {
         keys('https://example.net/path/(v2). and https://example.com/a?b=1.'),
         shorter,
       ).not.toContain(webUrlKey(shorter));
+  });
+
+  it('reads text literally: Slack text arrives decoded once, Studio text as typed', () => {
+    // Slack's `&amp;` is decoded at the Slack ingress; a person who typed
+    // `&amp;` themselves arrives as `&amp;` and is not decoded a second time.
+    expect(
+      linkedUrls('<https://example.com/a?b=1&amp;c=2|x> https://example.com/d?e=1&amp;f=2'),
+    ).toEqual(['https://example.com/a?b=1&amp;c=2', 'https://example.com/d?e=1&amp;f=2']);
+    // A Studio link with `&amp;` authorizes exactly that URL, not the decoded one.
+    const studio = humanUrlKeys(['Read https://example.com/q?x=1&amp;y=2']);
+    expect(studio).toEqual([webUrlKey('https://example.com/q?x=1&amp;y=2')]);
+    expect(studio).not.toContain(webUrlKey('https://example.com/q?x=1&y=2'));
   });
 
   it('keys a URL by its normalized public form and drops private ones', () => {
@@ -218,8 +230,46 @@ describe('the latch', () => {
   });
 });
 
+describe('every mode keeps the state', () => {
+  it('loads, latches and keeps links in off and log mode too', async () => {
+    for (const mode of ['off', 'log'] as const) {
+      const store = { loads: 0, latches: 0, urls: [] as string[] };
+      const access = createWebAccess({
+        mode,
+        log: { info() {}, warn() {}, error() {} },
+        runId: () => 'run-synthetic',
+        store: {
+          load: async () => {
+            store.loads++;
+            return { latched: false, humanUrls: [] };
+          },
+          latch: async () => {
+            store.latches++;
+          },
+          rememberUrls: async (keys) => {
+            store.urls.push(...keys);
+          },
+        },
+      });
+      await access.load();
+      await access.noteHuman(['Read <https://example.com/guide>']);
+      await access.beforeTool('get_file');
+      expect(store, mode).toEqual({
+        loads: 1,
+        latches: 1,
+        urls: [webUrlKey('https://example.com/guide')],
+      });
+      // Neither mode refuses a lookup.
+      await expect(access.searchAllowed()).resolves.toBe(true);
+      await expect(
+        access.checkFetch(new URL('https://example.com/other')),
+      ).resolves.toBeUndefined();
+    }
+  });
+});
+
 describe('a latch write that fails', () => {
-  const setup = (mode: 'enforce' | 'log') => {
+  const setup = (mode: 'enforce' | 'log' | 'off') => {
     const lines: string[] = [];
     const store = { failures: 1, writes: 0, latched: false };
     const access = createWebAccess({
@@ -253,19 +303,25 @@ describe('a latch write that fails', () => {
     expect(store.writes).toBe(2);
   });
 
-  it('lets the tool run in log mode, reports the unconfirmed latch and retries the write', async () => {
-    const { access, store, lines } = setup('log');
-    await expect(access.beforeTool('get_file')).resolves.toBeUndefined();
-    expect(store).toMatchObject({ writes: 1, latched: false });
-    // The latch holds in memory: the run's later search is reported.
-    await expect(access.searchAllowed()).resolves.toBe(true);
-    await access.beforeTool('mcp_call');
-    expect(store).toMatchObject({ writes: 2, latched: true });
-    expect(lines).toEqual([
-      'web_lookup_latch_unconfirmed run_id=run-synthetic tool=get_file reason=Error',
-      'web_lookup_taint_would_block run_id=run-synthetic tool=web_search reason=latched',
-    ]);
-    expect(lines.join('\n')).not.toContain('example.com');
+  it('stops the private tool in log and off mode too, which never refuse a lookup', async () => {
+    for (const mode of ['log', 'off'] as const) {
+      const { access, store, lines } = setup(mode);
+      await expect(access.beforeTool('get_file'), mode).rejects.toThrow(
+        'web_lookup_latch_unconfirmed',
+      );
+      expect(store).toMatchObject({ writes: 1, latched: false });
+      // The latch holds in memory; log mode reports the run's later search.
+      await expect(access.searchAllowed()).resolves.toBe(true);
+      await access.beforeTool('mcp_call');
+      expect(store).toMatchObject({ writes: 2, latched: true });
+      expect(lines, mode).toEqual([
+        'web_lookup_latch_unconfirmed run_id=run-synthetic tool=get_file reason=Error',
+        ...(mode === 'log'
+          ? ['web_lookup_taint_would_block run_id=run-synthetic tool=web_search reason=latched']
+          : []),
+      ]);
+      expect(lines.join('\n')).not.toContain('example.com');
+    }
   });
 });
 

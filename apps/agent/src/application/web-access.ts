@@ -10,15 +10,17 @@ import type { StageLogger } from '../infrastructure/logger.js';
  * reads only the exact URLs a person sent in the conversation. Before that,
  * `web_fetch` also reads a URL from this run's own web search results.
  *
- * - `enforce` (default): refuses what the policy does not allow. A latch
- *   that cannot be stored ends the run before the private tool runs.
+ * - `enforce` (default): refuses what the policy does not allow.
  * - `log`: allows it and writes a content-free `web_lookup_taint_would_block`
  *   line (run ID, tool, reason; never a URL or a query).
- * - `off`: no latch and no URL check.
+ * - `off`: allows it without a line.
  *
- * In `enforce` and `log`, a latch write that fails writes the content-free
- * line `web_lookup_latch_unconfirmed` (run ID, tool, reason); the latch
- * still holds in memory and the next private call writes it again.
+ * Every mode keeps the state: each turn loads (and so records) it, a
+ * private tool commits the latch and a person's links are kept, so a later
+ * switch to `enforce` finds no conversation clean that ran a private tool.
+ * `off` and `log` only stop refusing lookups. A latch write that fails ends
+ * the run before the private tool runs, in every mode, and writes the
+ * content-free line `web_lookup_latch_unconfirmed` (run ID, tool, reason).
  *
  * Code Mode never offers `web_fetch`, in every mode.
  */
@@ -78,10 +80,6 @@ const BARE_URL = /https?:\/\/[^\s<>"'`|]+/gi;
 const TRAILING = /[.,;:!?'"*_~]/;
 const CLOSING: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
-function slackUnescape(value: string) {
-  return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-}
-
 const count = (value: string, char: string) => value.split(char).length - 1;
 
 /**
@@ -103,14 +101,16 @@ function plainUrl(value: string) {
 /**
  * The URLs a person wrote in `text`, one per occurrence: Slack's `<url>`
  * and `<url|label>` forms exactly as given, and plain URLs as `plainUrl`
- * ends them. No shorter or longer variant counts.
+ * ends them. No shorter or longer variant counts. `text` is read
+ * literally: Slack text arrives with its entities (`&amp;`, `&lt;`, `&gt;`)
+ * decoded once at the Slack ingress, and Studio text never has any.
  */
 export function linkedUrls(text: string): string[] {
   const found = new Set<string>();
-  for (const match of text.matchAll(SLACK_LINK)) found.add(slackUnescape(match[1]!));
+  for (const match of text.matchAll(SLACK_LINK)) found.add(match[1]!);
   const plain = text.replace(SLACK_LINK, ' ');
   for (const match of plain.matchAll(BARE_URL)) {
-    const url = plainUrl(slackUnescape(match[0]));
+    const url = plainUrl(match[0]);
     if (/^https?:\/\/./i.test(url)) found.add(url);
   }
   return [...found];
@@ -218,10 +218,10 @@ export function createWebAccess(options: {
   return {
     mode,
     async load() {
-      if (mode !== 'off') await state();
+      await state();
     },
     async beforeTool(tool) {
-      if (mode === 'off' || !privateTool(tool)) return;
+      if (!privateTool(tool)) return;
       // Set first: no call of this step and no concurrent one reads an
       // unlatched state, also when the write fails.
       latched = true;
@@ -237,7 +237,8 @@ export function createWebAccess(options: {
           return false;
         },
       ));
-      if (!(await attempt) && mode === 'enforce') throw new Error('web_lookup_latch_unconfirmed');
+      // In every mode: a private tool never runs on a latch that is not stored.
+      if (!(await attempt)) throw new Error('web_lookup_latch_unconfirmed');
     },
     async searchAllowed() {
       if (mode === 'off' || !(await isLatched())) return true;
@@ -245,7 +246,6 @@ export function createWebAccess(options: {
       return mode === 'log';
     },
     async noteHuman(texts) {
-      if (mode === 'off') return;
       const keys = humanUrlKeys(texts);
       if (!keys.length) return;
       const { humans } = await state();
@@ -261,7 +261,6 @@ export function createWebAccess(options: {
       }
     },
     noteSearchResults(urls) {
-      if (mode === 'off') return;
       for (const url of urls) {
         const key = webUrlKey(url);
         if (key) searched.add(key);

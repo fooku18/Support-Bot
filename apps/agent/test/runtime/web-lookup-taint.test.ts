@@ -358,6 +358,114 @@ it('fails the private tool closed when the latch cannot be stored', async () => 
   await expect(access.searchAllowed()).resolves.toBe(false);
 });
 
+/** A model that reads the private file on a turn whose prompt asks for it, and answers. */
+const readsWhenAsked = (res: Parameters<typeof send>[0], index: number, body: unknown) => {
+  const asked = JSON.stringify(body).includes('READ_PRIVATE');
+  if (asked && index === 1)
+    send(res, [{ type: 'tool_use', id: 'read-1', name: 'gitlab_get_file', input: {} }], 'tool_use');
+  else send(res, [text('Answer.')]);
+};
+
+it('keeps the latch across enforce, off and enforce, for a Slack thread and a Studio chat', async () => {
+  const quiet = { info() {}, warn() {}, error() {} };
+  // A Slack thread's state, as `native_agents.actions` keeps it across runs.
+  const slack = { latched: false };
+  const slackRun = (mode: WebLookupTaintMode) =>
+    createWebAccess({
+      mode,
+      log: quiet,
+      runId: () => 'run-synthetic',
+      store: {
+        load: async () => ({ latched: slack.latched, humanUrls: [] }),
+        latch: async () => {
+          slack.latched = true;
+        },
+        rememberUrls: async () => {},
+      },
+    });
+  // A Studio chat's row in `native_agents.studio_web_access`, through its store.
+  const rows = new Map<string, boolean>();
+  const pool = {
+    query: vi.fn(async (sql: string, [resource, thread, value]: unknown[]) => {
+      const key = `${resource}/${thread}`;
+      if (sql.includes('DO UPDATE SET private=true')) rows.set(key, true);
+      else if (sql.startsWith('INSERT')) {
+        if (!rows.has(key)) rows.set(key, value as boolean);
+      } else return { rows: rows.has(key) ? [{ private: rows.get(key) }] : [] };
+      return { rows: [] };
+    }),
+  };
+  // Each turn is a new run with its own policy, as Studio keeps one per run.
+  const studioRun = (mode: WebLookupTaintMode) =>
+    createWebAccess({
+      mode,
+      log: quiet,
+      runId: () => 'run-synthetic',
+      store: studioWebAccessStore(pool as never, 'taint-resource', 'studio-thread', false),
+    });
+  for (const [name, run] of [
+    ['slack', slackRun],
+    ['studio', studioRun],
+  ] as const) {
+    const offered: boolean[] = [];
+    for (const [mode, prompt] of [
+      ['enforce', 'A public question.'],
+      ['off', 'READ_PRIVATE the file.'],
+      ['enforce', 'A later public question.'],
+    ] as const) {
+      const f = await setup(run(mode), readsWhenAsked);
+      expect((await f.run(prompt, `${name}-thread`)).text).toBe('Answer.');
+      offered.push(tools(f.requests[0]!.body).includes('web_search'));
+    }
+    // The private read in `off` mode latched the conversation: back in
+    // `enforce`, it is no longer clean.
+    expect(offered, name).toEqual([true, true, false]);
+  }
+  expect(slack.latched).toBe(true);
+  expect(rows.get('taint-resource/studio-thread')).toBe(true);
+});
+
+it('stops the private tool in log mode when its latch cannot be stored', async () => {
+  const lines: string[] = [];
+  const state = { latched: false, failures: 1 };
+  const run = () =>
+    createWebAccess({
+      mode: 'log',
+      log: { info: (l) => lines.push(l), warn: (l) => lines.push(l), error() {} },
+      runId: () => 'run-synthetic',
+      store: {
+        load: async () => ({ latched: state.latched, humanUrls: [] }),
+        latch: async () => {
+          if (state.failures-- > 0) throw new Error('storage down');
+          state.latched = true;
+        },
+        rememberUrls: async () => {},
+      },
+    });
+  const executed = vi.fn();
+  const f = await setup(run(), readsWhenAsked, executed);
+  // The run's only private call: the run ends before the tool runs, so no
+  // private output enters a conversation whose latch is not stored.
+  await expect(f.run('READ_PRIVATE the file.')).rejects.toThrow('web_lookup_latch_unconfirmed');
+  expect(executed).not.toHaveBeenCalled();
+  expect(JSON.stringify(f.requests.map((r) => r.body))).not.toContain('PRIVATE_FACT_318');
+  expect(lines).toEqual([
+    'web_lookup_latch_unconfirmed run_id=run-synthetic tool=gitlab_get_file reason=Error',
+  ]);
+  // The next turn reads the file only with its latch stored, and is not
+  // clean afterwards: log mode reports its hosted search.
+  const g = await setup(run(), readsWhenAsked, executed);
+  expect((await g.run('READ_PRIVATE the file again.')).text).toBe('Answer.');
+  expect(executed).toHaveBeenCalledTimes(1);
+  expect(state.latched).toBe(true);
+  lines.length = 0;
+  const h = await setup(run(), readsWhenAsked);
+  await h.run('A public question.');
+  expect(lines).toEqual([
+    'web_lookup_taint_would_block run_id=run-synthetic tool=web_search reason=latched',
+  ]);
+});
+
 /**
  * The KAU-318 baselines: three synthetic conversations, with the policy off
  * (the behaviour before it) and enforced. Each row records whether the model

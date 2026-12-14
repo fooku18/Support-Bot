@@ -78,7 +78,7 @@ import {
 import { nativeStore } from '../../../apps/agent/src/infrastructure/storage/native-store.js';
 import { createNativeAgentStorage } from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
 import { studioWebAccessStore } from '../../../apps/agent/src/infrastructure/storage/studio-web-access.js';
-import { webUrlKey } from '../../../apps/agent/src/application/web-access.js';
+import { createWebAccess, webUrlKey } from '../../../apps/agent/src/application/web-access.js';
 import { startNativeAgentServer } from '../../../apps/agent/src/application/server.js';
 import {
   createNativeAgentAdapter,
@@ -1320,6 +1320,24 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   limits: phase.startsWith('length-')
     ? { outputTokens: 256, maxSteps: 14, timeoutMs: 180000 }
     : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
+};
+/**
+ * Slack thread reads for the skills phase's web access checks, by thread
+ * root: a check sets `serviceOptions.messages` to `threadReader` while it
+ * needs them. A read returns the messages after `after` and before the request.
+ */
+const slackThreads = new Map<
+  string,
+  Array<{ ts: string; userId: string | null; text: string; own?: true }>
+>();
+const threadReader: NonNullable<typeof serviceOptions.messages> = {
+  thread: async (identity, after, _signal, through) => ({
+    messages: (slackThreads.get(identity.rootTs) ?? [])
+      .filter((m) => (after === null || m.ts > after) && m.ts < (through ?? identity.messageTs))
+      .map((m) => ({ ...m, date: '2026-11-25T00:00:00.000Z', botName: null })),
+    omitted: 0,
+    truncated: false,
+  }),
 };
 const service = createNativeAgentService(serviceOptions);
 const app = startNativeAgentServer({
@@ -6794,27 +6812,106 @@ try {
         true,
       );
 
-      // 4. A model change keeps the thread latched; `!restart` starts clean.
+      // 4. `!restart` keeps the thread latched: the new conversation reads
+      // the thread from its first message, the app's answer from before the
+      // restart included (it quotes the skill the latched run loaded).
+      serviceOptions.messages = threadReader;
+      const quoted = `BOT_ANSWER_BEFORE_RESTART ${resumed.text}`;
+      slackThreads.set(t1.input.rootTs, [
+        { ts: t1.input.rootTs, userId: 'UOWNER', text: t1.input.text },
+        { ts: `${baseTs}.100035`, userId: 'UBOT', own: true, text: quoted },
+      ]);
       await service.threadCommand(
         {
           ...makeInput('<@UBOT> !restart', rootTs, 'web-taint-restart'),
-          messageTs: `${baseTs}.100033`,
+          messageTs: `${baseTs}.100036`,
         },
         'restart',
       );
-      const t4 = await turn('100034', 'After the restart');
+      const t4 = await turn('100037', 'After the restart');
       const restarted = await epochOf(t4.r.runId);
       assert.notEqual(restarted, epoch);
+      const prompt = JSON.stringify((recorded.at(-1) as any).messages);
+      assert(prompt.includes('BOT_ANSWER_BEFORE_RESTART'), 'the earlier answer is in the prompt');
+      // The thread's latch from before the restart holds; no clean marker.
       const fresh = (await actions(t4.r.runId)).map((a) => a.action);
-      assert(fresh.includes(`web-clean:${restarted}`), JSON.stringify(fresh));
+      assert(!fresh.some((a) => a.startsWith('web-')), JSON.stringify(fresh));
       const after = await storage.webAccessState(await row(t4.r.runId), restarted, false);
-      assert.equal(after.latched, false);
+      assert.equal(after.latched, true);
       assert.deepEqual(after.humanUrls, [guide]);
 
+      // 4b. A thread whose conversations were all clean restarts clean, also
+      // with the app's earlier answer in the new conversation's thread read.
+      const cleanRoot = '1794740060.100040';
+      const cleanTurn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, cleanRoot, `web-clean-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        const r = (await startAndWait(input)) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return { input, r };
+      };
+      const c1 = await cleanTurn('100040', 'A public question');
+      slackThreads.set(c1.input.rootTs, [
+        { ts: c1.input.rootTs, userId: 'UOWNER', text: 'A public question' },
+        { ts: `${baseTs}.100041`, userId: 'UBOT', own: true, text: `CLEAN_ANSWER ${c1.r.text}` },
+      ]);
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', cleanRoot, 'web-clean-restart'),
+          messageTs: `${baseTs}.100042`,
+        },
+        'restart',
+      );
+      const c2 = await cleanTurn('100043', 'After the restart');
+      const cleanEpoch = await epochOf(c2.r.runId);
+      assert.notEqual(cleanEpoch, await epochOf(c1.r.runId));
+      assert(JSON.stringify((recorded.at(-1) as any).messages).includes('CLEAN_ANSWER'));
+      const restartedClean = (await actions(c2.r.runId)).map((a) => a.action);
+      assert(restartedClean.includes(`web-clean:${cleanEpoch}`), JSON.stringify(restartedClean));
+      assert(!restartedClean.some((a) => a.startsWith('web-taint:')));
+      delete serviceOptions.messages;
+
+      // 4c. Every mode keeps the state: a private tool under `off` latches
+      // the conversation, so back in `enforce` it is not clean.
+      const modeRoot = '1794740060.100050';
+      const modeTurn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, modeRoot, `web-mode-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        const r = (await startAndWait(input)) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return r;
+      };
+      try {
+        const m1 = await modeTurn('100050', 'A public question');
+        const modeEpoch = await epochOf(m1.runId);
+        assert((await actions(m1.runId)).some((a) => a.action === `web-clean:${modeEpoch}`));
+        serviceOptions.webLookupTaint = 'off';
+        const m2 = await modeTurn('100051', 'LOAD_SKILL:deploy-check');
+        assert.match(m2.text, /SKILL_LOADED/);
+        assert.equal(await epochOf(m2.runId), modeEpoch);
+        assert(
+          (await actions(m2.runId)).some((a) => a.action === `web-taint:${modeEpoch}`),
+          'off mode records the latch',
+        );
+        serviceOptions.webLookupTaint = 'enforce';
+        const m3 = await modeTurn('100052', 'A later public question');
+        assert.equal(
+          (await storage.webAccessState(await row(m3.runId), modeEpoch, true)).latched,
+          true,
+        );
+      } finally {
+        delete serviceOptions.webLookupTaint;
+      }
+
       // 5. A conversation without a marker from before the policy counts as private.
-      const legacy = await storage.webAccessState(await row(t1.r.runId), 'pre-policy-epoch', false);
+      // (In the clean thread: the first thread is latched as a whole.)
+      const legacy = await storage.webAccessState(await row(c1.r.runId), 'pre-policy-epoch', false);
       assert.equal(legacy.latched, true);
-      assert((await actions(t1.r.runId)).some((a) => a.action === 'web-taint:pre-policy-epoch'));
+      assert((await actions(c1.r.runId)).some((a) => a.action === 'web-taint:pre-policy-epoch'));
 
       // 6. A GitLab mention or CI repair run keeps its own state, private from its start.
       const own = await row(t4.r.runId);
@@ -6863,7 +6960,26 @@ try {
         (await studioWebAccessStore(pool, 'studio:web-taint', chat, false).load()).latched,
         true,
       );
-      return { epoch, restarted };
+      // 8. A Studio chat across enforce, off and enforce: the private tool
+      // under `off` stores the latch.
+      const quiet = { info() {}, warn() {}, error() {} };
+      const studioTurn = (mode: 'enforce' | 'off') =>
+        createWebAccess({
+          mode,
+          log: quiet,
+          runId: () => 'studio-run',
+          store: studioWebAccessStore(pool, 'studio:web-taint', `${chat}-modes`, false),
+        });
+      const enforced = studioTurn('enforce');
+      await enforced.load();
+      assert.equal(await enforced.searchAllowed(), true);
+      const off = studioTurn('off');
+      await off.load();
+      await off.beforeTool('gitlab_get_file');
+      const again = studioTurn('enforce');
+      await again.load();
+      assert.equal(await again.searchAllowed(), false);
+      return { epoch, restarted, cleanEpoch };
     });
 
     await check('web-access-latch-carries-into-forks', async () => {
@@ -6918,7 +7034,49 @@ try {
       assert.deepEqual(await marks(latchedFork.runId), { clean: false, latched: true });
       const chained = await fork(latchedFork.root, '100914', '100915');
       assert.deepEqual(await marks(chained.runId), { clean: false, latched: true });
-      return { cleanFork: cleanFork.runId, latchedFork: latchedFork.runId, chained: chained.runId };
+      // A fork made after its latched source restarted reads the source's
+      // answers from before the restart, so it starts latched too.
+      const source = makeInput('', '1794740077.100921', '');
+      const loaded = (await startAndWait(
+        makeInput('LOAD_SKILL:deploy-check', '1794740077.100921', 'web-fork-100921'),
+      )) as any;
+      assert.equal(((await adapter.deliver(wireArgs(loaded))) as any).outcome, 'delivered');
+      assert.deepEqual(await marks(loaded.runId), { clean: true, latched: true });
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', '1794740077.100922', 'web-fork-100922'),
+          rootTs: source.rootTs,
+        },
+        'restart',
+      );
+      slackThreads.set(source.rootTs, [
+        { ts: source.rootTs, userId: 'UOWNER', text: 'A question about the deployment' },
+        {
+          ts: ts('100923'),
+          userId: 'UBOT',
+          own: true,
+          text: `BOT_ANSWER_BEFORE_RESTART ${loaded.text}`,
+        },
+      ]);
+      serviceOptions.messages = threadReader;
+      try {
+        const restartedFork = await fork(source.rootTs, '100924', '100925');
+        assert(
+          JSON.stringify(recorded.slice(-2).map((body: any) => body.messages)).includes(
+            'BOT_ANSWER_BEFORE_RESTART',
+          ),
+          'the fork reads the answer from before the restart',
+        );
+        assert.deepEqual(await marks(restartedFork.runId), { clean: false, latched: true });
+        return {
+          cleanFork: cleanFork.runId,
+          latchedFork: latchedFork.runId,
+          chained: chained.runId,
+          restartedFork: restartedFork.runId,
+        };
+      } finally {
+        delete serviceOptions.messages;
+      }
     });
 
     await check('skills-epoch-rotation-notices-and-input-receipts', async () => {

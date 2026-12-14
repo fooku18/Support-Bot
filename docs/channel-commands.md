@@ -81,7 +81,10 @@ does not unmute.
 conversation that rereads the thread and its files, as after a change of the
 channel's model, but without the model-change notice. The coding phase, a
 confirmed plan, the sandbox workspace, merge requests, CI watches, scheduled
-follow-ups and an outstanding stop are kept. While the bot works in the
+follow-ups and an outstanding stop are kept, and so is the
+[web lookup latch](native-answer.md#web-lookups-after-private-reads): the
+new conversation rereads the thread, the bot's earlier answers included, so
+after a private tool ran in the thread its web lookups stay restricted. While the bot works in the
 thread, waits for an answer to a question or hands a plan over, `!restart` is
 refused privately; wait for the answer, or answer the question, then send it
 again.

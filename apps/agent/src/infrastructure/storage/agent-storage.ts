@@ -296,16 +296,19 @@ export function createNativeAgentStorage(pool: Pool) {
    * started under this policy) and `web-url:<key>` (a link a person sent;
    * the key is a hash, never the URL).
    *
-   * The latch holds for the thread until `!restart`, across model changes,
-   * since the new conversation still reads the thread. A GitLab mention or
-   * CI repair run (`isolated`) counts as private from its start: its prompt
-   * carries GitLab content. A conversation counts as clean only with its
-   * `web-clean` marker, or when this run starts it, every earlier
-   * conversation since `!restart` has one and, in a `!fork` thread, the
+   * The latch holds for the whole Slack thread, across model changes and
+   * `!restart`: a new conversation reads the thread from its first message
+   * (its epoch has no `thread-seen` receipt), the app's earlier answers
+   * included, so what a latched conversation read can be quoted there. A
+   * GitLab mention or CI repair run (`isolated`) counts as private from its
+   * start: its prompt carries GitLab content. A conversation counts as clean
+   * only with its `web-clean` marker, or when this run starts it, every
+   * earlier conversation of the thread has one and, in a `!fork` thread, the
    * source thread is clean by the same rule: a new conversation of a fork
-   * reads the source thread, the app's answers included. Anything else, such
-   * as a conversation from before the policy, counts as private and is marked
-   * so, which a fork of this thread inherits in turn.
+   * reads the source thread, the app's answers included, also those from
+   * before a `!restart` there. Anything else, such as a conversation from
+   * before the policy, counts as private and is marked so, which a fork of
+   * this thread inherits in turn.
    */
   async function webAccessState(r: IdentityRow, epoch: string, start: boolean) {
     if (r.accepted.mention || fixRunSlug(r.accepted.eventId) !== null)
@@ -322,14 +325,16 @@ export function createNativeAgentStorage(pool: Pool) {
     if (latched && !tainted) await recordWebAccess(r, [`web-taint:${epoch}`]);
     return { latched, humanUrls: thread.humanUrls };
   }
-  /** A thread's web access markers; `earlier` names its conversations since `!restart`. */
+  /**
+   * A thread's web access markers; `earlier` names its conversations. A
+   * `!restart` scopes none of them: the next conversation reads the thread
+   * from its first message.
+   */
   async function threadWebMarkers(taskKey: string) {
-    const { rows } = await pool.query<{ action: string; run_id: string; scoped: boolean }>(
-      `SELECT a.action, a.run_id,
-              (s.restarted_at IS NULL OR a.created_at > s.restarted_at) AS scoped
+    const { rows } = await pool.query<{ action: string; run_id: string }>(
+      `SELECT a.action, a.run_id
        FROM native_agents.requests r
        JOIN native_agents.actions a ON a.run_id=r.run_id
-       LEFT JOIN native_agents.thread_state s ON s.task_key=r.task_key
        WHERE r.task_key=$1 AND NOT (r.accepted ? 'mention') AND r.event_id NOT LIKE 'ci-fix:%' AND
              (a.action LIKE 'web-%' OR a.action LIKE 'model-conversation:%' OR a.action LIKE 'model:%')`,
       [taskKey],
@@ -337,19 +342,18 @@ export function createNativeAgentStorage(pool: Pool) {
     const humanUrls = rows.flatMap((row) =>
       row.action.startsWith('web-url:') ? [row.action.slice('web-url:'.length)] : [],
     );
-    const scoped = rows.filter((row) => row.scoped);
     const clean = new Set(
-      scoped.flatMap((row) =>
+      rows.flatMap((row) =>
         row.action.startsWith('web-clean:') ? [row.action.slice('web-clean:'.length)] : [],
       ),
     );
-    const tainted = scoped.some((row) => row.action.startsWith('web-taint:'));
-    // Earlier conversations since `!restart`. A run with only a legacy
-    // `model:` row (no `model-conversation:` one) names none.
+    const tainted = rows.some((row) => row.action.startsWith('web-taint:'));
+    // Earlier conversations. A run with only a legacy `model:` row (no
+    // `model-conversation:` one) names none.
     const conversing = new Set(
-      scoped.flatMap((row) => (row.action.startsWith('model-conversation:') ? [row.run_id] : [])),
+      rows.flatMap((row) => (row.action.startsWith('model-conversation:') ? [row.run_id] : [])),
     );
-    const earlier = scoped.flatMap((row) =>
+    const earlier = rows.flatMap((row) =>
       row.action.startsWith('model-conversation:')
         ? [row.action.split(':')[2] ?? '']
         : row.action.startsWith('model:') && !conversing.has(row.run_id)
@@ -360,8 +364,8 @@ export function createNativeAgentStorage(pool: Pool) {
   }
   /**
    * Whether a `!fork` thread's source is clean: not latched, and each of its
-   * conversations since `!restart` has a `web-clean` marker. True for a
-   * thread that is no fork.
+   * conversations, also those before a `!restart`, has a `web-clean`
+   * marker. True for a thread that is no fork.
    */
   async function forkSourceClean(taskKey: string) {
     const fork = await forkOfThread(pool, taskKey);

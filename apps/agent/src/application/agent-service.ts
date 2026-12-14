@@ -1390,6 +1390,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           accepted: r.accepted,
           generated: !!mention || repairing,
           input,
+          planReply:
+            'answer' in input &&
+            input.via === 'reply' &&
+            (await readNativeRun(options.storage, r.run_id)).suspended?.tool === 'propose_plan',
           people: thread.people,
         }),
       );

@@ -1,3 +1,4 @@
+import { unescapeEntities } from '../contracts/slack-message-content.js';
 import type { SlackThreadContext } from '../contracts/slack-messages.js';
 import { followupId } from '../domain/followup.js';
 import { isChangeEvent } from '../domain/sandbox/change.js';
@@ -28,12 +29,19 @@ export function peopleTexts(messages: SlackThreadContext['messages']): string[] 
  * - An answer to a question only as a free-text reply: a button's value is
  *   an option label the model wrote.
  * - The people's messages of the thread read the model gets.
+ *
+ * Slack text is read with its entities (`&amp;`, `&lt;`, `&gt;`) decoded
+ * exactly once. The adapter decodes requests, corrections, answers and
+ * thread reads already; a reply to a pending plan alone arrives as Slack's
+ * raw `event.text` (`planReply`), so it is decoded here.
  */
 export function personLinkTexts(options: {
   accepted: Pick<NativeAgentInput, 'eventId' | 'changeOf' | 'reanswerOf'>;
   /** A GitLab mention or CI repair run: its prompt is GitLab content. */
   generated: boolean;
   input: { prompt: string } | { answer: string; via?: 'button' | 'reply' };
+  /** The answer is a reply to a pending plan: Slack's raw, still escaped text. */
+  planReply?: boolean;
   /** `peopleTexts` of the thread read the model gets. */
   people?: string[];
 }): string[] {
@@ -49,7 +57,9 @@ export function personLinkTexts(options: {
     accepted.reanswerOf === undefined;
   return [
     ...('prompt' in input && personPrompt ? [input.prompt] : []),
-    ...('answer' in input && input.via === 'reply' ? [input.answer] : []),
+    ...('answer' in input && input.via === 'reply'
+      ? [options.planReply ? unescapeEntities(input.answer) : input.answer]
+      : []),
     ...(options.people ?? []),
   ];
 }
