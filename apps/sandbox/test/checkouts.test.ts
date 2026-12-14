@@ -851,6 +851,97 @@ describe('a long walk', () => {
   });
 });
 
+describe("a walk's pinned parents", () => {
+  it('opens a parent its files share once per walk', async () => {
+    const h = harness();
+    const daemon = await h.start({ digestRacyMs: 0 });
+    const generated = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`gen/deep/f${i}.txt`, `${i}\n`]),
+    );
+    await upload(daemon, 'demo', source(h.root, 'src-tree', { ...SOURCE, ...generated }));
+    await workspace(daemon);
+    const openSync = fs.openSync;
+    let opened = 0;
+    vi.spyOn(fs, 'openSync').mockImplementation(((target, ...rest) => {
+      if (pinnedLeaf(target, path.join(h.workspace, 'demo/gen/deep'))) opened += 1;
+      return openSync(target, ...rest);
+    }) as typeof fs.openSync);
+    expect(await changesOf(daemon)).toMatchObject({ complete: true, files: [], deleted: [] });
+    expect(opened).toBe(1);
+  });
+
+  async function swapSrcDuringWalk(replace: (src: string, root: string) => void) {
+    const h = harness();
+    const daemon = await h.start({ digestRacyMs: 0 });
+    await upload(daemon, 'demo', source(h.root));
+    await workspace(daemon);
+    const checkout = path.join(h.workspace, 'demo');
+    const lstat = fs.lstatSync;
+    let swapped = 0;
+    vi.spyOn(fs, 'lstatSync').mockImplementation(((target, options) => {
+      const result = lstat(target, options);
+      if (pinnedLeaf(target, path.join(checkout, 'src/index.ts')) && swapped === 0) {
+        swapped += 1;
+        fs.rmSync(path.join(checkout, 'src'), { recursive: true });
+        replace(path.join(checkout, 'src'), h.root);
+      }
+      return result;
+    }) as typeof fs.lstatSync);
+    const changes = await changesOf(daemon);
+    expect(swapped).toBe(1);
+    return { changes };
+  }
+
+  it('resolves again from the checkout when a parent it pinned is replaced during the walk', async () => {
+    const { changes } = await swapSrcDuringWalk((src) =>
+      writeTree(src, { 'index.ts': 'export const answer = 42;\n', 'util/strings.ts': 'new\n' }),
+    );
+    expect(changes).toMatchObject({ complete: true, deleted: [] });
+    expect(changes.files).toEqual([
+      {
+        kind: 'file',
+        path: 'src/util/strings.ts',
+        mode: '100644',
+        contentB64: Buffer.from('new\n').toString('base64'),
+      },
+    ]);
+  });
+
+  it('never follows a parent a command replaces by a link during the walk', async () => {
+    const { changes } = await swapSrcDuringWalk((src, root) => {
+      const outside = path.join(root, 'outside');
+      writeTree(outside, { 'index.ts': 'secret\n', 'util/strings.ts': 'secret\n' });
+      fs.symlinkSync(outside, src);
+    });
+    expect(changes).toMatchObject({ complete: true, files: [], deleted: ['src/util/strings.ts'] });
+  });
+
+  it('leaves no descriptor open after its walks', async () => {
+    const h = harness();
+    const daemon = await h.start();
+    await upload(daemon, 'demo', source(h.root));
+    await workspace(daemon);
+    const open = () =>
+      fs.readdirSync('/proc/self/fd').filter((fd) => {
+        try {
+          return readDescriptorLink(`/proc/self/fd/${fd}`).startsWith(h.workspace);
+        } catch {
+          return false;
+        }
+      }).length;
+    const before = open();
+    fs.writeFileSync(path.join(h.workspace, 'demo', 'src/util/strings.ts'), 'changed\n');
+    await changesOf(daemon);
+    await workspace(daemon);
+    const smaller = Object.fromEntries(
+      Object.entries(SOURCE).filter(([name]) => name !== 'docs/readme.md'),
+    );
+    await upload(daemon, 'demo', source(h.root, 'src-tree-2', smaller));
+    expect(fs.existsSync(path.join(h.workspace, 'demo', 'docs/readme.md'))).toBe(false);
+    expect(open()).toBe(before);
+  });
+});
+
 describe('checkout names', () => {
   it('keep __proto__ and constructor as own keys in uploads, pending and completed reports', async () => {
     const h = harness();
