@@ -32,7 +32,7 @@ afterEach(async () => {
 async function setup() {
   const members = new Set(['U0123456789']);
   const posts: Array<Record<string, unknown>> = [];
-  const channel = {
+  const channel: Record<string, boolean | undefined> = {
     is_ext_shared: false,
     is_pending_ext_shared: false,
     is_org_shared: false,
@@ -107,6 +107,8 @@ it('checks a human channel member without a thread', async () => {
 
 it('refuses a channel run and its post in an archived channel', async () => {
   const { posts, channel, identity, post } = await setup();
+  channel.is_archived = undefined;
+  expect((await post('/native-authority/channel', identity)).status).toBe(200);
   channel.is_archived = true;
   expect((await post('/native-authority/channel', identity)).status).toBe(403);
   const body = {
