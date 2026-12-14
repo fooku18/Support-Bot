@@ -12,6 +12,7 @@ import {
   SLACK_CHANNEL_HOURS,
   SLACK_CHANNEL_MAX_HOURS,
   SLACK_CHANNEL_QUERY_CHARS,
+  SLACK_CHANNEL_REPLY_HOURS,
   SLACK_READ_BYTES,
   SLACK_READ_CHANNEL,
   SLACK_READ_MESSAGE_BYTES,
@@ -212,6 +213,7 @@ export async function readThreadContext(
 }
 
 const CHANNEL_HISTORY = 200;
+const CHANNEL_SCAN_PAGES = 5;
 const CHANNEL_THREAD_READS = 15;
 const CHANNEL_READS_PER_MINUTE = 30;
 const CHANNEL_BYTES = SLACK_READ_BYTES - 1_000;
@@ -249,44 +251,6 @@ export async function readChannelThreads(
     throw new Error('invalid channel read cursor');
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const channel = origin.channelId;
-  const history = await fetchHistoryPage(installation.slack, {
-    channel,
-    oldest: (now / 1000 - hours * 3600).toFixed(6),
-    ...(before ? { latest: before } : {}),
-    limit: CHANNEL_HISTORY,
-  });
-  let next: string | null = null;
-  const roots: Reply[] = [];
-  let reads = 0;
-  for (const root of history.messages) {
-    if (
-      root.ts === origin.rootTs ||
-      (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
-      !ROOT_SUBTYPES.has(root.subtype)
-    )
-      continue;
-    if (root.reply_count) {
-      if (reads === CHANNEL_THREAD_READS || !takeScanRead(installation.identity.teamId, now)) {
-        if (reads === 0) throw new Error('channel listing budget spent');
-        next = root.ts;
-        break;
-      }
-      reads++;
-    }
-    roots.push(root);
-  }
-  if (!next && history.hasMore && history.messages.length)
-    next = justBefore(history.messages.at(-1)!.ts);
-  if (!roots.length) return { threads: [], omitted: 0, next };
-  const [host, read] = await Promise.all([
-    workspaceHost(installation, channel, roots[0]!.ts),
-    Promise.all(
-      roots.map(async (root) => ({
-        root,
-        replies: root.reply_count ? await listedReplies(installation, channel, root.ts) : [],
-      })),
-    ),
-  ]);
   const own = (message: Reply) => message.bot_id === installation.identity.botId;
   const texts = new Map<Reply, string>();
   const flat = (message: Reply) => {
@@ -301,6 +265,61 @@ export async function readChannelThreads(
     const text = flat(message).toLowerCase();
     return terms.every((term) => text.includes(term));
   };
+  const rootsOnly = terms.length > 0 && hours > SLACK_CHANNEL_REPLY_HOURS;
+  const teamId = installation.identity.teamId;
+  const oldest = (now / 1000 - hours * 3600).toFixed(6);
+  let latest = before ?? (now / 1000).toFixed(6);
+  let next: string | null = null;
+  let spent = false;
+  const roots: Reply[] = [];
+  let reads = 0;
+  for (let pages = 1; ; pages++) {
+    const history = await fetchHistoryPage(installation.slack, {
+      channel,
+      oldest,
+      latest,
+      limit: CHANNEL_HISTORY,
+    });
+    for (const root of history.messages) {
+      if (
+        root.ts === origin.rootTs ||
+        (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
+        !ROOT_SUBTYPES.has(root.subtype) ||
+        (terms.length > 0 && (rootsOnly || !root.reply_count) && !matches(root))
+      )
+        continue;
+      if (root.reply_count) {
+        spent = reads < CHANNEL_THREAD_READS && !takeScanRead(teamId, Date.now());
+        if (spent || reads === CHANNEL_THREAD_READS) {
+          next = root.ts;
+          break;
+        }
+        reads++;
+      }
+      roots.push(root);
+    }
+    if (next || !history.hasMore || !history.messages.length) break;
+    latest = justBefore(history.messages.at(-1)!.ts);
+    const more = rootsOnly && pages < CHANNEL_SCAN_PAGES;
+    spent = more && !takeScanRead(teamId, Date.now());
+    if (!more || spent) {
+      next = latest;
+      break;
+    }
+  }
+  if (!roots.length) {
+    if (spent) throw new Error('channel listing budget spent');
+    return { threads: [], omitted: 0, next };
+  }
+  const [host, read] = await Promise.all([
+    workspaceHost(installation, channel, roots[0]!.ts),
+    Promise.all(
+      roots.map(async (root) => ({
+        root,
+        replies: root.reply_count ? await listedReplies(installation, channel, root.ts) : [],
+      })),
+    ),
+  ]);
   const entry = (message: Reply, thread?: string): SlackListedMessage => {
     const { message: listed } = threadMessage(message, LISTED_BYTES, own(message), flat(message));
     if (terms.length && matches(message))
@@ -318,11 +337,11 @@ export async function readChannelThreads(
     if (!replies || (terms.length && !matches(root) && !replies.some(matches))) return [];
     const answers = replies.filter((m) => own(m) && m.delivery?.answer === true);
     const people = replies.filter((m) => !!m.user && !m.bot_id);
-    const chosen = new Set(
-      terms.length
-        ? [...replies.filter(matches).slice(-3), ...answers.slice(-1)]
-        : [...answers.slice(-1), ...people.slice(-2)],
-    );
+    const matched = terms.length ? replies.filter(matches).slice(-3) : [];
+    const chosen = new Set([
+      ...answers.slice(-1),
+      ...(matched.length ? matched : people.slice(-2)),
+    ]);
     const thread: SlackChannelThread = {
       root: entry(root),
       replyCount: root.reply_count ?? 0,
@@ -330,6 +349,7 @@ export async function readChannelThreads(
     };
     return [{ thread, size: Buffer.byteLength(JSON.stringify(thread)) }];
   });
+  if (spent && !threads.length) throw new Error('channel listing budget spent');
   let bytes = 0;
   const kept = new Set<SlackChannelThread>();
   let cutoff: string | null = null;

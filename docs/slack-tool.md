@@ -51,20 +51,26 @@ channel: it reads only the request's own channel, under the authority of
 [thread context](#thread-context), so it grants no access beyond what the
 channel's members already have. Studio has no channel and does not offer it.
 
-The adapter reads with the bot token. It takes a look-back of 1 to 168 hours
-(48 by default), optional words that must all appear in one message, and the
-`next` value of an earlier listing to continue with older threads. Per thread,
-newest first, it returns the first message's link, date, author and start,
-the reply count, the start of the bot's latest answer and the two latest
-human replies; with words, the up to three latest matching replies instead of
-the human replies, cut around the match when the start leaves it out. The
-request's own thread is left out.
+The adapter reads with the bot token. It takes a look-back of 1 to 8,760 hours
+(one year; 48 by default), optional words that must all appear in one message,
+and the `next` value of an earlier listing to continue with older threads,
+together with the same look-back. Per thread, newest first, it returns the
+first message's link, date, author and start, the reply count, the start of
+the bot's latest answer and the two latest human replies; with words, the up
+to three latest matching replies instead of the human replies when any reply
+matches, cut around the match when the start leaves it out. The request's own
+thread is left out.
 
-One listing reads one page of 200 messages and the replies of at most 15
-threads, newest first; together the listings of a workspace read at most 30
-threads a minute, which leaves Slack's rate limit for the authority checks.
-A listing that finds that budget spent fails, and the model is told not to
-retry in this turn.
+Up to 168 hours, one listing reads one page of 200 messages, and words match
+the first message or any reply. Beyond 168 hours with words, a listing reads up
+to 5 pages (1,000 messages) and keeps only threads whose first message holds
+every word, so an earlier case is found by its alert title or request; it reads
+replies only for those threads. Either way it reads the replies of at most 15
+threads. Together the listings of a workspace read at most 30 threads or
+further pages a minute, which leaves Slack's rate limit for the authority
+checks and the `!fork` check. A listing that finds that budget spent before it
+found anything fails, and the model is told not to retry in this turn; one that
+already found threads returns them with `next`.
 Threads with replies take the 23 kB budget first; roots without replies fill
 the rest up to 50 threads, and `omitted` counts the newer ones left out. A
 thread deleted during the listing is left out. A long thread shows

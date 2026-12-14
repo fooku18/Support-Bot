@@ -72,6 +72,7 @@ async function setup(
     replies?: () => Promise<unknown>;
     history?: Array<Record<string, unknown>>;
     historyMore?: boolean;
+    historyPages?: Array<Array<Record<string, unknown>>>;
     threads?: Record<string, Array<Record<string, unknown>> | 'missing'>;
   } = {},
 ) {
@@ -112,6 +113,11 @@ async function setup(
         },
         history: async (args: object) => {
           historyReads.push(args);
+          const pages = options.historyPages;
+          if (pages) {
+            const page = historyReads.length - 1;
+            return { ok: true, messages: pages[page] ?? [], has_more: page < pages.length - 1 };
+          }
           return { ok: true, messages: options.history ?? [], has_more: !!options.historyMore };
         },
         replies: async (args: { channel: string }) => {
@@ -648,6 +654,7 @@ describe('channel thread listings', () => {
       expect.objectContaining({
         channel: 'C1',
         oldest: ((Date.now() - 48 * 3_600_000) / 1000).toFixed(6),
+        latest: (Date.now() / 1000).toFixed(6),
         limit: 200,
       }),
     ]);
@@ -765,6 +772,122 @@ describe('channel thread listings', () => {
     expect(channelReads).toHaveLength(30);
   });
 
+  const daysAgo = (days: number, i = 0) =>
+    `${Math.floor(Date.now() / 1000 - days * 86_400) - i}.000001`;
+  const prior = (ts: unknown) => String(ts).replace(/1$/, '0');
+  const scanPage = (days: number, title: (i: number) => string) =>
+    Array.from({ length: 200 }, (_, i) => opsgenie(daysAgo(days, i), title(i), 1));
+
+  it('matches only first messages beyond 168 hours, over at most 5 pages, reading only matches', async () => {
+    const pages = [10, 40, 90, 200, 300, 350].map((days) =>
+      scanPage(days, (i) => `P3 disk usage ${days}d ${i}`),
+    );
+    const match = opsgenie(daysAgo(200, 100), 'P2 buy-box failures', 4);
+    pages[3]![100] = match;
+    pages[5]![0] = opsgenie(daysAgo(350), 'P2 buy-box failures again', 1);
+    const replyOnly = opsgenie(daysAgo(90, 50), 'P3 checkout latency', 2);
+    pages[2]![50] = replyOnly;
+    const { channel, historyReads, channelReads } = await setup({
+      historyPages: pages,
+      threads: {
+        [match.ts]: [
+          match,
+          answer(`${match.ts.slice(0, 10)}.100000`, 'Bottom line: the replicas saturated.'),
+          person(`${match.ts.slice(0, 10)}.200000`, 'U2', 'scaled the replica'),
+          person(`${match.ts.slice(0, 10)}.300000`, 'U3', 'fixed by the failover'),
+          person(`${match.ts.slice(0, 10)}.400000`, 'U2', 'closing'),
+        ],
+        [replyOnly.ts]: [
+          replyOnly,
+          person(`${replyOnly.ts.slice(0, 10)}.1`, 'U2', 'buy-box failures too'),
+        ],
+      },
+    });
+    const listing = (await (
+      await channel({ hours: 8_760, query: 'buy-box failures' })
+    ).json()) as Listing;
+    expect(listing.threads.map((t) => t.root.ts)).toEqual([match.ts]);
+    expect(listing.threads[0]!.replies.map((r) => r.text)).toEqual([
+      'Bottom line: the replicas saturated.',
+      'fixed by the failover',
+      'closing',
+    ]);
+    expect(channelReads).toEqual([match.ts]);
+    expect(historyReads).toHaveLength(5);
+    expect(historyReads[1]).toMatchObject({ latest: prior(pages[0]!.at(-1)!.ts), inclusive: true });
+    expect(listing.next).toBe(prior(pages[4]!.at(-1)!.ts));
+  });
+
+  it('keeps one page and reply matches up to 168 hours, also with a query', async () => {
+    const { channel, historyReads } = await setup({ history, threads, historyMore: true });
+    const listing = (await (
+      await channel({ hours: 168, query: 'DBM 0A1B2C3D4E5F6071' })
+    ).json()) as Listing;
+    expect(listing.threads.map((t) => t.root.ts)).toEqual([r1]);
+    expect(historyReads).toHaveLength(1);
+  });
+
+  it('shows the latest answer and human replies of a matching root without matching replies', async () => {
+    const { channel } = await setup({ history, threads });
+    const listing = (await (await channel({ query: 'buy-box' })).json()) as Listing;
+    expect(listing.threads.map((t) => t.root.ts)).toEqual([r4]);
+    expect(listing.threads[0]!.replies.map((r) => r.text)).toEqual([
+      'Bottom line: the orders-db replicas saturated.',
+      'looks like it',
+      'thanks',
+    ]);
+  });
+
+  it('takes the extra history pages from the workspace budget and keeps what it found', async () => {
+    const many = Array.from({ length: 15 }, (_, i) =>
+      opsgenie(`17929${String(39000 - i * 10).padStart(5, '0')}.000001`, `alert ${i}`, 1),
+    );
+    const pages = [10, 40, 90].map((days) => scanPage(days, (i) => `disk ${i}`));
+    const found = opsgenie(daysAgo(10, 5), 'P2 buy-box failures');
+    pages[0]![5] = found;
+    const spend = await setup({
+      history: many,
+      threads: Object.fromEntries(many.map((m) => [m.ts, [m]])),
+    });
+    await spend.channel();
+    await spend.channel();
+    await adapter!.close();
+    const { channel, historyReads } = await setup({ historyPages: pages });
+    const listing = (await (await channel({ hours: 8_760, query: 'buy-box' })).json()) as Listing;
+    expect(listing.threads.map((t) => t.root.ts)).toEqual([found.ts]);
+    expect(historyReads).toHaveLength(1);
+    expect(listing.next).toBe(prior(pages[0]!.at(-1)!.ts));
+    const none = await channel({ hours: 8_760, query: 'nothing like this' });
+    expect(none.status).toBe(503);
+  });
+
+  it('stops a long scan at the read cap and continues at the first thread left out', async () => {
+    const page = scanPage(10, (i) => `P2 buy-box failures ${i}`);
+    const { channel, historyReads, channelReads } = await setup({
+      historyPages: [page, scanPage(40, (i) => `disk ${i}`)],
+      threads: Object.fromEntries(page.map((m) => [m.ts, [m]])),
+    });
+    const listing = (await (await channel({ hours: 8_760, query: 'buy-box' })).json()) as Listing;
+    expect(channelReads).toHaveLength(15);
+    expect(listing.next).toBe(page[15]!.ts);
+    expect(historyReads).toHaveLength(1);
+  });
+
+  it('fails a listing with words that finds the budget spent before any match', async () => {
+    const many = Array.from({ length: 15 }, (_, i) =>
+      opsgenie(`17929${String(39000 - i * 10).padStart(5, '0')}.000001`, `alert ${i}`, 1),
+    );
+    const spend = await setup({
+      history: many,
+      threads: Object.fromEntries(many.map((m) => [m.ts, [m]])),
+    });
+    await spend.channel();
+    await spend.channel();
+    await adapter!.close();
+    const { channel } = await setup({ history, threads });
+    expect((await channel({ query: 'buy-box' })).status).toBe(503);
+  });
+
   it('serves a run an app started, and fails closed for a lost origin or bad input', async () => {
     const trusted = { userId: 'UOPS', authorBotId: 'BOPS', messageTs: rootTs };
     const { channel } = await setup({
@@ -776,7 +899,7 @@ describe('channel thread listings', () => {
     expect((await channel({}, trusted)).status).toBe(200);
     for (const input of [
       { hours: 0 },
-      { hours: 169 },
+      { hours: 8_761 },
       { hours: 1.5 },
       { query: 'x'.repeat(101) },
       { before: 'yesterday' },

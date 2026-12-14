@@ -181,16 +181,38 @@ describe('adapter client', () => {
     ]);
   });
 
-  it.each([{ hours: 0 }, { hours: 169 }, { query: '' }, { before: 'x' }, { channel: 'C2' }])(
-    'refuses the listing input %o without calling the adapter',
-    async (args) => {
-      const channel = vi.fn();
-      const client = { channel } as unknown as NativeMessageClient;
-      const result = await listChannelThreads(client, identity, args, signal());
-      expect(result.ok).toBe(false);
-      expect(channel).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    { hours: 0 },
+    { hours: 8_761 },
+    { query: '' },
+    { before: 'x' },
+    { channel: 'C2' },
+    { before: '1700000000.000001' },
+    { hours: 1, before: (Date.now() / 1000 - 7_200).toFixed(6) },
+  ])('refuses the listing input %o without calling the adapter', async (args) => {
+    const channel = vi.fn();
+    const client = { channel } as unknown as NativeMessageClient;
+    const result = await listChannelThreads(client, identity, args, signal());
+    expect(result.ok).toBe(false);
+    expect(channel).not.toHaveBeenCalled();
+  });
+
+  it('tells the model to repeat the hours with a before outside the look-back', async () => {
+    const channel = vi.fn();
+    const client = { channel } as unknown as NativeMessageClient;
+    const before = (Date.now() / 1000 - 100 * 3_600).toFixed(6);
+    expect(await listChannelThreads(client, identity, { before }, signal())).toEqual({
+      ok: false,
+      output:
+        'before lies outside the look-back: repeat the hours of the listing that returned it.',
+    });
+    expect(channel).not.toHaveBeenCalled();
+    channel.mockResolvedValue({ threads: [], omitted: 0, next: null });
+    expect(
+      await listChannelThreads(client, identity, { hours: 8_760, before }, signal()),
+    ).toMatchObject({ ok: true });
+    expect(channel).toHaveBeenCalledOnce();
+  });
 
   it('turns a failed or malformed listing into a fixed sentence', async () => {
     for (const answer of [

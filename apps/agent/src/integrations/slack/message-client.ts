@@ -4,6 +4,7 @@ import {
   parseSlackMessageLink,
   SLACK_CHANNEL_HOURS,
   SLACK_CHANNEL_MAX_HOURS,
+  SLACK_CHANNEL_REPLY_HOURS,
   SLACK_CHANNEL_QUERY_CHARS,
   SLACK_MESSAGE_REFUSALS,
   SLACK_READ_MESSAGES,
@@ -230,19 +231,25 @@ export const SLACK_CHANNEL_INPUT = {
     .min(1)
     .max(SLACK_CHANNEL_MAX_HOURS)
     .optional()
-    .describe(`Look back this many hours (default ${SLACK_CHANNEL_HOURS})`),
+    .describe(
+      `Look back this many hours (default ${SLACK_CHANNEL_HOURS}, at most ${SLACK_CHANNEL_MAX_HOURS}, one year)`,
+    ),
   query: z
     .string()
     .trim()
     .min(1)
     .max(SLACK_CHANNEL_QUERY_CHARS)
     .optional()
-    .describe('Words that must all appear in one message, e.g. a service, host or error'),
+    .describe(
+      `Words that must all appear in one message, e.g. a service, host or error; beyond ${SLACK_CHANNEL_REPLY_HOURS} hours only in the first message of a thread`,
+    ),
   before: z
     .string()
     .regex(SLACK_READ_TS)
     .optional()
-    .describe('The "next" value of an earlier listing, to continue with older threads'),
+    .describe(
+      'The "next" value of an earlier listing, to continue with older threads; repeat its hours',
+    ),
 };
 const channelInput = z.object(SLACK_CHANNEL_INPUT).strict();
 
@@ -257,6 +264,13 @@ export async function listChannelThreads(
     return {
       ok: false,
       output: `hours must be a whole number from 1 to ${SLACK_CHANNEL_MAX_HOURS}, query at most ${SLACK_CHANNEL_QUERY_CHARS} characters, and before the "next" value of an earlier listing.`,
+    };
+  const { hours = SLACK_CHANNEL_HOURS, before } = input.data;
+  if (before && Number(before) < Date.now() / 1000 - hours * 3600)
+    return {
+      ok: false,
+      output:
+        'before lies outside the look-back: repeat the hours of the listing that returned it.',
     };
   let read: SlackChannelThreads;
   try {
