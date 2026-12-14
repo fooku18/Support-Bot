@@ -264,7 +264,7 @@ describe('native deployment conversion', () => {
       expect(Object.keys(service.environment ?? {}).join(' ')).not.toMatch(/NATIVE_WEB_FETCH_/);
   });
 
-  it('refuses incomplete, plain-key, placeholder and mixed page reader settings before Docker', () => {
+  it('refuses incomplete, plain-key and placeholder page reader settings before Docker', () => {
     const cases: Array<[Record<string, string>, string]> = [
       [
         { NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash' },

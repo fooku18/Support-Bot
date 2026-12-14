@@ -228,6 +228,9 @@ it('keeps private targets and questions with links in the process', async () => 
   for (const target of ['http://127.0.0.1/', 'http://admin-app/', 'file:///etc/passwd'])
     await expect(f.execute(target)).rejects.toThrow('web_fetch requires');
   await expect(f.execute('https://example.com/', ' ')).rejects.toThrow('requires a question');
+  await expect(f.execute('https://example.com/', 'Is www.example.org linked?')).rejects.toThrow(
+    'must not contain a URL',
+  );
   expect(f.requests).toEqual([]);
 });
 
