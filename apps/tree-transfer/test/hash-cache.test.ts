@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FileHashCache, buildTreeManifestAsync, type TransferPolicy } from '../src/transfer.js';
+import {
+  FileHashCache,
+  buildTreeManifest,
+  buildTreeManifestAsync,
+  type TransferPolicy,
+} from '../src/transfer.js';
 
 const policy: TransferPolicy = { maxFiles: 100, maxFileBytes: 1 << 20, maxTotalBytes: 1 << 22 };
 
@@ -25,7 +30,7 @@ describe('buildTreeManifestAsync with a FileHashCache', () => {
   it('reuses the hashes of unchanged files without opening them', async () => {
     const hashes = new FileHashCache(0);
     const first = await buildTreeManifestAsync(dir, policy, 'checkout', { hashes });
-    const open = vi.spyOn(fs.promises, 'open');
+    const open = vi.spyOn(fs, 'openSync');
     const second = await buildTreeManifestAsync(dir, policy, 'checkout', { hashes });
     expect(open).not.toHaveBeenCalled();
     expect(second).toEqual(first);
@@ -44,7 +49,7 @@ describe('buildTreeManifestAsync with a FileHashCache', () => {
     fs.writeFileSync(file, 'export const b = 2;\n');
     fs.utimesSync(file, mtime, mtime);
     expect(fs.statSync(file).mtimeMs).toBe(primed);
-    const open = vi.spyOn(fs.promises, 'open');
+    const open = vi.spyOn(fs, 'openSync');
     const cached = await buildTreeManifestAsync(dir, policy, 'checkout', { hashes });
     expect(open).toHaveBeenCalledTimes(1);
     expect(cached).toEqual(await buildTreeManifestAsync(dir, policy));
@@ -53,8 +58,20 @@ describe('buildTreeManifestAsync with a FileHashCache', () => {
   it('does not cache a file changed within the racy window of its read', async () => {
     const hashes = new FileHashCache(60_000);
     await buildTreeManifestAsync(dir, policy, 'checkout', { hashes });
-    const open = vi.spyOn(fs.promises, 'open');
+    const open = vi.spyOn(fs, 'openSync');
     await buildTreeManifestAsync(dir, policy, 'checkout', { hashes });
     expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the event loop a turn while it walks, with the same manifest', async () => {
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 20));
+    let turned = false;
+    setImmediate(() => {
+      turned = true;
+    });
+    const manifest = await buildTreeManifestAsync(dir, policy);
+    expect(turned).toBe(true);
+    expect(manifest).toEqual(buildTreeManifest(dir, policy));
   });
 });

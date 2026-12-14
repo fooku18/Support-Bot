@@ -34,6 +34,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 export const TREE_TRANSFER_VERSION = 2;
 /** Media type of a v2 tree upload (`/work/sync`). */
@@ -528,11 +529,29 @@ export function buildTreeManifest(
 }
 
 /**
+ * Gives the event loop a turn after every `sliceMs` of synchronous work, so
+ * a long loop of synchronous file system calls (or of cache hits, which
+ * resolve without I/O) never keeps a timer, such as a request's deadline,
+ * from firing.
+ */
+export class Pacer {
+  private last = performance.now();
+
+  constructor(private readonly sliceMs = 10) {}
+
+  async step(): Promise<void> {
+    if (performance.now() - this.last < this.sliceMs) return;
+    await nextTurn();
+    this.last = performance.now();
+  }
+}
+
+/**
  * `buildTreeManifest` without blocking the event loop: the same
- * walk, entry function, bounds and errors on asynchronous file system
- * calls, hashing each file in bounded chunks. Publication uses it before its
- * network calls, so a large worktree never stalls the runner's other
- * connections.
+ * walk, entry function, bounds and errors, hashing each file in bounded
+ * chunks, and giving the event loop a turn through a `Pacer`. Publication
+ * uses it before its network calls, so a large worktree never stalls the
+ * runner's other connections.
  */
 export async function buildTreeManifestAsync(
   rootDir: string,
@@ -545,15 +564,17 @@ export async function buildTreeManifestAsync(
   const buffer = Buffer.alloc(256 * 1024);
   const { hashes } = options;
   const nextHashes = new Map<string, CachedHash>();
+  const pacer = new Pacer();
   const walk = async (relative: string): Promise<void> => {
     const current = relative.length === 0 ? rootDir : path.join(rootDir, relative);
     let entries: fs.Dirent[];
     try {
-      entries = await fs.promises.readdir(current, { withFileTypes: true });
+      entries = fs.readdirSync(current, { withFileTypes: true });
     } catch {
       throw new TransferError(`directory cannot be read: ${relative.slice(0, 80)}`);
     }
     for (const entry of entries) {
+      await pacer.step();
       const childRelative = relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
       const action = entryAction(entry, childRelative);
       if (action === 'skip') continue;
@@ -565,8 +586,8 @@ export async function buildTreeManifestAsync(
       if (action === 'symlink') {
         let target: Buffer;
         try {
-          if (!(await fs.promises.lstat(full)).isSymbolicLink()) throw drifted(childRelative);
-          target = await fs.promises.readlink(full, { encoding: 'buffer' });
+          if (!fs.lstatSync(full).isSymbolicLink()) throw drifted(childRelative);
+          target = fs.readlinkSync(full, { encoding: 'buffer' });
         } catch (err) {
           throw err instanceof TransferError ? err : drifted(childRelative);
         }
@@ -576,7 +597,12 @@ export async function buildTreeManifestAsync(
         continue;
       }
       if (hashes !== undefined) {
-        const stat = await fs.promises.lstat(full).catch(() => null);
+        let stat: fs.Stats | null;
+        try {
+          stat = fs.lstatSync(full);
+        } catch {
+          stat = null;
+        }
         const cached = stat?.isFile() === true ? hashes.lookup(childRelative, stat) : undefined;
         if (stat !== null && cached !== undefined) {
           totalBytes = admitFile(policy, files.length, totalBytes, stat.size, childRelative);
@@ -586,31 +612,32 @@ export async function buildTreeManifestAsync(
         }
       }
       const readStartedMs = Date.now();
-      let handle: fs.promises.FileHandle;
+      let fd: number;
       try {
-        handle = await fs.promises.open(full, NOFOLLOW_READ);
+        fd = fs.openSync(full, NOFOLLOW_READ);
       } catch {
         throw drifted(childRelative);
       }
       try {
-        const stat = await handle.stat();
+        const stat = fs.fstatSync(fd);
         if (!stat.isFile()) throw drifted(childRelative);
         totalBytes = admitFile(policy, files.length, totalBytes, stat.size, childRelative);
         const hash = createHash('sha256');
         let read = 0;
         for (;;) {
-          const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+          const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
           if (bytesRead === 0) break;
           read += bytesRead;
           hash.update(buffer.subarray(0, bytesRead));
+          await pacer.step();
         }
         if (read !== stat.size) throw drifted(childRelative);
         const sha256 = hash.digest('hex');
         files.push(manifestEntry(childRelative, { mode: stat.mode, size: stat.size, sha256 }));
-        const cached = hashes?.entry(stat, await handle.stat(), readStartedMs, sha256);
+        const cached = hashes?.entry(stat, fs.fstatSync(fd), readStartedMs, sha256);
         if (cached !== undefined) nextHashes.set(childRelative, cached);
       } finally {
-        await handle.close();
+        fs.closeSync(fd);
       }
     }
   };
