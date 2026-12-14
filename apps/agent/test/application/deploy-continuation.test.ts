@@ -28,7 +28,10 @@ const inserted = (statements: Statement[], action: string) =>
   );
 const none = { rows: [], rowCount: 0 };
 
-function running(phase: 'coding' | undefined, extra: { publish?: boolean } = {}) {
+function running(
+  phase: 'coding' | undefined,
+  extra: { publish?: boolean; budget?: () => Promise<void> } = {},
+) {
   const statements: Statement[] = [];
   let owner = '';
   const s = setupSandboxService(
@@ -38,6 +41,7 @@ function running(phase: 'coding' | undefined, extra: { publish?: boolean } = {})
       storage: { getStore: async () => undefined },
       codingModel: true,
       gitlab: () => true,
+      options: extra.budget ? { budget: extra.budget } : {},
       query(sql, values) {
         statements.push([sql, values]);
         if (sql.startsWith('SELECT owner')) return { rows: [{ owner }], rowCount: 1 };
@@ -117,6 +121,42 @@ it('cuts a run that is still preparing only once its request is in the conversat
   expect(inserted(t.statements, 'preempted')).toEqual([]);
   expect(signal.aborted).toBe(false);
   t.release();
+  await close;
+  await starting;
+  expect(inserted(t.statements, 'preempted')).toHaveLength(1);
+  expect(signal.aborted).toBe(true);
+});
+
+it('cuts a run that was admitted before the shutdown and launched after it', async () => {
+  let prepared!: () => void;
+  let preparing!: () => void;
+  const reached = new Promise<void>((resolve) => {
+    preparing = resolve;
+  });
+  const t = running('coding', {
+    budget: () => {
+      preparing();
+      return new Promise((resolve) => {
+        prepared = resolve;
+      });
+    },
+  });
+  let signal!: AbortSignal;
+  vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
+    signal = options.signal;
+    return { tools: {}, confirmed: () => true, implementing: false, close() {} } as never;
+  });
+  scriptedRuntime(
+    () =>
+      new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('aborted'))),
+      ),
+  );
+  const starting = t.s.service.start(request);
+  await reached;
+  expect((await t.s.service.operations()).active).toEqual([]);
+  const close = t.s.service.close();
+  prepared();
   await close;
   await starting;
   expect(inserted(t.statements, 'preempted')).toHaveLength(1);

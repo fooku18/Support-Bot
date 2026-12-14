@@ -577,6 +577,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     options.log.info(`native run preempted run_id=${runId}`);
     await handle.abort();
   }
+  async function continuationPending(runId: string) {
+    const { rows } = await options.pool.query(
+      `SELECT 1 FROM native_agents.actions p WHERE p.run_id=$1 AND p.action=$2
+          AND NOT EXISTS (SELECT 1 FROM native_agents.actions x WHERE x.run_id=$1 AND x.action=$3)`,
+      [runId, PREEMPTED, CONTINUATION_REFUSED],
+    );
+    return rows.length > 0;
+  }
   let preempting: Promise<unknown> | undefined;
   function preempt() {
     closing = true;
@@ -1920,6 +1928,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       };
       carried.delete(r.run_id);
       active.set(r.run_id, handle);
+      if (preempting && preemptable(handle)) void preemptRun(handle).catch(() => {});
       const workspaceId = digest(r.task_key);
       running.set(workspaceId, (running.get(workspaceId) ?? 0) + 1);
       const done = () => resolve({ runId: r.run_id, owner: r.owner });
@@ -4215,7 +4224,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         handoffs.has(r.run_id) ||
         (dir !== undefined &&
           readRouteHandoff(workspacePaths(dir, workspaceId), r.run_id) !== null) ||
-        (await openQuestion(r.run_id)) !== undefined;
+        (await openQuestion(r.run_id)) !== undefined ||
+        (await continuationPending(r.run_id));
       const tx = await options.pool.connect();
       let cancel: boolean;
       try {
