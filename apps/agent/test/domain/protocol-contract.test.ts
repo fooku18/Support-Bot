@@ -18,7 +18,7 @@ function canonicalDtoNames(): string[] {
 }
 
 describe('shared protocol contract', () => {
-  it('uses generated DTOs in the Slack adapter', () => {
+  it('uses the agent contracts in the Slack adapter', () => {
     for (const name of canonicalDtoNames()) {
       for (const client of CONTRACT_CONSUMERS) {
         const content = readFileSync(path.join(REPO_ROOT, client), 'utf8');
@@ -28,9 +28,9 @@ describe('shared protocol contract', () => {
     }
     for (const client of CONTRACT_CONSUMERS) {
       const content = readFileSync(path.join(REPO_ROOT, client), 'utf8');
-      expect(content).toMatch(/generated\/protocol\.js/);
+      expect(content).toMatch(/'\.\.\/\.\.\/agent\/src\/(?:contracts|domain)\//);
     }
-    // No hand copy next to the generated one.
+    // No hand copy of the message content contract.
     expect(existsSync(path.join(REPO_ROOT, 'apps/slack/src/message-content.ts'))).toBe(false);
   });
 });
