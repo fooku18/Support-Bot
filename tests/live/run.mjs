@@ -3498,7 +3498,9 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
       fail('direct_fetch_transport_required');
     // A video is described only by the Gemini page reader.
     if (
-      scenario.steps.some((s) => s.attachments?.some((f) => /\.(mp4|mov|webm)$/i.test(f.name))) &&
+      [...scenario.steps, scenario.isolation ?? {}].some((s) =>
+        s.attachments?.some((f) => /\.(mp4|mov|webm)$/i.test(f.name)),
+      ) &&
       d.webFetch !== 'reader'
     )
       fail('video_reader_required');
