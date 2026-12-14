@@ -857,7 +857,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       ...createReadServiceTools({
         ...services,
         authorize: guard,
-        webFetchCheck: () => (url) => webAccess.checkFetch(url),
+        webAccess: { mode: webAccess.mode, check: () => (url) => webAccess.checkFetch(url) },
       }),
       ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
     });

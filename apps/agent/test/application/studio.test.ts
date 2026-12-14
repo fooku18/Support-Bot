@@ -12,6 +12,10 @@ import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import * as runtime from '../../src/mastra/agents/coding.js';
 import {
+  WEB_FETCH_DESCRIPTION,
+  WEB_FETCH_PROVENANCE_DESCRIPTION,
+} from '../../src/integrations/tools/service-catalog.js';
+import {
   createNativeStudio,
   listenForStudio,
   studioAddress,
@@ -748,6 +752,80 @@ it('keeps a web access latch per Studio chat and a policy per run, and fails clo
       await expect(again('chat-3').searchAllowed()).resolves.toBe(false);
     } finally {
       await second.studio.close();
+    }
+  } finally {
+    factory.mockRestore();
+  }
+});
+
+it('describes web_fetch by WEB_LOOKUP_TAINT_MODE: off and log keep the description from before', async () => {
+  const identity = {
+    teamId: 'TTEAM',
+    channelId: 'CCHAN',
+    installationId: 'UBOT',
+    userId: 'UTEST',
+    authorBotId: null,
+  } as Parameters<typeof createNativeStudio>[0]['identity'];
+  const cfg = deriveCoordinatorConfig(
+    compileDocument(1, {
+      installations: [
+        {
+          teamId: 'TTEAM',
+          teamName: 'Synthetic',
+          botUserId: 'UBOT',
+          botId: 'BBOT',
+          trustedBotSenders: [],
+        },
+      ],
+      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
+    }),
+    {
+      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+      admission: { global: 1, perThread: 1 },
+      execution: { maxInferenceInvocations: 3 },
+    },
+  );
+  const factory = vi.spyOn(runtime, 'createNativeAgent');
+  const require = createRequire(new URL('../../package.json', import.meta.url));
+  const { InMemoryStore } = require('@mastra/core/storage');
+  try {
+    for (const [mode, description] of [
+      ['off', WEB_FETCH_DESCRIPTION],
+      ['log', WEB_FETCH_DESCRIPTION],
+      ['enforce', WEB_FETCH_PROVENANCE_DESCRIPTION],
+      [undefined, WEB_FETCH_PROVENANCE_DESCRIPTION],
+    ] as const) {
+      const calls = factory.mock.calls.length;
+      const studio = await createNativeStudio({
+        identity,
+        authority: async () => {},
+        port: 4111,
+        service: {
+          pool: { query: vi.fn(async () => ({ rows: [] })) },
+          log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+          storage: new InMemoryStore(),
+          configuration: async () => cfg,
+          channelInstructions: async () => '',
+          bindModel: (selection: ReturnType<typeof testSelection>) =>
+            testModel('http://127.0.0.1:1', 'synthetic', selection),
+          services: async () => ({
+            enabled: new Set(['webFetch']),
+            catalog: { gitlab: false },
+            services: { webFetch: vi.fn() },
+          }),
+          limits: { outputTokens: 64, maxSteps: 3, timeoutMs: 1000 },
+          ...(mode ? { webLookupTaint: mode } : {}),
+        } as unknown as NativeAgentOptions,
+      });
+      try {
+        const tools = factory.mock.calls[calls]![0].tools as Record<
+          string,
+          { description: string }
+        >;
+        expect(tools.web_fetch!.description, mode).toBe(description);
+      } finally {
+        await studio.close();
+      }
     }
   } finally {
     factory.mockRestore();

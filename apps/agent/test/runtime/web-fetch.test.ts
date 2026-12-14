@@ -2,7 +2,9 @@ import { testSelection } from '../model-fixture.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
+import { createTool } from '@mastra/core/tools';
 import { afterEach, expect, it } from 'vitest';
+import { z } from 'zod';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
@@ -13,6 +15,10 @@ import { nativeInstructions } from '../../src/application/instructions.js';
 import { fixture, send, text } from './provider-search-fixture.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import type { WebReader } from '../../src/integrations/web/gemini-reader.js';
+import {
+  WEB_FETCH_DESCRIPTION,
+  WEB_FETCH_PROVENANCE_DESCRIPTION,
+} from '../../src/integrations/tools/service-catalog.js';
 import {
   createWebAccess,
   humanUrlKeys,
@@ -134,7 +140,9 @@ async function setup(
   let allowed = true;
   const tools = createReadServiceTools({
     ...binding,
-    ...(access ? { webFetchCheck: () => (url: URL) => access.checkFetch(url) } : {}),
+    ...(access
+      ? { webAccess: { mode: access.mode, check: () => (url: URL) => access.checkFetch(url) } }
+      : {}),
     authorize: async (capability) => {
       expect(capability).toBe('webFetch');
       if (!allowed) throw new Error('fetch revoked');
@@ -426,6 +434,88 @@ it('reports without blocking in log mode, and checks nothing when off', async ()
   await g.execute('https://example.com/any');
   expect(g.requests).toHaveLength(1);
   expect(off.lines).toEqual([]);
+});
+
+it('describes web_fetch by WEB_LOOKUP_TAINT_MODE: only enforce names the URLs it reads', async () => {
+  for (const [mode, description] of [
+    ['off', WEB_FETCH_DESCRIPTION],
+    ['log', WEB_FETCH_DESCRIPTION],
+    ['enforce', WEB_FETCH_PROVENANCE_DESCRIPTION],
+  ] as const) {
+    const f = await setup(true, true, undefined, conversation([], mode).access);
+    expect(f.tools.web_fetch!.description, mode).toBe(description);
+  }
+  // Without the policy every URL is refused, as in enforce.
+  const closed = await setup(true, true, undefined, null);
+  expect(closed.tools.web_fetch!.description).toBe(WEB_FETCH_PROVENANCE_DESCRIPTION);
+  // Off and log keep the description from before the policy: nothing in it
+  // keeps the model from passing a URL it built.
+  expect(WEB_FETCH_DESCRIPTION).not.toMatch(/build|person sent|search results|refused, so/);
+  expect(WEB_FETCH_PROVENANCE_DESCRIPTION).toMatch(/never build, change or complete a URL/);
+});
+
+it('fetches a URL the model built after a private read in log mode, and reports it', async () => {
+  const logged = conversation([], 'log');
+  const f = await setup(true, true, undefined, logged.access);
+  const built = 'https://www.example.org/group/project/-/releases';
+  const described: string[] = [];
+  let serial = 0;
+  const gateway = await fixture((res, _index, body) => {
+    const offered = (body.tools as Array<{ name: string; description: string }>) ?? [];
+    const fetchTool = offered.find((t) => t.name === 'web_fetch');
+    if (fetchTool) described.push(fetchTool.description);
+    const last = JSON.stringify((body.messages as unknown[]).at(-1));
+    if (last.includes('FETCH_FACT_115')) {
+      send(res, [text('The releases page says FETCH_FACT_115.')]);
+      return;
+    }
+    // A private read first, then the model builds the page URL itself.
+    const [name, input] =
+      serial === 0
+        ? ['gitlab_get_file', {}]
+        : fetchTool
+          ? ['web_fetch', { url: built, question: 'What is the latest release?' }]
+          : ['search_tools', { query: 'web_fetch' }];
+    send(res, [{ type: 'tool_use', id: `call-${++serial}`, name, input }], 'tool_use');
+  });
+  cleanup.push(gateway.close);
+  const runtime = createNativeRuntime({
+    storage: new InMemoryStore(),
+    model: gateway.request,
+    instructions: nativeInstructions({ maxSteps: 6, timeoutMs: 120000 }),
+    tools: f.tools,
+    direct: {
+      gitlab_get_file: createTool({
+        id: 'gitlab_get_file',
+        description: 'Synthetic private read',
+        inputSchema: z.object({}),
+        execute: async () => 'PRIVATE_FACT_318',
+      }),
+    },
+    beforeDispatch: async () => {},
+    webAccess: () => logged.access,
+    contextTokens: 12000,
+    outputTokens: 1000,
+    maxSteps: 6,
+    timeoutMs: 600000,
+  });
+  cleanup.push(() => runtime.mastra.shutdown());
+  const result = await runNativeSegment(
+    await runtime.agent.stream('Read the private file, then the project’s releases page.', {
+      memory: { thread: 'log-thread', resource: 'log-resource' },
+      closeOnSuspend: true,
+    }),
+  );
+  expect(result.uncertain).toBe(false);
+  expect(result.text).toBe('The releases page says FETCH_FACT_115.');
+  // The model saw the description from before the policy, and the page was read.
+  expect(described.length).toBeGreaterThan(0);
+  expect(new Set(described)).toEqual(new Set([WEB_FETCH_DESCRIPTION]));
+  expect(f.requests.map((r) => (r as { url: string }).url)).toEqual([built]);
+  expect(result.webFetch).toHaveLength(1);
+  expect(logged.lines).toEqual([
+    'web_lookup_taint_would_block run_id=run-synthetic tool=web_fetch reason=not_human',
+  ]);
 });
 
 it('reads nothing without the web access policy', async () => {

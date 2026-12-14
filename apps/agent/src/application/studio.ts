@@ -422,7 +422,10 @@ export async function createNativeStudio(options: {
       ...binding,
       catalog: { ...binding.catalog, slackMessages: false },
       authorize: guard,
-      webFetchCheck: (chat) => (url) => webAccess(chat).checkFetch(url),
+      webAccess: {
+        mode: webLookupTaint,
+        check: (chat) => (url) => webAccess(chat).checkFetch(url),
+      },
     }),
   };
   // Code Mode never gets `web_fetch`; without another read it is not offered.
