@@ -115,12 +115,15 @@ export class SkillStore {
     const rows =
       teamId === undefined
         ? await this.db.all(
-            `SELECT team_id, channel_id, skill_id FROM channel_skills
+            `SELECT cs.team_id, cs.channel_id, cs.skill_id FROM channel_skills cs
+             JOIN skills s ON s.team_id = cs.team_id AND s.id = cs.skill_id WHERE s.channel_id IS NULL
              UNION ALL SELECT team_id, channel_id, id FROM skills WHERE channel_id IS NOT NULL
              ORDER BY team_id, channel_id, skill_id`,
           )
         : await this.db.all(
-            `SELECT team_id, channel_id, skill_id FROM channel_skills WHERE team_id = ?
+            `SELECT cs.team_id, cs.channel_id, cs.skill_id FROM channel_skills cs
+             JOIN skills s ON s.team_id = cs.team_id AND s.id = cs.skill_id
+             WHERE cs.team_id = ? AND s.channel_id IS NULL
              UNION ALL SELECT team_id, channel_id, id FROM skills WHERE team_id = ? AND channel_id IS NOT NULL
              ORDER BY channel_id, skill_id`,
             teamId,
@@ -502,7 +505,10 @@ export class SkillStore {
           }
         }
         const enabledSelected = sortedIds.filter((id) => byId.get(id)?.enabled);
-        const totalActive = current.inherited.length + enabledSelected.length;
+        const totalActive =
+          current.inherited.length +
+          current.owned.filter((skill) => skill.enabled).length +
+          enabledSelected.length;
         if (totalActive > MAX_CHANNEL_SKILLS) {
           throw new StoreError(
             `channel would have ${totalActive} active skills; at most ${MAX_CHANNEL_SKILLS} are allowed`,

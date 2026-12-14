@@ -1859,7 +1859,6 @@ export function createApp(deps: AppDeps): AdminApp {
       };
       if (parts[2] === 'skills') {
         const skillsPath = `/workspaces/${teamId}/skills`;
-        /** A channel skill's editors are admins and that channel's members; a workspace skill's are admins. */
         const requireEditor = async (channelId: string | null, what: string) => {
           if (channelId === null) return adminOnly(what);
           try {

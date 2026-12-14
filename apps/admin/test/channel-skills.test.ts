@@ -280,7 +280,30 @@ describe('channel skills', () => {
     const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
     expect(await (await get(SKILLS, cookie)).text()).toContain('#support only');
 
+    await store.run(
+      'INSERT INTO channel_skills (team_id, channel_id, skill_id) VALUES (?, ?, ?)',
+      TEAM,
+      OTHER,
+      skill.id,
+    );
+    expect(await store.skills.listChannelMappings(TEAM)).toEqual([
+      { teamId: TEAM, channelId: CHANNEL, skillId: skill.id },
+    ]);
+
+    for (let index = 0; index < 16; index++)
+      await store.skills.create('test', TEAM, { ...skillForm(`shared-${index}`), enabled: true });
+    const view = await store.skills.assignmentView(TEAM, CHANNEL);
+    await expect(
+      store.skills.assign(
+        'test',
+        TEAM,
+        CHANNEL,
+        view.selectable.map((row) => row.id),
+        view.fingerprint,
+      ),
+    ).rejects.toThrow('channel would have 17 active skills');
+
     await store.deleteChannel('test', TEAM, CHANNEL);
-    expect(await store.skills.list(TEAM)).toEqual([]);
+    expect((await store.skills.list(TEAM)).filter((row) => row.channelId !== null)).toEqual([]);
   });
 });
