@@ -109,9 +109,7 @@ const plain = (text: string) => ({ type: 'plain_text' as const, text, emoji: fal
 const mrkdwn = (text: string) => ({ type: 'mrkdwn' as const, text });
 const AUTO_REPLIES_OPTION = {
   text: plain('Follow-ups in a thread where I was mentioned'),
-  description: plain(
-    'I answer clear follow-ups without a new mention and stay quiet during discussion.',
-  ),
+  description: plain('I answer clear follow-ups without a mention, not during discussion.'),
   value: 'on',
 };
 const NEW_THREADS_OPTION = {
@@ -551,7 +549,7 @@ export class ChannelCommandHandler {
             userId: actor,
             session: b.view?.private_metadata,
             model: choice('model'),
-            effort: choice('effort') ?? null,
+            ...(fields?.effort ? { effort: choice('effort') ?? null } : {}),
             ...(fields?.coding ? { coding: choice('coding') ?? null } : {}),
             part1: fields?.part1?.value?.value ?? '',
             part2: fields?.part2?.value?.value ?? '',

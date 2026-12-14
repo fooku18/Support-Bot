@@ -229,6 +229,40 @@ describe('!config summary, effort and coding model', () => {
       codingModel: 'sonnet',
     });
   });
+  it('keeps a stored effort when an older form sends none, and splits differing workspace roles', async () => {
+    const { store, commands, open } = await setup();
+    await store.setChannelSettings(
+      'test',
+      'T1',
+      'C1',
+      (await store.channelSettings('T1', 'C1')).fingerprint,
+      { effort: 'high' },
+      ['sonnet', 'opus'],
+    );
+    await commands.save(
+      (await open()).session,
+      'T1',
+      'U1',
+      { model: null, part1: 'Kept.', part2: '', autoReplies: true, newThreads: false },
+      Date.now() + 10000,
+    );
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      effort: 'high',
+      prompt: 'Kept.',
+    });
+    expect((await commands.claimReceipt())!.body).not.toContain('Effort');
+    await assignGitlab(store);
+    await store.setWorkspaceModel(
+      'test',
+      'T1',
+      null,
+      ['sonnet', 'opus'],
+      undefined,
+      'sonnet',
+      'opus',
+    );
+    expect((await open()).coding).toEqual({ kind: 'split', planning: 'opus', coding: 'sonnet' });
+  });
   it('keeps a one-sided planning override read-only with its run-time coding fallback', async () => {
     const { store, commands, open } = await setup();
     await assignGitlab(store);

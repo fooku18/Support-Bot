@@ -666,21 +666,20 @@ export class ChannelCommands {
       );
       const planningKey = settings.planningModel ?? workspacePlanning;
       const codingKey = settings.codingModel ?? workspaceCoding;
-      // One select only while the channel sets both roles alike; otherwise a save
-      // would overwrite the role the channel left to its fallback.
+      const planning = planningKey ?? codingKey ?? answer;
+      const effective = codingKey ?? planningKey ?? answer;
+      // One select only while both roles resolve alike from the same source;
+      // otherwise one label would misname a role, or a save overwrite one.
       const coding: SettingsDraft['coding'] = !gitlab
         ? undefined
-        : settings.planningModel === settings.codingModel
+        : settings.planningModel === settings.codingModel &&
+            (settings.codingModel !== null || planning === effective)
           ? {
               kind: 'one',
               value: settings.codingModel,
               inherited: workspaceCoding ?? workspacePlanning ?? answer,
             }
-          : {
-              kind: 'split',
-              planning: planningKey ?? codingKey ?? answer,
-              coding: codingKey ?? planningKey ?? answer,
-            };
+          : { kind: 'split', planning, coding: effective };
       return {
         session,
         channelName: (await this.store.channel(team, channel))?.name || null,
@@ -743,8 +742,13 @@ export class ChannelCommands {
       if (typeof input.newThreads !== 'boolean')
         throw new StoreError('Answer new threads must be on or off.');
       const newThreads = input.newThreads;
-      const effort = input.effort ?? null;
-      if (effort !== null && !(MODEL_EFFORTS as readonly unknown[]).includes(effort))
+      // A form without the effort field (opened before it existed) keeps the stored effort.
+      const effort = input.effort as string | null | undefined;
+      if (
+        effort !== undefined &&
+        effort !== null &&
+        !(MODEL_EFFORTS as readonly unknown[]).includes(effort)
+      )
         throw new StoreError('Choose an effort or the workspace default.');
       if (input.coding !== undefined && input.coding !== null && typeof input.coding !== 'string')
         throw new StoreError('Choose a coding model or the default.');
@@ -780,7 +784,7 @@ export class ChannelCommands {
         session.fingerprint,
         {
           model: input.model as string | null,
-          effort: effort as string | null,
+          effort,
           prompt,
           autoReplies,
           newThreads,
@@ -816,7 +820,7 @@ export class ChannelCommands {
                 `Coding model: ${inherit(before.codingModel ?? before.planningModel)} → ${inherit(coding)}`,
               ]
             : []),
-          ...(before.effort !== effort
+          ...(effort !== undefined && before.effort !== effort
             ? [`Effort: ${before.effort ?? 'default'} → ${effort ?? 'default'}`]
             : []),
           ...(instructionsChange(before.prompt, prompt) === null

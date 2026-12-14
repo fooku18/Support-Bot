@@ -192,7 +192,7 @@ describe('private Configure and deterministic routing', () => {
           // Slack Block Kit limits (plain_text objects).
           const max =
             key === 'description'
-              ? 150
+              ? 75
               : key === 'label'
                 ? 2000
                 : key === 'title' || key === 'submit' || key === 'close'
