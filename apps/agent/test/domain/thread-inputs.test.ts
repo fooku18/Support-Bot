@@ -5,6 +5,7 @@ import {
   NATIVE_IMAGE_BYTES,
   NATIVE_INPUT_BYTES,
   NATIVE_INPUT_COUNT,
+  NATIVE_PDF_PAGE_TOKENS,
   nativeInputDescriptors,
   nativeInputFiles,
 } from '../../src/domain/files/native-inputs.js';
@@ -21,12 +22,13 @@ const file = (id: string, mime = 'image/png', bytes = 1000, sourceTs = '1.1') =>
 });
 const message = (ts: string, ...files: object[]) => ({ userId: 'U2', botId: null, ts, files });
 const tokens = 16_000;
+const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const none = new Map<string, SlackFileDescriptorDto>();
 const held = (...files: SlackFileDescriptorDto[]) =>
   new Map(files.map((f) => [`${f.id}:${f.sourceTs}`, f]));
 
 describe('input eligibility', () => {
-  it('accepts text formats and images within their caps and names the reason otherwise', () => {
+  it('accepts text formats, PDFs and images within their caps and names the reason otherwise', () => {
     for (const mime of [
       'text/plain',
       'text/csv',
@@ -35,23 +37,25 @@ describe('input eligibility', () => {
       'application/xml',
       'application/yaml',
       'application/x-yaml',
+      'application/pdf',
       'image/png',
     ])
       expect(ineligibleInput(file('F1', mime))).toBeNull();
-    expect(ineligibleInput(file('F1', 'application/pdf'))).toBe('unsupported type');
+    expect(ineligibleInput(file('F1', xlsx))).toBe('unsupported type');
     expect(ineligibleInput({ ...file('F1'), hosted: false })).toBe('not a file stored in Slack');
     expect(ineligibleInput(file('F1', 'text/csv', 0))).toBe('empty file');
     expect(ineligibleInput(file('F1', 'image/png', NATIVE_IMAGE_BYTES + 1))).toBe('file too large');
     expect(ineligibleInput(file('F1', 'image/png', NATIVE_IMAGE_BYTES))).toBeNull();
     expect(ineligibleInput(file('F1', 'text/plain', NATIVE_INPUT_BYTES))).toBeNull();
+    expect(ineligibleInput(file('F1', 'application/pdf', NATIVE_INPUT_BYTES))).toBeNull();
+    expect(ineligibleInput(file('F1', 'application/pdf', NATIVE_INPUT_BYTES + 1))).toBe(
+      'file too large',
+    );
   });
 
   it('refuses only malformed descriptors and keeps ineligible ones for the run to skip', () => {
     expect(
-      nativeInputDescriptors(
-        [file('F1', 'application/pdf'), { ...file('F2'), hosted: false }],
-        '1.1',
-      ),
+      nativeInputDescriptors([file('F1', xlsx), { ...file('F2'), hosted: false }], '1.1'),
     ).toHaveLength(2);
     for (const bad of [
       { ...file('F1'), sourceTs: '2.2' },
@@ -71,7 +75,7 @@ describe('input eligibility', () => {
       file('F1', 'application/json', NATIVE_INPUT_BYTES),
     ]);
     for (const files of [
-      [file('F1', 'application/pdf')],
+      [file('F1', xlsx)],
       [{ ...file('F1'), hosted: false }],
       [
         file('F1', 'text/plain', NATIVE_INPUT_BYTES / 2 + 1),
@@ -87,7 +91,7 @@ describe('input selection', () => {
   it('takes the request first, then thread files in order, and names the ones it leaves out', () => {
     const { selected, skipped } = selectInputs(
       [
-        message('1.4', file('F0', 'application/json', 300, '1.4'), file('F9', 'application/pdf')),
+        message('1.4', file('F0', 'application/json', 300, '1.4'), file('F9', xlsx)),
         message('1.1', file('F1'), file('F2', 'video/mp4')),
         message('1.3', file('F3', 'text/plain', 3 * tokens + 3)),
         message('1.2', file('F4', 'text/csv', 300)),
@@ -104,7 +108,7 @@ describe('input selection', () => {
     expect(skipped).toEqual([
       {
         name: 'F9.bin',
-        mime: 'application/pdf',
+        mime: xlsx,
         bytes: 1000,
         messageTs: '1.4',
         reason: 'unsupported type',
@@ -138,6 +142,27 @@ describe('input selection', () => {
     );
     expect(selected.map((s) => s.file.id)).toEqual(['F1', 'F2']);
     expect(skipped.map((s) => s.name)).toEqual(['F3.bin']);
+  });
+
+  it('budgets a PDF at one page before download and reports the tokens it selected', () => {
+    const {
+      selected,
+      skipped,
+      tokens: used,
+    } = selectInputs(
+      [
+        message('1.2', file('F1', 'application/pdf', NATIVE_INPUT_BYTES / 2)),
+        message('1.1', file('F2', 'application/pdf'), file('F3')),
+      ],
+      [],
+      none,
+      2 * NATIVE_PDF_PAGE_TOKENS + 1000,
+    );
+    expect(selected.map((s) => s.file.id)).toEqual(['F1', 'F2']);
+    expect(skipped.map((s) => [s.name, s.reason])).toEqual([
+      ['F3.bin', 'attachment limit for one request reached'],
+    ]);
+    expect(used).toBe(2 * NATIVE_PDF_PAGE_TOKENS);
   });
 
   it('skips files the conversation already holds and stops at the files the task can hold', () => {

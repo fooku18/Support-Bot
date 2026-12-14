@@ -105,7 +105,7 @@ describe('skills contract, catalog & context budget', () => {
     expect(formatted).toContain('&lt;/skill>');
   });
 
-  it('fits real instructions, a near-6,000-char catalog, load_skill tool declaration and max 8,000-char body inside the smallest 8,000-token context budget', () => {
+  it('fits real instructions, a near-6,000-char catalog, load_skill tool declaration and max 8,000-char body inside the smallest 8,000-token context budget', async () => {
     const sixteen = Array.from({ length: 16 }, (_, i) => ({
       slug: `skill-${i.toString().padStart(2, '0')}`,
       description: 'd'.repeat(256),
@@ -165,7 +165,7 @@ describe('skills contract, catalog & context budget', () => {
         },
       },
     ];
-    const result = processor.processLLMRequest({
+    const result = await processor.processLLMRequest({
       prompt,
       tools,
       state: { promptLimit: 7500 },

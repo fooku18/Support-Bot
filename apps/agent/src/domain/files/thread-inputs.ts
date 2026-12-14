@@ -6,6 +6,7 @@ import {
   isNativeTextType,
   NATIVE_INPUT_BYTES,
   NATIVE_INPUT_COUNT,
+  NATIVE_PDF_PAGE_TOKENS,
 } from './native-inputs.js';
 
 export interface InputSkip {
@@ -25,7 +26,11 @@ export const skippedInput = (file: SlackFileDescriptorDto, reason: string): Inpu
 });
 
 const inputTokens = (file: SlackFileDescriptorDto) =>
-  isNativeTextType(file.mime) ? Math.ceil(file.bytes / 3) : 1600;
+  isNativeTextType(file.mime)
+    ? Math.ceil(file.bytes / 3)
+    : file.mime === 'application/pdf'
+      ? NATIVE_PDF_PAGE_TOKENS
+      : 1600;
 
 export function selectInputs(
   messages: readonly SlackThreadAttachments[],
@@ -68,7 +73,7 @@ export function selectInputs(
       tokens += cost;
       selected.push({ file, userId, botId });
     }
-  return { selected, skipped };
+  return { selected, skipped, tokens };
 }
 
 export function withSkippedInputs(prompt: string, skipped: readonly InputSkip[]): string {

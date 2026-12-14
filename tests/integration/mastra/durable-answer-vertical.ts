@@ -1,6 +1,7 @@
 import { nativeMcpBinding } from '../../../apps/agent/src/application/bindings/mcp.js';
 import { mcpFixture, mcpPeer, mcpReply, mcpScenario } from './native-mcp-scenario.js';
 import { testModel, testSelection } from '../../../apps/agent/test/model-fixture.js';
+import { pdfWithPages } from '../../../apps/agent/test/pdf-fixture.js';
 /* eslint-disable @typescript-eslint/no-explicit-any -- synthetic wire fixture asserts real framework payloads at runtime */
 /** Application suite of tests/integration/run-native.mjs.
  * Synthetic HTTP only, real PG, native Agent/durable execution/Memory, domain
@@ -493,7 +494,7 @@ const peer = http.createServer(async (req, res) => {
     .flatMap((m: any) => (Array.isArray(m.content) ? m.content : []))
     .filter((p: any) => p.type === 'document' || p.type === 'image');
   const attachmentFacts = attachmentParts.map((p: any) =>
-    p.type === 'document'
+    p.type === 'document' && p.source.type !== 'base64'
       ? (p.source.data.match(/DATA_FACT_[A-Z0-9_]+/)?.[0] ?? 'MISSING_DATA_FACT')
       : `${p.source.media_type}:${createHash('sha256').update(Buffer.from(p.source.data, 'base64')).digest('hex')}`,
   );
@@ -1445,9 +1446,8 @@ async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: stri
   const parts = model.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : []));
   const part = parts.find((p: any) => p.type === 'document' || p.type === 'image');
   assert(part, JSON.stringify(model));
-  if (!a.file.mimetype.startsWith('image/'))
-    assert.equal(part.source.data, a.data.toString('utf8').replace(/^\uFEFF/, ''));
-  else assert(Buffer.from(part.source.data, 'base64').equals(a.data));
+  if (part.source.type === 'base64') assert(Buffer.from(part.source.data, 'base64').equals(a.data));
+  else assert.equal(part.source.data, a.data.toString('utf8').replace(/^\uFEFF/, ''));
   const receipt = (
     await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
       a.handle.runId,
@@ -1823,14 +1823,18 @@ try {
     await check('unsupported-file-only-request-is-answered-and-names-the-file', async () => {
       const calls = gatewayCalls;
       const downloads = downloadCount;
-      const a = await attach('application/pdf', '280010', Buffer.from('%PDF-1.4 DATA_FACT_PDF'));
+      const a = await attach(
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '280010',
+        Buffer.from('DATA_FACT_XLSX'),
+      );
       const result = (await adapter.result(wireArgs(a.handle))) as any;
       assert.equal(result.uncertain, false, JSON.stringify(result));
       assert(gatewayCalls > calls);
       assert.equal(downloadCount, downloads);
       const prompt = JSON.stringify(recorded.at(-1));
       assert.match(prompt, /were not loaded[^]*input-280010[^]*unsupported type/);
-      assert(!prompt.includes('DATA_FACT_PDF'));
+      assert(!prompt.includes('DATA_FACT_XLSX'));
       const row = (
         await pool.query(
           'SELECT accepted, input_receipts FROM native_agents.requests WHERE run_id=$1',
@@ -1838,6 +1842,47 @@ try {
         )
       ).rows[0];
       assert.equal(row.accepted.files, undefined);
+      assert.deepEqual(row.input_receipts, []);
+      assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
+      return { runId: a.handle.runId };
+    });
+    await check('pdf-input-reaches-the-model-as-a-pdf-document-with-its-receipt', async () => {
+      const data = await fs.readFile(
+        path.join(
+          process.env.NATIVE_TEST_REPO ?? process.cwd(),
+          'tests/fixtures/slack-files/dispatch.pdf',
+        ),
+      );
+      const a = await attach('application/pdf', '280011', data);
+      const sha256 = createHash('sha256').update(data).digest('hex');
+      const result = await inputAnswer(a, `Attachment facts: application/pdf:${sha256}.`);
+      const parts = (recorded.at(-1) as any).messages.flatMap((m: any) =>
+        Array.isArray(m.content) ? m.content : [],
+      );
+      assert(
+        parts.some((p: any) => p.type === 'document' && p.source.media_type === 'application/pdf'),
+      );
+      return { runId: a.handle.runId, ...result };
+    });
+    await check('pdf-over-the-request-token-budget-is-skipped-and-named', async () => {
+      const a = await attach('application/pdf', '280012', pdfWithPages(100));
+      const result = (await adapter.result(wireArgs(a.handle))) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      const model = recorded.at(-1) as any;
+      assert.match(
+        JSON.stringify(model),
+        /were not loaded[^]*input-280012[^]*too many pages for one request/,
+      );
+      assert(
+        !model.messages.some(
+          (m: any) => Array.isArray(m.content) && m.content.some((p: any) => p.type === 'document'),
+        ),
+      );
+      const row = (
+        await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
+          a.handle.runId,
+        ])
+      ).rows[0];
       assert.deepEqual(row.input_receipts, []);
       assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
       return { runId: a.handle.runId };

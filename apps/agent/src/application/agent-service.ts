@@ -40,6 +40,7 @@ import {
   ineligibleInput,
   nativeInputDescriptors,
   NATIVE_INPUT_VERSION,
+  NATIVE_PDF_PAGE_TOKENS,
   type NativeInputReceipt,
 } from '../domain/files/native-inputs.js';
 import {
@@ -55,7 +56,12 @@ import {
   withRequestContext,
   withThreadContext,
 } from '../integrations/slack/message-client.js';
-import { nativeInputMessage, nativeInputParts } from '../mastra/runtime/native-inputs.js';
+import {
+  nativeInputMessage,
+  nativeInputParts,
+  NativeInputSkip,
+  pdfPages,
+} from '../mastra/runtime/native-inputs.js';
 import {
   coordinatorAdminSnapshot,
   coordinatorRunConfiguration,
@@ -1384,6 +1390,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const ownKeys = new Set(own.map((file) => `${file.id}:${file.sourceTs}`));
         for (const key of ownKeys)
           if (exposed.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
+        const tokenBudget = Math.floor(modelBinding.selection.contextTokens / 3);
         const selection = selectInputs(
           [
             {
@@ -1396,9 +1403,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ],
           exposed,
           retained,
-          Math.floor(modelBinding.selection.contextTokens / 3),
+          tokenBudget,
         );
         skipped.push(...selection.skipped);
+        let spare = tokenBudget - selection.tokens;
         await guard();
         for (const { file, userId, botId } of selection.selected) {
           const mine = ownKeys.has(`${file.id}:${file.sourceTs}`);
@@ -1412,10 +1420,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             if (!mine) await authorizeInputSource(r, identity);
             const input = { bytes, receipt: { identity, file, sha256 } };
             nativeInputParts(input, model.route);
+            if (file.mime === 'application/pdf') {
+              const extra = ((await pdfPages(bytes)) - 1) * NATIVE_PDF_PAGE_TOKENS;
+              if (extra > spare) throw new NativeInputSkip('too many pages for one request');
+              spare -= extra;
+            }
             shown.push(input);
           } catch (error) {
             if (signal.signal.aborted) throw error;
-            skipped.push(skippedInput(file, 'could not be read'));
+            skipped.push(
+              skippedInput(
+                file,
+                error instanceof NativeInputSkip ? error.message : 'could not be read',
+              ),
+            );
           }
           await guard();
         }

@@ -154,7 +154,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   const modelOptions = {
     beforeDispatch: options.beforeDispatch,
     authorizeSearch: options.webSearch?.authorize,
-    nativeTextDocuments: !!options.nativeInputs,
+    nativeDocuments: !!options.nativeInputs,
     timeoutMs: MODEL_CALL_TIMEOUT_MS,
   };
   const model = createAnswerModel(options.model, modelOptions);

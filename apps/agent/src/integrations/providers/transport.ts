@@ -208,11 +208,11 @@ export function guardedModelFetch(options: {
   endpoint: (url: URL) => boolean;
   beforeDispatch?: () => void | Promise<void>;
   authorizeSearch?: () => void | Promise<void>;
-  nativeTextDocuments: boolean;
+  nativeDocuments: boolean;
   timeoutMs: number;
   log?: StageLogger;
 }): typeof fetch {
-  const { binding, endpoint, beforeDispatch, authorizeSearch, nativeTextDocuments, timeoutMs } =
+  const { binding, endpoint, beforeDispatch, authorizeSearch, nativeDocuments, timeoutMs } =
     options;
   const log = options.log ?? defaultLog;
   const runId = binding.accounting?.run.runId ?? 'none';
@@ -230,11 +230,7 @@ export function guardedModelFetch(options: {
       throw answerFailure('config');
     let body: Record<string, unknown>;
     try {
-      body = admitModelRequest(
-        Buffer.from(init.body),
-        nativeTextDocuments,
-        binding.selection.route,
-      );
+      body = admitModelRequest(Buffer.from(init.body), nativeDocuments, binding.selection.route);
     } catch (error) {
       if (error instanceof ModelRequestAdmissionError) throw answerFailure('context_limit');
       throw error;

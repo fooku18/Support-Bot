@@ -14,6 +14,8 @@ import { RULES_HEADER } from '../../src/domain/publication/repository-rules.js';
 import { correctionText } from '../../src/mastra/runtime/corrections.js';
 import { DEFAULT_CONTEXT_TOKENS } from '../../src/contracts/model-catalog.js';
 import { nativeInstructions } from '../../src/application/instructions.js';
+import { NATIVE_PDF_PAGE_TOKENS } from '../../src/domain/files/native-inputs.js';
+import { pdfWithPages } from '../pdf-fixture.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type Message = Prompt[number];
@@ -90,10 +92,12 @@ const incident: Prompt = [
 ];
 
 describe('context budget', () => {
-  it('passes a prompt that fits and starts with the user unchanged', () => {
+  it('passes a prompt that fits and starts with the user unchanged', async () => {
     const prompt: Prompt = [system, user('question'), answer('reply'), user('follow-up')];
     expect(fitContext(prompt, 10_000)).toBe(prompt);
-    expect(new ContextBudgetProcessor(10_000).processLLMRequest({ prompt } as never)).toEqual({});
+    expect(await new ContextBudgetProcessor(10_000).processLLMRequest({ prompt } as never)).toEqual(
+      {},
+    );
   });
 
   it('marks a history window that opens on an assistant turn', () => {
@@ -386,6 +390,28 @@ describe('context budget', () => {
       TripWire,
     );
   });
+
+  it('counts a PDF by its pages, parsed once per content', async () => {
+    const pdf = (
+      pages: number,
+      data: string | Uint8Array = pdfWithPages(pages).toString('base64'),
+    ): Message => ({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'CURRENT' },
+        { type: 'file', data, mediaType: 'application/pdf' },
+      ],
+    });
+    const processor = new ContextBudgetProcessor(4 * NATIVE_PDF_PAGE_TOKENS);
+    expect(estimatePromptTokens(pdf(3))).toBe(4 + 3 + NATIVE_PDF_PAGE_TOKENS);
+    expect(await processor.processLLMRequest({ prompt: [system, pdf(3)] } as never)).toEqual({});
+    expect(estimatePromptTokens(pdf(3))).toBe(4 + 3 + 3 * NATIVE_PDF_PAGE_TOKENS);
+    await expect(
+      processor.processLLMRequest({
+        prompt: [system, pdf(5, new Uint8Array(pdfWithPages(5)))],
+      } as never),
+    ).rejects.toThrow(TripWire);
+  });
 });
 
 it('reserves the serialized active tools and output above the deployed 32k allowance', async () => {
@@ -403,8 +429,8 @@ it('reserves the serialized active tools and output above the deployed 32k allow
   expect(step?.modelSettings?.maxOutputTokens).toBe(36_000);
   const request = (n: number) =>
     processor.processLLMRequest({ state, prompt: [user('x'.repeat(n))] } as never);
-  expect(request(4500)).toEqual({});
-  expect(() => request(7500)).toThrow(TripWire);
+  expect(await request(4500)).toEqual({});
+  await expect(request(7500)).rejects.toThrow(TripWire);
 });
 
 it('fits a full attachment budget beside the sandbox instructions, a large tool set, full repository rules and the request', async () => {

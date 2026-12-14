@@ -5,10 +5,12 @@ import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { nativeInputMessage } from '../../src/mastra/runtime/native-inputs.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 import type { NativeInputReceipt } from '../../src/domain/files/native-inputs.js';
+import { pdfWithPages } from '../pdf-fixture.js';
 
 const question = { question: 'What detail should I check?' };
 const image = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const base64 = image.toString('base64');
+const pdf = pdfWithPages(1).toString('base64');
 
 function claudeEvents() {
   return [
@@ -60,7 +62,7 @@ it.each([
   { route: 'vertex-claude', model: 'claude-sonnet@20250514', operation: ':streamRawPredict' },
   { route: 'vertex-gemini', model: 'gemini-4-neon', operation: ':streamGenerateContent?alt=sse' },
 ] as const)(
-  'streams a $route tool call with an inline image through Mastra',
+  'streams a $route tool call with an inline image and PDF through Mastra',
   async ({ route, model, operation }) => {
     const claude = route === 'vertex-claude';
     const publisher = claude ? 'anthropic' : 'google';
@@ -115,7 +117,15 @@ it.each([
     });
     try {
       const receipt = { file: { mime: 'image/png' } } as NativeInputReceipt;
-      const prompt = nativeInputMessage('Read the image.', [{ receipt, bytes: image }], route);
+      const pdfReceipt = { file: { mime: 'application/pdf' } } as NativeInputReceipt;
+      const prompt = nativeInputMessage(
+        'Read the image and the PDF.',
+        [
+          { receipt, bytes: image },
+          { receipt: pdfReceipt, bytes: Buffer.from(pdf, 'base64') },
+        ],
+        route,
+      );
       const result = await runNativeSegment(
         await runtime.agent.stream(prompt, { closeOnSuspend: true }),
       );
@@ -131,6 +141,10 @@ it.each([
                   type: 'image',
                   source: { type: 'base64', media_type: 'image/png', data: base64 },
                 },
+                {
+                  type: 'document',
+                  source: { type: 'base64', media_type: 'application/pdf', data: pdf },
+                },
               ]),
             },
           ],
@@ -143,6 +157,7 @@ it.each([
             {
               parts: expect.arrayContaining([
                 { inlineData: { mimeType: 'image/png', data: base64 } },
+                { inlineData: { mimeType: 'application/pdf', data: pdf } },
               ]),
             },
           ],

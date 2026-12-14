@@ -77,7 +77,7 @@ export async function runReview(options: {
     instructions: REVIEWER_INSTRUCTIONS,
     model: createAnswerModel(options.model, {
       beforeDispatch: options.beforeDispatch,
-      nativeTextDocuments: false,
+      nativeDocuments: false,
       timeoutMs: options.timeoutMs,
     }) as unknown as MastraModelConfig,
     workspace: options.workspace,

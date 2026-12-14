@@ -16,7 +16,7 @@ import { testSelection } from '../../model-fixture.js';
 const sleep = vi.hoisted(() => vi.fn(async (_ms: number, ..._rest: unknown[]) => undefined));
 vi.mock('node:timers/promises', () => ({ setTimeout: sleep }));
 
-const options = { nativeTextDocuments: false, timeoutMs: 5000 };
+const options = { nativeDocuments: false, timeoutMs: 5000 };
 const prompt = [
   { role: 'user' as const, content: [{ type: 'text' as const, text: 'Synthetic input' }] },
 ];

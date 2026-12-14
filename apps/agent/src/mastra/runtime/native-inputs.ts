@@ -1,6 +1,30 @@
 import type { ModelRoute } from '../../contracts/model-catalog.js';
 import type { MessageListInput } from '@mastra/core/agent/message-list';
+import { getResolvedPDFJS } from 'unpdf';
 import { isNativeTextType, type NativeInputReceipt } from '../../domain/files/native-inputs.js';
+
+export class NativeInputSkip extends Error {}
+
+export async function pdfPages(bytes: Uint8Array): Promise<number> {
+  if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
+    throw new NativeInputSkip('not a readable PDF');
+  const { getDocument } = await getResolvedPDFJS();
+  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0 });
+  try {
+    const pdf = await task.promise;
+    const { info } = await pdf.getMetadata();
+    if ((info as { EncryptFilterName?: unknown }).EncryptFilterName)
+      throw new NativeInputSkip('encrypted PDF');
+    return pdf.numPages;
+  } catch (error) {
+    if (error instanceof NativeInputSkip) throw error;
+    throw new NativeInputSkip(
+      (error as Error)?.name === 'PasswordException' ? 'encrypted PDF' : 'not a readable PDF',
+    );
+  } finally {
+    await task.destroy();
+  }
+}
 
 /** Native inline parts retain exact bytes in Memory, including on cold turns.
  * Text formats are UTF-8 documents, not sandbox paths or parsed substitutes.
@@ -41,6 +65,10 @@ export function nativeInputParts(
       : [provenance, { type: 'text', text }];
   }
   const mime = receipt.file.mime;
+  if (mime === 'application/pdf') {
+    if (route === 'openai') throw new NativeInputSkip('PDF not supported by this model');
+    return [provenance, { type: 'file', data: bytes.toString('base64'), mimeType: mime }];
+  }
   const valid =
     mime === 'image/png'
       ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))

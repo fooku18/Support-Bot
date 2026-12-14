@@ -17,13 +17,14 @@ export const NATIVE_INPUT_COUNT = 20;
 export const NATIVE_INPUT_BYTES = 20_000_000;
 export const NATIVE_IMAGE_BYTES = 3_500_000;
 export const NATIVE_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+export const NATIVE_PDF_PAGE_TOKENS = 3000;
 
 export const isNativeTextType = (mime: string) =>
   mime.startsWith('text/') ||
   ['application/json', 'application/xml', 'application/yaml', 'application/x-yaml'].includes(mime);
 
 export const nativeInputBytes = (mime: string) =>
-  isNativeTextType(mime)
+  isNativeTextType(mime) || mime === 'application/pdf'
     ? NATIVE_INPUT_BYTES
     : NATIVE_IMAGE_TYPES.includes(mime)
       ? NATIVE_IMAGE_BYTES
