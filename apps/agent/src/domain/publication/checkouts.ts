@@ -461,51 +461,6 @@ export function refuseUnverified(record: CheckoutRecord, digest: string): void {
   if (!readiness.ready) throw new CheckoutError(`publication refused: ${readiness.detail}`);
 }
 
-/** Summary used for the completion's verification field. */
-export function verificationSummary(
-  records: CheckoutRecord[],
-  digests: Map<string, string>,
-): {
-  status: 'passed' | 'failed' | 'timed_out' | 'not_run';
-  command: string;
-  exitCode: number | null;
-  durationMs: number;
-} {
-  const relevant = records.filter((record) => digests.has(record.slug));
-  if (
-    relevant.length === 0 ||
-    relevant.every((record) => activeVerifications(record).length === 0)
-  ) {
-    return { status: 'not_run', command: 'repository verification', exitCode: null, durationMs: 0 };
-  }
-  let status: 'passed' | 'failed' | 'timed_out' | 'not_run' = 'passed';
-  let exitCode: number | null = 0;
-  let durationMs = 0;
-  const commands: string[] = [];
-  for (const record of relevant) {
-    const readiness = verificationReadiness(record, digests.get(record.slug) ?? '');
-    for (const entry of activeVerifications(record)) {
-      commands.push(`${record.project}: ${entry.command}`);
-      durationMs += entry.durationMs;
-      if (entry.ciJob && entry.treeDigest !== digests.get(record.slug)) continue;
-      if (entry.status !== 'passed' && entry.preexisting === undefined && status === 'passed') {
-        status = entry.status;
-        exitCode = entry.exitCode;
-      }
-    }
-    if (!readiness.ready && status === 'passed') {
-      status = 'not_run';
-      exitCode = null;
-    }
-  }
-  return {
-    status,
-    command: commands.join('; ').slice(0, 256) || 'repository verification',
-    exitCode: status === 'passed' ? 0 : exitCode,
-    durationMs: Math.min(durationMs, 3_600_000),
-  };
-}
-
 export interface CommandOutcome {
   ok: boolean;
   output: string;

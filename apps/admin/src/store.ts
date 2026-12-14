@@ -2217,16 +2217,6 @@ export class AdminStore {
     ).map((row) => ({ teamId: String(row.team_id), channelId: String(row.channel_id) }));
   }
 
-  /** The channel's "Automatic thread replies" setting (default on). */
-  async autoReplies(teamId: string, channelId: string): Promise<boolean> {
-    const row = await this.get(
-      'SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?',
-      teamId,
-      channelId,
-    );
-    return row === undefined ? true : Number(row.auto_replies) === 1;
-  }
-
   // -- prompts ---------------------------------------------------------------
 
   /** Admin channel prompts; `channel_id = ''` stores the workspace default. */

@@ -294,8 +294,6 @@ border:1px solid var(--border);color:var(--text-2);flex:none;font-size:11px;font
 .row-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:2px;flex:1 0 100%;
 margin:-4px -6px -6px 0}
 .row .row-actions:empty{display:none}
-.row-pick{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;flex:1 0 100%;padding-left:44px}
-.row-pick select{flex:1 1 200px;min-width:0}
 .empty{padding:28px 16px;text-align:center;color:var(--text-3);font-size:13px;margin:0;max-width:none}
 a.row-go{color:inherit;text-decoration:none}
 .row-link::after{content:'';position:absolute;inset:0}
@@ -317,7 +315,6 @@ a.row-go{color:inherit;text-decoration:none}
 .card-b{padding:14px}
 .card-b>:last-child{margin-bottom:0}
 .card-f{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;padding:12px 14px;border-top:1px solid var(--border)}
-.card-f .hint{flex:1 1 200px;font-size:12px;color:var(--text-3);margin:0}
 .card>.list{border:0;margin:0;border-radius:0 0 8px 8px}
 .card>.list+section{border-top:1px solid var(--border)}
 .card>.table{border:0;margin:0;border-radius:0 0 8px 8px}
@@ -480,7 +477,6 @@ textarea{min-height:160px;font-size:13px}
 .row-side:has(.state){flex:none;padding-left:0;justify-content:flex-end;text-align:right}
 .row-side.chips{flex:0 1 auto;padding-left:0;justify-content:flex-end}
 .row-side .state{align-items:flex-end}
-.row:has(>.row-pick){flex-wrap:wrap}
 .menu-item{min-height:36px;font-size:13px}
 .stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .stats.three{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -507,9 +503,6 @@ dialog.palette{margin-top:12vh}
 .list .row:hover .row-actions,.list .row:focus-within .row-actions{opacity:1}
 }
 @media (min-width:1100px){
-.row:has(>.row-pick){flex-wrap:nowrap}
-.row-pick{flex:0 0 440px;flex-wrap:nowrap;padding-left:0}
-.row-pick select{flex:0 0 290px}
 .split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
 .split.even{grid-template-columns:1fr 1fr}
 .choices:not(.one){grid-template-columns:1fr 1fr}

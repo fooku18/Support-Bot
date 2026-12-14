@@ -903,7 +903,7 @@ describe('automatic thread replies setting', () => {
       Date.now() + 1800 + 1000,
     );
     expect(saved.changed).toBe(true);
-    expect(await store.autoReplies('T1', 'C1')).toBe(false);
+    expect((await store.channelSettings('T1', 'C1')).autoReplies).toBe(false);
     expect((await store.currentDocument())?.toolAssignments[0]).toMatchObject({
       channelId: 'C1',
       autoReplies: false,
@@ -919,7 +919,7 @@ describe('automatic thread replies setting', () => {
       { model: 'opus', part1: '', part2: '', autoReplies: false, newThreads: false },
       Date.now() + 1800 + 2000,
     );
-    expect(await store.autoReplies('T1', 'C1')).toBe(false);
+    expect((await store.channelSettings('T1', 'C1')).autoReplies).toBe(false);
     // The public receipt names the setting.
     const receipt = await commands.claimReceipt();
     expect(receipt?.body).toContain('When I answer: mentions');
@@ -933,7 +933,7 @@ describe('automatic thread replies setting', () => {
       { model: 'opus', part1: '', part2: '', autoReplies: true, newThreads: false },
       Date.now() + 1800 + 3000,
     );
-    expect(await store.autoReplies('T1', 'C1')).toBe(true);
+    expect((await store.channelSettings('T1', 'C1')).autoReplies).toBe(true);
     expect(await store.listReplySettings()).toEqual([
       { teamId: 'T1', channelId: 'C1', autoReplies: true },
     ]);

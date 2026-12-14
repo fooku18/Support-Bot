@@ -15,8 +15,6 @@
  *   probes (GitLab, Atlassian, Datadog MCP, Cloudflare, Slack, Optimizely,
  *   Opsgenie). Like `modelFetch`, with a proxy configured they always tunnel
  *   through it, whatever the host name.
- * - `outboundProxyUrl`: the configured proxy for git's `http.proxy` and the
- *   web runtime's CONNECT page transport.
  *
  */
 
@@ -93,23 +91,16 @@ export function egressProxyUrlFromEnv(env: NodeJS.ProcessEnv = process.env): str
   return raw.length > 0 ? raw : undefined;
 }
 
-let configuredProxyUrl: string | undefined;
 let configuredProxy: Dispatcher | undefined;
 
 /** Routes the global fetch through the proxy when a proxy URL is configured. */
 export function configureOutbound(proxyUrl: string | undefined): RoutingDispatcher | undefined {
-  configuredProxyUrl = proxyUrl;
   configuredProxy = undefined;
   if (proxyUrl === undefined) return undefined;
   configuredProxy = new ProxyAgent(proxyUrl);
   const dispatcher = new RoutingDispatcher(configuredProxy, new Agent());
   setGlobalDispatcher(dispatcher);
   return dispatcher;
-}
-
-/** The proxy installed by `configureOutbound`, or undefined (direct). */
-export function outboundProxyUrl(): string | undefined {
-  return configuredProxyUrl;
 }
 
 const modelDispatcher = new Agent({

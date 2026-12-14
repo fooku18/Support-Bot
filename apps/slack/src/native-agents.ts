@@ -216,22 +216,3 @@ export function nativeAgentSender(slack: SlackDeps) {
       },
     });
 }
-
-/** Receiver integration seam: pass as the existing Socket Mode receiver's
- * `intake`. The receiver already verifies installation and channel membership;
- * the service registers/checks the independent root and current policy itself.
- * No generic coordinator intake/claim/qualification is involved. */
-export function nativeAgentIntake(options: { baseUrl: string; token: string }) {
-  return async (
-    event: MentionEvent,
-    eventId: string | undefined,
-    installation: import('./installations.js').Installation,
-  ): Promise<void> => {
-    if (!eventId) throw new Error('Authenticated Slack event ID required');
-    await createNativeAgentAdapter({
-      ...options,
-      identity: installation.identity,
-      slack: installation.slack,
-    }).mention(event, eventId);
-  };
-}
