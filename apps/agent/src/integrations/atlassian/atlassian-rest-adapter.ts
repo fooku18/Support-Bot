@@ -11,6 +11,7 @@ import {
   type AtlassianProduct,
   type ValidatedAtlassianArgs,
 } from './atlassian-operations.js';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 export const ATLASSIAN_API_ORIGIN = 'https://api.atlassian.com';
 export const ATLASSIAN_RESPONSE_MAX_BYTES = 2_000_000;
@@ -228,7 +229,7 @@ export async function sendAtlassianRequest(
     throw new Error('Atlassian request outside the trusted origin or credential route');
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   let response: Response;
   try {
     response = await doFetch(request.url, {

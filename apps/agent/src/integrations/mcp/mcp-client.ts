@@ -16,6 +16,7 @@ import {
   type Request,
 } from '@modelcontextprotocol/sdk/types.js';
 import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
 export const MCP_CLIENT_INFO = { name: 'support-agent-cli-runtime', version: '1.0.0' };
@@ -188,7 +189,7 @@ export function guardedMcpFetch(
     pinned.hostname.endsWith('.')
   )
     throw new Error('Invalid public MCP endpoint');
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   const maxBytes = options.maxBytes ?? MCP_RESPONSE_MAX_BYTES;
 
   return async (input, init = {}) => {

@@ -13,7 +13,7 @@
  */
 import { parseArgs } from 'node:util';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
-import { configureOutbound } from '../infrastructure/outbound.js';
+import { configureOutbound, toolFetch } from '../infrastructure/outbound.js';
 import { fetchCliRuntimeReadiness } from '../integrations/tools/tool-runtime-readiness.js';
 import {
   resolveGitlabCredential,
@@ -51,7 +51,7 @@ export async function probeGitlabService(options: {
   const url = `${baseUrl(options.host)}/${options.project}.git/info/refs?service=${wire}`;
   let response: Response;
   try {
-    response = await (options.fetchImpl ?? fetch)(url, {
+    response = await (options.fetchImpl ?? toolFetch)(url, {
       redirect: 'manual',
       headers: {
         authorization: `Basic ${Buffer.from(`oauth2:${options.credential}`).toString('base64')}`,

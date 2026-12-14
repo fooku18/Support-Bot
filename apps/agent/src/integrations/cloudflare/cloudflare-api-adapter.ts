@@ -12,6 +12,7 @@
  * the third bound.
  */
 import { createHash } from 'node:crypto';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 export const CLOUDFLARE_ADAPTER = 'cloudflare-api-v1';
 export const CLOUDFLARE_CONTRACT_VERSION = 'cloudflare-read-v1';
@@ -666,7 +667,7 @@ export async function sendCloudflareRequest(
     throw new Error('Cloudflare request outside the pinned read-only API surface');
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   const headers: Record<string, string> = {
     accept: 'application/json',
     authorization: `Bearer ${token}`,

@@ -1,4 +1,5 @@
 import { OPSGENIE_API_HOST } from '../../contracts/tool-kinds.js';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 const OPSGENIE_API_ORIGIN = `https://${OPSGENIE_API_HOST}`;
 const RESPONSE_MAX_BYTES = 2_000_000;
@@ -207,7 +208,7 @@ export async function sendOpsgenieGet(
   assertOpsgenieReadUrl(endpoint.name, url);
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   let response: Response;
   try {
     response = await doFetch(url, {

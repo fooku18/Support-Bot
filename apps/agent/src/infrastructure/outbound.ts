@@ -4,14 +4,17 @@
  * networks with no route out; their external HTTPS tunnels through the
  * proxy as CONNECT requests:
  *
- * - `configureOutbound`: undici's global dispatcher for `fetch` (model
- *   providers, GitLab/Atlassian/Datadog/Cloudflare/Slack tool calls). Requests
+ * - `configureOutbound`: undici's global dispatcher for `fetch`. Requests
  *   to Compose service names (no dot: native-answer, admin, executor,
  *   cli-runtime, web-runtime), Kubernetes Service names (a single label, or a
  *   name under `.svc` or `.cluster.local`) and loopback stay direct.
  * - `modelFetch`: model gateway, price catalogue and web reader requests.
  *   They carry credentials and always name an external API, so with a proxy
  *   configured they always tunnel through it, whatever the host name.
+ * - `toolFetch`: the credential-bearing tool requests and their readiness
+ *   probes (GitLab, Atlassian, Datadog MCP, Cloudflare, Slack, Optimizely,
+ *   Opsgenie). Like `modelFetch`, with a proxy configured they always tunnel
+ *   through it, whatever the host name.
  * - `outboundProxyUrl`: the configured proxy for git's `http.proxy` and the
  *   web runtime's CONNECT page transport.
  *
@@ -138,3 +141,12 @@ const modelDispatcher = new Agent({
  */
 export const modelFetch: typeof fetch = (input, init) =>
   fetch(input, { ...init, dispatcher: configuredProxy ?? modelDispatcher });
+
+/**
+ * Credential-bearing tool requests and their probes. With a proxy configured
+ * they always tunnel through it, with no service-name or loopback exception,
+ * so the egress host, port and address policy decides every one. Without a
+ * proxy they use the global `fetch`.
+ */
+export const toolFetch = (input: string | URL | Request, init?: RequestInit) =>
+  configuredProxy ? fetch(input, { ...init, dispatcher: configuredProxy }) : fetch(input, init);
