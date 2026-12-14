@@ -58,7 +58,8 @@ export interface SlackChannelThreadsInput {
 }
 
 export const SLACK_CHANNEL_HOURS = 48;
-export const SLACK_CHANNEL_MAX_HOURS = 168;
+export const SLACK_CHANNEL_MAX_HOURS = 8_760;
+export const SLACK_CHANNEL_REPLY_HOURS = 168;
 export const SLACK_CHANNEL_QUERY_CHARS = 100;
 
 export type SlackMessageRead =
