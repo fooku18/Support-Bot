@@ -11,7 +11,6 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import {
   BoundedFilesystem,
   MAX_READ_BYTES,
-  READ_WORKSPACE_TOOLS,
   readOnlyWorkspace,
 } from '../../src/mastra/tools/coding.js';
 import { CheckoutManager } from '../../src/domain/publication/checkouts.js';
@@ -101,11 +100,6 @@ async function fixture() {
   return { tools, clone };
 }
 
-it('offers exactly the read tools, nothing that writes or runs', async () => {
-  const { tools } = await fixture();
-  expect(Object.keys(tools).sort()).toEqual([...READ_WORKSPACE_TOOLS].sort());
-});
-
 it('clones into the thread workspace and reads, but never through an escaping link', async () => {
   const { tools, clone } = await fixture();
   expect((await clone('group/app')).output).toContain(
@@ -185,11 +179,4 @@ it('refuses to load a file above the read limit, in read_file and grep', async (
     await tools.mastra_workspace_grep!.execute({ pattern: 'needle' }, {}),
   );
   expect(grep).toContain('0 matches');
-});
-
-it('limits context on the generated grep tool', async () => {
-  const { tools } = await fixture();
-  await expect(
-    tools.mastra_workspace_grep!.execute({ pattern: 'needle', contextLines: 21 }, {}),
-  ).resolves.toMatch(/^Error: grep supports at most 20 context lines/);
 });

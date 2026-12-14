@@ -258,10 +258,10 @@ describe('multi-repository checkouts', () => {
     expect(readCheckouts(paths)).toEqual([]);
   });
 
-  it('refuses a missing ref and cleans interrupted clones', async () => {
+  it('refuses a missing ref before cloning and leaves nothing behind', async () => {
     const checkouts = manager();
     await expect(checkouts.clone('example-group/test', 'no-such-branch')).rejects.toThrow(
-      /clone of example-group\/test \(no-such-branch\) failed/,
+      /^no-such-branch is not a branch of example-group\/test/,
     );
     expect(fs.existsSync(path.join(paths.checkouts, 'example-group__test'))).toBe(false);
     expect(readCheckouts(paths)).toEqual([]);

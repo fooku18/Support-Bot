@@ -4490,6 +4490,7 @@ else if(a.includes('exec'))console.log(JSON.stringify({runtime:'native-answer',i
         },
         nativeRead: (d: { modelMode?: string }, op: string, body: { runIds?: string[] }) =>
           op === 'coding' ? { mode: coding } : mockModelRead(d, op, body, 1),
+        sandboxReset: () => ({ sandboxes: 0 }),
         runScenario: async ({
           report,
         }: {
