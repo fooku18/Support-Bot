@@ -1299,6 +1299,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       resolveOutputTokens: () => budget().outputTokens,
       contextTokens: modelBinding.selection.contextTokens,
     });
+    // The question an answer resumes, read once before admission records the
+    // resume: a failed read refuses the answer, which the person can retry.
+    const question =
+      'answer' in input
+        ? await readNativeRun(options.storage, r.run_id).then(({ suspended }) =>
+            suspended?.toolCallId === input.toolCallId ? suspended : undefined,
+          )
+        : undefined;
     let timer: NodeJS.Timeout | undefined;
     let traceId: string | undefined;
     const beganAt = performance.now();
@@ -1343,14 +1351,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           !!mention ||
           r.accepted.reanswerOf !== undefined;
         let answer: string | undefined;
-        if ('answer' in input) {
-          const { suspended } = await readNativeRun(options.storage, r.run_id);
-          if (suspended?.toolCallId === input.toolCallId)
-            answer =
-              suspended.tool === 'propose_plan'
-                ? planReplyFeedback(input.answer, input.via)
-                : input.answer;
-        }
+        if ('answer' in input && question)
+          answer =
+            question.tool === 'propose_plan'
+              ? planReplyFeedback(input.answer, input.via)
+              : input.answer;
         const request = {
           runId: r.run_id,
           seq: await sequence(r),
@@ -1391,9 +1396,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           generated: !!mention || repairing,
           input,
           planReply:
-            'answer' in input &&
-            input.via === 'reply' &&
-            (await readNativeRun(options.storage, r.run_id)).suspended?.tool === 'propose_plan',
+            'answer' in input && input.via === 'reply' && question?.tool === 'propose_plan',
           people: thread.people,
         }),
       );

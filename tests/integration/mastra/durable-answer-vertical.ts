@@ -128,6 +128,19 @@ store.__setLogger({
     return new Map();
   },
 } as never);
+/** A run whose next workflow snapshot read fails once (a transient store error). */
+let failSnapshotReadOnce: string | undefined;
+{
+  const workflows = (await store.getStore('workflows'))!;
+  const read = workflows.getWorkflowRunById.bind(workflows);
+  workflows.getWorkflowRunById = async (args) => {
+    if (failSnapshotReadOnce !== undefined && args.runId === failSnapshotReadOnce) {
+      failSnapshotReadOnce = undefined;
+      throw new Error('snapshot_read_unavailable');
+    }
+    return read(args);
+  };
+}
 const tests: Array<{ name: string; status: string; detail?: unknown }> = [];
 async function check(name: string, work: () => Promise<unknown>) {
   try {
@@ -3775,6 +3788,26 @@ try {
       await service.result(resumed.runId, 'UOWNER', resumed.owner);
       assert.match(JSON.stringify(recorded.slice(before)), /CARRY_FACT/);
       return { runId: a.runId };
+    });
+    await check('a-failed-question-read-leaves-the-reply-retryable', async () => {
+      const input = makeInput('ASK_TARGET', '1794740050.100079', 'snapshot-read');
+      const h = await service.start(input);
+      const asked = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert(asked.suspended, JSON.stringify(asked));
+      const id = asked.suspended.toolCallId;
+      const answer = () => service.resume(h.runId, 'UOWNER', h.owner, id, 'ANSWER_TARGET', 'reply');
+      failSnapshotReadOnce = h.runId;
+      await assert.rejects(answer(), /snapshot_read_unavailable/);
+      assert.equal(failSnapshotReadOnce, undefined, 'the read ran');
+      // The resume was not recorded, and the question is still suspended.
+      const refused = await service.inspect(h.runId, 'UOWNER', h.owner);
+      assert(!refused.actions.some((a: any) => a.action.startsWith('resume:')));
+      assert.equal(refused.suspended?.toolCallId, id);
+      await answer();
+      const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert(!result.uncertain, JSON.stringify(result));
+      assert.match(result.text, /Native answer/);
+      return { runId: h.runId };
     });
     await check(
       'only-the-original-requester-can-cancel-an-idle-stop-after-a-status-turn',
