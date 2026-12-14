@@ -98,10 +98,12 @@ import {
 } from './agent-support.js';
 import {
   cancelCurrentRun,
+  claimAction,
   createNativeAgentStorage,
   hasPublication,
   hasUncertainPublication,
   planCancelled,
+  recordAction,
   retryableFix,
 } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
@@ -570,20 +572,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     while (!handle.streaming && active.get(runId) === handle)
       await new Promise((resolve) => setTimeout(resolve, 100));
     if (active.get(runId) !== handle || !preemptable(handle)) return;
-    handle.cut = options.pool
-      .query(
-        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-        [runId, PREEMPTED, accepted.userId],
-      )
-      .then(
-        () => {
-          handle.preempted = true;
-        },
-        (error: unknown) => {
-          handle.cut = undefined;
-          options.log.warn(`native run not preempted run_id=${runId} reason=${reason(error)}`);
-        },
-      );
+    handle.cut = recordAction(options.pool, runId, PREEMPTED, accepted.userId).then(
+      () => {
+        handle.preempted = true;
+      },
+      (error: unknown) => {
+        handle.cut = undefined;
+        options.log.warn(`native run not preempted run_id=${runId} reason=${reason(error)}`);
+      },
+    );
     await handle.cut;
     if (!handle.preempted) return;
     while (handle.publishing) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -753,10 +750,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         try {
           await lock.query('BEGIN');
           await lock.query("SET LOCAL statement_timeout = '2s'");
-          await lock.query(
-            "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'fix-config-refusal',$2) ON CONFLICT DO NOTHING",
-            [r.run_id, r.accepted.userId],
-          );
+          await recordAction(lock, r.run_id, 'fix-config-refusal', r.accepted.userId);
           await lock.query('COMMIT');
         } catch (error) {
           await lock.query('ROLLBACK').catch(() => {});
@@ -1064,10 +1058,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               if (!codingDestination || closing) return false;
               handoffs.set(r.run_id, { kind: 'plan', model: codingDestination, plan });
               try {
-                await options.pool.query(
-                  "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff',$2) ON CONFLICT DO NOTHING",
-                  [r.run_id, r.accepted.userId],
-                );
+                await recordAction(options.pool, r.run_id, 'plan-handoff', r.accepted.userId);
               } catch (error) {
                 handoffs.delete(r.run_id);
                 throw error;
@@ -1095,10 +1086,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                         atMs: Date.now(),
                       },
                     );
-                    await options.pool.query(
-                      "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'coding-route',$2) ON CONFLICT DO NOTHING",
-                      [r.run_id, r.accepted.userId],
-                    );
+                    await recordAction(options.pool, r.run_id, 'coding-route', r.accepted.userId);
                     handoffs.set(r.run_id, { kind: 'route', model: planningDestination });
                     checklistOwner = 'closed';
                     bufferedChecklist = undefined;
@@ -1144,9 +1132,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                   },
                   // Durable before any step: the reply is the fixed refusal.
                   mentionUnavailable: async () => {
-                    await options.pool.query(
-                      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                      [r.run_id, MENTION_UNAVAILABLE, r.accepted.userId],
+                    await recordAction(
+                      options.pool,
+                      r.run_id,
+                      MENTION_UNAVAILABLE,
+                      r.accepted.userId,
                     );
                   },
                 }
@@ -1390,10 +1380,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               offer_change: offerChangeTool(async () => {
                 await guard();
                 if ((await changeRefusal(r, await options.configuration())) !== null) return false;
-                await options.pool.query(
-                  'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                  [r.run_id, CHANGE_OFFER, r.accepted.userId],
-                );
+                await recordAction(options.pool, r.run_id, CHANGE_OFFER, r.accepted.userId);
                 return true;
               }),
             }
@@ -1769,41 +1756,38 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       // must not discard the finished answer.
       for (const search of result.webSearch) {
         // Retain only counts and a hashed identity, never queries or result bodies.
-        await options.pool.query(
-          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-          [
-            r.run_id,
-            `web-search:${digest(search.toolCallId)}:${search.results}`,
-            r.accepted.userId,
-          ],
+        await recordAction(
+          options.pool,
+          r.run_id,
+          `web-search:${digest(search.toolCallId)}:${search.results}`,
+          r.accepted.userId,
         );
       }
       if (result.webSearch.length)
         for (const id of citationIds)
-          await options.pool.query(
-            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-            [r.run_id, `web-citation:${id}`, r.accepted.userId],
-          );
+          await recordAction(options.pool, r.run_id, `web-citation:${id}`, r.accepted.userId);
       for (const fetch of result.webFetch) {
-        await options.pool.query(
-          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-          [
-            r.run_id,
-            `web-fetch:${fetch.id}:${fetch.url}:${fetch.sha256}:${fetch.bytes}`,
-            r.accepted.userId,
-          ],
+        await recordAction(
+          options.pool,
+          r.run_id,
+          `web-fetch:${fetch.id}:${fetch.url}:${fetch.sha256}:${fetch.bytes}`,
+          r.accepted.userId,
         );
       }
       for (const call of result.coding) {
-        await options.pool.query(
-          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-          [r.run_id, `coding:${call.tool}:${call.id}`, r.accepted.userId],
+        await recordAction(
+          options.pool,
+          r.run_id,
+          `coding:${call.tool}:${call.id}`,
+          r.accepted.userId,
         );
       }
       for (const script of result.codeMode) {
-        await options.pool.query(
-          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-          [r.run_id, `code-mode:${script.id}:${script.reads.join(',')}`, r.accepted.userId],
+        await recordAction(
+          options.pool,
+          r.run_id,
+          `code-mode:${script.id}:${script.reads.join(',')}`,
+          r.accepted.userId,
         );
       }
       // Publication: this run's confirmed merge requests and any unconfirmed outcome of the task.
@@ -1861,19 +1845,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           try {
             await threadOwner(r.task_key, lock);
             await receipts.stopped(r);
-            await lock.query(
-              'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-              [r.run_id, STOPPED_NO_ANSWER, r.accepted.userId],
-            );
+            await recordAction(lock, r.run_id, STOPPED_NO_ANSWER, r.accepted.userId);
             // A mention run's stop is answered on GitLab; Slack has no Resume for it.
             if (!mention && !(await latestStop(lock, r.task_key))?.open) {
-              await lock.query(
-                'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-                [
-                  r.run_id,
-                  result.cause === 'length' ? 'outstanding:length' : 'outstanding:no_answer',
-                  r.accepted.userId,
-                ],
+              await recordAction(
+                lock,
+                r.run_id,
+                result.cause === 'length' ? 'outstanding:length' : 'outstanding:no_answer',
+                r.accepted.userId,
               );
               text += `\n\n${RETRY_HINT}`;
             }
@@ -2009,14 +1988,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     ).rows[0];
   }
   async function consumeStop(tx: PoolClient, runId: string, actor: string) {
-    return (
-      (
-        await tx.query(
-          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'outstanding-consumed',$2) ON CONFLICT DO NOTHING RETURNING run_id",
-          [runId, actor],
-        )
-      ).rowCount === 1
-    );
+    return claimAction(tx, runId, 'outstanding-consumed', actor);
   }
   async function admitFailureNotice(
     r: IdentityRow,
@@ -2040,17 +2012,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         !(await hasUncertainPublication(tx, r.task_key)) &&
         !(await latestStop(tx, r.task_key))?.open;
       const text = notice(retry);
-      const admitted = !!(
-        await tx.query(
-          "INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,'notice:failure',$2,$3) ON CONFLICT DO NOTHING RETURNING action",
-          [r.run_id, actor, digest(text)],
-        )
-      ).rowCount;
+      const admitted = await claimAction(tx, r.run_id, 'notice:failure', actor, text);
       if (admitted && retry)
-        await tx.query(
-          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'outstanding:no_answer',$2) ON CONFLICT DO NOTHING",
-          [r.run_id, r.accepted.userId],
-        );
+        await recordAction(tx, r.run_id, 'outstanding:no_answer', r.accepted.userId);
       await tx.query('COMMIT');
       return { admitted, text, retry: admitted && retry };
     } catch (error) {
@@ -2263,17 +2227,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     );
     const result = { runId: current.run_id, owner: current.owner, steered: true };
     const record = (db: Pick<PoolClient, 'query'>) =>
-      db.query(
-        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id',
-        [current.run_id, action, r.accepted.userId],
-      );
+      claimAction(db, current.run_id, action, r.accepted.userId);
     // An unmentioned correction is accepted only while the thread is not
     // muted: checked and recorded under the task row's lock, as `!mute` takes it.
     const inserted =
       expectedOwner === undefined
         ? await record(options.pool)
         : await unmutedTask(r.task_key, record);
-    if (!inserted.rowCount) return { ...result, duplicate: true };
+    if (!inserted) return { ...result, duplicate: true };
     if (run.corrections.add(text)) return result;
     await options.pool.query('DELETE FROM native_agents.actions WHERE run_id=$1 AND action=$2', [
       current.run_id,
@@ -2283,43 +2244,52 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   async function start(
     accepted: NativeAgentInput,
-    expectedOwner?: string,
-    anyParticipant = false,
-    newThread = false,
-    /**
-     * A fix run the pipeline watch admits in an existing thread;
-     * whether its watch is still the one it was decided for (checked under
-     * the task lock).
-     */
-    fix:
-      | false
-      | {
-          current: () => boolean;
-          assigned: () => Promise<boolean>;
-          owner?: string;
-          predecessorEvent?: string;
-          retryMessageTs?: string;
-          contextThrough?: string;
-          /** A due follow-up occurrence: admitted once, only while it is pending. */
-          followup?: { id: string; occurrence: number; dueAt: Date };
-          /** `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers. */
-          mention?: GitlabMention;
-          /** The planning run's `changeOf`, kept by the coding run it hands over to. */
-          changeOf?: string;
-          continues?: Pick<
-            NativeAgentInput,
-            'phase' | 'reanswerOf' | 'reanswerBy' | 'handoffOf' | 'continuation'
-          >;
-        } = false,
-    resumeStop?: true | string,
-    /** A Create MR click: the answer run whose offered change it starts. */
-    createChange?: string,
-    reanswer?: Reanswer,
-    /**
-     * `!fork`: the fork whose own request this is (not stored). Admitted
-     * only while the fork has not failed and its new thread has no request.
-     */
-    fork?: { teamId: string; sourceEventId: string },
+    {
+      expectedOwner,
+      anyParticipant = false,
+      newThread = false,
+      fix,
+      resumeStop,
+      createChange,
+      reanswer,
+      fork,
+    }: {
+      expectedOwner?: string;
+      anyParticipant?: boolean;
+      newThread?: boolean;
+      /**
+       * A fix run the pipeline watch admits in an existing thread;
+       * whether its watch is still the one it was decided for (checked under
+       * the task lock).
+       */
+      fix?: {
+        current: () => boolean;
+        assigned: () => Promise<boolean>;
+        owner?: string;
+        predecessorEvent?: string;
+        retryMessageTs?: string;
+        contextThrough?: string;
+        /** A due follow-up occurrence: admitted once, only while it is pending. */
+        followup?: { id: string; occurrence: number; dueAt: Date };
+        /** `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers. */
+        mention?: GitlabMention;
+        /** The planning run's `changeOf`, kept by the coding run it hands over to. */
+        changeOf?: string;
+        continues?: Pick<
+          NativeAgentInput,
+          'phase' | 'reanswerOf' | 'reanswerBy' | 'handoffOf' | 'continuation'
+        >;
+      };
+      resumeStop?: true | string;
+      /** A Create MR click: the answer run whose offered change it starts. */
+      createChange?: string;
+      reanswer?: Reanswer;
+      /**
+       * `!fork`: the fork whose own request this is (not stored). Admitted
+       * only while the fork has not failed and its new thread has no request.
+       */
+      fork?: { teamId: string; sourceEventId: string };
+    } = {},
   ) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
@@ -2860,10 +2830,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           [fork.teamId, fork.sourceEventId, r.run_id],
         );
       if (inserted.rowCount && switchedModel)
-        await tx.query(
-          'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-          [r.run_id, `${REANSWER_MODEL}${switchedModel}`, presser],
-        );
+        await recordAction(tx, r.run_id, `${REANSWER_MODEL}${switchedModel}`, presser);
       // A new request from a direct mention (also `retry`) unmutes the thread.
       // Answers, buttons, handoffs and automatic replies never do.
       if (
@@ -3008,7 +2975,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         try {
           // The originating run already passed admission. Its tracked handoff drains with it.
           if (closing) throw new CoordinatorError(503, 'native_agent_closing');
-          started = await start(accepted, undefined, false, false, guard);
+          started = await start(accepted, { fix: guard });
           break;
         } catch (error) {
           if (
@@ -3052,11 +3019,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   ) {
     const action = BUDGET_HANDOFF_ACTION[kind];
     const text = budgetRefusalText(code);
-    const recorded = await options.pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-      [r.run_id, action, r.accepted.userId, digest(text)],
-    );
-    if (!recorded.rowCount) return;
+    if (!(await claimAction(options.pool, r.run_id, action, r.accepted.userId, text))) return;
     try {
       await send({
         operationId: noticeOperationId(r.run_id, action),
@@ -3109,10 +3072,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const slug = watch.slug;
       const { retry, pipelineId } = watch.fix;
       started = await accept(() =>
-        start(accepted, undefined, false, false, {
-          current,
-          ...(retry ? { predecessorEvent: fixEventId(slug, pipelineId, retry === 2 ? 1 : 0) } : {}),
-          assigned: () => ciWatch?.assigned(workspaceId, slug) ?? Promise.resolve(false),
+        start(accepted, {
+          fix: {
+            current,
+            ...(retry
+              ? { predecessorEvent: fixEventId(slug, pipelineId, retry === 2 ? 1 : 0) }
+              : {}),
+            assigned: () => ciWatch?.assigned(workspaceId, slug) ?? Promise.resolve(false),
+          },
         }),
       );
     } catch (error) {
@@ -3213,11 +3180,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       return model ? [{ option, label: reanswerLabel(option as ReanswerOption, model) }] : [];
     });
     if (!offered.length) return { options: [] };
-    const claimed = await options.pool.query(
-      `INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING run_id`,
-      [answerRunId, REANSWER_OFFER, identity.userId],
-    );
-    if (!claimed.rowCount) return { options: [] };
+    if (!(await claimAction(options.pool, answerRunId, REANSWER_OFFER, identity.userId)))
+      return { options: [] };
     options.log.info(
       `reanswer offered run_id=${answerRunId} model=${eligible.model.key} options=${offered.map((o) => o.option).join(',')}`,
     );
@@ -3447,10 +3411,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       let started;
       try {
         started = await accept(() =>
-          start(accepted, undefined, false, false, {
-            current: () => true,
-            assigned: async () => true,
-            followup: { id: f.id, occurrence: f.occurrences, dueAt: f.due_at },
+          start(accepted, {
+            fix: {
+              current: () => true,
+              assigned: async () => true,
+              followup: { id: f.id, occurrence: f.occurrences, dueAt: f.due_at },
+            },
           }),
         );
       } catch (error) {
@@ -3535,11 +3501,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       [taskKey, action],
     );
     if (reported.rowCount) return;
-    const admitted = await options.pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
-      [r.run_id, action, r.accepted.userId, digest(notice)],
-    );
-    if (!admitted.rowCount) return;
+    if (!(await claimAction(options.pool, r.run_id, action, r.accepted.userId, notice))) return;
     const dir = options.coding?.storageDir;
     if (
       'ended' in watch &&
@@ -4147,14 +4109,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ...(typeof body.timeZone === 'string' ? { timeZone: body.timeZone } : {}),
             ...(typeof body.actionToken === 'string' ? { actionToken: body.actionToken } : {}),
           },
-          undefined,
-          false,
-          false,
-          false,
-          undefined,
-          undefined,
-          undefined,
-          { teamId: f.actor.teamId, sourceEventId: f.sourceEventId },
+          { fork: { teamId: f.actor.teamId, sourceEventId: f.sourceEventId } },
         );
         options.log.info(
           `native fork ${'duplicate' in handle && handle.duplicate ? 'duplicate' : 'admitted'} fork_id=${fork.fork_id} run_id=${handle.runId}`,
@@ -4369,11 +4324,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             );
             continue;
           }
-          const claim = await options.pool.query(
-            'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING action',
-            [stop.runId, `close:${stop.thread.messageTs}:${digest(slug)}`, stop.thread.userId],
+          const claimed = await claimAction(
+            options.pool,
+            stop.runId,
+            `close:${stop.thread.messageTs}:${digest(slug)}`,
+            stop.thread.userId,
           );
-          if (claim.rowCount)
+          if (claimed)
             text.push(await changeTaskMrState({ ...context, workspaceId }, 'close', slug));
           else
             text.push(`A close was already attempted for ${slug}. Check GitLab for its outcome.`);
@@ -4700,11 +4657,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let started: { runId: string; owner: string };
     try {
       started = await accept(() =>
-        start(accepted, undefined, false, false, {
-          current: () => true,
-          assigned: () =>
-            holds(accepted.teamId, accepted.channelId, mention.assignmentId, mention.host),
-          mention,
+        start(accepted, {
+          fix: {
+            current: () => true,
+            assigned: () =>
+              holds(accepted.teamId, accepted.channelId, mention.assignmentId, mention.host),
+            mention,
+          },
         }),
       );
     } catch (error) {
@@ -5051,10 +5010,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const a = cut.accepted;
     const refuse = async (code: string) => {
       options.log.warn(`native continuation refused run_id=${cut.run_id} reason=${code}`);
-      await options.pool.query(
-        'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-        [cut.run_id, CONTINUATION_REFUSED, a.userId],
-      );
+      await recordAction(options.pool, cut.run_id, CONTINUATION_REFUSED, a.userId);
     };
     if ((a.continuation ?? 0) >= MAX_CONTINUATIONS) return refuse('continuation_limit');
     const dir = options.coding?.storageDir;
@@ -5070,25 +5026,24 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             canonicalText: CONTINUATION_PROMPT,
             timeZone: a.timeZone,
           },
-          undefined,
-          false,
-          false,
           {
-            owner: cut.owner,
-            current: () => true,
-            assigned: async () => true,
-            retryMessageTs: a.retryMessageTs,
-            contextThrough: a.contextThrough,
-            changeOf: a.changeOf,
-            continues: {
-              phase: a.phase,
-              reanswerOf: a.reanswerOf,
-              reanswerBy: a.reanswerBy,
-              handoffOf:
-                a.handoffOf ??
-                handoffPlanningRun(a.eventId) ??
-                (confirmed && confirmed.runId === cut.run_id ? cut.run_id : undefined),
-              continuation: (a.continuation ?? 0) + 1,
+            fix: {
+              owner: cut.owner,
+              current: () => true,
+              assigned: async () => true,
+              retryMessageTs: a.retryMessageTs,
+              contextThrough: a.contextThrough,
+              changeOf: a.changeOf,
+              continues: {
+                phase: a.phase,
+                reanswerOf: a.reanswerOf,
+                reanswerBy: a.reanswerBy,
+                handoffOf:
+                  a.handoffOf ??
+                  handoffPlanningRun(a.eventId) ??
+                  (confirmed && confirmed.runId === cut.run_id ? cut.run_id : undefined),
+                continuation: (a.continuation ?? 0) + 1,
+              },
             },
           },
         ),
@@ -5285,7 +5240,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       });
     },
     start(accepted: NativeAgentInput, newThread = false) {
-      return accept(() => start(accepted, undefined, false, newThread));
+      return accept(() => start(accepted, { newThread }));
     },
     /**
      * `CODING_MR_DIGESTS=on`: the fixed `reply` to a digest command, tried
@@ -5298,21 +5253,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     resumeStop(accepted: NativeAgentInput, stoppedRunId?: string) {
       if (accepted.files?.length) fail('invalid_input');
-      return accept(() => start(accepted, undefined, false, false, false, stoppedRunId ?? true));
+      return accept(() => start(accepted, { resumeStop: stoppedRunId ?? true }));
     },
     /** The requester's Create MR click under `answerRunId`'s answer: one run per answer. */
     createChange(accepted: NativeAgentInput, answerRunId: string) {
       if (accepted.files?.length) fail('invalid_input');
       return accept(() =>
-        start(
-          { ...accepted, eventId: changeEventId(answerRunId) },
-          undefined,
-          false,
-          false,
-          false,
-          undefined,
-          answerRunId,
-        ),
+        start({ ...accepted, eventId: changeEventId(answerRunId) }, { createChange: answerRunId }),
       );
     },
     reanswerOffer(identity: NativeAgentInput, answerRunId: string) {
@@ -5336,13 +5283,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const handle = await accept(() =>
         start(
           { ...accepted, eventId: reanswerEventId(answerRunId) },
-          undefined,
-          false,
-          false,
-          false,
-          undefined,
-          undefined,
-          { answerRunId, option, reason, note: text },
+          { reanswer: { answerRunId, option, reason, note: text } },
         ),
       );
       const { rows } = await options.pool.query<{ actor: string }>(
@@ -5356,7 +5297,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     },
     followup(accepted: NativeAgentInput, expectedOwner: string, anyParticipant = false) {
       if (typeof expectedOwner !== 'string' || !expectedOwner) fail('thread_owner_required');
-      return accept(() => start(accepted, expectedOwner, anyParticipant));
+      return accept(() => start(accepted, { expectedOwner, anyParticipant }));
     },
     /** `via`: how the answer came (a button or a thread reply), for the plan confirmation. */
     resume(

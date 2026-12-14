@@ -22,6 +22,32 @@ import {
 
 const ignoreHeldConnectionError = () => undefined;
 
+export async function recordAction(
+  db: Pick<PoolClient, 'query'>,
+  runId: string,
+  action: string,
+  actor: string,
+) {
+  await db.query(
+    'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+    [runId, action, actor],
+  );
+}
+
+export async function claimAction(
+  db: Pick<PoolClient, 'query'>,
+  runId: string,
+  action: string,
+  actor: string,
+  answer?: string,
+) {
+  const { rowCount } = await db.query(
+    'INSERT INTO native_agents.actions(run_id,action,actor,answer_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action',
+    [runId, action, actor, answer === undefined ? null : digest(answer)],
+  );
+  return Boolean(rowCount);
+}
+
 export async function cancelCurrentRun(
   client: Pick<PoolClient, 'query'>,
   runId: string,
@@ -148,12 +174,8 @@ export function createNativeAgentStorage(pool: Pool) {
     if (found.rowCount) fail('cancelled_no_replay');
   }
   async function admit(r: IdentityRow, action: string, answer?: string) {
-    const admitted = await pool.query(
-      `INSERT INTO native_agents.actions(run_id,action,actor,answer_hash)
-      VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING action`,
-      [r.run_id, action, r.accepted.userId, answer === undefined ? null : digest(answer)],
-    );
-    if (!admitted.rowCount) fail('already_admitted_do_not_replay');
+    if (!(await claimAction(pool, r.run_id, action, r.accepted.userId, answer)))
+      fail('already_admitted_do_not_replay');
   }
   /** Records the model key and effort a run executes with, once, before its first segment
    * is admitted. A resume keeps the first record: it runs only under the
@@ -165,9 +187,11 @@ export function createNativeAgentStorage(pool: Pool) {
     model: ResolvedModel,
     skillsDigest: string | null = null,
   ) {
-    await pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-      [r.run_id, `model:${model.key}${model.effort ? `:${model.effort}` : ''}`, r.accepted.userId],
+    await recordAction(
+      pool,
+      r.run_id,
+      `model:${model.key}${model.effort ? `:${model.effort}` : ''}`,
+      r.accepted.userId,
     );
     // A GitLab mention or CI repair run keeps its own memory: it neither joins
     // nor starts the thread's conversation, so it never takes a restart or a
@@ -271,9 +295,11 @@ export function createNativeAgentStorage(pool: Pool) {
     skillId: string,
     skillDigest: string,
   ) {
-    await pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-      [r.run_id, `skill-loaded:${epoch}:${skillId}:${skillDigest}`, r.accepted.userId],
+    await recordAction(
+      pool,
+      r.run_id,
+      `skill-loaded:${epoch}:${skillId}:${skillDigest}`,
+      r.accepted.userId,
     );
   }
   async function listLoadedSkills(taskKey: string, epoch: string): Promise<Map<string, string>> {
@@ -413,17 +439,11 @@ export function createNativeAgentStorage(pool: Pool) {
   // scheduled read can reach later without skipping replies or their files
   // on the next ordinary turn.
   async function recordThreadSeen(r: IdentityRow, conversation: { epoch: string }) {
-    await pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-      [r.run_id, `thread-seen:${conversation.epoch}`, r.accepted.userId],
-    );
+    await recordAction(pool, r.run_id, `thread-seen:${conversation.epoch}`, r.accepted.userId);
   }
   /** The fork's source thread reached this model conversation (`forks.ts`). */
   async function recordForkContext(r: IdentityRow, conversation: { epoch: string }) {
-    await pool.query(
-      'INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
-      [r.run_id, `fork-context:${conversation.epoch}`, r.accepted.userId],
-    );
+    await recordAction(pool, r.run_id, `fork-context:${conversation.epoch}`, r.accepted.userId);
   }
   /** The model key and effort a run executed with; the answer footer names
    * them. A run refused before execution has none. */

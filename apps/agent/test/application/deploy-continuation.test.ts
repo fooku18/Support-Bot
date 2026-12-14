@@ -239,7 +239,10 @@ it('does not cut a run with a confirmed plan that is recording its plan handoff'
   const storageDir = storage();
   const t = running(undefined, {
     storageDir,
-    hold: (sql) => (sql.includes("'plan-handoff'") ? handoff.opened : undefined),
+    hold: (sql, values) =>
+      sql.startsWith('INSERT INTO native_agents.actions') && values[1] === 'plan-handoff'
+        ? handoff.opened
+        : undefined,
   });
   confirmPlan(storageDir, t.s.row.task_key);
   scriptedRuntime(async () => {
@@ -253,7 +256,7 @@ it('does not cut a run with a confirmed plan that is recording its plan handoff'
   await pause(250);
   handoff.open();
   await close;
-  expect(t.statements.filter(([sql]) => sql.includes("'plan-handoff'"))).toHaveLength(1);
+  expect(inserted(t.statements, 'plan-handoff')).toHaveLength(1);
   expect(
     inserted(t.statements, 'preempted').filter(([, values]) => values[0] === started.runId),
   ).toEqual([]);
