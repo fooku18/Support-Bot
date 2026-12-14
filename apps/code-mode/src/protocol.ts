@@ -170,8 +170,57 @@ function error(value: unknown): CodeModeError {
   };
 }
 
+/** Every `refused` reason either side sends. A received reason outside this
+ * set reads as `unspecified`, so a log line never carries the peer's text. */
+const REFUSAL_REASONS = new Set([
+  'binary_frame',
+  'foreign_call_id',
+  'internal_error',
+  'limits_out_of_range',
+  'malformed_call',
+  'malformed_done',
+  'malformed_frame',
+  'malformed_result',
+  'malformed_start',
+  'repeated_call_id',
+  'repeated_start',
+  'result_too_large',
+  'start_timeout',
+  'too_deep',
+  'too_many_calls_in_flight',
+  'unexpected_call_id',
+  'unhandled_frame',
+  'unknown_call_id',
+  'unknown_frame',
+  'unserializable',
+  'unsupported_protocol',
+]);
+
 const refusal = (reason: unknown) =>
-  typeof reason === 'string' ? reason.slice(0, 64) : 'unspecified';
+  typeof reason === 'string' && REFUSAL_REASONS.has(reason) ? reason : 'unspecified';
+
+/** Error names a log line may carry: a script chooses the name of what it
+ * throws, so any other name is logged as `Error`. */
+const LOGGED_ERROR_NAMES = new Set([
+  'AbortError',
+  'CodeModeProtocolError',
+  'CodeModeUnavailable',
+  'CodeModeWorkerError',
+  'Error',
+  'MemoryLimitError',
+  'NotAllowedError',
+  'OutputLimitError',
+  'ProtocolError',
+  'RangeError',
+  'ReferenceError',
+  'SyntaxError',
+  'TimeoutError',
+  'TypeError',
+]);
+
+/** The fixed class of an outcome's error name, for a log line. */
+export const loggedErrorName = (name: unknown): string =>
+  typeof name === 'string' && LOGGED_ERROR_NAMES.has(name) ? name : 'Error';
 
 /** Parses a frame the worker received from the agent. */
 export function parseAgentFrame(data: string): AgentFrame {
@@ -242,7 +291,12 @@ export function parseWorkerFrame(data: string): WorkerFrame {
   const frame = decode(data);
   switch (frame.type) {
     case 'call':
-      if (typeof frame.id !== 'string' || frame.id.length > 64 || typeof frame.tool !== 'string')
+      if (
+        typeof frame.id !== 'string' ||
+        frame.id.length > 64 ||
+        typeof frame.tool !== 'string' ||
+        !TOOL_ID.test(frame.tool)
+      )
         throw new CodeModeProtocolError('malformed_call');
       return { type: 'call', id: frame.id, tool: frame.tool, args: frame.args };
     case 'done': {

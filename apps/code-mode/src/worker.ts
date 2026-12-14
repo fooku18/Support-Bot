@@ -8,7 +8,8 @@
  * upgrade (HTTP 503) and keeps no queue.
  *
  * The worker logs no program, argument or result: only the run's short ID,
- * the outcome's error name, the call count and the duration.
+ * the outcome's error class (a fixed name, never the script's own), the call
+ * count and the duration.
  */
 import http from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -28,6 +29,7 @@ import {
   CODE_MODE_RUN_PATH,
   CodeModeProtocolError,
   encodeFrame,
+  loggedErrorName,
   outputLimitOutcome,
   outputShapeOutcome,
   parseAgentFrame,
@@ -60,6 +62,29 @@ function rejectUpgrade(socket: Duplex, status: number, text: string) {
 
 /** The line Mastra's log collector appends when it drops logs past its cap. */
 const LOG_TRUNCATION_MARKER = '[code mode logs truncated]';
+/** Prefixes a script's log line that is the marker or starts with this byte. */
+const LOG_ESCAPE = '\u0001';
+
+/**
+ * Runs first in the script's function body, on the program's first line so
+ * line numbers stay. It replaces the isolate's console with one that formats a
+ * line as Mastra's does and escapes a line that is the truncation marker or
+ * starts with `LOG_ESCAPE`. Mastra's console stays in the closure, out of the
+ * script's reach, so an unescaped marker can only be the collector's own: the
+ * explicit truncation flag. Escaping adds a byte to a line the collector
+ * counts; the line's JSON in the output costs more than that, so a cut at the
+ * worker's cap still means the output bound is exceeded.
+ */
+const CONSOLE_SHIM = `globalThis.console=((c,m,e)=>{const j=(v)=>{try{return JSON.stringify(v)}catch{return String(v)}};const f=(...a)=>{const t=a.map((v)=>typeof v==='string'?v:j(v)).join(' ');c.log(t===m||t.startsWith(e)?e+t:t)};return Object.freeze({log:f,info:f,warn:f,error:f})})(globalThis.console,${JSON.stringify(LOG_TRUNCATION_MARKER)},${JSON.stringify(LOG_ESCAPE)});`;
+
+/** The script's own log lines, and whether the collector cut them. */
+function scriptLogs(logs: string[] | undefined) {
+  const truncated = logs?.at(-1) === LOG_TRUNCATION_MARKER;
+  return {
+    truncated,
+    logs: logs?.map((line) => (line.startsWith(LOG_ESCAPE) ? line.slice(1) : line)),
+  };
+}
 
 class StoppedError extends Error {
   override name = 'AbortError';
@@ -185,7 +210,7 @@ function serveRun(
     let outcome: CodeModeOutcome;
     try {
       outcome = await new IsolatedVmCodeModeTransport({ memoryLimitMb: limits.memoryLimitMb }).run({
-        program: frame.program,
+        program: CONSOLE_SHIM + frame.program,
         toolIds: frame.tools,
         dispatch,
         timeout: limits.timeoutMs,
@@ -202,9 +227,10 @@ function serveRun(
         },
       };
     }
+    const { truncated, logs } = scriptLogs(outcome.logs);
+    if (logs) outcome = { ...outcome, logs };
     // Logs the worker cut at its own cap exceed the output bound on their own.
-    const cut =
-      logCap < (limits.maxLogBytes ?? Infinity) && outcome.logs?.at(-1) === LOG_TRUNCATION_MARKER;
+    const cut = truncated && logCap < (limits.maxLogBytes ?? Infinity);
     let bounded: CodeModeOutcome;
     try {
       bounded = cut
@@ -215,7 +241,7 @@ function serveRun(
       bounded = outputShapeOutcome();
     }
     log(
-      `code-mode run=${frame.run.slice(0, 8)} outcome=${bounded.success ? 'success' : (bounded.error?.name ?? 'Error')} calls=${seq} ms=${Date.now() - began}${controller.signal.aborted ? ' stopped' : ''}`,
+      `code-mode run=${frame.run.slice(0, 8)} outcome=${bounded.success ? 'success' : loggedErrorName(bounded.error?.name)} calls=${seq} ms=${Date.now() - began}${controller.signal.aborted ? ' stopped' : ''}`,
     );
     if (controller.signal.aborted) return;
     sendText(encodeFrame({ type: 'done', outcome: bounded } satisfies WorkerFrame));

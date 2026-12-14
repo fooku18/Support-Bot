@@ -458,6 +458,35 @@ describe('Code Mode remote transport', () => {
     }
   });
 
+  it('logs only a fixed code for what the worker sends', async () => {
+    const fake = await fakeWorker((socket) =>
+      socket.send(JSON.stringify({ type: 'refused', reason: 'LEAK-MARKER-7f3a' })),
+    );
+    try {
+      const f = setup(CODE_MODE_LIMITS, { url: fake.url });
+      expect(await f.run(read)).toMatchObject({ error: { name: 'CodeModeUnavailable' } });
+      expect(f.lines).toEqual(['code mode worker refused reason=unspecified']);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it('ends the script on a call whose tool is no tool ID', async () => {
+    const fake = await fakeWorker((socket, { run }) =>
+      socket.send(
+        JSON.stringify({ type: 'call', id: `${run}:1`, tool: 'LEAK MARKER-7f3a', args: {} }),
+      ),
+    );
+    try {
+      const f = setup(CODE_MODE_LIMITS, { url: fake.url });
+      expect(await f.run(read)).toMatchObject({ error: { name: 'CodeModeProtocolError' } });
+      expect(f.lines).toEqual(['code mode protocol violation reason=malformed_call']);
+      expect(f.calls).toEqual([]);
+    } finally {
+      await fake.close();
+    }
+  });
+
   it.each([
     ['a forged call ID', () => [`${'0'.repeat(32)}:1`], 'foreign_call_id'],
     ['a malformed call ID', () => ['1'], 'foreign_call_id'],

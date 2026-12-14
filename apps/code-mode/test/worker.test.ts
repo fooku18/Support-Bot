@@ -104,6 +104,39 @@ describe('code-mode worker', () => {
     ]);
   });
 
+  it('logs a fixed error class, never the name a script throws', async () => {
+    const { base, lines } = await worker();
+    const c = await client(base);
+    c.start(`const r = await external_read({});
+      throw { name: 'LEAK-' + JSON.stringify(r), message: 'x' };`);
+    const call = await c.next('call');
+    c.send({ type: 'result', id: call.id, ok: true, value: { secret: 'MARKER-7f3a' } });
+    // The agent gets the script's own error; the worker's log does not.
+    expect((await c.next('done')).outcome).toMatchObject({
+      success: false,
+      error: { name: 'LEAK-{"secret":"MARKER-7f3a"}' },
+    });
+    const known = await client(base);
+    known.start(`throw Object.assign(new Error('MARKER-7f3a'), { name: 'TimeoutError' });`);
+    await known.next('done');
+    expect(lines).toEqual([
+      expect.stringMatching(/^code-mode run=aaaaaaaa outcome=Error calls=1 ms=\d+$/),
+      expect.stringMatching(/^code-mode run=aaaaaaaa outcome=TimeoutError calls=0 ms=\d+$/),
+    ]);
+    expect(lines.join('\n')).not.toMatch(/MARKER|LEAK|secret/);
+  });
+
+  it('keeps a log line that reads like the truncation marker', async () => {
+    const { base } = await worker();
+    const c = await client(base);
+    c.start(`console.log('\\u0001x', 2); console.log('[code mode logs truncated]'); return 1;`);
+    expect((await c.next('done')).outcome).toEqual({
+      success: true,
+      result: 1,
+      logs: ['\u0001x 2', '[code mode logs truncated]'],
+    });
+  });
+
   it('rejects a call the agent refuses inside the script', async () => {
     const { base } = await worker();
     const c = await client(base);

@@ -19,12 +19,17 @@
  *
  * Synthetic scripts and data only; it needs no credential. Prints one JSON
  * document and exits 0 when both checks pass, 1 when one fails, 64 on usage.
+ * The report names a failed script's error class only, never text the worker
+ * sent.
  */
 import { parseArgs } from 'node:util';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { CODE_MODE_LIMITS, createNativeCodeMode } from '../mastra/tools/code-mode.js';
-import { CODE_MODE_DEFAULT_MAX_CONCURRENT } from '../../../code-mode/src/protocol.js';
+import {
+  CODE_MODE_DEFAULT_MAX_CONCURRENT,
+  loggedErrorName,
+} from '../../../code-mode/src/protocol.js';
 import { serviceUrl } from './settings.js';
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
 
@@ -47,13 +52,17 @@ type Outcome = {
 };
 type Health = { active: number; capacity: number; rssBytes?: number };
 
+/** A failure the probe words itself; any other error is reported by class,
+ * since its message may quote what the worker sent. */
+class ProbeFailure extends Error {}
+
 const percentile = (sorted: number[], p: number) =>
   sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] ?? NaN;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function health(url: string): Promise<Health> {
   const response = await fetch(new URL('/healthz', url), { signal: AbortSignal.timeout(3000) });
-  if (!response.ok) throw new Error(`worker health returned ${response.status}`);
+  if (!response.ok) throw new ProbeFailure(`worker health returned ${response.status}`);
   return (await response.json()) as Health;
 }
 
@@ -122,15 +131,15 @@ export async function probeCodeMode(options: {
     p95Ms: percentile(times, 95),
     maxMs: times.at(-1) ?? NaN,
     targetP95Ms: P95_TARGET_MS,
-    ...(timed.success ? {} : { error: timed.error }),
+    ...(timed.success ? {} : { error: loggedErrorName(timed.error?.name) }),
   };
 
   const capacity = before.capacity;
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 64)
-    throw new Error('the worker advertises no valid capacity');
+    throw new ProbeFailure('the worker advertises no valid capacity');
   // Start from an idle worker: the cap counts every running script.
   if (!(await healthUntil(options.url, (h) => h.active === 0, IDLE_DEADLINE_MS)))
-    throw new Error('the worker did not become idle');
+    throw new ProbeFailure('the worker did not become idle');
   let peakRss = 0;
   let polling = true;
   const poller = (async () => {
@@ -182,9 +191,11 @@ export async function probeCodeMode(options: {
       expectedCapacity: options.expectCapacity,
       saturated,
       held: results.filter((r) => r.success).length,
-      heldErrors: results.filter((r) => !r.success).map((r) => r.error?.name ?? 'Error'),
+      heldErrors: results.filter((r) => !r.success).map((r) => loggedErrorName(r.error?.name)),
       extraRefused,
-      extraRefusal: extraLines.at(-1) ?? extra?.error?.name ?? (saturated ? 'none' : 'not_started'),
+      extraRefusal:
+        extraLines.at(-1) ??
+        (extra?.error ? loggedErrorName(extra.error.name) : saturated ? 'none' : 'not_started'),
       ...(extraMs !== undefined ? { extraRefusedInMs: extraMs } : {}),
       busyDeadlineMs: BUSY_DEADLINE_MS,
       holdMbEach: options.holdMb,
@@ -239,7 +250,7 @@ if (invokedAsMain) {
     console.error(
       error instanceof RuntimeConfigurationError
         ? error.message
-        : `code-mode-probe failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        : `code-mode-probe failed: ${error instanceof ProbeFailure ? error.message : loggedErrorName(error instanceof Error ? error.name : undefined)}`,
     );
     process.exitCode = error instanceof RuntimeConfigurationError ? 64 : 1;
   }

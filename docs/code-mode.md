@@ -103,7 +103,17 @@ agent refuses it, closes the connection and keeps running.
   `start` ends the run at once.
 
 The worker logs one line per script: `code-mode run=<first 8 hex> outcome=<…>
-calls=<n> ms=<n>`. It never logs the program, arguments or results.
+calls=<n> ms=<n>`. It never logs the program, arguments or results. A script
+chooses the name of what it throws, so `outcome` is `success` or a fixed error
+class (`TimeoutError`, `OutputLimitError`, `RangeError` and other built-in or
+Code Mode names); any other name is logged as `Error`. The agent logs a
+`refused` reason from the worker only when it is one of the protocol's codes,
+else `unspecified`, and ends a script whose call names no valid tool ID.
+
+The worker escapes a script's log line that reads exactly like Mastra's
+truncation marker (`[code mode logs truncated]`) before the collector sees it
+and restores it afterwards, so only a real truncation counts as one: logging
+that text does not make a small script fail with `OutputLimitError`.
 
 ## When Code Mode is unavailable
 
