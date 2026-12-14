@@ -851,3 +851,31 @@ it('renders memory lists as wrapped native tables with literal cells', () => {
   });
   expect(receiptBlocks({ body: 'No saved notes.', table: { rows: [] } })).toHaveLength(1);
 });
+
+it('renders the help reply as formatted sections with escaped labels and a settings link', () => {
+  const blocks = receiptBlocks({
+    body: 'Tools here: GitLab.',
+    help: {
+      tools: ['GitLab', '<!channel> & <@U1>'],
+      missing: ['Datadog'],
+      examples: ['Why did this pipeline fail?'],
+      settingsUrl: 'https://settings.example.com/workspaces/T1/channels/C1/tools',
+    },
+  });
+  const text = JSON.stringify(blocks);
+  expect(blocks.every((b) => b.type === 'section' || b.type === 'context')).toBe(true);
+  expect(text).toContain('*Tools here*');
+  expect(text).toContain('GitLab · &lt;!channel&gt; &amp; &lt;@U1&gt;');
+  expect(text).not.toContain('<!channel>');
+  expect(text).toContain('*Not assigned here*');
+  expect(text).toContain(
+    '<https://settings.example.com/workspaces/T1/channels/C1/tools|channel settings>',
+  );
+  expect(text).toContain('• Why did this pipeline fail?');
+  expect(text).toContain('`!config`');
+  const empty = JSON.stringify(
+    receiptBlocks({ body: 'x', help: { tools: [], missing: [], examples: ['Q?'] } }),
+  );
+  expect(empty).toContain('_None yet._');
+  expect(empty).not.toContain('Not assigned here');
+});

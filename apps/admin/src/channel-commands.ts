@@ -14,6 +14,7 @@ import {
   isThreadCommand,
   type ChannelMemorySnapshot,
   type MemoryEntry,
+  type CommandReceiptHelp,
   type CommandReceiptTable,
 } from './generated/channel-commands.js';
 
@@ -63,10 +64,16 @@ export interface Receipt {
   threadTs: string;
   body: string;
   table?: CommandReceiptTable;
+  help?: CommandReceiptHelp;
   reconcile: boolean;
   lease: string;
   committedAt: number;
 }
+export function channelToolsUrl(publicUrl: string, team: string, channel: string): string {
+  return `${publicUrl}/workspaces/${team}/channels/${channel}/tools`;
+}
+const HELP_COMMANDS =
+  'Commands: !config (channel settings), !feedback, !memory (channel notes); in a thread: !mute, !unmute, !restart, !fork <prompt>.';
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const slackTs = /^\d{10,16}\.\d{1,6}$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -83,6 +90,7 @@ export class ChannelCommands {
     private readonly store: AdminStore,
     private readonly models: () => readonly string[] | null,
     private readonly now = Date.now,
+    private readonly publicUrl = '',
   ) {}
   private async get(sql: string, ...params: Array<string | number>): Promise<Row | undefined> {
     return (await this.store.get(sql, ...params)) as Row | undefined;
@@ -166,10 +174,10 @@ export class ChannelCommands {
     channel: string,
     thread: string,
     body: string,
+    help?: CommandReceiptHelp,
   ): Promise<void> {
-    const full = `Committed ${new Date(this.now()).toISOString()}\n${body}`;
     // Plain text blocks prevent note content from creating mentions, links or formatting.
-    const points = Array.from(full);
+    const points = Array.from(body);
     for (let offset = 0, part = 0; offset < points.length; part++) {
       let text = '';
       while (offset < points.length && text.length + points[offset]!.length <= 2800)
@@ -184,6 +192,12 @@ export class ChannelCommands {
         this.now(),
       );
     }
+    if (help)
+      await this.store.run(
+        'INSERT INTO channel_command_receipt_tables VALUES(?,?)',
+        `${id}:0`,
+        JSON.stringify({ help }),
+      );
   }
   private async listReceipts(
     id: string,
@@ -302,6 +316,7 @@ export class ChannelCommands {
       const id = randomUUID();
       let outcome: CommandOutcome = { id, kind: 'receipt' };
       let receipt = CHANNEL_COMMAND_HELP;
+      let help: CommandReceiptHelp | undefined;
       if (command.kind === 'configure') {
         const grant = randomUUID();
         await this.store.run(
@@ -339,25 +354,40 @@ export class ChannelCommands {
         const kinds = [
           ...new Set(assignment?.tools.filter((tool) => tool.ready).map((t) => t.kind)),
         ];
-        const missing = TOOL_KINDS.filter((kind) => !kinds.includes(kind));
+        const tools = [
+          ...kinds.map((kind) => TOOL_KIND_TITLES[kind]),
+          ...(assignment?.mcpServers ?? [])
+            .filter((server) => server.ready)
+            .map((server) => server.label),
+        ];
+        const missing = TOOL_KINDS.filter((kind) => !kinds.includes(kind)).map(
+          (kind) => TOOL_KIND_TITLES[kind],
+        );
         const examples = [
           ...kinds.map((kind) => TOOL_HELP_EXAMPLES[kind]),
           'What did we decide in this thread?',
           'Can you chart these numbers?',
         ].slice(0, 3);
+        help = {
+          tools,
+          missing,
+          examples,
+          ...(this.publicUrl
+            ? { settingsUrl: channelToolsUrl(this.publicUrl, team, channel) }
+            : {}),
+        };
         receipt = [
-          'I can summarize this thread and make charts from numbers you share.',
-          ...(kinds.length
-            ? [`Tools assigned here: ${kinds.map((k) => TOOL_KIND_TITLES[k]).join(', ')}.`]
-            : []),
+          'Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
+          `Tools here: ${tools.length ? tools.join(', ') : 'none yet'}.`,
           ...(missing.length
             ? [
-                `Unavailable here: ${missing.map((k) => TOOL_KIND_TITLES[k]).join(', ')}. Ask a settings admin to assign a ready tool on this channel's Tools tab in the settings console.`,
+                `Not assigned here: ${missing.join(', ')}. Assign them on this channel's Tools tab in the channel settings.`,
               ]
             : []),
           ...examples.map((q) => `• ${q}`),
+          HELP_COMMANDS,
         ].join('\n');
-      } else if (command.kind !== 'help' && command.kind !== 'invalid') {
+      } else if (command.kind !== 'invalid') {
         const before = await this.readSnapshot(team, channel);
         if (command.kind === 'list') {
           const pages = Math.max(1, Math.ceil(before.entries.length / 10));
@@ -385,7 +415,7 @@ export class ChannelCommands {
       for (const alias of aliases)
         await this.store.run('INSERT INTO channel_command_aliases VALUES(?,?,?)', team, alias, id);
       if (outcome.kind === 'receipt' && receipt)
-        await this.receipts(id, team, channel, thread, receipt);
+        await this.receipts(id, team, channel, thread, receipt, help);
       return outcome;
     });
   }
@@ -770,10 +800,12 @@ export class ChannelCommands {
         'SELECT table_json FROM channel_command_receipt_tables WHERE receipt_id=?',
         String(row.id),
       );
+      const shown = presentation
+        ? (JSON.parse(String(presentation.table_json)) as
+            CommandReceiptTable | { help: CommandReceiptHelp })
+        : undefined;
       return {
-        ...(presentation
-          ? { table: JSON.parse(String(presentation.table_json)) as CommandReceiptTable }
-          : {}),
+        ...(shown ? ('help' in shown ? { help: shown.help } : { table: shown }) : {}),
         id: String(row.id),
         teamId: String(row.team_id),
         channelId: String(row.channel_id),
