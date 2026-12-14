@@ -20,6 +20,10 @@ import { telemetryPoolConfig } from '../infrastructure/storage/telemetry-store.j
 import { loadModelProviders } from '../integrations/providers/access.js';
 import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
 import {
+  DEFAULT_WEB_LOOKUP_TAINT_MODE,
+  WEB_LOOKUP_TAINT_MODES,
+} from '../application/web-access.js';
+import {
   choice,
   DEFAULT_WORKSPACE_TTL_DAYS,
   integer,
@@ -285,6 +289,12 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     egressProxyUrl: proxy || undefined,
     followups: choice(env, 'FOLLOWUPS', ['off', 'on'] as const, 'off') === 'on',
     webhooks: choice(env, 'WEBHOOKS', ['off', 'on'] as const, 'off') === 'on',
+    webLookupTaint: choice(
+      env,
+      'WEB_LOOKUP_TAINT_MODE',
+      WEB_LOOKUP_TAINT_MODES,
+      DEFAULT_WEB_LOOKUP_TAINT_MODE,
+    ),
     reanswerLadder,
     bindHost: env.NATIVE_BIND_HOST ?? '0.0.0.0',
     port: tcpPort(env, 'NATIVE_APPLICATION_PORT'),

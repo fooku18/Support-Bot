@@ -74,6 +74,14 @@ reservation remains and no retry question can resume. If a reservation
 appeared during drain or a record cannot be verified, keep the current
 image and reconcile it there. Preserve the watch files.
 
+### Rolling back the web lookup policy
+
+Migration `0015-studio-web-access` only adds
+`native_agents.studio_web_access`, so the previous image runs on the
+migrated store and ignores it, as it ignores the `web-taint:`, `web-clean:`
+and `web-url:` actions. The previous image has no web lookup policy. To
+relax the policy without a rollback, set `WEB_LOOKUP_TAINT_MODE=log`.
+
 ### Rolling back `!fork`
 
 Migration `0014-forks` only adds `native_agents.forks`, so the previous

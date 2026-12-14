@@ -363,6 +363,7 @@ export async function startNativeAnswerProcess(
         reanswerLadder: settings.reanswerLadder,
         channelRuns: channelRunClient({ adminUrl, adminToken, adapter }),
         ...(settings.webhooks ? { webhooks: true as const } : {}),
+        webLookupTaint: settings.webLookupTaint,
         messages,
         status: (value) => adapter('/native-status', value),
         mergeRequestStatus: async (value) =>

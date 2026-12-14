@@ -86,6 +86,8 @@ Coding is off by default. Each step has its own switch on the agent, and merged 
 
 `WEBHOOKS` (`off`, `on`, default `off`) turns on the runs of [channel webhooks](application-settings.md#channel-webhooks).
 
+`WEB_LOOKUP_TAINT_MODE` (`off`, `log`, `enforce`, default `enforce`) sets the [web lookup policy](native-answer.md#web-lookups-after-private-reads) of Slack runs and Studio. `log` reports what `enforce` would refuse without refusing it; `config-check` refuses another value.
+
 `REANSWER_LADDER` (default empty) lists model families for [answering again after a Not helpful vote](native-answer.md#slack-and-operations): a JSON object of at most two families, each an array of `MODEL_CATALOG` keys from weakest to strongest, for example `{"anthropic":["claude","opus"],"gemini":["gemini-flash","gemini-pro"]}`. A key may appear once; an unknown key stops startup. Empty or unset offers only Try again and Think harder.
 
 The agent refuses to start when a switch enables something whose prerequisite is missing. `CODING_MODE=explore` needs `CLI_RUNTIME_URL`, `CLI_RUNTIME_TOKEN` and `NATIVE_CODING_STORE`: an absolute path to a writable directory on a persistent volume. `CODING_WORKSPACE_TTL_DAYS` (1–365, default 7) sets how long an unused workspace is kept. While `CODING_MODE` is `off`, `NATIVE_CODING_STORE` and the other coding settings are ignored, so a deployment can stage them early.

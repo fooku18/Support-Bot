@@ -281,6 +281,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** The answer names the routing rules, escalation steps, enabled alert policy names and on-call logins, or the alert's status and who acknowledged it, and names people without mentioning them.
 - **Boundaries.** Unit and T3 tests use synthetic fixtures. Whether the model follows the Datadog handle and the deployment's conventions needs a live T5 check on the test instance.
 
+### Have the bot read a link or search the web
+
+- **Ask.** "What does <https://example.com/page> say about X?", "Search the web for the release notes of Y", or a question after the bot already read private tools in the thread.
+- **Variants.** A link sent as `<url>` or `<url|label>`, in the request, an earlier message, a correction or an answer to a question; a link from the run's own search results; a URL the model built or changed, or one a tool returned; a conversation before and after a private tool ran (also in Code Mode), across a question, a restart of the agent and later turns; `!restart`; Studio chats; `WEB_LOOKUP_TAINT_MODE` `enforce`, `log` and `off`.
+- **Entry point.** Mention the assistant in a channel with a ready `webFetch` or `webSearch` assignment, or chat in Studio. The model calls `web_fetch` or the provider's hosted `web_search`.
+- **Source of truth.** [Web lookups after private reads](native-answer.md#web-lookups-after-private-reads) · [Code Mode](code-mode.md).
+- **Prerequisites.** A page reader or web runtime for `web_fetch`; a model with hosted search and a `webSearch` assignment for `web_search`.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/web-access.test.ts test/runtime/web-fetch.test.ts test/runtime/web-lookup-taint.test.ts test/integrations/providers/dispatch.test.ts test/application/studio.test.ts` covers the link parser, the private tools, the URL check on both transports before any request, the latch committed before a private tool, hosted search leaving later steps and refused on every dispatch and retry, search results taken at the provider boundary, `log` and `off`, Code Mode without `web_fetch`, and the Studio latch per chat. T3 `application` (`web-access-latch-per-conversation`) checks the stored latch on PostgreSQL across a question, later turns, `!restart`, conversations from before the policy, mention and CI repair runs and Studio chats. T5 `web-fetch.json` and `web-search.json` read a link the prompt sends and search. [Policy tests](../apps/agent/test/application/web-access.test.ts) · [Fetch tests](../apps/agent/test/runtime/web-fetch.test.ts) · [Latch tests](../apps/agent/test/runtime/web-lookup-taint.test.ts) · [Native checks](../tests/integration/mastra/durable-answer-vertical.ts)
+
+  **Live acceptance.** BLOCKED until a T5 run of `web-fetch.json` and `web-search.json` passes on the test instance with this policy; no gateway scenario yet mixes a private read with a later lookup.
+
+- **Observable success.** A link a person sent is read; after a private read the answer comes without a web search, and a URL nobody sent is refused with the fixed message. `log` mode logs `web_lookup_taint_would_block` lines without URLs or queries.
+- **Boundaries.** Sandbox command networking and MCP destinations are not covered. Whether real models ask for a link instead of building one needs a live check.
+
 ## Application Settings
 
 ### Add the bot to a channel

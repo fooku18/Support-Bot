@@ -391,10 +391,9 @@ export async function runChannel(
         authorize: guard,
       }),
     };
-    const codeMode =
-      Object.keys(reads).length > 0 && channelToolGranted(initial, identity, 'codeMode')
-        ? nativeCodeModeTools(reads, () => guard('codeMode'))
-        : undefined;
+    const codeMode = channelToolGranted(initial, identity, 'codeMode')
+      ? nativeCodeModeTools(reads, () => guard('codeMode'))
+      : undefined;
     const runId = randomUUID();
     const modelBinding = options.bindModel(model, identity, { runId, runSeq: 1 });
     const outputTokens = outputBudget(limits, 'answer', modelBinding.selection).outputTokens;

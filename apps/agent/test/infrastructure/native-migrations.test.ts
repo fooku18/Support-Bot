@@ -42,6 +42,7 @@ describe('native migrations', () => {
       '0012-thread-state',
       '0013-thread-mute-position',
       '0014-forks',
+      '0015-studio-web-access',
     ]);
     expect([...names].sort()).toEqual(names);
   });

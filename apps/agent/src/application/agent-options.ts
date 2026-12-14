@@ -16,6 +16,7 @@ import type { CoordinatorConfig } from './configuration/config.js';
 import type { AnswerFileReceipt, NativeAnswerFile } from '../domain/delivery/long-answer.js';
 import type { StageLogger } from '../infrastructure/logger.js';
 import type { BudgetCheck } from './budget-check.js';
+import type { WebLookupTaintMode } from './web-access.js';
 
 type ServiceBinding = Parameters<typeof createReadServiceTools>[0];
 export interface SearchRun {
@@ -128,6 +129,11 @@ export interface NativeAgentOptions {
   /** Channel schedules, and channel webhooks with `webhooks` (`WEBHOOKS=on`). */
   channelRuns?: import('./channel-runs.js').ChannelRunClient;
   webhooks?: true;
+  /**
+   * `WEB_LOOKUP_TAINT_MODE` (default `enforce`): the web access policy of
+   * Slack runs and Studio (`web-access.ts`).
+   */
+  webLookupTaint?: WebLookupTaintMode;
   /** The channel run pass interval (default three seconds); shorter only in tests. */
   channelRunPassMs?: number;
   reanswerLadder?: import('./reanswer.js').ReanswerLadder;

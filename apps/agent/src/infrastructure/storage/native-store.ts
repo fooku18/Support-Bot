@@ -31,6 +31,7 @@ const APPLICATION_GRANTS = `
     GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;
     GRANT INSERT,UPDATE(muted_by,muted_at,mute_ts,restarted_by,restarted_at,restart_event_id) ON native_agents.thread_state TO native_answer;
     GRANT INSERT,UPDATE(root_ts,task_key,run_id,source_reply_ts,failed,cleared_at) ON native_agents.forks TO native_answer;
+    GRANT INSERT,UPDATE(private) ON native_agents.studio_web_access TO native_answer;
     GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;
     GRANT EXECUTE ON FUNCTION native_agents.release_mention_reply(uuid,text,text) TO native_answer;`;
 

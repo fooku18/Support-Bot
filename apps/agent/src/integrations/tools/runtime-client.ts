@@ -198,8 +198,17 @@ export interface OpsgenieTransportRequest extends InstanceRef {
 }
 
 /** Methods bound by the application to current authorized service instances. */
+/**
+ * The web access policy's check of a normalized public URL (`web-access.ts`).
+ * It throws when the URL may not be read; it runs before any request.
+ */
+export type WebFetchCheck = (url: URL) => Promise<void>;
+
 export interface ServiceToolHandlers {
-  webFetch(input: { url?: unknown; question?: unknown }): Promise<BrokerToolResult>;
+  webFetch(
+    input: { url?: unknown; question?: unknown },
+    check?: WebFetchCheck,
+  ): Promise<BrokerToolResult>;
   optimizely(operation: OptimizelyOperation, args: unknown): Promise<BrokerToolResult>;
   opsgenie(operation: OpsgenieOperation, args: unknown): Promise<BrokerToolResult>;
   /** `output` is the rendered model text, header included (`renderGitlabResultText`). */

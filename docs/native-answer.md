@@ -153,6 +153,57 @@ bodies. `tests/live/scenarios/web-fetch.json` requires fresh direct reads of the
 fixture URL on both questions and refuses search substitution.
 Studio uses the same binding and optional private network.
 
+### Web lookups after private reads
+
+A web lookup could carry private tool output out in a URL or a search query,
+for example after a prompt injection in a thread, a file or a tool result.
+One policy in [`web-access.ts`](../apps/agent/src/application/web-access.ts)
+guards Slack runs and Studio:
+
+- **Private tools.** Every tool counts as private except `web_fetch`,
+  `web_search`, `ask_user`, `update_steps`, `chart`, `offer_change`,
+  `schedule_followup`, `stay_silent`, `propose_plan`, `route_to_coding` and
+  the tool search's `search_tools` and `load_tool`. So the service reads,
+  MCP, skills, coding, workspace and sandbox tools, the channel webhook and
+  schedule tools and `execute_typescript` latch, and so does a tool added
+  later until it is listed.
+- **The latch.** Before a step's tool calls run, a private one sets the
+  conversation's latch and commits it. A run that cannot store it ends
+  before the tool runs. A Slack thread keeps it as `web-taint:<epoch>` in
+  `native_agents.actions` until `!restart`, also across model changes. A
+  GitLab mention or CI repair run keeps its own state and is private from
+  its start. A Studio chat keeps it in `native_agents.studio_web_access`,
+  keyed by Studio's resource and the chat's Mastra thread. Every turn and
+  every resume loads it. A conversation without a marker from before this
+  policy counts as private; a missing identity or a storage error allows no
+  lookup.
+- **Hosted search.** Once latched, `web_search` leaves the steps, including
+  a coding run's, and the model transport refuses any request that still
+  carries it, on every dispatch and retry. The answer still completes.
+- **Page reads.** `web_fetch` reads only a public URL exactly as a person
+  sent it in the conversation: the request, earlier requests, corrections
+  and answers to a question, in Slack's `<url>` and `<url|label>` forms too.
+  The requester counts, also a trusted bot sender acting for a person. Other
+  bots' messages and the app's own posts don't count; neither does a prompt
+  the agent, a follow-up or a GitLab event wrote, such as a handoff. Before the latch, a URL of the
+  same run's web search results is also read, as the provider returned it.
+  Anything else is refused before any request, on both transports, with a
+  fixed message. Slack keeps the links as hashes (`web-url:<hash>`); Studio
+  reads them from the chat's own messages.
+- **Code Mode** never offers `web_fetch` (see [Code Mode](code-mode.md)).
+
+`WEB_LOOKUP_TAINT_MODE` sets the mode, see
+[Kubernetes runtime](kubernetes-runtime.md#coding-switches):
+
+| Value     | Effect                                                                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enforce` | The default. Refuses what the policy does not allow and logs `web_lookup_taint_blocked`.                                                      |
+| `log`     | Allows it and logs `web_lookup_taint_would_block run_id=… tool=… reason=…` once per run, tool and reason. Use it to measure before `enforce`. |
+| `off`     | No latch and no URL check. Code Mode still has no `web_fetch`.                                                                                |
+
+The lines name the run, the tool (`web_search`, `web_fetch`) and the reason
+(`latched`, `not_human`, `unknown_origin`), never a URL or a query.
+
 The shared agent uses Mastra's `ToolSearchProcessor`. Only the bound read tools
 enter its catalog, along with Code Mode when it is assigned.
 Code Mode's generated signatures load with its tool. Clarification and provider

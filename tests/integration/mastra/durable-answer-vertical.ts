@@ -76,6 +76,9 @@ import {
   retryableFix,
 } from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
 import { nativeStore } from '../../../apps/agent/src/infrastructure/storage/native-store.js';
+import { createNativeAgentStorage } from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
+import { studioWebAccessStore } from '../../../apps/agent/src/infrastructure/storage/studio-web-access.js';
+import { webUrlKey } from '../../../apps/agent/src/application/web-access.js';
 import { startNativeAgentServer } from '../../../apps/agent/src/application/server.js';
 import {
   createNativeAgentAdapter,
@@ -2516,6 +2519,7 @@ try {
           'publications',
           'requests',
           'schema_migrations',
+          'studio_web_access',
           'tasks',
           'thread_state',
         ],
@@ -6712,6 +6716,137 @@ try {
         return { inheritedRevoked: true };
       },
     );
+
+    await check('web-access-latch-per-conversation', async () => {
+      resetSkill();
+      const storage = createNativeAgentStorage(pool);
+      const rootTs = '1794740060.100030';
+      const actions = async (runId: string) =>
+        (
+          await pool.query(
+            'SELECT action, created_at FROM native_agents.actions WHERE run_id=$1 ORDER BY created_at, action',
+            [runId],
+          )
+        ).rows as Array<{ action: string; created_at: Date }>;
+      const epochOf = async (runId: string) =>
+        (await actions(runId))
+          .find((a) => a.action.startsWith('model-conversation:'))!
+          .action.split(':')[2]!;
+      const row = async (runId: string) =>
+        (
+          await pool.query(
+            'SELECT run_id, task_key, owner, accepted FROM native_agents.requests WHERE run_id=$1',
+            [runId],
+          )
+        ).rows[0];
+      const turn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, rootTs, `web-taint-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        return { input, r: (await startAndWait(input)) as any };
+      };
+      const guide = webUrlKey('https://example.com/guide?v=1')!;
+
+      // 1. A fresh thread starts clean and keeps the hash of the link a person sent.
+      const t1 = await turn('100030', 'Read <https://example.com/guide?v=1|the guide>');
+      assert.equal(((await adapter.deliver(wireArgs(t1.r))) as any).outcome, 'delivered');
+      const epoch = await epochOf(t1.r.runId);
+      const first = (await actions(t1.r.runId)).map((a) => a.action);
+      assert(first.includes(`web-clean:${epoch}`), JSON.stringify(first));
+      assert(first.includes(`web-url:${guide}`), JSON.stringify(first));
+      assert(!first.some((a) => a.startsWith('web-taint:')));
+      assert(!JSON.stringify(first).includes('example.com'), 'no URL is stored');
+
+      // 2. A private tool (a skill) commits the latch before it runs.
+      const t2 = await turn('100031', 'LOAD_SKILL:deploy-check THEN_ASK');
+      assert(t2.r.suspended?.toolCallId, JSON.stringify(t2.r));
+      const second = await actions(t2.r.runId);
+      const latch = second.find((a) => a.action === `web-taint:${epoch}`);
+      const loaded = second.find((a) => a.action.startsWith('skill-loaded:'));
+      assert(latch && loaded, JSON.stringify(second));
+      assert(latch.created_at <= loaded.created_at, 'latch committed before the skill loaded');
+
+      // 3. The resume and a later turn read the latch from PostgreSQL alone,
+      // as a restarted process would; the person's link stays readable.
+      await service.resume(
+        t2.r.runId,
+        'UOWNER',
+        t2.r.owner,
+        t2.r.suspended.toolCallId,
+        'ANSWER_TARGET',
+      );
+      const resumed = (await service.result(t2.r.runId, 'UOWNER', t2.r.owner)) as any;
+      assert.match(resumed.text, /SKILL_LOADED/);
+      assert.equal(((await adapter.deliver(wireArgs(resumed))) as any).outcome, 'delivered');
+      for (const start of [true, false]) {
+        const state = await storage.webAccessState(await row(t2.r.runId), epoch, start);
+        assert.equal(state.latched, true);
+        assert.deepEqual(state.humanUrls, [guide]);
+      }
+      const t3 = await turn('100032', 'A later public question');
+      assert.equal(((await adapter.deliver(wireArgs(t3.r))) as any).outcome, 'delivered');
+      assert.equal(await epochOf(t3.r.runId), epoch);
+      assert.equal(
+        (await storage.webAccessState(await row(t3.r.runId), epoch, true)).latched,
+        true,
+      );
+
+      // 4. A model change keeps the thread latched; `!restart` starts clean.
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', rootTs, 'web-taint-restart'),
+          messageTs: `${baseTs}.100033`,
+        },
+        'restart',
+      );
+      const t4 = await turn('100034', 'After the restart');
+      const restarted = await epochOf(t4.r.runId);
+      assert.notEqual(restarted, epoch);
+      const fresh = (await actions(t4.r.runId)).map((a) => a.action);
+      assert(fresh.includes(`web-clean:${restarted}`), JSON.stringify(fresh));
+      const after = await storage.webAccessState(await row(t4.r.runId), restarted, false);
+      assert.equal(after.latched, false);
+      assert.deepEqual(after.humanUrls, [guide]);
+
+      // 5. A conversation without a marker from before the policy counts as private.
+      const legacy = await storage.webAccessState(await row(t1.r.runId), 'pre-policy-epoch', false);
+      assert.equal(legacy.latched, true);
+      assert((await actions(t1.r.runId)).some((a) => a.action === 'web-taint:pre-policy-epoch'));
+
+      // 6. A GitLab mention or CI repair run keeps its own state, private from its start.
+      const own = await row(t4.r.runId);
+      for (const accepted of [
+        { ...own.accepted, mention: { noteId: 1 } },
+        { ...own.accepted, eventId: 'ci-fix:group__app:101' },
+      ])
+        assert.equal(
+          (await storage.webAccessState({ ...own, accepted }, `isolated-${own.run_id}`, true))
+            .latched,
+          true,
+        );
+
+      // 7. A Studio chat's marker, through the runtime role's grants.
+      const chat = `web-taint-${caseId}`;
+      const studio = studioWebAccessStore(pool, 'studio:web-taint', chat, false);
+      assert.equal((await studio.load()).latched, false);
+      await studio.latch();
+      assert.equal((await studio.load()).latched, true);
+      assert.equal(
+        (await studioWebAccessStore(pool, 'studio:web-taint', chat, false).load()).latched,
+        true,
+        'a restarted Studio reads the latch',
+      );
+      assert.equal(
+        (await studioWebAccessStore(pool, 'studio:web-taint', `${chat}-old`, true).load()).latched,
+        true,
+        'a chat from before the policy counts as private',
+      );
+      await assert.rejects(
+        pool.query('UPDATE native_agents.studio_web_access SET thread_id=thread_id WHERE false'),
+      );
+      return { epoch, restarted };
+    });
 
     await check('skills-epoch-rotation-notices-and-input-receipts', async () => {
       channelSkills = [];

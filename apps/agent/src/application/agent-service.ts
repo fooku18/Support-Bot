@@ -24,6 +24,7 @@ import {
 } from '../domain/delivery/replies.js';
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
+import { createWebAccess, DEFAULT_WEB_LOOKUP_TAINT_MODE } from './web-access.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
 import {
   botUserMention,
@@ -358,6 +359,11 @@ export function steersInto(
   );
 }
 
+/** Texts of a thread read's messages by people: not a bot's, an app's or this app's own. */
+function peopleTexts(messages: SlackThreadContext['messages']): string[] {
+  return messages.flatMap((m) => (m.userId && !m.botName && !m.own ? [m.text] : []));
+}
+
 export function createNativeAgentService(options: NativeAgentOptions) {
   const receipts = createNativeAgentStorage(options.pool);
   const {
@@ -369,6 +375,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     recordModel,
     recordLoadedSkill,
     listLoadedSkills,
+    webAccessState,
+    recordWebAccess,
     threadMuted,
     threadSeenThrough,
     recordThreadSeen,
@@ -522,15 +530,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     forkSeen?: boolean;
     attachments?: SlackThreadContext['attachments'];
     request: string;
+    /** Texts of the people's (not bots' or own) messages the model gets, for their links. */
+    people?: string[];
   }> {
     if (!options.messages) return { seen: false, request };
     // A forked thread's model conversation gets the earlier thread once, ahead of its own.
     const fork = await forkContext(r, conversation, signal);
     const prompt = fork ? fork.request(request) : request;
     const forkSeen = fork?.seen ?? false;
+    const forkPeople = fork?.people ?? [];
     const through = r.accepted.contextThrough;
     if ((through ?? r.accepted.messageTs) === r.accepted.rootTs)
-      return { seen: true, forkSeen, request: prompt };
+      return { seen: true, forkSeen, request: prompt, people: forkPeople };
     const position = requesterPosition(r.accepted);
     const after = await threadSeenThrough(r, conversation, position);
     try {
@@ -547,11 +558,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         forkSeen,
         attachments,
         request: context.messages.length ? withThreadContext(prompt, context, after) : prompt,
+        people: [...forkPeople, ...peopleTexts(context.messages)],
       };
     } catch {
       signal.throwIfAborted();
       options.log.warn(`native thread context unavailable run_id=${r.run_id}`);
-      return { seen: false, forkSeen, request: prompt };
+      return { seen: false, forkSeen, request: prompt, people: forkPeople };
     }
   }
   /**
@@ -582,6 +594,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const context = { messages, omitted, truncated };
       return {
         seen: true,
+        people: peopleTexts(messages),
         request: (request: string) =>
           messages.length ? withForkContext(request, context) : request,
       };
@@ -590,6 +603,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       options.log.warn(`native fork context unavailable run_id=${r.run_id}`);
       return {
         seen: false,
+        people: [] as string[],
         request: (request: string) =>
           `${request}\n\nBackground from the earlier thread is unavailable.`,
       };
@@ -719,6 +733,40 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const loadedSkills = new Map<string, string>();
     let conversationEpoch: string | undefined;
     let skillRevoked: string | undefined;
+    // The web access policy of the run's conversation: loaded once its epoch
+    // is known (also on a resume), latched before a private tool runs.
+    const webAccess = createWebAccess({
+      mode: options.webLookupTaint ?? DEFAULT_WEB_LOOKUP_TAINT_MODE,
+      log: options.log,
+      runId: () => r.run_id,
+      store: {
+        load: async () => {
+          if (!conversationEpoch) throw new Error('web_access_identity_missing');
+          return webAccessState(r, conversationEpoch, 'prompt' in input);
+        },
+        latch: async () => {
+          if (!conversationEpoch) throw new Error('web_access_identity_missing');
+          await recordWebAccess(r, [`web-taint:${conversationEpoch}`]);
+        },
+        rememberUrls: (keys) =>
+          recordWebAccess(
+            r,
+            keys.map((key) => `web-url:${key}`),
+          ),
+      },
+    });
+    // Only the requester's own message counts as a source of links (a
+    // trusted bot sender sends for a person): not a prompt the agent, a
+    // follow-up or a GitLab event wrote.
+    const personPrompt =
+      !mention &&
+      !repairing &&
+      routedFrom(r.accepted.eventId) === null &&
+      handoffPlanningRun(r.accepted.eventId) === null &&
+      !isHandoffEvent(r.accepted.eventId) &&
+      !isChangeEvent(r.accepted.eventId) &&
+      !followupId(r.accepted.eventId) &&
+      r.accepted.reanswerOf === undefined;
     const verifyLoadedSkills = (fresh: CoordinatorConfig) => {
       if (loadedSkills.size === 0) return;
       const { policySource } = coordinatorAdminSnapshot(fresh);
@@ -822,15 +870,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         )
       : [];
     const assignedReads = (services: NonNullable<typeof binding>) => ({
-      ...createReadServiceTools({ ...services, authorize: guard }),
+      ...createReadServiceTools({
+        ...services,
+        authorize: guard,
+        webFetchCheck: () => (url) => webAccess.checkFetch(url),
+      }),
       ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
     });
     const reads: ReturnType<typeof assignedReads> =
       !binding || mention ? ({} as ReturnType<typeof assignedReads>) : assignedReads(binding);
-    const codeMode =
-      Object.keys(reads).length > 0 && channelToolGranted(cfg, r.accepted, 'codeMode')
-        ? nativeCodeModeTools(reads, () => guard('codeMode'))
-        : undefined;
+    // Code Mode never gets `web_fetch`; without another read it is not offered.
+    const codeMode = channelToolGranted(cfg, r.accepted, 'codeMode')
+      ? nativeCodeModeTools(reads, () => guard('codeMode'))
+      : undefined;
     /**
      * A run hands its thread to the channel's model for a later phase when
      * that is another model (and an adapter delivers the new run's answer):
@@ -1168,6 +1220,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         const taken = handle.corrections.take();
         if (taken.length)
           options.log.info(`native correction applied run_id=${r.run_id} count=${taken.length}`);
+        if (taken.length) void webAccess.noteHuman(taken);
         for (const text of taken) recordCorrection?.(text);
         return taken;
       },
@@ -1184,6 +1237,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               : {}),
       instructions,
       tools: reads,
+      webAccess: () => webAccess,
       unavailableTools: mention ? [] : (binding?.unavailable ?? []).map((u) => u.tool),
       direct: {
         ...(checklistEligible
@@ -1270,6 +1324,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       for (const [skillId, skillDigest] of await listLoadedSkills(r.task_key, conversation.epoch)) {
         loadedSkills.set(skillId, skillDigest);
       }
+      await webAccess.load();
       await guard();
       const memory = {
         // A mention run's model conversation is its own: the reply on GitLab
@@ -1345,6 +1400,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ? await threadContext(r, conversation, input.prompt, signal.signal)
           : { seen: false, request: 'prompt' in input ? input.prompt : '' };
       if ('prompt' in input && thread.request !== input.prompt) await guard();
+      await webAccess.noteHuman([
+        ...('prompt' in input && personPrompt ? [input.prompt] : []),
+        ...('answer' in input ? [input.answer] : []),
+        ...(thread.people ?? []),
+      ]);
       const request =
         'prompt' in input
           ? modelRequest(

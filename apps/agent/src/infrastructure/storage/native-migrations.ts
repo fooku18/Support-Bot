@@ -286,6 +286,21 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           CHECK (run_id IS NULL OR (root_ts IS NOT NULL AND failed IS NULL)),
           CHECK (cleared_at IS NULL OR (failed IS NOT NULL AND failed <> 'destination_in_use')))`),
   },
+  {
+    // The web access latch of a Studio chat (`web-access.ts`), keyed by the
+    // server-derived resource and the Mastra thread: Studio writes no
+    // `native_agents.requests` rows. `private` only ever turns true. A new
+    // table, so the previous image runs on the migrated store.
+    name: '0015-studio-web-access',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.studio_web_access (
+          resource_id text NOT NULL CHECK (length(resource_id) BETWEEN 1 AND 256),
+          thread_id text NOT NULL CHECK (length(thread_id) BETWEEN 1 AND 256),
+          private boolean NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (resource_id, thread_id))`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

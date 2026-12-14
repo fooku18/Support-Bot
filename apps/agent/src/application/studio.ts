@@ -32,6 +32,14 @@ import { acceptedOriginAllowed } from '../domain/authorization/trusted-intake.js
 import { composeInstructions } from './instruction-tiers.js';
 import { nativeInstructions } from './instructions.js';
 import type { IntakeRequest } from '../contracts/dto.js';
+import {
+  closedWebAccess,
+  createWebAccess,
+  DEFAULT_WEB_LOOKUP_TAINT_MODE,
+  type WebAccess,
+} from './web-access.js';
+import type { WebAccessIdentity } from '../mastra/agents/shared.js';
+import { studioWebAccessStore } from '../infrastructure/storage/studio-web-access.js';
 
 // Stock dashboard read queries use POST; mutations remain unavailable.
 const observabilityReads = new Set(
@@ -372,18 +380,41 @@ export async function createNativeStudio(options: {
   const binding = await service.services(identity, stop.signal);
   // Message reads act for a Slack thread's requester; Studio has no thread.
   const mcpPins = (await service.mcp?.accept(initial, identity, stop.signal)) ?? [];
+  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : []), ...(skillsDigest ? [skillsDigest] : [])]))}`;
+  // The web access policy per chat: keyed by the server-derived resource and
+  // the Mastra thread its ownership check admitted. Another resource or a
+  // missing thread allows no lookup.
+  const webLookupTaint = service.webLookupTaint ?? DEFAULT_WEB_LOOKUP_TAINT_MODE;
+  const chats = new Map<string, WebAccess>();
+  const webAccess = (chat?: WebAccessIdentity): WebAccess => {
+    if (!chat?.threadId || chat.resourceId !== resourceId)
+      return closedWebAccess(webLookupTaint, service.log, 'studio');
+    const threadId = chat.threadId;
+    let access = chats.get(threadId);
+    if (!access) {
+      access = createWebAccess({
+        mode: webLookupTaint,
+        log: service.log,
+        runId: () => `studio-${hash(threadId).slice(0, 16)}`,
+        store: studioWebAccessStore(service.pool, resourceId, threadId, chat.remembered),
+      });
+      chats.set(threadId, access);
+    }
+    return access;
+  };
   const reads = {
     ...service.mcp?.tools(initial, identity, mcpPins, stop.signal, guard),
     ...createReadServiceTools({
       ...binding,
       catalog: { ...binding.catalog, slackMessages: false },
       authorize: guard,
+      webFetchCheck: (chat) => (url) => webAccess(chat).checkFetch(url),
     }),
   };
-  const codeMode =
-    Object.keys(reads).length > 0 && channelToolGranted(initial, identity, 'codeMode')
-      ? nativeCodeModeTools(reads, () => guard('codeMode'))
-      : undefined;
+  // Code Mode never gets `web_fetch`; without another read it is not offered.
+  const codeMode = channelToolGranted(initial, identity, 'codeMode')
+    ? nativeCodeModeTools(reads, () => guard('codeMode'))
+    : undefined;
   const modelBinding = service.bindModel(model, identity);
   const outputTokens = outputBudget(service.limits, 'answer', modelBinding.selection).outputTokens;
   const agent = createNativeAgent({
@@ -397,6 +428,8 @@ export async function createNativeStudio(options: {
       : {}),
     tools: reads,
     codeMode,
+    webAccess,
+    webLinksFromUserMessages: true,
     ...(current.skills.length > 0
       ? {
           direct: {
@@ -426,7 +459,6 @@ export async function createNativeStudio(options: {
     resolveOutputTokens: () => outputTokens,
     contextTokens: modelBinding.selection.contextTokens,
   });
-  const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : []), ...(skillsDigest ? [skillsDigest] : [])]))}`;
   const middleware: Middleware = async (c, next) => {
     // Native request context ownership checks also fence cold resumes from an
     // older trusted definition. UI-selected resource IDs never confer authority.
@@ -506,6 +538,8 @@ export async function createNativeStudio(options: {
   });
   return {
     mastra,
+    /** The server-derived resource of every Studio chat. */
+    resourceId,
     async close() {
       stop.abort();
       await mastra.shutdown({ drainTimeout: 30000 });

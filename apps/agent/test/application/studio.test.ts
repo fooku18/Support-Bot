@@ -618,3 +618,111 @@ it('bounds HTTP bodies before Mastra context parsing and serves the stock UI', a
     await mastra.shutdown();
   }
 });
+
+it('keeps a web access latch per Studio chat, across restarts, and fails closed without one', async () => {
+  const identity = {
+    teamId: 'TTEAM',
+    channelId: 'CCHAN',
+    installationId: 'UBOT',
+    userId: 'UTEST',
+    authorBotId: null,
+  } as Parameters<typeof createNativeStudio>[0]['identity'];
+  const cfg = deriveCoordinatorConfig(
+    compileDocument(1, {
+      installations: [
+        {
+          teamId: 'TTEAM',
+          teamName: 'Synthetic',
+          botUserId: 'UBOT',
+          botId: 'BBOT',
+          trustedBotSenders: [],
+        },
+      ],
+      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
+    }),
+    {
+      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+      admission: { global: 1, perThread: 1 },
+      execution: { maxInferenceInvocations: 3 },
+    },
+  );
+  // native_agents.studio_web_access, as the queries use it.
+  const rows = new Map<string, boolean>();
+  let down = false;
+  const pool = {
+    query: vi.fn(async (sql: string, [resource, thread, value]: unknown[]) => {
+      if (down) throw new Error('storage down');
+      const key = `${resource}/${thread}`;
+      if (sql.includes('DO UPDATE SET private=true')) rows.set(key, true);
+      else if (sql.startsWith('INSERT')) {
+        if (!rows.has(key)) rows.set(key, value as boolean);
+      } else return { rows: rows.has(key) ? [{ private: rows.get(key) }] : [] };
+      return { rows: [] };
+    }),
+  };
+  const factory = vi.spyOn(runtime, 'createNativeAgent');
+  const require = createRequire(new URL('../../package.json', import.meta.url));
+  const { InMemoryStore } = require('@mastra/core/storage');
+  const start = async () => {
+    const calls = factory.mock.calls.length;
+    const studio = await createNativeStudio({
+      identity,
+      authority: async () => {},
+      port: 4111,
+      service: {
+        pool,
+        log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+        storage: new InMemoryStore(),
+        configuration: async () => cfg,
+        channelInstructions: async () => '',
+        bindModel: (selection: ReturnType<typeof testSelection>) =>
+          testModel('http://127.0.0.1:1', 'synthetic', selection),
+        services: async () => ({ enabled: new Set(), catalog: {}, services: {} }),
+        limits: { outputTokens: 64, maxSteps: 3, timeoutMs: 1000 },
+      } as unknown as NativeAgentOptions,
+    });
+    return { studio, webAccess: factory.mock.calls[calls]![0].webAccess! };
+  };
+  try {
+    const first = await start();
+    const { resourceId } = first.studio;
+    const chat = (threadId: string, remembered = false) =>
+      first.webAccess({ threadId, resourceId, remembered });
+    try {
+      await expect(chat('chat-1').searchAllowed()).resolves.toBe(true);
+      await chat('chat-1').beforeTool('mcp_call');
+      await expect(chat('chat-1').searchAllowed()).resolves.toBe(false);
+      expect(rows.get(`${resourceId}/chat-1`)).toBe(true);
+      // Another chat stays clean; a chat from before the policy counts as private.
+      await expect(chat('chat-2').searchAllowed()).resolves.toBe(true);
+      await expect(chat('chat-legacy', true).searchAllowed()).resolves.toBe(false);
+      // Another resource, or no thread, allows no lookup.
+      for (const other of [
+        first.webAccess({ threadId: 'chat-2', resourceId: 'studio:other', remembered: false }),
+        first.webAccess({ resourceId, remembered: false }),
+        first.webAccess(),
+      ]) {
+        await expect(other.searchAllowed()).resolves.toBe(false);
+        await expect(other.checkFetch(new URL('https://example.com/'))).rejects.toThrow(
+          'web_fetch refused',
+        );
+      }
+    } finally {
+      await first.studio.close();
+    }
+    // A restarted Studio reads the stored latch; a storage error fails closed.
+    const second = await start();
+    try {
+      const again = (threadId: string) =>
+        second.webAccess({ threadId, resourceId, remembered: true });
+      await expect(again('chat-1').searchAllowed()).resolves.toBe(false);
+      await expect(again('chat-2').searchAllowed()).resolves.toBe(true);
+      down = true;
+      await expect(again('chat-3').searchAllowed()).resolves.toBe(false);
+    } finally {
+      await second.studio.close();
+    }
+  } finally {
+    factory.mockRestore();
+  }
+});
