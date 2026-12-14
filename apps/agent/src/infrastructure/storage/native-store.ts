@@ -31,6 +31,7 @@ const APPLICATION_GRANTS = `
     GRANT INSERT,UPDATE(outcome,run_id) ON native_agents.gitlab_mentions TO native_answer;
     GRANT INSERT,UPDATE(muted_by,muted_at,mute_ts,restarted_by,restarted_at,restart_event_id) ON native_agents.thread_state TO native_answer;
     GRANT INSERT,UPDATE(root_ts,task_key,run_id,source_reply_ts,failed,cleared_at) ON native_agents.forks TO native_answer;
+    GRANT INSERT,UPDATE(private) ON native_agents.studio_web_access TO native_answer;
     GRANT EXECUTE ON FUNCTION native_agents.release_notice_claim(uuid,text) TO native_answer;
     GRANT EXECUTE ON FUNCTION native_agents.release_mention_reply(uuid,text,text) TO native_answer;`;
 
@@ -133,7 +134,9 @@ export async function checkNativeStorage(pool: Pool) {
           FROM unnest(ARRAY['muted_by','muted_at','mute_ts','restarted_by','restarted_at','restart_event_id']) AS c) AS state_update,
         has_table_privilege(current_user,'native_agents.forks','INSERT') AS fork_insert,
         (SELECT bool_and(has_column_privilege(current_user,'native_agents.forks',c,'UPDATE'))
-          FROM unnest(ARRAY['root_ts','task_key','run_id','source_reply_ts','failed','cleared_at']) AS c) AS fork_update`)
+          FROM unnest(ARRAY['root_ts','task_key','run_id','source_reply_ts','failed','cleared_at']) AS c) AS fork_update,
+        has_table_privilege(current_user,'native_agents.studio_web_access','INSERT') AS studio_insert,
+        has_column_privilege(current_user,'native_agents.studio_web_access','private','UPDATE') AS studio_private`)
   ).rows[0];
   if (!grants.insert || !grants.outcome || !grants.evidence)
     throw new Error('native publication receipts unavailable');
@@ -157,6 +160,8 @@ export async function checkNativeStorage(pool: Pool) {
   if (!grants.state_insert || !grants.state_update)
     throw new Error('native thread state unavailable');
   if (!grants.fork_insert || !grants.fork_update) throw new Error('native forks unavailable');
+  if (!grants.studio_insert || !grants.studio_private)
+    throw new Error('native Studio web access unavailable');
   const storage = nativeStore(pool);
   const workflows = await storage.getStore('workflows');
   if (!workflows) throw new Error('native framework storage unavailable');

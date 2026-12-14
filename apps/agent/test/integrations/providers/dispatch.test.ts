@@ -473,7 +473,7 @@ describe('failures before an answer', () => {
     new TypeError('fetch failed', {
       cause: Object.assign(new Error('other side closed https://private.test/detail'), { code }),
     });
-  function setup(timeoutMs = options.timeoutMs) {
+  function setup(timeoutMs = options.timeoutMs, searchAllowed?: () => boolean) {
     const selection = testSelection('claude', 'claude-fixture', true);
     const recordRequest = vi.fn();
     const beforeDispatch = vi.fn();
@@ -486,6 +486,7 @@ describe('failures before an answer', () => {
       endpoint: (url) => url.href === endpoint,
       beforeDispatch,
       authorizeSearch,
+      ...(searchAllowed ? { searchAllowed } : {}),
       log: { info: vi.fn(), warn, error: vi.fn() },
       binding: {
         selection,
@@ -516,6 +517,37 @@ describe('failures before an answer', () => {
     const rows = () => recordRequest.mock.calls.map(([, observation]) => observation);
     return { fetchImpl, beforeDispatch, authorizeSearch, warn, send, rows };
   }
+
+  it('refuses hosted search once the conversation is private, on every dispatch and retry', async () => {
+    let allowed = false;
+    const latched = setup(options.timeoutMs, () => allowed);
+    await expect(latched.send()).rejects.toThrow();
+    expect(latched.fetchImpl).not.toHaveBeenCalled();
+    expect(latched.warn.mock.calls.map(([line]) => line)).toEqual([
+      'model search refused run_id=fixture-run attempt=1 reason=web_lookup_taint',
+    ]);
+    // The latch set while the first dispatch was refused applies to its retry.
+    allowed = true;
+    const retried = setup(options.timeoutMs, () => allowed);
+    retried.fetchImpl.mockImplementationOnce(async () => {
+      allowed = false;
+      return new Response('busy', { status: 503 });
+    });
+    await expect(retried.send()).rejects.toThrow();
+    expect(retried.fetchImpl).toHaveBeenCalledOnce();
+    expect(retried.warn.mock.calls.at(-1)![0]).toBe(
+      'model search refused run_id=fixture-run attempt=2 reason=web_lookup_taint',
+    );
+    // And to a reconnect.
+    allowed = true;
+    const reconnected = setup(options.timeoutMs, () => allowed);
+    reconnected.fetchImpl.mockImplementationOnce(async () => {
+      allowed = false;
+      throw socketClosed();
+    });
+    await expect(reconnected.send()).rejects.toThrow();
+    expect(reconnected.fetchImpl).toHaveBeenCalledOnce();
+  });
 
   it('reconnects once, re-authorizes the dispatch and accounts both attempts', async () => {
     const { fetchImpl, beforeDispatch, authorizeSearch, warn, send, rows } = setup();

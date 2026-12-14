@@ -333,7 +333,7 @@ async function inProcessSuite() {
   assert.equal(provision().status, 1, 'refuse existing TCP database');
   const migrations = "SELECT string_agg(id, ',' ORDER BY id) FROM native_agents.schema_migrations";
   const all =
-    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim,0009-gitlab-mentions,0010-release-mention-reply,0011-merge-request-digests,0012-thread-state,0013-thread-mute-position,0014-forks';
+    '0001-baseline,0002-drop-exports,0003-publications,0004-mcp-run-pins,0005-followups,0006-recurring-followups,0007-merge-requests,0008-release-notice-claim,0009-gitlab-mentions,0010-release-mention-reply,0011-merge-request-digests,0012-thread-state,0013-thread-mute-position,0014-forks,0015-studio-web-access,0016-studio-web-access-stays-private';
   assert.equal(await sql(migrations), all, 'fresh store migrated');
   // The publications table as the catalog shows it, its identity, and the
   // runtime's receipt grants (has_*_privilege is true for any listed one).
@@ -386,10 +386,19 @@ async function inProcessSuite() {
     AND NOT has_column_privilege('native_answer','native_agents.forks','requester','UPDATE')
     AND NOT has_table_privilege('native_answer','native_agents.forks','DELETE')`;
   assert.equal(await sql(forkRecords), 't', 'fresh store grants the fork records');
+  // A Studio chat's web access latch only turns private; its key never changes and no row goes.
+  const studioWebAccess = `SELECT has_table_privilege('native_answer','native_agents.studio_web_access','INSERT')
+    AND has_column_privilege('native_answer','native_agents.studio_web_access','private','UPDATE')
+    AND NOT has_column_privilege('native_answer','native_agents.studio_web_access','thread_id','UPDATE')
+    AND NOT has_column_privilege('native_answer','native_agents.studio_web_access','resource_id','UPDATE')
+    AND NOT has_table_privilege('native_answer','native_agents.studio_web_access','DELETE')`;
+  assert.equal(await sql(studioWebAccess), 't', 'fresh store grants the Studio web access latch');
   // A store provisioned before #51 and migrations: the empty publications
   // table is still there (the orphan), as is exports.
   const orphanOid = await sql(tableOid);
   await sql(`DROP TABLE native_agents.schema_migrations;
+    DROP TABLE native_agents.studio_web_access;
+    DROP FUNCTION native_agents.studio_web_access_stays_private();
     DROP TABLE native_agents.forks;
     DROP TABLE native_agents.thread_state;
     DROP TABLE native_agents.followups;
@@ -407,7 +416,7 @@ async function inProcessSuite() {
   assert.equal(upgraded.status, 0, 'upgrade a store of an older framework version');
   assert.match(
     String(upgraded.stdout),
-    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests, 0012-thread-state, 0013-thread-mute-position, 0014-forks\n/,
+    /native migrations applied: 0001-baseline, 0002-drop-exports, 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests, 0012-thread-state, 0013-thread-mute-position, 0014-forks, 0015-studio-web-access, 0016-studio-web-access-stays-private\n/,
     'adopt a store from before migrations',
   );
   assert.equal(await sql(migrations), all, 'adopted store migrated');
@@ -415,6 +424,7 @@ async function inProcessSuite() {
   assert.equal(await sql(mentionRecords), 't', 'adopted store grants the mention records');
   assert.equal(await sql(threadState), 't', 'adopted store grants the thread state');
   assert.equal(await sql(forkRecords), 't', 'adopted store grants the fork records');
+  assert.equal(await sql(studioWebAccess), 't', 'adopted store grants the Studio web access latch');
   assert.equal(
     await sql("SELECT to_regclass('native_agents.exports') IS NULL"),
     't',
@@ -440,7 +450,9 @@ async function inProcessSuite() {
   assert.equal(seal, sealed, 'seal unchanged');
   // A store migrated to 0002 (after #51, after migrations) has no publications table.
   const before0003 = (table) =>
-    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim','0009-gitlab-mentions','0010-release-mention-reply','0011-merge-request-digests','0012-thread-state','0013-thread-mute-position','0014-forks');
+    sql(`DELETE FROM native_agents.schema_migrations WHERE id IN ('0003-publications','0004-mcp-run-pins','0005-followups','0006-recurring-followups','0007-merge-requests','0008-release-notice-claim','0009-gitlab-mentions','0010-release-mention-reply','0011-merge-request-digests','0012-thread-state','0013-thread-mute-position','0014-forks','0015-studio-web-access','0016-studio-web-access-stays-private');
+      DROP TABLE native_agents.studio_web_access;
+      DROP FUNCTION native_agents.studio_web_access_stays_private();
       DROP TABLE native_agents.forks;
       DROP TABLE native_agents.thread_state;
       DROP TABLE native_agents.followups;
@@ -456,7 +468,7 @@ async function inProcessSuite() {
   assert.equal(added.status, 0, 'upgrade a store migrated to 0002');
   assert.match(
     String(added.stdout),
-    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests, 0012-thread-state, 0013-thread-mute-position, 0014-forks\n/,
+    /native migrations applied: 0003-publications, 0004-mcp-run-pins, 0005-followups, 0006-recurring-followups, 0007-merge-requests, 0008-release-notice-claim, 0009-gitlab-mentions, 0010-release-mention-reply, 0011-merge-request-digests, 0012-thread-state, 0013-thread-mute-position, 0014-forks, 0015-studio-web-access, 0016-studio-web-access-stays-private\n/,
     'apply only 0003-publications',
   );
   assert.equal(await sql(migrations), all, 'store migrated to 0003');

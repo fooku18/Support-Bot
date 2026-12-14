@@ -10,7 +10,12 @@ import {
   type BrokerToolCatalogOptions,
   type BrokerToolReply,
 } from '../../integrations/tools/service-catalog.js';
-import type { ServiceToolHandlers } from '../../integrations/tools/runtime-client.js';
+import type {
+  ServiceToolHandlers,
+  WebFetchCheck,
+} from '../../integrations/tools/runtime-client.js';
+import type { WebAccessIdentity } from '../agents/shared.js';
+import { frameworkRunId } from '../run-identity.js';
 import type { EffectiveToolName } from '../../integrations/tools/tool-profile.js';
 import { OPTIMIZELY_TOOLS } from '../../integrations/optimizely/optimizely-operations.js';
 import { OPSGENIE_TOOLS } from '../../integrations/opsgenie/opsgenie-operations.js';
@@ -61,6 +66,11 @@ export function createReadServiceTools(options: {
   enabled: ReadonlySet<EffectiveToolName>;
   catalog: BrokerToolCatalogOptions;
   authorize(capability: string): Promise<void>;
+  /**
+   * The web access policy's URL check for the calling conversation. Without
+   * it `web_fetch` reads nothing.
+   */
+  webFetchCheck?(identity: WebAccessIdentity): WebFetchCheck;
 }) {
   const allowed = new Set<string>([
     ...GITLAB_READ_OPERATIONS,
@@ -91,6 +101,22 @@ export function createReadServiceTools(options: {
     options.enabled,
     options.catalog,
   ).filter((d) => allowed.has(d.name));
+  const webFetch = async (
+    args: { url?: unknown; question?: unknown },
+    context: Parameters<NonNullable<ReturnType<typeof createTool>['execute']>>[1] | undefined,
+  ) => {
+    if (!options.services.webFetch) return unavailable();
+    const agent = context?.agent;
+    const runId = frameworkRunId(context?.requestContext);
+    const check = options.webFetchCheck?.({
+      ...(agent?.threadId ? { threadId: agent.threadId } : {}),
+      ...(agent?.resourceId ? { resourceId: agent.resourceId } : {}),
+      ...(runId ? { runId } : {}),
+      remembered: true,
+    });
+    const result = await options.services.webFetch(args, check);
+    return { result, content: [{ type: 'text' as const, text: result.output }] };
+  };
   const describe = ({ name, description }: { name: string; description: string }) => {
     const note = options.catalog.toolNotes?.[nativeOperationCapability(name) ?? ''];
     return note ? `${description}\n\nWorkspace admin note: ${note}` : description;
@@ -104,11 +130,12 @@ export function createReadServiceTools(options: {
         inputSchema: isGitlabOperationName(d.name)
           ? z.object(d.inputSchema).strict()
           : z.object(d.inputSchema),
-        execute: async (args) => {
+        execute: async (args, context) => {
           const capability = nativeOperationCapability(d.name);
           if (!capability) throw new Error('unavailable service');
           await options.authorize(capability);
-          const result = await d.handler(args);
+          const result =
+            d.name === 'web_fetch' ? await webFetch(args, context) : await d.handler(args);
           await options.authorize(capability);
           return storedRead(result);
         },

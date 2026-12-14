@@ -117,6 +117,7 @@ if (phase === 'provision') {
         'publications',
         'requests',
         'schema_migrations',
+        'studio_web_access',
         'tasks',
         'thread_state',
       ],
@@ -143,6 +144,11 @@ if (phase === 'provision') {
     );
     await assert.rejects(pool.query('UPDATE native_agents.forks SET prompt=prompt WHERE false'));
     await assert.rejects(pool.query('DELETE FROM native_agents.forks WHERE false'));
+    await pool.query('UPDATE native_agents.studio_web_access SET private=true WHERE false');
+    await assert.rejects(
+      pool.query('UPDATE native_agents.studio_web_access SET thread_id=thread_id WHERE false'),
+    );
+    await assert.rejects(pool.query('DELETE FROM native_agents.studio_web_access WHERE false'));
     return {
       applicationTables: tables.length,
       runtimeDdl: 'refused',

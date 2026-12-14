@@ -207,6 +207,12 @@ export function guardedModelFetch(options: {
   binding: ModelBinding;
   endpoint: (url: URL) => boolean;
   beforeDispatch?: () => void | Promise<void>;
+  /**
+   * The web access policy: false once the conversation ran a private tool.
+   * A request that still carries hosted search is then refused, on every
+   * dispatch and retry.
+   */
+  searchAllowed?: () => boolean | Promise<boolean>;
   authorizeSearch?: () => void | Promise<void>;
   nativeDocuments: boolean;
   timeoutMs: number;
@@ -262,7 +268,15 @@ export function guardedModelFetch(options: {
       // are checked again, and the ledger records each attempt on its own.
       if (signal.aborted) throw answerFailure('timeout');
       await beforeDispatch?.();
-      if (searches.length) await authorizeSearch?.();
+      if (searches.length) {
+        await authorizeSearch?.();
+        if (options.searchAllowed && !(await options.searchAllowed())) {
+          log.warn(
+            `model search refused run_id=${runId} attempt=${attempt} reason=web_lookup_taint`,
+          );
+          throw answerFailure('authorization_denied');
+        }
+      }
       if (signal.aborted) throw answerFailure('timeout');
       const started = performance.now();
       firstStarted ??= started;

@@ -13,6 +13,12 @@ import { nativeInstructions } from '../../src/application/instructions.js';
 import { fixture, send, text } from './provider-search-fixture.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import type { WebReader } from '../../src/integrations/web/gemini-reader.js';
+import {
+  createWebAccess,
+  humanUrlKeys,
+  type WebAccess,
+  type WebLookupTaintMode,
+} from '../../src/application/web-access.js';
 const require = createRequire(new URL('../../package.json', import.meta.url));
 const { InMemoryStore } = require('@mastra/core/storage') as {
   InMemoryStore: new () => Parameters<typeof createNativeRuntime>[0]['storage'];
@@ -22,7 +28,34 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' } as IntakeRequest;
-async function setup(assigned = true, configured = true, reader?: WebReader) {
+/** A conversation whose person sent `texts`; its log lines are kept. */
+function conversation(texts: string[] = [], mode: WebLookupTaintMode = 'enforce', latched = false) {
+  const lines: string[] = [];
+  const log = {
+    info: (l: string) => lines.push(l),
+    warn: (l: string) => lines.push(l),
+    error() {},
+  };
+  const access = createWebAccess({
+    mode,
+    log,
+    runId: () => 'run-synthetic',
+    store: {
+      load: async () => ({ latched, humanUrls: humanUrlKeys(texts) }),
+      latch: async () => {},
+      rememberUrls: async () => {},
+    },
+  });
+  return { access, lines };
+}
+const sent = () =>
+  conversation(['Please read <https://example.com/> and https://example.com/unavailable/.']).access;
+async function setup(
+  assigned = true,
+  configured = true,
+  reader?: WebReader,
+  access: WebAccess | null = sent(),
+) {
   const config = deriveCoordinatorConfig(
     compileDocument(1, {
       installations: [
@@ -101,6 +134,7 @@ async function setup(assigned = true, configured = true, reader?: WebReader) {
   let allowed = true;
   const tools = createReadServiceTools({
     ...binding,
+    ...(access ? { webFetchCheck: () => (url: URL) => access.checkFetch(url) } : {}),
     authorize: async (capability) => {
       expect(capability).toBe('webFetch');
       if (!allowed) throw new Error('fetch revoked');
@@ -277,4 +311,126 @@ it('reads through the configured reader instead, with the same authority checks'
   await expect(f.execute('https://example.com/', ' ')).rejects.toThrow('requires a question');
   f.revoke();
   await expect(f.execute('https://example.com/')).rejects.toThrow('fetch revoked');
+});
+
+function readerFixture(reads: string[]): WebReader {
+  return {
+    baseUrl: 'https://models.example.test/v1beta',
+    model: 'gemini-test',
+    apiKey: 'synthetic-reader-key',
+    fetchImpl: (async (_url: unknown, init: { body: string }) => {
+      const page = /Page: (\S+)/.exec(JSON.parse(init.body).contents[0].parts[0].text)![1]!;
+      reads.push(page);
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: 'READER_FACT' }] },
+              urlContextMetadata: {
+                urlMetadata: [
+                  { retrievedUrl: page, urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+    }) as unknown as typeof fetch,
+  };
+}
+
+/** Both transports, each with its conversation and the requests it sent out. */
+async function transports(access: () => WebAccess | null) {
+  const reads: string[] = [];
+  const first = access();
+  const second = access();
+  const runtime = await setup(true, true, undefined, first);
+  const reader = await setup(true, true, readerFixture(reads), second);
+  return [
+    {
+      name: 'web runtime',
+      f: runtime,
+      access: first,
+      sent: () => runtime.requests.map((r) => (r as { url: string }).url),
+    },
+    { name: 'page reader', f: reader, access: second, sent: () => reads },
+  ];
+}
+
+it('refuses a URL no person sent on both transports, before any request', async () => {
+  const human =
+    'Look at <https://example.com/docs?page=2|the docs> and https://www.example.org/a/b.';
+  for (const { name, f, sent: out } of await transports(() => conversation([human]).access)) {
+    for (const target of [
+      // Built by the model, a changed path or query, a link a tool returned.
+      'https://example.com/docs?page=2&leak=c2VjcmV0',
+      'https://example.com/docs?page=3',
+      'https://example.com/docs/other?page=2',
+      'https://example.com/',
+      'https://gitlab.example.com/group/project/-/jobs/1',
+    ])
+      await expect(f.execute(target), `${name} ${target}`).rejects.toThrow('web_fetch refused');
+    expect(out(), name).toEqual([]);
+    // The exact links the person sent are read, the fragment aside.
+    await f.execute('https://example.com/docs?page=2#part');
+    await f.execute('https://www.example.org/a/b');
+    expect(out(), name).toEqual(['https://example.com/docs?page=2', 'https://www.example.org/a/b']);
+  }
+});
+
+it('reads a URL of this run’s web search results until a private tool runs', async () => {
+  for (const { name, f, access, sent: out } of await transports(() => conversation([]).access)) {
+    access!.noteSearchResults(['https://www.example.net/result?q=1']);
+    await f.execute('https://www.example.net/result?q=1');
+    expect(out(), name).toEqual(['https://www.example.net/result?q=1']);
+    await access!.beforeTool('gitlab_get_file');
+    await expect(f.execute('https://www.example.net/result?q=1')).rejects.toThrow(
+      'web_fetch refused',
+    );
+    expect(out(), name).toHaveLength(1);
+  }
+  // Another run's search results are not this run's.
+  const other = conversation([]).access;
+  other.noteSearchResults(['https://www.example.net/elsewhere']);
+  for (const { f, sent: out } of await transports(() => conversation([]).access)) {
+    await expect(f.execute('https://www.example.net/elsewhere')).rejects.toThrow(
+      'web_fetch refused',
+    );
+    expect(out()).toEqual([]);
+  }
+});
+
+it('reads only exact links a person sent once the conversation is private', async () => {
+  const latched = () => conversation(['see <https://example.com/guide>'], 'enforce', true).access;
+  for (const { name, f, sent: out } of await transports(latched)) {
+    await f.execute('https://example.com/guide');
+    await expect(f.execute('https://example.com/guide?x=1')).rejects.toThrow('web_fetch refused');
+    expect(out(), name).toEqual(['https://example.com/guide']);
+  }
+});
+
+it('reports without blocking in log mode, and checks nothing when off', async () => {
+  const logged = conversation([], 'log', true);
+  const reads: string[] = [];
+  const f = await setup(true, true, readerFixture(reads), logged.access);
+  await f.execute('https://example.com/secret-path?token=c2VjcmV0');
+  await f.execute('https://example.com/other');
+  expect(reads).toHaveLength(2);
+  expect(logged.lines).toEqual([
+    'web_lookup_taint_would_block run_id=run-synthetic tool=web_fetch reason=not_human',
+  ]);
+  expect(logged.lines.join('\n')).not.toMatch(/example|secret|token/);
+  const off = conversation([], 'off', true);
+  const g = await setup(true, true, undefined, off.access);
+  await g.execute('https://example.com/any');
+  expect(g.requests).toHaveLength(1);
+  expect(off.lines).toEqual([]);
+});
+
+it('reads nothing without the web access policy', async () => {
+  for (const { f, sent: out } of await transports(() => null)) {
+    await expect(f.execute('https://example.com/')).rejects.toThrow('web_fetch refused');
+    expect(out()).toEqual([]);
+  }
 });

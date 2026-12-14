@@ -6,6 +6,7 @@ import {
 } from '../../contracts/model-catalog.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { forkOfThread } from './forks.js';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
@@ -288,6 +289,99 @@ export function createNativeAgentStorage(pool: Pool) {
     }
     return loaded;
   }
+  /**
+   * The web access state of a Slack run's conversation (`web-access.ts`), from
+   * `native_agents.actions` of the thread's Slack requests:
+   * `web-taint:<epoch>` (the latch), `web-clean:<epoch>` (the conversation
+   * started under this policy) and `web-url:<key>` (a link a person sent;
+   * the key is a hash, never the URL).
+   *
+   * The latch holds for the whole Slack thread, across model changes and
+   * `!restart`: a new conversation reads the thread from its first message
+   * (its epoch has no `thread-seen` receipt), the app's earlier answers
+   * included, so what a latched conversation read can be quoted there. A
+   * GitLab mention or CI repair run (`isolated`) counts as private from its
+   * start: its prompt carries GitLab content. A conversation counts as clean
+   * only with its `web-clean` marker, or when this run starts it, every
+   * earlier conversation of the thread has one and, in a `!fork` thread, the
+   * source thread is clean by the same rule: a new conversation of a fork
+   * reads the source thread, the app's answers included, also those from
+   * before a `!restart` there. Anything else, such as a conversation from
+   * before the policy, counts as private and is marked so, which a fork of
+   * this thread inherits in turn.
+   */
+  async function webAccessState(r: IdentityRow, epoch: string, start: boolean) {
+    if (r.accepted.mention || fixRunSlug(r.accepted.eventId) !== null)
+      return { latched: true, humanUrls: [] as string[] };
+    const thread = await threadWebMarkers(r.task_key);
+    const { tainted, clean } = thread;
+    let latched = tainted || !clean.has(epoch);
+    if (!tainted && !clean.has(epoch) && start && epoch === r.run_id) {
+      latched =
+        thread.earlier.some((other) => other !== epoch && !clean.has(other)) ||
+        !(await forkSourceClean(r.task_key));
+      if (!latched) await recordWebAccess(r, [`web-clean:${epoch}`]);
+    }
+    if (latched && !tainted) await recordWebAccess(r, [`web-taint:${epoch}`]);
+    return { latched, humanUrls: thread.humanUrls };
+  }
+  /**
+   * A thread's web access markers; `earlier` names its conversations. A
+   * `!restart` scopes none of them: the next conversation reads the thread
+   * from its first message.
+   */
+  async function threadWebMarkers(taskKey: string) {
+    const { rows } = await pool.query<{ action: string; run_id: string }>(
+      `SELECT a.action, a.run_id
+       FROM native_agents.requests r
+       JOIN native_agents.actions a ON a.run_id=r.run_id
+       WHERE r.task_key=$1 AND NOT (r.accepted ? 'mention') AND r.event_id NOT LIKE 'ci-fix:%' AND
+             (a.action LIKE 'web-%' OR a.action LIKE 'model-conversation:%' OR a.action LIKE 'model:%')`,
+      [taskKey],
+    );
+    const humanUrls = rows.flatMap((row) =>
+      row.action.startsWith('web-url:') ? [row.action.slice('web-url:'.length)] : [],
+    );
+    const clean = new Set(
+      rows.flatMap((row) =>
+        row.action.startsWith('web-clean:') ? [row.action.slice('web-clean:'.length)] : [],
+      ),
+    );
+    const tainted = rows.some((row) => row.action.startsWith('web-taint:'));
+    // Earlier conversations. A run with only a legacy `model:` row (no
+    // `model-conversation:` one) names none.
+    const conversing = new Set(
+      rows.flatMap((row) => (row.action.startsWith('model-conversation:') ? [row.run_id] : [])),
+    );
+    const earlier = rows.flatMap((row) =>
+      row.action.startsWith('model-conversation:')
+        ? [row.action.split(':')[2] ?? '']
+        : row.action.startsWith('model:') && !conversing.has(row.run_id)
+          ? ['']
+          : [],
+    );
+    return { humanUrls, clean, tainted, earlier };
+  }
+  /**
+   * Whether a `!fork` thread's source is clean: not latched, and each of its
+   * conversations, also those before a `!restart`, has a `web-clean`
+   * marker. True for a thread that is no fork.
+   */
+  async function forkSourceClean(taskKey: string) {
+    const fork = await forkOfThread(pool, taskKey);
+    if (!fork) return true;
+    const source = await threadWebMarkers(fork.source_task_key);
+    return !source.tainted && source.earlier.every((other) => source.clean.has(other));
+  }
+  /** Inserts web access markers of the run; a repeated marker is kept once. */
+  async function recordWebAccess(r: IdentityRow, actions: string[]) {
+    if (!actions.length) return;
+    await pool.query(
+      `INSERT INTO native_agents.actions(run_id,action,actor)
+       SELECT $1, action, $3 FROM unnest($2::text[]) AS action ON CONFLICT DO NOTHING`,
+      [r.run_id, actions, r.accepted.userId],
+    );
+  }
   /** Whether `!mute` silences the thread's unprompted replies. */
   async function threadMuted(db: Pick<PoolClient, 'query'>, taskKey: string) {
     const { rowCount } = await db.query(
@@ -482,6 +576,8 @@ export function createNativeAgentStorage(pool: Pool) {
     recordModel,
     recordLoadedSkill,
     listLoadedSkills,
+    webAccessState,
+    recordWebAccess,
     threadMuted,
     threadSeenThrough,
     recordThreadSeen,

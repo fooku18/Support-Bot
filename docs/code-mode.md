@@ -3,7 +3,7 @@
 Mastra Code Mode lets the shared agent combine authorized read tools in a
 single TypeScript computation, `execute_typescript`. The channel's
 **Code Mode** assignment enables it; it also needs at least one available read
-tool. Mastra generates the tool signatures.
+tool other than `web_fetch`. Mastra generates the tool signatures.
 
 The script runs in Mastra's isolated-vm transport (`@mastra/isolated-vm`): a
 V8 isolate inside the agent process. Each run gets a fresh isolate. The
@@ -58,6 +58,15 @@ authorization as a direct tool call, so a tool revoked during a script is
 refused at its next call. The tool runtime owns service credentials; the
 script receives neither credentials nor a filesystem. Return the bounded data
 needed for the answer.
+
+Code Mode never offers `web_fetch`, in Slack runs, Studio and channel runs
+and in every `WEB_LOOKUP_TAINT_MODE`: a script could otherwise build URLs
+from what it read and send them out, up to 50 times. The model reads pages
+with a direct `web_fetch` call, under the
+[web lookup policy](native-answer.md#web-lookups-after-private-reads). A
+channel whose only read is `web_fetch` gets no `execute_typescript`.
+`execute_typescript` itself counts as a private tool: calling it latches the
+conversation.
 
 Clarification (`ask_user`) stays an explicit tool outside the nested read-tool
 catalog. See [runtime ownership](native-answer.md#runtime-ownership) and

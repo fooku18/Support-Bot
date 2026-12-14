@@ -113,8 +113,26 @@ export function createNativeCodeMode(
   return tool;
 }
 
-/** The Code Mode tool, keyed for the agent's discovery catalog. */
+/**
+ * Reads a script never gets: `web_fetch`, so a script cannot build URLs
+ * from what it read and send them out (in every `WEB_LOOKUP_TAINT_MODE`).
+ */
+const CODE_MODE_EXCLUDED = new Set(['web_fetch']);
+
+/** The reads Code Mode may call: `reads` without the excluded ones. */
+export function codeModeReads(reads: ToolsInput): ToolsInput {
+  return Object.fromEntries(
+    Object.entries(reads).filter(([name]) => !CODE_MODE_EXCLUDED.has(name)),
+  );
+}
+
+/**
+ * The Code Mode tool, keyed for the agent's discovery catalog; undefined
+ * when no read is left for a script once the excluded ones are removed.
+ */
 export function nativeCodeModeTools(reads: ToolsInput, authorize: () => Promise<void>) {
-  const tool = createNativeCodeMode(reads, authorize);
+  const scripted = codeModeReads(reads);
+  if (Object.keys(scripted).length === 0) return undefined;
+  const tool = createNativeCodeMode(scripted, authorize);
   return { [tool.id]: tool };
 }

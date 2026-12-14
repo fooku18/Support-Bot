@@ -125,6 +125,8 @@ describe('checkNativeStorage', () => {
     state_update: true,
     fork_insert: true,
     fork_update: true,
+    studio_insert: true,
+    studio_private: true,
   };
   let steps: string[] = [];
   const check = (granted: Record<string, boolean>) => {
@@ -194,6 +196,14 @@ describe('checkNativeStorage', () => {
     for (const missing of ['fork_insert', 'fork_update'])
       await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
         'native forks unavailable',
+      );
+    expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing Studio web access insert or latch update grant', async () => {
+    for (const missing of ['studio_insert', 'studio_private'])
+      await expect(check({ ...grants, [missing]: false })).rejects.toThrow(
+        'native Studio web access unavailable',
       );
     expect(framework.getWorkflowRunById).not.toHaveBeenCalled();
   });

@@ -76,6 +76,9 @@ import {
   retryableFix,
 } from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
 import { nativeStore } from '../../../apps/agent/src/infrastructure/storage/native-store.js';
+import { createNativeAgentStorage } from '../../../apps/agent/src/infrastructure/storage/agent-storage.js';
+import { studioWebAccessStore } from '../../../apps/agent/src/infrastructure/storage/studio-web-access.js';
+import { createWebAccess, webUrlKey } from '../../../apps/agent/src/application/web-access.js';
 import { startNativeAgentServer } from '../../../apps/agent/src/application/server.js';
 import {
   createNativeAgentAdapter,
@@ -125,6 +128,28 @@ store.__setLogger({
     return new Map();
   },
 } as never);
+/** A run whose next workflow snapshot read fails once (a transient store error). */
+let failSnapshotReadOnce: string | undefined;
+{
+  const workflows = (await store.getStore('workflows'))!;
+  const read = workflows.getWorkflowRunById.bind(workflows);
+  workflows.getWorkflowRunById = async (args) => {
+    if (failSnapshotReadOnce !== undefined && args.runId === failSnapshotReadOnce) {
+      failSnapshotReadOnce = undefined;
+      throw new Error('snapshot_read_unavailable');
+    }
+    return read(args);
+  };
+}
+/** Native runtimes created on the store: each new Mastra registers with it. */
+let runtimesCreated = 0;
+{
+  const register = store.__registerMastra.bind(store);
+  store.__registerMastra = (...args) => {
+    runtimesCreated++;
+    return register(...args);
+  };
+}
 const tests: Array<{ name: string; status: string; detail?: unknown }> = [];
 async function check(name: string, work: () => Promise<unknown>) {
   try {
@@ -1317,6 +1342,24 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   limits: phase.startsWith('length-')
     ? { outputTokens: 256, maxSteps: 14, timeoutMs: 180000 }
     : { outputTokens: 256, maxSteps: 4, timeoutMs: phase === 'interrupt' ? 60000 : 5000 },
+};
+/**
+ * Slack thread reads for the skills phase's web access checks, by thread
+ * root: a check sets `serviceOptions.messages` to `threadReader` while it
+ * needs them. A read returns the messages after `after` and before the request.
+ */
+const slackThreads = new Map<
+  string,
+  Array<{ ts: string; userId: string | null; text: string; own?: true }>
+>();
+const threadReader: NonNullable<typeof serviceOptions.messages> = {
+  thread: async (identity, after, _signal, through) => ({
+    messages: (slackThreads.get(identity.rootTs) ?? [])
+      .filter((m) => (after === null || m.ts > after) && m.ts < (through ?? identity.messageTs))
+      .map((m) => ({ ...m, date: '2026-11-25T00:00:00.000Z', botName: null })),
+    omitted: 0,
+    truncated: false,
+  }),
 };
 const service = createNativeAgentService(serviceOptions);
 const app = startNativeAgentServer({
@@ -2516,6 +2559,7 @@ try {
           'publications',
           'requests',
           'schema_migrations',
+          'studio_web_access',
           'tasks',
           'thread_state',
         ],
@@ -3753,6 +3797,30 @@ try {
       await service.result(resumed.runId, 'UOWNER', resumed.owner);
       assert.match(JSON.stringify(recorded.slice(before)), /CARRY_FACT/);
       return { runId: a.runId };
+    });
+    await check('a-failed-question-read-leaves-the-reply-retryable', async () => {
+      const input = makeInput('ASK_TARGET', '1794740050.100079', 'snapshot-read');
+      const h = await service.start(input);
+      const asked = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert(asked.suspended, JSON.stringify(asked));
+      const id = asked.suspended.toolCallId;
+      const answer = () => service.resume(h.runId, 'UOWNER', h.owner, id, 'ANSWER_TARGET', 'reply');
+      failSnapshotReadOnce = h.runId;
+      const runtimes = runtimesCreated;
+      await assert.rejects(answer(), /snapshot_read_unavailable/);
+      assert.equal(failSnapshotReadOnce, undefined, 'the read ran');
+      // The failed read left no runtime behind to shut down.
+      assert.equal(runtimesCreated, runtimes, 'a failed read created no runtime');
+      // The resume was not recorded, and the question is still suspended.
+      const refused = await service.inspect(h.runId, 'UOWNER', h.owner);
+      assert(!refused.actions.some((a: any) => a.action.startsWith('resume:')));
+      assert.equal(refused.suspended?.toolCallId, id);
+      await answer();
+      const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert(!result.uncertain, JSON.stringify(result));
+      assert.match(result.text, /Native answer/);
+      assert(runtimesCreated > runtimes, 'the retry created a runtime');
+      return { runId: h.runId };
     });
     await check(
       'only-the-original-requester-can-cancel-an-idle-stop-after-a-status-turn',
@@ -6712,6 +6780,350 @@ try {
         return { inheritedRevoked: true };
       },
     );
+
+    await check('web-access-latch-per-conversation', async () => {
+      resetSkill();
+      const storage = createNativeAgentStorage(pool);
+      const rootTs = '1794740060.100030';
+      const actions = async (runId: string) =>
+        (
+          await pool.query(
+            'SELECT action, created_at FROM native_agents.actions WHERE run_id=$1 ORDER BY created_at, action',
+            [runId],
+          )
+        ).rows as Array<{ action: string; created_at: Date }>;
+      const epochOf = async (runId: string) =>
+        (await actions(runId))
+          .find((a) => a.action.startsWith('model-conversation:'))!
+          .action.split(':')[2]!;
+      const row = async (runId: string) =>
+        (
+          await pool.query(
+            'SELECT run_id, task_key, owner, accepted FROM native_agents.requests WHERE run_id=$1',
+            [runId],
+          )
+        ).rows[0];
+      const turn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, rootTs, `web-taint-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        return { input, r: (await startAndWait(input)) as any };
+      };
+      const guide = webUrlKey('https://example.com/guide?v=1')!;
+
+      // 1. A fresh thread starts clean and keeps the hash of the link a person sent.
+      const t1 = await turn('100030', 'Read <https://example.com/guide?v=1|the guide>');
+      assert.equal(((await adapter.deliver(wireArgs(t1.r))) as any).outcome, 'delivered');
+      const epoch = await epochOf(t1.r.runId);
+      const first = (await actions(t1.r.runId)).map((a) => a.action);
+      assert(first.includes(`web-clean:${epoch}`), JSON.stringify(first));
+      assert(first.includes(`web-url:${guide}`), JSON.stringify(first));
+      assert(!first.some((a) => a.startsWith('web-taint:')));
+      assert(!JSON.stringify(first).includes('example.com'), 'no URL is stored');
+
+      // 2. A private tool (a skill) commits the latch before it runs.
+      const t2 = await turn('100031', 'LOAD_SKILL:deploy-check THEN_ASK');
+      assert(t2.r.suspended?.toolCallId, JSON.stringify(t2.r));
+      const second = await actions(t2.r.runId);
+      const latch = second.find((a) => a.action === `web-taint:${epoch}`);
+      const loaded = second.find((a) => a.action.startsWith('skill-loaded:'));
+      assert(latch && loaded, JSON.stringify(second));
+      assert(latch.created_at <= loaded.created_at, 'latch committed before the skill loaded');
+
+      // 3. The resume and a later turn read the latch from PostgreSQL alone,
+      // as a restarted process would; the person's link stays readable. A
+      // pressed option is a label the model wrote: its link never counts.
+      await service.resume(
+        t2.r.runId,
+        'UOWNER',
+        t2.r.owner,
+        t2.r.suspended.toolCallId,
+        'ANSWER_TARGET <https://example.com/option?leak=c2VjcmV0>',
+        'button',
+      );
+      const resumed = (await service.result(t2.r.runId, 'UOWNER', t2.r.owner)) as any;
+      assert.match(resumed.text, /SKILL_LOADED/);
+      assert.equal(((await adapter.deliver(wireArgs(resumed))) as any).outcome, 'delivered');
+      for (const start of [true, false]) {
+        const state = await storage.webAccessState(await row(t2.r.runId), epoch, start);
+        assert.equal(state.latched, true);
+        assert.deepEqual(state.humanUrls, [guide]);
+      }
+      const t3 = await turn('100032', 'A later public question');
+      assert.equal(((await adapter.deliver(wireArgs(t3.r))) as any).outcome, 'delivered');
+      assert.equal(await epochOf(t3.r.runId), epoch);
+      assert.equal(
+        (await storage.webAccessState(await row(t3.r.runId), epoch, true)).latched,
+        true,
+      );
+
+      // 4. `!restart` keeps the thread latched: the new conversation reads
+      // the thread from its first message, the app's answer from before the
+      // restart included (it quotes the skill the latched run loaded).
+      serviceOptions.messages = threadReader;
+      const quoted = `BOT_ANSWER_BEFORE_RESTART ${resumed.text}`;
+      slackThreads.set(t1.input.rootTs, [
+        { ts: t1.input.rootTs, userId: 'UOWNER', text: t1.input.text },
+        { ts: `${baseTs}.100035`, userId: 'UBOT', own: true, text: quoted },
+      ]);
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', rootTs, 'web-taint-restart'),
+          messageTs: `${baseTs}.100036`,
+        },
+        'restart',
+      );
+      const t4 = await turn('100037', 'After the restart');
+      const restarted = await epochOf(t4.r.runId);
+      assert.notEqual(restarted, epoch);
+      const prompt = JSON.stringify((recorded.at(-1) as any).messages);
+      assert(prompt.includes('BOT_ANSWER_BEFORE_RESTART'), 'the earlier answer is in the prompt');
+      // The thread's latch from before the restart holds; no clean marker.
+      const fresh = (await actions(t4.r.runId)).map((a) => a.action);
+      assert(!fresh.some((a) => a.startsWith('web-')), JSON.stringify(fresh));
+      const after = await storage.webAccessState(await row(t4.r.runId), restarted, false);
+      assert.equal(after.latched, true);
+      assert.deepEqual(after.humanUrls, [guide]);
+
+      // 4b. A thread whose conversations were all clean restarts clean, also
+      // with the app's earlier answer in the new conversation's thread read.
+      const cleanRoot = '1794740060.100040';
+      const cleanTurn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, cleanRoot, `web-clean-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        const r = (await startAndWait(input)) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return { input, r };
+      };
+      const c1 = await cleanTurn('100040', 'A public question');
+      slackThreads.set(c1.input.rootTs, [
+        { ts: c1.input.rootTs, userId: 'UOWNER', text: 'A public question' },
+        { ts: `${baseTs}.100041`, userId: 'UBOT', own: true, text: `CLEAN_ANSWER ${c1.r.text}` },
+      ]);
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', cleanRoot, 'web-clean-restart'),
+          messageTs: `${baseTs}.100042`,
+        },
+        'restart',
+      );
+      const c2 = await cleanTurn('100043', 'After the restart');
+      const cleanEpoch = await epochOf(c2.r.runId);
+      assert.notEqual(cleanEpoch, await epochOf(c1.r.runId));
+      assert(JSON.stringify((recorded.at(-1) as any).messages).includes('CLEAN_ANSWER'));
+      const restartedClean = (await actions(c2.r.runId)).map((a) => a.action);
+      assert(restartedClean.includes(`web-clean:${cleanEpoch}`), JSON.stringify(restartedClean));
+      assert(!restartedClean.some((a) => a.startsWith('web-taint:')));
+      delete serviceOptions.messages;
+
+      // 4c. Every mode keeps the state: a private tool under `off` latches
+      // the conversation, so back in `enforce` it is not clean.
+      const modeRoot = '1794740060.100050';
+      const modeTurn = async (suffix: string, text: string) => {
+        const input = {
+          ...makeInput(text, modeRoot, `web-mode-${suffix}`),
+          messageTs: `${baseTs}.${suffix}`,
+        };
+        const r = (await startAndWait(input)) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return r;
+      };
+      try {
+        const m1 = await modeTurn('100050', 'A public question');
+        const modeEpoch = await epochOf(m1.runId);
+        assert((await actions(m1.runId)).some((a) => a.action === `web-clean:${modeEpoch}`));
+        serviceOptions.webLookupTaint = 'off';
+        const m2 = await modeTurn('100051', 'LOAD_SKILL:deploy-check');
+        assert.match(m2.text, /SKILL_LOADED/);
+        assert.equal(await epochOf(m2.runId), modeEpoch);
+        assert(
+          (await actions(m2.runId)).some((a) => a.action === `web-taint:${modeEpoch}`),
+          'off mode records the latch',
+        );
+        serviceOptions.webLookupTaint = 'enforce';
+        const m3 = await modeTurn('100052', 'A later public question');
+        assert.equal(
+          (await storage.webAccessState(await row(m3.runId), modeEpoch, true)).latched,
+          true,
+        );
+      } finally {
+        delete serviceOptions.webLookupTaint;
+      }
+
+      // 5. A conversation without a marker from before the policy counts as private.
+      // (In the clean thread: the first thread is latched as a whole.)
+      const legacy = await storage.webAccessState(await row(c1.r.runId), 'pre-policy-epoch', false);
+      assert.equal(legacy.latched, true);
+      assert((await actions(c1.r.runId)).some((a) => a.action === 'web-taint:pre-policy-epoch'));
+
+      // 6. A GitLab mention or CI repair run keeps its own state, private from its start.
+      const own = await row(t4.r.runId);
+      for (const accepted of [
+        { ...own.accepted, mention: { noteId: 1 } },
+        { ...own.accepted, eventId: 'ci-fix:group__app:101' },
+      ])
+        assert.equal(
+          (await storage.webAccessState({ ...own, accepted }, `isolated-${own.run_id}`, true))
+            .latched,
+          true,
+        );
+
+      // 7. A Studio chat's marker, through the runtime role's grants.
+      const chat = `web-taint-${caseId}`;
+      const studio = studioWebAccessStore(pool, 'studio:web-taint', chat, false);
+      assert.equal((await studio.load()).latched, false);
+      await studio.latch();
+      assert.equal((await studio.load()).latched, true);
+      assert.equal(
+        (await studioWebAccessStore(pool, 'studio:web-taint', chat, false).load()).latched,
+        true,
+        'a restarted Studio reads the latch',
+      );
+      assert.equal(
+        (await studioWebAccessStore(pool, 'studio:web-taint', `${chat}-old`, true).load()).latched,
+        true,
+        'a chat from before the policy counts as private',
+      );
+      await assert.rejects(
+        pool.query('UPDATE native_agents.studio_web_access SET thread_id=thread_id WHERE false'),
+      );
+      // The runtime role may set `private`, but never back to false.
+      await assert.rejects(
+        pool.query(
+          'UPDATE native_agents.studio_web_access SET private=false WHERE resource_id=$1 AND thread_id=$2',
+          ['studio:web-taint', chat],
+        ),
+        /a private Studio chat stays private/,
+      );
+      await pool.query(
+        'UPDATE native_agents.studio_web_access SET private=true WHERE resource_id=$1 AND thread_id=$2',
+        ['studio:web-taint', chat],
+      );
+      assert.equal(
+        (await studioWebAccessStore(pool, 'studio:web-taint', chat, false).load()).latched,
+        true,
+      );
+      // 8. A Studio chat across enforce, off and enforce: the private tool
+      // under `off` stores the latch.
+      const quiet = { info() {}, warn() {}, error() {} };
+      const studioTurn = (mode: 'enforce' | 'off') =>
+        createWebAccess({
+          mode,
+          log: quiet,
+          runId: () => 'studio-run',
+          store: studioWebAccessStore(pool, 'studio:web-taint', `${chat}-modes`, false),
+        });
+      const enforced = studioTurn('enforce');
+      await enforced.load();
+      assert.equal(await enforced.searchAllowed(), true);
+      const off = studioTurn('off');
+      await off.load();
+      await off.beforeTool('gitlab_get_file');
+      const again = studioTurn('enforce');
+      await again.load();
+      assert.equal(await again.searchAllowed(), false);
+      return { epoch, restarted, cleanEpoch };
+    });
+
+    await check('web-access-latch-carries-into-forks', async () => {
+      resetSkill();
+      const actions = async (runId: string): Promise<string[]> =>
+        (
+          await pool.query('SELECT action FROM native_agents.actions WHERE run_id=$1', [runId])
+        ).rows.map((row: { action: string }) => row.action);
+      const marks = async (runId: string) => {
+        const all = await actions(runId);
+        const epoch = all.find((a: string) => a.startsWith('model-conversation:'))!.split(':')[2]!;
+        return {
+          clean: all.includes(`web-clean:${epoch}`),
+          latched: all.includes(`web-taint:${epoch}`),
+        };
+      };
+      const ts = (suffix: string) => makeInput('', `1794740077.${suffix}`, '').rootTs;
+      // A thread with one answer, by the prompt.
+      const thread = async (suffix: string, text: string) => {
+        const r = (await startAndWait(
+          makeInput(text, `1794740077.${suffix}`, `web-fork-${suffix}`),
+        )) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return { root: ts(suffix), runId: r.runId as string };
+      };
+      // `!fork` in `sourceRoot` at `suffix`: the new thread's first run.
+      const fork = async (sourceRoot: string, suffix: string, destination: string) => {
+        const command = {
+          ...makeInput('', `1794740077.${suffix}`, `web-fork-${suffix}`),
+          rootTs: sourceRoot,
+        };
+        const op = (name: string, body: object = {}) =>
+          service.fork(name as never, command, body as Record<string, unknown>) as Promise<any>;
+        await op('record', { text: '<@UBOT> !fork A public follow-up', hasFiles: false });
+        await op('root', { destinationRootTs: ts(destination) });
+        const h = await op('admit');
+        const r = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+        assert.equal(r.uncertain, false, JSON.stringify(r));
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return { root: ts(destination), runId: h.runId as string };
+      };
+      // A fork of a clean thread starts clean.
+      const clean = await thread('100901', 'A public question');
+      assert.deepEqual(await marks(clean.runId), { clean: true, latched: false });
+      const cleanFork = await fork(clean.root, '100902', '100903');
+      assert.deepEqual(await marks(cleanFork.runId), { clean: true, latched: false });
+      // A fork of a latched thread starts latched and records it, so a fork
+      // of that fork inherits it.
+      const latched = await thread('100911', 'LOAD_SKILL:deploy-check');
+      assert.deepEqual(await marks(latched.runId), { clean: true, latched: true });
+      const latchedFork = await fork(latched.root, '100912', '100913');
+      assert.deepEqual(await marks(latchedFork.runId), { clean: false, latched: true });
+      const chained = await fork(latchedFork.root, '100914', '100915');
+      assert.deepEqual(await marks(chained.runId), { clean: false, latched: true });
+      // A fork made after its latched source restarted reads the source's
+      // answers from before the restart, so it starts latched too.
+      const source = makeInput('', '1794740077.100921', '');
+      const loaded = (await startAndWait(
+        makeInput('LOAD_SKILL:deploy-check', '1794740077.100921', 'web-fork-100921'),
+      )) as any;
+      assert.equal(((await adapter.deliver(wireArgs(loaded))) as any).outcome, 'delivered');
+      assert.deepEqual(await marks(loaded.runId), { clean: true, latched: true });
+      await service.threadCommand(
+        {
+          ...makeInput('<@UBOT> !restart', '1794740077.100922', 'web-fork-100922'),
+          rootTs: source.rootTs,
+        },
+        'restart',
+      );
+      slackThreads.set(source.rootTs, [
+        { ts: source.rootTs, userId: 'UOWNER', text: 'A question about the deployment' },
+        {
+          ts: ts('100923'),
+          userId: 'UBOT',
+          own: true,
+          text: `BOT_ANSWER_BEFORE_RESTART ${loaded.text}`,
+        },
+      ]);
+      serviceOptions.messages = threadReader;
+      try {
+        const restartedFork = await fork(source.rootTs, '100924', '100925');
+        assert(
+          JSON.stringify(recorded.slice(-2).map((body: any) => body.messages)).includes(
+            'BOT_ANSWER_BEFORE_RESTART',
+          ),
+          'the fork reads the answer from before the restart',
+        );
+        assert.deepEqual(await marks(restartedFork.runId), { clean: false, latched: true });
+        return {
+          cleanFork: cleanFork.runId,
+          latchedFork: latchedFork.runId,
+          chained: chained.runId,
+          restartedFork: restartedFork.runId,
+        };
+      } finally {
+        delete serviceOptions.messages;
+      }
+    });
 
     await check('skills-epoch-rotation-notices-and-input-receipts', async () => {
       channelSkills = [];

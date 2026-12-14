@@ -57,6 +57,7 @@ import {
   type NativeMessageClient,
 } from '../../integrations/slack/message-client.js';
 import { publicWebUrl, readWebPage, type WebReader } from '../../integrations/web/gemini-reader.js';
+import { WebFetchRefused } from '../web-access.js';
 import {
   resolveOptimizelyProject,
   validateOptimizelyOperation,
@@ -280,25 +281,22 @@ export function nativeReadServices(options: {
             ),
           );
         },
-        async webFetch(input) {
+        async webFetch(input, check) {
           if (!webFetch || !options.web) return unavailable();
+          // Both transports read only a public URL the web access policy allows,
+          // checked before any request. Without the policy nothing is read.
+          const target = publicWebUrl(input.url);
+          if (!check) throw new WebFetchRefused();
+          await check(target);
           if ('reader' in options.web) {
             const output = await readWebPage(
               options.web.reader,
-              publicWebUrl(input.url),
+              target,
               webQuestion(input.question),
               signal,
             );
             return { ok: true, output, operationId: 'native-web-fetch' };
           }
-          const target = new URL(typeof input.url === 'string' ? input.url : '');
-          if (
-            !['http:', 'https:'].includes(target.protocol) ||
-            target.username ||
-            target.password ||
-            (target.port && !['80', '443'].includes(target.port))
-          )
-            throw new Error('web_fetch requires a public HTTP(S) URL without credentials');
           const result = await webViaRuntime(
             {
               path: '/fetch',
