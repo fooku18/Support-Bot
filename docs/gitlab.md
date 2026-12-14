@@ -30,8 +30,13 @@ leaves it. A JSON answer is parsed, every string in it is redacted after
 decoding (so an escaped newline or quote hides nothing), and the JSON is
 written again with the same structure. An answer that should be JSON but
 doesn't parse, or that the capture bound cut, is withheld with the reason.
-A failure body is redacted as JSON when it parses, as text otherwise. A job
-trace stays text.
+So is a 2xx answer whose connection dropped mid-body. A failure body is
+redacted as JSON when it parses; when it starts like JSON (`{` or `[`) but
+was cut at its bound or is malformed, it is withheld with the reason,
+because a JSON escape (`\u0041uthorization`) would hide a secret from the
+text rules; any other failure body is redacted as text. A withheld answer
+keeps its status, HTTP status and `truncated` flag, so a smaller-page retry
+still works. A job trace stays text.
 
 The redaction replaces with `[redacted]`:
 
@@ -42,20 +47,32 @@ The redaction replaces with `[redacted]`:
   Vault tokens (`hvs.`), Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxe-`,
   `xoxr-`, `xapp-`), and `sk-`, `ATP`, `ddpat_` and `ddsat_` keys;
 - `Basic` and `Bearer` credentials, the rest of an `Authorization:` or
-  `Proxy-Authorization:` line, `Private-Token:`, `Job-Token:` and
-  `Deploy-Token:` values, and the values of `token=`, `access_token=`,
-  `private_token=`, `auth_token=`, `refresh_token=` and `job_token=`;
-- the password in a URL (`https://user:password@host`);
+  `Proxy-Authorization:` line (or its quoted value, as in
+  `{"Authorization": "..."}`), `Private-Token`, `Job-Token` and
+  `Deploy-Token` values after `:` or `=`, bare or quoted (also as a JSON
+  key), and the values of `token=`, `access_token=`, `private_token=`,
+  `auth_token=`, `refresh_token=` and `job_token=`;
+- the user and password in a URL (`https://user:password@host`, also with
+  an empty user name, `https://:password@host`);
 - the value assigned to a name ending in `_SECRET`, `_PASSWORD` or `_TOKEN`
-  with `=` or `:=`, bare or quoted, and with `:` when the value is quoted
-  (YAML, JSON). An empty value, `$NAME`, `${...}` and `$(...)` stay.
+  with `=` or `:=`, bare, quoted (`"..."`, `'...'`, shell `$'...'`) or with
+  escaped quotes (`\"...\"`, JSON inside a JSON string), and with `:` when
+  the value is quoted (YAML, JSON). A backslash-escaped character stays part
+  of a bare value. An empty value, `$NAME`, `${...}`, `$(...)` and the
+  masking markers `[redacted]` and `[MASKED]` stay, and so does a bare value
+  after `==` or `===` (a comparison). A value that starts with `=`, such as
+  `"=x"`, is redacted. A quoted value without its closing quote stays.
 
 A private key block (`-----BEGIN ... PRIVATE KEY-----` to its `END` line)
 becomes `[private key withheld]`. A block without an `END` line is withheld
 to the end of the text. In a job trace the runtime follows the blocks over
 the whole stream, so the retained head or tail never shows key material
 from a block whose `BEGIN` or `END` line it cut off. The trace's byte counts
-stay those of the raw log.
+stay those of the raw log. The partial line at the retained part's cut edge
+is dropped, so a value never appears without the name before it. A
+retained part with no line break at all (one line longer than the bound) is
+dropped whole: the trace comes back empty with `returned_bytes` 0 and a
+warning that says so.
 
 Sensitive files are decided by the file name at any depth, ignoring case:
 `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.netrc` and

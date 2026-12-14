@@ -136,34 +136,94 @@ export function withholdKeyRanges(
 /** An assigned value that names a value rather than holding one: `$VAR`, `${VAR}`, `$(cmd)`. */
 const PLACEHOLDER = /^\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)$/;
 
-/**
- * `NAME_SECRET=`, `NAME_PASSWORD=`, `NAME_TOKEN=` (also `:=` and a YAML
- * `NAME_TOKEN: "quoted"`), with optional whitespace and shell quoting.
- * Groups: 1 the name and separator, then the value as double-quoted (2),
- * escaped-quoted (3), single-quoted (4), a `${...}` or `$(...)` placeholder
- * (5) or bare (6). A bare value never starts with `[`, so `[redacted]` or
- * GitLab's `[MASKED]` stays as it is.
- */
-const ASSIGNMENT =
-  /\b([A-Za-z0-9_]*[A-Za-z0-9]_(?:SECRET|PASSWORD|TOKEN)["']?(?:[ \t]*:?=[ \t]*|:[ \t]*(?=["'])))(?:"((?:[^"\\\n]|\\[^\n])*)"|\\"((?:[^"\\\n]|\\[^"\n])*)\\"|'([^'\n]*)'|(\$\{[^}\n]*\}|\$\([^)\n]*\))|([^\s"'`;&|,)}\][][^\s"'`;&|,)}\]]*))/gi;
+/** A value a masking step already put in place: it stays as it is. */
+const MASK_MARKER = /^\[(?:redacted|masked)\]$/i;
 
-function redactAssignment(
+/**
+ * An optional quote, possibly escaped (`"`, `\"`, `'`), between a name and
+ * its separator: `"NAME": ...` in JSON, `\"NAME\": ...` in JSON inside a
+ * JSON string.
+ */
+const NAME_QUOTE = String.raw`(?:\\?["'])?`;
+
+/**
+ * A value after a separator, one named group per form: `double` quoted,
+ * `escaped` quoted (`\"...\"`), `ansi` (shell `$'...'`), `single` quoted, a
+ * `${...}` or `$(...)` `placeholder`, or `bare` up to whitespace or a
+ * delimiter (a backslash escapes the next character, a bracketed part
+ * such as `[MASKED]` is one piece).
+ */
+const VALUE =
+  String.raw`(?:"(?<double>(?:[^"\\\n]|\\[^\n])*)"|\\"(?<escaped>(?:[^"\\\n]|\\[^"\n])*)\\"|\$'(?<ansi>(?:[^'\\\n]|\\[^\n])*)'|'(?<single>[^'\n]*)'|(?<placeholder>\$\{[^}\n]*\}|\$\([^)\n]*\))|(?<bare>(?:\[[^[\]\s]{0,64}\]|\\[^\n]|[^\s"'` +
+  '`' +
+  String.raw`;&|,)}\]\\])+))`;
+
+interface ValueGroups {
+  double?: string;
+  escaped?: string;
+  ansi?: string;
+  single?: string;
+  placeholder?: string;
+  bare?: string;
+}
+
+/**
+ * Replaces the value a `VALUE` match captured with `[redacted]`, keeping
+ * `head` (the name and separator) and the value's quoting. An empty value,
+ * a placeholder, a masking marker, and with `comparison` a bare value that
+ * starts with `=` (the `==` or `===` operator, not an assignment) stay.
+ */
+function redactValue(
   match: string,
   head: string,
-  double?: string,
-  escaped?: string,
-  single?: string,
-  placeholder?: string,
-  bare?: string,
+  groups: ValueGroups,
+  comparison: boolean,
 ): string {
-  const value = double ?? escaped ?? single ?? bare ?? '';
-  if (placeholder !== undefined || value === '' || PLACEHOLDER.test(value) || value.startsWith('='))
+  const { double, escaped, ansi, single, placeholder, bare } = groups;
+  const value = double ?? escaped ?? ansi ?? single ?? bare ?? '';
+  if (
+    placeholder !== undefined ||
+    value === '' ||
+    PLACEHOLDER.test(value) ||
+    MASK_MARKER.test(value) ||
+    (comparison && bare !== undefined && bare.startsWith('='))
+  )
     return match;
   if (double !== undefined) return `${head}"[redacted]"`;
   if (escaped !== undefined) return `${head}\\"[redacted]\\"`;
+  if (ansi !== undefined) return `${head}$'[redacted]'`;
   if (single !== undefined) return `${head}'[redacted]'`;
   return `${head}[redacted]`;
 }
+
+/**
+ * `NAME_SECRET=`, `NAME_PASSWORD=`, `NAME_TOKEN=` (also `:=` and a YAML or
+ * JSON `NAME_TOKEN: "quoted"`, its quotes possibly escaped), with optional
+ * whitespace and shell quoting. Group 1 is the name and separator, then a
+ * `VALUE`.
+ */
+const ASSIGNMENT = new RegExp(
+  String.raw`\b([A-Za-z0-9_]*[A-Za-z0-9]_(?:SECRET|PASSWORD|TOKEN)${NAME_QUOTE}(?:[ \t]*:?=[ \t]*|:[ \t]*(?=\\?["'])))` +
+    VALUE,
+  'gi',
+);
+
+/** `Private-Token`, `Job-Token`, `Deploy-Token` with `:` or `=`, bare or quoted. */
+const TOKEN_HEADER = new RegExp(
+  String.raw`\b((?:private|job|deploy)-token${NAME_QUOTE}\s*[:=]\s*)` + VALUE,
+  'gi',
+);
+
+/** `Authorization:` and `Proxy-Authorization:`: a quoted value, or the rest of the line. */
+const AUTHORIZATION = new RegExp(
+  String.raw`\b((?:proxy-)?authorization${NAME_QUOTE}\s*:\s*)(?:"(?:[^"\\\n]|\\[^\n])*"|\\"(?:[^"\\\n]|\\[^"\n])*\\"|'[^'\n]*'|[^\r\n]*)`,
+  'gi',
+);
+
+const valueReplacer =
+  (comparison: boolean) =>
+  (match: string, head: string, ...rest: unknown[]): string =>
+    redactValue(match, head, rest.at(-1) as ValueGroups, comparison);
 
 /**
  * The GitLab rule set beyond the runtime's own credentials and generic
@@ -181,11 +241,17 @@ export function redactSecretText(text: string): string {
     .replace(/\bhvs\.[A-Za-z0-9_-]{20,}/g, '[redacted]')
     .replace(/\bxox[abepr]-[A-Za-z0-9-]+/g, '[redacted]')
     .replace(/\bxapp-[A-Za-z0-9-]{10,}/g, '[redacted]')
-    .replace(/\b((?:proxy-)?authorization\s*:\s*)[^\r\n]*/gi, '$1[redacted]')
-    .replace(/\b((?:private|job|deploy)-token\s*[:=]\s*)[^\s"']+/gi, '$1[redacted]')
+    .replace(AUTHORIZATION, (match, head: string) => {
+      const value = match.slice(head.length);
+      const quote = /^(?:\\"|"|')/.exec(value)?.[0];
+      return quote === undefined || value.length <= quote.length
+        ? `${head}[redacted]`
+        : `${head}${quote}[redacted]${quote}`;
+    })
+    .replace(TOKEN_HEADER, valueReplacer(false))
     .replace(/\b((?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi, '$1[redacted]')
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']+:[^\s/@"']+@/gi, '$1[redacted]@')
-    .replace(ASSIGNMENT, redactAssignment);
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']*:[^\s/@"']+@/gi, '$1[redacted]@')
+    .replace(ASSIGNMENT, valueReplacer(true));
 }
 
 /**

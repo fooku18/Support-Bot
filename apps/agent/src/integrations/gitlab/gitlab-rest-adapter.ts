@@ -636,8 +636,13 @@ function notTheTaskMergeRequest(
   return null;
 }
 
+/** The merge request states GitLab documents; any other value is never echoed. */
+const MERGE_REQUEST_STATES = new Set(['opened', 'closed', 'locked', 'merged']);
+
 const stateOf = (mr: Record<string, unknown>) =>
-  typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'in an unknown state';
+  typeof mr.state === 'string' && MERGE_REQUEST_STATES.has(mr.state)
+    ? mr.state
+    : 'in an unknown state';
 
 /**
  * Reads the merge request an update names, in the credential-owning runtime:
@@ -1159,15 +1164,15 @@ export function createTextRetainer(
     finish() {
       let out = retain.part === 'tail' ? kept.subarray(Math.max(0, kept.length - limit)) : kept;
       if (out.length < total) {
+        // A window without a line break is part of one line: kept, it could
+        // show a value without the name that marks it secret (a tail that
+        // starts right after `DB_PASSWORD=`), so it is dropped whole.
         if (retain.part === 'tail') {
           // The byte before the window tells whether it starts at a line.
           const before = kept.length > out.length ? kept[kept.length - out.length - 1] : undefined;
-          const newline = before === 0x0a ? -1 : out.indexOf(0x0a);
-          if (before !== 0x0a)
-            out = newline >= 0 ? out.subarray(newline + 1) : out.subarray(utf8Start(out));
+          if (before !== 0x0a) out = out.subarray(out.indexOf(0x0a) + 1 || out.length);
         } else {
-          const newline = out.lastIndexOf(0x0a);
-          out = newline >= 0 ? out.subarray(0, newline + 1) : out.subarray(0, utf8End(out));
+          out = out.subarray(0, out.lastIndexOf(0x0a) + 1);
         }
       }
       const at = retain.part === 'tail' ? total - out.length : 0;
@@ -1177,24 +1182,6 @@ export function createTextRetainer(
       };
     },
   };
-}
-
-/** First index that does not continue a UTF-8 sequence. */
-function utf8Start(buf: Buffer): number {
-  let i = 0;
-  while (i < buf.length && i < 4 && (buf[i]! & 0xc0) === 0x80) i += 1;
-  return i;
-}
-
-/** End index that excludes a trailing incomplete UTF-8 sequence. */
-function utf8End(buf: Buffer): number {
-  for (let back = 1; back <= Math.min(4, buf.length); back += 1) {
-    const byte = buf[buf.length - back]!;
-    if ((byte & 0xc0) === 0x80) continue;
-    const width = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
-    return width > back ? buf.length - back : buf.length;
-  }
-  return buf.length;
 }
 
 // --- Result normalization ----------------------------------------------------
@@ -1456,7 +1443,9 @@ function normalizeAnswer(args: {
     if (withheld > 0)
       warnings.push(
         args.operation === 'get_merge_request_diffs'
-          ? `the diff of ${withheld} sensitive file${withheld === 1 ? '' : 's'} (.env, private key, .netrc or .npmrc) was withheld; its paths stay`
+          ? withheld === 1
+            ? 'the diff of 1 sensitive file (.env, private key, .netrc or .npmrc) was withheld; its paths stay'
+            : `the diffs of ${withheld} sensitive files (.env, private key, .netrc or .npmrc) were withheld; their paths stay`
           : `${withheld} match${withheld === 1 ? '' : 'es'} in sensitive files (.env, private key, .netrc or .npmrc) ${withheld === 1 ? 'was' : 'were'} withheld; ${withheld === 1 ? 'its' : 'their'} paths stay`,
       );
     if (
@@ -1639,6 +1628,10 @@ function normalizeTrace(
         : `trace bounded to the first ${bound} bytes of ${of}; call without head for the end`,
     );
   }
+  if (meta.returnedBytes === 0 && meta.totalBytes > 0)
+    warnings.push(
+      `the retained ${meta.part} of the trace holds no line break: it is part of one line longer than the bound, so it was dropped`,
+    );
   if (meta.cut) {
     warnings.push(
       `trace read stopped at the ${MAX_TRACE_RAW_BYTES}-byte hard cut; total_bytes counts what was read`,

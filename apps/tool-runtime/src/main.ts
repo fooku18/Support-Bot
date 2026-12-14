@@ -59,6 +59,7 @@ import {
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   isSensitiveGitlabPath,
+  redactGitlabTokens,
   redactJsonStrings,
   redactSecretText,
   SENSITIVE_FILE_NOTE,
@@ -710,8 +711,9 @@ export function redactRuntimeOutput(text: string, requestSecrets: readonly strin
   ].sort((a, b) => b.length - a.length)) {
     out = out.replaceAll(secret, '[redacted]');
   }
-  return out
-    .replace(/glpat-[A-Za-z0-9_-]{6,}/g, '[redacted]')
+  // The shared GitLab matcher before the generic shapes, so a routable
+  // token goes whole, with its dotted suffix.
+  return redactGitlabTokens(out)
     .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[redacted]')
     .replace(/xox[bap]-[A-Za-z0-9-]+/g, '[redacted]')
@@ -730,14 +732,20 @@ export function redactGitlabText(text: string): string {
   return redactSecretText(redactRuntimeOutput(text));
 }
 
+/** A body that is meant as JSON: its first character opens an object or an array. */
+const jsonShaped = (text: string) => /^\s*[[{]/.test(text);
+
 /**
  * What leaves the runtime of a GitLab answer. A job trace is text (its
- * private key blocks already withheld over the whole stream). A failure
- * body is redacted as JSON when it parses, as text otherwise. A completed
+ * private key blocks already withheld over the whole stream). A 2xx answer
+ * that failed mid-body is withheld: it skipped decoding and sensitive-file
+ * withholding. An error body is redacted as JSON when it parses, withheld
+ * when it is JSON-shaped but cut or malformed (an escape would hide a
+ * secret from text rules), and redacted as text otherwise. A completed
  * answer must be JSON: it is parsed (a repository file decoded first),
  * sensitive files withheld, every string value redacted after decoding,
  * and serialized again; an answer that does not parse is withheld with
- * the reason.
+ * the reason. A withheld answer keeps its status, HTTP status and flags.
  */
 function gitlabAnswerOutput(
   validated: ValidatedGitlabArgs,
@@ -747,10 +755,16 @@ function gitlabAnswerOutput(
   if (outcome.textMeta !== undefined) return redactGitlabText(outcome.output);
   const redactJson = (value: unknown) => JSON.stringify(redactJsonStrings(value, redactGitlabText));
   if (outcome.status !== 'completed') {
+    if (outcome.output === '') return '';
+    const { httpStatus } = outcome;
+    if (httpStatus !== null && httpStatus >= 200 && httpStatus < 300)
+      return '[withheld: the GitLab answer ended before it was complete and could not be checked for secrets]';
     try {
       return redactJson(JSON.parse(outcome.output));
     } catch {
-      return redactGitlabText(outcome.output);
+      return jsonShaped(outcome.output)
+        ? "[withheld: GitLab's error answer is incomplete or malformed JSON and could not be checked for secrets]"
+        : redactGitlabText(outcome.output);
     }
   }
   const output =

@@ -417,6 +417,16 @@ describe("an update of the agent's section", () => {
       'merge request update not sent: the merge request is merged',
     ],
     [
+      'a state GitLab does not document (not echoed)',
+      () => Response.json(taskMr({ state: 'upstream-state-text' })),
+      'merge request update not sent: the merge request is in an unknown state',
+    ],
+    [
+      'a state that is no string',
+      () => Response.json(taskMr({ state: { name: 'x' } })),
+      'merge request update not sent: the merge request is in an unknown state',
+    ],
+    [
       'a retarget',
       () => Response.json(taskMr({ target_branch: 'release/1' })),
       'merge request update not sent: the merge request was retargeted',
@@ -1014,13 +1024,13 @@ describe("marking the task's draft merge request ready", () => {
     expect(seen.map((s) => s.method).filter((method) => method !== 'GET')).toEqual([]);
   });
 
-  it('redacts the credential from a refusal that quotes GitLab', async () => {
+  it('never quotes a merge request state GitLab does not document in a refusal', async () => {
     runtime(true, () => draftMr({ state: 'runtime-held-secret' }));
     const answer = await handleGitlab(markReady());
     expect(answer).toMatchObject({
       status: 'not_run',
-      refused: notSent('the merge request is [redacted]'),
-      output: notSent('the merge request is [redacted]'),
+      refused: notSent('the merge request is in an unknown state'),
+      output: notSent('the merge request is in an unknown state'),
     });
     expect(JSON.stringify(answer)).not.toContain('runtime-held-secret');
   });

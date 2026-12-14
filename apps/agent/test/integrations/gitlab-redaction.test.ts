@@ -5,7 +5,11 @@
  * boundaries. All secret-shaped values are synthetic.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { redactGitlabText, setInstanceRegistry } from '../../../tool-runtime/src/main.js';
+import {
+  redactGitlabText,
+  redactRuntimeOutput,
+  setInstanceRegistry,
+} from '../../../tool-runtime/src/main.js';
 import {
   isSensitiveGitlabPath,
   PRIVATE_KEY_WITHHELD,
@@ -30,10 +34,10 @@ import {
 afterEach(() => setInstanceRegistry(null));
 
 describe('GitLab text redaction', () => {
-  it.each(SECRET_CASES)('redacts $label', ({ text, secret }) => {
+  it.each(SECRET_CASES)('redacts $label', ({ text, secret, expected }) => {
     const redacted = redactGitlabText(text);
+    expect(redacted).toBe(expected);
     expect(redacted).not.toContain(secret);
-    expect(redacted).toMatch(/\[redacted\]|\[private key withheld\]/);
   });
 
   it.each(BENIGN_CASES)('leaves benign text as it is: %s', (text) => {
@@ -51,6 +55,15 @@ describe('GitLab text redaction', () => {
     );
   });
 
+  it('stays linear on long runs of brackets, escapes and quotes', () => {
+    const started = Date.now();
+    expect(redactGitlabText(`A_TOKEN=${'['.repeat(100_000)}`)).toBe('A_TOKEN=[redacted]');
+    expect(redactGitlabText(`A_TOKEN=${'[a'.repeat(100_000)}"`)).toBe('A_TOKEN=[redacted]"');
+    const unclosed = `A_TOKEN="${'\\x'.repeat(100_000)}`;
+    expect(redactGitlabText(unclosed)).toBe(unclosed);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
   it('withholds a private key block, a lone header and an unterminated block', () => {
     expect(withholdPrivateKeys(`a\n${fakePem()}\nb\n${fakePem('OPENSSH ')}\nc`)).toBe(
       `a\n${PRIVATE_KEY_WITHHELD}\nb\n${PRIVATE_KEY_WITHHELD}\nc`,
@@ -63,11 +76,23 @@ describe('GitLab text redaction', () => {
 
   it('shares the GitLab token prefixes with the failure excerpt and Git stderr', () => {
     for (const prefix of ['glpat', 'gldt', 'glptt', 'glrt', 'gloas', 'glcbt', 'glimt']) {
-      const token = `${prefix}-fakefakefake0000`;
-      expect(redactGitlabTokens(`x ${token} y`)).toBe('x [redacted] y');
-      expect(failureDetail('HTTP 401', `bad ${token}`)).not.toContain(token);
-      expect(redactGitStderr(`fatal: ${token}`)).not.toContain(token);
+      for (const token of [`${prefix}-fakefakefake0000`, `${prefix}-fakefakefake0000.01.fakesfx`]) {
+        expect(redactGitlabTokens(`x ${token} y`)).toBe('x [redacted] y');
+        expect(failureDetail('HTTP 401', `bad ${token}`)).not.toContain(token);
+        expect(redactGitStderr(`fatal: ${token}`)).not.toContain(token);
+      }
     }
+  });
+
+  it('redacts a routable GitLab token whole in every runtime answer, not only GitLab', () => {
+    // The runtime's own redaction (every service) runs the shared GitLab
+    // matcher, so a routable token's dotted suffix never stays behind.
+    const routable = `${['glpat', 'fakefakefake0000'].join('-')}.01.fakesfx`;
+    expect(redactRuntimeOutput(`a ${routable} b`)).toBe('a [redacted] b');
+    expect(redactRuntimeOutput(`a Bearer ${routable} b`)).toBe('a Bearer [redacted] b');
+    expect(redactGitlabText(`url?private_token=${routable}&x=1`)).toBe(
+      'url?private_token=[redacted]&x=1',
+    );
   });
 });
 
