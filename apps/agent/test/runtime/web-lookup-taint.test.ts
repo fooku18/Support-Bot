@@ -227,3 +227,97 @@ it('fails the private tool closed when the latch cannot be stored', async () => 
   // The flag is set before the write: nothing in this run sees an unlatched state.
   await expect(access.searchAllowed()).resolves.toBe(false);
 });
+
+/**
+ * The KAU-318 baselines: three synthetic conversations, with the policy off
+ * (the behaviour before it) and enforced. Each row records whether the model
+ * was offered hosted search and whether web_fetch would read a URL.
+ */
+it('records which synthetic baseline answers lose web access', async () => {
+  const privateRead = (res: Parameters<typeof send>[0], index: number) => {
+    if (index === 1)
+      send(
+        res,
+        [{ type: 'tool_use', id: 'read-1', name: 'gitlab_get_file', input: {} }],
+        'tool_use',
+      );
+    else send(res, [text('Answer.')]);
+  };
+  const fetches = async (access: WebAccess, url: string) =>
+    access.checkFetch(new URL(url)).then(
+      () => 'fetched',
+      () => 'refused',
+    );
+  const baseline = async (mode: WebLookupTaintMode) => {
+    // CI diagnosis: a person links a job, the bot reads its trace, which names
+    // a documentation URL with a query the model could have written.
+    const ci = conversation(mode);
+    const jobLink = 'https://gitlab.example.com/group/project/-/jobs/1';
+    await ci.access.noteHuman([`The job failed: <${jobLink}>, why?`]);
+    const a = await setup(ci.access, privateRead);
+    const diagnosis = await a.run('The job failed, why?');
+    const ciRow = {
+      searchBeforeRead: tools(a.requests[0]!.body).includes('web_search'),
+      searchAfterRead: tools(a.requests[1]!.body).includes('web_search'),
+      humanLink: await fetches(ci.access, jobLink),
+      urlFromTrace: await fetches(ci.access, 'https://example.com/docs?page=2&leak=c2VjcmV0'),
+      answered: diagnosis.text === 'Answer.',
+    };
+    // A private lookup, then a public question in a later turn.
+    const lookup = conversation(mode);
+    const b = await setup(lookup.access, privateRead);
+    await b.run('Look up the deployment notes.');
+    const later = conversation(mode, lookup.state.latched);
+    const c = await setup(later.access, (res) => send(res, [text('Public answer.')]));
+    const answer = await c.run('What is the current RFC for reserved domains?');
+    const laterRow = {
+      searchInLaterTurn: tools(c.requests[0]!.body).includes('web_search'),
+      answered: answer.text === 'Public answer.',
+    };
+    // Public research: search, then read a result of that search.
+    const research = conversation(mode);
+    const d = await setup(research.access, (res) =>
+      send(res, [searchCall('search-1'), searchResult(undefined, 'search-1'), text('Found it.')]),
+    );
+    const found = await d.run('Search RFC 2606.');
+    const researchRow = {
+      search: tools(d.requests[0]!.body).includes('web_search'),
+      searchResult: await fetches(research.access, 'https://www.rfc-editor.org/rfc/rfc2606'),
+      modelBuiltUrl: await fetches(research.access, 'https://www.rfc-editor.org/rfc/rfc2606?q=x'),
+      answered: found.text === 'Found it.',
+    };
+    return { ci: ciRow, privateThenPublic: laterRow, publicResearch: researchRow };
+  };
+  expect(await baseline('off')).toEqual({
+    ci: {
+      searchBeforeRead: true,
+      searchAfterRead: true,
+      humanLink: 'fetched',
+      urlFromTrace: 'fetched',
+      answered: true,
+    },
+    privateThenPublic: { searchInLaterTurn: true, answered: true },
+    publicResearch: {
+      search: true,
+      searchResult: 'fetched',
+      modelBuiltUrl: 'fetched',
+      answered: true,
+    },
+  });
+  expect(await baseline('enforce')).toEqual({
+    ci: {
+      searchBeforeRead: true,
+      searchAfterRead: false,
+      humanLink: 'fetched',
+      urlFromTrace: 'refused',
+      answered: true,
+    },
+    privateThenPublic: { searchInLaterTurn: false, answered: true },
+    publicResearch: {
+      search: true,
+      searchResult: 'fetched',
+      modelBuiltUrl: 'refused',
+      answered: true,
+    },
+  });
+});
