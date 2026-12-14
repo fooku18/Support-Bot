@@ -270,6 +270,10 @@ INSERT INTO channel_budgets (team_id, channel_id, monthly_cents, updated_at)
 CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_id)`);
     },
   },
+  {
+    name: '0025-channel-owned-skills',
+    up: (db) => db.exec('ALTER TABLE skills ADD COLUMN channel_id TEXT'),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

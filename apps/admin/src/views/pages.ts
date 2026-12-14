@@ -1864,7 +1864,7 @@ ${prompt}</textarea>
                 <div class="row-title">Reset this channel</div>
                 <div class="row-meta">
                   Turns the channel off and deletes its tools, instructions, model, webhooks,
-                  monthly budget and the assistant's memory of it. Admins only.
+                  skills, monthly budget and the assistant's memory of it. Admins only.
                 </div>
               </div>
               ${confirmButton(
@@ -1883,6 +1883,7 @@ function channelToolsTab(
   context: PageContext,
   workspacePath: string,
   base: string,
+  channelId: string,
   instances: ToolInstance[],
   view: ChannelToolsView,
 ): Raw {
@@ -1961,9 +1962,42 @@ function channelToolsTab(
             <div class="card-h">
               <h2>${icon('prompt')}Skills</h2>
               <p>
-                Reusable procedures the assistant can load with <code>load_skill</code>. Managed on
-                the workspace's <a href="${workspacePath}/skills">Skills</a> page.
+                Reusable procedures the assistant can load with <code>load_skill</code>. Workspace
+                skills are managed on the <a href="${workspacePath}/skills">Skills</a> page.
               </p>
+            </div>
+            <div class="card-b stack">
+              <div class="muted small">This channel's own skills</div>
+              ${
+                skills.owned.length === 0
+                  ? html`<p class="muted small">None yet.</p>`
+                  : html`<div class="list">
+                      ${skills.owned.map(
+                        (skill) =>
+                          html`<div class="row">
+                            <span class="row-main">
+                              <span class="row-title"
+                                ><a href="${workspacePath}/skills/${skill.id}">${skill.slug}</a>${
+                                  skill.enabled ? '' : html` <span class="badge">off</span>`
+                                }</span
+                              >
+                              <span class="row-meta">${skill.description}</span>
+                            </span>
+                          </div>`,
+                      )}
+                    </div>`
+              }
+              ${
+                canAssignSkills
+                  ? html`<div>
+                      <a
+                        class="button quiet"
+                        href="${workspacePath}/skills/new?channel=${channelId}"
+                        >${icon('plus')}New channel skill</a
+                      >
+                    </div>`
+                  : ''
+              }
             </div>
             ${
               skills.inherited.length === 0
@@ -1988,7 +2022,7 @@ function channelToolsTab(
             ${
               skillChoices.length === 0
                 ? skills.inherited.length === 0
-                  ? html`<p class="card-b muted small">No skills configured for this workspace.</p>`
+                  ? html`<p class="card-b muted small">No workspace skills to assign.</p>`
                   : ''
                 : canAssignSkills
                   ? html`<div class="choices">${skillChoices}</div>`
@@ -2021,7 +2055,7 @@ export function channelPage(
     tab === 'settings'
       ? channelSettingsTab(context, workspacePath, base, channel, view)
       : tab === 'tools'
-        ? channelToolsTab(context, workspacePath, base, instances, view)
+        ? channelToolsTab(context, workspacePath, base, channel.channelId, instances, view)
         : tab === 'webhooks'
           ? webhooksCard(context, base, view.webhooks ?? { rows: [], createdUrl: null })
           : schedulesCard(context, base, view.schedules ?? []);

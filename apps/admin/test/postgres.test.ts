@@ -271,6 +271,19 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(updatedSkill.skill.revision).toBe(2);
       await store.skills.remove(actor, teamId, skill.id, updatedSkill.skill.revision);
       expect((await peer.currentDocument())!.skills).toEqual([]);
+      const { skill: owned } = await store.skills.create(actor, teamId, {
+        slug: 'pg-channel-triage',
+        description: 'Channel triage checklist',
+        instructions: 'Check the channel runbook.',
+        channelId,
+      });
+      expect(await peer.skills.listChannelMappings(teamId)).toEqual([
+        { teamId, channelId, skillId: owned.id },
+      ]);
+      expect((await peer.currentDocument())!.skills.map((s) => s.slug)).toEqual([
+        'pg-channel-triage',
+      ]);
+      await store.skills.remove(actor, teamId, owned.id, owned.revision);
 
       await store.createAdmin(actor, 'operator', 'synthetic-hash');
       const admin = (await store.adminByName('operator'))!;

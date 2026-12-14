@@ -19,7 +19,10 @@ import {
 } from './compile.js';
 import { StoreError, type AdminStore } from './store.js';
 
+const CHANNEL_ID = /^[CG][A-Z0-9]{1,31}$/;
+
 export interface StoredSkill extends SkillRow {
+  channelId: string | null;
   revision: number;
   createdAt: number;
   updatedAt: number;
@@ -31,6 +34,7 @@ export interface ChannelSkillsView {
   fingerprint: string;
   skillIds: string[];
   inherited: Array<{ id: string; slug: string; description: string }>;
+  owned: Array<{ id: string; slug: string; description: string; enabled: boolean }>;
   selectable: Array<{ id: string; slug: string; description: string; enabled: boolean }>;
 }
 
@@ -43,6 +47,7 @@ function skillFromRow(row: Row): StoredSkill {
     instructions: String(row.instructions),
     scope: String(row.scope) as SkillScope,
     enabled: Number(row.enabled) === 1,
+    channelId: row.channel_id === null ? null : String(row.channel_id),
     revision: Number(row.revision),
     createdAt: Number(row.created_at),
     updatedAt: Number(row.updated_at),
@@ -52,6 +57,7 @@ function skillFromRow(row: Row): StoredSkill {
 }
 
 function auditDetail(skill: {
+  channelId: string | null;
   slug: string;
   description: string;
   instructions: string;
@@ -61,6 +67,7 @@ function auditDetail(skill: {
 }): Record<string, unknown> {
   return {
     slug: skill.slug,
+    ...(skill.channelId !== null ? { channelId: skill.channelId } : {}),
     scope: skill.scope,
     enabled: skill.enabled,
     ...(skill.revision !== undefined ? { revision: skill.revision } : {}),
@@ -108,10 +115,18 @@ export class SkillStore {
     const rows =
       teamId === undefined
         ? await this.db.all(
-            'SELECT team_id, channel_id, skill_id FROM channel_skills ORDER BY team_id, channel_id, skill_id',
+            `SELECT cs.team_id, cs.channel_id, cs.skill_id FROM channel_skills cs
+             JOIN skills s ON s.team_id = cs.team_id AND s.id = cs.skill_id WHERE s.channel_id IS NULL
+             UNION ALL SELECT team_id, channel_id, id FROM skills WHERE channel_id IS NOT NULL
+             ORDER BY team_id, channel_id, skill_id`,
           )
         : await this.db.all(
-            'SELECT team_id, channel_id, skill_id FROM channel_skills WHERE team_id = ? ORDER BY channel_id, skill_id',
+            `SELECT cs.team_id, cs.channel_id, cs.skill_id FROM channel_skills cs
+             JOIN skills s ON s.team_id = cs.team_id AND s.id = cs.skill_id
+             WHERE cs.team_id = ? AND s.channel_id IS NULL
+             UNION ALL SELECT team_id, channel_id, id FROM skills WHERE team_id = ? AND channel_id IS NOT NULL
+             ORDER BY channel_id, skill_id`,
+            teamId,
             teamId,
           );
     return rows.map((row) => ({
@@ -145,7 +160,18 @@ export class SkillStore {
     teamId: string,
     body: Record<string, unknown>,
   ): Promise<{ skill: StoredSkill; document: CompiledDocument }> {
-    checkAllowedFields(body, ['slug', 'description', 'instructions', 'scope', 'enabled']);
+    checkAllowedFields(body, [
+      'slug',
+      'description',
+      'instructions',
+      'scope',
+      'enabled',
+      'channelId',
+    ]);
+    const channelId = body.channelId ?? null;
+    if (channelId !== null && (typeof channelId !== 'string' || !CHANNEL_ID.test(channelId))) {
+      throw new StoreError('channelId must be a channel ID', 400);
+    }
     let slug: string;
     let description: string;
     let instructions: string;
@@ -156,6 +182,9 @@ export class SkillStore {
       description = normalizeSkillDescription(body.description);
       instructions = normalizeSkillInstructions(body.instructions);
       scope = body.scope === undefined ? 'selected_channels' : normalizeSkillScope(body.scope);
+      if (channelId !== null && scope !== 'selected_channels') {
+        throw new SkillError('a channel skill applies only to its own channel');
+      }
       if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
         throw new SkillError('enabled must be a boolean');
       }
@@ -170,10 +199,13 @@ export class SkillStore {
         actor,
         'skill.create',
         `${teamId}/${id}`,
-        auditDetail({ slug, description, instructions, scope, enabled, revision: 1 }),
+        auditDetail({ channelId, slug, description, instructions, scope, enabled, revision: 1 }),
         async () => {
           if (!(await this.db.installation(teamId))) {
             throw new StoreError('workspace not found', 404);
+          }
+          if (channelId !== null && !(await this.db.channel(teamId, channelId))) {
+            throw new StoreError('channel not found', 404);
           }
           const existingCount = await this.db.get(
             'SELECT COUNT(*) AS count FROM skills WHERE team_id = ?',
@@ -198,11 +230,12 @@ export class SkillStore {
           }
           await this.db.run(
             `INSERT INTO skills (
-              id, team_id, slug, description, instructions, scope, enabled, revision,
+              id, team_id, channel_id, slug, description, instructions, scope, enabled, revision,
               created_at, updated_at, created_by, updated_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
             id,
             teamId,
+            channelId,
             slug,
             description,
             instructions,
@@ -256,6 +289,9 @@ export class SkillStore {
           if (body.instructions !== undefined)
             instructions = normalizeSkillInstructions(body.instructions);
           if (body.scope !== undefined) scope = normalizeSkillScope(body.scope);
+          if (current.channelId !== null && scope !== 'selected_channels') {
+            throw new SkillError('a channel skill applies only to its own channel');
+          }
           if (body.enabled !== undefined) {
             if (typeof body.enabled !== 'boolean') {
               throw new SkillError('enabled must be a boolean');
@@ -322,6 +358,7 @@ export class SkillStore {
             Object.assign(
               detail,
               auditDetail({
+                channelId: current.channelId,
                 slug,
                 description,
                 instructions,
@@ -375,13 +412,17 @@ export class SkillStore {
       if (!(await this.db.channel(teamId, channelId))) {
         throw new StoreError('channel not found', 404);
       }
-      const workspaceSkills = await this.list(teamId);
+      const all = await this.list(teamId);
+      const workspaceSkills = all.filter((skill) => skill.channelId === null);
       const assignedRows = await this.db.all(
         'SELECT skill_id FROM channel_skills WHERE team_id = ? AND channel_id = ? ORDER BY skill_id',
         teamId,
         channelId,
       );
-      const assignedSet = new Set(assignedRows.map((row) => String(row.skill_id)));
+      const workspaceIds = new Set(workspaceSkills.map((skill) => skill.id));
+      const assignedSet = new Set(
+        assignedRows.map((row) => String(row.skill_id)).filter((id) => workspaceIds.has(id)),
+      );
       const skillIds = [...assignedSet].sort();
       // Deliberately omits `revision` so description/body edits do not cause
       // spurious 409s on open channel forms.
@@ -405,7 +446,15 @@ export class SkillStore {
           description: skill.description,
           enabled: skill.enabled,
         }));
-      return { fingerprint, skillIds, inherited, selectable };
+      const owned = all
+        .filter((skill) => skill.channelId === channelId)
+        .map((skill) => ({
+          id: skill.id,
+          slug: skill.slug,
+          description: skill.description,
+          enabled: skill.enabled,
+        }));
+      return { fingerprint, skillIds, inherited, owned, selectable };
     });
   }
 
@@ -445,6 +494,9 @@ export class SkillStore {
           if (!skill) {
             throw new StoreError('selected skill does not belong to this workspace', 400);
           }
+          if (skill.channelId !== null) {
+            throw new StoreError(`skill "${skill.slug}" belongs to one channel`, 400);
+          }
           if (skill.scope === 'all_channels') {
             throw new StoreError(
               `skill "${skill.slug}" applies to all channels and cannot be assigned per channel`,
@@ -456,7 +508,10 @@ export class SkillStore {
           }
         }
         const enabledSelected = sortedIds.filter((id) => byId.get(id)?.enabled);
-        const totalActive = current.inherited.length + enabledSelected.length;
+        const totalActive =
+          current.inherited.length +
+          current.owned.filter((skill) => skill.enabled).length +
+          enabledSelected.length;
         if (totalActive > MAX_CHANNEL_SKILLS) {
           throw new StoreError(
             `channel would have ${totalActive} active skills; at most ${MAX_CHANNEL_SKILLS} are allowed`,

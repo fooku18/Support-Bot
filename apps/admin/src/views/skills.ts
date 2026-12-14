@@ -6,7 +6,7 @@ import {
   type SkillScope,
 } from '../generated/skills.js';
 import type { StoredSkill } from '../skills-store.js';
-import type { Installation } from '../store.js';
+import type { Channel, Installation } from '../store.js';
 import {
   confirmButton,
   csrfField,
@@ -27,16 +27,19 @@ export function skillsPage(
   skills: StoredSkill[],
   channelCounts: Map<string, number>,
   isAdmin: boolean,
+  channelNames: Map<string, string>,
 ): string {
   const base = `/workspaces/${installation.teamId}/skills`;
   const rows = skills.map((skill) => {
     const count = channelCounts.get(skill.id) ?? 0;
     const scopeText =
-      skill.scope === 'all_channels'
-        ? 'All channels'
-        : count === 1
-          ? '1 channel'
-          : `${count} channels`;
+      skill.channelId !== null
+        ? `#${channelNames.get(skill.channelId) ?? skill.channelId} only`
+        : skill.scope === 'all_channels'
+          ? 'All channels'
+          : count === 1
+            ? '1 channel'
+            : `${count} channels`;
     return html`<div class="row">
       <span class="row-ic">${icon('prompt')}</span>
       <div class="row-main">
@@ -144,7 +147,7 @@ export function skillFormPage(
   context: PageContext,
   installation: Installation,
   skill: StoredSkill | null,
-  isAdmin: boolean,
+  canEdit: boolean,
   draft?: {
     slug?: string;
     description?: string;
@@ -153,8 +156,14 @@ export function skillFormPage(
     enabled?: boolean;
     expectedRevision?: number | string;
   },
+  channel: Channel | null = null,
 ): string {
   const base = `/workspaces/${installation.teamId}/skills`;
+  const channelName = channel === null ? '' : `#${channel.name || channel.channelId}`;
+  const cancel =
+    channel === null
+      ? base
+      : `/workspaces/${installation.teamId}/channels/${channel.channelId}/tools`;
   const slug = draft?.slug ?? skill?.slug ?? '';
   const description = draft?.description ?? skill?.description ?? '';
   const instructions = draft?.instructions ?? skill?.instructions ?? '';
@@ -171,7 +180,7 @@ export function skillFormPage(
     ],
   };
 
-  if (!isAdmin && skill !== null) {
+  if (!canEdit && skill !== null) {
     return page(
       heading,
       context,
@@ -179,8 +188,14 @@ export function skillFormPage(
         <div class="card-h">
           <h2>${skill.slug}</h2>
           <p>
-            ${skill.scope === 'all_channels' ? 'All channels' : 'Selected channels'} ·
-            ${skill.enabled ? 'On' : 'Off'} · Updated ${time(skill.updatedAt)}
+            ${
+              channel !== null
+                ? `${channelName} only`
+                : skill.scope === 'all_channels'
+                  ? 'All channels'
+                  : 'Selected channels'
+            }
+            · ${skill.enabled ? 'On' : 'Off'} · Updated ${time(skill.updatedAt)}
           </p>
         </div>
         <div class="card-b stack">
@@ -211,6 +226,11 @@ export function skillFormPage(
         </div>
         <div class="card-b stack">
           ${csrfField(context.csrf)}
+          ${
+            skill === null && channel !== null
+              ? html`<input type="hidden" name="channelId" value="${channel.channelId}" />`
+              : ''
+          }
           ${
             skill === null
               ? ''
@@ -261,22 +281,32 @@ ${instructions}</textarea>
             Markdown procedures returned by <code>load_skill</code>. Up to
             ${MAX_SKILL_INSTRUCTIONS_CHARS} characters.
           </p>
-          <label class="field"
-            >Scope
-            <select name="scope">
-              <option value="selected_channels" ${scope === 'selected_channels' ? 'selected' : ''}>
-                Selected channels
-              </option>
-              <option value="all_channels" ${scope === 'all_channels' ? 'selected' : ''}>
-                All channels in this workspace
-              </option>
-            </select>
-          </label>
-          <p class="muted small">
-            Switching to <strong>All channels</strong> clears individual channel selections and
-            applies to every enabled channel. Editing an all-channels skill rotates active threads
-            across the workspace.
-          </p>
+          ${
+            channel !== null
+              ? html`<p>
+                  Belongs to <strong>${channelName}</strong>: active only there, and members of that
+                  channel can edit it.
+                </p>`
+              : html`<label class="field"
+                    >Scope
+                    <select name="scope">
+                      <option
+                        value="selected_channels"
+                        ${scope === 'selected_channels' ? 'selected' : ''}
+                      >
+                        Selected channels
+                      </option>
+                      <option value="all_channels" ${scope === 'all_channels' ? 'selected' : ''}>
+                        All channels in this workspace
+                      </option>
+                    </select>
+                  </label>
+                  <p class="muted small">
+                    Switching to <strong>All channels</strong> clears individual channel selections
+                    and applies to every enabled channel. Editing an all-channels skill rotates
+                    active threads across the workspace.
+                  </p>`
+          }
           <div class="choice">
             <input type="hidden" name="enabled" value="false" />
             <input
@@ -295,7 +325,7 @@ ${instructions}</textarea>
           </div>
         </div>
         <div class="card-f">
-          <a class="button quiet" href="${base}">Cancel</a>
+          <a class="button quiet" href="${cancel}">Cancel</a>
           <button type="submit">
             ${icon('save')}${skill === null ? 'Create skill' : 'Save skill'}
           </button>
@@ -309,7 +339,11 @@ ${instructions}</textarea>
                 <div class="row-main">
                   <div class="row-title">Delete this skill</div>
                   <div class="row-meta">
-                    Removes the skill and all of its channel assignments immediately.
+                    ${
+                      channel === null
+                        ? 'Removes the skill and all of its channel assignments immediately.'
+                        : `Removes the skill from ${channelName} immediately.`
+                    }
                   </div>
                 </div>
                 ${confirmButton(
