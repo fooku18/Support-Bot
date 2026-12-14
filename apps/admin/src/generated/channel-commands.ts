@@ -2,7 +2,6 @@
 /** exact, deterministic commands; shared by intake and history filtering. */
 export type ChannelCommand =
   | { kind: 'capabilities' }
-  | { kind: 'help' }
   | { kind: 'configure' }
   | { kind: 'invalid' }
   | { kind: 'list'; page: number }
@@ -63,9 +62,9 @@ export function classifyChannelCommand(text: string, botUserId: string): Channel
   const mention = /^\s*<@([A-Z0-9]+)>\s*([\s\S]*)$/.exec(text);
   if (!mention || mention[1] !== botUserId) return null;
   const input = withoutTrailingAttribution(mention[2]!);
-  if (/^(?:help|what can you do here)\??\s*$/i.test(input)) return { kind: 'capabilities' };
+  if (/^(?:!help|(?:help|what can you do here)\??)\s*$/i.test(input))
+    return { kind: 'capabilities' };
   if (!input.startsWith('!')) return null;
-  if (/^!help\s*$/i.test(input)) return { kind: 'help' };
   if (/^!config\s*$/i.test(input)) return { kind: 'configure' };
   // One separator only: the remainder is a literal draft; a blank tail is an empty draft.
   const feedback = /^!feedback(?:[ \t\n]([\s\S]*))?$/i.exec(input);
@@ -180,4 +179,18 @@ export function isChannelMemorySnapshot(value: unknown): value is ChannelMemoryS
  */
 export interface CommandReceiptTable {
   rows: Array<[string, string, string]>;
+}
+
+/**
+ * The help reply's parts, which the adapter formats. `tools` and `missing` are
+ * display names (MCP server labels are admin-entered text), `settingsUrl` the
+ * channel's Tools tab when the settings service knows its public URL.
+ *
+ * @public
+ */
+export interface CommandReceiptHelp {
+  tools: string[];
+  missing: string[];
+  examples: string[];
+  settingsUrl?: string;
 }

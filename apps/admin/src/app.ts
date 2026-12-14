@@ -3,7 +3,12 @@ import { internalMcp, mcpApi } from './mcp-api.js';
 import { skillApi } from './skills-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { SKILL_WRITE_BODY_BYTES, SkillError } from './generated/skills.js';
-import { ChannelCommands, FEEDBACK_EXPIRED, type CommandSource } from './channel-commands.js';
+import {
+  ChannelCommands,
+  channelToolsUrl,
+  FEEDBACK_EXPIRED,
+  type CommandSource,
+} from './channel-commands.js';
 /**
  * HTTP surface of the admin service (plain `node:http`):
  *
@@ -368,7 +373,7 @@ export function createApp(deps: AppDeps): AdminApp {
     return {
       outcome: 'enabled',
       ...(config.publicUrl
-        ? { settingsUrl: `${config.publicUrl}/workspaces/${teamId}/channels/${channelId}/tools` }
+        ? { settingsUrl: channelToolsUrl(config.publicUrl, teamId, channelId) }
         : {}),
     };
   };
@@ -712,7 +717,12 @@ export function createApp(deps: AppDeps): AdminApp {
 
   // -- internal API ----------------------------------------------------------
 
-  const commands = new ChannelCommands(store, () => config.models?.keys ?? null);
+  const commands = new ChannelCommands(
+    store,
+    () => config.models?.keys ?? null,
+    Date.now,
+    config.publicUrl,
+  );
 
   const internal = async (req: Request, res: ServerResponse): Promise<void> => {
     if (

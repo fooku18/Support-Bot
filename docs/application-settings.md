@@ -116,7 +116,7 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    instructions you edited are kept. Check it and save again. A change on
    the other tab does not block a Save. Only the tools you changed are
    written, so a tool someone assigned meanwhile stays.
-5. Mention the bot in the channel. `@Support Agent help` lists available and missing tools. A settings admin can assign a ready connection on the channel’s **Tools** tab in the settings console.
+5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection.
 
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that

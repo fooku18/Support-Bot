@@ -3,12 +3,19 @@ import {
   classifyChannelCommand,
   isThreadCommand,
   COMMAND_RECEIPT_TYPE,
+  type CommandReceiptHelp,
   type CommandReceiptTable,
 } from './generated/channel-commands.js';
 import type { Installation, InstallationLookup } from './installations.js';
 import type { MentionEvent } from './intake.js';
 import type { EnvelopeArgs, JoinEvent } from './receiver.js';
-import { fetchRepliesPage, openView, postEphemeral, SlackPostError } from './slackclient.js';
+import {
+  fetchRepliesPage,
+  mrkdwnEscape,
+  openView,
+  postEphemeral,
+  SlackPostError,
+} from './slackclient.js';
 
 export const CONFIGURE_ACTION = 'support_agent_configure_channel';
 export const CONFIGURE_CALLBACK = 'support_agent_channel_settings';
@@ -38,6 +45,7 @@ interface Receipt {
   threadTs: string;
   body: string;
   table?: CommandReceiptTable;
+  help?: CommandReceiptHelp;
   reconcile: boolean;
   lease: string;
 }
@@ -85,6 +93,7 @@ export function splitPrompt(text: string): [string, string] {
   return [text.slice(0, split), text.slice(split)];
 }
 const plain = (text: string) => ({ type: 'plain_text' as const, text, emoji: false });
+const mrkdwn = (text: string) => ({ type: 'mrkdwn' as const, text });
 const AUTO_REPLIES_OPTION = {
   text: plain('Answer clear follow-ups in threads I was mentioned in'),
   // Slack limits an option description to 150 characters (views.open
@@ -674,7 +683,11 @@ export class ChannelCommandHandler {
       const result = await receiptSlack.webClient.chat.postMessage({
         channel: receipt.channelId,
         thread_ts: receipt.threadTs,
-        text: receipt.table ? receipt.body : 'Channel command receipt.',
+        text: receipt.help
+          ? 'What I can do in this channel'
+          : receipt.table
+            ? receipt.body
+            : 'Channel command receipt.',
         blocks: receiptBlocks(receipt),
         parse: 'none',
         link_names: false,
@@ -720,8 +733,58 @@ function joinMessage(
   ].join('\n');
 }
 
+function toolSections(tools: string[]) {
+  const texts = ['*Tools here*\n'];
+  for (const label of tools.map(mrkdwnEscape)) {
+    const last = texts.length - 1;
+    const joined = texts[last]!.endsWith('\n') ? texts[last] + label : `${texts[last]} · ${label}`;
+    if (joined.length <= 3000) texts[last] = joined;
+    else texts.push(label);
+  }
+  if (!tools.length) texts[0] += '_None yet._';
+  return texts.map((text) => ({ type: 'section', text: mrkdwn(text) }));
+}
+
+function helpBlocks(help: CommandReceiptHelp) {
+  const settings = help.settingsUrl
+    ? `<${mrkdwnEscape(help.settingsUrl)}|channel settings>`
+    : 'channel settings';
+  return [
+    {
+      type: 'section',
+      text: mrkdwn(
+        '*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
+      ),
+    },
+    ...toolSections(help.tools),
+    ...(help.missing.length
+      ? [
+          {
+            type: 'section',
+            text: mrkdwn(
+              `*Not available here*\n${help.missing.map(mrkdwnEscape).join(' · ')}\nAssign a ready connection on the Tools tab in the ${settings}.`,
+            ),
+          },
+        ]
+      : []),
+    {
+      type: 'section',
+      text: mrkdwn(`*Try asking*\n${help.examples.map((q) => `• ${mrkdwnEscape(q)}`).join('\n')}`),
+    },
+    {
+      type: 'context',
+      elements: [
+        mrkdwn(
+          '`!config` channel settings · `!feedback` · `!memory` channel notes · in a thread: `!mute` `!unmute` `!restart` `!fork &lt;prompt&gt;`',
+        ),
+      ],
+    },
+  ];
+}
+
 /** raw_text cells keep saved notes literal, including Slack markup and mentions. */
-export function receiptBlocks(receipt: Pick<Receipt, 'body' | 'table'>) {
+export function receiptBlocks(receipt: Pick<Receipt, 'body' | 'table' | 'help'>) {
+  if (receipt.help) return helpBlocks(receipt.help);
   const heading = { type: 'section', text: plain(receipt.body) };
   if (!receipt.table?.rows.length) return [heading];
   return [

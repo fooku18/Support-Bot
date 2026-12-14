@@ -1,10 +1,14 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminStore } from '../src/store.js';
 import { ChannelCommands } from '../src/channel-commands.js';
-import { classifyChannelCommand, isThreadCommand } from '../src/generated/channel-commands.js';
+import {
+  CHANNEL_COMMAND_HELP,
+  classifyChannelCommand,
+  isThreadCommand,
+} from '../src/generated/channel-commands.js';
 const stores: AdminStore[] = [];
 afterEach(async () => {
   await Promise.all(stores.splice(0).map((store) => store.close()));
@@ -33,6 +37,7 @@ async function setup(dbPath = ':memory:') {
     store,
     () => ['sonnet', 'opus'],
     () => now,
+    'https://settings.example.com',
   );
   let sequence = 0;
   const source = (text: string) => ({
@@ -214,16 +219,27 @@ describe('channel command grammar', () => {
     expect(classify(`!mute${spaces}*Sent using* <@UAPP> x`)).toEqual({ kind: 'invalid' });
     expect(classify(`!mute${spaces}*Sent using* <@UAPP>`)).toEqual({ kind: 'mute' });
   });
-  it('answers both help questions from the current channel assignment', async () => {
+  it('answers all three help commands with one reply from the current channel assignment', async () => {
     const { commands, source, store } = await setup();
     await commands.execute(source('help'));
     const first = (await commands.claimReceipt())!;
+    expect(first.body).not.toMatch(/^Committed/);
     expect(first.body).toContain('chart');
-    expect(first.body).toMatch(/unavailable here: .*Web search/i);
-    expect(first.body).toContain(
-      "Ask a settings admin to assign a ready tool on this channel's Tools tab in the settings console.",
-    );
+    expect(first.body).toContain('Tools here: none yet.');
+    expect(first.body).toMatch(/not available here: .*Web search/i);
+    expect(first.body).toContain('!config');
+    expect(first.help).toMatchObject({
+      tools: [],
+      missing: expect.arrayContaining(['Web search', 'GitLab']),
+      settingsUrl: 'https://settings.example.com/workspaces/T1/channels/C1/tools',
+    });
+    expect(first.help!.examples).toHaveLength(2);
     await commands.reportReceipt(first.id, first.lease, 'delivered', '1792940000.123456');
+    await commands.execute(source('!help'));
+    const bang = (await commands.claimReceipt())!;
+    expect(bang.body).toBe(first.body);
+    expect(bang.help).toEqual(first.help);
+    await commands.reportReceipt(bang.id, bang.lease, 'delivered', '1792940000.123457');
     const { instance } = await store.createToolInstance('test', 'T1', {
       kind: 'webSearch',
       label: 'Search',
@@ -231,11 +247,43 @@ describe('channel command grammar', () => {
     await store.assignTool('test', 'T1', 'C1', 'webSearch', instance.id);
     await commands.execute(source('what can you do here?'));
     const second = (await commands.claimReceipt())!;
-    expect(second.body).toContain('Web search');
+    expect(second.body).toContain('Tools here: Web search.');
     expect(second.body).toContain('official docs');
-    expect(second.body).toMatch(/unavailable here: .*GitLab/i);
-    expect(second.body).not.toMatch(/unavailable here: .*Web search/i);
+    expect(second.body).toMatch(/not available here: .*GitLab/i);
+    expect(second.body).not.toMatch(/not available here: .*Web search/i);
+    expect(second.help!.tools).toEqual(['Web search']);
+    expect(second.help!.examples[0]).toContain('official docs');
     expect(classifyChannelCommand('<@UBOT> help me debug this', 'UBOT')).toBeNull();
+  });
+  it('lists ready MCP servers by label and leaves out unready ones', async () => {
+    const { commands, source, store } = await setup();
+    const document = (await store.currentDocument())!;
+    vi.spyOn(store, 'currentDocument').mockResolvedValue({
+      ...document,
+      toolAssignments: [
+        {
+          teamId: 'T1',
+          channelId: 'C1',
+          tools: [],
+          mcpServers: [
+            { label: 'Data <warehouse>', ready: true },
+            { label: 'Broken', ready: false },
+          ],
+        },
+      ],
+    } as unknown as typeof document);
+    await commands.execute(source('help'));
+    const receipt = (await commands.claimReceipt())!;
+    expect(receipt.help!.tools).toEqual(['Data <warehouse>']);
+    expect(receipt.body).toContain('Tools here: Data <warehouse>.');
+    expect(receipt.body).not.toContain('Broken');
+  });
+  it('keeps the full command syntax for invalid commands, without a Committed line', async () => {
+    const { commands, source } = await setup();
+    await commands.execute(source('!nope'));
+    const receipt = (await commands.claimReceipt())!;
+    expect(receipt.body).toBe(CHANNEL_COMMAND_HELP);
+    expect(receipt.help).toBeUndefined();
   });
   it('only reserves direct bot-leading commands; recognizes malformed/unknown commands without inference', () => {
     for (const text of [

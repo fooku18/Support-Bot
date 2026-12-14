@@ -2,7 +2,8 @@
 
 Mention Support Agent directly at the start of a message, then use a command:
 
-- `@Support Agent !help`
+- `@Support Agent !help`, `@Support Agent help` or `@Support Agent what can you do here?`
+  (see [help](#channel-capability-help))
 - `@Support Agent !config`
 - `@Support Agent !feedback` or `@Support Agent !feedback <text>` (see
   [feedback](#feedback))
@@ -310,4 +311,11 @@ pinned run evidence, prompt audits or backups. This is not secure erasure.
 
 # Channel capability help
 
-Mention the bot with `help` or `what can you do here?` to see this channel’s tools and example questions. Use `!help` for command syntax.
+`!help`, `help` and `what can you do here?` give the same formatted reply:
+the channel's ready tools (built-in tools and MCP servers, by label), the
+built-in tools that are not assigned or not ready here, with a link to the
+channel's **Tools** tab (when `ADMIN_PUBLIC_URL` is set), up to three example
+questions and a short command list. MCP server labels are escaped, so they
+cannot mention anyone or use Slack's `<…>` link markup; formatting characters
+(`*`, `_`, `` ` ``) and bare URLs in a label still format or link that label. An unknown or invalid `!` command returns the full command
+syntax as plain text.
