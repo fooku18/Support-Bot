@@ -66,17 +66,31 @@ const PEM_MARKER_MAX = 96;
 const BOT_MARKER_LINE =
   /^(?:<!-- support-agent:(?:start|end) -->|<!-- support-agent:publication:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} -->|\[task:[0-9a-f]{32,64}\])$/;
 
-/** The agent's marker lines among the whole lines of a withheld span, each after a line break. */
-function botMarkerLines(span: string): string {
+/**
+ * The agent's marker lines among the whole lines of a withheld span, each
+ * after a line break. Marker lines keep their adjacency: where other lines
+ * separate two of them, an empty line still does, so a footer the original
+ * splits stays split. With `closed`, the span's last line holds its END
+ * marker and the text after the span goes on that line; when a marker line
+ * came back, the withheld marker stands in for that line.
+ */
+function botMarkerLines(span: string, closed: boolean): string {
   // The first piece starts at the BEGIN marker, so it is never a whole line;
-  // the last is one only when the span runs to the end of the text.
-  return span
-    .split('\n')
-    .slice(1)
-    .map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
-    .filter((line) => BOT_MARKER_LINE.test(line))
-    .map((line) => `\n${line}`)
-    .join('');
+  // it stays the withheld marker's line.
+  const lines = span.split('\n').slice(1);
+  const last = closed ? lines.pop() : undefined;
+  let out = '';
+  let gap = false;
+  for (const piece of lines) {
+    const line = piece.endsWith('\r') ? piece.slice(0, -1) : piece;
+    if (!BOT_MARKER_LINE.test(line)) {
+      gap = out !== '';
+      continue;
+    }
+    out += gap ? `\n\n${line}` : `\n${line}`;
+    gap = false;
+  }
+  return out !== '' && last !== undefined ? `${out}\n${PRIVATE_KEY_WITHHELD}` : out;
 }
 
 /**
@@ -100,7 +114,8 @@ export function withholdPrivateKeys(text: string, options: { botMarkers?: boolea
     const closed = end.exec(text);
     const stop = closed === null ? text.length : closed.index + closed[0].length;
     out += text.slice(cursor, opened.index) + PRIVATE_KEY_WITHHELD;
-    if (options.botMarkers === true) out += botMarkerLines(text.slice(opened.index, stop));
+    if (options.botMarkers === true)
+      out += botMarkerLines(text.slice(opened.index, stop), closed !== null);
     if (closed === null) return out;
     cursor = stop;
   }

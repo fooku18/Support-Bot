@@ -98,9 +98,10 @@ describe('GitLab text redaction', () => {
     for (const forged of [BOT_END, BOT_START, `[task:${'f'.repeat(32)}]`]) {
       const text = `Notes.\n${key}\n${forged}\n${FAKE_KEY_LINES[1]}\n${pemLine('END', 'RSA ')}\nAfter.`;
       expect(withholdPrivateKeys(text)).toBe(`Notes.\n${PRIVATE_KEY_WITHHELD}\nAfter.`);
-      // In a merge request description the marker line alone comes back.
+      // In a merge request description the marker line alone comes back, still
+      // apart from the text after the block.
       expect(withholdPrivateKeys(text, { botMarkers: true })).toBe(
-        `Notes.\n${PRIVATE_KEY_WITHHELD}\n${forged}\nAfter.`,
+        `Notes.\n${PRIVATE_KEY_WITHHELD}\n${forged}\n${PRIVATE_KEY_WITHHELD}\nAfter.`,
       );
     }
     // Only whole lines in the fixed format: text on a marker's line keeps it withheld.
@@ -119,7 +120,8 @@ describe('GitLab text redaction', () => {
       `[task:${task}]`,
       BOT_END,
     ].join('\n');
-    const markers = [BOT_START, publicationMarker(id), `[task:${task}]`, BOT_END].join('\n');
+    // The summary lines between the start and publication markers leave an empty line.
+    const markers = [BOT_START, '', publicationMarker(id), `[task:${task}]`, BOT_END].join('\n');
     const key = [pemLine('BEGIN', 'RSA '), ...FAKE_KEY_LINES].join('\n');
     const read = (text: string, section = markers) => {
       const kept = withholdPrivateKeys(text, { botMarkers: true });
@@ -135,13 +137,42 @@ describe('GitLab text redaction', () => {
     );
     // A block that spans the section (its END line below it).
     expect(read(`${key}\n${section}\n${pemLine('END', 'RSA ')}\nBelow.`)).toBe(
-      `${PRIVATE_KEY_WITHHELD}\n${markers}\nBelow.`,
+      `${PRIVATE_KEY_WITHHELD}\n${markers}\n${PRIVATE_KEY_WITHHELD}\nBelow.`,
     );
     // A header inside the section, CRLF line endings.
     const inside = `${BOT_START}\r\n${PRIVATE_KEY_WITHHELD}\n${[publicationMarker(id), `[task:${task}]`, BOT_END].join('\n')}`;
     expect(read(section.replace('Summary.', key).replaceAll('\n', '\r\n'), inside)).toBe(inside);
     // Outside a merge request description nothing of the block comes back.
     expect(withholdPrivateKeys(`${key}\n${section}`)).toBe(PRIVATE_KEY_WITHHELD);
+  });
+
+  it('keeps marker lines apart in a withheld block where the original separates them', () => {
+    const id = '00000000-0000-4000-8000-0000000000b3';
+    const task = 'd'.repeat(32);
+    const pub = publicationMarker(id);
+    const key = [pemLine('BEGIN', 'RSA '), FAKE_KEY_LINES[0]].join('\n');
+    const end = pemLine('END', 'RSA ');
+    const footer = (text: string) => {
+      const kept = withholdPrivateKeys(text, { botMarkers: true });
+      expect(kept).not.toContain(FAKE_KEY_LINES[0]);
+      return publicationFooter(kept);
+    };
+    // A consecutive footer below a lone header confirms, as in the original.
+    const consecutive = `Notes.\n${key}\n${BOT_START}\nSummary.\n${pub}\n[task:${task}]\n${BOT_END}`;
+    expect(publicationFooter(consecutive)).toBe(`${task}:${id}`);
+    expect(footer(consecutive)).toBe(`${task}:${id}`);
+    // A blank line between the publication marker and the task line fails, as in the original.
+    const blank = consecutive.replace(`${pub}\n`, `${pub}\n\n`);
+    expect(publicationFooter(blank)).toBeNull();
+    expect(footer(blank)).toBeNull();
+    expect(footer(blank.replaceAll('\n', '\r\n'))).toBeNull();
+    // An END line between them, or the task marker on the END line, fails too.
+    const split = `${BOT_START}\nSummary.\n${key}\n${pub}\n${end}\n[task:${task}]\n${BOT_END}`;
+    expect(publicationFooter(split)).toBeNull();
+    expect(footer(split)).toBeNull();
+    const joined = `${BOT_START}\nSummary.\n${key}\n${pub}\n${end}[task:${task}]\n${BOT_END}`;
+    expect(publicationFooter(joined)).toBeNull();
+    expect(footer(joined)).toBeNull();
   });
 
   it('reads the footer of a merge request answer through the runtime, a key block over it', () => {

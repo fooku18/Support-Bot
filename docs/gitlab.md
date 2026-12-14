@@ -100,10 +100,13 @@ merge request description, the agent's own marker lines inside a withheld
 block come back right after `[private key withheld]`, each alone on its
 line: only whole lines in their fixed format (`<!-- support-agent:start -->`,
 `<!-- support-agent:publication:<uuid> -->`, `[task:<32 to 64 hex>]`,
-`<!-- support-agent:end -->`), never the text between or after them. So a
-person's key header without an `END` line above the agent's section never
-hides its task ownership and publication footer, and a marker a person
-writes into a key block brings back nothing but itself.
+`<!-- support-agent:end -->`), never the text between or after them. Where
+other lines separated two marker lines, an empty line still does, and a
+block's `END` line comes back as `[private key withheld]` once a marker line
+came back, so markers adjacent in the redacted text were adjacent in the
+original. So a person's key header without an `END` line above the agent's
+section never hides its task ownership and publication footer, and a marker
+a person writes into a key block brings back nothing but itself.
 In a job trace the runtime follows the blocks over
 the whole stream, so the retained head or tail never shows key material
 from a block whose `BEGIN` or `END` line it cut off. It finds the markers
