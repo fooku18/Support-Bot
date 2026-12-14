@@ -57,6 +57,23 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** At the confirmed time the assistant posts the answer in the thread, with any mention the requester asked for; after `stop` nothing is posted.
 - **Boundaries.** Recurring runs are at least an hour apart and end after 7 days (at most 30 with an end date) or 50 runs. No listing, pausing or editing of pending follow-ups; `stop` cancels all of a thread's. A follow-up not admitted within an hour of its time is skipped without a notice; a recurring one moves on to its next run, and a revoked origin or authorization ends it. Whom a follow-up mentions is the model's choice: T3 checks only that the firing prompt carries the requester's mention, and no automated check proves a real model mentions the requester only when asked (a live check on 2026-12-08 mentioned the requester with and without "tag me", never the bot).
 
+### Attach files to a request
+
+- **Ask.** Ask about a screenshot, a CSV export, a JSON or log snippet or another file attached to the request or to an earlier message of the thread.
+- **Variants.** Uploaded files and Slack snippets; text with a leading byte order mark; a file the model cannot get (a PDF, a video, an external file, an empty or non-UTF-8 file, an image whose bytes are not its type); files past the token budget of one request or the task's 20 files or 20 MB; a request whose every file was skipped; a mention with files while a run is working.
+- **Entry point.** A mention, an automatic reply or an automatic new thread with files in a channel where the bot answers.
+- **Source of truth.** [Slack inputs and their limits](slack-files.md#limits) · [Thread context](slack-tool.md#thread-context) · [Runtime attachments](native-answer.md#attachments).
+- **Prerequisites.** Native inputs configured for the agent. T4 uses the registered test sender, test channel, and [stub suite prerequisites](testing.md#t4).
+- **Checks.** T1 `apps/agent/test/domain/thread-inputs.test.ts` covers eligibility, the strict transport check, the selection order and every limit, also for a restarted conversation; `apps/agent/test/runtime/context-budget.test.ts` fits a full attachment budget beside the sandbox instructions, a large tool set and full repository rules; `apps/slack/test/native-agents.test.ts` forwards every attachment on a mention, an automatic reply and a new thread and refuses malformed lists. T3 `application` reads every text format and image, a JSON snippet and a byte-order-marked CSV, answers a PDF-only request with the skip note, skips a non-UTF-8 CSV, a broken image, an unreadable download, an over-budget file and a file past the task's limits, and keeps a mention with files from steering. T4 reads a CSV and a JSON file and answers a request that also carries a PDF (the stub model does not see the skip note; T3 checks it).
+
+  ```sh
+  npm run test:native:live -- --instance-dir /absolute/test-instance \
+    --scenario tests/live/scenarios/stub/files.json --run --switch-mode
+  ```
+
+- **Observable success.** The answer uses the readable files and names any skipped file with its reason; no request gets a refusal because of a file.
+- **Boundaries.** Try again, answer again and a routed coding run read the request text again, so their model does not hear about skipped files. Mastra Memory keeps the bytes sent, so later turns see the files of earlier turns until the context budget drops them.
+
 ### Correct a running request
 
 - **Ask.** Tell the assistant something while it is still working, for example a correction, without stopping it.

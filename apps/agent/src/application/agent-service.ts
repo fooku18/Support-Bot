@@ -37,14 +37,17 @@ import { SLACK_READ_TS, type SlackThreadContext } from '../contracts/slack-messa
 import { ACTION_TOKEN_SHAPE } from '../integrations/slack/slack-api-adapter.js';
 import { createActionTokenMemory } from './action-tokens.js';
 import {
-  nativeInputFiles,
+  ineligibleInput,
+  nativeInputDescriptors,
   NATIVE_INPUT_VERSION,
-  NATIVE_INPUT_COUNT,
-  NATIVE_INPUT_BYTES,
-  type NativeInputIdentity,
   type NativeInputReceipt,
 } from '../domain/files/native-inputs.js';
-import { skippedInput, threadInputs, withSkippedInputs } from '../domain/files/thread-inputs.js';
+import {
+  selectInputs,
+  skippedInput,
+  withSkippedInputs,
+  type InputSkip,
+} from '../domain/files/thread-inputs.js';
 import type { SlackFileDescriptorDto } from '../contracts/dto.js';
 import {
   knownTimeZone,
@@ -52,11 +55,7 @@ import {
   withRequestContext,
   withThreadContext,
 } from '../integrations/slack/message-client.js';
-import {
-  nativeInputMessage,
-  nativeInputParts,
-  NativeInputEncodingError,
-} from '../mastra/runtime/native-inputs.js';
+import { nativeInputMessage, nativeInputParts } from '../mastra/runtime/native-inputs.js';
 import {
   coordinatorAdminSnapshot,
   coordinatorRunConfiguration,
@@ -239,7 +238,8 @@ type ActiveRun = {
   corrections: CorrectionQueue;
 };
 type RunInput =
-  { prompt: string } | { answer: string; toolCallId: string; via?: 'button' | 'reply' };
+  | { prompt: string; skipped?: InputSkip[] }
+  | { answer: string; toolCallId: string; via?: 'button' | 'reply' };
 /** How often the coding store's retention pass runs. */
 const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 /** How often the sandbox lifecycle's sweep runs (the idle TTL is at least 60 s). */
@@ -1355,6 +1355,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const requester = inputIdentity(r.accepted);
       const own = r.accepted.files ?? [];
       const attachments = thread.attachments ?? [];
+      const skipped = 'prompt' in input ? [...(input.skipped ?? [])] : [];
+      const shown: Array<{ bytes: Buffer; receipt: NativeInputReceipt }> = [];
       if (options.inputs && (own.length || attachments.length) && 'prompt' in input) {
         // Return the admitted handle before downloading. Cancellation and drain
         // cover acquisition too. An ambiguous read is never replayed on this run.
@@ -1378,63 +1380,47 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // restart or model change, also when its first run read no thread, and
         // never those of a mention or CI fix run, which keep their own memory.
         const seen = freshConversation ? [] : await inputReceipts(r, false, conversation.epoch);
-        const union = new Map<string, SlackFileDescriptorDto>(
-          seen.map((p) => [`${p.file.id}:${p.file.sourceTs}`, p.file]),
+        const exposed = new Set(seen.map((p) => `${p.file.id}:${p.file.sourceTs}`));
+        const ownKeys = new Set(own.map((file) => `${file.id}:${file.sourceTs}`));
+        for (const key of ownKeys)
+          if (exposed.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
+        const selection = selectInputs(
+          [
+            {
+              userId: requester.userId,
+              botId: requester.authorBotId ?? null,
+              ts: requester.messageTs,
+              files: own,
+            },
+            ...attachments,
+          ],
+          exposed,
+          retained,
+          Math.floor(modelBinding.selection.contextTokens / 3),
         );
-        for (const file of own) {
-          const key = `${file.id}:${file.sourceTs}`;
-          if (union.has(key)) fail('input_already_exposed_follow_up_without_reattachment');
-          union.set(key, file);
-          retained.set(key, file);
-        }
-        const boundRetained = () => {
-          if (
-            retained.size > NATIVE_INPUT_COUNT ||
-            [...retained.values()].reduce((n, f) => n + f.bytes, 0) > NATIVE_INPUT_BYTES
-          )
-            fail('input_thread_bounds_start_fresh_thread');
-        };
-        boundRetained();
-        const fromThread = threadInputs(
-          attachments,
-          union,
-          Math.floor(modelBinding.selection.contextTokens / 4),
-        );
-        const download = async (file: SlackFileDescriptorDto, identity: NativeInputIdentity) => {
-          const bytes = await options.inputs!.acquire(requester, file, signal.signal, identity);
-          const sha256 = createHash('sha256').update(bytes).digest('hex');
-          return { bytes, receipt: { identity, file, sha256 } };
-        };
-        const acquired: Array<{ bytes: Buffer; receipt: NativeInputReceipt }> = [];
-        const context: typeof acquired = [];
+        skipped.push(...selection.skipped);
         await guard();
-        for (const file of own) {
-          acquired.push(await download(file, requester));
-          await guard();
-        }
-        for (const { file, userId, botId } of fromThread.selected) {
-          const identity = { ...requester, messageTs: file.sourceTs, userId, authorBotId: botId };
+        for (const { file, userId, botId } of selection.selected) {
+          const mine = ownKeys.has(`${file.id}:${file.sourceTs}`);
+          const identity = mine
+            ? requester
+            : { ...requester, messageTs: file.sourceTs, userId, authorBotId: botId };
           try {
-            await authorizeInputSource(r, identity);
-            const input = await download(file, identity);
-            await authorizeInputSource(r, identity);
+            if (!mine) await authorizeInputSource(r, identity);
+            const bytes = await options.inputs.acquire(requester, file, signal.signal, identity);
+            const sha256 = createHash('sha256').update(bytes).digest('hex');
+            if (!mine) await authorizeInputSource(r, identity);
+            const input = { bytes, receipt: { identity, file, sha256 } };
             nativeInputParts(input, model.route);
-            context.push(input);
+            shown.push(input);
           } catch (error) {
             if (signal.signal.aborted) throw error;
-            fromThread.skipped.push(skippedInput(file, 'could not be read'));
+            skipped.push(skippedInput(file, 'could not be read'));
           }
           await guard();
         }
-        const text = withSkippedInputs(request, fromThread.skipped);
-        const shown = [...acquired, ...context];
-        prompt = shown.length ? nativeInputMessage(text, shown, model.route) : text;
         if (shown.length) {
           const receipts = shown.map((a) => a.receipt);
-          // Fresh conversations can reload sources. Keep the combined manifest
-          // within the bounds of the Slack authority endpoint before extending it.
-          for (const { file } of receipts) retained.set(`${file.id}:${file.sourceTs}`, file);
-          boundRetained();
           await options.inputs.check(requester, receipts, signal.signal);
           await guard();
           const recorded = await options.pool.query(
@@ -1446,6 +1432,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           if (!recorded.rowCount) fail('input_receipt_unconfirmed');
           await guard();
         }
+      }
+      for (const file of skipped)
+        if (file.messageTs === r.accepted.messageTs)
+          options.log.info(
+            `request input skipped run_id=${r.run_id} mime=${file.mime} bytes=${file.bytes} reason=${file.reason}`,
+          );
+      if (skipped.length || shown.length) {
+        const text = withSkippedInputs(request, skipped);
+        prompt = shown.length ? nativeInputMessage(text, shown, model.route) : text;
       }
       retryDeadline = Date.now() + options.limits.timeoutMs - FINAL_ANSWER_MS;
       const steps = answerSteps(
@@ -1697,14 +1692,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       options.log.warn(
         `native segment failed run_id=${r.run_id}${traceId ? ` trace_id=${traceId}` : ''} reason=${reason(error)}`,
       );
-      if (error instanceof NativeInputEncodingError)
-        return {
-          runId: r.run_id,
-          owner: r.owner,
-          uncertain: true,
-          failure: 'unsupported_input_encoding',
-          receipt: error.message,
-        };
       return {
         runId: r.run_id,
         owner: r.owner,
@@ -2106,11 +2093,18 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (newThread && accepted.rootTs !== accepted.messageTs) fail('new_threads_disabled');
     if ('inputFiles' in accepted || ('files' in accepted && !options.inputs))
       fail('native_files_unavailable');
-    let files;
+    let descriptors;
     try {
-      files = nativeInputFiles(accepted.files, accepted.messageTs);
+      descriptors = nativeInputDescriptors(accepted.files, accepted.messageTs);
     } catch {
-      fail('native_input_invalid_unsupported_or_over_bounds');
+      fail('native_input_invalid');
+    }
+    const files: SlackFileDescriptorDto[] = [];
+    const skipped: InputSkip[] = [];
+    for (const file of descriptors) {
+      const reason = ineligibleInput(file);
+      if (reason) skipped.push(skippedInput(file, reason));
+      else files.push(file);
     }
     // Store only the authenticated author's public identity. The action token
     // stays in process memory; it and other transport properties are never stored.
@@ -2272,7 +2266,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !automatic &&
       !fix &&
       !fork &&
-      !files.length &&
+      !descriptors.length &&
       command.length === 2 &&
       ((command[0] === mention && command[1]?.toLowerCase() === 'retry') ||
         (command[1] === mention && command[0]?.toLowerCase() === 'retry'));
@@ -2285,7 +2279,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !newThread &&
       !fix &&
       !fork &&
-      !files.length &&
+      !descriptors.length &&
       routedFrom(safe.eventId) === null &&
       !isHandoffEvent(safe.eventId) &&
       fixRunSlug(safe.eventId) === null
@@ -2672,7 +2666,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ACTION_TOKEN_SHAPE.test(accepted.actionToken)
       )
         actionTokens.remember(tokenOwner(r), accepted.actionToken, safe.messageTs);
-      return launch(r, { prompt }, tx);
+      return launch(r, { prompt, skipped }, tx);
     } catch (error) {
       if (open) await tx.query('ROLLBACK');
       throw error;

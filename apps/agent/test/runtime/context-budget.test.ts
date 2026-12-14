@@ -12,6 +12,8 @@ import {
 } from '../../src/mastra/runtime/context-budget.js';
 import { RULES_HEADER } from '../../src/domain/publication/repository-rules.js';
 import { correctionText } from '../../src/mastra/runtime/corrections.js';
+import { DEFAULT_CONTEXT_TOKENS } from '../../src/contracts/model-catalog.js';
+import { nativeInstructions } from '../../src/application/instructions.js';
 
 type Prompt = ProcessLLMRequestArgs['prompt'];
 type Message = Prompt[number];
@@ -403,4 +405,42 @@ it('reserves the serialized active tools and output above the deployed 32k allow
     processor.processLLMRequest({ state, prompt: [user('x'.repeat(n))] } as never);
   expect(request(4500)).toEqual({});
   expect(() => request(7500)).toThrow(TripWire);
+});
+
+it('fits a full attachment budget beside the sandbox instructions, a large tool set, full repository rules and the request', async () => {
+  const processor = new ContextBudgetProcessor(DEFAULT_CONTEXT_TOKENS, async (max) =>
+    'r'.repeat(max),
+  );
+  const state = {};
+  const tool = (n: number) => ({
+    description: `Tool ${n}`,
+    inputSchema: { jsonSchema: { description: 'x'.repeat(1900) } },
+  });
+  const tools = Object.fromEntries(Array.from({ length: 20 }, (_, n) => [`tool_${n}`, tool(n)]));
+  await processor.processInputStep({ state, tools } as never);
+  const attachment = Buffer.alloc(Math.floor(DEFAULT_CONTEXT_TOKENS / 3) * 3, 'x');
+  const prompt: Prompt = [
+    {
+      role: 'system',
+      content: nativeInstructions(
+        { maxSteps: 150, timeoutMs: 3_600_000 },
+        { coding: 'sandbox', publish: true },
+      ),
+    },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'CURRENT '.repeat(2000) },
+        { type: 'file', data: attachment.toString('base64'), mediaType: 'text/plain' },
+      ],
+    },
+  ];
+  const fitted = (await processor.processLLMRequest({ state, prompt } as never)) as {
+    prompt: Prompt;
+  };
+  expect(
+    fitted.prompt
+      .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+      .some((part) => part.type === 'file'),
+  ).toBe(true);
 });

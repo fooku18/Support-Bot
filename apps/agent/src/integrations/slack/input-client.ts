@@ -1,6 +1,6 @@
 import type { SlackFileDescriptorDto } from '../../contracts/dto.js';
 import type { NativeInputIdentity, NativeInputReceipt } from '../../domain/files/native-inputs.js';
-import { NATIVE_IMAGE_BYTES } from '../../domain/files/native-inputs.js';
+import { nativeInputBytes } from '../../domain/files/native-inputs.js';
 
 export interface NativeInputClient {
   acquire(
@@ -54,7 +54,7 @@ export function createNativeInputClient(options: {
       let size = 0;
       for await (const chunk of response.body) {
         size += chunk.length;
-        if (size > file.bytes || size > NATIVE_IMAGE_BYTES)
+        if (size > file.bytes || size > nativeInputBytes(file.mime))
           throw new Error('native input download bounds');
         parts.push(Buffer.from(chunk));
       }

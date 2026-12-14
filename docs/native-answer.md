@@ -517,9 +517,12 @@ network. Credentials remain in the tool runtime, outside model memory.
 
 ## Attachments
 
-The shared agent accepts bounded UTF-8 text/CSV/TSV/Markdown and
-PNG/JPEG/WebP inputs. PDF and leading-BOM text remain unsupported.
-Mastra Memory retains exact original bytes and provenance. Current source,
+The shared agent accepts UTF-8 text (`text/*`, JSON, XML and YAML) and
+PNG/JPEG/WebP inputs within the [Slack input limits](slack-files.md#limits).
+Text goes to the provider as `text/plain` without a leading byte order mark;
+the receipt keeps the original bytes' hash. Anything else, PDFs included, is
+skipped and named to the model, never refused.
+Mastra Memory retains the bytes sent and their provenance. Current source,
 requester, channel sharing and byte checks apply before delivery, result reads
 and inspection. During a run they apply before provider and tool dispatch at
 most once a minute, since each one walks the thread and downloads every input

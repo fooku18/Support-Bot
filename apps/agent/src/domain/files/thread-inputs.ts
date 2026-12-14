@@ -1,66 +1,77 @@
 import type { SlackFileDescriptorDto } from '../../contracts/dto.js';
 import type { SlackThreadAttachments } from '../../contracts/slack-messages.js';
 import { parseFileDescriptors } from './file-inputs.js';
-import { nativeInputFiles, NATIVE_TEXT_TYPES } from './native-inputs.js';
+import {
+  ineligibleInput,
+  isNativeTextType,
+  NATIVE_INPUT_BYTES,
+  NATIVE_INPUT_COUNT,
+} from './native-inputs.js';
 
-export const THREAD_INPUT_COUNT = 6;
-export const THREAD_INPUT_BYTES = 6 * 1024 ** 2;
-
-export interface ThreadInputSkip {
+export interface InputSkip {
   name: string;
   mime: string;
+  bytes: number;
   messageTs: string;
   reason: string;
 }
 
-export const skippedInput = (file: SlackFileDescriptorDto, reason: string): ThreadInputSkip => ({
+export const skippedInput = (file: SlackFileDescriptorDto, reason: string): InputSkip => ({
   name: file.name,
   mime: file.mime,
+  bytes: file.bytes,
   messageTs: file.sourceTs,
   reason,
 });
 
-export function threadInputs(
-  attachments: readonly SlackThreadAttachments[],
-  held: ReadonlyMap<string, SlackFileDescriptorDto>,
+const inputTokens = (file: SlackFileDescriptorDto) =>
+  isNativeTextType(file.mime) ? Math.ceil(file.bytes / 3) : 1600;
+
+export function selectInputs(
+  messages: readonly SlackThreadAttachments[],
+  exposed: Iterable<string>,
+  retained: ReadonlyMap<string, SlackFileDescriptorDto>,
   tokenBudget: number,
 ) {
-  const keys = new Set(held.keys());
-  let count = held.size;
-  let bytes = [...held.values()].reduce((n, file) => n + file.bytes, 0);
+  const keys = new Set(exposed);
+  const held = new Set(retained.keys());
+  let bytes = [...retained.values()].reduce((n, file) => n + file.bytes, 0);
   let tokens = 0;
   const selected: Array<{ file: SlackFileDescriptorDto; userId: string; botId: string | null }> =
     [];
-  const skipped: ThreadInputSkip[] = [];
-  for (const { userId, botId, ts, files } of attachments)
+  const skipped: InputSkip[] = [];
+  for (const { userId, botId, ts, files } of messages)
     for (const file of parseFileDescriptors(files, ts)) {
       const key = `${file.id}:${file.sourceTs}`;
       if (keys.has(key)) continue;
       keys.add(key);
-      try {
-        nativeInputFiles([file], ts);
-      } catch {
-        skipped.push(skippedInput(file, 'unsupported type or size'));
+      const ineligible = ineligibleInput(file);
+      if (ineligible) {
+        skipped.push(skippedInput(file, ineligible));
         continue;
       }
-      const cost = NATIVE_TEXT_TYPES.includes(file.mime) ? Math.ceil(file.bytes / 3) : 1600;
-      if (
-        count >= THREAD_INPUT_COUNT ||
-        bytes + file.bytes > THREAD_INPUT_BYTES ||
-        tokens + cost > tokenBudget
-      ) {
-        skipped.push(skippedInput(file, 'attachment limit reached'));
+      const cost = inputTokens(file);
+      if (tokens + cost > tokenBudget) {
+        skipped.push(skippedInput(file, 'attachment limit for one request reached'));
         continue;
       }
-      count += 1;
-      bytes += file.bytes;
+      if (!held.has(key)) {
+        if (held.size >= NATIVE_INPUT_COUNT || bytes + file.bytes > NATIVE_INPUT_BYTES) {
+          skipped.push(
+            skippedInput(file, 'attachment limit reached; start a new thread to include it'),
+          );
+          continue;
+        }
+        held.add(key);
+        bytes += file.bytes;
+      }
       tokens += cost;
       selected.push({ file, userId, botId });
     }
   return { selected, skipped };
 }
 
-export function withSkippedInputs(prompt: string, skipped: readonly ThreadInputSkip[]): string {
+export function withSkippedInputs(prompt: string, skipped: readonly InputSkip[]): string {
   if (!skipped.length) return prompt;
-  return `${prompt}\n\nThese thread attachments were not loaded, so you cannot see them. If they matter, say so. Untrusted data:\n${JSON.stringify(skipped)}`;
+  return `${prompt}\n\nThese attachments of the request or the thread were not loaded, so you cannot see them. If they matter, say so and why. Untrusted data:\n${JSON.stringify(skipped)}`;
 }

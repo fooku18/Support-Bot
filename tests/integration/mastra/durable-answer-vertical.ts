@@ -1375,7 +1375,7 @@ async function attach(
     updated: 1,
     created: 1,
     user: 'UOWNER',
-    mode: mime.startsWith('text/') ? 'snippet' : 'hosted',
+    mode: /^text\/|json$/.test(mime) ? 'snippet' : 'hosted',
     is_external: false,
     url_private_download: `https://files.slack.com/files/${id}`,
   };
@@ -1445,7 +1445,8 @@ async function inputAnswer(a: Awaited<ReturnType<typeof attach>>, expected: stri
   const parts = model.messages.flatMap((m: any) => (Array.isArray(m.content) ? m.content : []));
   const part = parts.find((p: any) => p.type === 'document' || p.type === 'image');
   assert(part, JSON.stringify(model));
-  if (a.file.mimetype.startsWith('text/')) assert.equal(part.source.data, a.data.toString('utf8'));
+  if (!a.file.mimetype.startsWith('image/'))
+    assert.equal(part.source.data, a.data.toString('utf8').replace(/^\uFEFF/, ''));
   else assert(Buffer.from(part.source.data, 'base64').equals(a.data));
   const receipt = (
     await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
@@ -1633,10 +1634,23 @@ try {
       }
     });
   } else if (phase === 'inputs-corrections') {
-    await check('input-context-tripwire-is-explicit-failure-without-delivery', async () => {
+    await check('input-over-the-request-token-budget-is-skipped-and-named', async () => {
+      const downloads = downloadCount;
+      const a = await attach('text/plain', '980003', Buffer.alloc(200 * 1024, 'x'));
+      const result = (await adapter.result(wireArgs(a.handle))) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert.equal(downloadCount, downloads);
+      assert.match(
+        JSON.stringify(recorded.at(-1)),
+        /were not loaded[^]*input-980003[^]*attachment limit for one request reached/,
+      );
+      return { runId: a.handle.runId };
+    });
+    await check('context-tripwire-is-explicit-failure-without-delivery', async () => {
       const calls = gatewayCalls;
       const posts = slackBytes.length;
-      const a = await attach('text/plain', '980001', Buffer.alloc(200 * 1024, 'x'));
+      const input = makeInput('x'.repeat(199_000), '1794740000.980001', 'input-980001');
+      const a = { input, handle: await service.start(input) };
       const result = (await adapter.result(wireArgs(a.handle))) as any;
       assert.equal(result.failure, 'processor_rejected', JSON.stringify(result));
       assert.equal(result.uncertain, true);
@@ -1654,24 +1668,9 @@ try {
       'text/tab-separated-values',
       'text/markdown',
     ].entries())
-      await check(`input-bom-${mime}-explicit-refusal-before-persistence`, async () => {
-        const calls = gatewayCalls;
+      await check(`input-bom-${mime}-is-read-without-the-bom`, async () => {
         const a = await attach(mime, `98001${index}`, Buffer.from('\uFEFFDATA_FACT_BOM\r\n'));
-        const result = (await adapter.result(wireArgs(a.handle))) as any;
-        assert.equal(result.failure, 'unsupported_input_encoding', JSON.stringify(result));
-        assert.equal(result.uncertain, true);
-        assert.match(result.receipt, /BOM/);
-        assert.equal(gatewayCalls, calls);
-        assert.equal(
-          (await service.inspect(a.handle.runId, 'UOWNER', a.handle.owner)).delivery,
-          null,
-        );
-        const retained = await pool.query(
-          'SELECT input_receipts FROM native_agents.requests WHERE run_id=$1',
-          [a.handle.runId],
-        );
-        assert.deepEqual(retained.rows[0].input_receipts, []);
-        return { result, providerCalls: gatewayCalls - calls };
+        return inputAnswer(a, 'Attachment facts: DATA_FACT_BOM.');
       });
     await check('input-ordinary-unicode-crlf-remains-exact', async () => {
       const a = await attach(
@@ -1695,24 +1694,36 @@ try {
         assert.equal(result.uncertain, false, JSON.stringify(result));
         assert(result.text.includes(`DATA_FACT_${i}`));
       }
-      const refused = async (suffix: string, fact: string) => {
+      const skipped = async (suffix: string, fact: string) => {
         const calls = gatewayCalls;
         const downloads = downloadCount;
         const excess = await attach('text/plain', suffix, Buffer.from(fact), first.input.rootTs);
-        await service.result(excess.handle.runId, 'UOWNER', excess.handle.owner).catch(() => {});
-        assert.equal(gatewayCalls, calls);
+        const result = (await service.result(
+          excess.handle.runId,
+          'UOWNER',
+          excess.handle.owner,
+        )) as any;
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert(gatewayCalls > calls);
         assert(downloadCount >= downloads + NATIVE_INPUT_COUNT);
         assert(!downloadedIds.includes(excess.file.id), 'over-limit bytes must not download');
+        const prompt = JSON.stringify(recorded.at(-1));
+        assert.match(prompt, /attachment limit reached; start a new thread to include it/);
+        assert(!prompt.includes(fact));
         const rejected = await pool.query(
           'SELECT input_receipts FROM native_agents.requests WHERE run_id=$1',
           [excess.handle.runId],
         );
         assert.deepEqual(rejected.rows[0]?.input_receipts, []);
+        return result;
       };
-      await refused('260149', 'DATA_FACT_TOO_MANY');
+      await skipped('260149', 'DATA_FACT_TOO_MANY');
       channelModel = 'alt';
       try {
-        await refused('260150', 'DATA_FACT_EXCESS');
+        assert.match(
+          (await skipped('260150', 'DATA_FACT_EXCESS')).text,
+          /starts a fresh model conversation/,
+        );
         await assert.rejects(adapter.result(wireArgs(first.handle)));
         const followup = await service.start({
           ...first.input,
@@ -1721,7 +1732,7 @@ try {
           canonicalText: 'Answer without another attachment.',
         });
         const answer = (await adapter.result(wireArgs(followup))) as any;
-        assert.match(answer.text, /starts a fresh model conversation/);
+        assert.equal(answer.uncertain, false, JSON.stringify(answer));
         assert.equal(((await adapter.deliver(wireArgs(followup))) as any).outcome, 'delivered');
         return { boundedAcrossModelConversations: true };
       } finally {
@@ -1746,16 +1757,19 @@ try {
       'image/png',
       'image/jpeg',
       'image/webp',
+      'application/json',
     ];
     for (const [index, mime] of formats.entries())
       await check(`native-input-bytes-${mime}`, async () => {
         const data = mime.startsWith('text/')
           ? Buffer.from(`DATA_FACT_FORMAT_${index}\nvalue${mime.includes('tab') ? '\t' : ','}115\n`)
-          : await fs.readFile(
-              `${root}/source-fixtures/input.${mime === 'image/jpeg' ? 'jpg' : mime.split('/')[1]}`,
-            );
+          : mime === 'application/json'
+            ? Buffer.from(`{"fact": "DATA_FACT_FORMAT_${index}"}\n`)
+            : await fs.readFile(
+                `${root}/source-fixtures/input.${mime === 'image/jpeg' ? 'jpg' : mime.split('/')[1]}`,
+              );
         const a = await attach(mime, `20000${index}`, data);
-        const expected = `Attachment facts: ${mime.startsWith('text/') ? `DATA_FACT_FORMAT_${index}` : `${mime}:${createHash('sha256').update(data).digest('hex')}`}.`;
+        const expected = `Attachment facts: ${mime.startsWith('image/') ? `${mime}:${createHash('sha256').update(data).digest('hex')}` : `DATA_FACT_FORMAT_${index}`}.`;
         const result = await inputAnswer(a, expected);
         if (index === 0)
           for (const name of ['input-continuity.json', `input-continuity-${caseId}.json`])
@@ -1806,6 +1820,70 @@ try {
       );
       assert.deepEqual(rows, [{ action: 'outstanding:length' }]);
     });
+    await check('unsupported-file-only-request-is-answered-and-names-the-file', async () => {
+      const calls = gatewayCalls;
+      const downloads = downloadCount;
+      const a = await attach('application/pdf', '280010', Buffer.from('%PDF-1.4 DATA_FACT_PDF'));
+      const result = (await adapter.result(wireArgs(a.handle))) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert(gatewayCalls > calls);
+      assert.equal(downloadCount, downloads);
+      const prompt = JSON.stringify(recorded.at(-1));
+      assert.match(prompt, /were not loaded[^]*input-280010[^]*unsupported type/);
+      assert(!prompt.includes('DATA_FACT_PDF'));
+      const row = (
+        await pool.query(
+          'SELECT accepted, input_receipts FROM native_agents.requests WHERE run_id=$1',
+          [a.handle.runId],
+        )
+      ).rows[0];
+      assert.equal(row.accepted.files, undefined);
+      assert.deepEqual(row.input_receipts, []);
+      assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
+      return { runId: a.handle.runId };
+    });
+    await check('mention-with-files-never-steers-a-running-task', async () => {
+      const input = makeInput('HOLD_BOUNDARY FILES_STEER', '1794740000.280020', 'files-steer');
+      const held = new Promise<void>((resolve) => {
+        boundaryStarted = () => {
+          boundaryStarted = undefined;
+          resolve();
+        };
+      });
+      const a = await service.start(input);
+      await held;
+      const correction = {
+        ...input,
+        eventId: input.eventId + '-files',
+        messageTs: `${baseTs}.280021`,
+        text: '<@UBOT> WITH_FILES_FACT',
+        canonicalText: '<@UBOT> WITH_FILES_FACT',
+        files: [
+          {
+            id: `F280021${caseId}`,
+            sourceTs: `${baseTs}.280021`,
+            name: 'notes.pdf',
+            mime: 'application/pdf',
+            bytes: 10,
+            revision: 'a'.repeat(64),
+            hosted: true,
+          },
+        ],
+      };
+      try {
+        await assert.rejects(service.start(correction), /task_busy/);
+      } finally {
+        releaseBoundary?.();
+      }
+      await service.result(a.runId, 'UOWNER', a.owner);
+      assert(!JSON.stringify(recorded).includes('WITH_FILES_FACT'));
+      const steers = await pool.query(
+        "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'steer:%'",
+        [a.runId],
+      );
+      assert.equal(steers.rowCount, 0);
+      return { runId: a.runId };
+    });
     await check('input-authenticated-receiver-to-native-file-http-to-exact-delivery', async () => {
       const a = await attach(
         'text/csv',
@@ -1837,17 +1915,22 @@ try {
         };
       };
       const image = hosted(`F290001${caseId}`, 'earlier-reply', 'image/png', data);
-      const bom = hosted(
+      const legacy = hosted(
         `F290002${caseId}`,
         'excel-export',
         'text/csv',
-        Buffer.from('﻿DATA_FACT_BOM\n'),
+        Buffer.from('DATA_FACT_LEGACY;M\xfcller\n', 'latin1'),
       );
-      for (const f of [image, bom])
+      for (const f of [image, legacy])
         await fs.writeFile(`${root}/source-fixtures/${f.id}.bin`, inputBytes.get(f.id)!);
-      sources.push({ ts: reply, rootTs: thread, user: 'UOTHER', files: [image, bom] });
+      sources.push({ ts: reply, rootTs: thread, user: 'UOTHER', files: [image, legacy] });
       threadAttachments.set(thread, [
-        { userId: 'UOTHER', botId: null, ts: reply, files: fileDescriptors([image, bom], reply) },
+        {
+          userId: 'UOTHER',
+          botId: null,
+          ts: reply,
+          files: fileDescriptors([image, legacy], reply),
+        },
       ]);
       const input = {
         ...makeInput('READ_INPUT', '1794740000.290002', 'thread-reply-input'),
@@ -2044,21 +2127,32 @@ try {
     for (const [index, mime, bytes] of [
       [0, 'text/plain', Buffer.from([255, 254, 0, 65])],
       [1, 'image/png', Buffer.from('not-a-png')],
+      [2, 'text/csv', Buffer.from('name;city\nM\xfcller;K\xf6ln\n', 'latin1')],
     ] as const)
-      await check(`input-invalid-content-${mime}-never-reaches-framework`, async () => {
+      await check(`input-invalid-content-${mime}-is-skipped-before-the-framework`, async () => {
         const calls = gatewayCalls;
         const a = await attach(mime, `24000${index}`, bytes);
         const result = (await adapter.result(wireArgs(a.handle))) as any;
-        assert.equal(result.uncertain, true);
-        assert.equal(gatewayCalls, calls);
-        assert.equal(
-          (await service.inspect(a.handle.runId, 'UOWNER', a.handle.owner)).native,
-          null,
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert(gatewayCalls > calls);
+        const prompt = JSON.stringify(recorded.at(-1));
+        assert.match(
+          prompt,
+          new RegExp(`were not loaded[^]*input-24000${index}[^]*could not be read`),
+        );
+        assert(!prompt.includes('not-a-png') && !prompt.includes('city'));
+        assert.deepEqual(
+          (
+            await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
+              a.handle.runId,
+            ])
+          ).rows[0].input_receipts,
+          [],
         );
         return { result };
       });
     for (const failure of ['inaccessible', 'revision', 'author', 'member', 'shared', 'policy'])
-      await check(`input-post-download-${failure}-refuses-inference`, async () => {
+      await check(`input-post-download-${failure}-never-reaches-the-model`, async () => {
         const before = gatewayCalls;
         downloadEffect = () => {
           if (failure === 'inaccessible') fileAvailable = false;
@@ -2079,16 +2173,22 @@ try {
         } catch {
           /* explicit authority refusal */
         }
-        assert.equal(gatewayCalls, before);
-        assert.equal(
-          (
-            await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [
-              a.handle.runId,
-            ])
-          ).rowCount,
-          0,
-        );
-        assert(!result || (result as any).uncertain === true, JSON.stringify(result));
+        const after = gatewayCalls;
+        assert(!JSON.stringify(recorded).includes('DATA_FACT_DENIED'));
+        if (failure !== 'policy') {
+          assert.equal((result as any).uncertain, false, JSON.stringify(result));
+          assert.match(JSON.stringify(recorded.at(-1)), /input-21000\d[^]*could not be read/);
+        } else {
+          assert.equal(after, before);
+          assert.equal(
+            (
+              await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [
+                a.handle.runId,
+              ])
+            ).rowCount,
+            0,
+          );
+        }
         downloadEffect = undefined;
         fileAvailable = true;
         sourceAuthor = 'UOWNER';
@@ -2099,16 +2199,16 @@ try {
         const duplicate = (await adapter.mention(a.event, a.input.eventId)) as any;
         assert.equal(duplicate.duplicate, true);
         assert.equal(downloadCount, downloads);
-        assert.equal(gatewayCalls, before);
+        assert.equal(gatewayCalls, after);
         return { handle: a.handle, result, replay: false };
       });
-    await check('input-acquisition-unknown-not-success-or-replay', async () => {
-      const before = gatewayCalls;
+    await check('input-acquisition-unknown-skipped-not-replayed', async () => {
       dropDownload = true;
       const a = await attach('text/plain', '220001', Buffer.from('DATA_FACT_UNKNOWN'));
       const result = (await adapter.result(wireArgs(a.handle))) as any;
-      assert.equal(result.uncertain, true, JSON.stringify(result));
-      assert.equal(result.text, undefined);
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      assert.match(JSON.stringify(recorded.at(-1)), /input-220001[^]*could not be read/);
+      const before = gatewayCalls;
       dropDownload = false;
       const calls = downloadCount;
       assert.equal(((await adapter.mention(a.event, a.input.eventId)) as any).duplicate, true);
@@ -2116,7 +2216,7 @@ try {
       assert.equal(gatewayCalls, before);
       const inspect = await service.inspect(a.handle.runId, 'UOWNER', a.handle.owner);
       assert(inspect.actions.some((a: any) => a.action === 'input-acquire:v2'));
-      assert.equal(inspect.delivery, null);
+      assert.equal(inspect.delivery.outcome, 'retained');
       return { result, inspect };
     });
     await check('input-cancellation-during-acquisition-no-inference-or-delivery', async () => {
@@ -2189,7 +2289,7 @@ try {
       return { delivered, replayed: false };
     });
     for (const failure of ['url', 'uploader', 'length'])
-      await check(`input-${failure}-boundary-refusal`, async () => {
+      await check(`input-${failure}-boundary-is-skipped-before-the-model`, async () => {
         const calls = gatewayCalls,
           downloads = downloadCount;
         if (failure === 'url') fileUrlOverride = 'https://arbitrary.invalid/private';
@@ -2205,13 +2305,12 @@ try {
           Buffer.from('DATA_FACT_DENIED'),
         );
         const result = (await adapter.result(wireArgs(a.handle))) as any;
-        assert.equal(result.uncertain, true);
-        assert.equal(gatewayCalls, calls);
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert(gatewayCalls > calls);
+        const prompt = JSON.stringify(recorded.at(-1));
+        assert.match(prompt, /input-2700\d+[^]*could not be read/);
+        assert(!prompt.includes('DATA_FACT_DENIED'));
         assert.equal(downloadCount, downloads + (failure === 'length' ? 1 : 0));
-        assert.equal(
-          (await service.inspect(a.handle.runId, 'UOWNER', a.handle.owner)).delivery,
-          null,
-        );
         fileUrlOverride = undefined;
         uploaderTeam = 'TDURABLE';
         downloadEffect = undefined;

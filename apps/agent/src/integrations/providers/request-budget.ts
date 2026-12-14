@@ -1,4 +1,5 @@
 import type { ModelRoute } from '../../contracts/model-catalog.js';
+import { NATIVE_INPUT_BYTES } from '../../domain/files/native-inputs.js';
 
 /** Local transport and attachment limits; the provider owns token accounting. */
 export const MAX_MODEL_REQUEST_BYTES = 32 * 1024 ** 2;
@@ -71,7 +72,7 @@ export function admitModelRequest(
         source?.type !== 'text' ||
         source.media_type !== 'text/plain' ||
         typeof source.data !== 'string' ||
-        Buffer.byteLength(source.data) > 200 * 1024
+        Buffer.byteLength(source.data) > NATIVE_INPUT_BYTES
       )
         throw new ModelRequestAdmissionError('document');
     }

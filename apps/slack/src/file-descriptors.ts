@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { SlackFileDescriptorDto } from './generated/protocol.js';
 import { parseFileDescriptors } from './generated/file-inputs.js';
+import { isNativeTextType } from './generated/native-inputs.js';
 
-/** Slack represents directly uploaded editable text/CSV files as snippets. */
+/** Slack represents directly uploaded editable text files as snippets. */
 export function isSlackStoredFile(file: {
   mode?: unknown;
   is_external?: unknown;
@@ -10,11 +11,7 @@ export function isSlackStoredFile(file: {
 }): boolean {
   return (
     file.is_external === false &&
-    (file.mode === 'hosted' ||
-      (file.mode === 'snippet' &&
-        ['text/plain', 'text/csv', 'text/tab-separated-values', 'text/markdown'].includes(
-          String(file.mimetype),
-        )))
+    (file.mode === 'hosted' || (file.mode === 'snippet' && isNativeTextType(String(file.mimetype))))
   );
 }
 

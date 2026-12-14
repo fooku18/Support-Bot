@@ -3,12 +3,20 @@
   "model": "stub",
   "steps": [
     {
-      "prompt": "STUB_RECALL fox,\\d+",
-      "contains": ["STUB_RECALL fox,14"],
+      "prompt": "STUB_RECALL fox,\\d+|count\\W+\\d+",
+      "contains": ["STUB_RECALL", "fox,14", "count\": 23"],
       "attachments": [
         {
           "name": "input.csv",
           "data": "bmFtZSx2YWx1ZQpmb3gsMTQK"
+        },
+        {
+          "name": "input.json",
+          "data": "eyJhbmltYWwiOiAib3dsIiwgImNvdW50IjogMjN9Cg=="
+        },
+        {
+          "name": "notes.pdf",
+          "data": "JVBERi0xLjQKJXN5bnRoZXRpYyBza2lwcGVkIGlucHV0Cg=="
         }
       ]
     },
@@ -46,8 +54,8 @@
     }
   ],
   "isolation": {
-    "prompt": "STUB_RECALL fox,\\d+|ATT-\\d+|BLK-\\d+",
+    "prompt": "STUB_RECALL fox,\\d+|count\\W+\\d+|ATT-\\d+|BLK-\\d+",
     "contains": ["STUB_NONE"],
-    "excludes": ["fox,14", "ATT-7351", "BLK-4826"]
+    "excludes": ["fox,14", "count\": 23", "ATT-7351", "BLK-4826"]
   }
 }

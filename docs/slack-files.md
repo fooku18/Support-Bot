@@ -1,12 +1,41 @@
 # Slack inputs and long answers
 
-Attach bounded UTF-8 text, CSV, TSV, Markdown, PNG, JPEG or WebP to the
-request, or to an earlier message of its thread
-([thread context](slack-tool.md#thread-context)). A conversation holds up to
-10 files and 10 MB; an image may have 2 MB, a text file 200 KB.
-The app checks the source, uploader, exact bytes and current channel access
-before use. The [runtime guide](native-answer.md#attachments) describes the
-supported formats. The original input bytes and provenance remain pinned.
+Attach UTF-8 text (any `text/*` type, such as plain text, CSV, TSV or
+Markdown, and JSON, XML or YAML), PNG, JPEG or WebP to the request, or to an
+earlier message of its thread ([thread context](slack-tool.md#thread-context)).
+Uploaded files and Slack snippets both work. A leading byte order mark is
+dropped. The app checks the source, uploader, exact bytes and current channel
+access before use. The [runtime guide](native-answer.md#attachments) describes
+the supported formats. The original input bytes and provenance remain pinned.
+
+No request is refused because of its files. A file the model cannot get, for
+example a PDF, a video, an external file such as a Drive link, an empty or
+unreadable file (not UTF-8, or an image whose bytes are not the image type),
+or one past the limits below, is skipped. The model gets the name, type, size
+and reason of each skipped file and says so when it matters. The agent logs
+one `request input skipped` line per skipped file of the request, with the
+type, size and reason but not the name.
+
+## Limits
+
+One set of limits applies to the request's files and the thread's files
+alike. The request's files go first, then the thread's: the first message's,
+then the newest.
+
+| Limit                         | Value                                            | Why                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Attachment tokens per request | a third of the model's context (`contextTokens`) | The context window runs out first. The context budget also reserves the tool schemas, output and rules and keeps the current request whole, so a larger share would make the request not fit. Counted over the files this request adds: text at 3 characters per token, an image at 1,600 tokens. Earlier files leave the prompt with their turns when the context budget drops history. |
+| Bytes per task                | 20 MB                                            | A model request may have 32 MiB and base64 adds a third. The adapter downloads every file of the task again on each input check, about once a minute during a run and on delivery and result reads. Counted over every file the task holds, across conversation restarts and model changes.                                                                                              |
+| Files per task                | 20                                               | The model request takes 20 images, and each input check makes several Slack calls per file. Counted like the bytes.                                                                                                                                                                                                                                                                      |
+| One image                     | 3.5 MB                                           | The provider takes 5 MB per image; 3.5 MB keeps its base64 form under that.                                                                                                                                                                                                                                                                                                              |
+
+A text file has no cap of its own: the token and byte limits bound it. A file
+over the token limit is skipped with "attachment limit for one request
+reached". Once the task holds 20 files or
+20 MB, a new file is skipped with "attachment limit reached; start a new
+thread to include it". The limits are code constants in
+`apps/agent/src/domain/files/native-inputs.ts` and
+`apps/agent/src/domain/files/thread-inputs.ts`, not settings.
 
 ## Long answers
 

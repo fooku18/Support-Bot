@@ -56,18 +56,6 @@ it('rejects bot impersonation before any native service call', async () => {
   ).rejects.toThrow('identity');
   expect(fetch).not.toHaveBeenCalled();
 });
-it('makes unsupported attachments explicitly unavailable instead of silently losing input', async () => {
-  const fetch = vi.spyOn(globalThis, 'fetch');
-  const event = {
-    type: 'app_mention',
-    channel: 'CTEST',
-    user: 'UACTOR',
-    ts: '1794740000.1',
-    files: [{ id: 'FFILE', mimetype: 'application/pdf' }],
-  };
-  await expect(adapter().mention(event, 'EV3')).rejects.toThrow('unsupported_format');
-  expect(fetch).not.toHaveBeenCalled();
-});
 it('forwards bounded public descriptors, never event download URLs or tokens', async () => {
   const fetch = vi
     .spyOn(globalThis, 'fetch')
@@ -106,31 +94,67 @@ it('forwards bounded public descriptors, never event download URLs or tokens', a
   expect(body.files[0].revision).toMatch(/^[a-f0-9]{64}$/);
   expect(JSON.stringify(body)).not.toContain('never-forward');
 });
-it('refuses count, size and non-hosted inputs before service admission', async () => {
-  const fetch = vi.spyOn(globalThis, 'fetch');
+it('forwards every attachment for the agent to read or skip, on mentions, replies and new threads', async () => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => Response.json({ runId: 'r', owner: 'o' }));
   const file = {
     id: 'FFILE',
-    name: 'report.csv',
-    mimetype: 'text/csv',
+    name: 'report.json',
+    mimetype: 'application/json',
     size: 12,
     mode: 'snippet',
     is_external: false,
     updated: 1,
   };
-  const event = { type: 'app_mention', channel: 'CTEST', user: 'UACTOR', ts: '1794740000.1' };
-  for (const files of [
-    Array.from({ length: 11 }, (_, i) => ({ ...file, id: `FFILE${i}` })),
-    [{ ...file, size: 200 * 1024 + 1 }],
-    [{ ...file, is_external: true }],
-    Array.from({ length: 6 }, (_, i) => ({
+  const files = [
+    file,
+    { ...file, id: 'FPDF', name: 'report.pdf', mimetype: 'application/pdf', mode: 'hosted' },
+    { ...file, id: 'FLINK', is_external: true },
+    ...Array.from({ length: 21 }, (_, i) => ({
       ...file,
       id: `FIMAGE${i}`,
       mimetype: 'image/png',
       mode: 'hosted',
-      size: 2 * 1024 ** 2,
+      size: 4 * 1024 ** 2,
     })),
+  ];
+  const event = {
+    type: 'app_mention',
+    channel: 'CTEST',
+    user: 'UACTOR',
+    ts: '1794740000.1',
+    files,
+  };
+  await adapter().mention(event, 'EV5');
+  await adapter().mention(event, 'EV6', 'owner');
+  await adapter().mention(event, 'EV7', undefined, false, true);
+  expect(fetch.mock.calls.map(([url]) => String(url).split('/').at(-1))).toEqual([
+    'start',
+    'followup',
+    'start',
+  ]);
+  for (const [, init] of fetch.mock.calls) {
+    const body = JSON.parse(String(init?.body));
+    expect(body.files).toHaveLength(files.length);
+    expect(
+      body.files.slice(0, 3).map((f: { mime: string; hosted: boolean }) => [f.mime, f.hosted]),
+    ).toEqual([
+      ['application/json', true],
+      ['application/pdf', true],
+      ['application/json', false],
+    ]);
+  }
+  expect(JSON.parse(String(fetch.mock.calls[2]![1]?.body)).newThread).toBe(true);
+});
+it('refuses malformed attachment lists before service admission', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch');
+  const event = { type: 'app_mention', channel: 'CTEST', user: 'UACTOR', ts: '1794740000.1' };
+  for (const files of [
+    Array.from({ length: 201 }, (_, i) => ({ id: `FFILE${i}` })),
+    [{ id: 'https://example.com/file' }],
   ])
-    await expect(adapter().mention({ ...event, files }, 'EV5')).rejects.toThrow('native_input_');
+    await expect(adapter().mention({ ...event, files }, 'EV8')).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
 });
 it('fails closed on denied resume without falling back to a coordinator route', async () => {
