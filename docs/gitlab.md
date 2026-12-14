@@ -16,11 +16,85 @@ at most 100 items, long texts cut with a marker, at most 60 000 bytes per
 result. `get_repository_file` returns the decoded
 text of the file, cut at 12 000 characters. A binary file, or a file larger
 than 60 000 bytes, comes back without content and with a `content_note`. The
-tool runtime decodes the file before it redacts credentials from the result.
+tool runtime decodes the file before it redacts credentials from the result
+([below](#redaction-and-sensitive-files)).
 
 | Kind | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Read | `get_project`, `list_projects`, `get_issue`, `list_issues`, `get_issue_notes`, `search`, `list_branches`, `list_tags`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `get_merge_request_commits`, `get_merge_request_notes`, `get_merge_request_pipelines`, `list_pipelines`, `get_pipeline`, `get_pipeline_jobs`, `get_job`, `get_job_trace`, `list_repository_tree`, `get_repository_file`, `get_commit`, `list_commits`, `list_deployments` |
+
+### Redaction and sensitive files
+
+Every GitLab answer goes through one redaction in the tool runtime before it
+leaves it. A JSON answer is parsed, every string in it is redacted after
+decoding (so an escaped newline or quote hides nothing), and the JSON is
+written again with the same structure. An answer that should be JSON but
+doesn't parse, or that the capture bound cut, is withheld with the reason.
+A failure body is redacted as JSON when it parses, as text otherwise. A job
+trace stays text.
+
+The redaction replaces with `[redacted]`:
+
+- the credentials the runtime holds;
+- GitLab tokens (`glpat-`, `gldt-`, `glptt-`, `glrt-`, `gloas-`, `glcbt-`,
+  `glimt-`), AWS access key IDs (`AKIA`, `ASIA`), GitHub tokens (`ghp_`,
+  `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Google API keys (`AIza`),
+  Vault tokens (`hvs.`), Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxe-`,
+  `xoxr-`, `xapp-`), and `sk-`, `ATP`, `ddpat_` and `ddsat_` keys;
+- `Basic` and `Bearer` credentials, the rest of an `Authorization:` or
+  `Proxy-Authorization:` line, `Private-Token:`, `Job-Token:` and
+  `Deploy-Token:` values, and the values of `token=`, `access_token=`,
+  `private_token=`, `auth_token=`, `refresh_token=` and `job_token=`;
+- the password in a URL (`https://user:password@host`);
+- the value assigned to a name ending in `_SECRET`, `_PASSWORD` or `_TOKEN`
+  with `=` or `:=`, bare or quoted, and with `:` when the value is quoted
+  (YAML, JSON). An empty value, `$NAME`, `${...}` and `$(...)` stay.
+
+A private key block (`-----BEGIN ... PRIVATE KEY-----` to its `END` line)
+becomes `[private key withheld]`. A block without an `END` line is withheld
+to the end of the text. In a job trace the runtime follows the blocks over
+the whole stream, so the retained head or tail never shows key material
+from a block whose `BEGIN` or `END` line it cut off. The trace's byte counts
+stay those of the raw log.
+
+Sensitive files are decided by the file name at any depth, ignoring case:
+`.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.netrc` and
+`.npmrc`. `.env.example`, `.env.sample` and `.env.template` are not
+sensitive and read with the normal redaction. For a sensitive file:
+
+- `get_repository_file` is refused before any request to GitLab;
+- a `search` blob match keeps its project, path and ref and says it was
+  withheld, without its content; the row stays, so the page's next-page
+  notice is unchanged;
+- a merge request diff whose old or new path is sensitive keeps its paths
+  and flags, with `diff: null` and a note that it was withheld;
+- `list_repository_tree` still lists its name.
+
+The answer's warnings say how many rows were withheld.
+
+This is defence in depth, not a boundary. It does not cover:
+
+- a secret in a shape the patterns don't know, such as a bare random
+  password, a key without a known prefix, or a value assigned to another
+  name (`API_KEY=`, `--password x`, `ENV DB_PASSWORD x`);
+- a secret split over lines, encoded (base64, URL encoding) or in a binary
+  file;
+- a secret in a file whose name isn't on the list, such as
+  `config/secrets.yml`, or in a diff of such a file;
+- a secret in a commit message, title, branch name or path: these are
+  redacted by pattern too, never withheld;
+- the agent's own checkouts in explore and sandbox mode: those reads don't
+  go through the tool runtime;
+- custom MCP servers and the other tool services, which keep their own
+  redaction of held credentials.
+
+False positives are possible: the assignment rule also redacts code such as
+`db_password = read_secret()`, and text after a private key header without
+an `END` line is withheld.
+
+The merge request update reads the description whole and unredacted inside
+the runtime ([below](#publication-writes)), so a person's text reaches
+GitLab as they wrote it; only what the runtime answers is redacted.
 
 "What changed" in a project and a time window takes three reads:
 `list_commits` (`since`, `until`, optionally a `ref` and a `path`),

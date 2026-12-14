@@ -44,6 +44,7 @@
  */
 
 import { BOT_END, BOT_START, isBotSection } from './mr-bot-section.js';
+import { isSensitiveGitlabPath, SENSITIVE_FILE_NOTE } from './gitlab-redaction.js';
 
 export const GITLAB_CONTRACT_VERSION = 13;
 
@@ -1333,6 +1334,8 @@ export function validateGitlabOperation(operation: string, args: unknown): Valid
     case 'get_repository_file': {
       assertNoUnknownKeys(input, ['project', 'file_path', 'ref'], operation);
       const filePath = parsePath(input.file_path, operation, true, 'file_path') as string;
+      if (isSensitiveGitlabPath(filePath))
+        throw new GitlabOperationError(`${operation} refused: ${SENSITIVE_FILE_NOTE}`);
       const ref = parseRef(input.ref, operation, true) as string;
       return { kind: 'get_repository_file', project: project(), file_path: filePath, ref };
     }

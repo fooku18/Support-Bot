@@ -4,7 +4,7 @@ import {
   buildGitlabRequest,
   sendGitlabRequest,
 } from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
-import { redactTraceOutput } from '../../../../tool-runtime/src/main.js';
+import { redactGitlabText } from '../../../../tool-runtime/src/main.js';
 
 /** The test that failed once and passed on retry in the fake trace. */
 export const FAKE_FLAKY_TEST = 'filters.spec.ts:40:3 › filter by brand keeps selection';
@@ -77,5 +77,5 @@ export async function runtimeTraceAnswer(body: string, part: 'head' | 'tail', ch
         ),
     },
   );
-  return { ...answer, output: redactTraceOutput(answer.output) };
+  return { ...answer, output: redactGitlabText(answer.output) };
 }

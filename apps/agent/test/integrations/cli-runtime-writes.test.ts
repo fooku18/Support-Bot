@@ -23,6 +23,7 @@ import {
   BOT_START,
   PIPELINE_RUNNING_LINE,
 } from '../../src/integrations/gitlab/mr-bot-section.js';
+import { fakePem } from './helpers/secret-fixtures.js';
 
 const TEAM = 'T0TEAM1';
 const INSTANCE = 'ti_0000000000000001';
@@ -327,6 +328,30 @@ describe("an update of the agent's section", () => {
       // The version read: GitLab refuses the write if a person saved since.
       lock_version: 5,
     });
+  });
+
+  it("keeps a person's secret-shaped text that the read redaction withholds", async () => {
+    const before = `Notes.\n${fakePem()}\nexport DEPLOY_TOKEN="fake-person-value"\n\n`;
+    const after = `\n\n${['AKIA', 'FAKE000000000000'].join('')} pasted by a reviewer.`;
+    const seen = runtime(true, () => Response.json(taskMr({}, before, after)));
+    const result = await handleGitlab(update);
+    expect(result).toMatchObject({ status: 'completed', httpStatus: 201 });
+    expect(JSON.parse(seen[1]!.body as string)).toMatchObject({
+      description: `${before}${SECTION}${after}`,
+    });
+    // The same text in a read leaves the runtime redacted.
+    const read = await handleGitlab({
+      ...update,
+      operation: 'get_merge_request',
+      operationArgs: validateGitlabOperation('get_merge_request', {
+        project: 'group/app',
+        merge_request_iid: 3,
+      }),
+    });
+    const description = (JSON.parse(read.output) as { description: string }).description;
+    expect(description).toBe(
+      `Notes.\n[private key withheld]\nexport DEPLOY_TOKEN="[redacted]"\n\n${BOT_START}\nold\n[task:${TASK}]\n${BOT_END}\n\n[redacted] pasted by a reviewer.`,
+    );
   });
 
   it('takes a section a person saved with CRLF line endings; their text keeps its bytes', async () => {

@@ -52,6 +52,7 @@ import { Readable } from 'node:stream';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
 import { outboundProxyUrl } from '../../infrastructure/outbound.js';
+import { redactGitlabTokens } from '../../integrations/gitlab/gitlab-redaction.js';
 import type { GitLabProjectIdentity } from './gitlab-policy.js';
 
 export type PublicationState =
@@ -198,10 +199,9 @@ export function redactGitStderr(text: string, env: Record<string, string> = {}):
     for (const literal of [encoded, decoded, secret].filter((entry) => entry.length >= 4))
       out = out.replaceAll(literal, '[redacted]');
   }
-  return out
+  return redactGitlabTokens(out)
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
-    .replace(/(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-    .replace(/(?:glpat|gldt|glptt|glrt|gloas)-[A-Za-z0-9_-]{6,}/g, '[redacted]');
+    .replace(/(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]');
 }
 
 /** Transfer progress and boilerplate that never explains a failure. */

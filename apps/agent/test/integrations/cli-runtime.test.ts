@@ -17,7 +17,7 @@ import {
   PROBE_RETRY_MS,
   probeGitlab,
   redactRuntimeOutput,
-  redactTraceOutput,
+  redactGitlabText,
   setInstanceRegistry,
   type CliInstanceRegistryDeps,
   type ProbeResult,
@@ -45,6 +45,7 @@ import {
   type ToolInstanceStatusReport,
 } from '../../src/integrations/tools/tool-instances.js';
 import { fakeDatadog } from './helpers/datadog-mcp.js';
+import { FAKE_KEY_LINES, pemLine, SECRET_CASES } from './helpers/secret-fixtures.js';
 
 const TEAM = 'T0TEAM1';
 const OTHER_TEAM = 'T0OTHER';
@@ -755,10 +756,13 @@ describe('isolated tool runtime (GitLab REST; scoped Atlassian REST)', () => {
         error: dropped.error,
       }),
     ).toMatchObject({ ok: false, data: null, errorCategory: 'invalid_response' });
-    // The capture bound holds exactly and is reported.
+    // The capture bound holds and is reported; the cut answer can't be
+    // checked for secrets, so it is withheld with the reason.
     const bounded = await run(() => jsonAnswer('x'.repeat(500)), { maxOutputBytes: 100 });
     expect(bounded).toMatchObject({ status: 'completed', truncated: true });
-    expect(bounded.output).toBe(`"${'x'.repeat(99)}\n[output truncated]`);
+    expect(bounded.output).toBe(
+      '[withheld: the GitLab answer passed the 100-byte capture bound and could not be checked for secrets]',
+    );
   });
 
   it('serves typed Atlassian reads only for the owning workspace under the exact binding', async () => {
@@ -995,7 +999,7 @@ describe('job trace streaming retention (get_job_trace)', () => {
   it('redacts credential shapes a job prints itself', () => {
     const pat = randomBytes(14).toString('hex');
     const bearer = randomBytes(16).toString('base64url');
-    const redacted = redactTraceOutput(
+    const redacted = redactGitlabText(
       [
         `glpat-${pat} in a log`,
         `curl -H "Authorization: Bearer ${bearer}" https://h/api`,
@@ -1381,4 +1385,223 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
       await close();
     }
   }, 30_000);
+});
+
+describe('every GitLab answer leaves the runtime redacted (synthetic secrets)', () => {
+  type Answer = (text: string) => Response;
+  /** One representative answer per read, each carrying `text` where GitLab puts content. */
+  const READS: ReadonlyArray<[string, Record<string, unknown>, Answer]> = [
+    [
+      'get_repository_file',
+      { project: 'g/p', file_path: 'deploy/run.sh', ref: 'main' },
+      (text) =>
+        jsonAnswer({
+          file_path: 'deploy/run.sh',
+          encoding: 'base64',
+          content: Buffer.from(text).toString('base64'),
+        }),
+    ],
+    [
+      'search',
+      { project: 'g/p', scope: 'blobs', search: 'deploy' },
+      (text) => jsonAnswer([{ project_id: 1, path: 'run.sh', filename: 'run.sh', data: text }]),
+    ],
+    [
+      'get_merge_request',
+      { project: 'g/p', merge_request_iid: 3 },
+      (text) => jsonAnswer({ iid: 3, title: 'T', description: text }),
+    ],
+    [
+      'get_issue',
+      { project: 'g/p', issue_iid: 4 },
+      (text) => jsonAnswer({ iid: 4, description: text }),
+    ],
+    [
+      'get_merge_request_notes',
+      { project: 'g/p', merge_request_iid: 3 },
+      (text) => jsonAnswer([{ id: 1, body: text, system: false }]),
+    ],
+    [
+      'get_commit',
+      { project: 'g/p', sha: 'abcdef12' },
+      (text) => jsonAnswer({ id: 'abcdef12', message: text }),
+    ],
+    [
+      'get_merge_request_diffs',
+      { project: 'g/p', merge_request_iid: 3 },
+      (text) => jsonAnswer([{ old_path: 'run.sh', new_path: 'run.sh', diff: text }]),
+    ],
+    ['get_project', { project: 'g/p' }, (text) => jsonAnswer({ message: text }, 400)],
+    [
+      'get_project',
+      { project: 'g/p' },
+      (text) => new Response(`proxy said: ${text}`, { status: 502 }),
+    ],
+  ];
+
+  it.each(SECRET_CASES)(
+    'redacts $label in every read and keeps the JSON usable',
+    async (fixture) => {
+      for (const [operation, args, answer] of READS) {
+        gitlabRuntime(fakeGitlab(() => answer(fixture.text)).fetchImpl);
+        const result = await handleGitlab(call(operation, args));
+        const label = `${operation} ${result.httpStatus}`;
+        expect(result.output, label).not.toContain(fixture.secret);
+        expect(result.output, label).toMatch(/\[redacted\]|\[private key withheld\]/);
+        if (result.httpStatus === 502) continue;
+        expect(() => JSON.parse(result.output), label).not.toThrow();
+        if (result.status !== 'completed') continue;
+        const normalized = normalizeGitlabOutput({
+          operation: operation as 'get_project',
+          project: 'g/p',
+          status: result.status,
+          httpStatus: result.httpStatus,
+          output: result.output,
+          ...(operation === 'search' ? { scope: 'blobs' } : {}),
+        });
+        expect(normalized.ok, label).toBe(true);
+      }
+    },
+  );
+
+  it('redacts a private key and assignments a job printed in its trace', async () => {
+    const trace = [
+      'step 1',
+      `$ echo "${pemLine('BEGIN', 'RSA ')}" > key.pem`,
+      FAKE_KEY_LINES[0],
+      pemLine('END', 'RSA '),
+      'export DEPLOY_TOKEN="fake-trace-assign"',
+      `aws ${['AKIA', 'FAKE000000000000'].join('')}`,
+      'done',
+      '',
+    ].join('\n');
+    gitlabRuntime(fakeGitlab(() => new Response(trace)).fetchImpl);
+    const result = await handleGitlab(call('get_job_trace', { project: 'g/p', job_id: 7 }));
+    expect(result.output).toBe(
+      'step 1\n$ echo "[private key withheld]\nexport DEPLOY_TOKEN="[redacted]"\naws [redacted]\ndone\n',
+    );
+    expect(result.textMeta).toMatchObject({ totalBytes: Buffer.byteLength(trace), cut: false });
+  });
+
+  it('refuses a sensitive file before any request, and reads .env templates redacted', async () => {
+    const gitlab = fakeGitlab(() =>
+      jsonAnswer({
+        file_path: '.env.example',
+        encoding: 'base64',
+        content: Buffer.from(
+          'DB_HOST=localhost\nDB_PASSWORD=fake-example-pw\nAPI_TOKEN=\n',
+        ).toString('base64'),
+      }),
+    );
+    gitlabRuntime(gitlab.fetchImpl);
+    for (const file_path of ['.env', 'a/b/.ENV.production', 'certs/tls.pem', 'home/.ssh/id_rsa']) {
+      const args = { project: 'g/p', file_path, ref: 'main' };
+      expect(() => validateGitlabOperation('get_repository_file', args)).toThrow(/sensitive file/);
+      const result = await handleGitlab({
+        instanceId: GITLAB_ID,
+        teamId: TEAM,
+        operation: 'get_repository_file',
+        operationArgs: args,
+      });
+      expect(result).toMatchObject({ status: 'not_run' });
+      expect(result.refused).toMatch(/get_repository_file refused: sensitive file/);
+    }
+    expect(gitlab.seen).toEqual([]);
+    for (const file_path of ['.env.example', 'config/.env.sample', '.env.template']) {
+      const result = await handleGitlab(
+        call('get_repository_file', { project: 'g/p', file_path, ref: 'main' }),
+      );
+      expect(JSON.parse(result.output)).toMatchObject({
+        encoding: 'text',
+        content: 'DB_HOST=localhost\nDB_PASSWORD=[redacted]\nAPI_TOKEN=\n',
+      });
+    }
+    expect(gitlab.seen).toHaveLength(3);
+  });
+
+  it('withholds blob rows and diffs of sensitive files and keeps the page signals', async () => {
+    const rows = [
+      { project_id: 1, path: 'src/a.ts', filename: 'src/a.ts', ref: 'main', data: 'a' },
+      { project_id: 1, path: 'ops/.env', filename: 'ops/.env', ref: 'main', data: 'SAFE_VALUE=1' },
+      { project_id: 1, path: 'src/b.ts', filename: 'src/b.ts', ref: 'main', data: 'b' },
+    ];
+    const diffs = [
+      { old_path: 'a.ts', new_path: 'a.ts', diff: '+a' },
+      {
+        old_path: '.npmrc',
+        new_path: 'npm-config.txt',
+        diff: '-registry auth',
+        renamed_file: true,
+      },
+    ];
+    gitlabRuntime(
+      fakeGitlab((seen) => jsonAnswer(seen.url.includes('/diffs') ? diffs : rows)).fetchImpl,
+    );
+    const search = await handleGitlab(
+      call('search', { project: 'g/p', scope: 'blobs', search: 'x', page: 1, per_page: 3 }),
+    );
+    expect(search.output).not.toContain('SAFE_VALUE');
+    const found = normalizeGitlabOutput({
+      operation: 'search',
+      project: 'g/p',
+      scope: 'blobs',
+      status: search.status as 'completed',
+      httpStatus: search.httpStatus,
+      output: search.output,
+      page: 1,
+      per_page: 3,
+    });
+    expect(found).toMatchObject({ ok: true, pagination: { next_page: 2 } });
+    expect(found.data).toEqual([
+      rows[0],
+      {
+        project_id: 1,
+        path: 'ops/.env',
+        filename: 'ops/.env',
+        ref: 'main',
+        withheld: expect.any(String),
+      },
+      rows[2],
+    ]);
+    expect(found.warnings).toContain(
+      '1 match in sensitive files (.env, private key, .netrc or .npmrc) was withheld; its paths stay',
+    );
+    const diff = await handleGitlab(
+      call('get_merge_request_diffs', { project: 'g/p', merge_request_iid: 3 }),
+    );
+    expect(diff.output).not.toContain('registry auth');
+    const changed = normalizeGitlabOutput({
+      operation: 'get_merge_request_diffs',
+      project: 'g/p',
+      status: diff.status as 'completed',
+      httpStatus: diff.httpStatus,
+      output: diff.output,
+    });
+    expect(changed.data).toEqual([
+      diffs[0],
+      { ...diffs[1], diff: null, diff_withheld: expect.any(String) },
+    ]);
+    expect(changed.warnings[0]).toMatch(/the diff of 1 sensitive file .* was withheld/);
+  });
+
+  it('withholds a completed answer that is not JSON, with the reason', async () => {
+    gitlabRuntime(
+      fakeGitlab(() => new Response('<html>sign in, token=fake-html</html>')).fetchImpl,
+    );
+    const result = await handleGitlab(call('get_project', { project: 'g/p' }));
+    expect(result).toMatchObject({
+      status: 'completed',
+      output:
+        '[withheld: the GitLab answer is not valid JSON and could not be checked for secrets]',
+    });
+    expect(
+      normalizeGitlabOutput({
+        operation: 'get_project',
+        project: 'g/p',
+        status: 'completed',
+        httpStatus: 200,
+        output: result.output,
+      }),
+    ).toMatchObject({ ok: false, errorCategory: 'invalid_response' });
+  });
 });

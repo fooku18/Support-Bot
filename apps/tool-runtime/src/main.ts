@@ -58,6 +58,13 @@ import {
   type MergeRequestStateCheck,
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
+  isSensitiveGitlabPath,
+  redactJsonStrings,
+  redactSecretText,
+  SENSITIVE_FILE_NOTE,
+  withholdSensitiveFiles,
+} from '../../agent/src/integrations/gitlab/gitlab-redaction.js';
+import {
   ATLASSIAN_CONTRACT_VERSION,
   ATLASSIAN_ADAPTER,
   atlassianProduct,
@@ -713,17 +720,57 @@ export function redactRuntimeOutput(text: string, requestSecrets: readonly strin
 }
 
 /**
- * Job-trace redaction: the runtime's redaction plus credential shapes a CI
- * job prints itself (HTTP auth headers, token query values, URL
- * credentials). A safety net, not a guarantee; GitLab masks masked
- * variables as [MASKED] before this.
+ * GitLab redaction: the runtime's redaction plus the GitLab rule set
+ * (private key blocks, more token shapes, HTTP auth headers, token query
+ * values, URL credentials, secret assignments). Runs on decoded text. A
+ * safety net, not a guarantee; GitLab masks masked variables as [MASKED]
+ * in a job trace before this.
  */
-export function redactTraceOutput(text: string): string {
-  return redactRuntimeOutput(text)
-    .replace(/\b((?:proxy-)?authorization\s*:\s*)[^\r\n]*/gi, '$1[redacted]')
-    .replace(/\b((?:private|job|deploy)-token\s*:\s*)[^\s"']+/gi, '$1[redacted]')
-    .replace(/\b((?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi, '$1[redacted]')
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']+:[^\s/@"']+@/gi, '$1[redacted]@');
+export function redactGitlabText(text: string): string {
+  return redactSecretText(redactRuntimeOutput(text));
+}
+
+/**
+ * What leaves the runtime of a GitLab answer. A job trace is text (its
+ * private key blocks already withheld over the whole stream). A failure
+ * body is redacted as JSON when it parses, as text otherwise. A completed
+ * answer must be JSON: it is parsed (a repository file decoded first),
+ * sensitive files withheld, every string value redacted after decoding,
+ * and serialized again; an answer that does not parse is withheld with
+ * the reason.
+ */
+function gitlabAnswerOutput(
+  validated: ValidatedGitlabArgs,
+  outcome: GitlabHttpResult,
+  maxOutputBytes: number,
+): string {
+  if (outcome.textMeta !== undefined) return redactGitlabText(outcome.output);
+  const redactJson = (value: unknown) => JSON.stringify(redactJsonStrings(value, redactGitlabText));
+  if (outcome.status !== 'completed') {
+    try {
+      return redactJson(JSON.parse(outcome.output));
+    } catch {
+      return redactGitlabText(outcome.output);
+    }
+  }
+  const output =
+    validated.kind === 'get_repository_file'
+      ? decodeRepositoryFileOutput(outcome.output, outcome.truncated ? maxOutputBytes : undefined)
+      : outcome.output;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return outcome.truncated
+      ? `[withheld: the GitLab answer passed the ${maxOutputBytes}-byte capture bound and could not be checked for secrets]`
+      : '[withheld: the GitLab answer is not valid JSON and could not be checked for secrets]';
+  }
+  const { value } = withholdSensitiveFiles(
+    validated.kind,
+    validated.kind === 'search' ? validated.scope : undefined,
+    parsed,
+  );
+  return redactJson(value);
 }
 
 // --- Deterministic authentication (background probes, never a model tool call) -------
@@ -837,6 +884,9 @@ export async function handleGitlab(
       err instanceof Error ? err.message.slice(0, 200) : 'invalid GitLab operation arguments',
     );
   }
+  // The validation refuses it already; the runtime never asks GitLab for one.
+  if (validated.kind === 'get_repository_file' && isSensitiveGitlabPath(validated.file_path))
+    return refuse(`get_repository_file refused: ${SENSITIVE_FILE_NOTE}`);
   const maxOutputBytes = Math.min(
     typeof parsed.maxOutputBytes === 'number' && Number.isFinite(parsed.maxOutputBytes)
       ? Math.max(1, Math.floor(parsed.maxOutputBytes))
@@ -921,7 +971,7 @@ export async function handleGitlab(
         return {
           status: 'completed',
           httpStatus: 200,
-          output: redactRuntimeOutput(JSON.stringify(read.unchanged)),
+          output: JSON.stringify(redactJsonStrings(read.unchanged, redactGitlabText)),
           truncated: false,
         };
       current = read;
@@ -941,15 +991,9 @@ export async function handleGitlab(
     return refuse('GitLab request refused: outside the pinned API surface');
   }
   if (outcome.unsent === true) return refuse(outcome.error ?? 'GitLab request not sent');
-  if (outcome.textMeta !== undefined)
-    return { ...outcome, output: redactTraceOutput(outcome.output) };
-  // A repository file arrives base64-encoded: decode it before redaction,
-  // so the redaction sees the text that reaches the model.
-  const output =
-    validated.kind === 'get_repository_file' && outcome.status === 'completed'
-      ? decodeRepositoryFileOutput(outcome.output, outcome.truncated ? maxOutputBytes : undefined)
-      : outcome.output;
-  return { ...outcome, output: redactRuntimeOutput(output) };
+  // A repository file arrives base64-encoded: it is decoded before
+  // redaction, so the redaction sees the text that reaches the model.
+  return { ...outcome, output: gitlabAnswerOutput(validated, outcome, maxOutputBytes) };
 }
 
 /** Readiness metadata (sanitized: states, versions, digests, never credentials). */

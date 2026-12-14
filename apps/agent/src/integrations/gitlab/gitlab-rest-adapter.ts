@@ -33,6 +33,11 @@ import {
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
 import {
+  createPrivateKeyScanner,
+  redactGitlabTokens,
+  withholdKeyRanges,
+} from './gitlab-redaction.js';
+import {
   currentBotSection,
   publicationFooter,
   readySection,
@@ -1116,6 +1121,10 @@ export async function sendGitlabRequest(
  * the count passes `hardCut` (the caller then stops reading). When the
  * body was larger than the retained part, the partial line at the cut edge
  * is dropped, so no half token or broken UTF-8 sequence reaches redaction.
+ * Private key blocks are tracked over the whole stream, before retention
+ * drops a block's BEGIN or END line, and withheld in the retained text
+ * (a block still open at the cut runs to its end). The byte counts stay
+ * those of the raw stream.
  */
 export function createTextRetainer(
   retain: GitlabTextRetain,
@@ -1128,9 +1137,11 @@ export function createTextRetainer(
   let total = 0;
   let cut = false;
   let kept = Buffer.alloc(0);
+  const keys = createPrivateKeyScanner();
   return {
     push(chunk) {
       if (cut) return 'cut';
+      keys.push(chunk);
       total += chunk.length;
       if (retain.part === 'head') {
         if (kept.length < limit) {
@@ -1140,6 +1151,7 @@ export function createTextRetainer(
         kept = Buffer.concat([kept, chunk]);
         // Compact lazily so a stream of small chunks stays linear.
         if (kept.length > 2 * limit) kept = Buffer.from(kept.subarray(kept.length - limit - 1));
+        keys.forget(total - kept.length);
       }
       if (total > hardCut) cut = true;
       return cut ? 'cut' : 'continue';
@@ -1158,8 +1170,9 @@ export function createTextRetainer(
           out = newline >= 0 ? out.subarray(0, newline + 1) : out.subarray(0, utf8End(out));
         }
       }
+      const at = retain.part === 'tail' ? total - out.length : 0;
       return {
-        text: out.toString('utf8'),
+        text: withholdKeyRanges(out, at, keys.ranges()).bytes.toString('utf8'),
         meta: { totalBytes: total, returnedBytes: out.length, part: retain.part, cut },
       };
     },
@@ -1255,10 +1268,9 @@ export const MAX_FAILURE_DETAIL = 500;
 export function failureDetail(reason: string, output: string): string | undefined {
   const text = [reason, output]
     .map((part) =>
-      part
+      redactGitlabTokens(part)
         .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
         .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-        .replace(/(?:glpat|gldt|glptt|glrt|gloas|glcbt|glimt)-[A-Za-z0-9_-]{6,}/g, '[redacted]')
         .replace(/\b((?:private|job|deploy)-token\s*[:=]\s*)\S+/gi, '$1[redacted]')
         .replace(/\s+/g, ' ')
         .trim(),
@@ -1434,6 +1446,19 @@ function normalizeAnswer(args: {
     let data = normalized.data;
     let truncated = normalized.truncated;
     const warnings = [...base.warnings, ...normalized.warnings];
+    // The tool runtime withholds sensitive files and marks the rows it kept in place.
+    const withheld = Array.isArray(data)
+      ? data.filter((row) => {
+          const entry = row as Record<string, unknown> | null;
+          return entry?.withheld !== undefined || entry?.diff_withheld !== undefined;
+        }).length
+      : 0;
+    if (withheld > 0)
+      warnings.push(
+        args.operation === 'get_merge_request_diffs'
+          ? `the diff of ${withheld} sensitive file${withheld === 1 ? '' : 's'} (.env, private key, .netrc or .npmrc) was withheld; its paths stay`
+          : `${withheld} match${withheld === 1 ? '' : 'es'} in sensitive files (.env, private key, .netrc or .npmrc) ${withheld === 1 ? 'was' : 'were'} withheld; ${withheld === 1 ? 'its' : 'their'} paths stay`,
+      );
     if (
       args.operation === 'search' &&
       args.scope === 'blobs' &&
@@ -1987,7 +2012,15 @@ function boundEntry(
         case 'merge_requests':
           return pick(bounded, MR_FIELDS);
         case 'blobs':
-          return pick(bounded, ['project_id', 'path', 'filename', 'ref', 'startline', 'data']);
+          return pick(bounded, [
+            'project_id',
+            'path',
+            'filename',
+            'ref',
+            'startline',
+            'data',
+            'withheld',
+          ]);
         case 'commits':
           return pick(bounded, [
             'id',
@@ -2059,6 +2092,7 @@ function boundEntry(
         'new_file',
         'renamed_file',
         'deleted_file',
+        'diff_withheld',
       ]);
     case 'get_merge_request_commits':
       return pick(bounded, [
