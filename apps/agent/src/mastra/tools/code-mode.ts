@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   createCodeMode,
   type CodeModeToolResult,
@@ -6,6 +6,7 @@ import {
   type Tool,
 } from '@mastra/core/tools';
 import type { ToolsInput } from '@mastra/core/agent';
+import type { LLMStepResult } from '@mastra/core/stream';
 import WebSocket from 'ws';
 import {
   boundOutcome,
@@ -404,6 +405,24 @@ export function createNativeCodeMode(
   // Load the generated signatures with the tool instead of the system prompt.
   tool.description += `\n\n${code.instructions}\n\n${CODE_MODE_READ_SHAPE}`;
   return tool;
+}
+
+/**
+ * Successful `execute_typescript` calls of a segment, for the run's evidence:
+ * a hash of the call ID, never the program, its reads or its result.
+ */
+export function codeModeReceipts(steps: LLMStepResult[]): Array<{ id: string }> {
+  return steps.flatMap((step) =>
+    step.toolCalls.flatMap(({ payload: call }) => {
+      if (call.toolName !== 'execute_typescript') return [];
+      const result = step.toolResults.find(
+        ({ payload: p }) => p.toolName === call.toolName && p.toolCallId === call.toolCallId,
+      )?.payload;
+      const outcome = result?.result as { success?: unknown } | null | undefined;
+      if (!result || result.isError || outcome?.success !== true) return [];
+      return [{ id: createHash('sha256').update(call.toolCallId).digest('hex') }];
+    }),
+  );
 }
 
 /**

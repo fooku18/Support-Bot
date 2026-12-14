@@ -4,14 +4,15 @@
     "model chooses jira and confluence reads",
     "model chooses a datadog read",
     "model chooses a cloudflare read",
-    "model chooses a slack user lookup"
+    "model chooses a slack user lookup",
+    "model chooses a code mode script over jira and confluence reads"
   ],
   "budget": {
-    "turns": 5,
-    "modelRequests": 40
+    "turns": 6,
+    "modelRequests": 48
   },
   "mode": "tools",
-  "requires": ["atlassian", "datadog", "cloudflare", "slack"],
+  "requires": ["atlassian", "datadog", "cloudflare", "slack", "codeMode"],
   "steps": [
     {
       "prompt": "Discovery only: find the Jira issue about \"lunar lighthouse handoff\". You do not know its key. Report the issue key and its summary. Do not clone, edit, run commands or tests, export, publish, or write anywhere.",
@@ -37,6 +38,12 @@
       "prompt": "Discovery only: look up the Slack user {{slack.userId}} and report their real name only. Do not look up anyone else.",
       "contains": ["{{slack.userName}}"],
       "discovery": true
+    },
+    {
+      "prompt": "Discovery only: in one Code Mode script, search Jira for the issue about \"lunar lighthouse handoff\" and Confluence for the page about it, and have the script return the Jira issue key and the Confluence page ID together. Report both values. Do not clone, edit, run commands or tests, export, publish, or write anywhere.",
+      "contains": ["KAN-1", "{{confluence.pageId}}"],
+      "discovery": true,
+      "codeMode": true
     }
   ]
 }

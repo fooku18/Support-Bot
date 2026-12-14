@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
@@ -7,6 +8,7 @@ import {
   CODE_MODE_LIMITS,
   CODE_MODE_READ_SHAPE,
   codeModeReadResult,
+  codeModeReceipts,
   createNativeCodeMode,
   type CodeModeWorker,
 } from '../../src/mastra/tools/code-mode.js';
@@ -844,4 +846,33 @@ it('counts only a busy refusal of the extra script, not a dropped connection', a
     wss.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+it('records a hashed receipt for each successful script, never its program or result', () => {
+  const call = (id: string, toolName = 'execute_typescript') => ({
+    payload: { toolName, toolCallId: id, args: { code: 'return SECRET_PROGRAM;' } },
+  });
+  const result = (
+    id: string,
+    value: unknown,
+    isError = false,
+    toolName = 'execute_typescript',
+  ) => ({
+    payload: { toolName, toolCallId: id, result: value, isError },
+  });
+  const steps = [
+    {
+      toolCalls: [call('a'), call('b'), call('c'), call('d', 'get_project')],
+      toolResults: [
+        result('a', { success: true, result: 'SECRET_RESULT' }),
+        result('b', { success: false, error: { message: 'x' } }),
+        result('c', { success: true }, true),
+        result('d', { success: true }, false, 'get_project'),
+      ],
+    },
+    { toolCalls: [call('e')], toolResults: [] },
+  ] as unknown as Parameters<typeof codeModeReceipts>[0];
+  const receipts = codeModeReceipts(steps);
+  expect(receipts).toEqual([{ id: createHash('sha256').update('a').digest('hex') }]);
+  expect(JSON.stringify(receipts)).not.toMatch(/SECRET/);
 });

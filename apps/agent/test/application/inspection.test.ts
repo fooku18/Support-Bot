@@ -264,6 +264,7 @@ const ANSWER_ONLY_INSPECTION_KEYS = [
   'webSearch',
   'webCitations',
   'webFetch',
+  'codeMode',
   'delivery',
   'answerFile',
   'active',

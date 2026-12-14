@@ -57,7 +57,13 @@ Array buffers count against the memory limit. The stack uses V8's default.
 ## The worker protocol
 
 Protocol version 1. One agent-initiated WebSocket per script, on
-`GET /v1/run`; text frames of JSON, at most 2 MiB each, no compression.
+`GET /v1/run`; text frames of JSON, at most 2 MiB each, no compression. A
+`result` frame holds at most 512 KiB, and no frame nests objects and arrays
+deeper than 64 levels. Each side checks every frame it receives against these
+bounds before it acts on it, and encodes what it sends the same way: a value
+that does not fit fails the script or the call instead of throwing out of a
+handler. A worker frame the agent cannot handle is a protocol violation; the
+agent refuses it, closes the connection and keeps running.
 
 | Frame     | From   | Content                                                                                            |
 | --------- | ------ | -------------------------------------------------------------------------------------------------- |
@@ -76,12 +82,25 @@ Protocol version 1. One agent-initiated WebSocket per script, on
   closes the connection and the script ends.
 - **In flight:** at most 16 calls wait on the agent at once. The worker holds
   up to 64 more in order, so a script that starts all 50 reads together still
-  works; beyond that a call rejects in the script.
+  works; beyond that a call rejects in the script. The worker encodes and
+  measures each call when the script makes it: a call above 2 MiB, nested
+  deeper than 63 levels or not JSON rejects at once, and the calls a script
+  has queued or in flight may hold at most 4 MiB together; a call past that
+  rejects at once too. A call's bytes count until the agent answers it.
 - **Deadline:** the worker disposes of the isolate at the time limit. The
   agent cancels 2 s after it and reports `TimeoutError` if no `done` came.
+  The grace is for `done` only: a call that arrives after the time limit is
+  answered with `TimeoutError` without a read, and the agent checks again
+  that the script has not ended, been aborted or passed its time limit after
+  the call's authorization and before the read starts. A read result above
+  512 KiB reaches the script as `OutputLimitError` ("read less").
 - **Close:** a closed connection, a `cancel` or a refusal disposes of the
   isolate and frees its slot. A finished script frees its slot as soon as its
-  isolate is gone.
+  isolate is gone. A connection the worker refuses or closes before a script
+  started is dropped 1 s later if the agent does not answer the close, so it
+  frees its slot then. The worker answers a request whose target is no valid
+  path with HTTP 400. An abort or a close between the agent's connect and its
+  `start` ends the run at once.
 
 The worker logs one line per script: `code-mode run=<first 8 hex> outcome=<…>
 calls=<n> ms=<n>`. It never logs the program, arguments or results.
@@ -94,6 +113,12 @@ be reached or every slot is in use, the script fails with `CodeModeUnavailable`
 ("call the read tools directly instead") and the agent logs
 `code mode unavailable reason=<busy|unreachable|connect_timeout|refused>`.
 The model then calls the read tools directly. Nothing retries a script.
+
+Neither launcher needs the worker: in Compose the agent's dependency on
+`code-mode` is optional (`required: false`), so the agent starts when the
+worker exits or stays unhealthy (`up --wait` still reports the failed
+worker), and Studio starts without `CODE_MODE_URL` when no worker container
+runs, with a warning.
 
 ## The worker
 
@@ -109,7 +134,7 @@ scripts and waits up to 20 s for running ones.
 The worker refuses to start when its environment holds a credential or a
 service setting: every variable the CLI runtime refuses, the agent's service
 token, `ADMIN_*`, `NATIVE_PG_*`, `SLACK_*`, `CLI_RUNTIME_*`, `WEB_RUNTIME_*`,
-model API keys, and any name ending in `TOKEN`, `SECRET`, `PASSWORD`,
+`MODEL_*`, model API keys, and any name ending in `TOKEN`, `SECRET`, `PASSWORD`,
 `API_KEY`, `PRIVATE_KEY` or `CREDENTIALS` (also with `_FILE` or `_PATH`). The
 refusal names the variables, never their values. `support-agent admin-cli
 config-check --role code-mode` runs the same check.
@@ -132,7 +157,7 @@ which start a worker in-process, set the flag themselves.
 Locally, Compose runs the worker as the `code-mode` service on an internal
 network that only it and `native-answer` join; the agent gets
 `CODE_MODE_URL=http://code-mode:9885`. Studio (`scripts/studio.mjs`) joins the
-same network.
+same network when the worker runs.
 
 Code Mode checks the current authorization before a script starts. Each read
 call then passes the same channel assignments, service schemas and current
@@ -158,13 +183,22 @@ catalog. See [runtime ownership](native-answer.md#runtime-ownership) and
 
 T1 `apps/code-mode/test` covers the worker: the protocol, its limits, fresh
 isolates, cancellation and disconnects, unknown and cross-connection call IDs,
-the in-flight bound, the concurrency cap and the startup refusal with
-credential variables. T1 `apps/agent/test/runtime/code-mode.test.ts` runs the
+the in-flight bound and the per-run bytes of queued calls, oversized, deep and
+unserializable calls and results, a malformed request target, the slot of a
+connection that never answers a close, the concurrency cap and the startup
+refusal with credential variables. T1 `apps/agent/test/runtime/code-mode.test.ts` runs the
 agent's transport against a real in-process worker and against fake workers:
 invalid arguments, a revoked assignment, an unreachable, slow or busy worker,
 forged, skipped, repeated and cross-run call IDs, the agent's deadline,
-oversized frames and the direct reads that still work when Code Mode is
-unavailable. T3 `backup` refuses a worker image with a credential variable and
+calls after the time limit or authorized only after the script ended,
+oversized and deeply nested frames (the agent keeps running and serves the
+next script), an abort before the start and the direct reads that still work
+when Code Mode is unavailable. A successful script leaves a receipt in the
+run's actions, `code-mode:<sha256 of the call ID>`, which the run's
+inspection lists as `codeMode`; T3 `application` checks it for a script over
+two MCP servers, and the gateway scenario `service-tools.json` asserts it for
+a model-chosen script over Jira and Confluence reads whose answer depends on
+both. T3 `backup` refuses a worker image with a credential variable and
 runs the probe below between the `code-mode` image and the agent's
 `native-answer` image on an internal network. `runtime-image.sh` does the same
 with the runtime image's `code-mode` role.
@@ -178,15 +212,20 @@ example in the agent's pod:
 ```sh
 support-agent admin-cli code-mode-probe            # CODE_MODE_URL from the environment
 support-agent admin-cli code-mode-probe --url http://code-mode:9885 \
-  --callbacks 100 --hold-mb 48 --hold-ms 3000
+  --callbacks 100 --hold-mb 48 --hold-ms 3000 --expect-capacity 8
 ```
 
 It runs one script that makes `--callbacks` (default 100) sequential calls of
 a synthetic `echo` tool and times each round trip inside the isolate: it
-passes when the p95 is at most 25 ms. Then it reads the worker's capacity from
-`/healthz`, starts that many scripts that each hold `--hold-mb` MiB for
-`--hold-ms` ms, checks that one more is refused as busy and records the
-worker's peak RSS. It prints one JSON object (`pass`, `overhead.p50Ms`,
-`p95Ms`, `maxMs`, `concurrency.capacity`, `extraRefused`, `peakRssMiB`) and
-exits 0 when both parts pass. The scripts fill the worker for a few seconds:
+passes when the p95 is at most 25 ms. Then it checks that `/healthz` advertises
+`--expect-capacity` slots (default 8), waits for an idle worker, starts that
+many scripts that each hold `--hold-mb` MiB for `--hold-ms` ms, waits until
+`/healthz` shows every slot taken and starts one more. That one must be
+refused as busy, with the worker's HTTP 503, within 1 s: a timeout or a network
+error does not count. A health read that times out meanwhile is retried until
+the step's deadline, and the probe stops polling whatever happens. It records
+the worker's peak RSS and prints one JSON object (`pass`, `overhead.p50Ms`,
+`p95Ms`, `maxMs`, `concurrency.capacity`, `expectedCapacity`, `saturated`,
+`extraRefused`, `extraRefusal`, `peakRssMiB`) and exits 0 when both parts
+pass. The scripts fill the worker for a few seconds:
 run it when the worker is otherwise idle.
