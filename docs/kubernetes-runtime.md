@@ -99,7 +99,7 @@ ingress only from the agent on the worker's port and no egress.
 
 Each script may use 64 MiB of isolate heap, so eight scripts at once need
 about 512 MiB on top of the process. Request 250m CPU and 512 MiB, and limit
-it to 1 CPU and 1 GiB. A script that hits its memory limit is disposed of
+it to 500m CPU and 1 GiB. A script that hits its memory limit is disposed of
 alone; the worker keeps running. If the cap is raised, raise the memory limit
 by 64 MiB per extra script. Measure the peak with the probe's `peakRssMiB`.
 
