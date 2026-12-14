@@ -4,13 +4,12 @@
  * never from the requester's message, whose author Slack confirms as the
  * requester.
  */
-import { testModel, testSelection } from '../model-fixture.js';
+import { testModel } from '../model-fixture.js';
 import { expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
-import { compileDocument } from '../../../admin/src/compile.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
 import type { NativeAgentInput } from '../../src/application/agent-options.js';
 
@@ -54,27 +53,16 @@ function setup(pending?: { toolName: 'ask_user' | 'propose_plan' }) {
     log: { info() {}, warn() {}, error() {} },
     storage: (pending ? suspendedStorage(pending.toolName) : {}) as PostgresStore,
     configuration: async () =>
-      deriveCoordinatorConfig(
-        compileDocument(1, {
-          installations: [
-            {
-              teamId: 'T1',
-              teamName: 'Synthetic',
-              botUserId: 'UBOT',
-              botId: 'B1',
-              trustedBotSenders: [{ botId: 'BSENDER', channelIds: ['C1'] }],
-            },
-          ],
-          channels: [{ teamId: 'T1', channelId: 'C1', enabled: true }],
-          toolInstances: [],
-          channelTools: [],
-        } as never),
-        {
-          modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-          admission: { global: 5, perThread: 1 },
-          execution: { maxInferenceInvocations: 4 },
+      testConfig({
+        teamId: 'T1',
+        channelId: 'C1',
+        installation: {
+          botId: 'B1',
+          trustedBotSenders: [{ botId: 'BSENDER', channelIds: ['C1'] }],
         },
-      ),
+        admission: { global: 5, perThread: 1 },
+        maxInferenceInvocations: 4,
+      }),
     authority,
     bindModel: (selection) => testModel('http://unused', 'synthetic', selection),
     instructions: 'Synthetic',

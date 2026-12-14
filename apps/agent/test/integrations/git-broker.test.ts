@@ -26,13 +26,13 @@ import {
   SYNTHETIC_INSTANCE,
   SYNTHETIC_RUNTIME_TOKEN,
   SYNTHETIC_TEAM,
-  fixtureGitEnv,
   seedProject,
   startBroker,
   startSmartHttpUpstream,
   type BrokerHarness,
   type SmartHttpUpstream,
 } from './helpers/git-smart-http.js';
+import { fixtureGitEnv } from '../git-fixture.js';
 
 const PROJECT = 'example-group/app';
 const WORKSPACE = '0123456789abcdef0123456789abcdef';

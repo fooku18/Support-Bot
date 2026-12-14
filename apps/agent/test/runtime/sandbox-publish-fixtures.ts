@@ -32,7 +32,7 @@ import {
 import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js';
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { createSandboxBinding, type SandboxToolsContext } from '../../src/mastra/tools/sandbox.js';
-import { git } from '../domain/publication/gitlab-fixtures.js';
+import { git } from '../git-fixture.js';
 import { trustedRuntimeRead } from '../integrations/helpers/gitlab.js';
 import {
   PROJECT,

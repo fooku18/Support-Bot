@@ -8,8 +8,7 @@ import { testModel, testSelection } from '../model-fixture.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import * as runtime from '../../src/mastra/agents/coding.js';
 import { startCodeModeWorker } from '../../../code-mode/src/worker.js';
 import {
@@ -31,30 +30,10 @@ describe('fixed test Studio ingress', () => {
       const { InMemoryStore } = require('@mastra/core/storage') as {
         InMemoryStore: new () => Parameters<typeof runtime.createNativeAgent>[0]['storage'];
       };
-      const config = deriveCoordinatorConfig(
-        compileDocument(1, {
-          installations: [
-            {
-              teamId: 'TTEAM',
-              teamName: 'Synthetic',
-              botUserId: 'UBOT',
-              botId: 'BBOT',
-              trustedBotSenders: [],
-            },
-          ],
-          channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-          toolInstances: [],
-          channelTools: [],
-        }),
-        {
-          modelPolicy: {
-            defaultKey: 'test',
-            models: [{ ...testSelection('test', 'synthetic'), maxOutputTokens: 32 }],
-          },
-          admission: { global: 2, perThread: 1 },
-          execution: { maxInferenceInvocations: 3 },
-        },
-      );
+      const config = testConfig({
+        models: [{ ...testSelection('test', 'synthetic'), maxOutputTokens: 32 }],
+        admission: { global: 2, perThread: 1 },
+      });
       const authority = vi.fn(async () => {});
       const factory = vi.spyOn(runtime, 'createNativeAgent');
       const studio = await createNativeStudio({
@@ -172,41 +151,25 @@ describe('fixed test Studio ingress', () => {
       InMemoryStore: new () => Parameters<typeof runtime.createNativeAgent>[0]['storage'];
     };
     const instance = 'ti_1150000000000009';
-    const config = deriveCoordinatorConfig(
-      compileDocument(1, {
-        installations: [
-          {
-            teamId: 'TTEAM',
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'BBOT',
-            trustedBotSenders: [],
-          },
-        ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-        toolInstances: [
-          {
-            id: instance,
-            teamId: 'TTEAM',
-            kind: 'codeMode',
-            label: 'Code Mode',
-            host: null,
-            settings: {},
-            hasCredential: false,
-            credentialVersion: 1,
-            status: 'enabled',
-          },
-        ],
-        channelTools: assigned
-          ? [{ teamId: 'TTEAM', channelId: 'CCHAN', kind: 'codeMode', instanceId: instance }]
-          : [],
-      }),
-      {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-        admission: { global: 2, perThread: 1 },
-        execution: { maxInferenceInvocations: 3 },
-      },
-    );
+    const config = testConfig({
+      toolInstances: [
+        {
+          id: instance,
+          teamId: 'TTEAM',
+          kind: 'codeMode',
+          label: 'Code Mode',
+          host: null,
+          settings: {},
+          hasCredential: false,
+          credentialVersion: 1,
+          status: 'enabled',
+        },
+      ],
+      channelTools: assigned
+        ? [{ teamId: 'TTEAM', channelId: 'CCHAN', kind: 'codeMode', instanceId: instance }]
+        : [],
+      admission: { global: 2, perThread: 1 },
+    });
     const authority = vi.fn(async () => {});
     const factory = vi.spyOn(runtime, 'createNativeAgent');
     const studio = await createNativeStudio({
@@ -445,42 +408,26 @@ it('passes the Studio session guard to its MCP tools and keeps the accepted pin'
     authorBotId: null,
   } as Parameters<typeof createNativeStudio>[0]['identity'];
   const config = (ready: boolean) =>
-    deriveCoordinatorConfig(
-      compileDocument(ready ? 1 : 2, {
-        mcpAssignments: new Map([
+    testConfig({
+      version: ready ? 1 : 2,
+      mcpAssignments: new Map([
+        [
+          'TTEAM/CCHAN',
           [
-            'TTEAM/CCHAN',
-            [
-              {
-                id: 'a'.repeat(24),
-                slug: 'reference',
-                label: 'Reference',
-                endpointDigest: 'b'.repeat(64),
-                endpointRevision: 1,
-                grantGeneration: 1,
-                ready,
-                detail: ready ? null : 'Unavailable',
-              },
-            ],
+            {
+              id: 'a'.repeat(24),
+              slug: 'reference',
+              label: 'Reference',
+              endpointDigest: 'b'.repeat(64),
+              endpointRevision: 1,
+              grantGeneration: 1,
+              ready,
+              detail: ready ? null : 'Unavailable',
+            },
           ],
-        ]),
-        installations: [
-          {
-            teamId: 'TTEAM',
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'BBOT',
-            trustedBotSenders: [],
-          },
         ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-      }),
-      {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-        admission: { global: 1, perThread: 1 },
-        execution: { maxInferenceInvocations: 3 },
-      },
-    );
+      ]),
+    });
   let cfg = config(true);
   const pins = [
     {
@@ -638,25 +585,7 @@ it('keeps a web access latch per Studio chat and a policy per run, and fails clo
     userId: 'UTEST',
     authorBotId: null,
   } as Parameters<typeof createNativeStudio>[0]['identity'];
-  const cfg = deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-    }),
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 3 },
-    },
-  );
+  const cfg = testConfig();
   // native_agents.studio_web_access, as the queries use it.
   const rows = new Map<string, boolean>();
   let down = false;
@@ -773,25 +702,7 @@ it('describes web_fetch by WEB_LOOKUP_TAINT_MODE: off and log keep the descripti
     userId: 'UTEST',
     authorBotId: null,
   } as Parameters<typeof createNativeStudio>[0]['identity'];
-  const cfg = deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-    }),
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 3 },
-    },
-  );
+  const cfg = testConfig();
   const factory = vi.spyOn(runtime, 'createNativeAgent');
   const require = createRequire(new URL('../../package.json', import.meta.url));
   const { InMemoryStore } = require('@mastra/core/storage');

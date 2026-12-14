@@ -9,10 +9,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { testSelection } from '../model-fixture.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { assignedGitlab, nativeCoding } from '../../src/application/bindings/coding.js';
 import type { AssignedGitlab } from '../../src/application/bindings/task-completion.js';
 import { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
@@ -131,52 +129,35 @@ beforeEach(() => {
 });
 
 function config(assigned: boolean, ready = true, host = 'gitlab.example.com') {
-  return deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-      toolInstances: [
-        {
-          id: INSTANCE,
-          teamId: 'TTEAM',
-          kind: 'gitlab',
-          label: 'GitLab',
-          host,
-          settings: {},
-          hasCredential: true,
-          credentialVersion: 1,
-          status: 'enabled',
-        },
-      ],
-      toolStatuses: [
-        {
-          instanceId: INSTANCE,
-          state: ready ? 'ready' : 'error',
-          detail: '',
-          toolsCount: null,
-          credentialVersion: 1,
-          reporter: 'cli-runtime',
-          reportedAt: Date.now(),
-        },
-      ],
-      channelTools: assigned
-        ? [{ teamId: 'TTEAM', channelId: 'CCHAN', kind: 'gitlab', instanceId: INSTANCE }]
-        : [],
-    } as never),
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 1 },
-    },
-  );
+  return testConfig({
+    toolInstances: [
+      {
+        id: INSTANCE,
+        teamId: 'TTEAM',
+        kind: 'gitlab',
+        label: 'GitLab',
+        host,
+        settings: {},
+        hasCredential: true,
+        credentialVersion: 1,
+        status: 'enabled',
+      },
+    ],
+    toolStatuses: [
+      {
+        instanceId: INSTANCE,
+        state: ready ? 'ready' : 'error',
+        detail: '',
+        toolsCount: null,
+        credentialVersion: 1,
+        reporter: 'cli-runtime',
+        reportedAt: Date.now(),
+      },
+    ],
+    channelTools: assigned
+      ? [{ teamId: 'TTEAM', channelId: 'CCHAN', kind: 'gitlab', instanceId: INSTANCE }]
+      : [],
+  });
 }
 
 const binding = (assigned = true) =>

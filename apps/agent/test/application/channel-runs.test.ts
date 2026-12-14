@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InMemoryStore } from '@mastra/core/storage';
-import { compileDocument } from '../../../admin/src/compile.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { AuthorityDenied, CoordinatorError } from '../../src/application/errors.js';
 import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import {
@@ -20,30 +19,13 @@ import * as runtime from '../../src/mastra/runtime/agent.js';
 import { testSelection } from '../model-fixture.js';
 import { scriptedAnthropic, type ScriptedReply } from '../scripted-anthropic.js';
 
-const config = deriveCoordinatorConfig(
-  compileDocument(1, {
-    installations: [
-      {
-        teamId: 'T0123456789',
-        teamName: 'Example',
-        botUserId: 'U0BOT',
-        botId: 'B0BOT',
-        trustedBotSenders: [],
-      },
-    ],
-    channels: [{ teamId: 'T0123456789', channelId: 'C0123456789', enabled: true }],
-    toolInstances: [],
-    channelTools: [],
-  }),
-  {
-    modelPolicy: {
-      defaultKey: 'test',
-      models: [{ ...testSelection('test', 'fixture'), maxOutputTokens: 64 }],
-    },
-    admission: { global: 2, perThread: 1 },
-    execution: { maxInferenceInvocations: 3 },
-  },
-);
+const config = testConfig({
+  teamId: 'T0123456789',
+  channelId: 'C0123456789',
+  installation: { botUserId: 'U0BOT' },
+  models: [{ ...testSelection('test', 'fixture'), maxOutputTokens: 64 }],
+  admission: { global: 2, perThread: 1 },
+});
 
 const delivery: WebhookDelivery = {
   id: 'delivery_1',

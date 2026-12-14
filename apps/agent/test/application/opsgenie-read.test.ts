@@ -1,9 +1,7 @@
-import { testSelection } from '../model-fixture.js';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import {
@@ -72,53 +70,37 @@ async function cliRuntime() {
 }
 
 function config(assigned: boolean, note?: string) {
-  return deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: TEAM,
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],
-      toolInstances: [
-        {
-          id: ID,
-          teamId: TEAM,
-          kind: 'opsgenie',
-          label: 'Opsgenie',
-          host: 'api.opsgenie.com',
-          settings: {},
-          hasCredential: true,
-          credentialVersion: 1,
-          status: 'enabled',
-          note,
-        },
-      ],
-      toolStatuses: [
-        {
-          instanceId: ID,
-          state: 'ready',
-          detail: '',
-          toolsCount: null,
-          credentialVersion: 1,
-          reporter: 'cli-runtime',
-          reportedAt: Date.now(),
-        },
-      ],
-      channelTools: assigned
-        ? [{ teamId: TEAM, channelId: 'CCHAN', kind: 'opsgenie', instanceId: ID }]
-        : [],
-    } as never) as never,
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 5 },
-    },
-  );
+  return testConfig({
+    teamId: TEAM,
+    toolInstances: [
+      {
+        id: ID,
+        teamId: TEAM,
+        kind: 'opsgenie',
+        label: 'Opsgenie',
+        host: 'api.opsgenie.com',
+        settings: {},
+        hasCredential: true,
+        credentialVersion: 1,
+        status: 'enabled',
+        note,
+      },
+    ],
+    toolStatuses: [
+      {
+        instanceId: ID,
+        state: 'ready',
+        detail: '',
+        toolsCount: null,
+        credentialVersion: 1,
+        reporter: 'cli-runtime',
+        reportedAt: Date.now(),
+      },
+    ],
+    channelTools: assigned
+      ? [{ teamId: TEAM, channelId: 'CCHAN', kind: 'opsgenie', instanceId: ID }]
+      : [],
+  });
 }
 
 async function bind(assigned: boolean, url: string, note?: string) {

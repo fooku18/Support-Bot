@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
+import { rehash } from '../config-fixture.js';
 
 function document(planning = true) {
   return compileDocument(7, {
@@ -47,12 +47,6 @@ function document(planning = true) {
       { teamId: 'TTEAM', channelId: 'CCHAN', kind: 'gitlab', instanceId: 'ti_0000000000000001' },
     ],
   });
-}
-
-function rehash(input: ReturnType<typeof document>) {
-  const { version, installations, authorizationPolicy, toolAssignments, skills } = input;
-  const body = { version, installations, authorizationPolicy, toolAssignments, skills };
-  return { ...body, hash: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
 }
 
 it('retains every compiled admin section, source identity and exact channel choices', () => {

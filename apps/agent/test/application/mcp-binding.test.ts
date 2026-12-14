@@ -1,12 +1,12 @@
 import http from 'node:http';
 import { once } from 'node:events';
-import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import { nativeMcpBinding, verifyMcpServer } from '../../src/application/bindings/mcp.js';
 import { mcpCatalogHash } from '../../src/integrations/mcp/mcp-client.js';
 import { testSelection } from '../model-fixture.js';
+import { rehash } from '../config-fixture.js';
 
 const channel = { teamId: 'TTEAM', channelId: 'CTEST' };
 const assigned = {
@@ -28,7 +28,7 @@ const inputSchema = {
 const tools = [{ name: 'get_chart', description: 'Untrusted top-level prose', inputSchema }];
 const wire = { ...assigned, tools, toolCatalogHash: mcpCatalogHash({ tools, excludedTools: [] }) };
 function config(granted = true) {
-  const document = compileDocument(1, {
+  let document = compileDocument(1, {
     installations: [
       {
         teamId: 'TTEAM',
@@ -42,11 +42,9 @@ function config(granted = true) {
     mcpAssignments: new Map([['TTEAM/CTEST', [assigned]]]),
   });
   if (!granted) {
-    const { version, installations, authorizationPolicy, toolAssignments, skills } = document;
-    const body = { version, installations, authorizationPolicy, toolAssignments, skills };
-    const bindings = body.authorizationPolicy.bindings as { roles: string[] }[];
+    const bindings = document.authorizationPolicy.bindings as { roles: string[] }[];
     bindings[0]!.roles = bindings[0]!.roles.filter((role) => !role.startsWith('mcp-'));
-    document.hash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
+    document = rehash(document);
   }
   return deriveCoordinatorConfig(document, {
     modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },

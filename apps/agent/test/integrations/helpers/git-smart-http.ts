@@ -14,6 +14,7 @@ import type { AddressInfo } from 'node:net';
 import { Transform, type Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
+import { fixtureGitEnv } from '../../git-fixture.js';
 import {
   CliInstanceRegistry,
   gitBrokerFor,
@@ -56,16 +57,6 @@ export interface SmartHttpUpstream {
   fetchImpl: GitlabFetch;
   bare(project: string): string;
   close(): Promise<void>;
-}
-
-/** Fixture git's environment, isolated from the developer's own configuration (signing, hooks). */
-export function fixtureGitEnv(): NodeJS.ProcessEnv {
-  return {
-    PATH: process.env.PATH ?? '/usr/bin:/bin',
-    HOME: '/nonexistent',
-    GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: '/dev/null',
-  };
 }
 
 function run(cwd: string, args: string[]): string {

@@ -5,10 +5,8 @@
  * run's model gets no Slack channel memory and no channel name, and its
  * input check covers no earlier Slack run's file.
  */
-import { testSelection } from '../model-fixture.js';
 import { expect, it, vi } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { createNativeAgentAuthority } from '../../src/application/agent-authority.js';
 import { modelRequest } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
@@ -25,58 +23,42 @@ const identity = {
 const limits = { outputTokens: 6000, maxSteps: 25, timeoutMs: 300000 };
 
 function config() {
-  return deriveCoordinatorConfig(
-    compileDocument(1, {
-      installations: [
-        {
-          teamId: 'TTEAM',
-          teamName: 'Synthetic',
-          botUserId: 'UBOT',
-          botId: 'BBOT',
-          trustedBotSenders: [],
-        },
-      ],
-      channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-      toolInstances: [
-        {
-          id: 'ti_1150000000000001',
-          teamId: 'TTEAM',
-          kind: 'gitlab',
-          label: 'GitLab',
-          host: 'gitlab.example.com',
-          settings: {},
-          hasCredential: true,
-          credentialVersion: 1,
-          status: 'enabled',
-        },
-        {
-          id: 'ti_1150000000000002',
-          teamId: 'TTEAM',
-          kind: 'codeMode',
-          label: 'Code Mode',
-          host: null,
-          settings: {},
-          hasCredential: false,
-          credentialVersion: 1,
-          status: 'enabled',
-        },
-      ],
-      channelTools: [
-        { teamId: 'TTEAM', channelId: 'CCHAN', kind: 'gitlab', instanceId: 'ti_1150000000000001' },
-        {
-          teamId: 'TTEAM',
-          channelId: 'CCHAN',
-          kind: 'codeMode',
-          instanceId: 'ti_1150000000000002',
-        },
-      ],
-    }),
-    {
-      modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-      admission: { global: 1, perThread: 1 },
-      execution: { maxInferenceInvocations: 1 },
-    },
-  );
+  return testConfig({
+    toolInstances: [
+      {
+        id: 'ti_1150000000000001',
+        teamId: 'TTEAM',
+        kind: 'gitlab',
+        label: 'GitLab',
+        host: 'gitlab.example.com',
+        settings: {},
+        hasCredential: true,
+        credentialVersion: 1,
+        status: 'enabled',
+      },
+      {
+        id: 'ti_1150000000000002',
+        teamId: 'TTEAM',
+        kind: 'codeMode',
+        label: 'Code Mode',
+        host: null,
+        settings: {},
+        hasCredential: false,
+        credentialVersion: 1,
+        status: 'enabled',
+      },
+    ],
+    channelTools: [
+      { teamId: 'TTEAM', channelId: 'CCHAN', kind: 'gitlab', instanceId: 'ti_1150000000000001' },
+      {
+        teamId: 'TTEAM',
+        channelId: 'CCHAN',
+        kind: 'codeMode',
+        instanceId: 'ti_1150000000000002',
+      },
+    ],
+    maxInferenceInvocations: 1,
+  });
 }
 
 const MENTION = {

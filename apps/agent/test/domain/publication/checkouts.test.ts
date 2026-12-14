@@ -26,7 +26,8 @@ import {
   type WorkspacePaths,
 } from '../../../src/domain/sandbox/workspace-paths.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
-import { fakeGitlab, git, makeRemote } from './gitlab-fixtures.js';
+import { fakeGitlab, makeRemote } from './gitlab-fixtures.js';
+import { git } from '../../git-fixture.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
 import {
   SYNTHETIC_GITLAB_CREDENTIAL,

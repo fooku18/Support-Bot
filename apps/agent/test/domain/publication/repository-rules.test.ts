@@ -14,7 +14,7 @@ import {
   RepositoryRules,
 } from '../../../src/domain/publication/repository-rules.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
-import { git } from './gitlab-fixtures.js';
+import { git } from '../../git-fixture.js';
 
 const SLUG = 'example-group__app';
 const OTHER = 'example-group__lib';

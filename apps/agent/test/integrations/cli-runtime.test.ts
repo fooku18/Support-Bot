@@ -1,4 +1,3 @@
-import { testSelection } from '../model-fixture.js';
 /**
  * Isolated tool runtime: admin-managed GitLab/Atlassian/Datadog instances,
  * per-instance credentials and readiness, workspace binding, credential
@@ -34,8 +33,7 @@ import {
   AtlassianRestProvider,
 } from '../../src/integrations/atlassian/atlassian-rest-provider.js';
 import { DatadogMcpProvider } from '../../src/integrations/datadog/datadog-mcp-provider.js';
-import { compileDocument } from '../../../admin/src/compile.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
 import { createReadServiceTools } from '../../src/mastra/tools/read-services.js';
 import type { AtlassianFetch } from '../../src/integrations/atlassian/atlassian-rest-adapter.js';
@@ -1269,17 +1267,8 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
       await new Promise<void>((resolve) => server.close(() => resolve()));
     };
     try {
-      const document = compileDocument(1, {
-        installations: [
-          {
-            teamId: TEAM,
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'BBOT',
-            trustedBotSenders: [],
-          },
-        ],
-        channels: [{ teamId: TEAM, channelId: 'CCHAN', enabled: true }],
+      const config = testConfig({
+        teamId: TEAM,
         toolInstances: [{ ...gitlabInstance(), status: 'enabled' }],
         toolStatuses: [
           {
@@ -1293,11 +1282,6 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
           },
         ],
         channelTools: [{ teamId: TEAM, channelId: 'CCHAN', kind: 'gitlab', instanceId: GITLAB_ID }],
-      } as never);
-      const config = deriveCoordinatorConfig(document as never, {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-        admission: { global: 1, perThread: 1 },
-        execution: { maxInferenceInvocations: 1 },
       });
       const binding = await nativeReadServices({
         configuration: async () => config,

@@ -8,10 +8,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { compileDocument } from '../../../admin/src/compile.js';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { nativeReadServices } from '../../src/application/bindings/read-services.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import type { IntakeRequest } from '../../src/contracts/dto.js';
 import { planSha256, recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
 import {
@@ -413,48 +412,32 @@ it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s ass
   const web = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' } as IntakeRequest;
   const tools = async (assigned: boolean) => {
-    const config = deriveCoordinatorConfig(
-      compileDocument(1, {
-        installations: [
-          {
-            teamId: 'TTEAM',
-            teamName: 'Synthetic',
-            botUserId: 'UBOT',
-            botId: 'BBOT',
-            trustedBotSenders: [],
-          },
-        ],
-        channels: [{ teamId: 'TTEAM', channelId: 'CCHAN', enabled: true }],
-        toolInstances: [
-          {
-            id: 'ti_1150000000000003',
-            teamId: 'TTEAM',
-            kind: 'webFetch',
-            label: 'Fetch',
-            host: null,
-            settings: {},
-            hasCredential: false,
-            credentialVersion: 1,
-            status: 'enabled',
-          },
-        ],
-        channelTools: assigned
-          ? [
-              {
-                teamId: 'TTEAM',
-                channelId: 'CCHAN',
-                kind: 'webFetch',
-                instanceId: 'ti_1150000000000003',
-              },
-            ]
-          : [],
-      }),
-      {
-        modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-        admission: { global: 1, perThread: 1 },
-        execution: { maxInferenceInvocations: 5 },
-      },
-    );
+    const config = testConfig({
+      toolInstances: [
+        {
+          id: 'ti_1150000000000003',
+          teamId: 'TTEAM',
+          kind: 'webFetch',
+          label: 'Fetch',
+          host: null,
+          settings: {},
+          hasCredential: false,
+          credentialVersion: 1,
+          status: 'enabled',
+        },
+      ],
+      channelTools: assigned
+        ? [
+            {
+              teamId: 'TTEAM',
+              channelId: 'CCHAN',
+              kind: 'webFetch',
+              instanceId: 'ti_1150000000000003',
+            },
+          ]
+        : [],
+      maxInferenceInvocations: 5,
+    });
     const binding = await nativeReadServices({
       configuration: async () => config,
       web: { url: web, token: 'synthetic-web-transport' },

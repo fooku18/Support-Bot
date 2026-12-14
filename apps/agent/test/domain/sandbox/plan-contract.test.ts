@@ -20,7 +20,7 @@ import {
   describeAcceptanceCase,
   type AcceptanceCase,
 } from '../../../src/domain/sandbox/acceptance.js';
-import { git } from '../publication/gitlab-fixtures.js';
+import { git } from '../../git-fixture.js';
 
 const CASE: AcceptanceCase = {
   case: 'The cart shows 1,00 € for 100 cents.',

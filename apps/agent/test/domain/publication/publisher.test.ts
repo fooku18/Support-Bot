@@ -33,6 +33,7 @@ import {
 } from '../../../src/domain/publication/publisher.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
 import { GIT_BROKER_NOT_SENT_MARKER } from '../../../src/contracts/git-broker.js';
+import { fixtureGitEnv, git } from '../../git-fixture.js';
 
 const BROKER_URL = 'http://cli-runtime.example.test:9877/git/ti_0123456789abcdef/g/p.git/';
 /** What git prints when the broker refuses the push's advertisement with its own 503. */
@@ -46,13 +47,6 @@ const RECEIVE_PACK_503 = [
   'send-pack: unexpected disconnect while reading sideband packet',
   'fatal: the remote end hung up unexpectedly',
 ].join('\n');
-
-function git(cwd: string, args: string[]): void {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
-  if (result.status !== 0) {
-    throw new Error(`git ${args.join(' ')} failed: ${String(result.stderr).slice(0, 300)}`);
-  }
-}
 
 function makeRemote(): { remoteDir: string; transportUrl: string; seedCommit: string } {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'publisher-remote-'));
@@ -70,8 +64,11 @@ function makeRemote(): { remoteDir: string; transportUrl: string; seedCommit: st
   git(seed, ['commit', '-qm', 'seed']);
   git(seed, ['remote', 'add', 'origin', remoteDir]);
   git(seed, ['push', '-q', 'origin', 'main']);
-  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: seed, encoding: 'utf8' });
-  return { remoteDir, transportUrl: `file://${remoteDir}`, seedCommit: String(head.stdout).trim() };
+  return {
+    remoteDir,
+    transportUrl: `file://${remoteDir}`,
+    seedCommit: git(seed, ['rev-parse', 'HEAD']),
+  };
 }
 
 /** A push names the workspace its task branch belongs to. */
@@ -148,10 +145,7 @@ describe('trusted Git transport (real Git remotes)', () => {
     fs.writeFileSync(file, source);
     git(dir, ['add', '.gitlab-ci.yml']);
     git(dir, ['commit', '-qm', 'CI']);
-    const commit = spawnSync('git', ['rev-parse', 'HEAD'], {
-      cwd: dir,
-      encoding: 'utf8',
-    }).stdout.trim();
+    const commit = git(dir, ['rev-parse', 'HEAD']);
     for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(dir, String(i)), '');
     fs.mkdirSync(path.join(dir, 'z'));
     fs.writeFileSync(path.join(dir, 'z', '.odd\nname'), '');
@@ -513,6 +507,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
         cwd: staging,
         encoding: 'buffer',
         timeout: 15000,
+        env: fixtureGitEnv(),
       });
       expect(Buffer.compare(Buffer.from(shown.stdout as Buffer), file.content)).toBe(0);
     }
@@ -566,6 +561,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       cwd: seed,
       input: stream,
       timeout: 60_000,
+      env: fixtureGitEnv(),
     });
     expect(imported.status).toBe(0);
     git(seed, ['push', '-q', 'origin', 'main']);
@@ -584,11 +580,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       message: 'support-agent: smaller [op:large]',
       taskBranch: branch,
     });
-    const listed = spawnSync('git', ['ls-tree', '--name-only', commit], {
-      cwd: staging,
-      encoding: 'utf8',
-    });
-    expect(String(listed.stdout).trim()).toBe('README.md');
+    expect(git(staging, ['ls-tree', '--name-only', commit])).toBe('README.md');
   }, 120_000);
 
   it('ignores mutated workspace .git/config: publication derives from trusted policy', async () => {
@@ -641,23 +633,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
     git(other, ['config', 'user.name', 'test']);
     // Push an external change via the other checkout's staging-equivalent.
     git(other, ['commit', '-q', '--allow-empty', '-m', 'external']);
-    {
-      const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_NOGLOBAL: '1' } as Record<
-        string,
-        string
-      >;
-      const pushed = spawnSync(
-        'git',
-        ['push', 'origin', `${otherBranch}:refs/heads/${otherBranch}`],
-        {
-          cwd: other,
-          env,
-          encoding: 'utf8',
-          timeout: 30000,
-        },
-      );
-      expect(pushed.status).toBe(0);
-    }
+    git(other, ['push', 'origin', `${otherBranch}:refs/heads/${otherBranch}`]);
     await expect(
       (async () =>
         pushTask({
@@ -683,11 +659,9 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       snapshot: manifestOf(firstDir),
       message: 'first',
     });
-    const names = spawnSync('git', ['ls-tree', '--name-only', first.commit], {
-      cwd: path.join(work, 'first-staging'),
-      encoding: 'utf8',
-    });
-    expect(names.stdout.trim()).toBe('greet.js');
+    expect(git(path.join(work, 'first-staging'), ['ls-tree', '--name-only', first.commit])).toBe(
+      'greet.js',
+    );
     await pushTask({
       ...options,
       taskBranch: branch,
@@ -708,12 +682,9 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       message: 'second',
       parentCommit: first.commit,
     });
-    expect(
-      spawnSync('git', ['rev-parse', `${second.commit}^`], {
-        cwd: path.join(work, 'second-staging'),
-        encoding: 'utf8',
-      }).stdout.trim(),
-    ).toBe(first.commit);
+    expect(git(path.join(work, 'second-staging'), ['rev-parse', `${second.commit}^`])).toBe(
+      first.commit,
+    );
     await pushTask({
       ...options,
       taskBranch: branch,
@@ -817,12 +788,7 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       expectedRemoteHead: head,
     });
     expect(await lsRemoteHead(identity, branch, SYNTHETIC_GIT_BROKER)).toBe(staged.commit);
-    expect(
-      spawnSync('git', ['rev-parse', `${staged.commit}^`], {
-        cwd: path.join(work, 'mention-staging'),
-        encoding: 'utf8',
-      }).stdout.trim(),
-    ).toBe(head);
+    expect(git(path.join(work, 'mention-staging'), ['rev-parse', `${staged.commit}^`])).toBe(head);
   });
 
   it('persists publication intent before remote writes (crash recovery)', () => {
@@ -903,16 +869,14 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
     const staging = path.join(work, 'staging');
     const built = await build(staging, checkout);
     expect(built.reused).toBe(false);
-    expect(
-      spawnSync('git', ['rev-parse', `${built.commit}^`], {
-        cwd: staging,
-        encoding: 'utf8',
-      }).stdout.trim(),
-    ).toBe(baseCommit);
+    expect(git(staging, ['rev-parse', `${built.commit}^`])).toBe(baseCommit);
     // The clone's README, not the moved target's.
     expect(
-      spawnSync('git', ['show', `${built.commit}:README.md`], { cwd: staging, encoding: 'utf8' })
-        .stdout,
+      spawnSync('git', ['show', `${built.commit}:README.md`], {
+        cwd: staging,
+        encoding: 'utf8',
+        env: fixtureGitEnv(),
+      }).stdout,
     ).toBe('# test\n');
   });
 
@@ -1018,14 +982,11 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
       message: 'support-agent: author check',
       taskBranch: branch,
     });
-    const shown = spawnSync('git', ['show', '-s', '--format=%an|%ae|%cn|%ce', commit], {
-      cwd: staging,
-      encoding: 'utf8',
-    });
-    expect(String(shown.stdout).trim()).toBe(
+    const shown = git(staging, ['show', '-s', '--format=%an|%ae|%cn|%ce', commit]);
+    expect(shown).toBe(
       'Project Bot|project_4242_bot@noreply.gitlab.test|Project Bot|project_4242_bot@noreply.gitlab.test',
     );
-    expect(String(shown.stdout)).not.toContain('support-agent-coding');
+    expect(shown).not.toContain('support-agent-coding');
   });
 
   it('reports a push declined by a GitLab push rule with its reason, not as an external change', async () => {

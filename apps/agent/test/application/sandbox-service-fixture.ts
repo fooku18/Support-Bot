@@ -2,12 +2,12 @@ import { testModel, testSelection } from '../model-fixture.js';
 import { vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
-import { compileDocument } from '../../../admin/src/compile.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
 import { digest } from '../../src/application/agent-support.js';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import type { SandboxRuntime } from '../../src/application/bindings/sandbox-runtime.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
+import type { ToolInstanceRow } from '../../../admin/src/compile.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
 import type {
   NativeAgentInput,
@@ -29,7 +29,7 @@ export const request: NativeAgentInput = {
   authorBotId: null,
 };
 
-const GITLAB = {
+const GITLAB: ToolInstanceRow = {
   id: 'ti_4242000000000001',
   teamId: 'T1',
   kind: 'gitlab',
@@ -138,48 +138,34 @@ export function setupSandboxService(
     log: { info() {}, warn, error() {} },
     storage: (more.storage ?? {}) as PostgresStore,
     configuration: async () => {
-      const cfg = deriveCoordinatorConfig(
-        compileDocument(1, {
-          installations: [
-            {
-              teamId: 'T1',
-              teamName: 'Synthetic',
-              botUserId: 'UBOT',
-              botId: 'B1',
-              trustedBotSenders: [],
-            },
-          ],
-          channels: [{ teamId: 'T1', channelId: 'C1', enabled: true }],
-          codingModelAssignments: more.codingModel
-            ? [{ teamId: 'T1', channelId: null, modelKey: 'coder' }]
-            : [],
-          toolInstances: more.gitlab?.() ? [GITLAB] : [],
-          toolStatuses: more.gitlab?.()
-            ? [
-                {
-                  instanceId: GITLAB.id,
-                  state: 'ready',
-                  detail: 'synthetic',
-                  credentialVersion: 1,
-                  reporter: 'fixture',
-                  toolsCount: 24,
-                  reportedAt: Date.now(),
-                },
-              ]
-            : [],
-          channelTools: more.gitlab?.()
-            ? [{ teamId: 'T1', channelId: 'C1', kind: 'gitlab', instanceId: GITLAB.id }]
-            : [],
-        } as never),
-        {
-          modelPolicy: {
-            defaultKey: 'test',
-            models: [testSelection('test', 'synthetic'), testSelection('coder', 'coder')],
-          },
-          admission: { global: 5, perThread: 1 },
-          execution: { maxInferenceInvocations: 4 },
-        },
-      );
+      const cfg = testConfig({
+        teamId: 'T1',
+        channelId: 'C1',
+        installation: { botId: 'B1' },
+        codingModelAssignments: more.codingModel
+          ? [{ teamId: 'T1', channelId: null, modelKey: 'coder' }]
+          : [],
+        toolInstances: more.gitlab?.() ? [GITLAB] : [],
+        toolStatuses: more.gitlab?.()
+          ? [
+              {
+                instanceId: GITLAB.id,
+                state: 'ready',
+                detail: 'synthetic',
+                credentialVersion: 1,
+                reporter: 'fixture',
+                toolsCount: 24,
+                reportedAt: Date.now(),
+              },
+            ]
+          : [],
+        channelTools: more.gitlab?.()
+          ? [{ teamId: 'T1', channelId: 'C1', kind: 'gitlab', instanceId: GITLAB.id }]
+          : [],
+        models: [testSelection('test', 'synthetic'), testSelection('coder', 'coder')],
+        admission: { global: 5, perThread: 1 },
+        maxInferenceInvocations: 4,
+      });
       await more.configured?.(cfg);
       return cfg;
     },

@@ -12,10 +12,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { PostgresStore } from '@mastra/pg';
-import { testModel, testSelection } from '../model-fixture.js';
-import { compileDocument } from '../../../admin/src/compile.js';
+import { testModel } from '../model-fixture.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
-import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
+import { testConfig } from '../config-fixture.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
 import type { NativeAgentInput, NativeAgentOptions } from '../../src/application/agent-options.js';
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
@@ -291,27 +290,13 @@ function setup(kind: Kind) {
       getStore: async () => ({ getWorkflowRunById: async () => null }),
     } as unknown as PostgresStore,
     configuration: async () =>
-      deriveCoordinatorConfig(
-        compileDocument(1, {
-          installations: [
-            {
-              teamId: 'T1',
-              teamName: 'Synthetic',
-              botUserId: 'UBOT',
-              botId: 'B1',
-              trustedBotSenders: [],
-            },
-          ],
-          channels: [{ teamId: 'T1', channelId: 'C1', enabled: true }],
-          toolInstances: [],
-          channelTools: [],
-        } as never),
-        {
-          modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
-          admission: { global: 5, perThread: 1 },
-          execution: { maxInferenceInvocations: 4 },
-        },
-      ),
+      testConfig({
+        teamId: 'T1',
+        channelId: 'C1',
+        installation: { botId: 'B1' },
+        admission: { global: 5, perThread: 1 },
+        maxInferenceInvocations: 4,
+      }),
     authority: vi.fn(async () => {}),
     bindModel: (selection: never) => testModel('http://unused', 'synthetic', selection),
     instructions: 'Synthetic',
