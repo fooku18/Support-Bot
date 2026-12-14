@@ -3,6 +3,7 @@ import {
   type GitlabNormalizedResult,
   type GitlabTraceData,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
+import { isExpectedGitlabValue } from '../../integrations/gitlab/gitlab-redaction.js';
 import type { ComparisonAnchor } from './ci-watch.js';
 import { literal } from './mr-digest.js';
 
@@ -206,7 +207,7 @@ async function targetPipeline(target: ComparisonAnchor, read: Read) {
       if (
         !rows.every(
           (row) =>
-            row?.ref === target.branch &&
+            isExpectedGitlabValue(row?.ref, target.branch) &&
             row.status === status &&
             Number.isSafeInteger(row.id) &&
             typeof row.sha === 'string',
@@ -241,7 +242,7 @@ export async function compareTarget(
     proven,
   });
   if (!target) return inconclusive('no target branch and base commit recorded');
-  if (target.branch !== selectedBranch)
+  if (!isExpectedGitlabValue(selectedBranch, target.branch))
     return inconclusive('the MR target no longer matches the recorded branch');
   if (!failed.length || failed.length > 10)
     return inconclusive('comparison requires one to ten failed jobs');

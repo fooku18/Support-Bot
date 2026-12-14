@@ -1,10 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { validateGitlabOperation } from '../../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  operationScopeLabel,
+  validateGitlabOperation,
+  type ValidatedGitlabArgs,
+} from '../../../src/integrations/gitlab/gitlab-operations.js';
 import {
   buildGitlabRequest,
+  normalizeGitlabOutput,
   sendGitlabRequest,
+  type GitlabNormalizedResult,
 } from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
-import { redactGitlabText } from '../../../../tool-runtime/src/main.js';
+import { gitlabAnswerOutput, redactGitlabText } from '../../../../tool-runtime/src/main.js';
 
 /** The test that failed once and passed on retry in the fake trace. */
 export const FAKE_FLAKY_TEST = 'filters.spec.ts:40:3 › filter by brand keeps selection';
@@ -78,4 +84,29 @@ export async function runtimeTraceAnswer(body: string, part: 'head' | 'tail', ch
     },
   );
   return { ...answer, output: redactGitlabText(answer.output) };
+}
+
+/**
+ * What a trusted consumer (publication, the pipeline watch, a mention run)
+ * reads when GitLab answers `data`: the tool runtime's own transform of a
+ * completed JSON answer (every string redacted after decoding), then the
+ * normalization of the coding binding's trusted GitLab call.
+ */
+export function trustedRuntimeRead(
+  validated: ValidatedGitlabArgs,
+  data: unknown,
+): GitlabNormalizedResult {
+  return normalizeGitlabOutput({
+    operation: validated.kind,
+    project: operationScopeLabel(validated),
+    status: 'completed',
+    httpStatus: 200,
+    output: gitlabAnswerOutput(
+      validated,
+      { status: 'completed', httpStatus: 200, output: JSON.stringify(data), truncated: false },
+      200_000,
+    ),
+    headPipeline: true,
+    trusted: true,
+  });
 }

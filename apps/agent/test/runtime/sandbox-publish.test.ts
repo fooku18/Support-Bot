@@ -14,6 +14,8 @@ import {
 } from '../../src/domain/sandbox/plan.js';
 import { recordAcceptanceCase } from '../../src/domain/sandbox/acceptance.js';
 import { SANDBOX_TOOLS } from '../../src/mastra/tools/sandbox.js';
+import { validateGitlabOperation } from '../../src/integrations/gitlab/gitlab-operations.js';
+import { FAKE_KEY_LINES, pemLine } from '../integrations/helpers/secret-fixtures.js';
 import { git } from '../domain/publication/gitlab-fixtures.js';
 import {
   cleanupSessionFixtures,
@@ -160,6 +162,48 @@ describe('the publish tool', () => {
     await t.call('publish', { ...publish, title: 'Third round' });
     expect(mr.title).toBe('Fix util (reviewed)');
     expect(t.gl.mrs).toHaveLength(1);
+  });
+
+  it("keeps its task MR when the target branch looks like a secret and a person's key header has no END line", async () => {
+    // GitLab's answers reach publication through the runtime's redaction.
+    const t = await publishFixture();
+    // A valid branch name that starts like a Slack app token: the runtime redacts it.
+    const target = ['release/xapp', 'integration-v2'].join('-');
+    git(path.join(t.root, 'remotes', 'app.git'), ['branch', target, 'main']);
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT, ref: target });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'x\n' });
+    await t.call('verify', { command: 'true' });
+    expect(await t.text('publish', publish)).toMatch(/merge request !1 /);
+    const mr = t.gl.mrs[0]!;
+    expect(mr.target_branch).toBe(target);
+    const read = validateGitlabOperation('get_merge_request', {
+      project: '4242',
+      merge_request_iid: 1,
+    });
+    expect(JSON.stringify(t.gl.mrAnswer(read, mr).data)).not.toContain(target);
+    const url = `https://127.0.0.1/${PROJECT}/-/merge_requests/1`;
+    expect(t.gate.receipts).toEqual([
+      expect.objectContaining({
+        outcome: 'confirmed',
+        evidence: expect.objectContaining({ mrIid: 1, mrUrl: url, targetBranch: target }),
+      }),
+    ]);
+
+    // A person pastes a key header without its END line above the agent's section.
+    mr.description = `Reviewer notes.\n${pemLine('BEGIN', 'RSA ')}\n${FAKE_KEY_LINES[0]}\n\n${mr.description}`;
+    const answered = t.gl.mrAnswer(read, mr).data as { description: string };
+    expect(answered.description).not.toContain(FAKE_KEY_LINES[0]);
+    expect(answered.description).toContain(MARKER);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', { ...publish, title: 'Second round', description: 'Now y.' });
+    expect(t.gl.mrs).toHaveLength(1);
+    expect(mr.description.startsWith('Reviewer notes.\n')).toBe(true);
+    expect(mr.description).toContain('Now y.');
+    expect(t.gate.receipts.map((receipt) => receipt.outcome)).toEqual(['confirmed', 'confirmed']);
+    expect(t.gate.receipts[1]?.evidence).toMatchObject({ mrIid: 1, mrUrl: url });
   });
 
   it('with draft merge requests: opens a draft, keeps the draft state on follow-ups and lists pre-existing failures', async () => {

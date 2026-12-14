@@ -65,7 +65,14 @@ The redaction replaces with `[redacted]`:
 
 A private key block (`-----BEGIN ... PRIVATE KEY-----` to its `END` line)
 becomes `[private key withheld]`. A block without an `END` line is withheld
-to the end of the text. In a job trace the runtime follows the blocks over
+to the end of the text, or up to the agent's own section markers in a
+merge request description when they come first (`<!-- support-agent:...`,
+with the `[task:...]` line right above the end marker). So a person's key
+header without an `END` line above the agent's section never hides its task
+ownership and publication footer, and publication and the pipeline watch
+still recognize their merge request. A key body never holds those markers,
+and model text in the section can't write one (its markers are broken up).
+In a job trace the runtime follows the blocks over
 the whole stream, so the retained head or tail never shows key material
 from a block whose `BEGIN` or `END` line it cut off. The trace's byte counts
 stay those of the raw log. The partial line at the retained part's cut edge
@@ -99,7 +106,7 @@ This is defence in depth, not a boundary. It does not cover:
 - a secret in a file whose name isn't on the list, such as
   `config/secrets.yml`, or in a diff of such a file;
 - a secret in a commit message, title, branch name or path: these are
-  redacted by pattern too, never withheld;
+  redacted by pattern too, never withheld ([identity fields](#identity-fields-the-app-checks));
 - the agent's own checkouts in explore and sandbox mode: those reads don't
   go through the tool runtime;
 - custom MCP servers and the other tool services, which keep their own
@@ -112,6 +119,34 @@ an `END` line is withheld.
 The merge request update reads the description whole and unredacted inside
 the runtime ([below](#publication-writes)), so a person's text reaches
 GitLab as they wrote it; only what the runtime answers is redacted.
+
+#### Identity fields the app checks
+
+The redaction also runs on names: a valid branch name or project path that
+starts like a token (`release/xapp-...`, `group/glrt-...`) reaches every
+reader redacted, the agent's own checks included. Those checks compare an
+answer with the names the app itself recorded when it opened the merge
+request: publication (the task merge request's source and target branch
+and web URL, on every lookup and after every write), the pipeline watch
+(the same fields when it recovers a publication whose answer was lost, and
+the target branch and the target pipelines' `ref` in the target
+comparison) and a mention run's resume (source and target branch). A field
+matches when it is the expected value or exactly what the redaction makes
+of it, and the check then goes on with the recorded value, never the
+redacted one, so a link or a report names the real branch and URL. The
+numeric project and merge request IDs, `iid` and the commit `sha` are never
+redacted and stay exact.
+
+Two names that the redaction turns into the same text (two branches that
+differ only inside the redacted part) can't be told apart by these read
+checks. Every update, draft or ready change, close and reopen of a task
+merge request still sends the expected target branch, and the runtime
+compares it with the unredacted merge request it reads right before the
+write, so a write to a retargeted merge request is refused. A name that holds one of the runtime's own credentials can't
+match, and the check refuses. A project's path and default branch read for
+a clone have no recorded value to compare with: a redacted one fails the
+path and branch checks, and the clone is refused (name the branch with
+`ref`).
 
 "What changed" in a project and a time window takes three reads:
 `list_commits` (`since`, `until`, optionally a `ref` and a `path`),

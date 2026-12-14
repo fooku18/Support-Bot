@@ -59,9 +59,9 @@ import {
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   isSensitiveGitlabPath,
-  redactGitlabTokens,
   redactJsonStrings,
   redactSecretText,
+  redactTokenShapes,
   SENSITIVE_FILE_NOTE,
   withholdSensitiveFiles,
 } from '../../agent/src/integrations/gitlab/gitlab-redaction.js';
@@ -711,14 +711,7 @@ export function redactRuntimeOutput(text: string, requestSecrets: readonly strin
   ].sort((a, b) => b.length - a.length)) {
     out = out.replaceAll(secret, '[redacted]');
   }
-  // The shared GitLab matcher before the generic shapes, so a routable
-  // token goes whole, with its dotted suffix.
-  return redactGitlabTokens(out)
-    .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[redacted]')
-    .replace(/xox[bap]-[A-Za-z0-9-]+/g, '[redacted]')
-    .replace(/ATP[A-Za-z0-9_-]{8,}/g, '[redacted]')
-    .replace(/dd(?:pat|sat)_[A-Za-z0-9_-]{8,}/g, '[redacted]');
+  return redactTokenShapes(out);
 }
 
 /**
@@ -747,7 +740,7 @@ const jsonShaped = (text: string) => /^\s*[[{]/.test(text);
  * and serialized again; an answer that does not parse is withheld with
  * the reason. A withheld answer keeps its status, HTTP status and flags.
  */
-function gitlabAnswerOutput(
+export function gitlabAnswerOutput(
   validated: ValidatedGitlabArgs,
   outcome: GitlabHttpResult,
   maxOutputBytes: number,

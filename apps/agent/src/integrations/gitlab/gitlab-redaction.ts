@@ -31,6 +31,21 @@ export function redactGitlabTokens(text: string): string {
   return text.replace(GITLAB_TOKEN, '[redacted]');
 }
 
+/**
+ * The generic token shapes the tool runtime redacts from every tool's
+ * output after the credentials it holds: GitLab tokens (first, so a
+ * routable token goes whole, with its dotted suffix), `Basic` and `Bearer`
+ * values, and `sk-`, `xoxb-`, `ATP` and `ddpat_` keys.
+ */
+export function redactTokenShapes(text: string): string {
+  return redactGitlabTokens(text)
+    .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[redacted]')
+    .replace(/xox[bap]-[A-Za-z0-9-]+/g, '[redacted]')
+    .replace(/ATP[A-Za-z0-9_-]{8,}/g, '[redacted]')
+    .replace(/dd(?:pat|sat)_[A-Za-z0-9_-]{8,}/g, '[redacted]');
+}
+
 // --- Private key blocks ---------------------------------------------------------
 
 /** What a withheld private key block becomes. */
@@ -42,9 +57,20 @@ const PEM_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
 const PEM_MARKER_MAX = 96;
 
 /**
+ * The start of the agent's own text in a merge request description: one of
+ * its section markers (`<!-- support-agent:...`), with the line break
+ * before it and the `[task:...]` line right above it. Key material never
+ * holds one.
+ */
+const BOT_MARKER =
+  /(?:\r?\n\[task:[0-9a-f]{32,64}\])?(?:\r?\n)?<!-- support-agent:(?:start|publication:|end)/;
+
+/**
  * Withholds each private key block, from its BEGIN line through its END
  * line. A block without an END (a lone header, or text cut inside the
- * block) is withheld to the end of the text.
+ * block) is withheld to the end of the text, or up to the agent's own
+ * section markers when they come first: a person's lone header above the
+ * agent's section never hides its task ownership and publication footer.
  */
 export function withholdPrivateKeys(text: string): string {
   let out = '';
@@ -55,6 +81,11 @@ export function withholdPrivateKeys(text: string): string {
     out += rest.slice(0, begin.index) + PRIVATE_KEY_WITHHELD;
     const after = rest.slice(begin.index + begin[0].length);
     const end = PEM_END.exec(after);
+    const marker = BOT_MARKER.exec(after);
+    if (marker !== null && (end === null || marker.index < end.index)) {
+      rest = after.slice(marker.index);
+      continue;
+    }
     if (end === null) return out;
     rest = after.slice(end.index + end[0].length);
   }
@@ -252,6 +283,32 @@ export function redactSecretText(text: string): string {
     .replace(/\b((?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi, '$1[redacted]')
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']*:[^\s/@"']+@/gi, '$1[redacted]@')
     .replace(ASSIGNMENT, valueReplacer(true));
+}
+
+/**
+ * What the tool runtime makes of one string of a GitLab answer, apart from
+ * the credentials it holds (those it replaces first).
+ */
+export function redactGitlabAnswerText(text: string): string {
+  return redactSecretText(redactTokenShapes(text));
+}
+
+/**
+ * Whether an identity field of a GitLab answer (a branch name, a web URL)
+ * names the value the app expects, for the app's own checks of what it
+ * created. The runtime redacts every string of an answer, so a valid name
+ * that looks like a secret (a target branch or project path that starts
+ * like a token) arrives redacted; it is the expected value when it is
+ * exactly what the redaction makes of that value. The caller then goes on
+ * with its own value, never the redacted one. Numeric IDs stay the exact
+ * identity, and a write's own check runs in the runtime on the unredacted
+ * answer.
+ */
+export function isExpectedGitlabValue(received: unknown, expected: string): boolean {
+  return (
+    typeof received === 'string' &&
+    (received === expected || received === redactGitlabAnswerText(expected))
+  );
 }
 
 /**

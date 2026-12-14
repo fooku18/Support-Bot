@@ -33,6 +33,7 @@ import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js'
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { createSandboxBinding, type SandboxToolsContext } from '../../src/mastra/tools/sandbox.js';
 import { git } from '../domain/publication/gitlab-fixtures.js';
+import { trustedRuntimeRead } from '../integrations/helpers/gitlab.js';
 import {
   PROJECT,
   sessionFixture,
@@ -88,15 +89,13 @@ function publishingGitlab(
     truncated: false,
     warnings: [],
   });
-  /** A merge request answer through the real normalizer (it cuts a description at 12,000 characters). */
+  /**
+   * A merge request answer as publication reads it: through the tool
+   * runtime's redaction and the real normalizer (it cuts a description at
+   * 12,000 characters).
+   */
   const mrAnswer = (validated: ValidatedGitlabArgs, data: unknown) =>
-    normalizeGitlabOutput({
-      operation: validated.kind,
-      project: operationScopeLabel(validated),
-      status: 'completed',
-      httpStatus: 200,
-      output: JSON.stringify(data),
-    });
+    trustedRuntimeRead(validated, data);
   const failed = (validated: ValidatedGitlabArgs, httpStatus: number, message: string) =>
     normalizeGitlabOutput({
       operation: validated.kind,

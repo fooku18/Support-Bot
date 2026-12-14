@@ -11,6 +11,7 @@ import {
   setInstanceRegistry,
 } from '../../../tool-runtime/src/main.js';
 import {
+  isExpectedGitlabValue,
   isSensitiveGitlabPath,
   PRIVATE_KEY_WITHHELD,
   redactGitlabTokens,
@@ -23,6 +24,13 @@ import {
   failureDetail,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { redactGitStderr } from '../../src/domain/publication/publisher.js';
+import {
+  BOT_END,
+  BOT_START,
+  isBotSection,
+  publicationFooter,
+  publicationMarker,
+} from '../../src/integrations/gitlab/mr-bot-section.js';
 import {
   BENIGN_CASES,
   FAKE_KEY_LINES,
@@ -72,6 +80,59 @@ describe('GitLab text redaction', () => {
     expect(withholdPrivateKeys(`a\n${pemLine('BEGIN')}\n${FAKE_KEY_LINES[0]}\nmore`)).toBe(
       `a\n${PRIVATE_KEY_WITHHELD}`,
     );
+  });
+
+  it("ends a block at the agent's section markers, so its task ownership and footer stay", () => {
+    const id = '00000000-0000-4000-8000-0000000000b1';
+    const task = 'f'.repeat(32);
+    const section = [
+      BOT_START,
+      'Summary.',
+      '',
+      publicationMarker(id),
+      `[task:${task}]`,
+      BOT_END,
+    ].join('\n');
+    const key = [pemLine('BEGIN', 'RSA '), ...FAKE_KEY_LINES].join('\n');
+    // A person's lone header above the section: withheld up to it.
+    const above = withholdPrivateKeys(`Notes.\n${key}\n\n${section}\nBelow.`);
+    expect(above).toBe(`Notes.\n${PRIVATE_KEY_WITHHELD}\n${section}\nBelow.`);
+    expect(publicationFooter(above)).toBe(`${task}:${id}`);
+    for (const line of FAKE_KEY_LINES) expect(above).not.toContain(line);
+    // Also when an END line comes only after the section (a block below it).
+    const later = withholdPrivateKeys(`${key}\n${section}\n${fakePem()}`);
+    expect(later).toBe(`${PRIVATE_KEY_WITHHELD}\n${section}\n${PRIVATE_KEY_WITHHELD}`);
+    // A header inside the section stops before the footer; a task-only footer keeps its line.
+    const inside = withholdPrivateKeys(section.replace('Summary.', key));
+    expect(inside).toBe(section.replace('Summary.', PRIVATE_KEY_WITHHELD).replace('\n\n', '\n'));
+    expect(publicationFooter(inside)).toBe(`${task}:${id}`);
+    const taskOnly = [BOT_START, key, `[task:${task}]`, BOT_END].join('\n');
+    expect(withholdPrivateKeys(taskOnly)).toBe(
+      [BOT_START, PRIVATE_KEY_WITHHELD, `[task:${task}]`, BOT_END].join('\n'),
+    );
+    expect(isBotSection(withholdPrivateKeys(taskOnly))).toBe(true);
+    // Text that only looks like a marker (the agent neutralizes model text) ends nothing.
+    expect(withholdPrivateKeys(`${key}\n<!-- support-agent :end -->`)).toBe(PRIVATE_KEY_WITHHELD);
+  });
+
+  it('matches an identity field the runtime redacted against the value the app expects', () => {
+    // Valid names that look like secrets: a token-prefixed branch and project path.
+    const branch = ['release/xapp', 'integration-v2'].join('-');
+    const path = ['group/glrt', 'deploy-tools'].join('-');
+    const url = `https://gitlab.example.com/${path}/-/merge_requests/7`;
+    for (const value of [branch, url]) {
+      const answered = redactGitlabText(value);
+      expect(answered).not.toBe(value);
+      expect(answered).toContain('[redacted]');
+      expect(isExpectedGitlabValue(answered, value)).toBe(true);
+      expect(isExpectedGitlabValue(value, value)).toBe(true);
+    }
+    // Another name, a non-string and a redacted value of another shape don't match.
+    expect(isExpectedGitlabValue('main', branch)).toBe(false);
+    expect(isExpectedGitlabValue(redactGitlabText(branch), 'main')).toBe(false);
+    expect(isExpectedGitlabValue(redactGitlabText(branch), 'release/other')).toBe(false);
+    expect(isExpectedGitlabValue(undefined, branch)).toBe(false);
+    expect(isExpectedGitlabValue('[redacted]', branch)).toBe(false);
   });
 
   it('shares the GitLab token prefixes with the failure excerpt and Git stderr', () => {
