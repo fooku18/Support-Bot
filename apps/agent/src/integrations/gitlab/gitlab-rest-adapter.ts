@@ -44,6 +44,7 @@ import {
   replaceBotSection,
   taskMarkerOf,
 } from './mr-bot-section.js';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 /** Bytes of a job trace the model receives: the tail by default, the head on request. */
 export const MAX_TRACE_BYTES = 48_000;
@@ -1017,7 +1018,7 @@ export async function sendGitlabRequest(
   let url = gitlabUrl(host, request.endpoint);
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   const failed = (httpStatus: number | null, error: string): GitlabHttpResult => ({
     status: signal.aborted ? 'timed_out' : 'failed',
     httpStatus,

@@ -10,6 +10,7 @@
  *   names (no dot: native-answer, admin, fake-slack) and loopback stay direct.
  */
 
+import { isIP } from 'node:net';
 import { Agent, Dispatcher, ProxyAgent, fetch, setGlobalDispatcher } from 'undici';
 
 /** Dotted host names and IP literals leave through the proxy; service names and loopback do not. */
@@ -18,7 +19,9 @@ export function proxiedHost(hostname: string): boolean {
     .trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host === '::1' || host.startsWith('127.')) return false;
+  // Loopback IP literals only: `127.example.com` is a DNS name and leaves through the proxy.
+  if (host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.')))
+    return false;
   return host.includes('.') || host.includes(':');
 }
 

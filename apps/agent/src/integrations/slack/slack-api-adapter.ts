@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto';
 import { EMAIL } from '../../contracts/tool-kinds.js';
 import { flattenMessageContent } from '../../contracts/slack-message-content.js';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 export const SLACK_ADAPTER = 'slack-api-v1';
 export const SLACK_CONTRACT_VERSION = 'slack-read-v1';
@@ -376,7 +377,7 @@ export async function sendSlackRequest(
     throw new Error('Slack request outside the pinned read-only API surface');
   const timeout = AbortSignal.timeout(Math.min(options.timeoutMs, SLACK_TIMEOUT_MS));
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   let response: Response;
   try {
     response = await doFetch(

@@ -27,6 +27,23 @@
  * addresses; its lines carry `via: "<upstream>:<port>"`. An upstream that
  * does not resolve or answer fails the CONNECT with 502: the proxy never
  * falls back to the host's own addresses.
+ *
+ * In sandbox mode an admitted host's `allowed` line is its policy decision
+ * only: a later capacity, DNS, address or upstream failure adds a `denied`
+ * line for the same CONNECT.
+ *
+ * With an allowlist policy (EGRESS_MODE=allowlist) every client is the source
+ * `allowlist` and is treated like a sandbox client: the same tunnel limits,
+ * named refusals, plain HTTP refused, and the same address check
+ * (cluster-private addresses such as an internal gateway pass; loopback,
+ * link-local and metadata addresses do not). Each CONNECT ends in exactly one
+ * terminal line: `allowed` once the upstream connection is open (followed by
+ * `open`), or `denied` when any check fails, the policy's or a later one. A
+ * client that hangs up before then gets neither. Its lines carry no list and
+ * never a passthrough. A malformed target
+ * is logged without its host unless the host holds only host-name and
+ * address characters, so a CONNECT line cannot put a path, query or payload
+ * into the log.
  */
 
 import { refusedModelAddress } from './generated/model-address.js';
@@ -37,9 +54,11 @@ import { DEFAULT_TUNNELS_PER_CLIENT, DEFAULT_TUNNELS_TOTAL } from './config.js';
 import { isPrivateAddress, normalizeAddress } from './net.js';
 import {
   decide,
+  decideAllowlist,
   decideSandbox,
   normalizeHost,
   sourceOf,
+  type AllowlistPolicy,
   type Policy,
   type SandboxList,
   type SandboxPolicy,
@@ -54,11 +73,11 @@ export interface Dialer {
   (address: string, port: number, timeoutMs: number): Promise<net.Socket>;
 }
 
-/** Every client of a sandbox proxy counts as this one source. */
-export type ProxySource = Source | 'sandbox';
+/** Every client of a sandbox or allowlist proxy counts as this one source. */
+export type ProxySource = Source | 'sandbox' | 'allowlist';
 
 export interface ProxyOptions {
-  policy: Policy | SandboxPolicy;
+  policy: Policy | SandboxPolicy | AllowlistPolicy;
   /** Host name to addresses (default: dns.lookup, all addresses). */
   resolve?: Resolver;
   /** Opens the upstream connection (default: net.connect with a timeout). */
@@ -76,7 +95,7 @@ export interface ProxyOptions {
   log?: (line: Record<string, unknown>) => void;
 }
 
-/** Counters per source: the subnet sources, or `sandbox` alone in sandbox mode. */
+/** Counters per source: the subnet sources, or `sandbox` or `allowlist` alone in those modes. */
 export interface ProxyStats {
   active: Partial<Record<ProxySource, number>>;
   tunnels: Partial<Record<ProxySource, number>>;
@@ -103,8 +122,19 @@ function counters(sources: readonly ProxySource[]): Partial<Record<ProxySource, 
   return Object.fromEntries(sources.map((source) => [source, 0]));
 }
 
-function isSandboxPolicy(policy: Policy | SandboxPolicy): policy is SandboxPolicy {
+type AnyPolicy = Policy | SandboxPolicy | AllowlistPolicy;
+
+function isSandboxPolicy(policy: AnyPolicy): policy is SandboxPolicy {
   return 'mode' in policy && policy.mode === 'sandbox';
+}
+
+function isAllowlistPolicy(policy: AnyPolicy): policy is AllowlistPolicy {
+  return 'mode' in policy && policy.mode === 'allowlist';
+}
+
+/** A host for the log: only when it holds host-name and address characters alone. */
+function loggedHost(host: string): { host?: string } {
+  return /^[a-z0-9.:[\]-]{1,260}$/.test(host) ? { host } : {};
 }
 
 /** A host as echoed to the client: host-name and address characters only. */
@@ -112,7 +142,7 @@ function echoed(host: string): string {
   return host.replace(/[^a-z0-9.:[\]-]/gi, '?').slice(0, 260);
 }
 
-const SANDBOX_REFUSALS: Record<string, string> = {
+const REFUSALS: Record<string, string> = {
   host: 'the host is not on the sandbox egress allowlist',
   port: 'only port 443 is allowed',
   malformed: 'not a host name',
@@ -123,18 +153,25 @@ const SANDBOX_REFUSALS: Record<string, string> = {
   'limit-total': 'too many open tunnels in total',
 };
 
+const ALLOWLIST_REFUSALS: Record<string, string> = {
+  ...REFUSALS,
+  host: 'the host is not on the egress allowlist',
+  limit: 'too many open tunnels from this client',
+};
+
 /**
  * The target and why it was refused, for the client (status line and body):
  * `denied` for the policy's 403, `failed` for an admitted target that could
  * not be reached (502, 503, 504).
  */
-function sandboxRefusal(
+function namedRefusal(
+  refusals: Record<string, string>,
   status: number,
   detail: Record<string, unknown>,
 ): { phrase: string; body: string } | null {
   if (typeof detail.host !== 'string' || typeof detail.port !== 'number') return null;
   const target = `${echoed(detail.host)}:${detail.port}`;
-  const reason = SANDBOX_REFUSALS[String(detail.reason)] ?? 'refused';
+  const reason = refusals[String(detail.reason)] ?? 'refused';
   const verb = status === 403 ? 'denied' : 'failed';
   return { phrase: `egress ${verb} ${target}`, body: `egress ${verb}: ${target}: ${reason}\n` };
 }
@@ -193,8 +230,14 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
   const log = options.log ?? ((line) => console.log(JSON.stringify(line)));
   const policy = options.policy;
   const sandbox = isSandboxPolicy(policy) ? policy : null;
-  const subnet = isSandboxPolicy(policy) ? null : policy;
-  const sources: readonly ProxySource[] = sandbox !== null ? ['sandbox'] : SUBNET_SOURCES;
+  const allowlist = isAllowlistPolicy(policy) ? policy : null;
+  const subnet = sandbox === null && allowlist === null ? (policy as Policy) : null;
+  // Sandbox and allowlist mode: one source for every client, per-client
+  // limits, named refusals and the plain-HTTP refusal.
+  const single: 'sandbox' | 'allowlist' | null =
+    sandbox !== null ? 'sandbox' : allowlist !== null ? 'allowlist' : null;
+  const refusals = allowlist !== null ? ALLOWLIST_REFUSALS : REFUSALS;
+  const sources: readonly ProxySource[] = single !== null ? [single] : SUBNET_SOURCES;
   const stats: ProxyStats = {
     active: counters(sources),
     tunnels: counters(sources),
@@ -215,7 +258,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     else clients.delete(client);
   };
   const overLimit = (source: ProxySource, client: string): 'limit' | 'limit-total' | null => {
-    if (sandbox === null) return (stats.active[source] ?? 0) >= maxTunnels ? 'limit' : null;
+    if (single === null) return (stats.active[source] ?? 0) >= maxTunnels ? 'limit' : null;
     if ((stats.active[source] ?? 0) >= maxTotal) return 'limit-total';
     return (clients.get(client) ?? 0) >= maxPerClient ? 'limit' : null;
   };
@@ -230,7 +273,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     if (socket.destroyed) return;
     add(stats.denied, source, 1);
     log({ event: 'denied', status, source, ...detail });
-    const named = sandbox !== null ? sandboxRefusal(status, detail) : null;
+    const named = single !== null ? namedRefusal(refusals, status, detail) : null;
     const statusLine = `HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ''}`;
     const response =
       named === null
@@ -251,13 +294,14 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
   };
 
   const server = http.createServer((req, res) => {
-    if (sandbox === null) {
+    if (single === null) {
       res.writeHead(405, { allow: 'CONNECT', connection: 'close', 'content-length': '0' });
       res.end();
       return;
     }
-    // Plain HTTP through the sandbox proxy: refused, and logged with the host
-    // and port of an absolute-form target only, never its path or query.
+    // Plain HTTP through the sandbox or allowlist proxy: refused, and logged
+    // with the host and port of an absolute-form target only, never its path
+    // or query.
     let target: { host: string; port: number } | Record<string, never> = {};
     try {
       const url = new URL(req.url ?? '');
@@ -269,11 +313,11 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     } catch {
       // origin-form or garbage: nothing to name
     }
-    add(stats.denied, 'sandbox', 1);
+    add(stats.denied, single, 1);
     log({
       event: 'denied',
       status: 405,
-      source: 'sandbox',
+      source: single,
       reason: 'plain-http',
       method: req.method,
       ...target,
@@ -295,7 +339,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     const startedAt = Date.now();
     clientSocket.on('error', () => undefined);
     const clientAddress = clientOf(clientSocket);
-    const source: ProxySource = subnet !== null ? sourceOf(subnet, clientAddress) : 'sandbox';
+    const source: ProxySource = subnet !== null ? sourceOf(subnet, clientAddress) : single!;
     const target = parseTarget(req.url);
     if (target === null) {
       refuse(clientSocket, 400, source, { reason: 'malformed', client: clientAddress });
@@ -303,13 +347,16 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     }
     const host = normalizeHost(target.host);
     const port = target.port;
-    const decision = isSandboxPolicy(policy)
-      ? decideSandbox(policy, host, port)
-      : decide(policy, sourceOf(policy, clientAddress), host, port);
+    const decision =
+      sandbox !== null
+        ? decideSandbox(sandbox, host, port)
+        : allowlist !== null
+          ? decideAllowlist(allowlist, host, port)
+          : decide(subnet!, sourceOf(subnet!, clientAddress), host, port);
     if (!decision.allow) {
       refuse(clientSocket, 403, source, {
         reason: decision.reason,
-        host,
+        ...(allowlist !== null && decision.reason === 'malformed' ? loggedHost(host) : { host }),
         port,
         client: clientAddress,
       });
@@ -320,9 +367,13 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
     // Sandbox mode: the list that admitted the host (and the passthrough
     // upstream), on every later line.
     const listed: { list?: SandboxList; via?: string } = {
-      ...('list' in decision ? { list: decision.list } : {}),
+      ...('list' in decision ? { list: decision.list as SandboxList } : {}),
       ...(passthrough === undefined ? {} : { via: `${passthrough.host}:${passthrough.port}` }),
     };
+    // Sandbox mode logs its policy decision here, before the address and
+    // upstream checks; allowlist mode logs `allowed` only once the upstream
+    // is open, so each of its CONNECTs ends in exactly one `allowed` or
+    // `denied` line.
     if (sandbox !== null)
       log({ event: 'allowed', source, host, port, ...listed, client: clientAddress });
     const limit = overLimit(source, clientAddress);
@@ -400,6 +451,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       }
       opened = true;
       add(stats.tunnels, source, 1);
+      if (allowlist !== null) log({ event: 'allowed', source, host, port, client: clientAddress });
       // Long-lived tunnels (Socket Mode, keep-alive pools) end hours later;
       // the open line makes them visible while they run.
       log({ event: 'open', source, host, port, mode, ...listed });
@@ -448,7 +500,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       active: { ...stats.active },
       tunnels: { ...stats.tunnels },
       denied: { ...stats.denied },
-      ...(sandbox !== null ? { clients: Object.fromEntries(clients) } : {}),
+      ...(single !== null ? { clients: Object.fromEntries(clients) } : {}),
     }),
     close: () =>
       new Promise<void>((done) => {

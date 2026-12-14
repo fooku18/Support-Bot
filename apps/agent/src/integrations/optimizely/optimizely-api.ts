@@ -1,4 +1,5 @@
 import { OPTIMIZELY_KEY } from '../../contracts/tool-kinds.js';
+import { toolFetch } from '../../infrastructure/outbound.js';
 
 export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
 export const OPTIMIZELY_API_ORIGIN = `https://${OPTIMIZELY_API_HOST}`;
@@ -223,7 +224,7 @@ export async function sendOptimizelyGet(
   assertOptimizelyReadUrl(endpoint.name, url);
   const timeout = AbortSignal.timeout(options.timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  const doFetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+  const doFetch = options.fetchImpl ?? toolFetch;
   let response: Response;
   try {
     response = await doFetch(url, {

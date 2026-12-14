@@ -1,13 +1,23 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
 import {
   RoutingDispatcher,
   configureOutbound,
   egressProxyUrlFromEnv,
   egressProxyUrlProblem,
+  modelFetch,
   outboundProxyUrl,
   proxiedHost,
+  toolFetch,
 } from '../../src/infrastructure/outbound.js';
+import {
+  buildGitlabRequest,
+  sendGitlabRequest,
+} from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { validateTransportGitlabArgs } from '../../src/integrations/gitlab/gitlab-operations.js';
+import { probeGitlab } from '../../../tool-runtime/src/main.js';
 
 function recorder(name: string, calls: string[]): Dispatcher {
   return {
@@ -44,11 +54,96 @@ describe('proxiedHost', () => {
       'cli-runtime',
       'web-runtime',
       'egress',
+      'admin-app',
+      'admin-app.namespace.svc',
+      'admin-app.namespace.svc.cluster.local',
+      'kubernetes.default.svc',
+      'Kubernetes.Default.SVC.Cluster.Local.',
       'localhost',
       '127.0.0.1',
       '::1',
     ])
       expect(proxiedHost(host), host).toBe(false);
+    // Only the in-cluster suffixes stay direct, not a public name that ends in them.
+    for (const host of ['svc.example.com', 'example.local', 'cluster.local.example.com'])
+      expect(proxiedHost(host), host).toBe(true);
+    // Loopback means IP literals only, not a DNS name that starts with 127.
+    for (const host of ['127.reader.example.com', '127.0.0.1.example.com', '127.x'])
+      expect(proxiedHost(host), host).toBe(true);
+  });
+});
+
+describe('modelFetch', () => {
+  it('tunnels every model and web reader request through a configured proxy', async () => {
+    // A synthetic CONNECT proxy that records the requested authority and refuses it.
+    const connects: string[] = [];
+    const proxy = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        connects.push(chunk.toString('latin1').split(' ')[1] ?? '');
+        socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+      });
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    try {
+      configureOutbound(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`);
+      for (const url of [
+        // A name the reader validation accepts that starts with 127.
+        'https://127.reader.example.com/v1beta/models',
+        // A configured name under the in-cluster suffix, e.g. an ExternalName Service.
+        'https://gateway.namespace.svc/v1/messages',
+        'https://gateway.namespace.svc.cluster.local/v1/messages',
+        'https://gateway/v1/messages',
+      ])
+        await expect(modelFetch(url, { method: 'POST' }), url).rejects.toThrow();
+      expect(connects).toEqual([
+        '127.reader.example.com:443',
+        'gateway.namespace.svc:443',
+        'gateway.namespace.svc.cluster.local:443',
+        'gateway:443',
+      ]);
+    } finally {
+      proxy.close();
+    }
+  });
+});
+
+describe('toolFetch', () => {
+  it('tunnels credential-bearing tool requests and probes through a configured proxy', async () => {
+    // A synthetic CONNECT proxy that records the requested authority and refuses it.
+    const connects: string[] = [];
+    const proxy = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        connects.push(chunk.toString('latin1').split(' ')[1] ?? '');
+        socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+      });
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    const token = 'synthetic-gitlab-token-for-testing-only';
+    try {
+      configureOutbound(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`);
+      // A configured GitLab instance under the in-cluster suffix: the cli-runtime
+      // probe and a read both leave as CONNECT requests, never direct.
+      expect((await probeGitlab('gitlab.example.svc', token)).ok).toBe(false);
+      const read = await sendGitlabRequest(
+        buildGitlabRequest(validateTransportGitlabArgs('get_current_user', {})),
+        'gitlab.example.svc.cluster.local',
+        token,
+        { timeoutMs: 5_000, maxOutputBytes: 1_000 },
+      );
+      expect(read.status).toBe('failed');
+      for (const url of ['https://gitlab/api/v4/user', 'https://localhost:8443/api/v4/user'])
+        await expect(toolFetch(url), url).rejects.toThrow();
+      expect(connects).toEqual([
+        'gitlab.example.svc:443',
+        'gitlab.example.svc.cluster.local:443',
+        'gitlab:443',
+        'localhost:8443',
+      ]);
+    } finally {
+      proxy.close();
+    }
   });
 });
 

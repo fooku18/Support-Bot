@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { policyFromEnv, sandboxPolicyFromEnv } from '../src/policy.js';
+import { allowlistPolicyFromEnv, policyFromEnv, sandboxPolicyFromEnv } from '../src/policy.js';
 import { createProxyServer, parseTarget, type ProxyServer } from '../src/proxy.js';
 
 const LOCAL_ENV: Record<string, string> = {
@@ -904,6 +904,351 @@ describe('CONNECT proxy, sandbox mode', () => {
     expect((await open('10.0.0.1')).answer).toMatch(/^HTTP\/1\.1 502 /);
     expect(p.stats().active).toEqual({ sandbox: 0 });
     expect(p.stats().clients).toEqual({});
+  });
+});
+
+describe('CONNECT proxy, allowlist mode', () => {
+  const ALLOWLIST_ENV: Record<string, string> = {
+    EGRESS_ALLOWED_HOSTS: 'gateway.example.test,git.example.test',
+  };
+
+  async function allowlistProxy(
+    overrides: Partial<Parameters<typeof createProxyServer>[0]> = {},
+  ): Promise<{ port: number; proxy: ProxyServer; lines: Record<string, unknown>[] }> {
+    const lines: Record<string, unknown>[] = [];
+    const p = createProxyServer({
+      policy: allowlistPolicyFromEnv((n) => ALLOWLIST_ENV[n]),
+      log: (line) => lines.push(line),
+      ...overrides,
+    });
+    await new Promise<void>((r) => p.server.listen(0, '127.0.0.1', r));
+    cleanup.push(() => p.close());
+    return { port: (p.server.address() as net.AddressInfo).port, proxy: p, lines };
+  }
+
+  it('tunnels an allowed host, also to a private gateway address, and logs no list', async () => {
+    const target = await echoServer();
+    const dialed: string[] = [];
+    const {
+      port,
+      proxy: p,
+      lines,
+    } = await allowlistProxy({
+      // The gateway resolves to an internal address, like a cluster ingress.
+      resolve: async () => ['10.0.0.10'],
+      dial: (address, upstreamPort, timeout) => {
+        dialed.push(`${address}:${upstreamPort}`);
+        return defaultDial('127.0.0.1', target, timeout);
+      },
+    });
+    const client = await connect(port);
+    client.write(
+      'CONNECT Gateway.Example.Test.:443 HTTP/1.1\r\nHost: gateway.example.test:443\r\n\r\n',
+    );
+    expect(await read(client)).toBe('HTTP/1.1 200 Connection Established\r\n\r\n');
+    client.write('ping');
+    expect(await read(client)).toBe('ping');
+    client.destroy();
+    await closed(client);
+    expect(dialed).toEqual(['10.0.0.10:443']);
+    await expect.poll(() => lines.map((l) => l.event)).toEqual(['allowed', 'open', 'tunnel']);
+    expect(lines[0]).toEqual({
+      event: 'allowed',
+      source: 'allowlist',
+      host: 'gateway.example.test',
+      port: 443,
+      client: '127.0.0.1',
+    });
+    expect(lines[1]).toEqual({
+      event: 'open',
+      source: 'allowlist',
+      host: 'gateway.example.test',
+      port: 443,
+      mode: 'pinned',
+    });
+    expect(lines[2]).toMatchObject({
+      event: 'tunnel',
+      source: 'allowlist',
+      host: 'gateway.example.test',
+      port: 443,
+      bytesIn: 4,
+      bytesOut: 4,
+      end: 'client-closed',
+    });
+    for (const line of lines) expect(line).not.toHaveProperty('list');
+    expect(p.stats()).toEqual({
+      active: { allowlist: 0 },
+      tunnels: { allowlist: 1 },
+      denied: { allowlist: 0 },
+      clients: {},
+    });
+  });
+
+  it('refuses a host outside the allowlist with a 403 that names it, before resolving', async () => {
+    let resolved = 0;
+    const {
+      port,
+      proxy: p,
+      lines,
+    } = await allowlistProxy({
+      resolve: async () => {
+        resolved += 1;
+        return ['93.184.216.34'];
+      },
+    });
+    for (const host of ['other.example.test', 'sub.gateway.example.test', 'example.test']) {
+      const client = await connect(port);
+      client.write(`CONNECT ${host}:443 HTTP/1.1\r\n\r\n`);
+      const body = `egress denied: ${host}:443: the host is not on the egress allowlist\n`;
+      expect(await read(client)).toBe(
+        `HTTP/1.1 403 Forbidden (egress denied ${host}:443)\r\n` +
+          'Connection: close\r\nContent-Type: text/plain; charset=utf-8\r\n' +
+          `Content-Length: ${body.length}\r\n\r\n${body}`,
+      );
+      await closed(client);
+    }
+    expect(resolved).toBe(0);
+    expect(lines[0]).toEqual({
+      event: 'denied',
+      status: 403,
+      source: 'allowlist',
+      reason: 'host',
+      host: 'other.example.test',
+      port: 443,
+      client: '127.0.0.1',
+    });
+    expect(lines.map((l) => [l.reason, l.host])).toEqual([
+      ['host', 'other.example.test'],
+      ['host', 'sub.gateway.example.test'],
+      ['host', 'example.test'],
+    ]);
+    expect(p.stats().denied).toEqual({ allowlist: 3 });
+  });
+
+  it('refuses an allowed host on any port but 443', async () => {
+    const { port, lines } = await allowlistProxy({ resolve: async () => ['93.184.216.34'] });
+    for (const target of [
+      'gateway.example.test:80',
+      'git.example.test:22',
+      'git.example.test:8443',
+    ]) {
+      const client = await connect(port);
+      client.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`);
+      const response = await read(client);
+      expect(response.startsWith(`HTTP/1.1 403 Forbidden (egress denied ${target})\r\n`)).toBe(
+        true,
+      );
+      expect(response).toContain(`egress denied: ${target}: only port 443 is allowed\n`);
+      await closed(client);
+    }
+    expect(lines.map((l) => [l.event, l.status, l.reason, l.port])).toEqual([
+      ['denied', 403, 'port', 80],
+      ['denied', 403, 'port', 22],
+      ['denied', 403, 'port', 8443],
+    ]);
+  });
+
+  it.each([
+    ['loopback', ['127.0.0.1']],
+    ['IPv6 loopback', ['::1']],
+    ['link-local metadata', ['10.0.0.10', '169.254.169.254']],
+    ['a mapped metadata address', ['::ffff:169.254.169.254']],
+    ['cloud metadata', ['100.100.100.200']],
+    ['IPv6 metadata', ['fd00:ec2::254']],
+    ['IPv6 link-local', ['fe80::1']],
+    ['the unspecified address', ['0.0.0.0']],
+  ])('refuses an allowed host that resolves to %s', async (_name, addresses) => {
+    let dialed = 0;
+    const { port, lines } = await allowlistProxy({
+      resolve: async () => addresses,
+      dial: async () => {
+        dialed += 1;
+        throw new Error('must not dial');
+      },
+    });
+    const client = await connect(port);
+    client.write('CONNECT gateway.example.test:443 HTTP/1.1\r\n\r\n');
+    const response = await read(client);
+    expect(response).toMatch(
+      /^HTTP\/1\.1 403 Forbidden \(egress denied gateway\.example\.test:443\)/,
+    );
+    expect(response).toContain('the host resolves to a refused address');
+    expect(dialed).toBe(0);
+    expect(lines.at(-1)).toEqual({
+      event: 'denied',
+      status: 403,
+      source: 'allowlist',
+      reason: 'private-address',
+      host: 'gateway.example.test',
+      port: 443,
+    });
+  });
+
+  it.each([
+    [
+      'does not resolve',
+      {
+        resolve: async () => {
+          throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' });
+        },
+      },
+      502,
+      'unresolved',
+    ],
+    ['resolves to nothing', { resolve: async () => [] }, 502, 'unresolved'],
+    [
+      'resolves to a refused address',
+      { resolve: async () => ['169.254.169.254'] },
+      403,
+      'private-address',
+    ],
+    [
+      'does not answer',
+      {
+        resolve: async () => ['10.0.0.10'],
+        dial: async () => {
+          throw new Error('connect ECONNREFUSED');
+        },
+      },
+      502,
+      'upstream',
+    ],
+    ['is over the tunnel limit', { maxTunnels: 0 }, 503, 'limit-total'],
+  ] as const)(
+    'logs one denied line and no allowed line for a matched host that %s',
+    async (_name, overrides, status, reason) => {
+      const { port, proxy: p, lines } = await allowlistProxy(overrides);
+      const client = await connect(port);
+      client.write('CONNECT gateway.example.test:443 HTTP/1.1\r\n\r\n');
+      expect(await read(client)).toMatch(new RegExp(`^HTTP/1\\.1 ${status} `));
+      await closed(client);
+      expect(lines).toEqual([
+        expect.objectContaining({ event: 'denied', status, reason, host: 'gateway.example.test' }),
+      ]);
+      expect(p.stats()).toMatchObject({ tunnels: { allowlist: 0 }, denied: { allowlist: 1 } });
+    },
+  );
+
+  it('refuses IP literals and malformed targets, and never logs a host that could carry more', async () => {
+    let resolved = 0;
+    const { port, lines } = await allowlistProxy({
+      resolve: async () => {
+        resolved += 1;
+        return ['93.184.216.34'];
+      },
+    });
+    for (const target of [
+      '10.0.0.10:443',
+      'gateway.example.test?token=opaque-value:443',
+      'x%40y:443',
+    ]) {
+      const client = await connect(port);
+      client.write(`CONNECT ${target} HTTP/1.1\r\n\r\n`);
+      expect(await read(client)).toMatch(/^HTTP\/1\.1 403 /);
+      await closed(client);
+    }
+    const garbage = await connect(port);
+    garbage.write('CONNECT /path?token=opaque-value HTTP/1.1\r\n\r\n');
+    expect(await read(garbage)).toMatch(/^HTTP\/1\.1 400 /);
+    expect(resolved).toBe(0);
+    expect(lines.map((l) => [l.status, l.reason, l.host ?? null])).toEqual([
+      [403, 'malformed', '10.0.0.10'],
+      [403, 'malformed', null],
+      [403, 'malformed', null],
+      [400, 'malformed', null],
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/token|opaque|path|%40/);
+  });
+
+  it('refuses plain HTTP and logs its host and port but never its path or query', async () => {
+    const { port, proxy: p, lines } = await allowlistProxy();
+    const client = await connect(port);
+    client.write(
+      'POST http://gateway.example.test/v1/messages?key=opaque-value HTTP/1.1\r\nHost: gateway.example.test\r\nContent-Length: 0\r\n\r\n',
+    );
+    const response = await read(client);
+    expect(response).toMatch(/^HTTP\/1\.1 405 /);
+    expect(response).toContain(
+      'egress denied: plain HTTP is not forwarded (gateway.example.test:80)',
+    );
+    expect(lines).toEqual([
+      {
+        event: 'denied',
+        status: 405,
+        source: 'allowlist',
+        reason: 'plain-http',
+        method: 'POST',
+        host: 'gateway.example.test',
+        port: 80,
+        client: '127.0.0.1',
+      },
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/messages|key|opaque/);
+    expect(p.stats().denied).toEqual({ allowlist: 1 });
+  });
+
+  it('logs no header, credential or tunnelled payload', async () => {
+    const target = await echoServer();
+    const { port, lines } = await allowlistProxy({
+      resolve: async () => ['10.0.0.10'],
+      dial: (_address, _port, timeout) => defaultDial('127.0.0.1', target, timeout),
+    });
+    const secrets = [
+      'synthetic-proxy-credential',
+      'synthetic-bearer-value',
+      'synthetic-prompt-text',
+    ];
+    const client = await connect(port);
+    client.write(
+      'CONNECT git.example.test:443 HTTP/1.1\r\n' +
+        `Proxy-Authorization: Basic ${Buffer.from(`user:${secrets[0]}`).toString('base64')}\r\n` +
+        `X-Fixture: ${secrets[1]}\r\n\r\n`,
+    );
+    expect(await read(client)).toMatch(/^HTTP\/1\.1 200 /);
+    client.write(`POST /v1/messages?key=${secrets[1]} HTTP/1.1\r\n\r\n${secrets[2]}`);
+    await read(client);
+    client.destroy();
+    await expect.poll(() => lines.some((l) => l.event === 'tunnel')).toBe(true);
+    const logged = JSON.stringify(lines);
+    for (const secret of [...secrets, 'messages', 'key=', 'Proxy-Authorization', 'X-Fixture'])
+      expect(logged).not.toContain(secret);
+  });
+
+  it('limits open tunnels per client and in total', async () => {
+    const target = await echoServer();
+    const clients = new Map<number, string>();
+    const {
+      port,
+      proxy: p,
+      lines,
+    } = await allowlistProxy({
+      resolve: async () => ['93.184.216.34'],
+      dial: (_address, _port, timeout) => defaultDial('127.0.0.1', target, timeout),
+      clientOf: (socket) => clients.get(socket.remotePort ?? 0) ?? 'unknown',
+      maxTunnelsPerClient: 1,
+      maxTunnels: 2,
+    });
+    const open = async (client: string) => {
+      const socket = await connect(port);
+      clients.set(socket.localPort ?? 0, client);
+      socket.write('CONNECT gateway.example.test:443 HTTP/1.1\r\n\r\n');
+      return { socket, answer: await read(socket) };
+    };
+    const a = await open('10.0.4.1');
+    expect(a.answer).toMatch(/^HTTP\/1\.1 200 /);
+    const again = await open('10.0.4.1');
+    expect(again.answer).toMatch(/^HTTP\/1\.1 503 Service Unavailable \(egress failed /);
+    expect(again.answer).toContain('too many open tunnels from this client\n');
+    const b = await open('10.0.4.2');
+    expect(b.answer).toMatch(/^HTTP\/1\.1 200 /);
+    const c = await open('10.0.4.3');
+    expect(c.answer).toContain('too many open tunnels in total\n');
+    expect(lines.filter((l) => l.event === 'denied').map((l) => [l.status, l.reason])).toEqual([
+      [503, 'limit'],
+      [503, 'limit-total'],
+    ]);
+    expect(p.stats().clients).toEqual({ '10.0.4.1': 1, '10.0.4.2': 1 });
+    for (const { socket } of [a, b]) socket.destroy();
   });
 });
 

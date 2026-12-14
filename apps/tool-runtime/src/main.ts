@@ -19,8 +19,9 @@
  * Readiness outcomes go back to the admin service.
  *
  * Egress: the runtime sits on internal networks only. Its provider calls
- * (fetch) tunnel through the instance's egress proxy (EGRESS_PROXY_URL),
- * which admits the same host lists for the tools network.
+ * (`toolFetch`) always tunnel through the instance's egress proxy
+ * (EGRESS_PROXY_URL), whatever the host name, which admits the same host
+ * lists for the tools network.
  */
 
 import { startMcpRuntime } from './mcp-service.js';
@@ -1597,8 +1598,8 @@ export async function startCliRuntimeServer() {
     codingPublish,
     log: (line) => console.log(line),
   });
-  // Provider calls (fetch) leave through the egress proxy; the admin service
-  // stays direct on the internal adminapi network.
+  // Provider calls (toolFetch) always leave through the egress proxy; the
+  // admin service stays direct on the internal adminapi network.
   configureOutbound(proxyUrl);
   console.log(`cli-runtime outbound: ${proxyUrl !== undefined ? 'egress proxy' : 'direct'}`);
   // Instances sync and probe in the background: startup never waits for a
