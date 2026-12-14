@@ -430,7 +430,7 @@ export async function createNativeStudio(options: {
   };
   // Code Mode never gets `web_fetch`; without another read it is not offered.
   const codeMode = channelToolGranted(initial, identity, 'codeMode')
-    ? nativeCodeModeTools(reads, () => guard('codeMode'))
+    ? nativeCodeModeTools(reads, () => guard('codeMode'), service.codeMode)
     : undefined;
   const modelBinding = service.bindModel(model, identity);
   const outputTokens = outputBudget(service.limits, 'answer', modelBinding.selection).outputTokens;

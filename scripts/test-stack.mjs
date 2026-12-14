@@ -78,6 +78,7 @@ try {
       ...(usesSandbox(coding) ? ['sandbox', 'sandbox-egress'] : []),
       ...(mode === 'stub' ? ['model-stub'] : []),
       'native-cli-runtime',
+      'code-mode',
       ...(d.env.NATIVE_OBSERVABILITY_SOURCE === 'native' ? ['native-observability'] : []),
       'native-postgres',
       'admin',

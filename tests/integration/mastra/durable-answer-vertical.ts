@@ -67,6 +67,7 @@ import { budgetRefusalText } from '../../../apps/agent/src/application/budget-ch
 import { CoordinatorError } from '../../../apps/agent/src/application/errors.js';
 import { buildTaskKey } from '../../../apps/agent/src/contracts/task-key.js';
 import { createNativeAgentService } from '../../../apps/agent/src/application/agent-service.js';
+import { startCodeModeWorker } from '../../../apps/code-mode/src/worker.js';
 import { createNativeAgentAuthority } from '../../../apps/agent/src/application/agent-authority.js';
 import { createNativeStudio } from '../../../apps/agent/src/application/studio.js';
 import { NATIVE_AGENT_ID } from '../../../apps/agent/src/mastra/agents/coding.js';
@@ -1038,7 +1039,14 @@ let budgetCalls = 0;
 /** The followups phase's workspace budget is used up. */
 let followupBudgetSpent = false;
 const originalRequests = new Map<string, string>();
+// The mcp phases run Code Mode scripts: through the real worker, over its
+// WebSocket, as in the stack (the driver starts these phases with
+// --no-node-snapshot for the worker's isolates).
+const codeModeWorker = phase.startsWith('mcp')
+  ? await startCodeModeWorker({ port: 0, host: '127.0.0.1', maxConcurrent: 8, log: () => {} })
+  : undefined;
 const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
+  ...(codeModeWorker ? { codeMode: { url: `http://127.0.0.1:${codeModeWorker.port}` } } : {}),
   ...(phase === 'explore' ? { coding: exploreCoding } : {}),
   ...(['interrupt', 'inspect-interrupted'].includes(phase)
     ? {
@@ -7778,5 +7786,6 @@ try {
   peer.closeAllConnections();
   if (!appClosed) await app.close();
   await new Promise<void>((r) => peer.close(() => r()));
+  await codeModeWorker?.close(1000);
   await pool.end();
 }

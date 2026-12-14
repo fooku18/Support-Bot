@@ -1,6 +1,5 @@
 import { RuntimeConfigurationError } from '../infrastructure/configuration-error.js';
 import { startNativeAnswerProcess } from './application.js';
-import { CodeModeRuntimeError } from '../mastra/tools/code-mode.js';
 
 let application: Awaited<ReturnType<typeof startNativeAnswerProcess>> | undefined;
 let stopping = false;
@@ -17,7 +16,7 @@ try {
 } catch (error) {
   // Other startup errors can carry configuration values; print only this one.
   console.error(
-    error instanceof RuntimeConfigurationError || error instanceof CodeModeRuntimeError
+    error instanceof RuntimeConfigurationError
       ? `native answer startup refused: ${error.message}`
       : 'native answer startup refused; storage, configuration or authority unavailable',
   );

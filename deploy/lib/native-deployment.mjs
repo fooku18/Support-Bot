@@ -408,6 +408,7 @@ export function requireNativeProject(d) {
           'native-upgrade',
           'native-observability',
           'native-cli-runtime',
+          'code-mode',
           'admin',
           'egress',
           'mcp-egress',

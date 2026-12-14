@@ -194,7 +194,7 @@ Build every image with the same tag, one at a time. Check free disk space first:
 
 ```sh
 TAG=$(git rev-parse --short=12 HEAD) # build from a clean checkout
-for target in native-answer adapter cli-runtime admin egress model-stub sandbox; do
+for target in native-answer code-mode adapter cli-runtime admin egress model-stub sandbox; do
   docker build -f deploy/Dockerfile --target "$target" -t "support-agent/$target:$TAG" .
 done
 docker pull postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3

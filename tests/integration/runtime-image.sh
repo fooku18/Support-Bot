@@ -19,12 +19,16 @@ run --entrypoint sh "$image" -ec '
   test "$(id -u)" = 1000
   test "$(stat -c %u:%g /var/lib/support-agent-admin)" = 1000:1000
   test ! -e /app/apps/model-stub
-  node -e "const ivm=require(\"isolated-vm\"); if(new ivm.Isolate({memoryLimit:8}).createContextSync().evalSync(\"6*7\") !== 42) process.exit(1)"
-  # Use an argv probe to check exec dispatch and existence of each built file.
-  printf "%s\n" "#!/bin/sh" "test -f \"\$1\" || exit 1" "printf \"%s\\\\n\" \"\$@\"" > /tmp/node
+  # Only the code-mode role loads isolated-vm, with the flag it needs; the
+  # image sets no NODE_OPTIONS for the other roles.
+  test -z "${NODE_OPTIONS-}"
+  node --no-node-snapshot -e "const ivm=require(\"isolated-vm\"); if(new ivm.Isolate({memoryLimit:8}).createContextSync().evalSync(\"6*7\") !== 42) process.exit(1)"
+  # Use an argv probe to check exec dispatch and existence of each built file
+  # (the first argument after the node flags of the dispatcher).
+  printf "%s\n" "#!/bin/sh" "f=\$1" "test \"\$f\" = --no-node-snapshot && f=\$2" "test -f \"\$f\" || exit 1" "printf \"%s\\\\n\" \"\$@\"" > /tmp/node
   chmod +x /tmp/node
   export PATH=/tmp:$PATH
-  for role in agent provision upgrade telemetry admin admin-cli adapter egress registry-proxy cli-runtime; do
+  for role in agent provision upgrade telemetry admin admin-cli adapter egress registry-proxy code-mode cli-runtime; do
     case "$role" in
       agent) expected=/app/apps/agent/dist/native/main.mjs ;;
       provision|upgrade|telemetry) expected=/app/apps/agent/dist/native/$role.mjs ;;
@@ -34,8 +38,11 @@ run --entrypoint sh "$image" -ec '
       egress) expected=/app/apps/egress/dist/index.js ;;
       registry-proxy) expected=/app/apps/egress/dist/registry-proxy.js ;;
       cli-runtime) expected=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
+      code-mode) expected=/app/apps/code-mode/dist/main.js ;;
     esac
-    test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" "$expected" "two words" tail)"
+    flags=
+    test "$role" = code-mode && flags=--no-node-snapshot
+    test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" $flags "$expected" "two words" tail)"
   done
   test "$(support-agent cli-runtime)" = "$(printf "%s\n" "$expected" --serve)"
   # admin-cli config-check is served by the bundle of the checked role, gitlab-probe
@@ -46,6 +53,8 @@ run --entrypoint sh "$image" -ec '
   test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
   test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
   test "$(support-agent admin-cli config-check --offline --role registry-proxy)" = "$(printf "%s\n" /app/apps/egress/dist/registry-proxy.js --offline --role registry-proxy)"
+  test "$(support-agent admin-cli config-check --role code-mode)" = "$(printf "%s\n" --no-node-snapshot /app/apps/code-mode/dist/config-check.js --role code-mode)"
+  test "$(support-agent admin-cli code-mode-probe --callbacks 10)" = "$(printf "%s\n" /app/apps/agent/dist/native/code-mode-probe.mjs --callbacks 10)"
   test "$(support-agent admin-cli gitlab-probe --project a/b --service upload-pack)" = "$(printf "%s\n" /app/apps/agent/dist/native/gitlab-probe.mjs --project a/b --service upload-pack)"
   test "$(support-agent admin-cli sandbox-check)" = /app/apps/agent/dist/native/sandbox-check.mjs
   test "$(support-agent admin-cli sandbox-check --develop)" = "$(printf "%s\n" /app/apps/agent/dist/native/sandbox-check.mjs --develop)"
@@ -180,6 +189,24 @@ run --entrypoint sh "$image" -ec '
   child=$!
   trap "kill $child" EXIT
   node -e "for(let i=0;i<40;i++){try{const r=await fetch(\"http://127.0.0.1:9883/healthz\");if(r.status===200)process.exit(0)}catch{} await new Promise(r=>setTimeout(r,250))}process.exit(1)"
+'
+# The code-mode role: refuses a credential variable, naming it only; then
+# serves health and a script over its WebSocket to the agent's own probe.
+run --entrypoint sh "$image" -ec '
+  test "$(id -u)" = 1000
+  if SERVICE_TOKEN=s3cr3t-fixture support-agent code-mode > /tmp/result 2>&1; then exit 1; fi
+  grep -Fqx "code-mode startup refused: the code-mode worker must not receive credentials or service settings (SERVICE_TOKEN)" /tmp/result
+  if ADMIN_URL=http://admin:9883 support-agent admin-cli config-check --role code-mode > /tmp/result; then exit 1; fi
+  grep -Fq "(ADMIN_URL)" /tmp/result
+  support-agent admin-cli config-check --role code-mode | grep -Fqx "config-check: code-mode configuration accepted (port 9885, max 8)"
+  CODE_MODE_MAX_CONCURRENT=2 support-agent code-mode > /tmp/code-mode.log 2>&1 &
+  child=$!
+  trap "kill $child" EXIT
+  node -e "for(let i=0;i<40;i++){try{const r=await fetch(\"http://127.0.0.1:9885/healthz\");if((await r.json()).capacity===2)process.exit(0)}catch{} await new Promise(r=>setTimeout(r,250))}process.exit(1)"
+  CODE_MODE_URL=http://127.0.0.1:9885 support-agent admin-cli code-mode-probe --callbacks 20 --hold-mb 8 --hold-ms 500 > /tmp/probe.json
+  node -e "const r=JSON.parse(require(\"node:fs\").readFileSync(\"/tmp/probe.json\",\"utf8\")); if(!r.concurrency.pass||r.overhead.callbacks!==20) process.exit(1)"
+  grep -Fq "code-mode refused reason=busy active=2" /tmp/code-mode.log
+  if grep -q "s3cr3t-fixture" /tmp/code-mode.log; then exit 1; fi
 '
 run --env CLI_RUNTIME_TOKEN=synthetic --entrypoint sh "$image" -ec '
   support-agent cli-runtime &

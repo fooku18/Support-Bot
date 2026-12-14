@@ -472,10 +472,9 @@ const port = (server.address() as any).port,
   peer = `http://127.0.0.1:${port}`;
 const appPort = 9879,
   adapterPort = 9881;
-// The image sets NODE_OPTIONS=--no-node-snapshot for Code Mode's isolated-vm.
-assert.match(process.env.NODE_OPTIONS ?? '', /--no-node-snapshot/, 'image NODE_OPTIONS');
+// The agent runs no script: its image sets no --no-node-snapshot.
+assert.equal(process.env.NODE_OPTIONS, undefined, 'image NODE_OPTIONS');
 const baseEnv: Record<string, string> = {
-  NODE_OPTIONS: process.env.NODE_OPTIONS!,
   SERVICE_TOKEN: secret,
   ADMIN_URL: peer,
   ADMIN_INTERNAL_TOKEN: secret,
@@ -638,17 +637,13 @@ try {
       await emit(plain);
       assert.equal((await delivered(plain)).text, 'Assembled answer — amber 🦊.');
     });
-    await check('startup-refused-without-no-node-snapshot', async () => {
-      const refused = await launch(
-        `${native}/main.mjs`,
-        { ...baseEnv, NODE_OPTIONS: '' },
-        'no-node-snapshot',
-      );
-      assert.equal((await refused.done).code, 1);
-      const log = await fs.readFile(`${root}/${phase}-${caseId}-no-node-snapshot.log`, 'utf8');
-      assert.match(log, /--no-node-snapshot/);
-      assert.equal(connections, 1);
-      return { startup: 'refused' };
+    await check('agent-image-ships-no-isolated-vm', async () => {
+      // Code Mode scripts run in the code-mode worker; the agent's own
+      // production install holds no isolate addon.
+      await assert.rejects(fs.access('/app/node_modules/isolated-vm'));
+      await assert.rejects(fs.access('/app/node_modules/@mastra/isolated-vm'));
+      await fs.access('/app/node_modules/ws');
+      return { isolatedVm: 'absent' };
     });
     await check('execution-lock-refuses-second-startup-without-changing-state', async () => {
       const refused = await launch(`${native}/main.mjs`, baseEnv, 'second-startup');

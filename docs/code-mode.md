@@ -5,20 +5,36 @@ single TypeScript computation, `execute_typescript`. The channel's
 **Code Mode** assignment enables it; it also needs at least one available read
 tool other than `web_fetch`. Mastra generates the tool signatures.
 
-The script runs in Mastra's isolated-vm transport (`@mastra/isolated-vm`): a
-V8 isolate inside the agent process. Each run gets a fresh isolate. The
-script has no filesystem, network, process, timer or module access. Its only
-capabilities are the `external_*` functions of the read tools. Calls cross
-the boundary as JSON; the allow-list and input validation run on the host.
-esbuild strips the TypeScript on the host. No runner file and no sandbox
-process are created.
+The script runs in a separate workload, the **code-mode worker**
+(`apps/code-mode`). The agent holds no `isolated-vm`; the worker holds no
+credentials, no database, no tool clients and no network route to anything but
+the agent's connections. For each script the agent opens one WebSocket to the
+worker, and the worker runs the script in Mastra's isolated-vm transport
+(`@mastra/isolated-vm`): a fresh V8 isolate per script, disposed of when the
+script ends, times out, is cancelled or loses its connection. The script has
+no filesystem, network, process, timer or module access. Its only capabilities
+are the `external_*` functions of the read tools. esbuild strips the
+TypeScript in the worker.
 
-The isolate runs the script on its own thread. A synchronous loop does not
-hold the agent's event loop: other runs continue and Mastra keeps renewing
-their leases. At the time limit a host timer disposes of the isolate.
+An `external_*` call travels back over the script's connection. The agent
+checks the call against the script's tool list, its read budget and the
+channel's current authorization, validates the input, runs the read through
+the same path as a direct tool call and sends the bounded result back.
+Credentials, tool clients and policy stay in the agent.
 
-Limits per run, in
-[`code-mode.ts`](../apps/agent/src/mastra/tools/code-mode.ts):
+```text
+agent (catalog, policy, reads)            code-mode worker (isolate)
+  ── GET /v1/run (WebSocket) ───────────▶  slot taken or 503
+  ── start {program, tools, limits} ────▶  fresh isolate
+  ◀─ call {id, tool, args} ─────────────   external_* call
+  ── result {id, ok, value|error} ──────▶
+  ◀─ done {outcome} ────────────────────   isolate disposed, slot freed
+```
+
+Limits per script, in
+[`code-mode.ts`](../apps/agent/src/mastra/tools/code-mode.ts); the worker
+refuses a start that asks for more than its own ceilings
+([`protocol.ts`](../apps/code-mode/src/protocol.ts)):
 
 | Limit  | Value  | When exceeded                                                                                              |
 | ------ | ------ | ---------------------------------------------------------------------------------------------------------- |
@@ -38,6 +54,66 @@ reply stays out of the script, and the tool description states this shape.
 
 Array buffers count against the memory limit. The stack uses V8's default.
 
+## The worker protocol
+
+Protocol version 1. One agent-initiated WebSocket per script, on
+`GET /v1/run`; text frames of JSON, at most 2 MiB each, no compression.
+
+| Frame     | From   | Content                                                                                            |
+| --------- | ------ | -------------------------------------------------------------------------------------------------- |
+| `start`   | agent  | Protocol version, the run ID (32 hex), program, tool IDs, time, memory and output limits           |
+| `call`    | worker | Call ID `<run>:<n>`, numbered from 1 without gaps, tool ID and arguments                           |
+| `result`  | agent  | Call ID and either `value` or an `error` with name and message                                     |
+| `done`    | worker | The script's outcome: result and logs, or an error                                                 |
+| `cancel`  | agent  | Stop the script: the worker disposes of the isolate                                                |
+| `refused` | either | A reason, then the connection closes: `busy`, a malformed frame or call ID, an unsupported version |
+
+- **Connect:** the agent gives up after 3 s. A worker at its cap answers the
+  upgrade with HTTP 503 and queues nothing.
+- **Call IDs:** the agent refuses a call ID of another run, a repeated one or
+  one that skips a number; the worker refuses a result for a call it is not
+  waiting on, including one meant for another connection. Either side then
+  closes the connection and the script ends.
+- **In flight:** at most 16 calls wait on the agent at once. The worker holds
+  up to 64 more in order, so a script that starts all 50 reads together still
+  works; beyond that a call rejects in the script.
+- **Deadline:** the worker disposes of the isolate at the time limit. The
+  agent cancels 2 s after it and reports `TimeoutError` if no `done` came.
+- **Close:** a closed connection, a `cancel` or a refusal disposes of the
+  isolate and frees its slot. A finished script frees its slot as soon as its
+  isolate is gone.
+
+The worker logs one line per script: `code-mode run=<first 8 hex> outcome=<…>
+calls=<n> ms=<n>`. It never logs the program, arguments or results.
+
+## When Code Mode is unavailable
+
+Code Mode needs `CODE_MODE_URL` on the agent. Without it the agent offers no
+`execute_typescript`; direct tool calls work as before. If the worker cannot
+be reached or every slot is in use, the script fails with `CodeModeUnavailable`
+("call the read tools directly instead") and the agent logs
+`code mode unavailable reason=<busy|unreachable|connect_timeout|refused>`.
+The model then calls the read tools directly. Nothing retries a script.
+
+## The worker
+
+| Setting                    | Default | Range   | Meaning                                 |
+| -------------------------- | ------- | ------- | --------------------------------------- |
+| `CODE_MODE_PORT`           | `9885`  | 1–65535 | HTTP and WebSocket port                 |
+| `CODE_MODE_MAX_CONCURRENT` | `8`     | 1–64    | Scripts at once; one more gets HTTP 503 |
+
+`GET /healthz` answers `{"status":"ok","active":n,"capacity":n,"rssBytes":n}`,
+with `"closing"` during shutdown. On `SIGTERM` the worker refuses new
+scripts and waits up to 20 s for running ones.
+
+The worker refuses to start when its environment holds a credential or a
+service setting: every variable the CLI runtime refuses, the agent's service
+token, `ADMIN_*`, `NATIVE_PG_*`, `SLACK_*`, `CLI_RUNTIME_*`, `WEB_RUNTIME_*`,
+model API keys, and any name ending in `TOKEN`, `SECRET`, `PASSWORD`,
+`API_KEY`, `PRIVATE_KEY` or `CREDENTIALS` (also with `_FILE` or `_PATH`). The
+refusal names the variables, never their values. `support-agent admin-cli
+config-check --role code-mode` runs the same check.
+
 ## Runtime requirements
 
 `isolated-vm` is a native addon. Its package ships prebuilt binaries per Node
@@ -47,10 +123,16 @@ asks for 6.2, which does not build on Node 26. The root `package.json` pins
 architecture and runs no install script, so no compiler enters an image.
 
 Node must start with `--no-node-snapshot`, or creating an isolate can crash
-the process. The `native-answer` and `runtime` images set
-`NODE_OPTIONS=--no-node-snapshot`. So do the agent's T1 tests
-(`apps/agent/vitest.config.ts`) and Studio (`scripts/studio.mjs`). The
-application refuses to start when the flag is missing.
+the worker. The `code-mode` image's entrypoint and the runtime image's
+`code-mode` role pass it, and the worker refuses to start without it. Only the
+code-mode workspace installs `isolated-vm`: the `native-answer` image has none.
+The worker's T1 tests (`apps/code-mode/vitest.config.ts`) and the agent's,
+which start a worker in-process, set the flag themselves.
+
+Locally, Compose runs the worker as the `code-mode` service on an internal
+network that only it and `native-answer` join; the agent gets
+`CODE_MODE_URL=http://code-mode:9885`. Studio (`scripts/studio.mjs`) joins the
+same network.
 
 Code Mode checks the current authorization before a script starts. Each read
 call then passes the same channel assignments, service schemas and current
@@ -72,6 +154,39 @@ Clarification (`ask_user`) stays an explicit tool outside the nested read-tool
 catalog. See [runtime ownership](native-answer.md#runtime-ownership) and
 [development](development.md#agent-boundaries).
 
-T1 `apps/agent/test/runtime/code-mode.test.ts` tests the boundary, its limits
-and that a synchronous loop leaves the event loop free. T3 `backup` runs a
-script with the image's own install.
+## Checks
+
+T1 `apps/code-mode/test` covers the worker: the protocol, its limits, fresh
+isolates, cancellation and disconnects, unknown and cross-connection call IDs,
+the in-flight bound, the concurrency cap and the startup refusal with
+credential variables. T1 `apps/agent/test/runtime/code-mode.test.ts` runs the
+agent's transport against a real in-process worker and against fake workers:
+invalid arguments, a revoked assignment, an unreachable, slow or busy worker,
+forged, skipped, repeated and cross-run call IDs, the agent's deadline,
+oversized frames and the direct reads that still work when Code Mode is
+unavailable. T3 `backup` refuses a worker image with a credential variable and
+runs the probe below between the `code-mode` image and the agent's
+`native-answer` image on an internal network. `runtime-image.sh` does the same
+with the runtime image's `code-mode` role.
+
+## Measuring a worker
+
+`support-agent admin-cli code-mode-probe` measures a running worker without
+credentials or tools. Run it where `CODE_MODE_URL` reaches the worker, for
+example in the agent's pod:
+
+```sh
+support-agent admin-cli code-mode-probe            # CODE_MODE_URL from the environment
+support-agent admin-cli code-mode-probe --url http://code-mode:9885 \
+  --callbacks 100 --hold-mb 48 --hold-ms 3000
+```
+
+It runs one script that makes `--callbacks` (default 100) sequential calls of
+a synthetic `echo` tool and times each round trip inside the isolate: it
+passes when the p95 is at most 25 ms. Then it reads the worker's capacity from
+`/healthz`, starts that many scripts that each hold `--hold-mb` MiB for
+`--hold-ms` ms, checks that one more is refused as busy and records the
+worker's peak RSS. It prints one JSON object (`pass`, `overhead.p50Ms`,
+`p95Ms`, `maxMs`, `concurrency.capacity`, `extraRefused`, `peakRssMiB`) and
+exits 0 when both parts pass. The scripts fill the worker for a few seconds:
+run it when the worker is otherwise idle.

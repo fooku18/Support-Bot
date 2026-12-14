@@ -4,7 +4,7 @@
  * same function, without network access.
  */
 import { mcpDestinationPolicy } from '../../egress/src/mcp-destination.js';
-import { MODEL_SETTING_NAMES } from './generated/model-catalog.js';
+import { FORBIDDEN_CLI_RUNTIME_ENV } from './forbidden-env.js';
 import { hostAllowlist } from '../../agent/src/integrations/tools/tool-instances.js';
 import { CLI_RUNTIME_KINDS } from '../../agent/src/contracts/tool-kinds.js';
 import { egressProxyUrlFromEnv } from '../../agent/src/infrastructure/outbound.js';
@@ -15,27 +15,6 @@ export type CliRuntimeKind = (typeof CLI_RUNTIME_KINDS)[number];
 /** Kinds whose hosts the operator admits through an egress allowlist (Slack's, Optimizely's and Opsgenie's hosts are fixed). */
 export type AdmittedKind = Exclude<CliRuntimeKind, 'slack' | 'optimizely' | 'opsgenie'>;
 export type AdmittedHosts = Record<AdmittedKind, ReadonlySet<string>>;
-
-/**
- * Controller, Slack and model provider credentials must never reach the CLI runtime's
- * environment. (A Slack tool instance's bot token is read per instance from
- * the admin service and held in memory only.)
- */
-export const FORBIDDEN_CLI_RUNTIME_ENV = [
-  'SERVICE_TOKEN',
-  'SUPPORT_AGENT_SERVICE_TOKEN',
-  'SLACK_BOT_TOKEN',
-  'SLACK_APP_TOKEN',
-  ...MODEL_SETTING_NAMES,
-  'NATIVE_WEB_FETCH_API_KEY',
-  'NATIVE_WEB_FETCH_API_KEY_FILE',
-  'OPENAI_API_KEY',
-  'GOOGLE_APPLICATION_CREDENTIALS',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_BASE_URL',
-  'EXECUTOR_TOKEN',
-  'CLI_RUNTIME_TOKEN_SENDER',
-];
 
 export function assertCliRuntimeEnvClean(env: NodeJS.ProcessEnv = process.env): void {
   const present = FORBIDDEN_CLI_RUNTIME_ENV.filter((name) => (env[name] ?? '').length > 0);

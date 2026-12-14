@@ -140,7 +140,8 @@ try {
       return docker(['inspect', '--format', '{{.Name}}', ids[0]]).trim().replace(/^\//, '');
     };
     const adapter = service('adapter'),
-      cli = service('native-cli-runtime');
+      cli = service('native-cli-runtime'),
+      codeMode = service('code-mode');
     const image = `support-agent/native-answer:${d.env.NATIVE_IMAGE_TAG}`;
     docker(['image', 'inspect', '--format', '{{.Id}}', image]);
     // Preserve npm's root/app hierarchy: CLI transitives may be hoisted,
@@ -419,6 +420,8 @@ try {
       ADMIN_INTERNAL_TOKEN: d.env.ADMIN_INTERNAL_TOKEN,
       CLI_RUNTIME_URL: `http://${cli}:9877`,
       CLI_RUNTIME_TOKEN: d.env.CLI_RUNTIME_TOKEN,
+      // The stack's Code Mode worker; Studio runs no script itself.
+      CODE_MODE_URL: `http://${codeMode}:9885`,
       ...(d.env.NATIVE_WEB_RUNTIME_URL
         ? {
             WEB_RUNTIME_URL: d.env.NATIVE_WEB_RUNTIME_URL,
@@ -438,8 +441,6 @@ try {
       ...(d.overrides.NATIVE_MODEL_STUB === '1' ? { NATIVE_MODEL_STUB: '1' } : {}),
       SUPPORT_AGENT_INSTANCE: `${d.env.SUPPORT_AGENT_INSTANCE}-studio`,
       NODE_ENV: 'development',
-      // Code Mode's isolated-vm needs it; this file replaces the image's value.
-      NODE_OPTIONS: '--no-node-snapshot',
       MASTRA_TELEMETRY_DISABLED: '1',
       DO_NOT_TRACK: '1',
     };
@@ -535,6 +536,7 @@ try {
     docker(['network', 'connect', state.network, name]);
     if (telemetryNetwork) docker(['network', 'connect', telemetryNetwork, name]);
     docker(['network', 'connect', `${d.project}_tools`, name]);
+    docker(['network', 'connect', `${d.project}_code-mode`, name]);
     if (d.env.NATIVE_WEB_NETWORK) docker(['network', 'connect', d.env.NATIVE_WEB_NETWORK, name]);
     docker(['start', name]);
     for (let attempt = 0; !(await ready(port)); attempt++) {

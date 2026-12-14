@@ -571,6 +571,26 @@ describe('native deployment conversion', () => {
     expect(c.networks.mcp.internal).toBe(true);
     expect(c.networks['mcp-admin'].internal).toBe(true);
     expect(members('mcp')).toEqual(['mcp-egress', 'native-cli-runtime']);
+    // The Code Mode worker shares only its internal bridge with the agent:
+    // no credential, no secret, no port, no route out.
+    const worker = c.services['code-mode'];
+    expect(c.networks['code-mode'].internal).toBe(true);
+    expect(members('code-mode')).toEqual(['code-mode', 'native-answer']);
+    expect(worker.networks).toEqual(['code-mode']);
+    expect(worker.build.target).toBe('code-mode');
+    expect(Object.keys(worker.environment).sort()).toEqual([
+      'CODE_MODE_MAX_CONCURRENT',
+      'CODE_MODE_PORT',
+    ]);
+    expect(worker).toMatchObject({ read_only: true, user: 'node', cap_drop: ['ALL'] });
+    expect(worker.security_opt).toEqual(['no-new-privileges:true']);
+    for (const field of ['secrets', 'volumes', 'ports', 'env_file', 'cap_add'])
+      expect(worker[field], field).toBeUndefined();
+    expect(JSON.stringify(worker.healthcheck.test)).toContain('/healthz');
+    expect(c.services['native-answer'].environment.CODE_MODE_URL).toBe('http://code-mode:9885');
+    expect(c.services['native-answer'].depends_on['code-mode']).toEqual({
+      condition: 'service_healthy',
+    });
     expect(members('mcp-admin')).toEqual(['admin', 'mcp-egress']);
     expect(Object.keys(c.services['mcp-egress'].networks).sort()).toEqual([
       'mcp',
@@ -779,6 +799,7 @@ describe('native deployment conversion', () => {
         'stop',
         'native-answer',
         'native-cli-runtime',
+        'code-mode',
         'native-observability',
         'native-postgres',
         'admin',
@@ -908,6 +929,7 @@ describe('native deployment conversion', () => {
         'native-answer',
         'model-stub',
         'native-cli-runtime',
+        'code-mode',
         'native-postgres',
         'admin',
         'egress',
@@ -1235,6 +1257,7 @@ describe('the opt-in test sandbox (--coding-mode sandbox)', () => {
         'sandbox',
         'sandbox-egress',
         'native-cli-runtime',
+        'code-mode',
         'native-postgres',
         'admin',
         'egress',

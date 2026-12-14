@@ -58,9 +58,10 @@ gives live acceptance. Keep live acceptance BLOCKED until a T5 run passes.
   `docker pull postgres@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3`.
 - 2 GiB of free disk space.
 - For `backup` and `telemetry`: a local `native-answer` image built from your
-  checkout, and `openssl`. Use your own tag, not the tag of a running
-  instance:
+  checkout, and `openssl`; `backup` also needs the `code-mode` image with the
+  same tag. Use your own tag, not the tag of a running instance:
   `docker build -f deploy/Dockerfile --target native-answer -t support-agent/native-answer:<tag> .`
+  and `--target code-mode -t support-agent/code-mode:<tag>`.
 - For `tools`: local `native-answer`, `cli-runtime` and `egress` images built
   with one tag, and `openssl`. The suite uses synthetic services and credentials.
 - For `sandbox`: local `runtime` and `sandbox` images with one tag
@@ -327,8 +328,10 @@ add new entry points there rather than keeping dead code.
 For changes to the unified Kubernetes image or dispatcher, run
 `sh tests/integration/runtime-image.sh support-agent/runtime:qualification`.
 The script builds the `runtime` target, verifies UID 1000 and `isolated-vm`,
-exercises all seven entrypoints and checks admin and CLI runtime health with a
-read-only root filesystem and dropped capabilities. The Compose gateway suite
+exercises all entrypoints, refuses a `code-mode` worker with a credential
+variable, runs the Code Mode probe against its `code-mode` role and checks
+admin and CLI runtime health with a read-only root filesystem and dropped
+capabilities. The Compose gateway suite
 uses its own role images. [Runtime deployment guide](kubernetes-runtime.md)
 
 For changes to the sandbox image, the sandbox daemon or the docker shim, run
@@ -368,7 +371,7 @@ that the PostgreSQL socket path is too long.
 | Suite         | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Needs                                               | Duration | Records |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | -------- | ------: |
 | `application` | Discovery and a cold restart, admission, cancellation, policy, shutdown, file inputs, memory, a process killed during a model call and a question resumed in a new process                                                                                                                                                                                                                                                                                                                                                                                                                      | PostgreSQL image                                    | 45 s     |     121 |
-| `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, a start refused without `--no-node-snapshot` and a second start refused by the execution lock; Code Mode from the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation                                                                                                                                                                                                              | `--image-tag`, `openssl`                            | 24 s     |      22 |
+| `backup`      | The real provision, application and adapter entrypoints in the `native-answer` image: an answer without the CLI runtime, no `isolated-vm` in the image and a second start refused by the execution lock; the `code-mode` image refusing a credential variable and the Code Mode probe between it and the image's own install; answers, questions and an uncertain delivery; dump, restore into a fresh cluster, then inspection and continuation                                                                                                                                                | `--image-tag`, `openssl`                            | 23 s     |      20 |
 | `telemetry`   | The image's telemetry maintenance entrypoint, then the restricted telemetry role, private rows, Studio reads and repeat provisioning                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `--image-tag`                                       | 9 s      |       8 |
 | `tools`       | The `cli-runtime` and `egress` images against a fake HTTPS upstream: one read per tool kind (for GitLab a text and a binary repository file), the six GitLab writes refused before any upstream call by a runtime with `CODING_PUBLISH` off and sent by a second one with it on, the egress refusal, credential routing and redaction, foreign, revoked and unassigned instances, read-only refusals                                                                                                                                                                                            | `--image-tag` (three test image targets), `openssl` | 65 s     |      21 |
 | `sandbox`     | The agent service in sandbox mode with the `static` provider (the runtime image) against a sandbox container under runc, its egress proxy in sandbox mode and a fake GitLab over HTTPS Git: the plan gate, the work after a confirming reply, a cancel's suspend and a resume; then, with `CODING_PUBLISH=on`, publication through the proxy: the task MR, a follow-up commit, a screenshot upload, the receipts and every stop; then the pipeline watch with `CI_FIX_MAX_ATTEMPTS` and draft MRs: no suspend while it runs, one fix run, the draft marked ready with a reviewer and its report | `--image-tag` (`runtime`, `sandbox`), `openssl`     | 85 s     |      31 |
@@ -408,8 +411,9 @@ Each phase runs in a new container of the image, with network `none` and the
 same user, capabilities and security options as the Compose service. The
 bundles replace the image's own application files, so the image supplies the
 OS and the locked dependencies. PostgreSQL is reached through a Unix socket in
-the run folder. A separate container runs a Code Mode script with only the
-image's own install.
+the run folder. A `code-mode` worker container and a probe container of the
+`native-answer` image share an internal network: the probe runs Code Mode
+scripts through the image's own install and checks the worker's cap.
 
 For rollback qualification, add `--previous-image-tag <tag>` to the backup command. Build that local `support-agent/native-answer` image from the pre-migration revision on main. Its packaged agent reads a pinned request on the migrated store and creates an old-format request whose pins default to an empty list.
 

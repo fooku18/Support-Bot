@@ -11,6 +11,7 @@ import type { NativeAgentOptions } from '../../src/application/agent-options.js'
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
 import * as runtime from '../../src/mastra/agents/coding.js';
+import { startCodeModeWorker } from '../../../code-mode/src/worker.js';
 import {
   WEB_FETCH_DESCRIPTION,
   WEB_FETCH_PROVENANCE_DESCRIPTION,
@@ -158,10 +159,14 @@ describe('fixed test Studio ingress', () => {
     },
   );
   it.each([
-    ['assigned with a read tool', true, true, true],
-    ['unassigned', false, true, false],
-    ['assigned without any read tool', true, false, false],
-  ])('binds Code Mode: %s', async (_name, assigned, gitlab, expected) => {
+    ['assigned with a read tool', true, true, true, true],
+    ['unassigned', false, true, true, false],
+    ['assigned without any read tool', true, false, true, false],
+    ['assigned without a worker', true, true, false, false],
+  ])('binds Code Mode: %s', async (_name, assigned, gitlab, withWorker, expected) => {
+    const worker = withWorker
+      ? await startCodeModeWorker({ port: 0, host: '127.0.0.1', maxConcurrent: 2, log: () => {} })
+      : undefined;
     const require = createRequire(new URL('../../package.json', import.meta.url));
     const { InMemoryStore } = require('@mastra/core/storage') as {
       InMemoryStore: new () => Parameters<typeof runtime.createNativeAgent>[0]['storage'];
@@ -229,6 +234,7 @@ describe('fixed test Studio ingress', () => {
           },
         }),
         limits: { contextTokens: 2000, outputTokens: 64, maxSteps: 3, timeoutMs: 1000 },
+        ...(worker ? { codeMode: { url: `http://127.0.0.1:${worker.port}` } } : {}),
       } as unknown as NativeAgentOptions,
     });
     try {
@@ -248,6 +254,7 @@ describe('fixed test Studio ingress', () => {
     } finally {
       await studio.close();
       factory.mockRestore();
+      await worker?.close();
     }
   });
   it('rejects public origins with insecure schemes, credentials, paths or query data', () => {

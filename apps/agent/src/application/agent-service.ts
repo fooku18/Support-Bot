@@ -867,7 +867,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !binding || mention ? ({} as ReturnType<typeof assignedReads>) : assignedReads(binding);
     // Code Mode never gets `web_fetch`; without another read it is not offered.
     const codeMode = channelToolGranted(cfg, r.accepted, 'codeMode')
-      ? nativeCodeModeTools(reads, () => guard('codeMode'))
+      ? nativeCodeModeTools(reads, () => guard('codeMode'), options.codeMode)
       : undefined;
     /**
      * A run hands its thread to the channel's model for a later phase when

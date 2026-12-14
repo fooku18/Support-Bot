@@ -46,7 +46,7 @@ function packages(meta: Metafile) {
     ),
   ].sort();
 }
-// Only the agent runs Code Mode, in Mastra's isolated-vm transport.
+// Only the code-mode worker runs Code Mode scripts, in Mastra's isolated-vm transport.
 function assertNoIsolate(meta: Metafile) {
   for (const output of Object.values(meta.outputs))
     expect(output.imports.filter((i) => /isolated-vm/.test(i.path))).toEqual([]);
@@ -74,12 +74,19 @@ describe('native package ownership', () => {
       'integrations/tools/runtime-client.ts',
     ])
       expect(Object.keys(meta.inputs), file).toContain(`apps/agent/src/${file}`);
-    // Shared by relative import: the daemon's wire contract and the tree transfer module.
+    // Shared by relative import: the daemon's and the Code Mode worker's wire
+    // contracts and the tree transfer module.
     expect(
       Object.keys(meta.inputs)
         .filter((f) => !f.startsWith('apps/agent/src/'))
         .sort(),
-    ).toEqual(['apps/sandbox/src/protocol.ts', 'apps/tree-transfer/src/transfer.ts']);
+    ).toEqual([
+      'apps/code-mode/src/protocol.ts',
+      'apps/sandbox/src/protocol.ts',
+      'apps/tree-transfer/src/transfer.ts',
+    ]);
+    // The agent runs no model-written script: isolated-vm is not in its graph.
+    assertNoIsolate(meta);
     expect(Object.keys(meta.inputs)).toContain(
       'apps/agent/src/infrastructure/sandbox/self-check.ts',
     );
@@ -95,11 +102,11 @@ describe('native package ownership', () => {
       expect(manifest.dependencies[name]).toBe(entry.version);
       expect(entry.integrity).toMatch(/^sha512-/);
     }
-    expect(names).toContain('@mastra/isolated-vm');
+    expect(names).not.toContain('@mastra/isolated-vm');
     expect(Object.keys(locked).filter((name) => /claude-agent-sdk|quickjs/.test(name))).toEqual([]);
-    // The V8 isolate addon is a production dependency of the agent. Node 26
-    // needs isolated-vm 7, pinned by the root override.
-    const isolate = lockedPackage('agent', 'isolated-vm');
+    // The V8 isolate addon is a production dependency of the code-mode
+    // worker only. Node 26 needs isolated-vm 7, pinned by the root override.
+    const isolate = lockedPackage('code-mode', 'isolated-vm');
     expect(isolate.dev).not.toBe(true);
     expect(isolate.version).toBe(read('package.json').overrides['isolated-vm']);
     expect(
@@ -107,6 +114,29 @@ describe('native package ownership', () => {
         .filter((n) => /(?:^|\/)isolated-vm$/.test(n))
         .sort(),
     ).toEqual(['node_modules/@mastra/isolated-vm', 'node_modules/isolated-vm']);
+  });
+
+  it('packages the Code Mode worker alone with isolated-vm and without agent code', async () => {
+    const meta = await graph(['apps/code-mode/src/main.ts', 'apps/code-mode/src/config-check.ts']);
+    const owner = read('apps/code-mode/package.json');
+    // @mastra/core is the transport's peer dependency, installed with it.
+    expect([...packages(meta), '@mastra/core'].sort()).toEqual(
+      Object.keys(owner.dependencies).sort(),
+    );
+    expect(packages(meta)).toEqual(['@mastra/isolated-vm', 'ws']);
+    for (const name of Object.keys(owner.dependencies)) {
+      expect(owner.dependencies[name]).toBe(lockedPackage('code-mode', name).version);
+      expect(lockedPackage('code-mode', name).dev).not.toBe(true);
+    }
+    // Only its own sources and the credential names it refuses.
+    expect(
+      Object.keys(meta.inputs)
+        .filter((f) => !f.startsWith('apps/code-mode/src/'))
+        .sort(),
+    ).toEqual([
+      'apps/tool-runtime/src/forbidden-env.ts',
+      'apps/tool-runtime/src/generated/model-catalog.ts',
+    ]);
   });
 
   it('uses the deployed agent definition in the Studio entrypoint', async () => {
@@ -167,7 +197,7 @@ it('installs every executable workspace from one lock without root production de
   const root = read('package.json');
   expect(root.dependencies).toBeUndefined();
   expect(root.workspaces).toEqual(['apps/*']);
-  for (const workspace of ['agent', 'slack', 'admin', 'tool-runtime', 'egress']) {
+  for (const workspace of ['agent', 'slack', 'admin', 'tool-runtime', 'egress', 'code-mode']) {
     const manifest = read(`apps/${workspace}/package.json`);
     expect(manifest.name).toBe(`@support-agent/${workspace}`);
     expect(locked[`apps/${workspace}`].name).toBe(manifest.name);
