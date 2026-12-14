@@ -13,12 +13,14 @@ import {
   CODE_MODE_BUSY_STATUS,
   CODE_MODE_CONNECT_TIMEOUT_MS,
   CODE_MODE_DEADLINE_GRACE_MS,
+  CODE_MODE_MAX_DEPTH,
   CODE_MODE_MAX_FRAME_BYTES,
   CODE_MODE_MAX_IN_FLIGHT,
+  CODE_MODE_MAX_RESULT_BYTES,
   CODE_MODE_PROTOCOL,
   CODE_MODE_RUN_PATH,
   CodeModeProtocolError,
-  frameBytes,
+  encodeFrame,
   parseWorkerFrame,
   type AgentFrame,
   type CallFrame,
@@ -153,6 +155,19 @@ class RemoteCodeModeTransport implements CodeModeTransport {
         `Code Mode is unavailable right now (${connection.unavailable === 'busy' ? 'every script slot is in use' : 'the script worker cannot be reached'}); call the read tools directly instead.`,
       );
     }
+    // An abort or a close between the open and this point would otherwise
+    // only end the run at its deadline.
+    if (signal?.aborted || connection.readyState !== WebSocket.OPEN) {
+      connection.removeAllListeners();
+      connection.on('error', () => {});
+      connection.terminate();
+      return signal?.aborted
+        ? failure('AbortError', 'Code Mode execution aborted')
+        : failure(
+            'CodeModeUnavailable',
+            'the Code Mode worker closed the connection before the script finished',
+          );
+    }
     return this.execute(connection, options, log);
   }
 
@@ -168,9 +183,14 @@ class RemoteCodeModeTransport implements CodeModeTransport {
     let next = 1;
     let inFlight = 0;
     let reads = 0;
-    const send = (frame: AgentFrame) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
+    const sendText = (text: string) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(text);
     };
+    // The agent's own frames hold strings and small numbers only.
+    const send = (frame: AgentFrame) => sendText(JSON.stringify(frame));
+    // Calls the worker sends after the script's timeout are not answered
+    // with a read, whatever grace the agent gives the `done` frame.
+    const callDeadline = Date.now() + options.timeout;
     return new Promise((resolve) => {
       let settled = false;
       const finish = (outcome: CodeModeToolResult, cancel = false) => {
@@ -206,10 +226,25 @@ class RemoteCodeModeTransport implements CodeModeTransport {
         options.timeout + CODE_MODE_DEADLINE_GRACE_MS,
       );
 
-      const answer = async (frame: CallFrame): Promise<ResultFrame> => {
+      /** Why a call may no longer reach a service, if it may not. */
+      const ended = () =>
+        settled
+          ? 'the script has ended'
+          : signal?.aborted
+            ? 'the script was aborted'
+            : Date.now() > callDeadline
+              ? `the script's ${options.timeout}ms timeout has passed`
+              : undefined;
+      const late = (why: string) =>
+        Object.assign(new Error(`Code Mode refused the call: ${why}`), { name: 'TimeoutError' });
+
+      /** The `result` frame for `frame`, as text within the result bound. */
+      const answer = async (frame: CallFrame): Promise<string> => {
         const { id, tool, args } = frame;
         const started = Date.now();
         try {
+          const before = ended();
+          if (before) throw late(before);
           if (!allowed.has(tool))
             throw Object.assign(new Error(`Tool "${tool}" is not available in Code Mode`), {
               name: 'NotAllowedError',
@@ -224,15 +259,29 @@ class RemoteCodeModeTransport implements CodeModeTransport {
           // The Code Mode assignment is checked on every call; each read
           // also authorizes its own service.
           await this.authorize();
+          // The script may have ended, been aborted or timed out meanwhile.
+          const after = ended();
+          if (after) throw late(after);
           const reply = await options.dispatch(tool, args);
           const value =
             tool === 'mcp_describe_tools' ? { ok: true, data: reply } : codeModeReadResult(reply);
           options.onExternalResult?.(tool, Date.now() - started);
           const result: ResultFrame = { type: 'result', id, ok: true, value };
-          if (frameBytes(result) <= CODE_MODE_MAX_FRAME_BYTES) return result;
+          let text: string;
+          try {
+            text = encodeFrame(result);
+          } catch {
+            throw Object.assign(
+              new Error(
+                `a read result must be JSON nested at most ${CODE_MODE_MAX_DEPTH - 2} levels deep`,
+              ),
+              { name: 'OutputLimitError' },
+            );
+          }
+          if (Buffer.byteLength(text) <= CODE_MODE_MAX_RESULT_BYTES) return text;
           throw Object.assign(
             new Error(
-              `a read result may hold at most ${CODE_MODE_MAX_FRAME_BYTES} bytes; read less`,
+              `a read result may hold at most ${CODE_MODE_MAX_RESULT_BYTES} bytes; read less`,
             ),
             { name: 'OutputLimitError' },
           );
@@ -243,16 +292,16 @@ class RemoteCodeModeTransport implements CodeModeTransport {
           } catch {
             // Tracing only.
           }
-          return {
+          return JSON.stringify({
             type: 'result',
             id,
             ok: false,
-            error: { name: err.name, message: err.message.slice(0, 4000) },
-          };
+            error: { name: String(err.name).slice(0, 200), message: err.message.slice(0, 4000) },
+          } satisfies ResultFrame);
         }
       };
 
-      socket.on('message', (data, isBinary) => {
+      const receive = (data: WebSocket.RawData, isBinary: boolean) => {
         if (settled) return;
         if (isBinary) return violation('binary_frame');
         let frame;
@@ -286,12 +335,21 @@ class RemoteCodeModeTransport implements CodeModeTransport {
             next += 1;
             inFlight += 1;
             if (inFlight > CODE_MODE_MAX_IN_FLIGHT) return violation('too_many_calls_in_flight');
-            void answer(frame).then((result) => {
+            void answer(frame).then((text) => {
               inFlight -= 1;
-              if (!settled) send(result);
+              if (!settled) sendText(text);
             });
             return;
           }
+        }
+      };
+      // No exception from a worker frame leaves this handler: a frame the
+      // agent cannot handle breaks the protocol and ends the script.
+      socket.on('message', (data, isBinary) => {
+        try {
+          receive(data, isBinary);
+        } catch (error) {
+          violation(error instanceof CodeModeProtocolError ? error.reason : 'unhandled_frame');
         }
       });
       socket.on('close', () =>

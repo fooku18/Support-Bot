@@ -203,8 +203,8 @@ run --entrypoint sh "$image" -ec '
   child=$!
   trap "kill $child" EXIT
   node -e "for(let i=0;i<40;i++){try{const r=await fetch(\"http://127.0.0.1:9885/healthz\");if((await r.json()).capacity===2)process.exit(0)}catch{} await new Promise(r=>setTimeout(r,250))}process.exit(1)"
-  CODE_MODE_URL=http://127.0.0.1:9885 support-agent admin-cli code-mode-probe --callbacks 20 --hold-mb 8 --hold-ms 500 > /tmp/probe.json
-  node -e "const r=JSON.parse(require(\"node:fs\").readFileSync(\"/tmp/probe.json\",\"utf8\")); if(!r.concurrency.pass||r.overhead.callbacks!==20) process.exit(1)"
+  CODE_MODE_URL=http://127.0.0.1:9885 support-agent admin-cli code-mode-probe --callbacks 20 --hold-mb 8 --hold-ms 500 --expect-capacity 2 > /tmp/probe.json
+  node -e "const r=JSON.parse(require(\"node:fs\").readFileSync(\"/tmp/probe.json\",\"utf8\")); if(!r.concurrency.pass||!r.concurrency.saturated||r.concurrency.expectedCapacity!==2||r.overhead.callbacks!==20) process.exit(1)"
   grep -Fq "code-mode refused reason=busy active=2" /tmp/code-mode.log
   if grep -q "s3cr3t-fixture" /tmp/code-mode.log; then exit 1; fi
 '

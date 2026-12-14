@@ -20,15 +20,17 @@ import {
   CODE_MODE_BUSY_STATUS,
   CODE_MODE_CONNECT_TIMEOUT_MS,
   CODE_MODE_HEALTH_PATH,
+  CODE_MODE_MAX_DEPTH,
   CODE_MODE_MAX_FRAME_BYTES,
+  CODE_MODE_MAX_HELD_CALL_BYTES,
   CODE_MODE_MAX_IN_FLIGHT,
   CODE_MODE_MAX_QUEUED,
   CODE_MODE_RUN_PATH,
   CodeModeProtocolError,
-  frameBytes,
+  encodeFrame,
   outputLimitOutcome,
+  outputShapeOutcome,
   parseAgentFrame,
-  type CallFrame,
   type CodeModeOutcome,
   type StartFrame,
   type WorkerFrame,
@@ -66,67 +68,108 @@ class StoppedError extends Error {
   }
 }
 
+/** How long a closing connection may wait for the agent's close frame. */
+const CLOSE_GRACE_MS = 1000;
+
+const callError = (message: string) => Object.assign(new Error(message), { name: 'RangeError' });
+
+type Call = { bytes: number; resolve(value: unknown): void; reject(error: Error): void };
+
 /** One script on one connection. Settles once its isolate is gone: when the
- * script ended, or when the connection closed before a script started. */
+ * script ended, or when the connection closed before a script started. No
+ * exception from a frame leaves its handler: a frame that breaks the
+ * contract, or one this run cannot encode, ends the run instead. */
 function serveRun(
   socket: WebSocket,
   startTimeoutMs: number,
   log: (line: string) => void,
 ): Promise<void> {
   const controller = new AbortController();
-  const pending = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
-  const queued: Array<{ send(): void; reject(error: Error): void }> = [];
+  const pending = new Map<string, Call>();
+  const queued: Array<Call & { text(id: string): string }> = [];
+  /** Bytes of the call frames queued or in flight (`CODE_MODE_MAX_HELD_CALL_BYTES`). */
+  let held = 0;
   let start: StartFrame | undefined;
   let seq = 0;
   let execution: Promise<void> | undefined;
   let ended!: () => void;
   const settled = new Promise<void>((resolve) => (ended = resolve));
 
-  const send = (frame: WorkerFrame) => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
+  const sendText = (text: string) => {
+    if (socket.readyState === socket.OPEN) socket.send(text);
+  };
+  /** Closes the connection, and drops it if the agent does not answer the
+   * close in time, so a refused or idle connection frees its slot at once. */
+  const hangUp = (code: number, reason: string) => {
+    socket.close(code, reason);
+    setTimeout(() => socket.terminate(), CLOSE_GRACE_MS).unref();
   };
   const stop = () => {
     if (!controller.signal.aborted) controller.abort(new StoppedError());
     for (const entry of [...pending.values(), ...queued.splice(0)])
       entry.reject(new StoppedError());
     pending.clear();
+    held = 0;
   };
   const refuse = (reason: string) => {
-    send({ type: 'refused', reason });
-    socket.close(1008, reason);
+    sendText(JSON.stringify({ type: 'refused', reason } satisfies WorkerFrame));
+    hangUp(1008, reason);
     stop();
   };
   const startTimer = setTimeout(() => refuse('start_timeout'), startTimeoutMs);
 
+  const send = (entry: Call & { text(id: string): string }) => {
+    seq += 1;
+    const id = callId(start!.run, seq);
+    pending.set(id, entry);
+    sendText(entry.text(id));
+  };
   const drain = () => {
-    while (pending.size < CODE_MODE_MAX_IN_FLIGHT && queued.length > 0) queued.shift()!.send();
+    while (pending.size < CODE_MODE_MAX_IN_FLIGHT && queued.length > 0) send(queued.shift()!);
   };
 
-  /** The isolate's host dispatch: one `call` frame per `external_*` call. */
+  /** The isolate's host dispatch: one `call` frame per `external_*` call. The
+   * call is encoded and measured here, before it is sent or queued, so a call
+   * that is too large, too deep or no JSON fails at once inside the script. */
   const dispatch = (tool: string, args: unknown) =>
     new Promise<unknown>((resolve, reject) => {
       if (controller.signal.aborted) return reject(new StoppedError());
-      const entry = {
-        reject,
-        send() {
-          const frame: CallFrame = { type: 'call', id: callId(start!.run, seq + 1), tool, args };
-          if (frameBytes(frame) > CODE_MODE_MAX_FRAME_BYTES)
-            return reject(
-              Object.assign(
-                new Error(
-                  `the arguments of one call may hold at most ${CODE_MODE_MAX_FRAME_BYTES} bytes`,
-                ),
-                { name: 'RangeError' },
-              ),
-            );
-          seq += 1;
-          pending.set(frame.id, { resolve, reject });
-          send(frame);
-        },
-      };
-      if (pending.size < CODE_MODE_MAX_IN_FLIGHT) entry.send();
-      else if (queued.length < CODE_MODE_MAX_QUEUED) queued.push(entry);
-      else
+      let argsText: string;
+      try {
+        // The arguments sit one level below the call frame.
+        argsText = encodeFrame(args ?? null, CODE_MODE_MAX_DEPTH - 1);
+      } catch {
+        return reject(
+          callError(
+            `the arguments of one call must be JSON nested at most ${CODE_MODE_MAX_DEPTH - 1} levels deep`,
+          ),
+        );
+      }
+      const toolText = JSON.stringify(tool);
+      const text = (id: string) =>
+        `{"type":"call","id":${JSON.stringify(id)},"tool":${toolText},"args":${argsText}}`;
+      // The longest ID this run can have.
+      const bytes = Buffer.byteLength(text(callId(start!.run, Number.MAX_SAFE_INTEGER)));
+      if (bytes > CODE_MODE_MAX_FRAME_BYTES)
+        return reject(
+          callError(
+            `the arguments of one call may hold at most ${CODE_MODE_MAX_FRAME_BYTES} bytes`,
+          ),
+        );
+      if (held + bytes > CODE_MODE_MAX_HELD_CALL_BYTES)
+        return reject(
+          callError(
+            `the calls a script waits on may hold at most ${CODE_MODE_MAX_HELD_CALL_BYTES} bytes of arguments at once`,
+          ),
+        );
+      const entry = { bytes, resolve, reject, text };
+      if (pending.size < CODE_MODE_MAX_IN_FLIGHT) {
+        held += bytes;
+        send(entry);
+      } else if (queued.length < CODE_MODE_MAX_QUEUED) {
+        held += bytes;
+        queued.push(entry);
+      } else
         reject(
           new Error(
             `a script may wait on at most ${CODE_MODE_MAX_IN_FLIGHT + CODE_MODE_MAX_QUEUED} calls at once`,
@@ -162,18 +205,24 @@ function serveRun(
     // Logs the worker cut at its own cap exceed the output bound on their own.
     const cut =
       logCap < (limits.maxLogBytes ?? Infinity) && outcome.logs?.at(-1) === LOG_TRUNCATION_MARKER;
-    const bounded = cut
-      ? outputLimitOutcome(limits.maxOutputBytes)
-      : boundOutcome(outcome, limits.maxOutputBytes);
+    let bounded: CodeModeOutcome;
+    try {
+      bounded = cut
+        ? outputLimitOutcome(limits.maxOutputBytes)
+        : boundOutcome(outcome, limits.maxOutputBytes);
+    } catch {
+      // A result nested too deeply for a frame.
+      bounded = outputShapeOutcome();
+    }
     log(
       `code-mode run=${frame.run.slice(0, 8)} outcome=${bounded.success ? 'success' : (bounded.error?.name ?? 'Error')} calls=${seq} ms=${Date.now() - began}${controller.signal.aborted ? ' stopped' : ''}`,
     );
     if (controller.signal.aborted) return;
-    send({ type: 'done', outcome: bounded });
-    socket.close(1000, 'done');
+    sendText(encodeFrame({ type: 'done', outcome: bounded } satisfies WorkerFrame));
+    hangUp(1000, 'done');
   };
 
-  socket.on('message', (data, isBinary) => {
+  const receive = (data: WebSocket.RawData, isBinary: boolean) => {
     if (isBinary) return refuse('binary_frame');
     let frame;
     try {
@@ -186,12 +235,15 @@ function serveRun(
         if (start) return refuse('repeated_start');
         clearTimeout(startTimer);
         start = frame;
-        execution = execute(frame).finally(ended);
+        execution = execute(frame)
+          .catch(() => refuse('internal_error'))
+          .finally(ended);
         return;
       case 'result': {
         const call = start && pending.get(frame.id);
         if (!call) return refuse('unknown_call_id');
         pending.delete(frame.id);
+        held -= call.bytes;
         drain();
         if (frame.ok) call.resolve(frame.value);
         else
@@ -202,9 +254,16 @@ function serveRun(
       }
       case 'cancel':
       case 'refused':
-        socket.close(1000, frame.type);
+        hangUp(1000, frame.type);
         stop();
         return;
+    }
+  };
+  socket.on('message', (data, isBinary) => {
+    try {
+      receive(data, isBinary);
+    } catch {
+      refuse('internal_error');
     }
   });
   // An oversize frame (1009) or a broken connection closes the socket too.
@@ -217,6 +276,15 @@ function serveRun(
   return settled;
 }
 
+/** The path of a request target, or undefined when it is no valid URL path. */
+function requestPath(url: string | undefined): string | undefined {
+  try {
+    return new URL(url ?? '/', 'http://worker').pathname;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startCodeModeWorker(options: CodeModeWorkerOptions): Promise<CodeModeWorker> {
   const log = options.log ?? ((line: string) => console.log(line));
   const startTimeoutMs = options.startTimeoutMs ?? CODE_MODE_CONNECT_TIMEOUT_MS;
@@ -226,7 +294,11 @@ export async function startCodeModeWorker(options: CodeModeWorkerOptions): Promi
   const sockets = new Set<WebSocket>();
 
   const server = http.createServer((request, response) => {
-    const path = new URL(request.url ?? '/', 'http://worker').pathname;
+    const path = requestPath(request.url);
+    if (path === undefined) {
+      response.writeHead(400).end();
+      return;
+    }
     if (request.method === 'GET' && path === CODE_MODE_HEALTH_PATH) {
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
@@ -248,7 +320,8 @@ export async function startCodeModeWorker(options: CodeModeWorkerOptions): Promi
   });
 
   server.on('upgrade', (request, socket, head) => {
-    const path = new URL(request.url ?? '/', 'http://worker').pathname;
+    const path = requestPath(request.url);
+    if (path === undefined) return rejectUpgrade(socket, 400, 'Bad Request');
     if (request.method !== 'GET' || path !== CODE_MODE_RUN_PATH)
       return rejectUpgrade(socket, 404, 'Not Found');
     if (closing || active >= options.maxConcurrent) {

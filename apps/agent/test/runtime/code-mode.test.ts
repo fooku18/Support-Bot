@@ -1,7 +1,8 @@
 import { once } from 'node:events';
+import http from 'node:http';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { WebSocketServer, type WebSocket } from 'ws';
+import WebSocket, { WebSocketServer } from 'ws';
 import {
   CODE_MODE_LIMITS,
   CODE_MODE_READ_SHAPE,
@@ -43,7 +44,13 @@ function setup(
   limits: Parameters<typeof createNativeCodeMode>[3] = CODE_MODE_LIMITS,
   target: Partial<CodeModeWorker> = {},
 ) {
-  const state = { assigned: true, starts: 0, authorizations: 0 };
+  const state = {
+    assigned: true,
+    starts: 0,
+    authorizations: 0,
+    /** When set, each Code Mode authorization waits for it. */
+    hold: undefined as Promise<void> | undefined,
+  };
   const lines: string[] = [];
   const calls: Array<{ operation: unknown; args: unknown }> = [];
   const unavailable = async (): Promise<never> => {
@@ -79,6 +86,7 @@ function setup(
     reads,
     async () => {
       state.authorizations++;
+      await state.hold;
       if (!state.assigned) throw new Error('service_binding_revoked');
     },
     { url: workerUrl, log: (line) => lines.push(line), ...target },
@@ -557,6 +565,146 @@ describe('Code Mode remote transport', () => {
     }
   });
 
+  const nested = (depth: number) => '{"1":'.repeat(depth) + '1' + '}'.repeat(depth);
+  it.each([
+    [
+      'a deeply nested done frame',
+      () => `{"type":"done","outcome":{"success":true,"result":${nested(5000)}}}`,
+    ],
+    [
+      'a deeply nested call',
+      (run: string) =>
+        `{"type":"call","id":"${run}:1","tool":"get_project","args":${nested(5000)}}`,
+    ],
+    ['a done frame nested past the bound', () => `{"type":"done","outcome":${nested(70)}}`],
+  ])('survives %s from the worker and runs the next script', async (_name, raw) => {
+    const fake = await fakeWorker((socket, { run }) => socket.send(raw(run)));
+    try {
+      const f = setup(CODE_MODE_LIMITS, { url: fake.url });
+      expect(await f.run(read)).toMatchObject({
+        success: false,
+        error: { name: 'CodeModeProtocolError', message: expect.stringContaining('too_deep') },
+      });
+      expect(f.lines).toEqual(['code mode protocol violation reason=too_deep']);
+      expect(f.calls).toEqual([]);
+      await until(() =>
+        fake.received.some((frame) => (frame as { reason?: string }).reason === 'too_deep'),
+      );
+    } finally {
+      await fake.close();
+    }
+    // The agent process is intact: the next script runs on the real worker.
+    expect(await setup().run(read)).toMatchObject({ success: true, result: 7 });
+  });
+
+  it('answers a call that arrives after the script timeout without a read', async () => {
+    const fake = await fakeWorker((socket, { run }) => {
+      // Within the agent's grace for `done`, but after the 200 ms timeout.
+      setTimeout(
+        () =>
+          socket.send(
+            JSON.stringify({
+              type: 'call',
+              id: `${run}:1`,
+              tool: 'get_project',
+              args: { project: 'g/p' },
+            }),
+          ),
+        400,
+      );
+      socket.on('message', (data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.type === 'result')
+          socket.send(JSON.stringify({ type: 'done', outcome: { success: true, result: frame } }));
+      });
+    });
+    try {
+      const f = setup({ ...CODE_MODE_LIMITS, timeoutMs: 200 }, { url: fake.url });
+      const out = await f.run(read);
+      expect(out.result).toMatchObject({
+        ok: false,
+        error: { name: 'TimeoutError', message: expect.stringContaining('200ms timeout') },
+      });
+      expect(f.calls).toEqual([]);
+      // Only the script's own start was authorized.
+      expect(f.state.authorizations).toBe(1);
+    } finally {
+      await fake.close();
+    }
+  });
+
+  it.each(['done', 'abort', 'deadline'] as const)(
+    'reads nothing for a call authorized only after the script %s',
+    async (end) => {
+      const controller = new AbortController();
+      let f!: ReturnType<typeof setup>;
+      let release = () => {};
+      const fake = await fakeWorker((socket, { run }) => {
+        f.state.hold = new Promise<void>((resolve) => (release = resolve));
+        socket.send(
+          JSON.stringify({
+            type: 'call',
+            id: `${run}:1`,
+            tool: 'get_project',
+            args: { project: 'g/p' },
+          }),
+        );
+        if (end === 'done')
+          socket.send(JSON.stringify({ type: 'done', outcome: { success: true, result: 1 } }));
+      });
+      try {
+        f = setup({ ...CODE_MODE_LIMITS, timeoutMs: 200 }, { url: fake.url });
+        const running = f.run(read, controller.signal);
+        await until(() => f.state.authorizations === 2);
+        if (end === 'done') expect(await running).toMatchObject({ success: true, result: 1 });
+        if (end === 'abort') {
+          controller.abort();
+          expect(await running).toMatchObject({ error: { name: 'AbortError' } });
+        }
+        if (end === 'deadline') await new Promise((resolve) => setTimeout(resolve, 300));
+        release();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(f.calls).toEqual([]);
+        if (end === 'deadline')
+          expect(await running).toMatchObject({ error: { name: 'TimeoutError' } });
+      } finally {
+        release();
+        await fake.close();
+      }
+    },
+  );
+
+  it('fails at once when aborted between the open and the start', async () => {
+    const fake = await fakeWorker(() => {});
+    const controller = new AbortController();
+    const emit = WebSocket.prototype.emit;
+    // Abort right after the transport's open handler, before the run continues.
+    WebSocket.prototype.emit = function (
+      this: WebSocket,
+      event: string | symbol,
+      ...args: unknown[]
+    ) {
+      const result = emit.call(this, event, ...args);
+      // Only the agent's client socket has a URL; the fake's server socket opens too.
+      if (event === 'open' && this.url) controller.abort();
+      return result;
+    };
+    try {
+      const f = setup({ ...CODE_MODE_LIMITS, timeoutMs: 300 }, { url: fake.url });
+      const started = Date.now();
+      expect(await f.run(read, controller.signal)).toMatchObject({
+        success: false,
+        error: { name: 'AbortError' },
+      });
+      expect(Date.now() - started).toBeLessThan(1000);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(fake.received).toEqual([]);
+    } finally {
+      WebSocket.prototype.emit = emit;
+      await fake.close();
+    }
+  });
+
   it('refuses a done outcome beyond the output bound even when the worker sends it', async () => {
     const fake = await fakeWorker((socket) =>
       socket.send(
@@ -589,18 +737,111 @@ it('measures callback overhead and the concurrency cap without credentials', asy
       callbacks: 20,
       holdMb: 8,
       holdMs: 300,
+      expectCapacity: 2,
     });
+    expect(report.pass).toBe(report.overhead.pass);
     expect(report.overhead).toMatchObject({ callbacks: 20, targetP95Ms: 25 });
     expect(report.overhead.p95Ms).toBeGreaterThanOrEqual(0);
     expect(report.concurrency).toMatchObject({
       pass: true,
       capacity: 2,
+      expectedCapacity: 2,
+      saturated: true,
       held: 2,
       extraRefused: true,
+      extraRefusal: 'code mode unavailable reason=busy',
     });
     expect(report.concurrency.peakRssMiB).toBeGreaterThan(0);
     expect(report.log).toEqual(['code mode unavailable reason=busy']);
   } finally {
     await small.close(1000);
+  }
+});
+
+it('fails the concurrency check when the worker advertises another capacity', async () => {
+  const { probeCodeMode } = await import('../../src/bootstrap/code-mode-probe.js');
+  const small = await startCodeModeWorker({
+    port: 0,
+    host: '127.0.0.1',
+    maxConcurrent: 2,
+    log: () => {},
+  });
+  try {
+    const report = await probeCodeMode({
+      url: `http://127.0.0.1:${small.port}`,
+      callbacks: 5,
+      holdMb: 8,
+      holdMs: 300,
+      expectCapacity: 8,
+    });
+    expect(report.pass).toBe(false);
+    expect(report.concurrency).toMatchObject({
+      pass: false,
+      capacity: 2,
+      expectedCapacity: 8,
+      extraRefused: true,
+    });
+  } finally {
+    await small.close(1000);
+  }
+});
+
+it('counts only a busy refusal of the extra script, not a dropped connection', async () => {
+  const { probeCodeMode } = await import('../../src/bootstrap/code-mode-probe.js');
+  // A stand-in worker with one slot that drops the extra connection instead
+  // of answering 503, and whose health reads sometimes time out.
+  let active = 0;
+  let healthReads = 0;
+  const server = http.createServer((request, response) => {
+    if (++healthReads % 3 === 0) return; // never answered: the probe's read times out
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ status: 'ok', active, capacity: 1, rssBytes: 1 }));
+  });
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    if (active > 0) return socket.destroy();
+    active = 1;
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      ws.on('message', (data) => {
+        const frame = JSON.parse(String(data)) as { type: string; program?: string };
+        if (frame.type !== 'start') return;
+        const holding = frame.program!.includes('Uint8Array');
+        setTimeout(
+          () => {
+            ws.send(
+              JSON.stringify({
+                type: 'done',
+                outcome: { success: true, result: holding ? 8 * 1024 * 1024 : [0, 0, 0] },
+              }),
+            );
+            ws.close();
+            active = 0;
+          },
+          holding ? 1500 : 0,
+        );
+      });
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const report = await probeCodeMode({
+      url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
+      callbacks: 3,
+      holdMb: 8,
+      holdMs: 300,
+      expectCapacity: 1,
+    });
+    expect(report.concurrency).toMatchObject({
+      pass: false,
+      capacity: 1,
+      saturated: true,
+      held: 1,
+      extraRefused: false,
+      extraRefusal: 'code mode unavailable reason=unreachable',
+    });
+  } finally {
+    server.closeAllConnections();
+    wss.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

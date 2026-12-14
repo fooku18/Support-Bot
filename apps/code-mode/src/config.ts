@@ -18,8 +18,15 @@ const FORBIDDEN_NAMES = new Set([
   'CLI_RUNTIME_TOKEN',
   'WEB_RUNTIME_TOKEN',
 ]);
-/** Settings families of the agent, admin, Slack and tool services. */
-const FORBIDDEN_PREFIXES = ['ADMIN_', 'NATIVE_PG_', 'SLACK_', 'CLI_RUNTIME_', 'WEB_RUNTIME_'];
+/** Settings families of the agent, admin, Slack, model and tool services. */
+const FORBIDDEN_PREFIXES = [
+  'ADMIN_',
+  'NATIVE_PG_',
+  'SLACK_',
+  'CLI_RUNTIME_',
+  'WEB_RUNTIME_',
+  'MODEL_',
+];
 /** Any name that looks like a credential or a file holding one. */
 const FORBIDDEN_PATTERNS = [
   /^NATIVE_.*_API_KEY(?:_FILE)?$/,

@@ -1,8 +1,10 @@
 import { once } from 'node:events';
+import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import { startCodeModeWorker, type CodeModeWorker } from '../src/worker.js';
 import {
+  CODE_MODE_MAX_HELD_CALL_BYTES,
   CODE_MODE_MAX_IN_FLIGHT,
   CODE_MODE_PROTOCOL,
   CODE_MODE_WORKER_LIMITS,
@@ -320,5 +322,161 @@ describe('code-mode worker', () => {
     next.start('return 1;');
     expect((await next.next('done')).outcome).toMatchObject({ success: true, result: 1 });
     running[1]!.send({ type: 'cancel' });
+  });
+
+  it('fails a result nested too deeply for a frame and keeps serving', async () => {
+    const { base, worker: w } = await worker();
+    // Integer keys take V8's recursive JSON path, which overflows the host stack.
+    for (const depth of [100, 5000]) {
+      const c = await client(base);
+      c.start(`let v: any = 1; for (let i = 0; i < ${depth}; i++) v = { 1: v }; return v;`);
+      expect((await c.next('done')).outcome, String(depth)).toMatchObject({
+        success: false,
+        error: { name: 'OutputLimitError', message: expect.stringContaining('nests deeper') },
+      });
+    }
+    await until(() => w.active() === 0);
+    const c = await client(base);
+    c.start('return 1;');
+    expect((await c.next('done')).outcome).toMatchObject({ success: true, result: 1 });
+  });
+
+  it('refuses a call too large for a frame at once, even while 16 are in flight', async () => {
+    const { base } = await worker();
+    const c = await client(base);
+    c.start(`
+      const waiting = Array.from({ length: ${CODE_MODE_MAX_IN_FLIGHT} }, (_, n) => external_read({ n }));
+      try { await external_read({ s: 'x'.repeat(3 * 1024 * 1024) }); return 'sent'; }
+      catch (e) { return [(e as Error).name, (e as Error).message]; }`);
+    // No result is sent: the large call fails without waiting for a slot.
+    expect((await c.next('done')).outcome).toMatchObject({
+      success: true,
+      result: ['RangeError', 'the arguments of one call may hold at most 2097152 bytes'],
+    });
+    expect(c.frames.filter((f) => f.type === 'call')).toHaveLength(CODE_MODE_MAX_IN_FLIGHT);
+  });
+
+  it('refuses a call that nests too deeply and keeps serving the run', async () => {
+    const { base } = await worker();
+    const c = await client(base);
+    c.start(`
+      const waiting = Array.from({ length: ${CODE_MODE_MAX_IN_FLIGHT} }, (_, n) => external_read({ n }));
+      let deep: any = 1; for (let i = 0; i < 5000; i++) deep = { 1: deep };
+      const refused = await external_read(deep).then(() => 'sent', (e) => (e as Error).message);
+      await Promise.all(waiting);
+      return [refused, await external_read({ last: true })];`);
+    // Answering lets queued calls through; a deep one must not be among them.
+    for (let n = 0; n <= CODE_MODE_MAX_IN_FLIGHT; n++) {
+      const call = await c.next('call', n);
+      c.send({ type: 'result', id: call.id, ok: true, value: n });
+    }
+    expect((await c.next('done')).outcome).toMatchObject({
+      success: true,
+      result: [expect.stringContaining('must be JSON nested at most 63 levels'), 16],
+    });
+    expect(c.frames.filter((f) => f.type === 'call').at(-1)?.args).toEqual({ last: true });
+  });
+
+  it('bounds the bytes of queued calls per run and releases them as calls are answered', async () => {
+    const { base } = await worker();
+    const c = await client(base);
+    const mib = 1024 * 1024;
+    c.start(`
+      const small = Array.from({ length: ${CODE_MODE_MAX_IN_FLIGHT} }, (_, n) => external_read({ n }));
+      const large = Array.from({ length: 4 }, () =>
+        external_read({ s: 'x'.repeat(${mib}) }).then(() => 'ok', (e) => (e as Error).message));
+      const early = await large[3];
+      await Promise.all(small);
+      const first = await Promise.all(large);
+      const again = await external_read({ s: 'x'.repeat(${mib}) }).then(() => 'ok', (e) => (e as Error).message);
+      return { early, first, again };`);
+    // Answer every call as it arrives; the fourth large call never arrives.
+    let answered = 0;
+    const answering = (async () => {
+      for (;;) {
+        const call = await c.next('call', answered);
+        c.send({ type: 'result', id: call.id, ok: true, value: null });
+        answered++;
+      }
+    })();
+    void answering;
+    const budget = `the calls a script waits on may hold at most ${4 * mib} bytes of arguments at once`;
+    expect((await c.next('done')).outcome).toMatchObject({
+      success: true,
+      result: { early: budget, first: ['ok', 'ok', 'ok', budget], again: 'ok' },
+    });
+    expect(c.frames.filter((f) => f.type === 'call')).toHaveLength(CODE_MODE_MAX_IN_FLIGHT + 4);
+    expect(CODE_MODE_MAX_HELD_CALL_BYTES).toBe(4 * mib);
+  });
+
+  it('refuses a result frame above the result bound or nested too deeply', async () => {
+    const { base, worker: w } = await worker();
+    for (const [value, reason] of [
+      ['x'.repeat(600 * 1024), 'result_too_large'],
+      [JSON.parse('{"a":'.repeat(80) + '1' + '}'.repeat(80)), 'too_deep'],
+    ] as const) {
+      const c = await client(base);
+      c.start(`return await external_read({});`);
+      const call = await c.next('call');
+      c.send({ type: 'result', id: call.id, ok: true, value });
+      expect(await c.next('refused')).toEqual({ type: 'refused', reason });
+    }
+    await until(() => w.active() === 0);
+  });
+
+  it('answers 400 to a malformed request target and keeps serving', async () => {
+    const { base, worker: w } = await worker();
+    const [host, port] = base.split(':') as [string, string];
+    const raw = (request: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = net.connect(Number(port), host, () => socket.write(request));
+        let text = '';
+        socket.on('data', (chunk) => {
+          text += String(chunk);
+          if (text.includes('\r\n')) {
+            resolve(text.split('\r\n')[0]!);
+            socket.destroy();
+          }
+        });
+        socket.on('error', reject);
+      });
+    for (const target of ['//', '//[', 'http://[']) {
+      expect(await raw(`GET ${target} HTTP/1.1\r\nHost: x\r\n\r\n`)).toBe(
+        'HTTP/1.1 400 Bad Request',
+      );
+      expect(
+        await raw(
+          `GET ${target} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+            `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+        ),
+      ).toBe('HTTP/1.1 400 Bad Request');
+    }
+    expect((await fetch(`http://${base}/healthz`)).status).toBe(200);
+    expect(w.active()).toBe(0);
+  });
+
+  it('frees the slot of a connection that never answers the close of a refusal', async () => {
+    const { base, worker: w } = await worker(1, 100);
+    const [host, port] = base.split(':') as [string, string];
+    // A raw client that completes the handshake, then never reads or closes.
+    const socket = net.connect(Number(port), host, () =>
+      socket.write(
+        'GET /v1/run HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+          'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+      ),
+    );
+    socket.on('error', () => {});
+    try {
+      await until(() => w.active() === 1);
+      const refused = Date.now();
+      // The start timeout refuses it after 100 ms; the slot is free about 1 s later.
+      await until(() => w.active() === 0, 3000);
+      expect(Date.now() - refused).toBeLessThan(2500);
+      const c = await client(base);
+      c.start('return 1;');
+      expect((await c.next('done')).outcome).toMatchObject({ success: true, result: 1 });
+    } finally {
+      socket.destroy();
+    }
   });
 });

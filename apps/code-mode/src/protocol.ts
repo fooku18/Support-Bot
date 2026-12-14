@@ -9,7 +9,12 @@
  *   worker → agent   `done`    the script's outcome; the worker then closes
  *   either → other   `refused` a protocol violation; the sender then closes
  *
- * Every frame is one JSON text message of at most `CODE_MODE_MAX_FRAME_BYTES`.
+ * Every frame is one JSON text message of at most `CODE_MODE_MAX_FRAME_BYTES`
+ * whose objects and arrays nest at most `CODE_MODE_MAX_DEPTH` levels; a
+ * `result` frame holds at most `CODE_MODE_MAX_RESULT_BYTES`. Each side checks
+ * what it receives with `parse*Frame` and encodes what it sends with
+ * `encodeFrame`, which refuses a value it cannot serialize within these
+ * bounds instead of throwing out of a handler.
  * A call ID is `<run>:<n>`: `run` is the agent's random ID of this script
  * (from `start`), `n` counts from 1 without gaps. The agent refuses any other
  * ID, so a call of another run or connection, a repeated or a forged ID ends
@@ -26,10 +31,16 @@ export const CODE_MODE_DEFAULT_PORT = 9885;
 export const CODE_MODE_DEFAULT_MAX_CONCURRENT = 8;
 /** Largest frame either side accepts (WebSocket `maxPayload`). */
 export const CODE_MODE_MAX_FRAME_BYTES = 2 * 1024 * 1024;
+/** Largest `result` frame: one read's answer to the script. */
+export const CODE_MODE_MAX_RESULT_BYTES = 512 * 1024;
+/** Deepest nesting of objects and arrays in a frame, the frame itself counted. */
+export const CODE_MODE_MAX_DEPTH = 64;
 /** Calls of one script the worker sends before it has their results. */
 export const CODE_MODE_MAX_IN_FLIGHT = 16;
 /** Calls of one script the worker holds back once 16 are in flight. */
 export const CODE_MODE_MAX_QUEUED = 64;
+/** Call frames one script may have queued or in flight at once, in bytes. */
+export const CODE_MODE_MAX_HELD_CALL_BYTES = 4 * 1024 * 1024;
 /** The agent's connect timeout, and the worker's wait for `start`. */
 export const CODE_MODE_CONNECT_TIMEOUT_MS = 3000;
 /** How long past the script timeout the agent waits for `done`. */
@@ -100,6 +111,43 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const bounded = (value: unknown, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max;
 
+/**
+ * Whether `value` nests objects and arrays at most `max` levels deep. It walks
+ * iteratively (no recursion to overflow) and gives up past one node per two
+ * frame bytes, which no frame within the size bound can hold, so a shared or
+ * cyclic object graph ends the walk as well.
+ */
+export function withinDepth(value: unknown, max = CODE_MODE_MAX_DEPTH): boolean {
+  const stack: Array<[unknown, number]> = [[value, 1]];
+  let budget = CODE_MODE_MAX_FRAME_BYTES / 2;
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop()!;
+    if (typeof node !== 'object' || node === null) continue;
+    if (depth > max || --budget < 0) return false;
+    for (const child of Array.isArray(node) ? node : Object.values(node))
+      if (typeof child === 'object' && child !== null) stack.push([child, depth + 1]);
+  }
+  return true;
+}
+
+/**
+ * The JSON text of `frame` (or of a value `CODE_MODE_MAX_DEPTH - maxDepth`
+ * levels below a frame's top). Throws a `CodeModeProtocolError` (`too_deep` or
+ * `unserializable`), never a `RangeError` or `TypeError`, when the frame
+ * nests too deeply or JSON cannot represent it.
+ */
+export function encodeFrame(frame: unknown, maxDepth = CODE_MODE_MAX_DEPTH): string {
+  if (!withinDepth(frame, maxDepth)) throw new CodeModeProtocolError('too_deep');
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(frame);
+  } catch {
+    throw new CodeModeProtocolError('unserializable');
+  }
+  if (typeof text !== 'string') throw new CodeModeProtocolError('unserializable');
+  return text;
+}
+
 function decode(data: string): Record<string, unknown> {
   let frame: unknown;
   try {
@@ -109,6 +157,7 @@ function decode(data: string): Record<string, unknown> {
   }
   if (!isRecord(frame) || typeof frame.type !== 'string')
     throw new CodeModeProtocolError('malformed_frame');
+  if (!withinDepth(frame)) throw new CodeModeProtocolError('too_deep');
   return frame;
 }
 
@@ -120,6 +169,9 @@ function error(value: unknown): CodeModeError {
     ...(typeof value.name === 'string' ? { name: value.name } : {}),
   };
 }
+
+const refusal = (reason: unknown) =>
+  typeof reason === 'string' ? reason.slice(0, 64) : 'unspecified';
 
 /** Parses a frame the worker received from the agent. */
 export function parseAgentFrame(data: string): AgentFrame {
@@ -169,6 +221,8 @@ export function parseAgentFrame(data: string): AgentFrame {
     }
     case 'result': {
       if (typeof frame.id !== 'string') throw new CodeModeProtocolError('malformed_result');
+      if (Buffer.byteLength(data) > CODE_MODE_MAX_RESULT_BYTES)
+        throw new CodeModeProtocolError('result_too_large');
       if (frame.ok === true) return { type: 'result', id: frame.id, ok: true, value: frame.value };
       if (frame.ok === false)
         return { type: 'result', id: frame.id, ok: false, error: error(frame.error) };
@@ -177,7 +231,7 @@ export function parseAgentFrame(data: string): AgentFrame {
     case 'cancel':
       return { type: 'cancel' };
     case 'refused':
-      return { type: 'refused', reason: String(frame.reason).slice(0, 64) };
+      return { type: 'refused', reason: refusal(frame.reason) };
     default:
       throw new CodeModeProtocolError('unknown_frame');
   }
@@ -211,7 +265,7 @@ export function parseWorkerFrame(data: string): WorkerFrame {
       };
     }
     case 'refused':
-      return { type: 'refused', reason: String(frame.reason).slice(0, 64) };
+      return { type: 'refused', reason: refusal(frame.reason) };
     default:
       throw new CodeModeProtocolError('unknown_frame');
   }
@@ -220,8 +274,8 @@ export function parseWorkerFrame(data: string): WorkerFrame {
 /** The ID of call `n` of run `run`. */
 export const callId = (run: string, n: number) => `${run}:${n}`;
 
-/** Serialized size of a frame in bytes. */
-export const frameBytes = (frame: unknown) => Buffer.byteLength(JSON.stringify(frame));
+/** Serialized size of a frame in bytes; throws as `encodeFrame` does. */
+export const frameBytes = (frame: unknown) => Buffer.byteLength(encodeFrame(frame));
 
 /** The outcome a script gets when its result and logs exceed the output bound. */
 export function outputLimitOutcome(maxOutputBytes: number): CodeModeOutcome {
@@ -234,9 +288,26 @@ export function outputLimitOutcome(maxOutputBytes: number): CodeModeOutcome {
   };
 }
 
-/** `outcome`, or the output limit refusal when it is larger than allowed. */
+/** The outcome a script gets when its result nests too deeply or is no JSON. */
+export function outputShapeOutcome(): CodeModeOutcome {
+  return {
+    success: false,
+    error: {
+      name: 'OutputLimitError',
+      message: `the script's result nests deeper than ${CODE_MODE_MAX_DEPTH - 2} levels or cannot be serialized; return flatter data`,
+    },
+  };
+}
+
+const DONE_ENVELOPE_BYTES = Buffer.byteLength('{"type":"done","outcome":}');
+
+/**
+ * `outcome`, or the output limit refusal when it is larger than allowed.
+ * Throws a `CodeModeProtocolError` when its `done` frame cannot be encoded
+ * (see `encodeFrame`).
+ */
 export function boundOutcome(outcome: CodeModeOutcome, maxOutputBytes: number): CodeModeOutcome {
-  return Buffer.byteLength(JSON.stringify(outcome) ?? '') <= maxOutputBytes
+  return frameBytes({ type: 'done', outcome }) - DONE_ENVELOPE_BYTES <= maxOutputBytes
     ? outcome
     : outputLimitOutcome(maxOutputBytes);
 }

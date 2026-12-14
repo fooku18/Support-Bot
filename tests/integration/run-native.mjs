@@ -891,6 +891,8 @@ function imageCodeMode() {
         '8',
         '--hold-ms',
         '500',
+        '--expect-capacity',
+        '2',
       ],
       { encoding: 'utf8', timeout: 120000 },
     );

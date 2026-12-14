@@ -97,11 +97,23 @@ in the namespace. Run it like the other roles: non-root UID 1000, a read-only
 root filesystem, all capabilities dropped and an `emptyDir` at `/tmp`. Allow
 ingress only from the agent on the worker's port and no egress.
 
-Each script may use 64 MiB of isolate heap, so eight scripts at once need
-about 512 MiB on top of the process. Request 250m CPU and 512 MiB, and limit
-it to 500m CPU and 1 GiB. A script that hits its memory limit is disposed of
-alone; the worker keeps running. If the cap is raised, raise the memory limit
-by 64 MiB per extra script. Measure the peak with the probe's `peakRssMiB`.
+Request 250m CPU and 512 MiB, and limit it to 500m CPU and 1 GiB. A script
+that hits its memory limit is disposed of alone; the worker keeps running.
+The worst case of one script, from the [protocol bounds](code-mode.md#the-worker-protocol):
+
+| Part                                            | Bound                    | Memory at most                                                            |
+| ----------------------------------------------- | ------------------------ | ------------------------------------------------------------------------- |
+| Isolate heap, array buffers included            | 64 MiB                   | 64 MiB, plus about 6 MiB of isolate overhead                              |
+| Calls queued or waiting on the agent            | 4 MiB of JSON per script | 8 MiB: V8 keeps a string with non-Latin-1 text at two bytes per character |
+| Read results not yet copied into a busy isolate | 16 in flight × 512 KiB   | 16 MiB, for the same reason                                               |
+| The frame being received and decoded            | 2 MiB                    | about 10 MiB: the raw frame, its text and the parsed value                |
+| **One script**                                  |                          | **about 104 MiB**                                                         |
+
+Eight scripts need about 832 MiB, and Node with `ws` and `isolated-vm`
+about 80 MiB more: about 910 MiB, under the 1 GiB limit. If the cap is
+raised, raise the memory limit by about 104 MiB per extra script. Measure
+the peak with the probe's `peakRssMiB`; pass `--expect-capacity` with the
+worker's `CODE_MODE_MAX_CONCURRENT`.
 
 One replica is enough. With more, the Service spreads connections across
 them, and each replica keeps its own cap.

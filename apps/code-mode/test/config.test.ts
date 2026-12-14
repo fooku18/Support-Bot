@@ -54,6 +54,8 @@ describe('code-mode startup', () => {
     'SOME_PRIVATE_KEY',
     'DB_PASSWORD',
     'E2E_ADMIN_TOKEN',
+    // A model setting that is not (yet) in the generated catalog.
+    'MODEL_SYNTHETIC_ROUTE',
   ])('refuses to start with %s set, naming it without its value', (name) => {
     const env = { ...POD, [name]: 'synthetic-value-9b1e' };
     expect(forbiddenCodeModeEnv(env)).toEqual([name]);
