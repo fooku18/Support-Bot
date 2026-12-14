@@ -488,7 +488,9 @@ are reported separately under the retained `never` policy. On a fenced agent,
 status still returns HTTP 200 with `ok: false`, `accepting: false` and a `fence`
 object containing the owner and remaining seconds. An unfenced agent reports
 `fence: null`. `blocking` counts the work a deploy waits for: `runs` (active
-runs a shutdown does not cut, and any run inside a publication),
+runs a shutdown does not cut, any run inside a publication, and a run that is
+still preparing, for example reading its attachments, or has finished its
+model stream),
 `channelRuns` (webhook and schedule passes, from the claim to the end of the
 run), `admissions` (requests accepted but not yet started) and `deliveries`
 (answers being sent). A Slack coding or planning run in sandbox mode counts only until it has started.
@@ -512,16 +514,18 @@ run whose outcome is already final and a run that recorded a plan handoff.
 They finish within the stop window or get the failure notice as before.
 
 A run that is still preparing is cut once its request is in the conversation.
-A run inside a publication (from its receipt until the publish tool returned)
-is aborted only once the tool returned, so a shutdown turns no publication
-uncertain. While the agent is fenced, a new publication of such a run waits
+A run whose model stream has ended (an answer, a question or a failure) is
+not cut and ends as usual. A run inside a publication (from its receipt until
+the publish tool returned) is aborted only once the tool returned, so a
+shutdown turns no publication uncertain; from the cut on, every other tool
+call and model request of the run is refused. While the agent is fenced, a new publication of such a run waits
 before its receipt: it goes on when the fence is released, and the shutdown
 refuses it ("the assistant is being updated … nothing was published") and
 cuts the run; the continuation publishes.
 
 After the restart, the recovery pass (at startup and once more 300 seconds
-later, for cuts up to six hours old) admits one continuation per cut run that still
-owns its thread: a new run of the same requester in the same thread, with
+later, for cuts up to six hours old by the database's clock) admits one
+continuation per cut run that still owns its thread and got no notice: a new run of the same requester in the same thread, with
 the event ID `deploy-continue:<cut run>`, the cut run's phase, plan
 confirmation and change target, and a fixed prompt to continue the task. The
 thread gets one line, "I was updated and am continuing.", and the run's
@@ -535,9 +539,6 @@ refused for good (the budget, a disabled channel, the limit of three
 continuations per request) records `continuation-refused`, and the cut run
 gets the failure notice with Try again. A process that is killed without the
 shutdown (no `preempted` record) gets that notice too.
-
-A plan handoff whose coding run a shutdown left unadmitted is admitted by the
-same pass from the stored plan (`plan-handoff:<run>`, once).
 
 ## Deploy drain
 

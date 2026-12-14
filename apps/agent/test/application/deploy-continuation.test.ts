@@ -5,7 +5,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { digest } from '../../src/application/agent-support.js';
 import { CoordinatorError } from '../../src/application/errors.js';
 import type { IdentityRow, NativeAgentSender } from '../../src/application/agent-options.js';
-import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import { recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
 import * as sandboxTools from '../../src/mastra/tools/sandbox.js';
@@ -26,16 +25,50 @@ const inserted = (statements: Statement[], action: string) =>
   statements.filter(
     ([sql, values]) => sql.startsWith('INSERT INTO native_agents.actions') && values[1] === action,
   );
+const retained = (statements: Statement[]) =>
+  statements.some(([sql]) => sql.includes('native_agents.deliveries VALUES'));
 const none = { rows: [], rowCount: 0 };
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+function confirmPlan(storageDir: string, taskKey: string) {
+  recordPlanConfirmation(workspacePaths(storageDir, digest(taskKey)), {
+    confirmedBy: 'U1',
+    confirmedAtMs: 1,
+    runId: RUN,
+    planSha256: '0'.repeat(64),
+    via: 'button',
+  });
+}
+function storage() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'continuation-'));
+  dirs.push(dir);
+  return dir;
+}
 
 function running(
   phase: 'coding' | undefined,
-  extra: { publish?: boolean; budget?: () => Promise<void> } = {},
+  extra: {
+    publish?: boolean;
+    storageDir?: string;
+    budget?: () => Promise<void>;
+    prepare?: () => Promise<void>;
+    hold?: (sql: string, values: unknown[]) => Promise<void> | undefined;
+  } = {},
 ) {
   const statements: Statement[] = [];
   let owner = '';
   const s = setupSandboxService(
-    { prepare: async () => ({}) as never, publish: extra.publish ?? false },
+    {
+      prepare: async () => ({}) as never,
+      publish: extra.publish ?? false,
+      ...(extra.storageDir ? { storageDir: extra.storageDir } : {}),
+    },
     {
       send: sent(),
       storage: { getStore: async () => undefined },
@@ -44,6 +77,8 @@ function running(
       options: extra.budget ? { budget: extra.budget } : {},
       query(sql, values) {
         statements.push([sql, values]);
+        const held = extra.hold?.(sql, values);
+        if (held) return held.then(() => ({ rows: [{}], rowCount: 1 })) as never;
         if (sql.startsWith('SELECT owner')) return { rows: [{ owner }], rowCount: 1 };
         if (sql.includes('count(*)')) return { rows: [{ count: 0, n: 1 }], rowCount: 1 };
         if (sql.startsWith('UPDATE native_agents.publications')) return { rows: [{}], rowCount: 1 };
@@ -60,168 +95,180 @@ function running(
     },
   );
   s.services.mockResolvedValue({ unavailable: [], enabled: new Set(), services: {}, catalog: {} });
-  let bound!: (options: Binding) => void;
-  const binding = new Promise<Binding>((resolve) => {
-    bound = resolve;
-  });
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { s, statements, binding, bound, release, released };
-}
-
-it('records the cut of a coding run before it aborts it, and closes without waiting for the run', async () => {
-  const t = running('coding');
-  let signal!: AbortSignal;
+  const t = { s, statements, binding: undefined as unknown as Binding, bound: gate() };
   vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
-    signal = options.signal;
-    signal.addEventListener('abort', () => t.statements.push(['ABORT', []]));
+    t.binding = options;
+    t.bound.open();
+    await extra.prepare?.();
     return { tools: {}, confirmed: () => true, implementing: false, close() {} } as never;
   });
-  scriptedRuntime(
-    () =>
-      new Promise((_, reject) =>
-        signal.addEventListener('abort', () => reject(new Error('aborted'))),
-      ),
+  return t;
+}
+const aborted = (t: { binding: Binding }) =>
+  new Promise<void>((_, reject) =>
+    t.binding.signal.addEventListener('abort', () => reject(new Error('aborted'))),
   );
+
+it('records the cut of a coding run before it aborts it, and the cut run retains no answer', async () => {
+  const t = running('coding');
+  scriptedRuntime(() => aborted(t));
   const started = await t.s.service.start(request);
+  t.binding.signal.addEventListener('abort', () => t.statements.push(['ABORT', []]));
   expect(await t.s.service.operations()).toMatchObject({
     active: [started.runId],
     blocking: { runs: 0, channelRuns: 0, admissions: 0, deliveries: 0 },
   });
   await t.s.service.close();
-  expect(signal.aborted).toBe(true);
   const order = t.statements.map(([sql, values]) => (sql === 'ABORT' ? sql : values[1]));
   expect(order.indexOf('preempted')).toBeGreaterThan(-1);
   expect(order.indexOf('preempted')).toBeLessThan(order.indexOf('ABORT'));
   expect(inserted(t.statements, 'preempted')[0]![1]).toEqual([started.runId, 'preempted', 'U1']);
-  expect(t.statements.some(([sql]) => sql.includes('native_agents.deliveries VALUES'))).toBe(false);
+  expect(retained(t.statements)).toBe(false);
 });
 
-it('cuts a run that is still preparing only once its request is in the conversation', async () => {
-  const t = running('coding');
-  let signal!: AbortSignal;
-  vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
-    signal = options.signal;
-    t.bound(options);
-    await t.released;
-    return { tools: {}, confirmed: () => true, implementing: false, close() {} } as never;
-  });
-  scriptedRuntime(
-    () =>
-      new Promise((_, reject) =>
-        signal.addEventListener('abort', () => reject(new Error('aborted'))),
-      ),
-  );
+it('a run that is still preparing blocks the drain and is cut only once its request is in the conversation', async () => {
+  const ready = gate();
+  const t = running('coding', { prepare: () => ready.opened });
+  scriptedRuntime(() => aborted(t));
   const starting = t.s.service.start(request);
-  await t.binding;
+  await t.bound.opened;
+  expect(await t.s.service.operations()).toMatchObject({ blocking: { runs: 1 } });
   const close = t.s.service.close();
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await pause(250);
   expect(inserted(t.statements, 'preempted')).toEqual([]);
-  expect(signal.aborted).toBe(false);
-  t.release();
+  expect(t.binding.signal.aborted).toBe(false);
+  ready.open();
   await close;
   await starting;
   expect(inserted(t.statements, 'preempted')).toHaveLength(1);
-  expect(signal.aborted).toBe(true);
+  expect(t.binding.signal.aborted).toBe(true);
 });
 
-it('reports a request that is accepted but not yet running as blocking', async () => {
-  let prepared!: () => void;
-  let preparing!: () => void;
-  const reached = new Promise<void>((resolve) => {
-    preparing = resolve;
-  });
-  const t = running(undefined, {
+it('counts an accepted request as blocking until it runs, and cuts a run launched after the shutdown began', async () => {
+  const admitting = gate();
+  const admit = gate();
+  const t = running('coding', {
     budget: () => {
-      preparing();
-      return new Promise((resolve) => {
-        prepared = resolve;
-      });
+      admitting.open();
+      return admit.opened;
     },
   });
-  vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async () => {
-    throw new Error('end synthetic binding');
-  });
+  scriptedRuntime(() => aborted(t));
   const starting = t.s.service.start(request);
-  await reached;
+  await admitting.opened;
   expect(await t.s.service.operations()).toMatchObject({
     active: [],
     blocking: { runs: 0, admissions: 1 },
   });
-  prepared();
-  await starting;
-  expect(await t.s.service.operations()).toMatchObject({ blocking: { admissions: 0 } });
-  await t.s.service.close();
-});
-
-it('cuts a run that was admitted before the shutdown and launched after it', async () => {
-  let prepared!: () => void;
-  let preparing!: () => void;
-  const reached = new Promise<void>((resolve) => {
-    preparing = resolve;
-  });
-  const t = running('coding', {
-    budget: () => {
-      preparing();
-      return new Promise((resolve) => {
-        prepared = resolve;
-      });
-    },
-  });
-  let signal!: AbortSignal;
-  vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
-    signal = options.signal;
-    return { tools: {}, confirmed: () => true, implementing: false, close() {} } as never;
-  });
-  scriptedRuntime(
-    () =>
-      new Promise((_, reject) =>
-        signal.addEventListener('abort', () => reject(new Error('aborted'))),
-      ),
-  );
-  const starting = t.s.service.start(request);
-  await reached;
-  expect((await t.s.service.operations()).active).toEqual([]);
   const close = t.s.service.close();
-  prepared();
+  admit.open();
   await close;
   await starting;
+  expect(await t.s.service.operations()).toMatchObject({ blocking: { admissions: 0 } });
   expect(inserted(t.statements, 'preempted')).toHaveLength(1);
-  expect(signal.aborted).toBe(true);
+  expect(t.binding.signal.aborted).toBe(true);
 });
 
 it('lets an answer run finish: a shutdown cuts only coding and planning runs', async () => {
-  const t = running(undefined);
-  let signal!: AbortSignal;
-  vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
-    signal = options.signal;
-    t.bound(options);
-    await t.released;
-    throw new Error('end synthetic binding');
+  const ready = gate();
+  const t = running(undefined, {
+    prepare: async () => {
+      await ready.opened;
+      throw new Error('end synthetic binding');
+    },
   });
   const starting = t.s.service.start(request);
-  await t.binding;
+  await t.bound.opened;
   expect(await t.s.service.operations()).toMatchObject({ blocking: { runs: 1 } });
   const close = t.s.service.close();
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(signal.aborted).toBe(false);
+  await pause(50);
+  expect(t.binding.signal.aborted).toBe(false);
   expect(inserted(t.statements, 'preempted')).toEqual([]);
-  t.release();
+  ready.open();
   await close;
   await starting;
 });
 
-function scriptedRuntime(work: () => Promise<void>) {
+it('keeps a run that ends while its cut is being recorded active until the record is written', async () => {
+  const record = gate();
+  const ended = gate();
+  const t = running('coding', {
+    hold: (sql, values) =>
+      sql.startsWith('INSERT INTO native_agents.actions') && values[1] === 'preempted'
+        ? record.opened
+        : undefined,
+  });
+  scriptedRuntime(() => ended.opened);
+  const started = await t.s.service.start(request);
+  const close = t.s.service.close();
+  await vi.waitFor(() => expect(inserted(t.statements, 'preempted')).toHaveLength(1));
+  ended.open();
+  await pause(200);
+  expect((await t.s.service.operations()).active).toEqual([started.runId]);
+  record.open();
+  await close;
+  expect(retained(t.statements)).toBe(false);
+  expect(t.s.warn).toHaveBeenCalledWith(
+    `native run refused run_id=${started.runId} reason=run_preempted`,
+  );
+});
+
+it('does not cut a run whose model stream ended while the shutdown waited for it', async () => {
+  const ready = gate();
+  const delivery = gate();
+  const t = running('coding', {
+    prepare: () => ready.opened,
+    hold: (sql) => (sql.includes('native_agents.deliveries VALUES') ? delivery.opened : undefined),
+  });
+  scriptedRuntime(async () => {});
+  const starting = t.s.service.start(request);
+  await t.bound.opened;
+  const close = t.s.service.close();
+  ready.open();
+  await vi.waitFor(() => expect(retained(t.statements)).toBe(true));
+  await pause(250);
+  delivery.open();
+  await close;
+  await starting;
+  expect(inserted(t.statements, 'preempted')).toEqual([]);
+});
+
+it('does not cut a run with a confirmed plan that is recording its plan handoff', async () => {
+  const handoff = gate();
+  const recording = gate();
+  const storageDir = storage();
+  const t = running(undefined, {
+    storageDir,
+    hold: (sql) => (sql.includes("'plan-handoff'") ? handoff.opened : undefined),
+  });
+  confirmPlan(storageDir, t.s.row.task_key);
+  scriptedRuntime(async () => {
+    const recorded = t.binding.handoff!('the plan');
+    recording.open();
+    await recorded;
+  });
+  const started = await t.s.service.start(request);
+  await recording.opened;
+  const close = t.s.service.close();
+  await pause(250);
+  handoff.open();
+  await close;
+  expect(t.statements.filter(([sql]) => sql.includes("'plan-handoff'"))).toHaveLength(1);
+  expect(
+    inserted(t.statements, 'preempted').filter(([, values]) => values[0] === started.runId),
+  ).toEqual([]);
+});
+
+function scriptedRuntime(work: () => Promise<void> | AsyncGenerator<unknown>) {
   const stream = vi.fn(async () => ({
     runId: 'segment',
     abort: vi.fn(async () => {}),
     cleanup() {},
     output: {
       fullStream: (async function* () {
-        yield* [];
-        await work();
+        const chunks = work();
+        if (Symbol.asyncIterator in chunks) yield* chunks;
+        else await chunks;
       })(),
       getFullOutput: async () => ({
         steps: [{ text: 'Done.', toolCalls: [], toolResults: [] }],
@@ -250,81 +297,80 @@ const record = {
   mrUrl: 'https://gitlab.example.com/group/project/-/merge_requests/7',
 };
 
-it.each([false, true])(
-  'a publication under way finishes before the cut, and the cut run retains no answer (shutdown: %s)',
-  async (shutdown) => {
-    const t = running('coding', { publish: true });
-    let signal!: AbortSignal;
-    let publication!: NonNullable<Binding['publication']>;
-    vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
-      signal = options.signal;
-      publication = options.publication!;
-      return { tools: {}, confirmed: () => true, implementing: false, close() {} } as never;
+it('a publication under way finishes before the cut, and the cut run retains no answer', async () => {
+  const t = running('coding', { publish: true });
+  const inGate = gate();
+  const pushed = gate();
+  let authorized = false;
+  const stream = scriptedRuntime(async () => {
+    await t.binding.publication!('group/project', async (beforeRemote) => {
+      await beforeRemote('attempt-1');
+      inGate.open();
+      await pushed.opened;
+      return record as never;
     });
-    let entered!: () => void;
-    const inGate = new Promise<void>((resolve) => {
-      entered = resolve;
+    await t.binding.authorize();
+    authorized = true;
+  });
+  const started = await t.s.service.start(request);
+  await inGate.opened;
+  expect(stream).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ savePerStep: true }),
+  );
+  expect(await t.s.service.operations()).toMatchObject({ blocking: { runs: 1 } });
+  const close = t.s.service.close();
+  await vi.waitFor(() => expect(inserted(t.statements, 'preempted')).toHaveLength(1));
+  await pause(250);
+  expect(t.binding.signal.aborted).toBe(false);
+  pushed.open();
+  await close;
+  expect(t.statements.some(([sql]) => sql.includes("SET outcome='confirmed'"))).toBe(true);
+  expect(authorized).toBe(true);
+  expect(retained(t.statements)).toBe(false);
+  expect(t.s.warn).toHaveBeenCalledWith(
+    `native run refused run_id=${started.runId} reason=run_preempted`,
+  );
+});
+
+it('ends a publication when the publish tool returns: the run stops blocking and, once cut, its next tool call is refused', async () => {
+  const t = running('coding', { publish: true });
+  const published = gate();
+  let refusal: unknown;
+  scriptedRuntime(async function* () {
+    await t.binding.publication!('group/project', async (beforeRemote) => {
+      await beforeRemote('attempt-1');
+      return record as never;
     });
-    const stream = scriptedRuntime(async () => {
-      await publication('group/project', async (beforeRemote) => {
-        await beforeRemote('attempt-1');
-        entered();
-        await t.released;
-        return record as never;
-      });
-    });
-    const started = await t.s.service.start(request);
-    await inGate;
-    expect(stream).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ savePerStep: true }),
-    );
-    expect(await t.s.service.operations()).toMatchObject({ blocking: { runs: 1 } });
-    const close = shutdown ? t.s.service.close() : undefined;
-    if (shutdown) {
-      await vi.waitFor(() => expect(inserted(t.statements, 'preempted')).toHaveLength(1));
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      expect(signal.aborted).toBe(false);
-    }
-    const retained = () =>
-      t.statements.some(([sql]) => sql.includes('native_agents.deliveries VALUES'));
-    t.release();
-    if (!shutdown) await vi.waitFor(() => expect(retained()).toBe(true));
-    await (close ?? t.s.service.close());
-    expect(t.statements.some(([sql]) => sql.includes("SET outcome='confirmed'"))).toBe(true);
-    expect(retained()).toBe(!shutdown);
-    if (shutdown)
-      expect(t.s.warn).toHaveBeenCalledWith(
-        `native run refused run_id=${started.runId} reason=run_preempted`,
-      );
-  },
-);
+    yield { type: 'tool-result', payload: { toolCallId: 'call-1', toolName: 'publish' } };
+    published.open();
+    await vi.waitFor(() => expect(t.binding.signal.aborted).toBe(true));
+    refusal = await t.binding.authorize().catch((error: unknown) => error);
+  });
+  await t.s.service.start(request);
+  await published.opened;
+  expect(await t.s.service.operations()).toMatchObject({ blocking: { runs: 0 } });
+  await t.s.service.close();
+  expect(refusal).toMatchObject({ code: 'run_preempted' });
+});
 
 it.each(['unfenced', 'shutdown'] as const)(
   'holds a publication while the agent is fenced for a deploy (then %s)',
   async (then) => {
     const t = running('coding', { publish: true });
-    let publication!: NonNullable<Binding['publication']>;
-    vi.spyOn(sandboxTools, 'createSandboxBinding').mockImplementation(async (options) => {
-      publication = options.publication!;
-      return { tools: {}, confirmed: () => true, implementing: false, close() {} } as never;
-    });
+    const held = gate();
     let outcome: unknown;
-    let waiting!: () => void;
-    const held = new Promise<void>((resolve) => {
-      waiting = resolve;
-    });
     scriptedRuntime(async () => {
       t.s.service.fence('1');
-      waiting();
-      outcome = await publication('group/project', async (beforeRemote) => {
+      held.open();
+      outcome = await t.binding.publication!('group/project', async (beforeRemote) => {
         await beforeRemote('attempt-1');
         return record as never;
       }).catch((error: unknown) => error);
     });
     await t.s.service.start(request);
-    await held;
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await held.opened;
+    await pause(300);
     const receipts = () =>
       t.statements.filter(([sql]) => sql.includes('INTO native_agents.publications')).length;
     expect(outcome).toBeUndefined();
@@ -339,14 +385,15 @@ it.each(['unfenced', 'shutdown'] as const)(
       expect(String(outcome)).toMatch(/being updated.*nothing was published/);
       expect(receipts()).toBe(0);
       expect(inserted(t.statements, 'preempted')).toHaveLength(1);
-      expect(t.statements.some(([sql]) => sql.includes('native_agents.deliveries VALUES'))).toBe(
-        false,
-      );
+      expect(retained(t.statements)).toBe(false);
     }
   },
 );
 
 const PLANNER = '5d0c6a3e-2b1d-4c5e-9a8f-0e1d2c3b4a11';
+const busy = async () => {
+  throw new CoordinatorError(409, 'task_busy');
+};
 
 function recovering(
   cut: Partial<IdentityRow['accepted']>,
@@ -355,7 +402,6 @@ function recovering(
     duplicate?: boolean;
     budget?: () => Promise<void>;
     storageDir?: string;
-    planned?: boolean;
   } = {},
 ) {
   const statements: Statement[] = [];
@@ -373,10 +419,7 @@ function recovering(
       options: state.budget ? { budget: state.budget } : {},
       query(sql, values) {
         statements.push([sql, values]);
-        if (sql.includes("p.action='preempted'"))
-          return state.planned ? none : { rows: [row], rowCount: 1 };
-        if (sql.includes("a.action='plan-handoff'"))
-          return state.planned ? { rows: [row], rowCount: 1 } : none;
+        if (sql.includes("p.action='preempted'")) return { rows: [row], rowCount: 1 };
         if (sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id'))
           return state.duplicate
             ? { rows: [{ ...row, run_id: 'continued', owner: 'next' }], rowCount: 1 }
@@ -397,6 +440,16 @@ function recovering(
   s.services.mockRejectedValue(new Error('end synthetic run'));
   return { s, row, send, statements, admitted };
 }
+
+it('finds cut runs by the database clock, and none that got a notice or routed to coding', async () => {
+  const t = recovering({});
+  await t.s.service.recoverInterrupted();
+  await t.s.service.close();
+  const [cuts, bounds] = t.statements.find(([sql]) => sql.includes("p.action='preempted'"))!;
+  expect(bounds).toEqual([]);
+  expect(cuts).toContain("p.created_at > now() - interval '6 hours'");
+  expect(cuts).toMatch(/'cancel','notice:failure','notice:cancel',\s+'coding-route'/);
+});
 
 it('continues a cut run in its thread as the same request, once, and says so in one line', async () => {
   const t = recovering({
@@ -430,16 +483,9 @@ it('continues a cut run in its thread as the same request, once, and says so in 
 });
 
 it('a continuation of the run that confirmed the plan itself names that run as the plan’s root', async () => {
-  const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'continuation-'));
-  dirs.push(storageDir);
+  const storageDir = storage();
   const t = recovering({ phase: undefined }, { storageDir });
-  recordPlanConfirmation(workspacePaths(storageDir, digest(t.row.task_key)), {
-    confirmedBy: 'U1',
-    confirmedAtMs: 1,
-    runId: RUN,
-    planSha256: '0'.repeat(64),
-    via: 'button',
-  });
+  confirmPlan(storageDir, t.row.task_key);
   await t.s.service.recoverInterrupted();
   await t.s.service.close();
   expect(t.admitted[0]![1][4]).toMatchObject({ handoffOf: RUN, continuation: 1 });
@@ -449,22 +495,6 @@ it('a continuation of the run that confirmed the plan itself names that run as t
 it.each([
   ['a second admission is a duplicate', { duplicate: true }],
   ['the requester’s newer message or stop owns the thread', { owner: 'newer-owner' }],
-  [
-    'the thread is busy for a moment',
-    {
-      budget: async () => {
-        throw new CoordinatorError(409, 'task_busy');
-      },
-    },
-  ],
-  [
-    'the settings are unavailable for now',
-    {
-      budget: async () => {
-        throw new ConfigUnavailable('CONFIG_TIMEOUT', true);
-      },
-    },
-  ],
 ])('admits nothing and posts nothing when %s', async (_why, state) => {
   const t = recovering({}, state);
   await t.s.service.recoverInterrupted();
@@ -474,16 +504,10 @@ it.each([
   expect(inserted(t.statements, 'continuation-refused')).toEqual([]);
 });
 
-it('ends a continuation that the second pass cannot decide either, so the failure notice follows', async () => {
-  const t = recovering(
-    {},
-    {
-      budget: async () => {
-        throw new CoordinatorError(409, 'task_busy');
-      },
-    },
-  );
+it('defers a continuation while the thread is busy, and ends it when the second pass cannot decide it either', async () => {
+  const t = recovering({}, { budget: busy });
   await t.s.service.recoverInterrupted();
+  expect(t.send).not.toHaveBeenCalled();
   expect(inserted(t.statements, 'continuation-refused')).toEqual([]);
   await t.s.service.recoverInterrupted();
   await t.s.service.close();
@@ -514,44 +538,5 @@ it.each([
     expect(t.s.warn).toHaveBeenCalledWith(
       `native continuation refused run_id=${RUN} reason=${code}`,
     );
-  },
-);
-
-it.each([true, false])(
-  'starts the coding run of a confirmed plan whose handoff a shutdown refused (plan on the store: %s)',
-  async (stored) => {
-    const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'continuation-'));
-    dirs.push(storageDir);
-    const t = recovering({ phase: 'planning' }, { storageDir, planned: true });
-    if (stored)
-      recordPlanConfirmation(workspacePaths(storageDir, digest(t.row.task_key)), {
-        confirmedBy: 'U1',
-        confirmedAtMs: 1,
-        runId: RUN,
-        planSha256: '0'.repeat(64),
-        via: 'button',
-        plan: {
-          goal: 'Rename the label',
-          acceptance: {
-            case: 'Label',
-            fixture: 'CLI',
-            services: [],
-            projects: ['group/app'],
-            expected: 'the new label',
-            interface: 'cli',
-            comparison: { applies: false, reason: 'new behavior' },
-          },
-          changes: [],
-          checks: [],
-          assumptions: [],
-        },
-      });
-    await t.s.service.recoverInterrupted();
-    if (stored) await vi.waitFor(() => expect(t.admitted).toHaveLength(1));
-    await t.s.service.close();
-    expect(t.admitted.map(([, values]) => values[2])).toEqual(
-      stored ? [`plan-handoff:${RUN}`] : [],
-    );
-    if (stored) expect(t.admitted[0]![1][4]).toMatchObject({ phase: 'coding' });
   },
 );

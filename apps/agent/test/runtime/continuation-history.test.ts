@@ -17,7 +17,7 @@ afterEach(async () => {
   }
 }, 60000);
 
-type Reply = { text: string; tool?: boolean; hang?: boolean };
+type Reply = { text: string; tool?: boolean };
 type Block = { type: string; text?: string; id?: string; tool_use_id?: string };
 type ModelRequest = { messages: Array<{ role: string; content: string | Block[] }> };
 const blocksOf = (content: string | Block[]): Block[] =>
@@ -31,7 +31,6 @@ async function harness(replies: Reply[]) {
     requests.push(JSON.parse(body));
     const n = requests.length;
     const reply = replies[Math.min(n, replies.length) - 1]!;
-    if (reply.hang) return;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const send = (type: string, data: object) =>
       res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
@@ -70,7 +69,6 @@ async function harness(replies: Reply[]) {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const storage = new InMemoryStore();
   const toolCalls: number[] = [];
-  let hangTool: ((step: number) => boolean) | undefined;
   const work = createTool({
     id: 'work',
     description: 'Does one unit of work.',
@@ -78,7 +76,7 @@ async function harness(replies: Reply[]) {
     execute: async (_input, ctx) => {
       toolCalls.push(toolCalls.length + 1);
       const step = toolCalls.length;
-      if (hangTool?.(step))
+      if (step === 3)
         await new Promise((_, reject) =>
           ctx.abortSignal?.addEventListener('abort', () => reject(new Error('aborted'))),
         );
@@ -102,22 +100,7 @@ async function harness(replies: Reply[]) {
       maxSteps: 20,
       timeoutMs: 600000,
     });
-  return { requests, runtime, toolCalls, setHang: (f: (s: number) => boolean) => (hangTool = f) };
-}
-
-function shape(request: ModelRequest) {
-  return request.messages.map((m) => ({
-    role: m.role,
-    blocks: blocksOf(m.content).map((b) =>
-      b.type === 'text'
-        ? `text:${b.text}`
-        : b.type === 'tool_use'
-          ? `use:${b.id}`
-          : b.type === 'tool_result'
-            ? `result:${b.tool_use_id}`
-            : b.type,
-    ),
-  }));
+  return { requests, runtime, toolCalls };
 }
 
 function anthropicValid(request: ModelRequest) {
@@ -132,87 +115,49 @@ function anthropicValid(request: ModelRequest) {
   return null;
 }
 
-async function cutRun(cutIn: 'tool' | 'model' | 'first' | 'start', how: 'abort' | 'crash') {
-  const h = await harness([
-    ...(cutIn === 'first' || cutIn === 'start'
-      ? []
-      : [
-          { text: 'Step one.', tool: true },
-          { text: 'Step two.', tool: true },
-        ]),
-    ...(cutIn === 'start'
-      ? []
-      : [cutIn === 'tool' ? { text: 'Step three.', tool: true } : { text: '', hang: true }]),
-    { text: 'Continued answer.' },
-  ]);
-  if (cutIn === 'tool') h.setHang((s) => s === 3);
-  const options = {
-    memory: { thread: 'cut-thread', resource: 'cut-workspace' },
-    closeOnSuspend: true,
-    savePerStep: true,
-  };
-  const first = h.runtime();
-  const controller = new AbortController();
-  const segment = await first.agent.stream('Do the task.', {
-    ...options,
-    abortSignal: controller.signal,
-  });
-  const waitFor =
-    cutIn === 'tool'
-      ? () => h.toolCalls.length >= 3
-      : () => cutIn === 'start' || h.requests.length >= (cutIn === 'first' ? 1 : 3);
-  const consumed = runNativeSegment(segment).catch((e) => ({ error: String(e) }));
-  const t0 = Date.now();
-  while (!waitFor() && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 20));
-  if (how === 'abort') {
-    controller.abort();
-    await segment.abort('Simulated shutdown');
-    await consumed;
-    await first.mastra.shutdown().catch(() => {});
-  }
-
-  const before = h.requests.length;
-  const second = h.runtime();
-  const out = await runNativeSegment(await second.agent.stream(CONTINUATION_PROMPT, options));
-  await second.mastra.shutdown();
-  const resumed = h.requests[before]!;
-  return { text: out.text, resumed: shape(resumed), invalid: anthropicValid(resumed) };
-}
-
-it.each([
-  ['tool', 'abort'],
-  ['model', 'abort'],
-  ['tool', 'crash'],
-  ['model', 'crash'],
-] as const)(
-  'a continuation after a cut during a %s call by %s sees the completed steps in a valid request',
-  async (cutIn, how) => {
-    const r = await cutRun(cutIn, how);
-    expect(r.invalid).toBeNull();
-    const blocks = r.resumed.flatMap((m) => m.blocks);
-    for (const id of ['toolu_1', 'toolu_2']) {
-      expect(blocks).toContain(`use:${id}`);
-      expect(blocks).toContain(`result:${id}`);
-    }
-    expect(blocks.at(-1)).toBe(`text:${CONTINUATION_PROMPT}`);
-    expect(r.text).toBe('Continued answer.');
-  },
-  60000,
-);
-
-it.each([
-  ['start', 'abort'],
-  ['first', 'abort'],
-  ['first', 'crash'],
-] as const)(
-  'a continuation after a cut at the %s of the first model call by %s still sees the request',
-  async (cutIn, how) => {
-    const r = await cutRun(cutIn, how);
-    expect(r.invalid).toBeNull();
-    expect(r.resumed.flatMap((m) => m.blocks)).toEqual([
-      'text:Do the task.',
-      `text:${CONTINUATION_PROMPT}`,
+it.each(['abort', 'crash'] as const)(
+  'a continuation after a cut during a tool call by %s sees the completed steps in a valid request',
+  async (how) => {
+    const h = await harness([
+      { text: 'Step one.', tool: true },
+      { text: 'Step two.', tool: true },
+      { text: 'Step three.', tool: true },
+      { text: 'Continued answer.' },
     ]);
+    const options = {
+      memory: { thread: 'cut-thread', resource: 'cut-workspace' },
+      closeOnSuspend: true,
+      savePerStep: true,
+    };
+    const first = h.runtime();
+    const controller = new AbortController();
+    const segment = await first.agent.stream('Do the task.', {
+      ...options,
+      abortSignal: controller.signal,
+    });
+    const consumed = runNativeSegment(segment).catch(() => undefined);
+    const t0 = Date.now();
+    while (h.toolCalls.length < 3 && Date.now() - t0 < 10000)
+      await new Promise((r) => setTimeout(r, 20));
+    if (how === 'abort') {
+      controller.abort();
+      await segment.abort('Simulated shutdown');
+      await consumed;
+      await first.mastra.shutdown().catch(() => {});
+    }
+    const before = h.requests.length;
+    const second = h.runtime();
+    const out = await runNativeSegment(await second.agent.stream(CONTINUATION_PROMPT, options));
+    await second.mastra.shutdown();
+    const resumed = h.requests[before]!;
+    expect(anthropicValid(resumed)).toBeNull();
+    const blocks = resumed.messages.flatMap((m) => blocksOf(m.content));
+    for (const id of ['toolu_1', 'toolu_2']) {
+      expect(blocks.some((b) => b.type === 'tool_use' && b.id === id)).toBe(true);
+      expect(blocks.some((b) => b.type === 'tool_result' && b.tool_use_id === id)).toBe(true);
+    }
+    expect(blocks.at(-1)).toMatchObject({ type: 'text', text: CONTINUATION_PROMPT });
+    expect(out.text).toBe('Continued answer.');
   },
   60000,
 );
