@@ -15,7 +15,7 @@ it.each([
     warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
     error: vi.spyOn(console, 'error').mockImplementation(() => {}),
   };
-  createStageLogger('scope')[level]('first\r\nsecond\u001b\u0085  ‮café');
+  createStageLogger('scope')[level]('first\r\nsecond\u001b\u0085\u2028\u2029\u202ecafé');
 
   expect(sinks[method]).toHaveBeenCalledExactlyOnceWith(
     expect.stringMatching(
