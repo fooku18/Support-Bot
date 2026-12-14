@@ -12,7 +12,7 @@ import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
 import { fixRunSlug } from '../../domain/publication/ci-watch.js';
 import { isChangeEvent } from '../../domain/sandbox/change.js';
-import { routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js';
+import { isHandoffEvent, routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js';
 import {
   isUncertainPublication,
   PUBLICATION_UNCERTAIN_REFUSAL,
@@ -231,8 +231,12 @@ export function createNativeAgentStorage(pool: Pool) {
       Boolean(last) &&
       (last!.startsWith(`model-conversation:${modelHash}:`) ||
         last!.startsWith(`model-conversation:${modelHash}+`));
-    // The route's answer, or the pressed Create MR button, already said what starts.
-    const expected = routedFrom(r.accepted.eventId) !== null || isChangeEvent(r.accepted.eventId);
+    // The route's answer, the plan confirmation or the pressed Create MR button
+    // already said what starts.
+    const expected =
+      routedFrom(r.accepted.eventId) !== null ||
+      isHandoffEvent(r.accepted.eventId) ||
+      isChangeEvent(r.accepted.eventId);
     const restarted =
       !last &&
       Boolean(
