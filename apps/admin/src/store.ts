@@ -192,6 +192,15 @@ export interface Webhook {
   createdAt: number;
 }
 
+function webhookAudit(webhook: Webhook): Record<string, unknown> {
+  return {
+    id: webhook.id,
+    name: webhook.name,
+    instructions: webhook.instructions,
+    creator: webhook.creatorUserId,
+  };
+}
+
 export interface WebhookDelivery {
   id: string;
   body: string;
@@ -220,6 +229,17 @@ export interface Schedule {
   nextRunAt: number;
   createdBy: string;
   createdAt: number;
+}
+
+function scheduleAudit(schedule: Schedule): Record<string, unknown> {
+  return {
+    id: schedule.id,
+    name: schedule.name,
+    instructions: schedule.instructions,
+    cron: schedule.cron,
+    timezone: schedule.timezone,
+    creator: schedule.creatorUserId,
+  };
 }
 
 export interface ScheduleRun {
@@ -695,8 +715,11 @@ export class AdminStore {
   }
 
   async deleteChannel(actor: string, teamId: string, channelId: string): Promise<CompiledDocument> {
+    const detail: Record<string, unknown> = {};
     return (
-      await this.mutate(actor, 'channel.delete', `${teamId}/${channelId}`, {}, async () => {
+      await this.mutate(actor, 'channel.delete', `${teamId}/${channelId}`, detail, async () => {
+        detail.webhooks = (await this.listWebhooks(teamId, channelId)).map(webhookAudit);
+        detail.schedules = (await this.listSchedules(teamId, channelId)).map(scheduleAudit);
         const removed = await this.run(
           'DELETE FROM channels WHERE team_id = ? AND channel_id = ?',
           teamId,
@@ -1066,12 +1089,14 @@ export class AdminStore {
         now,
         now,
       );
-      await this.audit(actor, 'webhook.create', `${input.teamId}/${input.channelId}`, {
-        id,
-        name,
-        creator: input.creatorUserId,
-      });
-      return (await this.webhook(id))!;
+      const webhook = (await this.webhook(id))!;
+      await this.audit(
+        actor,
+        'webhook.create',
+        `${input.teamId}/${input.channelId}`,
+        webhookAudit(webhook),
+      );
+      return webhook;
     });
   }
 
@@ -1113,9 +1138,8 @@ export class AdminStore {
           id,
         );
         await this.audit(actor, 'webhook.update', target, {
-          id,
-          name,
-          instructionsChars: instructions.length,
+          ...webhookAudit((await this.webhook(id))!),
+          previous: webhookAudit(current),
         });
       }
       return (await this.webhook(id))!;
@@ -1127,10 +1151,7 @@ export class AdminStore {
       const current = await this.requireWebhook(teamId, channelId, id);
       await this.run('DELETE FROM channel_webhook_deliveries WHERE webhook_id = ?', id);
       await this.run('DELETE FROM channel_webhooks WHERE id = ?', id);
-      await this.audit(actor, 'webhook.delete', `${teamId}/${channelId}`, {
-        id,
-        name: current.name,
-      });
+      await this.audit(actor, 'webhook.delete', `${teamId}/${channelId}`, webhookAudit(current));
     });
   }
 
@@ -1264,14 +1285,14 @@ export class AdminStore {
         now,
         now,
       );
-      await this.audit(actor, 'schedule.create', `${input.teamId}/${input.channelId}`, {
-        id,
-        name,
-        cron: timing.cron,
-        timezone: timing.timezone,
-        creator: input.creatorUserId,
-      });
-      return this.requireSchedule(input.teamId, input.channelId, id);
+      const schedule = await this.requireSchedule(input.teamId, input.channelId, id);
+      await this.audit(
+        actor,
+        'schedule.create',
+        `${input.teamId}/${input.channelId}`,
+        scheduleAudit(schedule),
+      );
+      return schedule;
     });
   }
 
@@ -1336,12 +1357,8 @@ export class AdminStore {
           id,
         );
         await this.audit(actor, 'schedule.update', target, {
-          id,
-          name,
-          cron: timing.cron,
-          timezone: timing.timezone,
-          instructionsChars: instructions.length,
-          creator,
+          ...scheduleAudit(await this.requireSchedule(teamId, channelId, id)),
+          previous: scheduleAudit(current),
         });
       }
       return this.requireSchedule(teamId, channelId, id);
@@ -1364,10 +1381,7 @@ export class AdminStore {
     await this.transaction(async () => {
       const current = await this.requireSchedule(teamId, channelId, id);
       await this.run('DELETE FROM channel_schedules WHERE id = ?', id);
-      await this.audit(actor, 'schedule.delete', `${teamId}/${channelId}`, {
-        id,
-        name: current.name,
-      });
+      await this.audit(actor, 'schedule.delete', `${teamId}/${channelId}`, scheduleAudit(current));
     });
   }
 

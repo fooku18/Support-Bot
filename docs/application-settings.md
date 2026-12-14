@@ -191,7 +191,10 @@ bot does with a delivery, and when it posts nothing.
   belong to a Slack account in the channel, checked at every add, edit, switch
   and delete; the webhook runs as that account. An administrator enters the
   Slack user ID the webhook runs as, which must be a channel member. Guests see
-  the list only. Every change is in the audit log (`webhook.*`).
+  the list only. Every change is in the audit log (`webhook.*`); adding, editing
+  and deleting record the name, instructions and creator in full (an edit also
+  the state before it), never the secret. Removing the channel records its
+  webhooks and schedules in `channel.delete`.
 - **The URL.** After **Add webhook** the page shows
   `<ADMIN_PUBLIC_URL>/hooks/channel/<id>.<secret>` once. The settings store
   keeps only a SHA-256 hash of the secret. To replace a URL, delete the webhook
@@ -254,7 +257,8 @@ weekday) and an IANA time zone. Runs must be at least one hour apart.
   members whose Slack account is in the channel, checked at every write; the
   schedule runs as that account, or as the Slack user ID an administrator
   enters. Guests see the list only. Every change is in the audit log
-  (`schedule.*`).
+  (`schedule.*`); adding, editing and deleting record the name, instructions,
+  times and creator in full (an edit also the state before it).
 - **Times.** The tab shows each schedule's next run in its time zone. Changing
   the cron fields or the zone moves the next run; a name or instructions edit
   keeps it. **Run now** makes a schedule due at once, so you can see what it

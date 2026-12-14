@@ -599,6 +599,35 @@ describe('channel webhooks and schedules', () => {
     });
   });
 
+  it('keeps the full text of each webhook change in the audit log, without the secret', async () => {
+    const secretHash = 'f'.repeat(64);
+    const created = await store.createWebhook('alice', {
+      teamId: TEAM,
+      channelId: CHANNEL,
+      name: 'Alerts',
+      instructions: 'Summarize.',
+      creatorUserId: MEMBER,
+      secretHash,
+    });
+    await store.updateWebhook('bob', TEAM, CHANNEL, created.id, {
+      name: 'Alerts',
+      instructions: 'List them.',
+    });
+    await store.deleteWebhook('carol', TEAM, CHANNEL, created.id);
+    const entries = (await store.listAudit(10)).filter((row) => row.action.startsWith('webhook.'));
+    const kept = { id: created.id, name: 'Alerts', creator: MEMBER };
+    expect(entries.map((row) => [row.actor, row.action, row.detail])).toEqual([
+      ['carol', 'webhook.delete', { ...kept, instructions: 'List them.' }],
+      [
+        'bob',
+        'webhook.update',
+        { ...kept, instructions: 'List them.', previous: { ...kept, instructions: 'Summarize.' } },
+      ],
+      ['alice', 'webhook.create', { ...kept, instructions: 'Summarize.' }],
+    ]);
+    expect(JSON.stringify(entries)).not.toContain(secretHash);
+  });
+
   it('removes webhooks and their deliveries with the saved channel', async () => {
     const { path } = await added();
     expect((await hook(path)).status).toBe(202);
@@ -907,10 +936,47 @@ describe('channel webhooks and schedules', () => {
       ]);
     });
 
-    it('removes schedules with the saved channel', async () => {
-      await schedule();
+    it('keeps the full text of each schedule change in the audit log', async () => {
+      const editor = 'U0987654321';
+      const created = await schedule();
+      await store.updateSchedule(
+        'bob',
+        TEAM,
+        CHANNEL,
+        created.id,
+        { instructions: 'Post the open alerts.', cron: '0 10 * * *' },
+        editor,
+      );
+      await store.deleteSchedule('carol', TEAM, CHANNEL, created.id);
+      const entries = (await store.listAudit(10)).filter((row) =>
+        row.action.startsWith('schedule.'),
+      );
+      const kept = { id: created.id, name: 'Morning', timezone: 'UTC' };
+      const original = {
+        ...kept,
+        instructions: 'List the open alerts.',
+        cron: '0 9 * * *',
+        creator: MEMBER,
+      };
+      const edited = { ...kept, instructions: 'Post the open alerts.', cron: '0 10 * * *' };
+      expect(entries.map((row) => [row.actor, row.action, row.detail])).toEqual([
+        ['carol', 'schedule.delete', { ...edited, creator: editor }],
+        ['bob', 'schedule.update', { ...edited, creator: editor, previous: original }],
+        ['test', 'schedule.create', original],
+      ]);
+    });
+
+    it('removes schedules with the saved channel and keeps their text in the audit log', async () => {
+      const row = await schedule();
       await store.deleteChannel('test', TEAM, CHANNEL);
       expect(await store.listSchedules(TEAM, CHANNEL)).toEqual([]);
+      expect((await store.listAudit(1))[0]).toMatchObject({
+        action: 'channel.delete',
+        detail: {
+          webhooks: [],
+          schedules: [{ id: row.id, name: 'Morning', instructions: 'List the open alerts.' }],
+        },
+      });
     });
   });
 });
