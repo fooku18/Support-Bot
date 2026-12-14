@@ -60,8 +60,10 @@ type Attempt = Observation | null;
 
 /**
  * Reads the transferable paths of one checkout directory for one walk.
- * Each attempt resolves the path below the pinned checkout and uses the
- * same pinned parent to inspect and read the entry. A file is read through one
+ * Each attempt resolves the path below the pinned checkout, keeping the
+ * parents the previous path pinned where they match (a retry, and a path
+ * that looks gone through them, resolves from the checkout again), and uses
+ * the same pinned parent to inspect and read the entry. A file is read through one
  * descriptor whose inode is the one its lstat found and whose stat is the
  * same before and after the read (at most its size plus one byte is read,
  * so a growing file is noticed at its first extra byte); a path whose type
@@ -70,10 +72,24 @@ type Attempt = Observation | null;
  * parent's) says it does not exist, or a parent is no real directory.
  */
 export class EntryReader {
+  private readonly names: string[] = [];
+  private readonly dirs: Dir[] = [];
+
   constructor(
     private readonly root: Dir,
     private readonly cache: { store: DigestCache; prefix: string } | null,
   ) {}
+
+  close(): void {
+    this.release(0);
+  }
+
+  private release(depth: number): void {
+    while (this.dirs.length > depth) {
+      this.dirs.pop()?.close();
+      this.names.pop();
+    }
+  }
 
   /** The lstat of `full`: null when it is gone; any other failure is `UnreadablePath`. */
   private lstat(full: string, entryPath: string): fs.BigIntStats | null {
@@ -85,21 +101,28 @@ export class EntryReader {
     }
   }
 
-  /** Pins each parent in turn. Only the last descriptor is kept for the observation. */
-  private openParent(parts: string[], entryPath: string): Dir | null {
-    let parent = this.root;
+  /** Pins each parent in turn. */
+  private openParent(
+    parts: string[],
+    entryPath: string,
+    fresh: boolean,
+  ): { dir: Dir; reused: boolean } | null {
+    let shared = 0;
+    if (!fresh)
+      while (shared < this.names.length && this.names[shared] === parts[shared]) shared += 1;
+    this.release(shared);
     try {
-      for (const part of parts) {
-        const next = openChildDir(parent, part);
-        if (parent !== this.root) parent.close();
-        parent = next;
+      for (const part of parts.slice(shared)) {
+        this.dirs.push(openChildDir(this.dirs.at(-1) ?? this.root, part));
+        this.names.push(part);
       }
-      return parent;
     } catch (err) {
-      if (parent !== this.root) parent.close();
+      this.release(0);
+      if (shared > 0) return this.openParent(parts, entryPath, true);
       if (absentError(err) || errorCode(err) === 'ELOOP') return null;
       throw new UnreadablePath(entryPath, err);
     }
+    return { dir: this.dirs.at(-1) ?? this.root, reused: shared > 0 };
   }
 
   /** Git supplies relative paths; descriptor lookups must use single, literal names. */
@@ -115,12 +138,11 @@ export class EntryReader {
   /** Stats a file or link without following links in its parents. */
   stat(entryPath: string): fs.BigIntStats | null {
     const { parts, name } = this.split(entryPath);
-    const parent = this.openParent(parts, entryPath);
-    if (parent === null) return null;
-    try {
-      return this.transferableStat(parent.child(name), entryPath);
-    } finally {
-      if (parent !== this.root) parent.close();
+    for (let fresh = false; ; fresh = true) {
+      const parent = this.openParent(parts, entryPath, fresh);
+      if (parent === null) return null;
+      const stat = this.transferableStat(parent.dir.child(name), entryPath);
+      if (stat !== null || !parent.reused) return stat;
     }
   }
 
@@ -137,20 +159,22 @@ export class EntryReader {
    */
   async observe(entryPath: string, ceiling?: number): Promise<Observation | null> {
     const { parts, name } = this.split(entryPath);
-    for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-      const parent = this.openParent(parts, entryPath);
+    let fresh = false;
+    for (let attempt = 0; attempt < ATTEMPTS;) {
+      const parent = this.openParent(parts, entryPath, fresh);
       if (parent === null) return null;
-      try {
-        const full = parent.child(name);
-        const stat = this.transferableStat(full, entryPath);
-        if (stat === null) return null;
-        const result = stat.isSymbolicLink()
-          ? this.readLink(full, entryPath)
-          : await this.readFile(full, entryPath, stat, ceiling);
-        if (result !== null) return result;
-      } finally {
-        if (parent !== this.root) parent.close();
+      const full = parent.dir.child(name);
+      const stat = this.transferableStat(full, entryPath);
+      fresh = true;
+      if (stat === null) {
+        if (!parent.reused) return null;
+        continue;
       }
+      const result = stat.isSymbolicLink()
+        ? this.readLink(full, entryPath)
+        : await this.readFile(full, entryPath, stat, ceiling);
+      if (result !== null) return result;
+      attempt += 1;
     }
     throw new UnreadablePath(entryPath, 'changed while reading');
   }

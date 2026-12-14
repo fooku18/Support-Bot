@@ -370,9 +370,13 @@ export class Checkouts {
     const pacer = new Pacer();
     const reader = new EntryReader(root.dir, null);
     const obsolete: string[] = [];
-    for (const entryPath of await this.transferable(cwd)) {
-      await pacer.step();
-      if (!incoming.has(entryPath) && reader.stat(entryPath) !== null) obsolete.push(entryPath);
+    try {
+      for (const entryPath of await this.transferable(cwd)) {
+        await pacer.step();
+        if (!incoming.has(entryPath) && reader.stat(entryPath) !== null) obsolete.push(entryPath);
+      }
+    } finally {
+      reader.close();
     }
     const digest = manifestDigest(manifest);
     // Commit first: if git refuses, the checkout is still untouched.
@@ -689,37 +693,41 @@ export class Checkouts {
     const entries: TreeManifestEntry[] = [];
     const unreadable: UnreadablePath[] = [];
     const seen = new Set<string>();
-    for (const entryPath of await this.transferable(dir.proc)) {
-      await pacer.step();
-      let observed: Observation | null;
-      try {
-        observed = await reader.observe(entryPath);
-      } catch (err) {
-        if (!(err instanceof UnreadablePath)) throw err;
-        seen.add(`${prefix}${entryPath}`); // its cached hash stays for when it can be read again
-        unreadable.push(err);
-        continue;
-      }
-      if (observed === null) continue;
-      if (observed.kind === 'symlink') {
+    try {
+      for (const entryPath of await this.transferable(dir.proc)) {
+        await pacer.step();
+        let observed: Observation | null;
+        try {
+          observed = await reader.observe(entryPath);
+        } catch (err) {
+          if (!(err instanceof UnreadablePath)) throw err;
+          seen.add(`${prefix}${entryPath}`); // its cached hash stays for when it can be read again
+          unreadable.push(err);
+          continue;
+        }
+        if (observed === null) continue;
+        if (observed.kind === 'symlink') {
+          entries.push({
+            kind: 'symlink',
+            path: entryPath,
+            mode: '120000',
+            target: observed.target.toString('utf8'),
+            size: observed.target.length,
+            sha256: sha256(observed.target),
+          });
+          continue;
+        }
+        seen.add(`${prefix}${entryPath}`);
         entries.push({
-          kind: 'symlink',
+          kind: 'file',
           path: entryPath,
-          mode: '120000',
-          target: observed.target.toString('utf8'),
-          size: observed.target.length,
-          sha256: sha256(observed.target),
+          mode: observed.executable ? '100755' : '100644',
+          size: observed.size,
+          sha256: observed.sha256,
         });
-        continue;
       }
-      seen.add(`${prefix}${entryPath}`);
-      entries.push({
-        kind: 'file',
-        path: entryPath,
-        mode: observed.executable ? '100755' : '100644',
-        size: observed.size,
-        sha256: observed.sha256,
-      });
+    } finally {
+      reader.close();
     }
     cache.prune(prefix, seen);
     await cache.save();
@@ -877,6 +885,8 @@ export class Checkouts {
       } catch (err) {
         if (err instanceof TransferError) return incomplete(err.message);
         throw err;
+      } finally {
+        reader.close();
       }
     });
   }
