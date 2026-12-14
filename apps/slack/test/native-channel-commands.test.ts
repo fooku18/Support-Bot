@@ -90,7 +90,20 @@ async function setup(env: Record<string, string> = {}) {
             ? { kind: 'configure', grant: 'grant' }
             : { kind: 'receipt' }
           : path.endsWith('/open')
-            ? { session: 'session', model: null, prompt: null, autoReplies: true, keys: ['sonnet'] }
+            ? {
+                session: 'session',
+                channelName: 'general',
+                model: null,
+                effort: null,
+                prompt: null,
+                autoReplies: true,
+                newThreads: false,
+                keys: ['sonnet'],
+                labels: {},
+                efforts: ['low'],
+                inheritedModel: 'sonnet',
+                inheritedEffort: null,
+              }
             : path.endsWith('/claim-receipt')
               ? null
               : {

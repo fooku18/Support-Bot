@@ -112,6 +112,192 @@ describe('channel configuration editor', () => {
     });
   });
 });
+describe('!config summary, effort and coding model', () => {
+  const assignGitlab = async (store: AdminStore) => {
+    const { instance } = await store.createToolInstance('test', 'T1', {
+      kind: 'gitlab',
+      label: 'GitLab',
+      host: 'gitlab.example.com',
+      credential: 'glpat-' + 'x'.repeat(20),
+    });
+    await store.saveChannelForm(
+      'test',
+      'T1',
+      'C1',
+      {
+        fingerprint: (await store.channelSettings('T1', 'C1')).fingerprint,
+        settings: {},
+        kinds: { gitlab: { wanted: instance.id, shown: null } },
+      },
+      ['sonnet', 'opus'],
+    );
+  };
+  it('sums the channel up in one sentence and warns only about tools that do not work', async () => {
+    const { store, commands } = await setup();
+    expect(await commands.summary('T1', 'C1')).toEqual({
+      text: 'In #test I answer mentions and follow-ups. I use no tools and the default model.',
+      warning: null,
+      settingsUrl: 'https://settings.example.com/workspaces/T1/channels/C1/settings',
+    });
+    await assignGitlab(store);
+    await store.setChannelSettings(
+      'test',
+      'T1',
+      'C1',
+      (await store.channelSettings('T1', 'C1')).fingerprint,
+      { model: 'sonnet', codingModel: 'opus', effort: 'high', prompt: 'Be brief.' },
+      ['sonnet', 'opus'],
+    );
+    expect(await commands.summary('T1', 'C1')).toEqual({
+      text: "In #test I answer mentions and follow-ups. I use 1 tool and sonnet at high effort, with opus for code changes, and follow this channel's own instructions.",
+      warning: '1 tool is not working: GitLab',
+      settingsUrl: 'https://settings.example.com/workspaces/T1/channels/C1/settings',
+    });
+  });
+  it('saves effort and one coding model and posts only what changed, never the instructions', async () => {
+    const { store, commands, open } = await setup();
+    expect((await open()).coding).toBeUndefined();
+    await assignGitlab(store);
+    const draft = await open();
+    expect(draft.coding).toEqual({ kind: 'one', value: null, inherited: null });
+    expect(draft.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    await commands.save(
+      draft.session,
+      'T1',
+      'U1',
+      {
+        model: null,
+        effort: 'high',
+        coding: 'opus',
+        part1: 'Secret runbook.',
+        part2: '',
+        autoReplies: true,
+        newThreads: false,
+      },
+      Date.now() + 10000,
+    );
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      effort: 'high',
+      planningModel: 'opus',
+      codingModel: 'opus',
+      prompt: 'Secret runbook.',
+    });
+    const receipt = (await commands.claimReceipt())!.body;
+    expect(receipt).toBe(
+      "U1 changed this channel's settings.\nCoding model: default → opus\nEffort: default → high\nInstructions: set (15 characters)",
+    );
+    await expect(
+      commands.save(
+        (await open()).session,
+        'T1',
+        'U1',
+        {
+          model: null,
+          effort: 'extreme',
+          part1: '',
+          part2: '',
+          autoReplies: true,
+          newThreads: false,
+        },
+        Date.now() + 10000,
+      ),
+    ).rejects.toThrow(/effort/);
+  });
+  it('keeps separate planning and coding models when Slack saves other settings', async () => {
+    const { store, commands, open } = await setup();
+    await assignGitlab(store);
+    await store.setChannelSettings(
+      'test',
+      'T1',
+      'C1',
+      (await store.channelSettings('T1', 'C1')).fingerprint,
+      { planningModel: 'opus', codingModel: 'sonnet' },
+      ['sonnet', 'opus'],
+    );
+    const draft = await open();
+    expect(draft.coding).toEqual({ kind: 'split', planning: 'opus', coding: 'sonnet' });
+    await commands.save(
+      draft.session,
+      'T1',
+      'U1',
+      { model: 'opus', part1: '', part2: '', autoReplies: true, newThreads: false },
+      Date.now() + 10000,
+    );
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      model: 'opus',
+      planningModel: 'opus',
+      codingModel: 'sonnet',
+    });
+  });
+  it('keeps a stored effort when an older form sends none, and splits differing workspace roles', async () => {
+    const { store, commands, open } = await setup();
+    await store.setChannelSettings(
+      'test',
+      'T1',
+      'C1',
+      (await store.channelSettings('T1', 'C1')).fingerprint,
+      { effort: 'high' },
+      ['sonnet', 'opus'],
+    );
+    await commands.save(
+      (await open()).session,
+      'T1',
+      'U1',
+      { model: null, part1: 'Kept.', part2: '', autoReplies: true, newThreads: false },
+      Date.now() + 10000,
+    );
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      effort: 'high',
+      prompt: 'Kept.',
+    });
+    expect((await commands.claimReceipt())!.body).not.toContain('Effort');
+    await assignGitlab(store);
+    await store.setWorkspaceModel(
+      'test',
+      'T1',
+      null,
+      ['sonnet', 'opus'],
+      undefined,
+      'sonnet',
+      'opus',
+    );
+    expect((await open()).coding).toEqual({ kind: 'split', planning: 'opus', coding: 'sonnet' });
+  });
+  it('keeps a one-sided planning override read-only with its run-time coding fallback', async () => {
+    const { store, commands, open } = await setup();
+    await assignGitlab(store);
+    await store.setChannelSettings(
+      'test',
+      'T1',
+      'C1',
+      (await store.channelSettings('T1', 'C1')).fingerprint,
+      { model: 'sonnet', planningModel: 'opus' },
+      ['sonnet', 'opus'],
+    );
+    const draft = await open();
+    expect(draft.coding).toEqual({ kind: 'split', planning: 'opus', coding: 'opus' });
+    await commands.save(
+      draft.session,
+      'T1',
+      'U1',
+      {
+        model: 'sonnet',
+        effort: 'low',
+        part1: '',
+        part2: '',
+        autoReplies: true,
+        newThreads: false,
+      },
+      Date.now() + 10000,
+    );
+    expect(await store.channelSettings('T1', 'C1')).toMatchObject({
+      planningModel: 'opus',
+      codingModel: null,
+      effort: 'low',
+    });
+  });
+});
+
 describe('channel command grammar', () => {
   it('accepts only a trailing Slack app attribution on help questions', () => {
     const suffix = '\n*Sent using* <@UAPP>';
@@ -463,6 +649,9 @@ describe('atomic shared configuration', () => {
       expect(await commands.save(draft.session, 'T1', 'U1', input, Date.now() + 10000)).toEqual(
         saved,
       );
+      await expect(
+        commands.save(draft.session, 'T1', 'U1', { ...input, effort: null }, Date.now() + 10000),
+      ).rejects.toThrow(/already saved/);
       const clear = await open();
       const cleared = await commands.save(
         clear.session,
@@ -473,10 +662,7 @@ describe('atomic shared configuration', () => {
       );
       expect(cleared.changed).toBe(true);
       expect((await store.channelSettings('T1', 'C1')).prompt).toBeNull();
-      expect(await open()).toMatchObject({
-        prompt: null,
-        workspacePrompt: 'Workspace instructions',
-      });
+      expect(await open()).toMatchObject({ prompt: null });
       await expect(
         commands.save(clear.session, 'T1', 'U1', input, Date.now() + 10000),
       ).rejects.toThrow(/already saved/);
@@ -736,7 +922,7 @@ describe('automatic thread replies setting', () => {
     expect(await store.autoReplies('T1', 'C1')).toBe(false);
     // The public receipt names the setting.
     const receipt = await commands.claimReceipt();
-    expect(receipt?.body).toContain('Automatic thread replies: Off');
+    expect(receipt?.body).toContain('When I answer: mentions');
     // Turning it back on stores the explicit choice.
     tick(1000);
     const again = await open();
@@ -785,7 +971,9 @@ describe('answer new threads setting', () => {
       channelId: 'C1',
       newThreads: true,
     });
-    expect((await commands.claimReceipt())?.body).toContain('Answer new threads: On');
+    expect((await commands.claimReceipt())?.body).toContain(
+      'When I answer: mentions, follow-ups and new top-level messages',
+    );
     expect(
       (await store.all("SELECT detail_json FROM audit WHERE action = 'channel.newThreads'")).length,
     ).toBe(1);

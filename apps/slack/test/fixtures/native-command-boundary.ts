@@ -21,7 +21,7 @@ const timeline: Array<{ kind: string; detail?: unknown }> = [];
 interface SlackRequest {
   user: string;
   channel: string;
-  blocks: Array<{ elements: Array<{ value: string }> }>;
+  blocks: Array<{ type: string; elements: Array<{ value: string }> }>;
   view: { private_metadata: string };
 }
 interface Ack {
@@ -105,7 +105,7 @@ async function configure() {
   const button = ephemeral.at(-1)!;
   assert.equal(button.user, 'U1');
   assert.equal(button.channel, 'C1');
-  const grant = button.blocks[0]!.elements[0]!.value;
+  const grant = button.blocks.find((block) => block.type === 'actions')!.elements[0]!.value;
   const opened = views.length;
   await send('interactive', {
     type: 'block_actions',

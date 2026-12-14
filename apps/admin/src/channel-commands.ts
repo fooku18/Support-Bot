@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AdminStore, StoreError } from './store.js';
 import { TOOL_HELP_EXAMPLES, TOOL_KINDS, TOOL_KIND_TITLES } from './generated/tool-kinds.js';
+import { MODEL_EFFORTS } from './generated/model-catalog.js';
 import {
   evaluateAuthorization,
   parseAuthorizationPolicy,
@@ -48,14 +49,37 @@ export const FEEDBACK_MAX_CHARS = 3000;
 export const FEEDBACK_EXPIRED = 'This feedback entry expired; send `!feedback` again.';
 export interface SettingsDraft {
   session: string;
+  channelName: string | null;
   model: string | null;
+  effort: string | null;
   prompt: string | null;
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
   newThreads: boolean;
   keys: readonly string[];
-  workspaceModel: string | null;
-  workspacePrompt: string | null;
+  labels: Readonly<Record<string, string>>;
+  efforts: readonly string[];
+  /** What Inherit runs: the workspace choice, else the deployment default. */
+  inheritedModel: string | null;
+  inheritedEffort: string | null;
+  /**
+   * The coding model, only where the channel can change code (a GitLab tool is
+   * assigned): `split` when the channel has different planning and coding models.
+   */
+  coding?:
+    | { kind: 'one'; value: string | null; inherited: string | null }
+    | { kind: 'split'; planning: string | null; coding: string | null };
+}
+/** The private reply to `!config`: what the channel is set to, read live. */
+export interface SettingsSummary {
+  text: string;
+  warning: string | null;
+  settingsUrl: string | null;
+}
+/** The catalog's display labels and the deployment default model. */
+export interface ModelCatalogView {
+  defaultKey: string | null;
+  labels: Readonly<Record<string, string>>;
 }
 export interface Receipt {
   id: string;
@@ -79,6 +103,16 @@ export function changesChannel(text: unknown, botUserId: string): boolean {
 export function channelToolsUrl(publicUrl: string, team: string, channel: string): string {
   return `${publicUrl}/workspaces/${team}/channels/${channel}/tools`;
 }
+function listed(items: string[]): string {
+  return items.length < 2
+    ? items.join('')
+    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+function instructionsChange(before: string | null, after: string | null): string | null {
+  if (before === after) return null;
+  if (after === null) return 'removed';
+  return `${before === null ? 'set' : 'edited'} (${after.length.toLocaleString('en-US')} characters)`;
+}
 const HELP_COMMANDS =
   'Commands: !config (channel settings), !feedback, !memory (channel notes); in a thread: !mute, !unmute, !restart, !fork <prompt>.';
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -98,7 +132,56 @@ export class ChannelCommands {
     private readonly models: () => readonly string[] | null,
     private readonly now = Date.now,
     private readonly publicUrl = '',
+    private readonly catalog: () => ModelCatalogView = () => ({ defaultKey: null, labels: {} }),
   ) {}
+  private label(key: string | null): string {
+    const { defaultKey, labels } = this.catalog();
+    const effective = key ?? defaultKey;
+    return effective === null ? 'the default model' : (labels[effective] ?? effective);
+  }
+  /** The `!config` reply's sentence and warning, from the compiled document. */
+  async summary(team: string, channel: string): Promise<SettingsSummary> {
+    const row = (await this.store.currentDocument())?.toolAssignments.find(
+      (a) => a.teamId === team && a.channelId === channel,
+    );
+    const settingsUrl = this.publicUrl
+      ? `${this.publicUrl}/workspaces/${team}/channels/${channel}/settings`
+      : null;
+    if (!row) return { text: 'This channel has no settings yet.', warning: null, settingsUrl };
+    const when = listed([
+      'mentions',
+      ...(row.autoReplies ? ['follow-ups'] : []),
+      ...(row.newThreads ? ['new top-level messages'] : []),
+    ]);
+    const servers = row.mcpServers ?? [];
+    const count = row.tools.length + servers.length;
+    const tools = count === 0 ? 'no tools' : count === 1 ? '1 tool' : `${count} tools`;
+    const effort = row.effort === null ? '' : ` at ${row.effort} effort`;
+    const coding = row.codingModelKey ?? row.planningModelKey ?? null;
+    const code =
+      row.tools.some((tool) => tool.kind === 'gitlab') && coding !== null && coding !== row.modelKey
+        ? `, with ${this.label(coding)} for code changes`
+        : '';
+    const instructions =
+      row.systemPrompt !== null
+        ? "this channel's own instructions"
+        : row.workspacePrompt !== null
+          ? 'the workspace instructions'
+          : null;
+    const where = row.channelName === null ? 'Here' : `In #${row.channelName}`;
+    const text = `${where} I answer ${when}. I use ${tools} and ${this.label(row.modelKey)}${effort}${code}${
+      instructions === null ? '.' : `, and follow ${instructions}.`
+    }`;
+    const broken = [
+      ...row.tools.filter((tool) => !tool.ready).map((tool) => TOOL_KIND_TITLES[tool.kind]),
+      ...servers.filter((server) => !server.ready).map((server) => server.label),
+    ];
+    const warning =
+      broken.length === 0
+        ? null
+        : `${broken.length === 1 ? '1 tool is' : `${broken.length} tools are`} not working: ${broken.join(', ')}`;
+    return { text, warning, settingsUrl };
+  }
   private async get(sql: string, ...params: Array<string | number>): Promise<Row | undefined> {
     return (await this.store.get(sql, ...params)) as Row | undefined;
   }
@@ -565,15 +648,52 @@ export class ChannelCommands {
         this.now() + 60 * 60000,
         settings.fingerprint,
       );
+      const { defaultKey, labels } = this.catalog();
+      const workspaceModel = (await this.store.modelAssignment(team, null)) ?? defaultKey;
+      const gitlab = (await this.store.currentDocument())?.toolAssignments
+        .find((a) => a.teamId === team && a.channelId === channel)
+        ?.tools.some((tool) => tool.kind === 'gitlab');
+      const answer = settings.model ?? workspaceModel;
+      const workspacePlanning = await this.store.modelAssignment(
+        team,
+        null,
+        'planning_model_assignments',
+      );
+      const workspaceCoding = await this.store.modelAssignment(
+        team,
+        null,
+        'coding_model_assignments',
+      );
+      const planningKey = settings.planningModel ?? workspacePlanning;
+      const codingKey = settings.codingModel ?? workspaceCoding;
+      const planning = planningKey ?? codingKey ?? answer;
+      const effective = codingKey ?? planningKey ?? answer;
+      // One select only while both roles resolve alike from the same source;
+      // otherwise one label would misname a role, or a save overwrite one.
+      const coding: SettingsDraft['coding'] = !gitlab
+        ? undefined
+        : settings.planningModel === settings.codingModel &&
+            (settings.codingModel !== null || planning === effective)
+          ? {
+              kind: 'one',
+              value: settings.codingModel,
+              inherited: workspaceCoding ?? workspacePlanning ?? answer,
+            }
+          : { kind: 'split', planning, coding: effective };
       return {
         session,
+        channelName: (await this.store.channel(team, channel))?.name || null,
         model: settings.model,
+        effort: settings.effort,
         prompt: settings.prompt,
         autoReplies: settings.autoReplies,
         newThreads: settings.newThreads,
         keys: this.models() ?? [],
-        workspaceModel: await this.store.modelAssignment(team, null),
-        workspacePrompt: await this.store.promptAssignment(team, null),
+        labels,
+        efforts: MODEL_EFFORTS,
+        inheritedModel: workspaceModel,
+        inheritedEffort: await this.store.effortAssignment(team, null),
+        ...(coding ? { coding } : {}),
       };
     });
   }
@@ -583,6 +703,8 @@ export class ChannelCommands {
     actor: string,
     input: {
       model: unknown;
+      effort?: unknown;
+      coding?: unknown;
       part1: unknown;
       part2: unknown;
       autoReplies: unknown;
@@ -620,7 +742,27 @@ export class ChannelCommands {
       if (typeof input.newThreads !== 'boolean')
         throw new StoreError('Answer new threads must be on or off.');
       const newThreads = input.newThreads;
-      const payloadHash = hash(JSON.stringify([input.model, prompt, autoReplies, newThreads]));
+      // A form without the effort field (opened before it existed) keeps the stored effort.
+      const effort = input.effort as string | null | undefined;
+      if (
+        effort !== undefined &&
+        effort !== null &&
+        !(MODEL_EFFORTS as readonly unknown[]).includes(effort)
+      )
+        throw new StoreError('Choose an effort or the workspace default.');
+      if (input.coding !== undefined && input.coding !== null && typeof input.coding !== 'string')
+        throw new StoreError('Choose a coding model or the default.');
+      const coding = input.coding as string | null | undefined;
+      const payloadHash = hash(
+        JSON.stringify([
+          input.model,
+          prompt,
+          autoReplies,
+          newThreads,
+          effort === undefined ? 'unset' : effort,
+          coding === undefined ? 'unset' : coding,
+        ]),
+      );
       if (session.result_json !== null) {
         if (session.payload_hash !== payloadHash)
           throw new StoreError('This form already saved; reopen for another edit.', 409);
@@ -634,12 +776,20 @@ export class ChannelCommands {
           'Save deadline expired; outcome unknown. Check the public receipt or retry this form.',
           503,
         );
+      const before = await this.store.channelSettings(team, channel);
       const result = await this.store.setChannelSettings(
         `slack:${team}/${actor}`,
         team,
         channel,
         session.fingerprint,
-        { model: input.model as string | null, prompt, autoReplies, newThreads },
+        {
+          model: input.model as string | null,
+          effort,
+          prompt,
+          autoReplies,
+          newThreads,
+          ...(coding === undefined ? {} : { planningModel: coding, codingModel: coding }),
+        },
         this.models(),
       );
       const outcome = { changed: result.changed, configVersion: result.document.version };
@@ -649,14 +799,42 @@ export class ChannelCommands {
         JSON.stringify(outcome),
         sessionId,
       );
-      if (result.changed)
+      if (result.changed) {
+        const inherit = (key: string | null) => (key === null ? 'default' : this.label(key));
+        const changes = [
+          ...(before.autoReplies !== autoReplies || before.newThreads !== newThreads
+            ? [
+                `When I answer: ${listed([
+                  'mentions',
+                  ...(autoReplies ? ['follow-ups'] : []),
+                  ...(newThreads ? ['new top-level messages'] : []),
+                ])}`,
+              ]
+            : []),
+          ...(before.model !== input.model
+            ? [`Model: ${inherit(before.model)} → ${inherit(input.model as string | null)}`]
+            : []),
+          ...(coding !== undefined &&
+          (before.codingModel !== coding || before.planningModel !== coding)
+            ? [
+                `Coding model: ${inherit(before.codingModel ?? before.planningModel)} → ${inherit(coding)}`,
+              ]
+            : []),
+          ...(effort !== undefined && before.effort !== effort
+            ? [`Effort: ${before.effort ?? 'default'} → ${effort ?? 'default'}`]
+            : []),
+          ...(instructionsChange(before.prompt, prompt) === null
+            ? []
+            : [`Instructions: ${instructionsChange(before.prompt, prompt)}`]),
+        ];
         await this.receipts(
           sessionId,
           team,
           channel,
           String(session.thread_ts),
-          `${actor} saved channel settings.\nModel: ${input.model ?? `Inherit (${(await this.store.modelAssignment(team, null)) ?? 'deployment default'})`}\nAutomatic thread replies: ${(await this.store.autoReplies(team, channel)) ? 'On' : 'Off'}\nAnswer new threads: ${newThreads ? 'On' : 'Off'}\nPrompt: ${prompt === null ? 'Inherit' : `Override\n${prompt}`}`,
+          [`${actor} changed this channel's settings.`, ...changes].join('\n'),
         );
+      }
       if (deadline <= this.now())
         throw new StoreError('Save deadline expired; retry this form.', 503);
       return outcome;
