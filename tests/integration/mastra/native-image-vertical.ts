@@ -472,9 +472,13 @@ const port = (server.address() as any).port,
   peer = `http://127.0.0.1:${port}`;
 const appPort = 9879,
   adapterPort = 9881;
-// The agent runs no script: its image sets no --no-node-snapshot.
-assert.equal(process.env.NODE_OPTIONS, undefined, 'image NODE_OPTIONS');
+// The current agent runs no script: its image sets no --no-node-snapshot. An
+// older image (previous-reader) still sets it, and its agent refuses to start
+// without it, so that phase keeps the image's NODE_OPTIONS.
+const previousImage = phase === 'previous-reader';
+if (!previousImage) assert.equal(process.env.NODE_OPTIONS, undefined, 'image NODE_OPTIONS');
 const baseEnv: Record<string, string> = {
+  ...(previousImage && process.env.NODE_OPTIONS ? { NODE_OPTIONS: process.env.NODE_OPTIONS } : {}),
   SERVICE_TOKEN: secret,
   ADMIN_URL: peer,
   ADMIN_INTERNAL_TOKEN: secret,

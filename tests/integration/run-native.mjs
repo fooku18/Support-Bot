@@ -862,6 +862,27 @@ function imageCodeMode() {
     workerImage,
   );
   try {
+    // The probe's first health read has no retry: wait until the worker
+    // answers /healthz inside its container (as the Compose health check
+    // does), for at most 30 s.
+    const ready = Date.now() + 30000;
+    for (;;) {
+      const health = spawnSync(
+        'docker',
+        [
+          'exec',
+          worker,
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:9885/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ],
+        { encoding: 'utf8', timeout: 10000 },
+      );
+      if (health.status === 0) break;
+      if (Date.now() > ready)
+        throw new Error('the code-mode worker did not answer /healthz in 30 s');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
     // The probe exits 1 when its latency target fails too; that target is
     // measured on the deployment, so only its report is checked here.
     const probe = spawnSync(
