@@ -1873,7 +1873,8 @@ export function createApp(deps: AppDeps): AdminApp {
           requireEditor(channelId, 'manage skills').then(
             () => true,
             (err: unknown) => {
-              if (err instanceof HttpError) return false;
+              if (err instanceof HttpError && (err.status === 401 || err.status === 403))
+                return false;
               throw err;
             },
           );
