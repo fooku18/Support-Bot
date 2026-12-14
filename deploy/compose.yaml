@@ -40,7 +40,9 @@ services:
       adapter: { condition: service_started }
       admin: { condition: service_healthy }
       native-cli-runtime: { condition: service_healthy }
-      code-mode: { condition: service_healthy }
+      # Optional: without a healthy worker the agent starts with Code Mode
+      # unavailable and the read tools still work directly (KAU-321 D4).
+      code-mode: { condition: service_healthy, required: false }
     environment:
       NATIVE_OUTPUT_TOKENS_ANSWER: ${NATIVE_OUTPUT_TOKENS_ANSWER:-32000}
       NATIVE_OUTPUT_TOKENS_EXPLORE: ${NATIVE_OUTPUT_TOKENS_EXPLORE:-32000}

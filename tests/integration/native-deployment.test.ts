@@ -588,8 +588,10 @@ describe('native deployment conversion', () => {
       expect(worker[field], field).toBeUndefined();
     expect(JSON.stringify(worker.healthcheck.test)).toContain('/healthz');
     expect(c.services['native-answer'].environment.CODE_MODE_URL).toBe('http://code-mode:9885');
+    // A failed or unhealthy worker never blocks the agent's start (D4).
     expect(c.services['native-answer'].depends_on['code-mode']).toEqual({
       condition: 'service_healthy',
+      required: false,
     });
     expect(members('mcp-admin')).toEqual(['admin', 'mcp-egress']);
     expect(Object.keys(c.services['mcp-egress'].networks).sort()).toEqual([
