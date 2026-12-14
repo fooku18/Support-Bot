@@ -157,7 +157,7 @@ describe('flattenMessageContent', () => {
     const url = 'https://example.slack.com/archives/C0123456789/p1700000000000100';
     expect(
       flattenMessageContent({
-        text: '<@U0LUMI> investigate',
+        text: '<@U0ASSIST> investigate',
         attachments: [
           {
             is_share: true,
@@ -194,7 +194,7 @@ describe('flattenMessageContent', () => {
       }),
     ).toBe(
       [
-        '<@U0LUMI> investigate',
+        '<@U0ASSIST> investigate',
         `Forwarded message from Incident Bot (${url}):`,
         'Replicas are lagging & *main* is under load',
         'Posted in #alerts',
