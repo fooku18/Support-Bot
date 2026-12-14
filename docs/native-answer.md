@@ -608,8 +608,9 @@ network. Credentials remain in the tool runtime, outside model memory.
 
 ## Attachments
 
-The shared agent accepts UTF-8 text (`text/*`, JSON, XML and YAML), PDF and
-PNG/JPEG/WebP inputs within the [Slack input limits](slack-files.md#limits).
+The shared agent accepts UTF-8 text (`text/*`, JSON, XML and YAML), PDF,
+PNG/JPEG/WebP and MP4/QuickTime/WebM video inputs within the
+[Slack input limits](slack-files.md#limits).
 Text goes to the provider as `text/plain` without a leading byte order mark;
 the receipt keeps the original bytes' hash. A PDF goes inline as a base64
 `application/pdf` file part on the `anthropic`, `vertex-claude` and
@@ -623,9 +624,19 @@ file as unparsable. The context
 budget counts a PDF at 3,000 tokens a page. The provider request gate admits only that
 inline form, never a PDF URL or remote file. Anything else, and a PDF on the
 `openai` route, is skipped and named to the model, never refused.
-Mastra Memory retains the bytes sent and their provenance. Current source,
-requester, channel sharing and byte checks apply before delivery, result reads
-and inspection. During a run they apply before provider and tool dispatch at
+A video is described once at acquisition by the `web_fetch` page reader
+(`NATIVE_WEB_FETCH_*`): the video goes inline to the reader model with fixed
+instructions and no tools or request text, with the reader's retries and a
+90-second limit, and the description is capped at 12,000 characters. The
+answering model, on any route, gets one text part with the provenance and the
+description framed as untrusted data. Selection reserves 4,000 tokens for a
+video and returns what its description does not use. Without the reader, or
+when it fails, times out or answers nothing, the video is skipped. The receipt
+keeps the video bytes' hash, so the input checks stay the same. Reader
+requests are not in the cost ledger.
+Mastra Memory retains the bytes sent, or a video's description, and their
+provenance. Current source, requester, channel sharing and byte checks apply
+before delivery, result reads and inspection. During a run they apply before provider and tool dispatch at
 most once a minute, since each one walks the thread and downloads every input
 again; authorization and channel policy are still checked at every dispatch.
 Read-only Slack authority calls honor a definite bounded

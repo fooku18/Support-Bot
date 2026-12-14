@@ -102,9 +102,10 @@ deleted or loses authorization, access to the retained conversation and its
 results is refused. Older threads with an acquisition record that cannot
 establish which files were shown require a fresh thread.
 
-The model gets the name of each attachment left out (a video, an encrypted
-PDF, an image over 3.5 MB, unreadable bytes, an author who may not use the bot,
-or anything past the limits) and says so when it matters.
+The model gets the name of each attachment left out (audio, a video that
+could not be described, an encrypted PDF, an image over 3.5 MB, unreadable
+bytes, an author who may not use the bot, or anything past the limits) and
+says so when it matters.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
