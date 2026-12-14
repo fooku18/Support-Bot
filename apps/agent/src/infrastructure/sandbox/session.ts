@@ -64,7 +64,7 @@ import {
   sandboxWorkspaceEstablished,
 } from '../../domain/sandbox/workspace-records.js';
 import type { StageLogger } from '../logger.js';
-import type { WorkspacePaths } from '../storage/workspace-paths.js';
+import type { WorkspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import {
   DaemonClient,
   DaemonError,

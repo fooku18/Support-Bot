@@ -19,7 +19,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from './workspace-paths.js';
 import { CheckoutError } from '../publication/checkouts.js';
 import { createRecordFile, sandboxWorkspaceEstablished } from './workspace-records.js';
 

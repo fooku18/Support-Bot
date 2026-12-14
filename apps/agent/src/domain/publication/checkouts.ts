@@ -58,7 +58,7 @@ import {
   manifestDigest,
   type TransferPolicy,
 } from '../../../../tree-transfer/src/transfer.js';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from '../sandbox/workspace-paths.js';
 import { createRecordFile, sandboxWorkspaceEstablished } from '../sandbox/workspace-records.js';
 
 export const CHECKOUTS_STATE_VERSION = 3;

@@ -12,7 +12,7 @@ import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
 import { CHANGE_OFFER } from '../../src/domain/sandbox/change.js';
 import { recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { request, RUN, setupSandboxService } from './sandbox-service-fixture.js';
 
 const none = { rows: [], rowCount: 0 };

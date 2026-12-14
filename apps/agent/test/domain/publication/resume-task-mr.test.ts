@@ -27,7 +27,7 @@ import {
   writeIntent,
   type PublicationIntent,
 } from '../../../src/domain/publication/publisher.js';
-import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
 import { trustedRuntimeRead } from '../../integrations/helpers/gitlab.js';
 
 const WORKSPACE = '0123456789abcdef'.repeat(4);

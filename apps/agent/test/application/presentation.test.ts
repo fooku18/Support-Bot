@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { digest } from '../../src/application/agent-support.js';
 import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 import { describe, expect, it, vi } from 'vitest';
 import {

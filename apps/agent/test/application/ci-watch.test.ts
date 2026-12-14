@@ -54,7 +54,7 @@ import {
   markWorkspaceUsed,
   sweepWorkspaces,
 } from '../../src/infrastructure/storage/workspace-retention.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import type { MergeRequestInputs } from '../../src/domain/publication/mr-status.js';
 import { MergeRequestStatus } from '../../src/application/bindings/mr-status.js';
 import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';

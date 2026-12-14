@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from './workspace-paths.js';
 
 export interface RouteHandoff {
   version: 1;

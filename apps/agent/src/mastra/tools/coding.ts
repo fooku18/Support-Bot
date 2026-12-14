@@ -16,10 +16,7 @@ import type { ToolsInput } from '@mastra/core/agent';
 import { z } from 'zod';
 import { SANDBOX_GREP_MAX_CONTEXT_LINES } from '../../../../sandbox/src/protocol.js';
 import { CheckoutManager, withCheckoutsLock } from '../../domain/publication/checkouts.js';
-import {
-  workspacePaths,
-  type WorkspacePaths,
-} from '../../infrastructure/storage/workspace-paths.js';
+import { workspacePaths, type WorkspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import { markWorkspaceUsed } from '../../infrastructure/storage/workspace-retention.js';
 import type { CodingContext } from '../../application/bindings/coding.js';
 

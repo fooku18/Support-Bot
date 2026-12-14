@@ -151,6 +151,14 @@ function channelGitlab(
   ).gitlab;
 }
 
+function sameGitlab(
+  pinned: { instanceId?: string; host?: string } | null,
+  instanceId: string,
+  host: string,
+): boolean {
+  return !!pinned && pinned.instanceId === instanceId && pinned.host?.trim().toLowerCase() === host;
+}
+
 /**
  * One typed GitLab operation through the CLI runtime, which owns the
  * credential, for the pinned instance. `check` runs before a read is sent
@@ -250,7 +258,7 @@ export function assignedGitlab(
       assignment.channelId,
     );
     if (pinned === null) throw new Error('the channel has no ready GitLab assignment');
-    if (pinned.instanceId !== assignment.instanceId || pinned.host.trim().toLowerCase() !== host)
+    if (!sameGitlab(pinned, assignment.instanceId, host))
       throw new Error("the channel's GitLab assignment changed since the publication");
     const check = () => checkGitlabRuntime(options, pinned, assignment.teamId);
     await check();
@@ -327,14 +335,12 @@ export function nativeCoding(options: {
     instanceId: string,
     host: string,
     cfg?: CoordinatorConfig,
-  ) => {
-    const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
-    return (
-      pinned !== null &&
-      pinned.instanceId === instanceId &&
-      pinned.host.trim().toLowerCase() === host
+  ) =>
+    sameGitlab(
+      channelGitlab(cfg ?? (await options.configuration()), teamId, channelId),
+      instanceId,
+      host,
     );
-  };
   /** The same assignment as configured: an instance that is not ready keeps it. */
   const assignment = async (
     teamId: string,
@@ -344,10 +350,7 @@ export function nativeCoding(options: {
   ): Promise<GitlabAssignmentState> => {
     const { tools } = coordinatorRunConfiguration(await options.configuration(), teamId, channelId);
     const assigned = tools.find(
-      (tool) =>
-        tool.kind === 'gitlab' &&
-        tool.instanceId === instanceId &&
-        tool.host?.trim().toLowerCase() === host,
+      (tool) => tool.kind === 'gitlab' && sameGitlab(tool, instanceId, host),
     );
     return assigned ? (assigned.ready ? 'ready' : 'unready') : 'lost';
   };
@@ -401,12 +404,7 @@ export function nativeCoding(options: {
           // A watch whose end is saved serves no fix run any more.
           if (!watched || watched.ended) return false;
           const { teamId, channelId, instanceId } = watched.assignment;
-          const pinned = channelGitlab(cfg ?? (await options.configuration()), teamId, channelId);
-          return (
-            pinned !== null &&
-            pinned.instanceId === instanceId &&
-            pinned.host.trim().toLowerCase() === watched.host
-          );
+          return holds(teamId, channelId, instanceId, watched.host, cfg);
         },
       }
     : undefined;

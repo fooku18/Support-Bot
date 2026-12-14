@@ -23,7 +23,7 @@ import {
 } from '../infrastructure/sandbox/kube-client.js';
 import { hasLiveWatch } from '../domain/publication/ci-watch.js';
 import { KubernetesPodsProvider } from '../infrastructure/sandbox/kubernetes-pods.js';
-import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../domain/sandbox/workspace-paths.js';
 import { SandboxRecordStore } from '../infrastructure/sandbox/records.js';
 import { StaticSandboxProvider } from '../infrastructure/sandbox/static-provider.js';
 import {

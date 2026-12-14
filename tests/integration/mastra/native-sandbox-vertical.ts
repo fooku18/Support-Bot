@@ -80,7 +80,7 @@ import { crashPublishers, assertPublicationNotices } from './publication-crash.j
 import { publicationFooter } from '../../../apps/agent/src/integrations/gitlab/mr-bot-section.js';
 import { interruptedPublications } from '../../../apps/agent/src/domain/publication/publication-phases.js';
 import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
-import { workspacePaths } from '../../../apps/agent/src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../apps/agent/src/domain/sandbox/workspace-paths.js';
 import {
   createSandboxProvider,
   sandboxConfiguration,

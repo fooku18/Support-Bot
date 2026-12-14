@@ -14,7 +14,7 @@ import {
   readRunStoreState,
   updateRunStoreState,
 } from '../../../src/infrastructure/sandbox/session-state.js';
-import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
 
 const roots: string[] = [];
 afterEach(() => {

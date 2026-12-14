@@ -26,7 +26,7 @@ import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-o
 import { GitlabAnswerTooLarge } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { CHECKOUTS_STATE_VERSION } from '../../src/domain/publication/checkouts.js';
 import { createGitDependencyRecords } from '../../src/domain/sandbox/git-dependencies.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { MENTION_REPLY_ATTEMPTS } from '../../src/infrastructure/storage/gitlab-mentions.js';
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { AnswerNotSent } from '../../src/application/agent-delivery.js';

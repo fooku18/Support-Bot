@@ -44,6 +44,7 @@ import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-re
 import { DISCUSSION_PAGE, DISCUSSION_PAGES, readDiscussionPage } from './gitlab-mentions.js';
 import type { MergeRequestStatusHooks } from './mr-status.js';
 import type { AssignedGitlab } from './task-completion.js';
+import { message, named, ownUser, positive, type GitlabUser } from './support.js';
 
 /** Rows with digests on that one digest pass settles. */
 const DIGEST_ROWS_PER_PASS = 50;
@@ -61,21 +62,8 @@ export interface MergeRequestDigestHooks extends Pick<
 
 type Db = Pick<Pool, 'query'>;
 
-const message = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).slice(0, 200);
-const named = (mr: MergeRequestKey) => `mr=${mr.projectId}!${mr.mrIid}`;
-const positive = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const digestKey = (mr: MergeRequestKey, state: MrDigestState, part: string) =>
   `mr-digest:${mr.host}:${mr.projectId}:${mr.mrIid}:${state.optedInAt}:${part}`;
-
-function ok(result: GitlabNormalizedResult, what: string): unknown {
-  if (!result.ok)
-    throw new Error(
-      `${what}: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}`,
-    );
-  return result.data;
-}
 
 /** A discussion of GitLab's answer with its well-formed notes, or null. */
 function discussionOf(value: unknown): Discussion | null {
@@ -98,7 +86,7 @@ function discussionOf(value: unknown): Discussion | null {
 export class MergeRequestDigests {
   private readonly now: () => number;
   /** The token's own user per instance (`GET /user`), read once. */
-  private readonly ownUser = new Map<string, { id: number; username: string }>();
+  private readonly ownUser = new Map<string, GitlabUser>();
   /** The last row the digest pass took; the next pass starts after it. */
   private passed: MergeRequestKey | null = null;
 
@@ -288,21 +276,12 @@ export class MergeRequestDigests {
     this.options.log.info(`mr digest sent ${named(row)} comments=${sent.length + state.more}`);
   }
 
-  private async own(
+  private own(
     row: MergeRequestRow,
     call: (operation: string, args: Record<string, unknown>) => Promise<GitlabNormalizedResult>,
-  ): Promise<{ id: number; username: string }> {
-    const key = `${row.host}:${row.assignmentId}`;
-    const known = this.ownUser.get(key);
-    if (known !== undefined) return known;
-    const data = ok(await call('get_current_user', {}), "the token's user could not be read") as {
-      id?: unknown;
-      username?: unknown;
-    };
-    if (!positive(data.id) || typeof data.username !== 'string' || !data.username)
-      throw new Error("GitLab answered no ID or username for the token's user");
-    const user = { id: data.id, username: data.username };
-    this.ownUser.set(key, user);
-    return user;
+  ): Promise<GitlabUser> {
+    return ownUser(this.ownUser, `${row.host}:${row.assignmentId}`, () =>
+      call('get_current_user', {}),
+    );
   }
 }

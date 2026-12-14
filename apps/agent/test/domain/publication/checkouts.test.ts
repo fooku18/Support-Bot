@@ -24,7 +24,7 @@ import { identityFromProject } from '../../../src/domain/publication/gitlab-poli
 import {
   workspacePaths,
   type WorkspacePaths,
-} from '../../../src/infrastructure/storage/workspace-paths.js';
+} from '../../../src/domain/sandbox/workspace-paths.js';
 import { createStageLogger } from '../../../src/infrastructure/logger.js';
 import { fakeGitlab, git, makeRemote } from './gitlab-fixtures.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';

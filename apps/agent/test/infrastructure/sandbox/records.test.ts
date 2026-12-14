@@ -12,7 +12,7 @@ import {
   WorkspaceLocks,
   workspace16,
 } from '../../../src/infrastructure/sandbox/records.js';
-import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
 import {
   markWorkspaceUsed,
   sweepWorkspaces,

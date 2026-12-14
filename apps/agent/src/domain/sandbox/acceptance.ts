@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import { readPlanConfirmation } from './plan.js';
 import { findCheckout, type CheckoutRecord } from '../publication/checkouts.js';
 import path from 'node:path';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from './workspace-paths.js';
 
 export const ACCEPTANCE_INTERFACES = ['browser', 'api', 'worker', 'cli', 'library'] as const;
 export type AcceptanceInterface = (typeof ACCEPTANCE_INTERFACES)[number];

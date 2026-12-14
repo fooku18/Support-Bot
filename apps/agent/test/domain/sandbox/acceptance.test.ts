@@ -21,7 +21,7 @@ import {
   type AcceptanceRun,
 } from '../../../src/domain/sandbox/acceptance.js';
 import { recordPlanConfirmation } from '../../../src/domain/sandbox/plan.js';
-import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
 
 const dirs: string[] = [];
 afterEach(() => {

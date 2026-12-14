@@ -758,7 +758,7 @@ export async function cloneApprovedProject(
     undefined,
     options.signal,
   );
-  await checkApprovedTreeSize(checkoutDir, baseTree, local, timeoutMs, options.signal);
+  await checkTreeBudget(checkoutDir, baseTree, local, timeoutMs, CHECKOUT_BUDGET, options.signal);
   await git(
     ['checkout', '-qb', taskBranch, baseCommit],
     checkoutDir,
@@ -770,11 +770,33 @@ export async function cloneApprovedProject(
   return { baseCommit, baseTree };
 }
 
-async function checkApprovedTreeSize(
+interface TreeBudgetText {
+  entries: (limit: number) => string;
+  size: string;
+  file: (limit: number) => string;
+  total: (limit: number) => string;
+}
+
+const CHECKOUT_BUDGET: TreeBudgetText = {
+  entries: (limit) => `checkout exceeds the tree entry limit (${limit})`,
+  size: 'Git did not report a valid checkout blob size',
+  file: (limit) => `checkout exceeds the per-file limit (${limit} bytes)`,
+  total: (limit) => `checkout exceeds the expanded tree limit (${limit} bytes)`,
+};
+
+const TASK_BRANCH_BUDGET: TreeBudgetText = {
+  entries: (limit) => `task branch tree exceeds the entry-count bound (${limit})`,
+  size: 'could not determine a task branch blob size',
+  file: (limit) => `task branch blob exceeds the per-file byte bound (${limit})`,
+  total: (limit) => `task branch tree exceeds the total byte bound (${limit})`,
+};
+
+async function checkTreeBudget(
   dir: string,
   tree: string,
   env: Record<string, string>,
   timeoutMs: number,
+  text: TreeBudgetText,
   signal?: AbortSignal,
 ): Promise<void> {
   const { maxFiles, maxFileBytes, maxTotalBytes } = SANDBOX_TREE_POLICY;
@@ -787,24 +809,14 @@ async function checkApprovedTreeSize(
     dir,
     env,
     (record) => {
-      if (++entries > maxFiles)
-        throw new PublisherError(`checkout exceeds the tree entry limit (${maxFiles})`, true);
+      if (++entries > maxFiles) throw new PublisherError(text.entries(maxFiles), true);
       if (record === 'tree -' || record === 'commit -') return;
       const match = /^blob (\d+)$/.exec(record);
       const size = Number(match?.[1]);
-      if (!Number.isSafeInteger(size))
-        throw new PublisherError('Git did not report a valid checkout blob size', true);
-      if (size > maxFileBytes)
-        throw new PublisherError(
-          `checkout exceeds the per-file limit (${maxFileBytes} bytes)`,
-          true,
-        );
+      if (!Number.isSafeInteger(size)) throw new PublisherError(text.size, true);
+      if (size > maxFileBytes) throw new PublisherError(text.file(maxFileBytes), true);
       bytes += size;
-      if (bytes > maxTotalBytes)
-        throw new PublisherError(
-          `checkout exceeds the expanded tree limit (${maxTotalBytes} bytes)`,
-          true,
-        );
+      if (bytes > maxTotalBytes) throw new PublisherError(text.total(maxTotalBytes), true);
     },
     timeoutMs,
     signal,
@@ -858,43 +870,7 @@ export async function cloneTaskBranch(
   );
   if (head !== options.expectedHead)
     throw new PublisherError('the task branch moved while it was cloned; try again', true);
-  // Budget each path, not each object: Git can store a blob or subtree once
-  // even if checkout will write it at many paths. Include directories and
-  // gitlinks in the entry budget, since checkout can create those too.
-  let entries = 0;
-  let bytes = 0;
-  const { maxFiles, maxFileBytes, maxTotalBytes } = SANDBOX_TREE_POLICY;
-  await gitRecords(
-    ['ls-tree', '-rltz', '--full-tree', head],
-    checkoutDir,
-    local,
-    (record) => {
-      if (++entries > maxFiles)
-        throw new PublisherError(
-          `task branch tree exceeds the entry-count bound (${maxFiles})`,
-          true,
-        );
-      const tab = record.indexOf('\t');
-      const [, type, , size] = record.slice(0, tab).split(/ +/);
-      if (type === 'tree' || type === 'commit') return;
-      if (type !== 'blob' || size === undefined || !/^\d+$/.test(size))
-        throw new PublisherError('could not determine a task branch blob size', true);
-      const length = Number(size);
-      if (length > maxFileBytes)
-        throw new PublisherError(
-          `task branch blob exceeds the per-file byte bound (${maxFileBytes})`,
-          true,
-        );
-      bytes += length;
-      if (bytes > maxTotalBytes)
-        throw new PublisherError(
-          `task branch tree exceeds the total byte bound (${maxTotalBytes})`,
-          true,
-        );
-    },
-    timeoutMs,
-    options.signal,
-  );
+  await checkTreeBudget(checkoutDir, head, local, timeoutMs, TASK_BRANCH_BUDGET, options.signal);
   const target = `refs/remotes/origin/${identity.targetBranch}`;
   await git(
     ['fetch', '--no-tags', remote.url, `+refs/heads/${identity.targetBranch}:${target}`],

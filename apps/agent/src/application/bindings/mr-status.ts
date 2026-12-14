@@ -12,7 +12,6 @@
  * also gets one message of its own, and ends the record only once the
  * message shows it.
  */
-import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { parseTaskKey } from '../../contracts/task-key.js';
 import { readIntent } from '../../domain/publication/publisher.js';
@@ -41,6 +40,8 @@ import {
 import type { AssignedGitlab } from './task-completion.js';
 import type { PublishedMergeRequest } from './ci-watch.js';
 import type { MergeRequestDigests } from './mr-digests.js';
+import { digest } from '../agent-support.js';
+import { message, named, ok } from './support.js';
 
 /** How often the status pass reads one merge request. */
 export const MR_STATUS_READ_MS = 10 * 60 * 1000;
@@ -74,11 +75,6 @@ interface StatusRead {
   /** GitLab's `updated_at`, for comment digests. */
   updatedAt: string | null;
 }
-
-const message = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).slice(0, 200);
-const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-const named = (mr: MergeRequestKey) => `mr=${mr.projectId}!${mr.mrIid}`;
 
 export class MergeRequestStatus {
   private readonly now: () => number;
@@ -212,7 +208,7 @@ export class MergeRequestStatus {
    */
   private async show(row: MergeRequestRow, hooks: MergeRequestStatusHooks): Promise<boolean> {
     const text = mrStatusText(row, row);
-    const hash = sha256(text);
+    const hash = digest(text);
     if (hash === row.statusSha256) return true;
     try {
       // The saved hash goes before the edit and the new one comes after it:
@@ -301,11 +297,10 @@ export class MergeRequestStatus {
         merge_request_iid: row.mrIid,
       }),
     );
-    if (!result.ok)
-      throw new Error(
-        `the merge request could not be read: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}`,
-      );
-    const data = (result.data ?? {}) as Record<string, unknown>;
+    const data = (ok(result, 'the merge request could not be read') ?? {}) as Record<
+      string,
+      unknown
+    >;
     if (data.iid !== row.mrIid || data.project_id !== row.projectId)
       throw new Error('GitLab answered another merge request');
     const pipeline = data.head_pipeline as { status?: unknown } | null | undefined;

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../../infrastructure/storage/atomic-write.js';
 import { sameTargetProof, type TargetProof } from './target-comparison.js';
-import type { WorkspacePaths } from '../../infrastructure/storage/workspace-paths.js';
+import type { WorkspacePaths } from '../sandbox/workspace-paths.js';
 import { readPlanConfirmation, type PlanConfirmation } from '../sandbox/plan.js';
 
 interface RunRequest {
