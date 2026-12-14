@@ -1067,7 +1067,14 @@ export async function lsRemoteHead(
     trustedGitEnv(token),
     timeoutMs,
   );
-  return result.split(/\s+/)[0] || null;
+  // A pattern matches every ref that ends in it at a slash
+  // (`refs/heads/foo/refs/heads/v1` for `v1`): only the exact ref counts.
+  const ref = `refs/heads/${branch}`;
+  for (const line of result.split('\n')) {
+    const [sha, name] = line.trim().split(/\s+/);
+    if (name === ref && sha) return sha;
+  }
+  return null;
 }
 
 /**

@@ -544,6 +544,18 @@ describe('propose_plan', () => {
     expect(readAcceptance(t.paths)?.case).toEqual(acceptance);
   });
 
+  it('names the merge request target of a planned repository in the question', async () => {
+    const t = await toolsFixture();
+    spawnSync('git', ['branch', 'develop', 'main'], {
+      cwd: path.join(t.root, 'remotes', 'app.git'),
+    });
+    await t.call('clone_repository', { project: PROJECT, ref: 'develop' });
+    const { suspended } = await propose(t, { ...PLAN, deliverable: 'merge_request' });
+    expect((suspended[0] as { question: string }).question).toContain(
+      `*Deliverable:* Merge request per repository\n*Targets:* \`${SLUG}\`: MR into \`develop\`\n*Changes*`,
+    );
+  });
+
   it('binds publication to the deliverable confirmed in this thread across resumes', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });

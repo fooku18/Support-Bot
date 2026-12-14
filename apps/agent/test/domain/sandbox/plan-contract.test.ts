@@ -358,6 +358,11 @@ describe('rendering', () => {
     expect(renderPlanForSlack(both, searches, [], checkouts)).toContain(
       '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Changes*',
     );
+    // A caller that needs a change in another repository is planned there too.
+    const needsChange = plan([formatPrice([caller(`${WEB}/slot.js`, true)])]);
+    expect(renderPlanForSlack(needsChange, searches, [], checkouts)).toContain(
+      '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Changes*',
+    );
     // A sandbox-only plan opens no merge request.
     expect(
       renderPlanForSlack({ ...full, deliverable: 'sandbox_only' }, searches, [], checkouts),

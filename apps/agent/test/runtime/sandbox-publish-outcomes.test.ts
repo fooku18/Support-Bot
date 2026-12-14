@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
 import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
-import { readIntent } from '../../src/domain/publication/publisher.js';
+import { PublisherError, readIntent } from '../../src/domain/publication/publisher.js';
 import { operationScopeLabel } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { normalizeGitlabOutput } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { BOT_END, BOT_START } from '../../src/integrations/gitlab/mr-bot-section.js';
@@ -236,6 +236,61 @@ describe('the publish tool', () => {
     expect(t.head()).toBeNull();
     expect(t.gl.writes()).toEqual([]);
     expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toBeNull();
+  });
+
+  it('a branch lookup that cannot reach GitLab is a publication error before any publication work', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    const remote = path.join(t.root, 'remotes', 'app.git');
+    fs.renameSync(remote, `${remote}.away`);
+    t.logged.length = 0;
+    const failure = await t.call('publish', publish).catch((err: unknown) => err);
+    fs.renameSync(`${remote}.away`, remote);
+    expect(failure).toBeInstanceOf(PublisherError);
+    expect((failure as PublisherError).uncertain).toBe(false);
+    expect((failure as Error).message).toMatch(/^Git operation failed/);
+    expect(t.logged.filter((line) => /publication phase=/.test(line))).toEqual([]);
+    expect(t.head()).toBeNull();
+    expect(t.gl.writes()).toEqual([]);
+  });
+
+  it('an MR creation GitLab acknowledged with an unreadable answer is uncertain and names the task branch on GitLab', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    // GitLab created the MR but answered an empty object (HTTP 200).
+    t.gl.answers.set('create_merge_request', (validated) => ({
+      ok: true,
+      operation: validated.kind,
+      project: operationScopeLabel(validated),
+      data: {},
+      pagination: {},
+      truncated: false,
+      warnings: [],
+    }));
+    const failure = await t.call('publish', publish).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(PublisherError);
+    expect((failure as PublisherError).uncertain).toBe(true);
+    expect((failure as Error).message).toMatch(
+      /^Publication outcome unconfirmed: task MR creation outcome uncertain: GitLab returned an unreadable merge request/,
+    );
+    expect((failure as Error).message).toContain(
+      `; task branch ${BRANCH} is on GitLab at commit ${t.head()}; whether a merge request was created is uncertain.`,
+    );
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
+  });
+
+  it('a creation conflict without a task MR is an operator decision and names the task branch on GitLab', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    // GitLab reports an open MR on the task branch that no lookup finds.
+    t.gl.answers.set('create_merge_request', (validated) =>
+      t.gl.failed(validated, 409, 'Another open merge request already exists'),
+    );
+    const refused = (await t.call('publish', publish).catch((err: unknown) => err)) as Error;
+    expect(refused.message).toBe(
+      `an open MR for the task branch exists without the task marker; operator decision required; task branch ${BRANCH} is on GitLab at commit ${t.head()}`,
+    );
+    expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['failed']);
   });
 
   it('an uncertain outcome is reported, its receipt stays uncertain, and the next publish is refused before anything happens', async () => {

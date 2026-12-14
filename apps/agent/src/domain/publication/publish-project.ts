@@ -413,12 +413,17 @@ async function findTaskMr(
  * Reads the answer of a write GitLab acknowledged. The write changed GitLab,
  * so an answer that can't be read or doesn't match is uncertain: never replayed.
  */
-function acknowledged<T>(what: string, interpret: () => T): T {
+function acknowledged<T>(
+  what: string,
+  interpret: () => T,
+  /** Appended to the failure: what the remote holds now. */
+  after?: string,
+): T {
   try {
     return interpret();
   } catch (err) {
     throw new PublisherError(
-      `${what} outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'unreadable answer'}`,
+      `${what} outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'unreadable answer'}${after ? `; ${after}` : ''}`,
       false,
       null,
       true,
@@ -1093,7 +1098,7 @@ async function publishVerifiedTree(
         target = await findTaskMr(options, verified, targetBranch, marker, null);
         if (target === null)
           throw new PublisherError(
-            'an open MR for the task branch exists without the task marker; operator decision required',
+            `an open MR for the task branch exists without the task marker; operator decision required; ${onGitlab}`,
             true,
           );
       } else {
@@ -1104,8 +1109,10 @@ async function publishVerifiedTree(
         );
         wrote = true;
         createdMr = true;
-        mr = acknowledged('task MR creation', () =>
-          validateTaskMr(asMr(ok.data), options, verified, targetBranch, marker),
+        mr = acknowledged(
+          'task MR creation',
+          () => validateTaskMr(asMr(ok.data), options, verified, targetBranch, marker),
+          `${onGitlab}; whether a merge request was created is uncertain`,
         );
       }
     }

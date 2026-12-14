@@ -650,7 +650,9 @@ export class CheckoutManager {
     if (existing !== undefined) {
       if (ref !== undefined && ref !== null && ref !== '' && ref !== existing.baseBranch)
         throw new CheckoutError(
-          `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`,
+          this.options.requireBranchRef === true
+            ? `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`
+            : `${existing.project} is already cloned in this run from ${existing.baseBranch}; one checkout per project, so it was not cloned from ${String(ref).slice(0, 120)}. Omit ref or use ${existing.baseBranch}.`,
         );
       return {
         outcome: {

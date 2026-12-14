@@ -506,11 +506,13 @@ can't be read refuse every read instead of counting as none.
 
 **The base branch.** `clone_repository` clones the project's default branch,
 or the branch named by `ref`. The checkout's base is the target of its merge
-request, so in sandbox mode a `ref` that is not a branch (`ls-remote
-refs/heads/<ref>` finds nothing: a tag or a commit) is refused before
-anything is cloned; explore still reads tags. A thread keeps the base of each
-checkout: `clone_repository` with another `ref` for a project the thread has
-already cloned is refused and names the base.
+request, so in sandbox mode a `ref` that is not a branch (`ls-remote` lists
+no ref that is exactly `refs/heads/<ref>`: a tag or a commit) is refused
+before anything is cloned; explore still reads tags. A thread keeps the base
+of each checkout: `clone_repository` with another `ref` for a project the
+thread has already cloned is refused and names the base. Explore, which
+starts its checkouts afresh in each run, refuses it the same way within a
+run: one checkout per project.
 
 **Plan contract.** The confirmation question shows the deliverable and, for a
 merge request, each planned repository's target ("MR into `<branch>`"). A merge request

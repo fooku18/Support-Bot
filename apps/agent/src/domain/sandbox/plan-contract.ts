@@ -237,7 +237,7 @@ export function renderPlanForSlack(
 ): string {
   const lines = [`*Goal:* ${plan.goal}`, `*Deliverable:* ${deliverableLabel(plan)}`];
   if (checkouts !== undefined && plan.deliverable !== 'sandbox_only') {
-    const planned = new Set(plan.changes.map((change) => checkoutOf(change.file)));
+    const planned = new Set(plannedFiles(plan).map(checkoutOf));
     const targets = checkouts
       .filter((record) => planned.has(record.slug))
       .map((record) => `${code(record.slug)}: MR into ${code(record.baseBranch)}`);
