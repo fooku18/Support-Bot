@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import type { ModelRoute } from '../../contracts/model-catalog.js';
 import type { MessageListInput } from '@mastra/core/agent/message-list';
@@ -23,6 +24,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 })();
 `;
 let pdfQueue: Promise<unknown> = Promise.resolve();
+const pdfPageCounts = new Map<string, number>();
 
 function parsePdf(bytes: Uint8Array, signal?: AbortSignal) {
   return new Promise<unknown>((resolve) => {
@@ -54,6 +56,9 @@ export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise
   if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
     throw new NativeInputSkip('not a readable PDF');
   if (signal?.aborted) throw new NativeInputSkip('not a readable PDF');
+  const key = createHash('sha256').update(bytes).digest('hex');
+  const known = pdfPageCounts.get(key);
+  if (known) return known;
   const parse = pdfQueue.then(() => parsePdf(bytes, signal));
   pdfQueue = parse.catch(() => undefined);
   const cancelled = new Promise<unknown>((resolve) =>
@@ -64,6 +69,7 @@ export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise
   if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1)
     throw new NativeInputSkip('not a readable PDF');
   if (result > PDF_MAX_PAGES) throw new NativeInputSkip(`more than ${PDF_MAX_PAGES} pages`);
+  pdfPageCounts.set(key, result);
   return result;
 }
 

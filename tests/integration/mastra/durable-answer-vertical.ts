@@ -1887,6 +1887,42 @@ try {
       assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
       return { runId: a.handle.runId };
     });
+    await check('request-pdf-pages-take-the-budget-before-a-thread-file', async () => {
+      const thread = makeInput('', '1794740000.280013', '').rootTs;
+      const id = `F280013${caseId}`;
+      const log = Buffer.from(`DATA_FACT_THREAD_LOG ${'x'.repeat(50_000)}`);
+      inputBytes.set(id, log);
+      await fs.writeFile(`${root}/source-fixtures/${id}.bin`, log);
+      const file = {
+        id,
+        name: 'thread-log',
+        mimetype: 'text/plain',
+        size: log.length,
+        updated: 1,
+        created: 1,
+        user: 'UOWNER',
+        mode: 'hosted',
+        is_external: false,
+        url_private_download: `https://files.slack.com/files/${id}`,
+      };
+      sources.push({ ts: thread, user: 'UOWNER', files: [file] });
+      threadAttachments.set(thread, [
+        { userId: 'UOWNER', botId: null, ts: thread, files: fileDescriptors([file], thread) },
+      ]);
+      const a = await attach('application/pdf', '280014', pdfWithPages(2), thread);
+      const result = (await adapter.result(wireArgs(a.handle))) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      const parts = (recorded.at(-1) as any).messages.flatMap((m: any) =>
+        Array.isArray(m.content) ? m.content : [],
+      );
+      assert(
+        parts.some((p: any) => p.type === 'document' && p.source.media_type === 'application/pdf'),
+      );
+      const model = JSON.stringify(recorded.at(-1));
+      assert.match(model, /were not loaded[^]*thread-log[^]*attachment limit for one request/);
+      assert(!model.includes('DATA_FACT_THREAD_LOG'));
+      return { runId: a.handle.runId };
+    });
     await check('mention-with-files-never-steers-a-running-task', async () => {
       const input = makeInput('HOLD_BOUNDARY FILES_STEER', '1794740000.280020', 'files-steer');
       const held = new Promise<void>((resolve) => {

@@ -1408,7 +1408,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         skipped.push(...selection.skipped);
         let spare = tokenBudget - selection.tokens;
         await guard();
-        for (const { file, userId, botId } of selection.selected) {
+        const queue = [...selection.selected];
+        for (let i = 0; i < queue.length; i++) {
+          const { file, userId, botId, tokens } = queue[i]!;
           const mine = ownKeys.has(`${file.id}:${file.sourceTs}`);
           const identity = mine
             ? requester
@@ -1422,12 +1424,19 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             const pages =
               file.mime === 'application/pdf' ? await pdfPages(bytes, signal.signal) : 1;
             const extra = (pages - 1) * NATIVE_PDF_PAGE_TOKENS;
-            if (extra > spare) throw new NativeInputSkip('too many pages for one request');
+            const later = queue.slice(i + 1).reduce((n, s) => n + s.tokens, 0);
+            if (extra > spare + later) throw new NativeInputSkip('too many pages for one request');
             nativeInputParts(input, model.route);
+            while (extra > spare) {
+              const dropped = queue.pop()!;
+              spare += dropped.tokens;
+              skipped.push(skippedInput(dropped.file, 'attachment limit for one request reached'));
+            }
             spare -= extra;
             shown.push(input);
           } catch (error) {
             if (signal.signal.aborted) throw error;
+            spare += tokens;
             skipped.push(
               skippedInput(
                 file,

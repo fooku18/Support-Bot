@@ -42,8 +42,12 @@ export function selectInputs(
   const held = new Set(retained.keys());
   let bytes = [...retained.values()].reduce((n, file) => n + file.bytes, 0);
   let tokens = 0;
-  const selected: Array<{ file: SlackFileDescriptorDto; userId: string; botId: string | null }> =
-    [];
+  const selected: Array<{
+    file: SlackFileDescriptorDto;
+    userId: string;
+    botId: string | null;
+    tokens: number;
+  }> = [];
   const skipped: InputSkip[] = [];
   for (const { userId, botId, ts, files } of messages)
     for (const file of parseFileDescriptors(files, ts)) {
@@ -71,7 +75,7 @@ export function selectInputs(
         bytes += file.bytes;
       }
       tokens += cost;
-      selected.push({ file, userId, botId });
+      selected.push({ file, userId, botId, tokens: cost });
     }
   return { selected, skipped, tokens };
 }
