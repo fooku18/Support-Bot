@@ -23,6 +23,7 @@ import {
   BOT_START,
   PIPELINE_RUNNING_LINE,
 } from '../../src/integrations/gitlab/mr-bot-section.js';
+import { fakePem } from './helpers/secret-fixtures.js';
 
 const TEAM = 'T0TEAM1';
 const INSTANCE = 'ti_0000000000000001';
@@ -329,6 +330,30 @@ describe("an update of the agent's section", () => {
     });
   });
 
+  it("keeps a person's secret-shaped text that the read redaction withholds", async () => {
+    const before = `Notes.\n${fakePem()}\nexport DEPLOY_TOKEN="fake-person-value"\n\n`;
+    const after = `\n\n${['AKIA', 'FAKE000000000000'].join('')} pasted by a reviewer.`;
+    const seen = runtime(true, () => Response.json(taskMr({}, before, after)));
+    const result = await handleGitlab(update);
+    expect(result).toMatchObject({ status: 'completed', httpStatus: 201 });
+    expect(JSON.parse(seen[1]!.body as string)).toMatchObject({
+      description: `${before}${SECTION}${after}`,
+    });
+    // The same text in a read leaves the runtime redacted.
+    const read = await handleGitlab({
+      ...update,
+      operation: 'get_merge_request',
+      operationArgs: validateGitlabOperation('get_merge_request', {
+        project: 'group/app',
+        merge_request_iid: 3,
+      }),
+    });
+    const description = (JSON.parse(read.output) as { description: string }).description;
+    expect(description).toBe(
+      `Notes.\n[private key withheld]\nexport DEPLOY_TOKEN="[redacted]"\n\n${BOT_START}\nold\n[task:${TASK}]\n${BOT_END}\n\n[redacted] pasted by a reviewer.`,
+    );
+  });
+
   it('takes a section a person saved with CRLF line endings; their text keeps its bytes', async () => {
     const before = 'Reviewer notes.\r\nSecond line: `/example`.\r\n\r\n';
     const crlf = taskMr({}, before);
@@ -390,6 +415,16 @@ describe("an update of the agent's section", () => {
       'a merged merge request',
       () => Response.json(taskMr({ state: 'merged' })),
       'merge request update not sent: the merge request is merged',
+    ],
+    [
+      'a state GitLab does not document (not echoed)',
+      () => Response.json(taskMr({ state: 'upstream-state-text' })),
+      'merge request update not sent: the merge request is in an unknown state',
+    ],
+    [
+      'a state that is no string',
+      () => Response.json(taskMr({ state: { name: 'x' } })),
+      'merge request update not sent: the merge request is in an unknown state',
     ],
     [
       'a retarget',
@@ -989,13 +1024,13 @@ describe("marking the task's draft merge request ready", () => {
     expect(seen.map((s) => s.method).filter((method) => method !== 'GET')).toEqual([]);
   });
 
-  it('redacts the credential from a refusal that quotes GitLab', async () => {
+  it('never quotes a merge request state GitLab does not document in a refusal', async () => {
     runtime(true, () => draftMr({ state: 'runtime-held-secret' }));
     const answer = await handleGitlab(markReady());
     expect(answer).toMatchObject({
       status: 'not_run',
-      refused: notSent('the merge request is [redacted]'),
-      output: notSent('the merge request is [redacted]'),
+      refused: notSent('the merge request is in an unknown state'),
+      output: notSent('the merge request is in an unknown state'),
     });
     expect(JSON.stringify(answer)).not.toContain('runtime-held-secret');
   });

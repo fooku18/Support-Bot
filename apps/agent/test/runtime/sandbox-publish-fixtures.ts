@@ -33,6 +33,7 @@ import { DaemonClient } from '../../src/infrastructure/sandbox/daemon-client.js'
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
 import { createSandboxBinding, type SandboxToolsContext } from '../../src/mastra/tools/sandbox.js';
 import { git } from '../domain/publication/gitlab-fixtures.js';
+import { trustedRuntimeRead } from '../integrations/helpers/gitlab.js';
 import {
   PROJECT,
   sessionFixture,
@@ -74,7 +75,11 @@ export interface FakeMr {
  */
 function publishingGitlab(
   base: (validated: ValidatedGitlabArgs) => Promise<GitlabNormalizedResult>,
+  /** Further projects' paths by ID, besides `PROJECT`. */
+  projects: ReadonlyArray<{ id: number; path: string }> = [],
 ) {
+  const pathOf = (project: string) =>
+    projects.find((entry) => String(entry.id) === project)?.path ?? PROJECT;
   const mrs: FakeMr[] = [];
   const calls: ValidatedGitlabArgs[] = [];
   const answers = new Map<string, (validated: ValidatedGitlabArgs) => GitlabNormalizedResult>();
@@ -88,15 +93,23 @@ function publishingGitlab(
     truncated: false,
     warnings: [],
   });
-  /** A merge request answer through the real normalizer (it cuts a description at 12,000 characters). */
+  /**
+   * A merge request answer as publication reads it: through the tool
+   * runtime's redaction and the real normalizer (it cuts a description at
+   * 12,000 characters).
+   */
   const mrAnswer = (validated: ValidatedGitlabArgs, data: unknown) =>
-    normalizeGitlabOutput({
-      operation: validated.kind,
-      project: operationScopeLabel(validated),
-      status: 'completed',
-      httpStatus: 200,
-      output: JSON.stringify(data),
+    trustedRuntimeRead(validated, data);
+  /** GitLab's answer to an upload stored as `name`, through the tool runtime's redaction. */
+  const uploaded = (validated: ValidatedGitlabArgs, name: string) => {
+    const url = `/uploads/0123456789abcdef/${name}`;
+    return trustedRuntimeRead(validated, {
+      alt: name,
+      markdown: `![${name}](${url})`,
+      url,
+      full_path: `${uploadProject}${url}`,
     });
+  };
   const failed = (validated: ValidatedGitlabArgs, httpStatus: number, message: string) =>
     normalizeGitlabOutput({
       operation: validated.kind,
@@ -110,12 +123,13 @@ function publishingGitlab(
     if (mrs.some((mr) => mr.source_branch === validated.source_branch && mr.state === 'opened'))
       return failed(validated, 409, 'Another open merge request already exists');
     const iid = mrs.length + 1;
+    const projectId = /^\d+$/.test(validated.project) ? Number(validated.project) : 4242;
     const mr: FakeMr = {
       iid,
-      project_id: 4242,
-      source_project_id: 4242,
-      target_project_id: 4242,
-      web_url: `https://127.0.0.1/${PROJECT}/-/merge_requests/${iid}`,
+      project_id: projectId,
+      source_project_id: projectId,
+      target_project_id: projectId,
+      web_url: `https://127.0.0.1/${pathOf(validated.project)}/-/merge_requests/${iid}`,
       source_branch: validated.source_branch,
       target_branch: validated.target_branch,
       state: 'opened',
@@ -216,14 +230,8 @@ function publishingGitlab(
         );
         return mrAnswer(validated, mr);
       }
-      case 'upload_project_file': {
-        const url = `/uploads/0123456789abcdef/${validated.file_name}`;
-        return ok(validated, {
-          markdown: `![${validated.file_name}](${url})`,
-          url,
-          full_path: `${uploadProject}${url}`,
-        });
-      }
+      case 'upload_project_file':
+        return uploaded(validated, validated.file_name);
       default:
         return base(validated);
     }
@@ -251,6 +259,7 @@ function publishingGitlab(
     mrAnswer,
     /** GitLab's update of an MR (as the tool runtime sends it), likewise. */
     updated,
+    uploaded,
     uploadsInto(prefix: string) {
       uploadProject = prefix;
     },
@@ -283,7 +292,7 @@ function memoryGate() {
 
 export async function publishFixture(options?: Parameters<typeof sessionFixture>[0]) {
   const f = await sessionFixture(options);
-  const gl = publishingGitlab(f.gitlab);
+  const gl = publishingGitlab(f.gitlab, options?.projects);
   const gate = memoryGate();
   const logged: string[] = [];
   const log = {

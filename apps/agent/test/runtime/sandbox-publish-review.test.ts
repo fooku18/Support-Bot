@@ -307,6 +307,20 @@ describe('media in the task MR', () => {
     expect(t.gate.receipts[0]!.evidence?.media).toEqual([SHOT]);
   });
 
+  it('embeds an upload whose stored file name looks like a token, read exactly through the runtime', async () => {
+    // The publish tool uploads only sandbox media names; GitLab's answer
+    // may still name the stored file anything the operation allows.
+    const stored = ['sk', 'checkout-flow.png'].join('-');
+    const t = await publishFixture();
+    t.gl.answers.set('upload_project_file', (validated) => t.gl.uploaded(validated, stored));
+    await t.verifiedEdit();
+    keep(t, SHOT, PNG);
+    await t.text('publish', { ...publish, media: [SHOT] });
+    expect(t.gl.mrs[0]!.description).toContain(`![${stored}](/uploads/0123456789abcdef/${stored})`);
+    expect(t.gate.receipts.map((receipt) => receipt.outcome)).toEqual(['confirmed']);
+    expect(t.gate.receipts[0]!.evidence?.media).toEqual([SHOT]);
+  });
+
   it('refuses a bad name, a duplicate, wrong magic bytes and an oversize file before any remote effect', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();

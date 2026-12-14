@@ -58,6 +58,9 @@ import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths
 import type { MergeRequestInputs } from '../../src/domain/publication/mr-status.js';
 import { MergeRequestStatus } from '../../src/application/bindings/mr-status.js';
 import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';
+import { trustedRuntimeRead } from '../integrations/helpers/gitlab.js';
+import { FAKE_KEY_LINES, pemLine } from '../integrations/helpers/secret-fixtures.js';
+import { PRIVATE_KEY_WITHHELD } from '../../src/integrations/gitlab/gitlab-redaction.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
 import {
   cleanTraceText,
@@ -326,6 +329,31 @@ function poller(maxAttempts = 3) {
     storageDir,
     maxAttempts,
     gitlab,
+    log: {
+      info: (line) => lines.push(`info ${line}`),
+      warn: (line) => lines.push(`warn ${line}`),
+      error: (line) => lines.push(`error ${line}`),
+    },
+    now: () => now,
+  });
+}
+
+/**
+ * A poller whose reads of `kinds` get the stub's answers through the tool
+ * runtime's redaction, as the trusted read gets them; `answered` collects
+ * what it read.
+ */
+function runtimePoller(kinds: string[], answered: string[] = [], maxAttempts = 3) {
+  return new CiWatchPoller({
+    storageDir,
+    maxAttempts,
+    gitlab: async (assignment, host, operation) => {
+      const answer = await gitlab(assignment, host, operation);
+      if (!answer.ok || !kinds.includes(operation.kind)) return answer;
+      const read = trustedRuntimeRead(operation, answer.data);
+      answered.push(JSON.stringify(read.data));
+      return read;
+    },
     log: {
       info: (line) => lines.push(`info ${line}`),
       warn: (line) => lines.push(`warn ${line}`),
@@ -2062,6 +2090,51 @@ describe('the pipeline watch: restarts, admission and bounds', () => {
     ]);
     expect(listPending(storageDir, WS)).toEqual([]);
     expect(watchNow()).toMatchObject({ sha: A, mrIid: IID, mrUrl: MR_URL });
+  });
+
+  it('recovers a lost creation through the runtime: a secret-looking target and path read exactly, a lone key header', async () => {
+    const id = '00000000-0000-4000-8000-0000000000b1';
+    // Valid names that start like tokens (a Slack app token, a GitLab runner token).
+    const target = ['release/xapp', 'integration-v2'].join('-');
+    const canonicalPath = ['group/glrt', 'deploy-tools'].join('-');
+    const url = `https://gitlab.example.com/${canonicalPath}/-/merge_requests/${IID}`;
+    uncertain(A, false, id);
+    writeIntent(storageDir, WS, SLUG, {
+      ...readIntent(storageDir, WS, SLUG)!,
+      targetBranch: target,
+      canonicalPath,
+    });
+    // A person's key header without an END line above the agent's section.
+    mr = {
+      ...mr,
+      target_branch: target,
+      web_url: url,
+      description: [
+        'Reviewer notes.',
+        pemLine('BEGIN', 'RSA '),
+        ...FAKE_KEY_LINES,
+        '',
+        BOT_START,
+        'Summary.',
+        publicationMarker(id),
+        `[task:${WS}]`,
+        BOT_END,
+      ].join('\n'),
+    } as typeof mr;
+    const answered: string[] = [];
+    pipeline(100, A, 'running');
+    await runtimePoller(['get_merge_request', 'list_merge_requests'], answered).pass(hooks);
+    expect(answered.length).toBeGreaterThan(0);
+    for (const text of answered) {
+      // Identity fields skip the pattern rules; the key block stays withheld.
+      expect(text).toContain(`"target_branch":"${target}"`);
+      expect(text).toContain(`"web_url":"${url}"`);
+      expect(text).not.toContain(FAKE_KEY_LINES[0]);
+      expect(text).toContain(publicationMarker(id));
+    }
+    expect(watchNow()).toMatchObject({ sha: A, mrIid: IID, mrUrl: url, publicationId: id });
+    expect(listPending(storageDir, WS)).toEqual([]);
+    expect(reports).toEqual([]);
   });
 
   it('clears a first uncertain publication without a watch or extra report when GitLab has no MR', async () => {
@@ -3959,6 +4032,77 @@ describe('comparison with the recorded target commit', () => {
     targetPipeline(80);
     jobs.set(80, [lintFailure(800, failure + '\nsrc/base.ts:5: another failure')]);
   }
+
+  it('proves a target failure when the target branch looks like a secret, through the runtime', async () => {
+    // A valid branch that starts like a Slack app token: an identity field, read exactly.
+    const branch = ['release/xapp', 'integration-v2'].join('-');
+    const named = { branch, sha: B };
+    const answered: string[] = [];
+    const p = runtimePoller(['get_merge_request', 'list_pipelines'], answered, 0);
+    publish(p, A, false, { publicationId, target: named, items: [] });
+    mr = { ...mr, target_branch: branch } as typeof mr;
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    targetPipelines.push({
+      id: 80,
+      sha: B,
+      ref: branch,
+      status: 'failed',
+      created_at: new Date(now).toISOString(),
+    });
+    jobs.set(80, [lintFailure(800, failure + '\nsrc/base.ts:5: another failure')]);
+    jobs.set(100, [lintFailure(1000, failure)]);
+    await p.pass(hooks);
+    expect(answered.some((text) => text.includes(`"ref":"${branch}"`))).toBe(true);
+    expect(answered.some((text) => text.includes(`"target_branch":"${branch}"`))).toBe(true);
+    expect(reports[0]?.key).toContain('blocked-by-target');
+    expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toMatchObject([
+      {
+        id: 'job1000',
+        kind: 'preexisting',
+        targetEvidence: { target: named, targetPipelineId: 80 },
+      },
+    ]);
+  });
+
+  it('compares nothing after a retarget between two secret-looking branches, through the runtime', async () => {
+    // Two valid branches that the free-text rules would both turn into `release/[redacted]`.
+    const branch = ['release/xapp', 'integration-v2'].join('-');
+    const other = ['release/xapp', 'integration-v3'].join('-');
+    const named = { branch, sha: B };
+    const p = runtimePoller(['get_merge_request', 'list_pipelines']);
+    publish(p, A, false, { publicationId, target: named, items: [] });
+    mr = { ...mr, target_branch: other } as typeof mr;
+    pipeline(100, A, 'failed');
+    targetPipelines.push({
+      id: 80,
+      sha: B,
+      ref: branch,
+      status: 'failed',
+      created_at: new Date(now).toISOString(),
+    });
+    jobs.set(80, [lintFailure(800, failure + '\nsrc/base.ts:5: another failure')]);
+    jobs.set(100, [lintFailure(1000, failure)]);
+    await p.pass(hooks);
+    expect(admissions[0]?.prompt).toContain(
+      'Target comparison inconclusive: the MR target no longer matches the recorded branch.',
+    );
+    expect(reports.some((report) => report.key.includes('blocked-by-target'))).toBe(false);
+    expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toEqual([]);
+  });
+
+  it.each([PRIVATE_KEY_WITHHELD, '[redacted]', 'Authorization: [redacted]', '[MASKED]'])(
+    'treats a hidden span (%s) as evidence it cannot compare',
+    async (hidden) => {
+      // Two failures that differ only inside the hidden spans read the same.
+      const p = poller();
+      setup(p, `${failure} ${hidden}`);
+      jobs.set(80, [lintFailure(800, `${failure} ${hidden}\nsrc/base.ts:5: another failure`)]);
+      await p.pass(hooks);
+      expect(admissions[0]?.prompt).toContain('lint: inconclusive');
+      expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toEqual([]);
+    },
+  );
 
   it('persists job and pipeline identities without spending an attempt, including with zero budget', async () => {
     const p = poller(0);

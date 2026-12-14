@@ -16,11 +16,183 @@ at most 100 items, long texts cut with a marker, at most 60 000 bytes per
 result. `get_repository_file` returns the decoded
 text of the file, cut at 12 000 characters. A binary file, or a file larger
 than 60 000 bytes, comes back without content and with a `content_note`. The
-tool runtime decodes the file before it redacts credentials from the result.
+tool runtime decodes the file before it redacts credentials from the result
+([below](#redaction-and-sensitive-files)).
 
 | Kind | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Read | `get_project`, `list_projects`, `get_issue`, `list_issues`, `get_issue_notes`, `search`, `list_branches`, `list_tags`, `list_merge_requests`, `get_merge_request`, `get_merge_request_diffs`, `get_merge_request_commits`, `get_merge_request_notes`, `get_merge_request_pipelines`, `list_pipelines`, `get_pipeline`, `get_pipeline_jobs`, `get_job`, `get_job_trace`, `list_repository_tree`, `get_repository_file`, `get_commit`, `list_commits`, `list_deployments` |
+
+### Redaction and sensitive files
+
+Every GitLab answer goes through one redaction in the tool runtime before it
+leaves it. A JSON answer is parsed, every string in it is redacted after
+decoding (so an escaped newline or quote hides nothing), and the JSON is
+written again with the same structure. An answer that should be JSON but
+doesn't parse, or that the capture bound cut, is withheld with the reason.
+So is a 2xx answer whose connection dropped mid-body. A failure body is
+redacted as JSON when it parses; when it starts like JSON (`{` or `[`) but
+was cut at its bound or is malformed, it is withheld with the reason,
+because a JSON escape (`\u0041uthorization`) would hide a secret from the
+text rules; any other failure body is redacted as text. A withheld answer
+keeps its status, HTTP status and `truncated` flag, so a smaller-page retry
+still works. A job trace stays text: the runtime cleans it as the agent
+would (terminal escapes, control characters and carriage-return overwrites
+go, section markers become `[section <name>]`) and then redacts it, so a
+token right after a colour escape (`\x1b[31mghp_...`) has a word boundary
+before it. The identity fields of an answer skip the pattern rules
+([below](#identity-fields)).
+
+The redaction replaces with `[redacted]`:
+
+- the credentials the runtime holds;
+- GitLab tokens (`glpat-`, `gldt-`, `glptt-`, `glrt-`, `gloas-`, `glcbt-`,
+  `glimt-`), AWS access key IDs (`AKIA`, `ASIA`), GitHub tokens (`ghp_`,
+  `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Google API keys (`AIza`),
+  Vault tokens (`hvs.`), Slack tokens (`xoxa-`, `xoxb-`, `xoxp-`, `xoxe-`,
+  `xoxr-`, `xapp-`), and `sk-`, `ATP`, `ddpat_` and `ddsat_` keys;
+- `Basic` and `Bearer` credentials, the rest of an `Authorization:` or
+  `Proxy-Authorization:` line (or its quoted value, as in
+  `{"Authorization": "..."}`, when the line ends after it or `,`, `;`, `)`,
+  `}` or `]` follows; with other text after it, as in `"Token" x`, the rest
+  of the line goes; a header with nothing after the colon on its line
+  stays), `Private-Token`, `Job-Token` and `Deploy-Token` values after `:`
+  or `=`, bare or quoted (also as a JSON key; in the quotes the whole
+  header sits in, as in `-H "Private-Token: x"`, the value runs to the
+  closing quote);
+- the value of `token=` and of every `*_token=` name (`access_token=`,
+  `private_token=`, `auth_token=`, `refresh_token=`, `job_token=`), in a
+  form body (`-d "token=x"`) as in an assignment, and in a URL query (after
+  `?` or `&`) up to the next `&`, `#`, quote or whitespace, so
+  `?job_token=x&page=2` keeps `&page=2`;
+- in a JSON answer, a string value whose key names a header or an
+  assignment the text rules cover (`Authorization`, `Proxy-Authorization`,
+  `Private-Token`, `Job-Token`, `Deploy-Token`, `*_token`, `*_secret`,
+  `*_password`, any case, `APP__TOKEN` too), whole: the answer's parsed strings are redacted
+  one at a time, so `{"DB_PASSWORD": "x"}` holds no `=` or `:` for the text
+  rules to see;
+- the user and password in a URL (`https://user:password@host`, also with
+  an empty user name, `https://:password@host`);
+- the value assigned to a name ending in `_SECRET`, `_PASSWORD` or `_TOKEN`
+  (also after more than one underscore, `APP__TOKEN`) with `=` or `:=`, and
+  with `:` when the value is quoted (YAML, JSON). When the whole assignment
+  sits in quotes (`-e "NAME=a b"`, `'NAME=a b'`, `\"NAME=a b\"`), the value
+  runs to the closing quote: inside `"` a backslash escapes the next
+  character, inside `'` a doubled `''` is a quote. Otherwise the value after
+  `=` is the whole shell word: quoted and unquoted parts next to each other
+  are one value (`'a'b"c"`, `""x`, `\"a b\"`), a backslash escapes the
+  next character (`one\ two`, `x\&y`), `${...}` and `$(...)` are one part,
+  and the word ends at unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`.
+  After `:` the value is one quoted string (`"..."`, `'...'`, or
+  `\"...\"`, JSON inside a JSON string). A quote that doesn't close on its
+  line takes the rest of the line. A value that is one quoted part keeps
+  its quotes around `[redacted]`. An empty value, `$NAME`, `${NAME}`
+  (letters, digits, `_` and `.` only), `$(...)` and the masking markers
+  `[redacted]` and `[MASKED]` stay, also in one pair of quotes, and so does
+  a value after `==` or `===` (a comparison). A fallback expansion such as
+  `${NAME:-x}`, `${NAME:=x}`, `${NAME-x}` or `${NAME=x}` holds a value and
+  is redacted, as is a value that starts with `=` inside quotes (`"=x"`).
+
+A private key block (`-----BEGIN ... PRIVATE KEY-----` through the next
+`END` line) becomes `[private key withheld]`. A block without an `END` line
+is withheld to the end of the text. Nothing in between ends a block. In a
+merge request description, the agent's own marker lines inside a withheld
+block come back right after `[private key withheld]`, each alone on its
+line: only whole lines in their fixed format (`<!-- support-agent:start -->`,
+`<!-- support-agent:publication:<uuid> -->`, `[task:<32 to 64 hex>]`,
+`<!-- support-agent:end -->`), never the text between or after them. Where
+other lines separated two marker lines, an empty line still does, and a
+block's `END` line comes back as `[private key withheld]` once a marker line
+came back, so markers adjacent in the redacted text were adjacent in the
+original. So a person's key header without an `END` line above the agent's
+section never hides its task ownership and publication footer, and a marker
+a person writes into a key block brings back nothing but itself.
+In a job trace the runtime follows the blocks over
+the whole stream, so the retained head or tail never shows key material
+from a block whose `BEGIN` or `END` line it cut off. It finds the markers
+in the text the agent reads: terminal escapes, control characters and
+carriage returns inside a marker (`-----BEGIN RSA \x1b[0mPRIVATE KEY-----`)
+hide nothing. The trace's byte counts stay those of the raw log. The partial line at the retained part's cut edge
+is dropped, so a value never appears without the name before it. A
+retained part with no line break at all (one line longer than the bound) is
+dropped whole: the trace comes back empty with `returned_bytes` 0 and a
+warning that says so.
+
+Sensitive files are decided by the file name at any depth, ignoring case:
+`.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `.netrc` and
+`.npmrc`. `.env.example`, `.env.sample` and `.env.template` are not
+sensitive and read with the normal redaction. For a sensitive file:
+
+- `get_repository_file` is refused before any request to GitLab;
+- a `search` blob match keeps its project, path and ref and says it was
+  withheld, without its content; the row stays, so the page's next-page
+  notice is unchanged;
+- a merge request diff whose old or new path is sensitive keeps its paths
+  and flags, with `diff: null` and a note that it was withheld;
+- `list_repository_tree` still lists its name.
+
+The answer's warnings say how many rows were withheld.
+
+This is defence in depth, not a boundary. It does not cover:
+
+- a secret in a shape the patterns don't know, such as a bare random
+  password, a key without a known prefix, or a value assigned to another
+  name (`API_KEY=`, `--password x`, `ENV DB_PASSWORD x`);
+- a secret split over lines, encoded (base64, URL encoding) or in a binary
+  file;
+- a secret in a file whose name isn't on the list, such as
+  `config/secrets.yml`, or in a diff of such a file;
+- a secret in a commit message or title: these are redacted by pattern
+  too, never withheld;
+- a secret in an identity field (a branch name, a project path or URL):
+  only the runtime's own credentials and URL credentials are taken out of
+  those ([below](#identity-fields));
+- the agent's own checkouts in explore and sandbox mode: those reads don't
+  go through the tool runtime;
+- custom MCP servers and the other tool services, which keep their own
+  redaction of held credentials.
+
+False positives are possible: the assignment rule also redacts code such as
+`db_password = read_secret()` and prose such as `my-token=x`, a quote that
+doesn't close takes the rest of its line, a quoted assignment takes
+everything up to its closing quote (`"NAME=x; echo done"`), and text after
+a private key header without an `END` line is withheld.
+
+Every rule runs in time linear in the text: a URL scheme is matched up to
+25 characters, and an unclosed quote, `${` or `$(` ends at its line, so
+long adversarial input (a 200 KB run of `a-` or of unclosed `${`) costs
+milliseconds.
+
+The merge request update reads the description whole and unredacted inside
+the runtime ([below](#publication-writes)), so a person's text reaches
+GitLab as they wrote it; only what the runtime answers is redacted.
+
+#### Identity fields
+
+The structural identity fields of an answer skip the pattern rules: branch
+and ref names (`source_branch`, `target_branch`, `ref`, `default_branch`,
+and a branch's `name` in `list_branches`), project identity (`path`,
+`path_with_namespace`, `name_with_namespace`, `full_path`,
+`http_url_to_repo`, `ssh_url_to_repo`, `web_url`, `references`), IDs
+and commit SHAs (`id`, `iid`, `sha`, `short_id`, `parent_ids`, `*_sha`),
+and an upload's `url` and `markdown` in `upload_project_file` (they carry
+the file name, and the normalizer accepts only `/uploads/<hex>/<file name>`
+and the link to it, so `sk-checkout-flow.png` stays attachable), with
+everything below such a key. The app needs them exact, and they carry
+names, not file content. A valid branch name or project path that starts
+like a token (`release/xapp-...`, `group/glrt-...`) would otherwise reach
+the app redacted, and two names that redact to the same text would look
+alike: publication would push, upload and reply to a merge request a person
+retargeted, a mention run would check out against the old target, the
+pipeline watch would compare with the wrong branch, and a clone or a
+mention run's checkout would refuse the redacted project path. So
+publication, the pipeline watch, a mention run's resume and the target
+comparison compare these fields exactly with what the app recorded.
+
+An identity field still loses every credential the runtime holds (its exact
+value), and a URL field with `user:password@` in it loses those. The same
+names in free text (a title, a description, a commit message) get every
+rule.
 
 "What changed" in a project and a time window takes three reads:
 `list_commits` (`since`, `until`, optionally a `ref` and a `path`),

@@ -4,6 +4,7 @@
  * exact mirror, the task branch and the one task merge request per
  * (workspace, project), and the plan comparison.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
@@ -14,9 +15,12 @@ import {
 } from '../../src/domain/sandbox/plan.js';
 import { recordAcceptanceCase } from '../../src/domain/sandbox/acceptance.js';
 import { SANDBOX_TOOLS } from '../../src/mastra/tools/sandbox.js';
+import { validateGitlabOperation } from '../../src/integrations/gitlab/gitlab-operations.js';
+import { FAKE_KEY_LINES, pemLine } from '../integrations/helpers/secret-fixtures.js';
 import { git } from '../domain/publication/gitlab-fixtures.js';
 import {
   cleanupSessionFixtures,
+  FILES,
   PROJECT,
   SLUG,
 } from '../infrastructure/sandbox/session-fixtures.js';
@@ -24,10 +28,12 @@ import {
 import {
   BRANCH,
   MARKER,
+  PNG,
   publishFixture,
   publish,
   CASE,
   SECRET_BASIC,
+  SHOT,
 } from './sandbox-publish-fixtures.js';
 
 afterEach(async () => {
@@ -160,6 +166,115 @@ describe('the publish tool', () => {
     await t.call('publish', { ...publish, title: 'Third round' });
     expect(mr.title).toBe('Fix util (reviewed)');
     expect(t.gl.mrs).toHaveLength(1);
+  });
+
+  it("keeps its task MR when the target branch looks like a secret and a person's key header has no END line", async () => {
+    // GitLab's answers reach publication through the runtime's redaction.
+    const t = await publishFixture();
+    // A valid branch name that starts like a Slack app token: an identity field, read exactly.
+    const target = ['release/xapp', 'integration-v2'].join('-');
+    git(path.join(t.root, 'remotes', 'app.git'), ['branch', target, 'main']);
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT, ref: target });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'x\n' });
+    await t.call('verify', { command: 'true' });
+    expect(await t.text('publish', publish)).toMatch(/merge request !1 /);
+    const mr = t.gl.mrs[0]!;
+    expect(mr.target_branch).toBe(target);
+    const read = validateGitlabOperation('get_merge_request', {
+      project: '4242',
+      merge_request_iid: 1,
+    });
+    expect(t.gl.mrAnswer(read, mr).data).toMatchObject({ target_branch: target });
+    const url = `https://127.0.0.1/${PROJECT}/-/merge_requests/1`;
+    expect(t.gate.receipts).toEqual([
+      expect.objectContaining({
+        outcome: 'confirmed',
+        evidence: expect.objectContaining({ mrIid: 1, mrUrl: url, targetBranch: target }),
+      }),
+    ]);
+
+    // A person pastes a key header without its END line above the agent's section.
+    mr.description = `Reviewer notes.\n${pemLine('BEGIN', 'RSA ')}\n${FAKE_KEY_LINES[0]}\n\n${mr.description}`;
+    const answered = t.gl.mrAnswer(read, mr).data as { description: string };
+    expect(answered.description).not.toContain(FAKE_KEY_LINES[0]);
+    expect(answered.description).toContain(MARKER);
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', { ...publish, title: 'Second round', description: 'Now y.' });
+    expect(t.gl.mrs).toHaveLength(1);
+    expect(mr.description.startsWith('Reviewer notes.\n')).toBe(true);
+    expect(mr.description).toContain('Now y.');
+    expect(t.gate.receipts.map((receipt) => receipt.outcome)).toEqual(['confirmed', 'confirmed']);
+    expect(t.gate.receipts[1]?.evidence).toMatchObject({ mrIid: 1, mrUrl: url });
+  });
+
+  it('publishes to a secret-looking project path and target branch, read exactly through the runtime', async () => {
+    // Valid names that start like a GitLab runner token and a Slack app token.
+    const project = ['example-group/glrt', 'deploy-tools'].join('-');
+    const target = ['release/xapp', 'integration-v2'].join('-');
+    const t = await publishFixture({ projects: [{ id: 4343, path: project, files: FILES }] });
+    git(path.join(t.root, 'remotes', 'project-4343.git'), ['branch', target, 'main']);
+    // GitLab names the upload by the project's path.
+    t.gl.uploadsInto(`/${project}`);
+    t.confirm();
+    await t.nextRun();
+    expect(await t.text('clone_repository', { project, ref: target })).toContain(
+      `cloned ${project} (project 4343)`,
+    );
+    const slug = 'example-group__glrt-deploy-tools';
+    await t.call('mastra_workspace_write_file', { path: `${slug}/src/util.js`, content: 'x\n' });
+    await t.call('verify', { command: 'true' });
+    keepMedia(t, SHOT, PNG);
+    expect(await t.text('publish', { ...publish, project, media: [SHOT] })).toMatch(
+      /merge request !1 /,
+    );
+    const mr = t.gl.mrs[0]!;
+    const url = `https://127.0.0.1/${project}/-/merge_requests/1`;
+    expect(mr).toMatchObject({ project_id: 4343, target_branch: target, web_url: url });
+    const read = validateGitlabOperation('get_merge_request', {
+      project: '4343',
+      merge_request_iid: 1,
+    });
+    expect(t.gl.mrAnswer(read, mr).data).toMatchObject({ target_branch: target, web_url: url });
+    expect(mr.description).toContain(`![${SHOT}](/uploads/0123456789abcdef/${SHOT})`);
+    expect(t.gate.receipts).toEqual([
+      expect.objectContaining({
+        outcome: 'confirmed',
+        evidence: expect.objectContaining({ mrIid: 1, mrUrl: url, targetBranch: target }),
+      }),
+    ]);
+  });
+
+  it('stops before any push, upload or reply when its task MR moved between two secret-looking branches', async () => {
+    // Two valid branches that the free-text rules would both turn into `release/[redacted]`.
+    const target = ['release/xapp', 'integration-v2'].join('-');
+    const other = ['release/xapp', 'integration-v3'].join('-');
+    const t = await publishFixture();
+    const remote = path.join(t.root, 'remotes', 'app.git');
+    git(remote, ['branch', target, 'main']);
+    git(remote, ['branch', other, 'main']);
+    t.confirm();
+    await t.nextRun();
+    await t.call('clone_repository', { project: PROJECT, ref: target });
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'x\n' });
+    await t.call('verify', { command: 'true' });
+    await t.call('publish', publish);
+    // A person retargets the task MR.
+    t.gl.mrs[0]!.target_branch = other;
+    const head = t.head();
+    await t.call('mastra_workspace_write_file', { path: `${SLUG}/src/util.js`, content: 'y\n' });
+    await t.call('verify', { command: 'true' });
+    keepMedia(t, SHOT, PNG);
+    const writes = t.gl.writes().length;
+    await expect(t.call('publish', { ...publish, media: [SHOT] })).rejects.toThrow(
+      /was retargeted or replaced; publication stopped/,
+    );
+    expect(t.gl.writes()).toHaveLength(writes);
+    expect(t.gl.calls.filter((c) => c.kind === 'reply_to_merge_request_discussion')).toEqual([]);
+    expect(t.head()).toBe(head);
+    expect(t.gate.receipts.map((receipt) => receipt.outcome)).toEqual(['confirmed']);
   });
 
   it('with draft merge requests: opens a draft, keeps the draft state on follow-ups and lists pre-existing failures', async () => {
@@ -437,3 +552,10 @@ describe('the publish tool', () => {
     await expect(t.call('publish', publish)).rejects.toThrow(/Refusal 1 of 2/);
   });
 });
+
+/** A media file in the sandbox's media directory, as screenshot and record_video keep them. */
+function keepMedia(t: Awaited<ReturnType<typeof publishFixture>>, name: string, content: Buffer) {
+  const dir = path.join(t.harness().workspace, '.media');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, name), content);
+}

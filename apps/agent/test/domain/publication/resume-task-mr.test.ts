@@ -28,6 +28,7 @@ import {
   type PublicationIntent,
 } from '../../../src/domain/publication/publisher.js';
 import { workspacePaths } from '../../../src/infrastructure/storage/workspace-paths.js';
+import { trustedRuntimeRead } from '../../integrations/helpers/gitlab.js';
 
 const WORKSPACE = '0123456789abcdef'.repeat(4);
 const BRANCH = `support-agent/${WORKSPACE.slice(0, 16)}`;
@@ -48,6 +49,8 @@ async function setup(
   options: {
     intent?: Partial<PublicationIntent>;
     checkouts?: Array<{ slug: string; projectId: number }>;
+    /** GitLab's answer through the tool runtime's redaction, as the trusted read gets it. */
+    runtime?: boolean;
   } = {},
 ) {
   const paths = workspacePaths(storageDir, WORKSPACE);
@@ -85,7 +88,12 @@ async function setup(
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'greet.js'), `pushed at ${head}`);
-    return { slug: SLUG, projectId: 42, project: 'group/app', baseBranch: 'main' };
+    return {
+      slug: SLUG,
+      projectId: 42,
+      project: intent.canonicalPath,
+      baseBranch: intent.targetBranch,
+    };
   });
   const reads = vi.fn();
   const resume = (targetBranch = 'main') =>
@@ -95,21 +103,20 @@ async function setup(
         storageDir,
         workspaceId: WORKSPACE,
         gitlabHost: 'gitlab.example.com',
-        gitlab: async () => {
+        gitlab: async (validated) => {
           reads();
-          return {
-            ok: true,
-            data: {
-              iid: 3,
-              state: 'opened',
-              source_branch: BRANCH,
-              source_project_id: 42,
-              target_branch: 'main',
-              sha: HEAD,
-              web_url: 'https://gitlab.example.com/group/app/-/merge_requests/3',
-              ...mr,
-            },
-          } as never;
+          const data = {
+            iid: 3,
+            state: 'opened',
+            source_branch: BRANCH,
+            source_project_id: 42,
+            target_branch: 'main',
+            sha: HEAD,
+            web_url: 'https://gitlab.example.com/group/app/-/merge_requests/3',
+            ...mr,
+          };
+          if (options.runtime) return trustedRuntimeRead(validated, data);
+          return { ok: true, data } as never;
         },
         assignment: intent.assignment,
         checkouts: {
@@ -239,6 +246,35 @@ describe("a mention run's checkout", () => {
     rehydrate.mockClear();
     await expect(resume()).resolves.toEqual({ slug: SLUG, rehydrated: false });
     expect(rehydrate).not.toHaveBeenCalled();
+  });
+
+  it('goes on through the runtime when the target branch and project path look like secrets', async () => {
+    // Valid names that start like tokens: identity fields, read exactly.
+    const target = ['release/xapp', 'integration-v2'].join('-');
+    const project = ['group/glrt', 'deploy-tools'].join('-');
+    const url = `https://gitlab.example.com/${project}/-/merge_requests/3`;
+    const named = { target_branch: target, web_url: url };
+    const options = { intent: { targetBranch: target, canonicalPath: project }, runtime: true };
+    const same = await setup(named, options);
+    await expect(same.resume(target)).resolves.toEqual({ slug: SLUG, rehydrated: false });
+    // Someone pushed: cloned again, and the record keeps the real names.
+    const pushed = 'b'.repeat(40);
+    const moved = await setup({ ...named, sha: pushed }, options);
+    await expect(moved.resume(target)).resolves.toEqual({ slug: SLUG, rehydrated: true });
+    expect(moved.intent()).toMatchObject({
+      commit: pushed,
+      targetBranch: target,
+      canonicalPath: project,
+      mrUrl: url,
+    });
+    // Retargeted to another secret-looking branch that the free-text rules would
+    // turn into the same text: refused before any checkout.
+    const other = ['release/xapp', 'integration-v3'].join('-');
+    const retargeted = await setup({ ...named, target_branch: other, sha: pushed }, options);
+    await expect(retargeted.resume(target)).rejects.toThrow(
+      `targets ${other} now, not ${target} as when it was opened`,
+    );
+    expect(retargeted.rehydrate).not.toHaveBeenCalled();
   });
 
   it("refuses a workspace with another project's checkout or git dependency, before any read", async () => {

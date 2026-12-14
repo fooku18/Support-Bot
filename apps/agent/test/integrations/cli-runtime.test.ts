@@ -17,7 +17,7 @@ import {
   PROBE_RETRY_MS,
   probeGitlab,
   redactRuntimeOutput,
-  redactTraceOutput,
+  redactGitlabText,
   setInstanceRegistry,
   type CliInstanceRegistryDeps,
   type ProbeResult,
@@ -45,6 +45,7 @@ import {
   type ToolInstanceStatusReport,
 } from '../../src/integrations/tools/tool-instances.js';
 import { fakeDatadog } from './helpers/datadog-mcp.js';
+import { FAKE_KEY_LINES, pemLine, SECRET_CASES } from './helpers/secret-fixtures.js';
 
 const TEAM = 'T0TEAM1';
 const OTHER_TEAM = 'T0OTHER';
@@ -755,10 +756,13 @@ describe('isolated tool runtime (GitLab REST; scoped Atlassian REST)', () => {
         error: dropped.error,
       }),
     ).toMatchObject({ ok: false, data: null, errorCategory: 'invalid_response' });
-    // The capture bound holds exactly and is reported.
+    // The capture bound holds and is reported; the cut answer can't be
+    // checked for secrets, so it is withheld with the reason.
     const bounded = await run(() => jsonAnswer('x'.repeat(500)), { maxOutputBytes: 100 });
     expect(bounded).toMatchObject({ status: 'completed', truncated: true });
-    expect(bounded.output).toBe(`"${'x'.repeat(99)}\n[output truncated]`);
+    expect(bounded.output).toBe(
+      '[withheld: the GitLab answer passed the 100-byte capture bound and could not be checked for secrets]',
+    );
   });
 
   it('serves typed Atlassian reads only for the owning workspace under the exact binding', async () => {
@@ -975,14 +979,59 @@ describe('job trace streaming retention (get_job_trace)', () => {
     expect(text.endsWith('line 00100\n')).toBe(true);
   });
 
-  it('never splits a UTF-8 sequence when a single line exceeds the bound', () => {
+  it('drops a retained window that holds no line break: it is one partial line', () => {
     const body = Buffer.from('€'.repeat(1000)); // 3 bytes each, no newline
-    const tail = createTextRetainer({ bytes: 100, part: 'tail' });
-    feed(tail, body, 64);
-    expect(tail.finish().text).toBe('€'.repeat(33));
-    const head = createTextRetainer({ bytes: 100, part: 'head' });
-    feed(head, body, 64);
-    expect(head.finish()).toMatchObject({ text: '€'.repeat(33), meta: { returnedBytes: 99 } });
+    for (const part of ['tail', 'head'] as const) {
+      const retainer = createTextRetainer({ bytes: 100, part });
+      feed(retainer, body, 64);
+      expect(retainer.finish()).toEqual({
+        text: '',
+        meta: { totalBytes: 3000, returnedBytes: 0, part, cut: false },
+      });
+    }
+    // A tail that starts at a line (the byte before it is a newline) is whole.
+    const lastLine = createTextRetainer({ bytes: 10, part: 'tail' });
+    feed(lastLine, Buffer.from(`${'x'.repeat(50)}\nlast line!`), 7);
+    expect(lastLine.finish().text).toBe('last line!');
+  });
+
+  it('never shows a value without its name when one line is longer than the window', async () => {
+    // Synthetic: one 60 000-byte line, the tail window inside the assigned
+    // value, the head window ending inside a token shorter than its pattern.
+    const value = 'fake-trace-value-'.repeat(3600);
+    const token = ['ghp', 'fakefake'].join('_');
+    const traces = {
+      tail: `export DB_PASSWORD=${value}`,
+      head: `${'x'.repeat(47_990)} ${token}${'0'.repeat(30)} more`,
+    };
+    for (const part of ['tail', 'head'] as const) {
+      gitlabRuntime(fakeGitlab(() => new Response(traces[part])).fetchImpl);
+      const result = await handleGitlab(
+        call('get_job_trace', {
+          project: 'g/p',
+          job_id: 7,
+          ...(part === 'head' ? { head: true } : {}),
+        }),
+      );
+      expect(result).toMatchObject({
+        status: 'completed',
+        output: '',
+        truncated: true,
+        textMeta: { part, returnedBytes: 0, totalBytes: Buffer.byteLength(traces[part]) },
+      });
+      const normalized = normalizeGitlabOutput({
+        operation: 'get_job_trace',
+        project: 'g/p',
+        status: 'completed',
+        httpStatus: 200,
+        output: result.output,
+        textMeta: result.textMeta,
+      });
+      expect(normalized).toMatchObject({ ok: true, data: { text: '', returned_bytes: 0 } });
+      expect(normalized.warnings).toContain(
+        `the retained ${part} of the trace holds no line break: it is part of one line longer than the bound, so it was dropped`,
+      );
+    }
   });
 
   it('reports the hard cut once the count passes it', () => {
@@ -995,14 +1044,14 @@ describe('job trace streaming retention (get_job_trace)', () => {
   it('redacts credential shapes a job prints itself', () => {
     const pat = randomBytes(14).toString('hex');
     const bearer = randomBytes(16).toString('base64url');
-    const redacted = redactTraceOutput(
+    const redacted = redactGitlabText(
       [
         `glpat-${pat} in a log`,
         `curl -H "Authorization: Bearer ${bearer}" https://h/api`,
         '> authorization: Basic dXNlcjpwYXNz',
         'PRIVATE-TOKEN: s3cr3t-value',
         'JOB-TOKEN: 64_abcdef',
-        'GET https://h/api?private_token=abc123&page=2 and ?access_token=xyz&x=1 and token=plain',
+        'GET https://h/api?private_token=abc123&page=2 and ?access_token=xyz&x=1&token=plain',
         'clone https://oauth2:pa55word@gitlab.example.test/g/p.git',
         'no secret: tokenizer=fast, https://gitlab.example.test/g/p',
       ].join('\n'),
@@ -1381,4 +1430,327 @@ describe('get_repository_file on the read path (decoded in the runtime, before r
       await close();
     }
   }, 30_000);
+});
+
+describe('every GitLab answer leaves the runtime redacted (synthetic secrets)', () => {
+  type Answer = (text: string) => Response;
+  /** One representative answer per read, each carrying `text` where GitLab puts content. */
+  const READS: ReadonlyArray<[string, Record<string, unknown>, Answer]> = [
+    [
+      'get_repository_file',
+      { project: 'g/p', file_path: 'deploy/run.sh', ref: 'main' },
+      (text) =>
+        jsonAnswer({
+          file_path: 'deploy/run.sh',
+          encoding: 'base64',
+          content: Buffer.from(text).toString('base64'),
+        }),
+    ],
+    [
+      'search',
+      { project: 'g/p', scope: 'blobs', search: 'deploy' },
+      (text) => jsonAnswer([{ project_id: 1, path: 'run.sh', filename: 'run.sh', data: text }]),
+    ],
+    [
+      'get_merge_request',
+      { project: 'g/p', merge_request_iid: 3 },
+      (text) => jsonAnswer({ iid: 3, title: 'T', description: text }),
+    ],
+    [
+      'get_issue',
+      { project: 'g/p', issue_iid: 4 },
+      (text) => jsonAnswer({ iid: 4, description: text }),
+    ],
+    [
+      'get_merge_request_notes',
+      { project: 'g/p', merge_request_iid: 3 },
+      (text) => jsonAnswer([{ id: 1, body: text, system: false }]),
+    ],
+    [
+      'get_commit',
+      { project: 'g/p', sha: 'abcdef12' },
+      (text) => jsonAnswer({ id: 'abcdef12', message: text }),
+    ],
+    [
+      'get_merge_request_diffs',
+      { project: 'g/p', merge_request_iid: 3 },
+      (text) => jsonAnswer([{ old_path: 'run.sh', new_path: 'run.sh', diff: text }]),
+    ],
+    ['get_project', { project: 'g/p' }, (text) => jsonAnswer({ message: text }, 400)],
+    [
+      'get_project',
+      { project: 'g/p' },
+      (text) => new Response(`proxy said: ${text}`, { status: 502 }),
+    ],
+  ];
+
+  it.each(SECRET_CASES)(
+    'redacts $label in every read and keeps the JSON usable',
+    async (fixture) => {
+      for (const [operation, args, answer] of READS) {
+        gitlabRuntime(fakeGitlab(() => answer(fixture.text)).fetchImpl);
+        const result = await handleGitlab(call(operation, args));
+        const label = `${operation} ${result.httpStatus}`;
+        expect(result.output, label).not.toContain(fixture.secret);
+        expect(result.output, label).toMatch(/\[redacted\]|\[private key withheld\]/);
+        if (result.httpStatus === 502) continue;
+        expect(() => JSON.parse(result.output), label).not.toThrow();
+        if (result.status !== 'completed') continue;
+        const normalized = normalizeGitlabOutput({
+          operation: operation as 'get_project',
+          project: 'g/p',
+          status: result.status,
+          httpStatus: result.httpStatus,
+          output: result.output,
+          ...(operation === 'search' ? { scope: 'blobs' } : {}),
+        });
+        expect(normalized.ok, label).toBe(true);
+      }
+    },
+  );
+
+  it('redacts a private key and assignments a job printed in its trace', async () => {
+    const trace = [
+      'step 1',
+      `$ echo "${pemLine('BEGIN', 'RSA ')}" > key.pem`,
+      FAKE_KEY_LINES[0],
+      pemLine('END', 'RSA '),
+      'export DEPLOY_TOKEN="fake-trace-assign"',
+      `aws ${['AKIA', 'FAKE000000000000'].join('')}`,
+      'done',
+      '',
+    ].join('\n');
+    gitlabRuntime(fakeGitlab(() => new Response(trace)).fetchImpl);
+    const result = await handleGitlab(call('get_job_trace', { project: 'g/p', job_id: 7 }));
+    expect(result.output).toBe(
+      'step 1\n$ echo "[private key withheld]\nexport DEPLOY_TOKEN="[redacted]"\naws [redacted]\ndone\n',
+    );
+    expect(result.textMeta).toMatchObject({ totalBytes: Buffer.byteLength(trace), cut: false });
+  });
+
+  it('refuses a sensitive file before any request, and reads .env templates redacted', async () => {
+    const gitlab = fakeGitlab(() =>
+      jsonAnswer({
+        file_path: '.env.example',
+        encoding: 'base64',
+        content: Buffer.from(
+          'DB_HOST=localhost\nDB_PASSWORD=fake-example-pw\nAPI_TOKEN=\n',
+        ).toString('base64'),
+      }),
+    );
+    gitlabRuntime(gitlab.fetchImpl);
+    for (const file_path of ['.env', 'a/b/.ENV.production', 'certs/tls.pem', 'home/.ssh/id_rsa']) {
+      const args = { project: 'g/p', file_path, ref: 'main' };
+      expect(() => validateGitlabOperation('get_repository_file', args)).toThrow(/sensitive file/);
+      const result = await handleGitlab({
+        instanceId: GITLAB_ID,
+        teamId: TEAM,
+        operation: 'get_repository_file',
+        operationArgs: args,
+      });
+      expect(result).toMatchObject({ status: 'not_run' });
+      expect(result.refused).toMatch(/get_repository_file refused: sensitive file/);
+    }
+    expect(gitlab.seen).toEqual([]);
+    for (const file_path of ['.env.example', 'config/.env.sample', '.env.template']) {
+      const result = await handleGitlab(
+        call('get_repository_file', { project: 'g/p', file_path, ref: 'main' }),
+      );
+      expect(JSON.parse(result.output)).toMatchObject({
+        encoding: 'text',
+        content: 'DB_HOST=localhost\nDB_PASSWORD=[redacted]\nAPI_TOKEN=\n',
+      });
+    }
+    expect(gitlab.seen).toHaveLength(3);
+  });
+
+  it('withholds blob rows and diffs of sensitive files and keeps the page signals', async () => {
+    const rows = [
+      { project_id: 1, path: 'src/a.ts', filename: 'src/a.ts', ref: 'main', data: 'a' },
+      { project_id: 1, path: 'ops/.env', filename: 'ops/.env', ref: 'main', data: 'SAFE_VALUE=1' },
+      { project_id: 1, path: 'src/b.ts', filename: 'src/b.ts', ref: 'main', data: 'b' },
+    ];
+    const diffs = [
+      { old_path: 'a.ts', new_path: 'a.ts', diff: '+a' },
+      {
+        old_path: '.npmrc',
+        new_path: 'npm-config.txt',
+        diff: '-registry auth',
+        renamed_file: true,
+      },
+    ];
+    gitlabRuntime(
+      fakeGitlab((seen) => jsonAnswer(seen.url.includes('/diffs') ? diffs : rows)).fetchImpl,
+    );
+    const search = await handleGitlab(
+      call('search', { project: 'g/p', scope: 'blobs', search: 'x', page: 1, per_page: 3 }),
+    );
+    expect(search.output).not.toContain('SAFE_VALUE');
+    const found = normalizeGitlabOutput({
+      operation: 'search',
+      project: 'g/p',
+      scope: 'blobs',
+      status: search.status as 'completed',
+      httpStatus: search.httpStatus,
+      output: search.output,
+      page: 1,
+      per_page: 3,
+    });
+    expect(found).toMatchObject({ ok: true, pagination: { next_page: 2 } });
+    expect(found.data).toEqual([
+      rows[0],
+      {
+        project_id: 1,
+        path: 'ops/.env',
+        filename: 'ops/.env',
+        ref: 'main',
+        withheld: expect.any(String),
+      },
+      rows[2],
+    ]);
+    expect(found.warnings).toContain(
+      '1 match in sensitive files (.env, private key, .netrc or .npmrc) was withheld; its paths stay',
+    );
+    const diff = await handleGitlab(
+      call('get_merge_request_diffs', { project: 'g/p', merge_request_iid: 3 }),
+    );
+    expect(diff.output).not.toContain('registry auth');
+    const changed = normalizeGitlabOutput({
+      operation: 'get_merge_request_diffs',
+      project: 'g/p',
+      status: diff.status as 'completed',
+      httpStatus: diff.httpStatus,
+      output: diff.output,
+    });
+    expect(changed.data).toEqual([
+      diffs[0],
+      { ...diffs[1], diff: null, diff_withheld: expect.any(String) },
+    ]);
+    expect(changed.warnings[0]).toBe(
+      'the diff of 1 sensitive file (.env, private key, .netrc or .npmrc) was withheld; its paths stay',
+    );
+    const two = normalizeGitlabOutput({
+      operation: 'get_merge_request_diffs',
+      project: 'g/p',
+      status: 'completed',
+      httpStatus: 200,
+      output: JSON.stringify([
+        { old_path: '.env', new_path: '.env', diff: null, diff_withheld: 'withheld' },
+        { old_path: 'a.pem', new_path: 'a.pem', diff: null, diff_withheld: 'withheld' },
+      ]),
+    });
+    expect(two.warnings[0]).toBe(
+      'the diffs of 2 sensitive files (.env, private key, .netrc or .npmrc) were withheld; their paths stay',
+    );
+  });
+
+  it('withholds a 2xx answer cut off mid-body, keeping its status and flags', async () => {
+    // Synthetic: content that text redaction can't see (base64) or doesn't
+    // know (a plain .env line), cut off before the JSON closes.
+    const answers = [
+      [
+        'get_repository_file',
+        { project: 'g/p', file_path: 'deploy/run.sh', ref: 'main' },
+        JSON.stringify({
+          file_path: 'deploy/run.sh',
+          encoding: 'base64',
+          content: Buffer.from('DB_PASSWORD=fake-cut-value\n').toString('base64'),
+        }).slice(0, -2),
+      ],
+      [
+        'search',
+        { project: 'g/p', scope: 'blobs', search: 'x' },
+        JSON.stringify([
+          { project_id: 1, path: 'ops/.env', filename: 'ops/.env', data: 'plain-env-content' },
+        ]).slice(0, -3),
+      ],
+    ] as const;
+    for (const [operation, args, partial] of answers) {
+      gitlabRuntime(fakeGitlab(() => droppedAnswer(partial)).fetchImpl);
+      const result = await handleGitlab(call(operation, args));
+      expect(result, operation).toEqual({
+        status: 'failed',
+        httpStatus: 200,
+        output:
+          '[withheld: the GitLab answer ended before it was complete and could not be checked for secrets]',
+        truncated: true,
+        error: 'GitLab closed the connection before the response was complete',
+      });
+      // Still the failure the agent retries or reports, never data.
+      expect(
+        normalizeGitlabOutput({
+          operation,
+          project: 'g/p',
+          ...(operation === 'search' ? { scope: 'blobs' } : {}),
+          status: 'failed',
+          httpStatus: result.httpStatus,
+          output: result.output,
+          error: result.error,
+        }),
+      ).toMatchObject({ ok: false, data: null, errorCategory: 'invalid_response' });
+    }
+  });
+
+  it('withholds an error answer that is JSON but cut or malformed, and redacts a text one', async () => {
+    // GitLab's error body cut at its bound, an escaped header inside.
+    const escaped = `{"message":"\\u0041uthorization: fake-escaped-value ${'x'.repeat(20_000)}"}`;
+    gitlabRuntime(fakeGitlab(() => new Response(escaped, { status: 500 })).fetchImpl);
+    expect(await handleGitlab(call('get_project', { project: 'g/p' }))).toEqual({
+      status: 'failed',
+      httpStatus: 500,
+      output:
+        "[withheld: GitLab's error answer is incomplete or malformed JSON and could not be checked for secrets]",
+      truncated: true,
+    });
+    gitlabRuntime(
+      fakeGitlab(() => new Response('[{"error": "fake-malformed"', { status: 400 })).fetchImpl,
+    );
+    expect((await handleGitlab(call('get_project', { project: 'g/p' }))).output).toBe(
+      "[withheld: GitLab's error answer is incomplete or malformed JSON and could not be checked for secrets]",
+    );
+    // A whole JSON error body is redacted as JSON: the escape is decoded first.
+    gitlabRuntime(
+      fakeGitlab(
+        () =>
+          new Response('{"message":"\\u0041uthorization: fake-escaped-value"}', { status: 401 }),
+      ).fetchImpl,
+    );
+    expect((await handleGitlab(call('get_project', { project: 'g/p' }))).output).toBe(
+      '{"message":"Authorization: [redacted]"}',
+    );
+    // A body that is not JSON is redacted as text.
+    gitlabRuntime(
+      fakeGitlab(
+        () => new Response('<html>bad gateway DB_PASSWORD=fake-html-value</html>', { status: 502 }),
+      ).fetchImpl,
+    );
+    expect(await handleGitlab(call('get_project', { project: 'g/p' }))).toEqual({
+      status: 'failed',
+      httpStatus: 502,
+      // The shell word ends at `<`, so the markup after the value stays.
+      output: '<html>bad gateway DB_PASSWORD=[redacted]</html>',
+      truncated: false,
+    });
+  });
+
+  it('withholds a completed answer that is not JSON, with the reason', async () => {
+    gitlabRuntime(
+      fakeGitlab(() => new Response('<html>sign in, token=fake-html</html>')).fetchImpl,
+    );
+    const result = await handleGitlab(call('get_project', { project: 'g/p' }));
+    expect(result).toMatchObject({
+      status: 'completed',
+      output:
+        '[withheld: the GitLab answer is not valid JSON and could not be checked for secrets]',
+    });
+    expect(
+      normalizeGitlabOutput({
+        operation: 'get_project',
+        project: 'g/p',
+        status: 'completed',
+        httpStatus: 200,
+        output: result.output,
+      }),
+    ).toMatchObject({ ok: false, errorCategory: 'invalid_response' });
+  });
 });

@@ -13,6 +13,7 @@ import {
   normalizeGitlabOutput,
   type GitlabNormalizedResult,
 } from '../../../src/integrations/gitlab/gitlab-rest-adapter.js';
+import { trustedRuntimeRead } from '../../integrations/helpers/gitlab.js';
 
 export function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
@@ -39,8 +40,11 @@ export function makeRemote(root: string, name: string, files: Record<string, str
   return remote;
 }
 
-/** In-memory typed GitLab: the project reads a clone makes. */
-export function fakeGitlab(projects: Array<{ id: number; path: string }>) {
+/**
+ * In-memory typed GitLab: the project reads a clone makes. A project
+ * answer reaches the reader through the tool runtime's redaction.
+ */
+export function fakeGitlab(projects: Array<{ id: number; path: string; defaultBranch?: string }>) {
   const calls: string[] = [];
   const project = (ref: string) =>
     projects.find((entry) => String(entry.id) === ref || entry.path === ref);
@@ -71,10 +75,10 @@ export function fakeGitlab(projects: Array<{ id: number; path: string }>) {
         httpStatus: 404,
         output: '{"message":"404 Project Not Found"}',
       });
-    return ok(validated, {
+    return trustedRuntimeRead(validated, {
       id: target.id,
       path_with_namespace: target.path,
-      default_branch: 'main',
+      default_branch: target.defaultBranch ?? 'main',
       web_url: `https://127.0.0.1/${target.path}`,
     });
   };

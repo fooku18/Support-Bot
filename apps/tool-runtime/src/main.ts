@@ -44,6 +44,7 @@ import {
 } from '../../agent/src/integrations/gitlab/gitlab-operations.js';
 import {
   buildGitlabRequest,
+  cleanTraceText,
   decodeRepositoryFileOutput,
   readMergeRequestForReady,
   readMergeRequestForReply,
@@ -57,6 +58,14 @@ import {
   type MergeRequestReadyChange,
   type MergeRequestStateCheck,
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
+import {
+  isSensitiveGitlabPath,
+  redactGitlabAnswer,
+  redactSecretText,
+  redactTokenShapes,
+  SENSITIVE_FILE_NOTE,
+  withholdSensitiveFiles,
+} from '../../agent/src/integrations/gitlab/gitlab-redaction.js';
 import {
   ATLASSIAN_CONTRACT_VERSION,
   ATLASSIAN_ADAPTER,
@@ -693,8 +702,11 @@ function resolveInstance(
 
 // --- Credential redaction (credential-owning runtime) ---------------------------------
 
-/** Redacts every held credential and generic token-shaped material. Exported for MCP paths. */
-export function redactRuntimeOutput(text: string, requestSecrets: readonly string[] = []): string {
+/** Replaces every exact credential the runtime holds (and the request's own). */
+export function redactHeldCredentials(
+  text: string,
+  requestSecrets: readonly string[] = [],
+): string {
   let out = text;
   // Longest first: base64(`email:token`) must go before base64(token).
   for (const secret of [
@@ -703,27 +715,95 @@ export function redactRuntimeOutput(text: string, requestSecrets: readonly strin
   ].sort((a, b) => b.length - a.length)) {
     out = out.replaceAll(secret, '[redacted]');
   }
-  return out
-    .replace(/glpat-[A-Za-z0-9_-]{6,}/g, '[redacted]')
-    .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, '[redacted]')
-    .replace(/xox[bap]-[A-Za-z0-9-]+/g, '[redacted]')
-    .replace(/ATP[A-Za-z0-9_-]{8,}/g, '[redacted]')
-    .replace(/dd(?:pat|sat)_[A-Za-z0-9_-]{8,}/g, '[redacted]');
+  return out;
+}
+
+/** Redacts every held credential and generic token-shaped material. Exported for MCP paths. */
+export function redactRuntimeOutput(text: string, requestSecrets: readonly string[] = []): string {
+  return redactTokenShapes(redactHeldCredentials(text, requestSecrets));
 }
 
 /**
- * Job-trace redaction: the runtime's redaction plus credential shapes a CI
- * job prints itself (HTTP auth headers, token query values, URL
- * credentials). A safety net, not a guarantee; GitLab masks masked
- * variables as [MASKED] before this.
+ * GitLab redaction: the runtime's redaction plus the GitLab rule set
+ * (private key blocks, more token shapes, HTTP auth headers, token query
+ * values, URL credentials, secret assignments). Runs on decoded text. A
+ * safety net, not a guarantee; GitLab masks masked variables as [MASKED]
+ * in a job trace before this.
  */
-export function redactTraceOutput(text: string): string {
-  return redactRuntimeOutput(text)
-    .replace(/\b((?:proxy-)?authorization\s*:\s*)[^\r\n]*/gi, '$1[redacted]')
-    .replace(/\b((?:private|job|deploy)-token\s*:\s*)[^\s"']+/gi, '$1[redacted]')
-    .replace(/\b((?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi, '$1[redacted]')
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']+:[^\s/@"']+@/gi, '$1[redacted]@');
+export function redactGitlabText(text: string): string {
+  return redactSecretText(redactRuntimeOutput(text));
+}
+
+/**
+ * A parsed GitLab answer as it leaves the runtime: every string redacted,
+ * identity fields (branch names, project paths, IDs) only of held
+ * credentials and URL credentials ({@link redactGitlabAnswer}).
+ */
+export function gitlabAnswerValue(validated: ValidatedGitlabArgs, value: unknown): unknown {
+  return redactGitlabAnswer(value, {
+    operation: validated.kind,
+    ...(validated.kind === 'search' ? { scope: validated.scope } : {}),
+    held: (text) => redactHeldCredentials(text),
+  });
+}
+
+/** A body that is meant as JSON: its first character opens an object or an array. */
+const jsonShaped = (text: string) => /^\s*[[{]/.test(text);
+
+/**
+ * What leaves the runtime of a GitLab answer. A job trace is text (its
+ * private key blocks already withheld over the whole stream), cleaned of
+ * terminal output ({@link cleanTraceText}) before redaction. A 2xx answer
+ * that failed mid-body is withheld: it skipped decoding and sensitive-file
+ * withholding. An error body is redacted as JSON when it parses, withheld
+ * when it is JSON-shaped but cut or malformed (an escape would hide a
+ * secret from text rules), and redacted as text otherwise. A completed
+ * answer must be JSON: it is parsed (a repository file decoded first),
+ * sensitive files withheld, every string value redacted after decoding,
+ * and serialized again; an answer that does not parse is withheld with
+ * the reason. A withheld answer keeps its status, HTTP status and flags.
+ */
+export function gitlabAnswerOutput(
+  validated: ValidatedGitlabArgs,
+  outcome: GitlabHttpResult,
+  maxOutputBytes: number,
+): string {
+  // A trace is cleaned of terminal escapes first: an escape ends in a word
+  // character, so a token right after one would slip past the `\b` rules.
+  // `textMeta` keeps the raw byte counts.
+  if (outcome.textMeta !== undefined) return redactGitlabText(cleanTraceText(outcome.output));
+  const redactJson = (value: unknown) => JSON.stringify(gitlabAnswerValue(validated, value));
+  if (outcome.status !== 'completed') {
+    if (outcome.output === '') return '';
+    const { httpStatus } = outcome;
+    if (httpStatus !== null && httpStatus >= 200 && httpStatus < 300)
+      return '[withheld: the GitLab answer ended before it was complete and could not be checked for secrets]';
+    try {
+      return redactJson(JSON.parse(outcome.output));
+    } catch {
+      return jsonShaped(outcome.output)
+        ? "[withheld: GitLab's error answer is incomplete or malformed JSON and could not be checked for secrets]"
+        : redactGitlabText(outcome.output);
+    }
+  }
+  const output =
+    validated.kind === 'get_repository_file'
+      ? decodeRepositoryFileOutput(outcome.output, outcome.truncated ? maxOutputBytes : undefined)
+      : outcome.output;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return outcome.truncated
+      ? `[withheld: the GitLab answer passed the ${maxOutputBytes}-byte capture bound and could not be checked for secrets]`
+      : '[withheld: the GitLab answer is not valid JSON and could not be checked for secrets]';
+  }
+  const { value } = withholdSensitiveFiles(
+    validated.kind,
+    validated.kind === 'search' ? validated.scope : undefined,
+    parsed,
+  );
+  return redactJson(value);
 }
 
 // --- Deterministic authentication (background probes, never a model tool call) -------
@@ -837,6 +917,9 @@ export async function handleGitlab(
       err instanceof Error ? err.message.slice(0, 200) : 'invalid GitLab operation arguments',
     );
   }
+  // The validation refuses it already; the runtime never asks GitLab for one.
+  if (validated.kind === 'get_repository_file' && isSensitiveGitlabPath(validated.file_path))
+    return refuse(`get_repository_file refused: ${SENSITIVE_FILE_NOTE}`);
   const maxOutputBytes = Math.min(
     typeof parsed.maxOutputBytes === 'number' && Number.isFinite(parsed.maxOutputBytes)
       ? Math.max(1, Math.floor(parsed.maxOutputBytes))
@@ -921,7 +1004,7 @@ export async function handleGitlab(
         return {
           status: 'completed',
           httpStatus: 200,
-          output: redactRuntimeOutput(JSON.stringify(read.unchanged)),
+          output: JSON.stringify(gitlabAnswerValue(validated, read.unchanged)),
           truncated: false,
         };
       current = read;
@@ -941,15 +1024,9 @@ export async function handleGitlab(
     return refuse('GitLab request refused: outside the pinned API surface');
   }
   if (outcome.unsent === true) return refuse(outcome.error ?? 'GitLab request not sent');
-  if (outcome.textMeta !== undefined)
-    return { ...outcome, output: redactTraceOutput(outcome.output) };
-  // A repository file arrives base64-encoded: decode it before redaction,
-  // so the redaction sees the text that reaches the model.
-  const output =
-    validated.kind === 'get_repository_file' && outcome.status === 'completed'
-      ? decodeRepositoryFileOutput(outcome.output, outcome.truncated ? maxOutputBytes : undefined)
-      : outcome.output;
-  return { ...outcome, output: redactRuntimeOutput(output) };
+  // A repository file arrives base64-encoded: it is decoded before
+  // redaction, so the redaction sees the text that reaches the model.
+  return { ...outcome, output: gitlabAnswerOutput(validated, outcome, maxOutputBytes) };
 }
 
 /** Readiness metadata (sanitized: states, versions, digests, never credentials). */

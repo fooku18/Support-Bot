@@ -33,6 +33,11 @@ import {
   type ValidatedGitlabArgs,
 } from './gitlab-operations.js';
 import {
+  createPrivateKeyScanner,
+  redactGitlabTokens,
+  withholdKeyRanges,
+} from './gitlab-redaction.js';
+import {
   currentBotSection,
   publicationFooter,
   readySection,
@@ -631,8 +636,13 @@ function notTheTaskMergeRequest(
   return null;
 }
 
+/** The merge request states GitLab documents; any other value is never echoed. */
+const MERGE_REQUEST_STATES = new Set(['opened', 'closed', 'locked', 'merged']);
+
 const stateOf = (mr: Record<string, unknown>) =>
-  typeof mr.state === 'string' ? mr.state.slice(0, 20) : 'in an unknown state';
+  typeof mr.state === 'string' && MERGE_REQUEST_STATES.has(mr.state)
+    ? mr.state
+    : 'in an unknown state';
 
 /**
  * Reads the merge request an update names, in the credential-owning runtime:
@@ -1116,6 +1126,10 @@ export async function sendGitlabRequest(
  * the count passes `hardCut` (the caller then stops reading). When the
  * body was larger than the retained part, the partial line at the cut edge
  * is dropped, so no half token or broken UTF-8 sequence reaches redaction.
+ * Private key blocks are tracked over the whole stream, before retention
+ * drops a block's BEGIN or END line, and withheld in the retained text
+ * (a block still open at the cut runs to its end). The byte counts stay
+ * those of the raw stream.
  */
 export function createTextRetainer(
   retain: GitlabTextRetain,
@@ -1128,9 +1142,11 @@ export function createTextRetainer(
   let total = 0;
   let cut = false;
   let kept = Buffer.alloc(0);
+  const keys = createPrivateKeyScanner();
   return {
     push(chunk) {
       if (cut) return 'cut';
+      keys.push(chunk);
       total += chunk.length;
       if (retain.part === 'head') {
         if (kept.length < limit) {
@@ -1140,6 +1156,7 @@ export function createTextRetainer(
         kept = Buffer.concat([kept, chunk]);
         // Compact lazily so a stream of small chunks stays linear.
         if (kept.length > 2 * limit) kept = Buffer.from(kept.subarray(kept.length - limit - 1));
+        keys.forget(total - kept.length);
       }
       if (total > hardCut) cut = true;
       return cut ? 'cut' : 'continue';
@@ -1147,41 +1164,24 @@ export function createTextRetainer(
     finish() {
       let out = retain.part === 'tail' ? kept.subarray(Math.max(0, kept.length - limit)) : kept;
       if (out.length < total) {
+        // A window without a line break is part of one line: kept, it could
+        // show a value without the name that marks it secret (a tail that
+        // starts right after `DB_PASSWORD=`), so it is dropped whole.
         if (retain.part === 'tail') {
           // The byte before the window tells whether it starts at a line.
           const before = kept.length > out.length ? kept[kept.length - out.length - 1] : undefined;
-          const newline = before === 0x0a ? -1 : out.indexOf(0x0a);
-          if (before !== 0x0a)
-            out = newline >= 0 ? out.subarray(newline + 1) : out.subarray(utf8Start(out));
+          if (before !== 0x0a) out = out.subarray(out.indexOf(0x0a) + 1 || out.length);
         } else {
-          const newline = out.lastIndexOf(0x0a);
-          out = newline >= 0 ? out.subarray(0, newline + 1) : out.subarray(0, utf8End(out));
+          out = out.subarray(0, out.lastIndexOf(0x0a) + 1);
         }
       }
+      const at = retain.part === 'tail' ? total - out.length : 0;
       return {
-        text: out.toString('utf8'),
+        text: withholdKeyRanges(out, at, keys.ranges()).bytes.toString('utf8'),
         meta: { totalBytes: total, returnedBytes: out.length, part: retain.part, cut },
       };
     },
   };
-}
-
-/** First index that does not continue a UTF-8 sequence. */
-function utf8Start(buf: Buffer): number {
-  let i = 0;
-  while (i < buf.length && i < 4 && (buf[i]! & 0xc0) === 0x80) i += 1;
-  return i;
-}
-
-/** End index that excludes a trailing incomplete UTF-8 sequence. */
-function utf8End(buf: Buffer): number {
-  for (let back = 1; back <= Math.min(4, buf.length); back += 1) {
-    const byte = buf[buf.length - back]!;
-    if ((byte & 0xc0) === 0x80) continue;
-    const width = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
-    return width > back ? buf.length - back : buf.length;
-  }
-  return buf.length;
 }
 
 // --- Result normalization ----------------------------------------------------
@@ -1255,10 +1255,9 @@ export const MAX_FAILURE_DETAIL = 500;
 export function failureDetail(reason: string, output: string): string | undefined {
   const text = [reason, output]
     .map((part) =>
-      part
-        .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
+      redactGitlabTokens(part)
+        .replace(/([a-z][a-z0-9+.-]{0,24}:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
         .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-        .replace(/(?:glpat|gldt|glptt|glrt|gloas|glcbt|glimt)-[A-Za-z0-9_-]{6,}/g, '[redacted]')
         .replace(/\b((?:private|job|deploy)-token\s*[:=]\s*)\S+/gi, '$1[redacted]')
         .replace(/\s+/g, ' ')
         .trim(),
@@ -1434,6 +1433,21 @@ function normalizeAnswer(args: {
     let data = normalized.data;
     let truncated = normalized.truncated;
     const warnings = [...base.warnings, ...normalized.warnings];
+    // The tool runtime withholds sensitive files and marks the rows it kept in place.
+    const withheld = Array.isArray(data)
+      ? data.filter((row) => {
+          const entry = row as Record<string, unknown> | null;
+          return entry?.withheld !== undefined || entry?.diff_withheld !== undefined;
+        }).length
+      : 0;
+    if (withheld > 0)
+      warnings.push(
+        args.operation === 'get_merge_request_diffs'
+          ? withheld === 1
+            ? 'the diff of 1 sensitive file (.env, private key, .netrc or .npmrc) was withheld; its paths stay'
+            : `the diffs of ${withheld} sensitive files (.env, private key, .netrc or .npmrc) were withheld; their paths stay`
+          : `${withheld} match${withheld === 1 ? '' : 'es'} in sensitive files (.env, private key, .netrc or .npmrc) ${withheld === 1 ? 'was' : 'were'} withheld; ${withheld === 1 ? 'its' : 'their'} paths stay`,
+      );
     if (
       args.operation === 'search' &&
       args.scope === 'blobs' &&
@@ -1614,6 +1628,10 @@ function normalizeTrace(
         : `trace bounded to the first ${bound} bytes of ${of}; call without head for the end`,
     );
   }
+  if (meta.returnedBytes === 0 && meta.totalBytes > 0)
+    warnings.push(
+      `the retained ${meta.part} of the trace holds no line break: it is part of one line longer than the bound, so it was dropped`,
+    );
   if (meta.cut) {
     warnings.push(
       `trace read stopped at the ${MAX_TRACE_RAW_BYTES}-byte hard cut; total_bytes counts what was read`,
@@ -1987,7 +2005,15 @@ function boundEntry(
         case 'merge_requests':
           return pick(bounded, MR_FIELDS);
         case 'blobs':
-          return pick(bounded, ['project_id', 'path', 'filename', 'ref', 'startline', 'data']);
+          return pick(bounded, [
+            'project_id',
+            'path',
+            'filename',
+            'ref',
+            'startline',
+            'data',
+            'withheld',
+          ]);
         case 'commits':
           return pick(bounded, [
             'id',
@@ -2059,6 +2085,7 @@ function boundEntry(
         'new_file',
         'renamed_file',
         'deleted_file',
+        'diff_withheld',
       ]);
     case 'get_merge_request_commits':
       return pick(bounded, [

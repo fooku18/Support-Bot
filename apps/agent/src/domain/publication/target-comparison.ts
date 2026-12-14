@@ -70,8 +70,15 @@ function pytestFailure(line: string) {
   if (/^\S.*$/.test(message)) return { id, message };
 }
 
+/**
+ * A span the runtime or GitLab hid: redacted, masked or filtered values,
+ * a withheld private key block, a withheld answer. Two traces that differ
+ * only inside such spans read the same, so neither is comparable evidence.
+ */
+const HIDDEN_SPAN = /\[(?:redacted|masked|filtered)\]|\[private key withheld\]|\[withheld\b/i;
+
 function diagnostics(text: string) {
-  if (/\[redacted\]|\[masked\]|\[filtered\]/i.test(text)) return;
+  if (HIDDEN_SPAN.test(text)) return;
   if (/^\d{4}-[^\n]*Z (?:\d{2}[OE][ +])?\[section step_script\]/m.test(text))
     text = text.replace(RUNNER_TIMESTAMP, '');
   const exits = text.split('\n').filter((line) => EXIT_LINE.test(line.trim()));
