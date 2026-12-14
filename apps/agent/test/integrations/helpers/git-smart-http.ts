@@ -48,7 +48,9 @@ export interface SmartHttpUpstream {
   url: string;
   requests: UpstreamRequest[];
   /** Answers a request before `git http-backend` sees it (redirects, stalls, errors). */
-  intercept?: (req: UpstreamRequest) => Response | Promise<Response> | null | undefined;
+  intercept?: (
+    req: UpstreamRequest,
+  ) => Response | null | undefined | Promise<Response | null | undefined>;
   /** Canonical paths the fake API knows (path → numeric ID); others are 404. */
   projects: Map<string, number>;
   fetchImpl: GitlabFetch;
@@ -56,12 +58,22 @@ export interface SmartHttpUpstream {
   close(): Promise<void>;
 }
 
-function run(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string {
+/** Fixture git's environment, isolated from the developer's own configuration (signing, hooks). */
+export function fixtureGitEnv(): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    HOME: '/nonexistent',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
+}
+
+function run(cwd: string, args: string[]): string {
   const result = spawnSync('git', args, {
     cwd,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { ...process.env, ...env },
+    env: fixtureGitEnv(),
   });
   if (result.status !== 0)
     throw new Error(`git ${args.join(' ')} failed: ${String(result.stderr).slice(0, 400)}`);
@@ -75,25 +87,27 @@ export function seedProject(root: string, project: string, files: Record<string,
   run(bare, ['init', '--bare', '-q', '--initial-branch=main']);
   run(bare, ['config', 'http.receivepack', 'true']);
   const seed = fs.mkdtempSync(path.join(os.tmpdir(), 'broker-seed-'));
-  run(seed, ['init', '-q', '--initial-branch=main']);
-  for (const [name, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(seed, name)), { recursive: true });
-    fs.writeFileSync(path.join(seed, name), content);
+  try {
+    run(seed, ['init', '-q', '--initial-branch=main']);
+    for (const [name, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(seed, name)), { recursive: true });
+      fs.writeFileSync(path.join(seed, name), content);
+    }
+    run(seed, ['add', '-A']);
+    run(seed, [
+      '-c',
+      'user.name=Seed',
+      '-c',
+      'user.email=seed@example.test',
+      'commit',
+      '-qm',
+      'seed',
+    ]);
+    run(seed, ['push', '-q', bare, 'main']);
+    return run(seed, ['rev-parse', 'HEAD']);
+  } finally {
+    fs.rmSync(seed, { recursive: true, force: true });
   }
-  run(seed, ['add', '-A']);
-  run(seed, [
-    '-c',
-    'user.name=Seed',
-    '-c',
-    'user.email=seed@example.test',
-    'commit',
-    '-qm',
-    'seed',
-  ]);
-  run(seed, ['push', '-q', bare, 'main']);
-  const head = run(seed, ['rev-parse', 'HEAD']);
-  fs.rmSync(seed, { recursive: true, force: true });
-  return head;
 }
 
 /** Runs `git http-backend` as CGI for one request, streaming both ways. */
@@ -267,6 +281,10 @@ export interface BrokerHarness {
   broker: GitBroker;
   registry: CliInstanceRegistry;
   logs: string[];
+  /** Installs the synthetic instance again with another credential (a rotation). */
+  rotate(credential: string, credentialVersion: number): void;
+  /** Drops the synthetic instance, as a listing without it does. */
+  remove(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -280,6 +298,8 @@ export async function startBroker(
     ready?: boolean;
     /** Serves another route next to the broker (responsiveness checks). */
     other?: (req: IncomingMessage, res: ServerResponse) => void;
+    /** Sees each broker response as it starts (listener checks). */
+    observe?: (res: ServerResponse) => void;
   } = {},
 ): Promise<BrokerHarness> {
   const registry = new CliInstanceRegistry({
@@ -291,29 +311,31 @@ export async function startBroker(
     },
     codingPublish: options.codingPublish ?? false,
   });
-  registry.install({
-    instance: {
-      id: SYNTHETIC_INSTANCE,
-      teamId: SYNTHETIC_TEAM,
-      kind: 'gitlab',
-      label: 'Synthetic GitLab',
-      host: SYNTHETIC_HOST,
-      settings: {},
-      credentialVersion: 3,
-      hasCredential: true,
-    },
-    unusable: null,
-    gitlab: {
-      credential: SYNTHETIC_GITLAB_CREDENTIAL,
-      state: {
-        ...initialGitlabState(SYNTHETIC_HOST),
-        ready: options.ready ?? true,
-        status: options.ready === false ? 'pending' : 'ready',
-        detail: 'synthetic',
+  const install = (credential: string, credentialVersion: number) =>
+    registry.install({
+      instance: {
+        id: SYNTHETIC_INSTANCE,
+        teamId: SYNTHETIC_TEAM,
+        kind: 'gitlab',
+        label: 'Synthetic GitLab',
+        host: SYNTHETIC_HOST,
+        settings: {},
+        credentialVersion,
+        hasCredential: true,
       },
-      fetchImpl: upstream.fetchImpl,
-    },
-  });
+      unusable: null,
+      gitlab: {
+        credential,
+        state: {
+          ...initialGitlabState(SYNTHETIC_HOST),
+          ready: options.ready ?? true,
+          status: options.ready === false ? 'pending' : 'ready',
+          detail: 'synthetic',
+        },
+        fetchImpl: upstream.fetchImpl,
+      },
+    });
+  install(SYNTHETIC_GITLAB_CREDENTIAL, 3);
   const logs: string[] = [];
   const broker = gitBrokerFor(() => registry, {
     token: () => SYNTHETIC_RUNTIME_TOKEN,
@@ -321,8 +343,10 @@ export async function startBroker(
     log: (line) => logs.push(line),
   });
   const server = http.createServer((req, res) => {
-    if ((req.url ?? '').startsWith('/git/')) void broker.handle(req, res);
-    else if (options.other) options.other(req, res);
+    if ((req.url ?? '').startsWith('/git/')) {
+      options.observe?.(res);
+      void broker.handle(req, res);
+    } else if (options.other) options.other(req, res);
     else {
       res.writeHead(404);
       res.end();
@@ -335,6 +359,8 @@ export async function startBroker(
     broker,
     registry,
     logs,
+    rotate: install,
+    remove: () => registry.apply(new Map()),
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

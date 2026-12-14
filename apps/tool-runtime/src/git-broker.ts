@@ -12,12 +12,14 @@
  * Every request carries the run's pins (team, credential version, GitLab
  * host; `GIT_BROKER_HEADERS`). The instance must be a ready GitLab instance
  * of that team, at that credential version and on that host, and the host
- * must be in `GITLAB_HOSTS`. The project resolves through the instance's
- * own authenticated `get_project` read, whose `path_with_namespace` must
- * equal the requested path exactly; the upstream URL is built from that
- * answer and the admitted host. There is no project allowlist: the
- * instance's GitLab token is the permission boundary, as for the typed
- * GitLab operations.
+ * must be in `GITLAB_HOSTS`. The pins are checked again after the request
+ * body's command section is read and right before the upstream request, so
+ * a credential rotated or an instance removed meanwhile is never used. The
+ * project resolves through the instance's own authenticated `get_project`
+ * read, whose `path_with_namespace` must equal the requested path exactly;
+ * the upstream URL is built from that answer and the admitted host. There
+ * is no project allowlist: the instance's GitLab token is the permission
+ * boundary, as for the typed GitLab operations.
  *
  * A receive-pack POST is a write. It is refused before any upstream request
  * unless this runtime's `CODING_PUBLISH` is `on` and the request names a
@@ -40,7 +42,6 @@
  */
 
 import { timingSafeEqual } from 'node:crypto';
-import { once } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable, pipeline } from 'node:stream';
 import { createGunzip } from 'node:zlib';
@@ -49,6 +50,7 @@ import {
   GIT_BROKER_HEADERS,
   GIT_BROKER_INSTANCE,
   GIT_BROKER_PROJECT,
+  GITLAB_PROJECT_PATH_MAX,
   type GitBrokerService,
 } from '../../agent/src/contracts/git-broker.js';
 import { taskBranchName } from '../../agent/src/domain/publication/gitlab-policy.js';
@@ -152,7 +154,11 @@ function parseRoute(method: string | undefined, raw: string): Route {
   if (match === null) throw new Refusal(404, 'unknown git route');
   const [, instanceId = '', project = '', suffix, query] = match;
   if (!GIT_BROKER_INSTANCE.test(instanceId)) throw new Refusal(400, 'malformed instance ID');
-  if (!GIT_BROKER_PROJECT.test(project) || project.length > 512 || project.endsWith('.git'))
+  if (
+    !GIT_BROKER_PROJECT.test(project) ||
+    project.length > GITLAB_PROJECT_PATH_MAX ||
+    project.endsWith('.git')
+  )
     throw new Refusal(400, 'malformed project path');
   if (suffix === 'info/refs') {
     if (method !== 'GET') throw new Refusal(405, 'method not allowed');
@@ -333,6 +339,23 @@ export class GitBroker {
     return instance;
   }
 
+  /**
+   * Checks again, after an await, that the instance the exchange pinned is
+   * still the one the registry serves: a rotation or removal while the
+   * request was read must not send the old credential upstream.
+   */
+  private repinned(req: IncomingMessage, exchange: Exchange): void {
+    const current = this.pinnedInstance(req, exchange.route);
+    const pinned = exchange.instance;
+    if (
+      current.teamId !== pinned.teamId ||
+      current.credentialVersion !== pinned.credentialVersion ||
+      current.host.toLowerCase() !== pinned.host.toLowerCase() ||
+      current.credential !== pinned.credential
+    )
+      throw new Refusal(403, 'GitLab credential binding changed');
+  }
+
   /** The canonical project path, through the instance's own `get_project` read. */
   private async resolveProject(
     route: Route,
@@ -425,7 +448,10 @@ export class GitBroker {
     };
     const total = setTimeout(() => stop('deadline'), totalMs);
     let idle = setTimeout(() => stop('idle'), idleMs);
+    let ended = false;
     const touch = () => {
+      // A late chunk must not re-arm the idle timer once the exchange ended.
+      if (ended) return;
       clearTimeout(idle);
       idle = setTimeout(() => stop('idle'), idleMs);
     };
@@ -442,7 +468,10 @@ export class GitBroker {
               signal: controller.signal,
             })
           : undefined;
+      this.repinned(req, exchange);
       const project = await this.resolveProject(route, instance, controller.signal);
+      // Nothing awaits between this check and the upstream request.
+      this.repinned(req, exchange);
       this.deps.log(
         `git broker allowed service=${route.service} ${route.kind === 'advertisement' ? 'advertisement' : 'rpc'} instance=${route.instanceId} project=${project}${exchange.branch ? ` branch=${exchange.branch}` : ''}`,
       );
@@ -461,6 +490,7 @@ export class GitBroker {
           ? new Refusal(504, `git exchange ${stopped === 'idle' ? 'idle' : 'deadline'} exceeded`)
           : new Refusal(502, 'GitLab could not be reached');
     } finally {
+      ended = true;
       clearTimeout(total);
       clearTimeout(idle);
       this.deps.log(
@@ -535,6 +565,8 @@ export class GitBroker {
           exchange.branch!,
         );
         if (!('incomplete' in result)) {
+          if (result.consumed > this.limits.receivePackCommandBytes)
+            throw new Refusal(413, 'push command section exceeds its bound');
           checked = result;
           break;
         }
@@ -551,7 +583,9 @@ export class GitBroker {
       throw new Refusal(400, 'malformed push request');
     }
     if (checked.commands === 0) {
-      // Git's probe before a large push: a flush packet and nothing else.
+      // Git's probe before a large push: a flush packet and nothing else
+      // (no shallow lines either).
+      if (checked.consumed !== 4) throw new Refusal(403, 'push data without a ref update');
       let more = section.length !== checked.consumed;
       if (!more) {
         try {
@@ -613,7 +647,7 @@ export class GitBroker {
         ? `application/x-${route.service}-advertisement`
         : `application/x-${route.service}-result`;
     if (response.status !== 200 || response.type === 'opaqueredirect') {
-      const excerpt = await this.errorExcerpt(response);
+      const excerpt = await this.errorExcerpt(response, instance.credential);
       const status = response.status;
       if (status >= 300 && status < 400) throw new Refusal(502, 'GitLab answered with a redirect');
       if (status === 401 || status === 403)
@@ -643,16 +677,17 @@ export class GitBroker {
         return;
       }
       io.touch();
-      if (!res.write(chunk)) {
-        await Promise.race([once(res, 'drain'), once(res, 'close')]);
-        if (res.destroyed) return;
-      }
+      if (!res.write(chunk) && !(await writable(res, io.signal))) return;
     }
     res.end();
   }
 
-  /** A bounded, redacted excerpt of an upstream error body (never a header). */
-  private async errorExcerpt(response: Response): Promise<string> {
+  /**
+   * A bounded, redacted excerpt of an upstream error body (never a header).
+   * The exchange's own credential is redacted first: the registry may have
+   * rotated or dropped it while the request was outstanding.
+   */
+  private async errorExcerpt(response: Response, credential: string): Promise<string> {
     const reader = response.body?.getReader();
     if (reader === undefined) return '';
     const chunks: Uint8Array[] = [];
@@ -669,11 +704,46 @@ export class GitBroker {
     } finally {
       await reader.cancel().catch(() => {});
     }
+    let raw = Buffer.concat(chunks).subarray(0, 2048).toString('utf8');
+    if (credential !== '') {
+      // Longest first: the Basic form before the bare token.
+      raw = raw
+        .replaceAll(Buffer.from(`oauth2:${credential}`).toString('base64'), '[redacted]')
+        .replaceAll(credential, '[redacted]');
+    }
     const text = this.deps
-      .redact(Buffer.concat(chunks).subarray(0, 2048).toString('utf8'))
+      .redact(raw)
       .replace(/[^\x20-\x7e]+/g, ' ')
       .trim()
       .slice(0, 300);
     return text ? `: ${text}` : '';
   }
+}
+
+/**
+ * Waits until `res` takes more data. Resolves true on `drain`, false when the
+ * response closed, failed or the exchange stopped (idle timeout, deadline,
+ * bound); `res` is then destroyed. Every listener is removed when one fires.
+ */
+function writable(res: ServerResponse, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted || res.destroyed) {
+    res.destroy();
+    return Promise.resolve(false);
+  }
+  return new Promise<boolean>((resolve) => {
+    const settle = (ok: boolean) => {
+      res.off('drain', onDrain);
+      res.off('close', onEnd);
+      res.off('error', onEnd);
+      signal.removeEventListener('abort', onEnd);
+      if (!ok) res.destroy();
+      resolve(ok);
+    };
+    const onDrain = () => settle(true);
+    const onEnd = () => settle(false);
+    res.on('drain', onDrain);
+    res.on('close', onEnd);
+    res.on('error', onEnd);
+    signal.addEventListener('abort', onEnd);
+  });
 }

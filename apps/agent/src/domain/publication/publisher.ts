@@ -106,12 +106,24 @@ export class PublisherError extends Error {
   readonly detail: string | null;
   /** The remote may have changed (a push or write whose answer was lost): never replayed. */
   readonly uncertain: boolean;
-  constructor(message: string, terminal = false, detail: string | null = null, uncertain = false) {
+  /**
+   * The Git broker refused the request before it reached GitLab (its HTTP
+   * 503: busy or the instance not ready). Nothing changed; a retry is safe.
+   */
+  readonly notSent: boolean;
+  constructor(
+    message: string,
+    terminal = false,
+    detail: string | null = null,
+    uncertain = false,
+    notSent = false,
+  ) {
     super(message);
     this.name = 'PublisherError';
     this.terminal = terminal;
     this.detail = detail;
     this.uncertain = uncertain;
+    this.notSent = notSent;
   }
 }
 
@@ -314,6 +326,16 @@ export function classifyGitFailure(redactedStderr: string): PublisherError {
       'remote task branch changed externally; explicit recovery required',
       true,
       detail,
+    );
+  // The broker answers 503 only for its own refusals before any upstream
+  // request (busy, instance not ready); a GitLab 5xx reaches git as 502.
+  if (/returned error: 503\b|\bHTTP 503\b/.test(redactedStderr))
+    return new PublisherError(
+      withReason('Git broker refused the request before GitLab (HTTP 503)'),
+      false,
+      detail,
+      false,
+      true,
     );
   return new PublisherError(withReason('Git operation failed or timed out'), false, detail);
 }
@@ -1231,7 +1253,9 @@ export async function pushTaskBranch(
       options.signal,
     );
   } catch (err) {
-    if (err instanceof PublisherError && err.terminal) {
+    // Refused by GitLab, or by the broker before GitLab (`notSent`, a retry is
+    // safe): nothing changed, never uncertain.
+    if (err instanceof PublisherError && (err.terminal || err.notSent)) {
       options.refusedPush?.();
       throw err;
     }

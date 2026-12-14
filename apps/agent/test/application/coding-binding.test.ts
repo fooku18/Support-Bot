@@ -42,12 +42,15 @@ let gitlabOutput: unknown = null;
 /** Whole runtime answers by operation, over `gitlabOutput`. */
 let gitlabAnswers = new Map<string, Record<string, unknown>>();
 let unreadyAfter: string | null = null;
+/** Runs when the runtime answers its readiness. */
+let onReadiness: (() => void) | null = null;
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://fixture');
     res.setHeader('content-type', 'application/json');
     if (url.pathname === '/readyz') {
+      onReadiness?.();
       res.end(
         JSON.stringify({
           service: 'cli-runtime',
@@ -124,6 +127,7 @@ beforeEach(() => {
   gitlabOutput = null;
   gitlabAnswers = new Map();
   unreadyAfter = null;
+  onReadiness = null;
 });
 
 function config(assigned: boolean, ready = true, host = 'gitlab.example.com') {
@@ -227,6 +231,27 @@ it('says why a run with a GitLab assignment gets no coding tools, and stays quie
     const line = String(warn.mock.calls[0]![0]);
     expect(line).toContain(`coding tools unavailable instance=${INSTANCE} reason=`);
     expect(line).not.toContain(CLI_TOKEN);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('offers no coding context when the assignment changes while the runtime answers readiness', async () => {
+  let assigned = true;
+  onReadiness = () => {
+    assigned = false;
+  };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await expect(
+      nativeCoding({
+        configuration: async () => config(assigned),
+        storageDir: '/var/lib/support-agent/coding',
+        workspaceTtlDays: 7,
+        url: base,
+        token: CLI_TOKEN,
+      }).prepare({ identity, signal: new AbortController().signal, authorize: async () => {} }),
+    ).rejects.toThrow('coding GitLab binding changed');
   } finally {
     warn.mockRestore();
   }

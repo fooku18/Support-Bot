@@ -78,6 +78,7 @@ beforeAll(async () => {
         credentialVersion: req.headers['x-support-agent-credential-version'] as string | undefined,
         host: req.headers['x-support-agent-gitlab-host'] as string | undefined,
         workspace: req.headers['x-support-agent-workspace'] as string | undefined,
+        userAgent: req.headers['user-agent'],
       });
       const service = url.searchParams.get('service') ?? '';
       const mode = git[service] ?? 'ok';
@@ -164,8 +165,11 @@ it.each(['upload-pack', 'receive-pack'])(
         credentialVersion: '1',
         host: GITLAB_HOST,
         workspace: undefined,
+        // One token, as the broker's user-agent filter (`git/<printable>`) passes it on.
+        userAgent: 'git/support-agent-gitlab-probe',
       },
     ]);
+    expect(brokerRequests[0]?.userAgent).toMatch(/^git\/[\x21-\x7e]{1,100}$/);
     expect(elsewhere).toEqual([]);
   },
 );

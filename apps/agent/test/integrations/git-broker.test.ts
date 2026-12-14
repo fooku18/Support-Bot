@@ -8,20 +8,21 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
+import http, { type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkReceivePackCommands } from '../../../tool-runtime/src/git-broker.js';
-import { GIT_BROKER_HEADERS } from '../../src/contracts/git-broker.js';
-import { trustedGitEnv } from '../../src/domain/publication/publisher.js';
+import { GIT_BROKER_HEADERS, gitBrokerRepositoryUrl } from '../../src/contracts/git-broker.js';
+import { classifyGitFailure, trustedGitEnv } from '../../src/domain/publication/publisher.js';
 import {
   SYNTHETIC_GITLAB_CREDENTIAL,
   SYNTHETIC_HOST,
   SYNTHETIC_INSTANCE,
   SYNTHETIC_RUNTIME_TOKEN,
   SYNTHETIC_TEAM,
+  fixtureGitEnv,
   seedProject,
   startBroker,
   startSmartHttpUpstream,
@@ -34,6 +35,9 @@ const WORKSPACE = '0123456789abcdef0123456789abcdef';
 const BRANCH = 'support-agent/0123456789abcdef';
 const ZERO = '0'.repeat(40);
 const BASIC = `Basic ${Buffer.from(`oauth2:${SYNTHETIC_GITLAB_CREDENTIAL}`).toString('base64')}`;
+/** A synthetic credential the instance rotates to. */
+const ROTATED_CREDENTIAL = 'synthetic-gitlab-credential-rotated-9876543210';
+const MiB = 1024 * 1024;
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -110,12 +114,13 @@ function bareRef(bare: string, ref: string): string | null {
   const result = spawnSync('git', ['rev-parse', '--verify', '-q', ref], {
     cwd: bare,
     encoding: 'utf8',
+    env: fixtureGitEnv(),
   });
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
 function bareGit(bare: string, args: string[]): void {
-  const result = spawnSync('git', args, { cwd: bare, encoding: 'utf8' });
+  const result = spawnSync('git', args, { cwd: bare, encoding: 'utf8', env: fixtureGitEnv() });
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
 }
 
@@ -538,6 +543,12 @@ describe('the Git broker pins and routes', () => {
       status: 400,
     },
     {
+      // Longer than the GitLab operations' bound: refused here, not at the lookup.
+      name: 'a project path over 255 characters',
+      target: `/git/${SYNTHETIC_INSTANCE}/example-group/${'a'.repeat(242)}.git/info/refs?service=git-upload-pack`,
+      status: 400,
+    },
+    {
       name: 'an unsupported service',
       target: `/git/${SYNTHETIC_INSTANCE}/${PROJECT}.git/info/refs?service=git-upload-archive`,
       status: 403,
@@ -591,6 +602,16 @@ describe('the Git broker pins and routes', () => {
     expect(gitRequests(r)).toEqual([]);
     expect(r.upstream.requests.length > 0).toBe(c.lookedUp === true);
     expect('headers' in answer && answer.headers['content-type']).toBe('text/plain; charset=utf-8');
+  });
+
+  it('builds repository URLs only for project paths the GitLab operations accept', () => {
+    const at = (length: number) => `example-group/${'a'.repeat(length - 'example-group/'.length)}`;
+    expect(
+      gitBrokerRepositoryUrl('http://cli-runtime.example.test:9877', SYNTHETIC_INSTANCE, at(255)),
+    ).toBe(`http://cli-runtime.example.test:9877/git/${SYNTHETIC_INSTANCE}/${at(255)}.git`);
+    expect(() =>
+      gitBrokerRepositoryUrl('http://cli-runtime.example.test:9877', SYNTHETIC_INSTANCE, at(256)),
+    ).toThrow('invalid GitLab project path');
   });
 
   it('caches project resolution per instance, credential version and path', async () => {
@@ -772,6 +793,31 @@ describe('the Git broker limits', () => {
     );
   });
 
+  it("tells git's push a busy broker refused it before GitLab", async () => {
+    const r = await rig({ codingPublish: true, limits: { maxStreams: 1 } });
+    const dir = await cloneWithCommit(r);
+    let release = () => {};
+    r.upstream.intercept = (request) =>
+      request.url.startsWith('/api/')
+        ? null
+        : new Promise<Response>((resolve) => {
+            release = () => resolve(new Response('', { status: 404 }));
+          });
+    const held = raw(r.broker.url, 'GET', advertisement(), pinHeaders());
+    await expect.poll(() => r.broker.broker.streams).toBe(1);
+    const push = await git(
+      dir,
+      ['push', r.repo, `HEAD:refs/heads/${BRANCH}`],
+      pinnedEnv(r, WORKSPACE),
+    );
+    release();
+    await held;
+    expect(push.code).not.toBe(0);
+    expect(classifyGitFailure(push.stderr)).toMatchObject({ notSent: true, uncertain: false });
+    expect(pushPosts(r)).toEqual([]);
+    expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBeNull();
+  });
+
   it('runs at most maxStreams git requests at once; other routes stay responsive', async () => {
     const releases: Array<() => void> = [];
     const r = await rig({
@@ -809,6 +855,257 @@ describe('the Git broker limits', () => {
     await expect.poll(() => r.broker.broker.streams).toBe(0);
     r.upstream.intercept = undefined;
     expect(status(await raw(r.broker.url, 'GET', advertisement(), pinHeaders()))).toBe(200);
+  });
+});
+
+describe('the Git broker and changes while a request is outstanding', () => {
+  /** A push request whose command section arrives in two parts, `between` running in the gap. */
+  async function splitPush(r: Rig, between: () => Promise<void> | void): Promise<RawAnswer> {
+    const section = pkt(`${ZERO} ${r.head} refs/heads/${BRANCH}\0report-status`);
+    return raw(
+      r.broker.url,
+      'POST',
+      rpc('git-receive-pack'),
+      pinHeaders({
+        [GIT_BROKER_HEADERS.workspace]: WORKSPACE,
+        'content-type': 'application/x-git-receive-pack-request',
+      }),
+      (req) => {
+        req.write(section.slice(0, 20));
+        void (async () => {
+          while (r.broker.broker.streams === 0) await new Promise((done) => setTimeout(done, 5));
+          // The broker holds the first part and waits for the rest of the section.
+          await new Promise((done) => setTimeout(done, 50));
+          await between();
+          req.end(Buffer.concat([Buffer.from(`${section.slice(20)}0000`), emptyPack()]));
+        })();
+      },
+    );
+  }
+
+  it('refuses a push whose credential rotated while its command section was read', async () => {
+    const r = await rig({ codingPublish: true });
+    const answer = await splitPush(r, () => r.broker.rotate(ROTATED_CREDENTIAL, 4));
+    expect(status(answer)).toBe(403);
+    expect('body' in answer && answer.body).toContain('GitLab credential binding changed');
+    expect(r.upstream.requests).toEqual([]);
+    expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBeNull();
+  });
+
+  it('refuses a push whose instance was removed while its command section was read', async () => {
+    const r = await rig({ codingPublish: true });
+    const answer = await splitPush(r, () => r.broker.remove());
+    expect(status(answer)).toBe(404);
+    expect(r.upstream.requests).toEqual([]);
+    expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBeNull();
+  });
+
+  it('refuses a push whose credential rotated during the project lookup', async () => {
+    const r = await rig({ codingPublish: true });
+    r.upstream.intercept = (request) => {
+      if (request.url.startsWith('/api/')) r.broker.rotate(ROTATED_CREDENTIAL, 4);
+      return null;
+    };
+    const answer = await raw(
+      r.broker.url,
+      'POST',
+      rpc('git-receive-pack'),
+      pinHeaders({
+        [GIT_BROKER_HEADERS.workspace]: WORKSPACE,
+        'content-type': 'application/x-git-receive-pack-request',
+      }),
+      Buffer.concat([
+        Buffer.from(`${pkt(`${ZERO} ${r.head} refs/heads/${BRANCH}\0report-status`)}0000`),
+        emptyPack(),
+      ]),
+    );
+    expect(status(answer)).toBe(403);
+    expect(pushPosts(r)).toEqual([]);
+    expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBeNull();
+  });
+
+  it.each([
+    ['rotated', (r: Rig) => r.broker.rotate(ROTATED_CREDENTIAL, 4)],
+    ['removed', (r: Rig) => r.broker.remove()],
+  ])(
+    'redacts the credential it used from an upstream error after the instance was %s',
+    async (_name, change) => {
+      const r = await rig();
+      r.upstream.intercept = async (request) => {
+        if (request.url.startsWith('/api/')) return null;
+        await change(r);
+        return new Response(`denied for ${SYNTHETIC_GITLAB_CREDENTIAL} (${BASIC})`, {
+          status: 401,
+        });
+      };
+      const answer = await raw(r.broker.url, 'GET', advertisement(), pinHeaders());
+      expect(status(answer)).toBe(403);
+      if (!('body' in answer)) throw new Error('no answer');
+      expect(answer.body).toContain('[redacted]');
+      expect(answer.body).not.toContain(SYNTHETIC_GITLAB_CREDENTIAL);
+      expect(answer.body).not.toContain(BASIC.slice('Basic '.length));
+      const logs = r.broker.logs.join('\n');
+      expect(logs).not.toContain(SYNTHETIC_GITLAB_CREDENTIAL);
+      expect(logs).not.toContain(BASIC.slice('Basic '.length));
+    },
+  );
+});
+
+describe('the Git broker and a client that reads slowly', () => {
+  /** An upload-pack result of `total` bytes, produced as it is read. */
+  function largeResult(total: number): Response {
+    const chunk = new Uint8Array(64 * 1024).fill(0x30);
+    let sent = 0;
+    return new Response(
+      new ReadableStream({
+        pull(controller) {
+          if (sent >= total) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunk);
+          sent += chunk.byteLength;
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/x-git-upload-pack-result' } },
+    );
+  }
+
+  function uploadPack(
+    r: Rig,
+    onResponse: (res: http.IncomingMessage, req: http.ClientRequest) => void,
+  ): http.ClientRequest {
+    const url = new URL(r.broker.url);
+    const req = http.request(
+      {
+        host: url.hostname,
+        port: url.port,
+        method: 'POST',
+        path: rpc('git-upload-pack'),
+        headers: pinHeaders({ 'content-type': 'application/x-git-upload-pack-request' }),
+        agent: false,
+      },
+      (res) => onResponse(res, req),
+    );
+    req.on('error', () => {});
+    req.end('0000');
+    return req;
+  }
+
+  it('cuts a client that stops reading at the idle timeout and frees its stream slot', async () => {
+    const responses: ServerResponse[] = [];
+    const r = await rig({
+      limits: { uploadPackIdleMs: 300 },
+      observe: (res) => responses.push(res),
+    });
+    r.upstream.intercept = (request) =>
+      request.url.endsWith('/git-upload-pack') ? largeResult(64 * MiB) : null;
+    let received = 0;
+    // Reads the first chunk, then stops reading without closing the connection.
+    const req = uploadPack(r, (res) => {
+      res.once('data', (chunk: Buffer) => {
+        received += chunk.length;
+        res.pause();
+      });
+      res.on('error', () => {});
+    });
+    cleanups.push(() => void req.destroy());
+    await expect
+      .poll(() => r.broker.logs.some((line) => /stream end .* outcome=idle/.test(line)), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    await expect.poll(() => r.broker.broker.streams).toBe(0);
+    // The broker cut the connection; the paused client cannot see it until it reads.
+    expect(responses).toHaveLength(1);
+    expect(responses[0]!.destroyed).toBe(true);
+    expect(responses[0]!.writableFinished).toBe(false);
+    expect(received).toBeGreaterThan(0);
+    expect(received).toBeLessThan(64 * MiB);
+  });
+
+  it('waits out backpressure without piling up listeners', async () => {
+    const responses: ServerResponse[] = [];
+    const r = await rig({ observe: (res) => responses.push(res) });
+    const total = 48 * MiB;
+    r.upstream.intercept = (request) =>
+      request.url.endsWith('/git-upload-pack') ? largeResult(total) : null;
+    const warnings: string[] = [];
+    const onWarning = (warning: Error) => warnings.push(warning.name);
+    process.on('warning', onWarning);
+    cleanups.push(() => void process.off('warning', onWarning));
+    let peak = 0;
+    const sample = setInterval(() => {
+      for (const res of responses)
+        peak = Math.max(peak, res.listenerCount('close'), res.listenerCount('error'));
+    }, 1);
+    cleanups.push(() => clearInterval(sample));
+    // Reads every chunk after a pause: the broker meets backpressure many times.
+    const received = await new Promise<number>((resolve, reject) => {
+      let bytes = 0;
+      uploadPack(r, (res) => {
+        res.on('data', (chunk: Buffer) => {
+          bytes += chunk.length;
+          res.pause();
+          setTimeout(() => res.resume(), 1);
+        });
+        res.on('end', () => resolve(bytes));
+        res.on('error', reject);
+      });
+    });
+    clearInterval(sample);
+    expect(received).toBe(total);
+    expect(peak).toBeLessThanOrEqual(4);
+    expect(warnings).not.toContain('MaxListenersExceededWarning');
+    await expect.poll(() => r.broker.broker.streams).toBe(0);
+  }, 30_000);
+});
+
+describe('the Git broker command section bounds', () => {
+  /** A command section of exactly `size` bytes with its flush, then an empty pack. */
+  function sectionOf(r: Rig, size: number): Buffer {
+    const base = `${ZERO} ${r.head} refs/heads/${BRANCH}\0report-status agent=git/`;
+    const padding = size - (Buffer.byteLength(base) + 8);
+    const section = `${pkt(`${base}${'x'.repeat(padding)}`)}0000`;
+    expect(Buffer.byteLength(section)).toBe(size);
+    return Buffer.concat([Buffer.from(section), emptyPack()]);
+  }
+
+  const push = (r: Rig, body: Buffer) =>
+    raw(
+      r.broker.url,
+      'POST',
+      rpc('git-receive-pack'),
+      pinHeaders({
+        [GIT_BROKER_HEADERS.workspace]: WORKSPACE,
+        'content-type': 'application/x-git-receive-pack-request',
+      }),
+      body,
+    );
+
+  it('accepts a command section that ends exactly at its bound', async () => {
+    const r = await rig({ codingPublish: true, limits: { receivePackCommandBytes: 256 } });
+    expect(status(await push(r, sectionOf(r, 256)))).toBe(200);
+    expect(pushPosts(r)).toHaveLength(1);
+    expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBe(r.head);
+  });
+
+  it.each([257, 260])(
+    'refuses a command section of %i bytes over a 256-byte bound',
+    async (size) => {
+      const r = await rig({ codingPublish: true, limits: { receivePackCommandBytes: 256 } });
+      const answer = await push(r, sectionOf(r, size));
+      expect(status(answer)).toBe(413);
+      expect(r.upstream.requests).toEqual([]);
+    },
+  );
+
+  it('refuses shallow lines without a command, before any upstream request', async () => {
+    const r = await rig({ codingPublish: true });
+    const answer = await push(r, Buffer.from(`${pkt(`shallow ${r.head}\n`)}0000`));
+    expect(status(answer)).toBe(403);
+    expect('body' in answer && answer.body).toContain('push data without a ref update');
+    expect(r.upstream.requests).toEqual([]);
   });
 });
 

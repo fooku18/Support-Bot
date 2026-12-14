@@ -457,6 +457,8 @@ export function nativeCoding(options: {
       const check = async () => {
         await checkBinding();
         await checkGitlabRuntime(options, pinned, identity.teamId);
+        // The assignment may have changed while the runtime answered.
+        await checkBinding();
       };
       try {
         await check();

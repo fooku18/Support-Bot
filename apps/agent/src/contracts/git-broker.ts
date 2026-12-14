@@ -40,6 +40,12 @@ export const GIT_BROKER_INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
  */
 export const GIT_BROKER_PROJECT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
 
+/**
+ * The longest project path: the GitLab operations' bound, so a path the
+ * broker routes also passes its `get_project` resolution.
+ */
+export const GITLAB_PROJECT_PATH_MAX = 255;
+
 /** The repository URL of a project behind the broker at `baseUrl` (the CLI runtime). */
 export function gitBrokerRepositoryUrl(
   baseUrl: string,
@@ -56,7 +62,7 @@ export function gitBrokerRepositoryUrl(
   )
     throw new Error('the CLI runtime URL is not a plain http(s) URL');
   if (!GIT_BROKER_INSTANCE.test(instanceId)) throw new Error('invalid GitLab instance ID');
-  if (!GIT_BROKER_PROJECT.test(canonicalPath) || canonicalPath.length > 512)
+  if (!GIT_BROKER_PROJECT.test(canonicalPath) || canonicalPath.length > GITLAB_PROJECT_PATH_MAX)
     throw new Error('invalid GitLab project path');
   return `${base.origin}${base.pathname.replace(/\/+$/, '')}/git/${instanceId}/${canonicalPath}.git`;
 }

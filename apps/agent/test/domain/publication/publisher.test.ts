@@ -219,6 +219,52 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     }
   });
 
+  it('settles a push the Git broker refused before GitLab as refused, never uncertain', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const bindir = path.join(work, 'bin');
+    fs.mkdirSync(bindir);
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    // The broker is busy for the push: git reports its 503 and sends nothing.
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+if [ "$1" = push ]; then
+  echo 'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503' >&2
+  echo 'fatal: the remote end hung up unexpectedly' >&2
+  exit 1
+fi
+exec "${realGit}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    let refused = 0;
+    try {
+      await expect(
+        pushTask({
+          ...options,
+          stagingDir: dir,
+          taskBranch: 'support-agent/abcdef1234567890',
+          expectedRemoteHead: null,
+          refusedPush: () => {
+            refused += 1;
+          },
+        }),
+      ).rejects.toMatchObject({
+        terminal: false,
+        uncertain: false,
+        notSent: true,
+        message: expect.stringMatching(
+          /^Git broker refused the request before GitLab \(HTTP 503\)/,
+        ),
+      });
+      expect(refused).toBe(1);
+    } finally {
+      process.env.PATH = old;
+    }
+  });
+
   it('clones the approved project, pins the base, and publishes the exact verified tree', async () => {
     const checkout = path.join(work, 'checkout');
     const branch = 'support-agent/abcdef1234567890';
@@ -903,6 +949,22 @@ describe('Git failure classification and stderr redaction', () => {
       classifyGitFailure("fatal: Authentication failed for 'https://gitlab.example.test/g/p.git/'")
         .message,
     ).toMatch(/^Git authentication failed: /);
+    // The broker's 503 is its own refusal before GitLab; a GitLab 5xx reaches git as 502.
+    for (const stderr of [
+      "remote: git broker busy\nfatal: unable to access 'http://cli-runtime.example.test:9877/git/ti_0123456789abcdef/g/p.git/': The requested URL returned error: 503",
+      'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503',
+    ]) {
+      expect(classifyGitFailure(stderr)).toMatchObject({
+        terminal: false,
+        uncertain: false,
+        notSent: true,
+      });
+    }
+    expect(
+      classifyGitFailure(
+        'error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502',
+      ).notSent,
+    ).toBe(false);
     const generic = classifyGitFailure('fatal: unable to access: Could not resolve host');
     expect(generic.terminal).toBe(false);
     expect(generic.message).toBe(

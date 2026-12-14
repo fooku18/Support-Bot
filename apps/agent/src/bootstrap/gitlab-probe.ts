@@ -57,7 +57,7 @@ export async function probeGitlabService(options: {
         [GIT_BROKER_HEADERS.team]: target.teamId,
         [GIT_BROKER_HEADERS.credentialVersion]: String(target.credentialVersion),
         [GIT_BROKER_HEADERS.host]: target.host,
-        'user-agent': 'git/2 support-agent-gitlab-probe',
+        'user-agent': 'git/support-agent-gitlab-probe',
       },
       signal: AbortSignal.timeout(40_000),
     });
