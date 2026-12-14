@@ -130,25 +130,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     previousStop,
     commandUid: runAs?.uid ?? null,
   });
-  // Registry proxy CAs, before dockerd starts; with one, the sandbox gets no
-  // registry login: the proxy pulls with its own.
+  // Registry proxy CAs, before dockerd starts; the sandbox gets no registry
+  // login for their hosts: the proxy pulls with its own.
   const registryCas = installRegistryCas({
     source: options.registryCaSource,
     target: options.dockerCertsDir,
   });
-  const registryLogin = fs.existsSync(options.registryConfig);
-  if (registryCas.length > 0 || registryLogin)
-    log('registry-trust', {
-      caHosts: registryCas,
-      registryConfig: !registryLogin ? 'none' : registryCas.length > 0 ? 'skipped' : 'copied',
-    });
-  writeDockerConfig({
+  const registryConfig = writeDockerConfig({
     source: options.registryConfig,
-    copyRegistryConfig: registryCas.length === 0,
+    proxiedHosts: registryCas,
     dir: layout.dockerConfig,
     proxy: settings.proxy,
     runAs,
   });
+  if (registryCas.length > 0 || registryConfig !== 'none')
+    log('registry-trust', { caHosts: registryCas, registryConfig });
   writeDockerShim({
     dir: options.shimDir,
     realDocker: options.docker.cli,

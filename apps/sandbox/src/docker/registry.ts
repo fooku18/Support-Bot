@@ -76,30 +76,79 @@ export function installRegistryCas(options: { source: string; target: string }):
   return hosts;
 }
 
+/** What the commands' Docker configuration got of the mounted one. */
+export type RegistryConfigCopy = 'none' | 'copied' | 'filtered' | 'skipped';
+
+/** The registry host a Docker configuration key names: no scheme, path or port, lower case. */
+function keyHost(key: string): string {
+  const authority = key.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0] ?? '';
+  return authority.replace(/:\d*$/, '').toLowerCase();
+}
+
+/** `entries` without the keys that name one of `hosts`. */
+function withoutHosts(entries: unknown, hosts: ReadonlySet<string>): Record<string, unknown> {
+  if (entries === null || typeof entries !== 'object' || Array.isArray(entries)) return {};
+  return Object.fromEntries(
+    Object.entries(entries as Record<string, unknown>).filter(([key]) => !hosts.has(keyHost(key))),
+  );
+}
+
+/**
+ * The mounted configuration without any login for a proxied host: its
+ * `auths` and `credHelpers` entries (bare host, with scheme, path or port)
+ * and the `credsStore`, which would answer for every host. Null when no
+ * login for another registry remains.
+ */
+function withoutProxiedLogins(
+  config: Record<string, unknown>,
+  proxiedHosts: readonly string[],
+): Record<string, unknown> | null {
+  const hosts = new Set(proxiedHosts.map((host) => host.toLowerCase()));
+  const { auths, credHelpers, ...rest } = config;
+  delete rest.credsStore;
+  const keptAuths = withoutHosts(auths, hosts);
+  const keptHelpers = withoutHosts(credHelpers, hosts);
+  if (Object.keys(keptAuths).length === 0 && Object.keys(keptHelpers).length === 0) return null;
+  return {
+    ...rest,
+    ...(auths === undefined ? {} : { auths: keptAuths }),
+    ...(credHelpers === undefined ? {} : { credHelpers: keptHelpers }),
+  };
+}
+
 /**
  * Writes `DOCKER_CONFIG/config.json` (the command account's
  * `/workspace/.home/.docker`, writable: the CLI plugins keep state there):
- * the mounted registry configuration, if any and if `copyRegistryConfig`,
- * plus the Docker CLI `proxies` section from the proxy settings, so a plain
- * `docker run` or `docker build` gets the proxy too. Rewritten on every
- * start; a copied file that is not JSON stops the start. The daemon skips
- * the copy whenever a registry proxy CA is installed: the proxy pulls with
- * its own login, and the sandbox needs none.
+ * the mounted registry configuration, if any, plus the Docker CLI `proxies`
+ * section from the proxy settings, so a plain `docker run` or `docker build`
+ * gets the proxy too. Rewritten on every start; a copied file that is not
+ * JSON stops the start. For the `proxiedHosts`, those with a registry proxy
+ * CA installed, the copy keeps no login: the proxy pulls with its own. Logins
+ * for other registries stay (`filtered`); with none left nothing is copied
+ * (`skipped`).
  */
 export function writeDockerConfig(options: {
   source: string;
-  copyRegistryConfig: boolean;
+  proxiedHosts: readonly string[];
   dir: string;
   proxy: ProxySettings;
   runAs: RunAs;
-}): void {
+}): RegistryConfigCopy {
+  let copy: RegistryConfigCopy = 'none';
   let config: Record<string, unknown> = {};
-  if (options.copyRegistryConfig && fs.existsSync(options.source)) {
+  if (fs.existsSync(options.source)) {
     const parsed: unknown = JSON.parse(fs.readFileSync(options.source, 'utf8'));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error(`${options.source} is not a JSON object`);
     }
-    config = parsed as Record<string, unknown>;
+    if (options.proxiedHosts.length === 0) {
+      config = parsed as Record<string, unknown>;
+      copy = 'copied';
+    } else {
+      const kept = withoutProxiedLogins(parsed as Record<string, unknown>, options.proxiedHosts);
+      config = kept ?? {};
+      copy = kept === null ? 'skipped' : 'filtered';
+    }
   }
   const { http, https, no } = options.proxy;
   const proxies: Record<string, string> = {
@@ -117,4 +166,5 @@ export function writeDockerConfig(options: {
   const temp = path.join(options.dir, `.config-${randomBytes(6).toString('hex')}`);
   writeNewFile(temp, `${JSON.stringify(config, null, 2)}\n`, 0o600, options.runAs);
   fs.renameSync(temp, path.join(options.dir, 'config.json'));
+  return copy;
 }

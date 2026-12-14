@@ -241,11 +241,67 @@ describe('registry proxy CA', () => {
     return source;
   }
 
-  function mountLogin(root: string): void {
+  function mountLogin(
+    root: string,
+    config: object = { auths: { [HOST]: { auth: 'dXNlcjpwYXNz' } } },
+  ): void {
     const mounted = path.join(root, 'registry', 'config.json');
     fs.mkdirSync(path.dirname(mounted), { recursive: true });
-    fs.writeFileSync(mounted, JSON.stringify({ auths: { [HOST]: { auth: 'dXNlcjpwYXNz' } } }));
+    fs.writeFileSync(mounted, JSON.stringify(config));
   }
+
+  it('keeps the logins of other registries and drops every one for the proxied host', async () => {
+    const { ca } = material();
+    const h = harness();
+    mount(h.root, { [`${HOST}/ca.crt`]: ca });
+    mountLogin(h.root, {
+      auths: {
+        [HOST]: { auth: 'cHJveGllZDoxMTE=' },
+        [`https://${HOST}`]: { auth: 'cHJveGllZDoyMjI=' },
+        [`https://${HOST}/`]: { auth: 'cHJveGllZDozMzM=' },
+        [`https://${HOST.toUpperCase()}/v2/`]: { auth: 'cHJveGllZDo0NDQ=' },
+        [`${HOST}:443`]: { auth: 'cHJveGllZDo1NTU=' },
+        'other.example.com': { auth: 'b3RoZXI6Nzc3' },
+      },
+      credHelpers: { [HOST]: 'proxied-helper', 'other.example.com': 'other-helper' },
+      credsStore: 'desktop',
+    });
+    const daemon = await h.start({ settings: { proxy: PROXY } });
+    const written = path.join(h.workspace, '.home', '.docker', 'config.json');
+    expect(JSON.parse(fs.readFileSync(written, 'utf8'))).toEqual({
+      auths: { 'other.example.com': { auth: 'b3RoZXI6Nzc3' } },
+      credHelpers: { 'other.example.com': 'other-helper' },
+      proxies: {
+        default: { httpProxy: PROXY.http, httpsProxy: PROXY.https, noProxy: PROXY.no },
+      },
+    });
+    const { output } = await run(daemon, { command: 'cat "$DOCKER_CONFIG/config.json"' });
+    expect(output).not.toMatch(/cHJveGllZD|proxied-helper|desktop/);
+    expect(h.lines).toContainEqual({
+      event: 'registry-trust',
+      caHosts: [HOST],
+      registryConfig: 'filtered',
+    });
+  });
+
+  it('copies nothing when only logins for the proxied host are mounted', async () => {
+    const { ca } = material();
+    const h = harness();
+    mount(h.root, { [`${HOST}/ca.crt`]: ca });
+    mountLogin(h.root, {
+      auths: { [HOST]: { auth: 'cHJveGllZDoxMTE=' }, [`https://${HOST}/`]: {} },
+      credHelpers: { [HOST]: 'proxied-helper' },
+      credsStore: 'desktop',
+    });
+    await h.start();
+    const written = path.join(h.workspace, '.home', '.docker', 'config.json');
+    expect(JSON.parse(fs.readFileSync(written, 'utf8'))).toEqual({});
+    expect(h.lines).toContainEqual({
+      event: 'registry-trust',
+      caHosts: [HOST],
+      registryConfig: 'skipped',
+    });
+  });
 
   it('installs a mounted CA for dockerd and gives the sandbox no registry login', async () => {
     const { ca } = material();

@@ -63,6 +63,8 @@ const CAPABILITIES = [
 ];
 const META_DB = 'docker/containerd/daemon/io.containerd.metadata.v1.bolt/meta.db';
 const REGISTRY_HOST = 'registry.example.test';
+/** A registry the sandbox reaches directly: its login stays in the commands' configuration. */
+const OTHER_REGISTRY_HOST = 'other-registry.example.test';
 const REGISTRY_ALIAS = 'contract-registry';
 const REGISTRY_IMAGE = `${REGISTRY_HOST}/team/app/hello:1`;
 const READY_MS = 240_000;
@@ -891,7 +893,7 @@ async function main(): Promise<void> {
   // sandbox-check --develop's own parts, offline: its image script, its
   // fixture stack through the generated override, a clone in its image.
   await check(
-    'registry proxy CA: installed for dockerd, no login, a cold pull through it',
+    'registry proxy CA: installed for dockerd, no login for its host, a cold pull through it',
     async () => {
       const registry = registryFixture();
       const standIn = `${prefix}-registry`;
@@ -941,7 +943,7 @@ async function main(): Promise<void> {
       const trustedClient = await ready(trusted);
       expect(
         logs(trusted).includes(
-          `"event":"registry-trust","caHosts":["${REGISTRY_HOST}"],"registryConfig":"skipped"`,
+          `"event":"registry-trust","caHosts":["${REGISTRY_HOST}"],"registryConfig":"filtered"`,
         ),
         'no registry-trust line',
       );
@@ -953,9 +955,9 @@ async function main(): Promise<void> {
       equal(
         await sh(
           trustedClient,
-          `node -p 'Object.keys(JSON.parse(require("node:fs").readFileSync(process.env.DOCKER_CONFIG + "/config.json", "utf8"))).join(",")'`,
+          `node -p 'const c = JSON.parse(require("node:fs").readFileSync(process.env.DOCKER_CONFIG + "/config.json", "utf8")); Object.keys(c).join(",") + " " + Object.keys(c.auths).join(",")'`,
         ),
-        'proxies',
+        `auths,proxies ${OTHER_REGISTRY_HOST}`,
         'command Docker config',
       );
       const before = logs(standIn).length;
@@ -1562,7 +1564,10 @@ function registryFixture(): { dir: string; certs: string; login: string } {
   fs.writeFileSync(
     login,
     JSON.stringify({
-      auths: { [REGISTRY_HOST]: { auth: Buffer.from(`contract:${token}`).toString('base64') } },
+      auths: {
+        [REGISTRY_HOST]: { auth: Buffer.from(`contract:${token}`).toString('base64') },
+        [OTHER_REGISTRY_HOST]: { auth: Buffer.from('contract:other').toString('base64') },
+      },
     }),
   );
   const layerTar = tarFile('hello.txt', Buffer.from('contract-registry\n'));

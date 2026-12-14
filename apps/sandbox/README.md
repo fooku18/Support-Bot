@@ -78,9 +78,10 @@ so a plain `docker run` or `docker build` gets the proxy too.
 Registry proxy CAs mounted at `/etc/sandbox/certs.d/<host>/ca.crt` are
 installed as `/etc/docker/certs.d/<host>/ca.crt` before `dockerd` starts
 ([private registry images](../../docs/sandbox.md#private-registry-images)).
-With one installed, the mounted registry configuration is not copied.
-Without a CA, the mounted registry configuration
-`/etc/sandbox/docker/config.json`, if present, is copied into that file too.
+The mounted registry configuration `/etc/sandbox/docker/config.json`, if
+present, is copied into that file too, without any login for a host with a
+CA installed (its `auths` and `credHelpers` entries and the `credsStore`).
+With no other registry's login left, nothing of it is copied.
 
 ## The workspace
 

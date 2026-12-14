@@ -57,15 +57,20 @@ Image references stay as the repositories have them:
    `CONNECT <registry host>:443` to the registry proxy, which presents a leaf
    for the registry's name, pulls with its own login and serves only the
    allowed repositories.
-3. With a CA mounted, the daemon does not copy the registry configuration
-   (below) into the commands' Docker configuration, which then holds only
-   the CLI proxy settings. The daemon logs
-   `{"event":"registry-trust","caHosts":["<host>"],"registryConfig":"skipped"}`.
+3. With a CA mounted for a host, the daemon copies the registry
+   configuration (below) into the commands' Docker configuration without any
+   login for that host: it drops each `auths` and `credHelpers` entry that
+   names the host (bare, with a scheme, path or port, in any case) and the
+   `credsStore`, which would answer for every host. Logins for other
+   registries, pulled directly through the egress proxy, stay; the daemon
+   logs `{"event":"registry-trust","caHosts":["<host>"],"registryConfig":"filtered"}`.
+   With no other login left it copies nothing, the configuration holds only
+   the CLI proxy settings, and the line says `"registryConfig":"skipped"`.
 
-`skipped` does not mean the sandbox holds no credential. While the
-deployment still mounts the registry login next to the CA (the transitional
-dual mount of the rollout), the login file stays in the pod: the daemon only
-stops copying it. Logins copied by earlier starts, before the CA was
+`filtered` and `skipped` do not mean the sandbox holds no credential for the
+proxied host. While the deployment still mounts the registry login next to
+the CA (the transitional dual mount of the rollout), the login file stays in
+the pod: the daemon only stops copying the host's login. Logins copied by earlier starts, before the CA was
 mounted, may also survive where a command put them, and they stay valid.
 The sandbox is isolated from the registry credential only once the login
 mount is removed and those old copies are retired, by rotating the login
@@ -77,10 +82,11 @@ CA certificates only, at most 64 KiB. A mount without such an entry, an entry
 that is not a host name, or a `ca.crt` with anything but CA certificates (a
 key, a leaf) stops the start. Without the mount nothing changes.
 
-Without a CA, a registry configuration the deployment mounts at
+A registry configuration the deployment mounts at
 `/etc/sandbox/docker/config.json` is copied into the commands' `DOCKER_CONFIG`
-([daemon settings](../apps/sandbox/README.md#settings)), so sandbox commands
-can read it, print it or send it out through an allowed host. Mount only
+([daemon settings](../apps/sandbox/README.md#settings)), without the logins
+for hosts with a CA (item 3), so sandbox commands can read the rest, print it
+or send it out through an allowed host. Mount only
 pull-only registry access there, and prefer the registry proxy.
 
 ## The daemon
@@ -250,10 +256,11 @@ revision, or the image's revision label). The checks:
    9c. the registry proxy CA: a pull from a synthetic registry under its own
    name, spliced by the contract's proxy to a stand-in with a leaf from a
    disposable name-constrained CA, fails on the certificate without the CA;
-   a second sandbox with the CA and a registry login mounted installs
-   `/etc/docker/certs.d/<host>/ca.crt` (root, 0644), logs the skipped login,
-   gives commands a Docker configuration with only `proxies`, and pulls the
-   image cold without sending any credential;
+   a second sandbox with the CA and a registry login for that host and
+   another mounted installs `/etc/docker/certs.d/<host>/ca.crt` (root, 0644),
+   logs the filtered login, gives commands a Docker configuration with
+   `proxies` and only the other host's login, and pulls the image cold
+   without sending any credential;
 10. a screenshot (PNG signature and size) and its copy in `/workspace/.media`
     (root-owned; a command can't write there); `POST /v1/video` of an
     animated page: an H.264, `yuv420p` MP4 of the requested size in
