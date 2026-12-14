@@ -34,19 +34,39 @@ async function waitForVertexToken(
   }
 }
 
+const wellFormedText = (text: string) => text.replace(/\p{Surrogate}/gu, '\uFFFD');
+
+function wellFormed<T>(value: T): T {
+  if (typeof value === 'string') return wellFormedText(value) as T;
+  if (Array.isArray(value)) return value.map(wellFormed) as T;
+  if (
+    value &&
+    typeof value === 'object' &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(value))
+  )
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [wellFormedText(key), wellFormed(item)]),
+    ) as T;
+  return value;
+}
+
 /** Explicit SDK models keep credential lookup and fallback outside Mastra's model router. */
 export function createAnswerModel(binding: ModelBinding, options: FetchOptions) {
   const model = providerModel(binding, options);
   const reasoning = binding.selection.effort;
-  if (!reasoning) return model;
   type Call = Parameters<typeof model.doStream>[0];
+  const call = (request: Call): Call => ({
+    ...request,
+    prompt: wellFormed(request.prompt),
+    ...(reasoning ? { reasoning } : {}),
+  });
   return {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
     modelId: model.modelId,
     supportedUrls: model.supportedUrls,
-    doStream: (request: Call) => model.doStream({ ...request, reasoning }),
-    doGenerate: (request: Call) => model.doGenerate({ ...request, reasoning }),
+    doStream: (request: Call) => model.doStream(call(request)),
+    doGenerate: (request: Call) => model.doGenerate(call(request)),
   };
 }
 
