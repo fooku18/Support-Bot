@@ -6,11 +6,14 @@ import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 import { runNativeSegment } from '../../src/mastra/runtime/segment.js';
 import { nativeInstructions } from '../../src/application/instructions.js';
 import {
+  closedWebAccess,
   createWebAccess,
   type WebAccess,
   type WebLookupTaintMode,
 } from '../../src/application/web-access.js';
 import type { WebAccessIdentity } from '../../src/mastra/agents/shared.js';
+import { frameworkRunId } from '../../src/mastra/run-identity.js';
+import { studioWebAccessStore } from '../../src/infrastructure/storage/studio-web-access.js';
 import { fixture, searchCall, searchResult, send, text } from './provider-search-fixture.js';
 
 const require = createRequire(new URL('../../package.json', import.meta.url));
@@ -51,7 +54,8 @@ const tools = (body: Record<string, unknown>) =>
 async function setup(
   access: WebAccess | ((identity?: WebAccessIdentity) => WebAccess),
   respond: Parameters<typeof fixture>[0],
-  onPrivate: () => void = () => {},
+  onPrivate: (runId?: string) => void = () => {},
+  extra: { webSearch?: false; release?: (identity: WebAccessIdentity) => void } = {},
 ) {
   const f = await fixture(respond);
   cleanup.push(f.close);
@@ -66,15 +70,16 @@ async function setup(
         id: 'gitlab_get_file',
         description: 'Synthetic private read',
         inputSchema: z.object({}),
-        execute: async () => {
-          onPrivate();
+        execute: async (_input, context) => {
+          onPrivate(frameworkRunId(context?.requestContext));
           return 'PRIVATE_FACT_318';
         },
       }),
     },
     beforeDispatch: async () => {},
-    webSearch: { authorize: async () => {} },
+    ...(extra.webSearch === false ? {} : { webSearch: { authorize: async () => {} } }),
     webAccess: resolve,
+    ...(extra.release ? { releaseWebAccess: extra.release } : {}),
     contextTokens: 12000,
     outputTokens: 1000,
     maxSteps: 4,
@@ -168,28 +173,151 @@ it('notes this run’s search results at the provider boundary, never a cited or
   ).rejects.toThrow('web_fetch refused');
 });
 
-it('resolves the policy per memory thread and resource', async () => {
+it('resolves one policy per run and memory thread for its processors and tools, and releases it', async () => {
   const seen: WebAccessIdentity[] = [];
+  const released: WebAccessIdentity[] = [];
+  const toolRuns: Array<string | undefined> = [];
   const c = conversation();
   const f = await setup(
     (identity) => {
       if (identity) seen.push(identity);
       return c.access;
     },
-    (res) => send(res, [text('Answer.')]),
+    (res, index) => {
+      if (index === 1)
+        send(
+          res,
+          [{ type: 'tool_use', id: 'read-1', name: 'gitlab_get_file', input: {} }],
+          'tool_use',
+        );
+      else send(res, [text('Answer.')]);
+    },
+    (runId) => toolRuns.push(runId),
+    { release: (identity) => released.push(identity) },
   );
   await f.run('First turn.', 'thread-a');
+  const first = seen.map((identity) => identity.runId);
   await f.run('Second turn.', 'thread-a');
+  const runs = [...new Set(seen.map((identity) => identity.runId))];
+  // Every step and the tool call of a run name the same framework run; the
+  // next turn is another run.
+  expect(runs).toHaveLength(2);
+  expect(runs.every((runId) => typeof runId === 'string' && runId.length > 0)).toBe(true);
+  expect(new Set(first)).toEqual(new Set([runs[0]]));
+  expect(toolRuns).toEqual([runs[0]]);
   expect(seen[0]).toEqual({
     threadId: 'thread-a',
     resourceId: 'taint-resource',
+    runId: runs[0],
     remembered: false,
   });
   expect(seen.at(-1)).toEqual({
     threadId: 'thread-a',
     resourceId: 'taint-resource',
+    runId: runs[1],
     remembered: true,
   });
+  expect(released.map((identity) => identity.runId)).toEqual(runs);
+});
+
+it('records a clean Studio chat on its first turn, also without links or hosted search', async () => {
+  // native_agents.studio_web_access, as the store's queries use it.
+  const rows = new Map<string, boolean>();
+  const pool = {
+    query: vi.fn(async (sql: string, [resource, thread, value]: unknown[]) => {
+      const key = `${resource}/${thread}`;
+      if (sql.includes('DO UPDATE SET private=true')) rows.set(key, true);
+      else if (sql.startsWith('INSERT')) {
+        if (!rows.has(key)) rows.set(key, value as boolean);
+      } else return { rows: rows.has(key) ? [{ private: rows.get(key) }] : [] };
+      return { rows: [] };
+    }),
+  };
+  // A Studio process: one policy per run, stored per chat.
+  const studio = () => {
+    const runs = new Map<string, WebAccess>();
+    return (identity?: WebAccessIdentity) => {
+      if (!identity?.threadId || !identity.runId)
+        return closedWebAccess('enforce', { info() {}, warn() {}, error() {} });
+      const key = `${identity.threadId}/${identity.runId}`;
+      let access = runs.get(key);
+      if (!access) {
+        access = createWebAccess({
+          mode: 'enforce',
+          log: { info() {}, warn() {}, error() {} },
+          runId: () => identity.runId!,
+          store: studioWebAccessStore(
+            pool as never,
+            'studio:fixture',
+            identity.threadId!,
+            identity.remembered,
+          ),
+        });
+        runs.set(key, access);
+      }
+      return access;
+    };
+  };
+  const storage = new InMemoryStore();
+  const turn = async (resolve: ReturnType<typeof studio>, prompt: string) => {
+    const f = await fixture((res) => send(res, [text('Plain answer.')]));
+    cleanup.push(f.close);
+    const runtime = createNativeRuntime({
+      storage,
+      model: f.request,
+      instructions: nativeInstructions({ maxSteps: 4, timeoutMs: 120000 }),
+      tools: {},
+      beforeDispatch: async () => {},
+      webAccess: resolve,
+      contextTokens: 12000,
+      outputTokens: 1000,
+      maxSteps: 4,
+      timeoutMs: 600000,
+    });
+    cleanup.push(() => runtime.mastra.shutdown());
+    return runNativeSegment(
+      await runtime.agent.stream(prompt, {
+        memory: { thread: 'studio-chat', resource: 'studio:fixture' },
+        closeOnSuspend: true,
+      }),
+    );
+  };
+  expect((await turn(studio(), 'A question without links.')).text).toBe('Plain answer.');
+  expect(rows.get('studio:fixture/studio-chat')).toBe(false);
+  // A restarted Studio: the chat now holds messages, and stays clean.
+  const restarted = studio();
+  expect((await turn(restarted, 'Another one.')).text).toBe('Plain answer.');
+  expect(rows.get('studio:fixture/studio-chat')).toBe(false);
+});
+
+it('sends no earlier hosted search blocks once the latch removed hosted search', async () => {
+  const c = conversation();
+  const f = await setup(c.access, (res, index) => {
+    if (index === 1)
+      send(
+        res,
+        [
+          searchCall('search-1'),
+          searchResult(undefined, 'search-1'),
+          text('Found the RFC; now the file.'),
+          { type: 'tool_use', id: 'read-1', name: 'gitlab_get_file', input: {} },
+        ],
+        'tool_use',
+      );
+    else send(res, [text('Answer from both.')]);
+  });
+  const result = await f.run('Search RFC 2606, then read the file.');
+  expect(result.text).toContain('Answer from both.');
+  expect(f.requests).toHaveLength(2);
+  const later = f.requests[1]!.body;
+  expect(tools(later)).not.toContain('web_search');
+  const blocks = JSON.stringify(later.messages);
+  expect(blocks).not.toContain('server_tool_use');
+  expect(blocks).not.toContain('web_search_tool_result');
+  expect(blocks).not.toContain('opaque-fixture-citation');
+  // The answer's text and the private read stay.
+  expect(blocks).toContain('Found the RFC; now the file.');
+  expect(blocks).toContain('PRIVATE_FACT_318');
 });
 
 it('fails the private tool closed when the latch cannot be stored', async () => {
@@ -223,7 +351,9 @@ it('fails the private tool closed when the latch cannot be stored', async () => 
   // The run ends before the private tool runs: it never reads unlatched.
   await expect(f.run('Read the file.')).rejects.toThrow('web_lookup_latch_unconfirmed');
   expect(executed).not.toHaveBeenCalled();
-  expect(lines.join('\n')).toContain('web lookup latch unconfirmed run_id=run-synthetic');
+  expect(lines).toContain(
+    'web_lookup_latch_unconfirmed run_id=run-synthetic tool=gitlab_get_file reason=Error',
+  );
   // The flag is set before the write: nothing in this run sees an unlatched state.
   await expect(access.searchAllowed()).resolves.toBe(false);
 });

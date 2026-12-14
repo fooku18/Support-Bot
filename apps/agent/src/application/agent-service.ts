@@ -25,6 +25,7 @@ import {
 import { segmentFinishReason } from '../mastra/observability.js';
 import { createReadServiceTools } from '../mastra/tools/read-services.js';
 import { createWebAccess, DEFAULT_WEB_LOOKUP_TAINT_MODE } from './web-access.js';
+import { peopleTexts, personLinkTexts } from './web-provenance.js';
 import { buildTaskKey, MAX_RESUME_ANSWER_CHARS } from '../contracts/protocol.js';
 import {
   botUserMention,
@@ -357,11 +358,6 @@ export function steersInto(
         current.accepted.readOnly === true &&
         current.accepted.phase === undefined))
   );
-}
-
-/** Texts of a thread read's messages by people: not a bot's, an app's or this app's own. */
-function peopleTexts(messages: SlackThreadContext['messages']): string[] {
-  return messages.flatMap((m) => (m.userId && !m.botName && !m.own ? [m.text] : []));
 }
 
 export function createNativeAgentService(options: NativeAgentOptions) {
@@ -755,18 +751,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ),
       },
     });
-    // Only the requester's own message counts as a source of links (a
-    // trusted bot sender sends for a person): not a prompt the agent, a
-    // follow-up or a GitLab event wrote.
-    const personPrompt =
-      !mention &&
-      !repairing &&
-      routedFrom(r.accepted.eventId) === null &&
-      handoffPlanningRun(r.accepted.eventId) === null &&
-      !isHandoffEvent(r.accepted.eventId) &&
-      !isChangeEvent(r.accepted.eventId) &&
-      !followupId(r.accepted.eventId) &&
-      r.accepted.reanswerOf === undefined;
     const verifyLoadedSkills = (fresh: CoordinatorConfig) => {
       if (loadedSkills.size === 0) return;
       const { policySource } = coordinatorAdminSnapshot(fresh);
@@ -1214,13 +1198,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         onCitation: (markdown) => citationIds.add(digest(markdown)),
       },
       beforeDispatch: () => guard(),
-      corrections: () => {
+      corrections: async () => {
         // A mention run takes no Slack text (`steer` routes none to it).
         if (mention || handoffs.has(r.run_id)) return [];
         const taken = handle.corrections.take();
         if (taken.length)
           options.log.info(`native correction applied run_id=${r.run_id} count=${taken.length}`);
-        if (taken.length) void webAccess.noteHuman(taken);
+        // Their links count before the model reads them.
+        if (taken.length) await webAccess.noteHuman(taken);
         for (const text of taken) recordCorrection?.(text);
         return taken;
       },
@@ -1400,11 +1385,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           ? await threadContext(r, conversation, input.prompt, signal.signal)
           : { seen: false, request: 'prompt' in input ? input.prompt : '' };
       if ('prompt' in input && thread.request !== input.prompt) await guard();
-      await webAccess.noteHuman([
-        ...('prompt' in input && personPrompt ? [input.prompt] : []),
-        ...('answer' in input ? [input.answer] : []),
-        ...(thread.people ?? []),
-      ]);
+      await webAccess.noteHuman(
+        personLinkTexts({
+          accepted: r.accepted,
+          generated: !!mention || repairing,
+          input,
+          people: thread.people,
+        }),
+      );
       const request =
         'prompt' in input
           ? modelRequest(

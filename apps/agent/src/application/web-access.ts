@@ -10,10 +10,15 @@ import type { StageLogger } from '../infrastructure/logger.js';
  * reads only the exact URLs a person sent in the conversation. Before that,
  * `web_fetch` also reads a URL from this run's own web search results.
  *
- * - `enforce` (default): refuses what the policy does not allow.
+ * - `enforce` (default): refuses what the policy does not allow. A latch
+ *   that cannot be stored ends the run before the private tool runs.
  * - `log`: allows it and writes a content-free `web_lookup_taint_would_block`
  *   line (run ID, tool, reason; never a URL or a query).
  * - `off`: no latch and no URL check.
+ *
+ * In `enforce` and `log`, a latch write that fails writes the content-free
+ * line `web_lookup_latch_unconfirmed` (run ID, tool, reason); the latch
+ * still holds in memory and the next private call writes it again.
  *
  * Code Mode never offers `web_fetch`, in every mode.
  */
@@ -70,27 +75,43 @@ export function webUrlKey(value: unknown): string | null {
 
 const SLACK_LINK = /<(https?:\/\/[^<>|\s]+)(?:\|[^<>]*)?>/gi;
 const BARE_URL = /https?:\/\/[^\s<>"'`|]+/gi;
-const TRAILING = /[.,;:!?)\]}*_~]/;
+const TRAILING = /[.,;:!?'"*_~]/;
+const CLOSING: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
 function slackUnescape(value: string) {
   return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
+const count = (value: string, char: string) => value.split(char).length - 1;
+
 /**
- * The URLs a person wrote in `text`: Slack's `<url>` and `<url|label>`
- * forms and plain URLs. A plain URL also counts without each of its
- * trailing punctuation marks, since prose often ends right after a link.
+ * Where a plain URL in prose ends: before its trailing `.,;:!?'"*_~` marks
+ * and before a trailing `)`, `]` or `}` that has no opening match in the
+ * URL. So `(see https://example.com/a_(b)).` ends after `(b)`.
+ */
+function plainUrl(value: string) {
+  let url = value;
+  for (;;) {
+    const last = url.at(-1)!;
+    const opening = CLOSING[last];
+    if (opening ? count(url, last) > count(url, opening) : TRAILING.test(last))
+      url = url.slice(0, -1);
+    else return url;
+  }
+}
+
+/**
+ * The URLs a person wrote in `text`, one per occurrence: Slack's `<url>`
+ * and `<url|label>` forms exactly as given, and plain URLs as `plainUrl`
+ * ends them. No shorter or longer variant counts.
  */
 export function linkedUrls(text: string): string[] {
   const found = new Set<string>();
   for (const match of text.matchAll(SLACK_LINK)) found.add(slackUnescape(match[1]!));
   const plain = text.replace(SLACK_LINK, ' ');
   for (const match of plain.matchAll(BARE_URL)) {
-    // Each shorter form too: `(v2).` may end in the link's own `)`.
-    for (let url = slackUnescape(match[0]); url; url = url.slice(0, -1)) {
-      found.add(url);
-      if (!TRAILING.test(url.at(-1)!)) break;
-    }
+    const url = plainUrl(slackUnescape(match[0]));
+    if (/^https?:\/\/./i.test(url)) found.add(url);
   }
   return [...found];
 }
@@ -156,9 +177,11 @@ export interface WebAccess {
 type Reason = 'latched' | 'unknown_origin' | 'not_human';
 
 /**
- * One conversation's policy. The latch flag is set synchronously before the
- * store write, so no tool call of the same step and no concurrent call reads
- * an unlatched state. `runId` names the run in log lines.
+ * One run's policy for its conversation: create one per run, and share it
+ * between the run's processors, tools and model transport. The latch flag
+ * is set synchronously before the store write, so no tool call of the same
+ * step and no concurrent call reads an unlatched state. `runId` names the
+ * run in log lines.
  */
 export function createWebAccess(options: {
   mode: WebLookupTaintMode;
@@ -169,7 +192,7 @@ export function createWebAccess(options: {
   const { mode, store, log } = options;
   let loaded: Promise<{ latched: boolean; humans: Set<string> }> | undefined;
   let latched = false;
-  let committing: Promise<void> | undefined;
+  let committing: Promise<boolean> | undefined;
   const searched = new Set<string>();
   const reported = new Set<string>();
   const state = () =>
@@ -199,15 +222,22 @@ export function createWebAccess(options: {
     },
     async beforeTool(tool) {
       if (mode === 'off' || !privateTool(tool)) return;
-      // Every private call waits for the one commit, also a concurrent one.
+      // Set first: no call of this step and no concurrent one reads an
+      // unlatched state, also when the write fails.
       latched = true;
-      committing ??= store.latch().catch((error: unknown) => {
-        log.warn(
-          `web lookup latch unconfirmed run_id=${options.runId()} tool=${tool} error=${error instanceof Error ? error.name : 'unknown'}`,
-        );
-        if (mode === 'enforce') throw new Error('web_lookup_latch_unconfirmed', { cause: error });
-      });
-      await committing;
+      // Every private call waits for the one pending commit, also a
+      // concurrent one. A failed write is retried by the next private call.
+      const attempt = (committing ??= store.latch().then(
+        () => true,
+        (error: unknown) => {
+          committing = undefined;
+          log.warn(
+            `web_lookup_latch_unconfirmed run_id=${options.runId()} tool=${tool} reason=${error instanceof Error ? error.name : 'unknown'}`,
+          );
+          return false;
+        },
+      ));
+      if (!(await attempt) && mode === 'enforce') throw new Error('web_lookup_latch_unconfirmed');
     },
     async searchAllowed() {
       if (mode === 'off' || !(await isLatched())) return true;

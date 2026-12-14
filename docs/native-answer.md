@@ -168,28 +168,49 @@ guards Slack runs and Studio:
   schedule tools and `execute_typescript` latch, and so does a tool added
   later until it is listed.
 - **The latch.** Before a step's tool calls run, a private one sets the
-  conversation's latch and commits it. A run that cannot store it ends
-  before the tool runs. A Slack thread keeps it as `web-taint:<epoch>` in
-  `native_agents.actions` until `!restart`, also across model changes. A
-  GitLab mention or CI repair run keeps its own state and is private from
-  its start. A Studio chat keeps it in `native_agents.studio_web_access`,
-  keyed by Studio's resource and the chat's Mastra thread. Every turn and
-  every resume loads it. A conversation without a marker from before this
-  policy counts as private; a missing identity or a storage error allows no
-  lookup.
+  conversation's latch and commits it. In `enforce`, a run that cannot store
+  it ends before the tool runs; in `log`, the tool runs. Either way the latch
+  holds in memory for the rest of the run, the next private call writes it
+  again, and each failed write logs `web_lookup_latch_unconfirmed` with the
+  run ID, the tool and the reason. Check for these lines before you switch
+  from `log` to `enforce`: a latch they name may not be stored. A Slack thread keeps it
+  as `web-taint:<epoch>` in `native_agents.actions` until `!restart`, also
+  across model changes. A GitLab mention or CI repair run keeps its own
+  state and is private from its start. A `!fork` thread reads its source
+  thread, so a new conversation in it starts latched when the source is
+  latched or has a conversation without a clean marker; it records the
+  latch, so a fork of the fork inherits it. A Studio chat keeps it in
+  `native_agents.studio_web_access`, keyed by Studio's resource and the
+  chat's Mastra thread; a trigger refuses to turn a private chat back.
+  Every turn and every resume loads the state first, and a Studio chat's
+  first turn records it, with or without links or hosted search. Studio
+  keeps one policy per framework run: a later turn starts from the stored
+  state, not from an earlier run's search results. A conversation without
+  a marker from before this policy counts as private; a missing identity or
+  a storage error allows no lookup.
 - **Hosted search.** Once latched, `web_search` leaves the steps, including
   a coding run's, and the model transport refuses any request that still
-  carries it, on every dispatch and retry. The answer still completes.
+  carries it, on every dispatch and retry. A request without hosted search
+  also leaves out the conversation's earlier search calls and results
+  (Anthropic refuses them without the tool) and keeps the answers' text.
+  The answer still completes.
 - **Page reads.** `web_fetch` reads only a public URL exactly as a person
   sent it in the conversation: the request, earlier requests, corrections
-  and answers to a question, in Slack's `<url>` and `<url|label>` forms too.
-  The requester counts, also a trusted bot sender acting for a person. Other
-  bots' messages and the app's own posts don't count; neither does a prompt
-  the agent, a follow-up or a GitLab event wrote, such as a handoff. Before the latch, a URL of the
-  same run's web search results is also read, as the provider returned it.
-  Anything else is refused before any request, on both transports, with a
-  fixed message. Slack keeps the links as hashes (`web-url:<hash>`); Studio
-  reads them from the chat's own messages.
+  and free-text answers to a question. Slack's `<url>` and `<url|label>`
+  forms count exactly as given. A plain URL counts once, as it ends before
+  its trailing `.,;:!?'"*_~` and before a `)`, `]` or `}` it did not open; no
+  shorter or longer form counts. The requester counts. A trusted bot sender
+  counts for the request it sent: it sends for a person, and its links were
+  fixed before any private output of the run. Its earlier posts don't count,
+  nor do other bots' messages and the app's own posts. Neither does a
+  prompt assembled from model output: one the agent, a follow-up, a hand-off,
+  a re-answer or a GitLab event wrote, a Create MR run's or its retry's, or
+  an option a person pressed to answer a question (the model wrote its
+  label). Before the latch, a URL of the same run's web search results is
+  also read, as the provider returned it. Anything else is refused before
+  any request, on both transports, with a fixed message. Slack keeps the
+  links as hashes (`web-url:<hash>`); Studio reads them from the chat's own
+  messages.
 - **Code Mode** never offers `web_fetch` (see [Code Mode](code-mode.md)).
 
 `WEB_LOOKUP_TAINT_MODE` sets the mode, see

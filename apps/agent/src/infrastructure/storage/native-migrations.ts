@@ -301,6 +301,25 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           created_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (resource_id, thread_id))`),
   },
+  {
+    // A Studio chat's latch never turns back: the runtime role may update
+    // `private`, but not from true to false. A new trigger, so the previous
+    // image runs on the migrated store.
+    name: '0016-studio-web-access-stays-private',
+    up: (client) =>
+      client.query(`
+        CREATE FUNCTION native_agents.studio_web_access_stays_private() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF OLD.private AND NOT NEW.private THEN
+            RAISE EXCEPTION 'a private Studio chat stays private' USING ERRCODE = 'check_violation';
+          END IF;
+          RETURN NEW;
+        END $$;
+        CREATE TRIGGER studio_web_access_stays_private
+          BEFORE UPDATE ON native_agents.studio_web_access
+          FOR EACH ROW EXECUTE FUNCTION native_agents.studio_web_access_stays_private()`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

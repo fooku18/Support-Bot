@@ -15,11 +15,14 @@ import { stepEstimates } from '../step-estimates.js';
 import { hasRemoteStudioAttachment } from '../studio-attachments.js';
 import { currentTime } from '../../integrations/slack/message-client.js';
 import { searchResultUrls, type WebAccess } from '../../application/web-access.js';
+import { frameworkRunId } from '../run-identity.js';
 
-/** The conversation a step belongs to, as the framework's memory names it. */
+/** The run and conversation a step belongs to, as the framework names them. */
 export interface WebAccessIdentity {
   threadId?: string;
   resourceId?: string;
+  /** The framework run: Studio keeps one policy per run. */
+  runId?: string;
   /** The thread already held messages before this turn. */
   remembered: boolean;
 }
@@ -39,12 +42,15 @@ export interface NativeAgentConfiguration {
   /** Present only for a ready assigned search instance; rechecked at dispatch. */
   webSearch?: { authorize(): Promise<void> };
   /**
-   * The web access policy of the step's conversation (`web-access.ts`). A
-   * Slack run has one; Studio resolves it per memory thread. Its latch is
-   * committed before a private tool runs, and hosted search leaves the
-   * steps after it.
+   * The web access policy of the step's run (`web-access.ts`). A Slack run
+   * has one; Studio resolves one per framework run and memory thread, the
+   * same for the run's processors, tools and model requests. Each turn loads
+   * it first; its latch is committed before a private tool runs, and hosted
+   * search leaves the steps after it.
    */
   webAccess?(identity?: WebAccessIdentity): WebAccess;
+  /** Studio: the run ended; its policy is released (a later turn loads anew). */
+  releaseWebAccess?(identity: WebAccessIdentity): void;
   /** Studio: every user message is a person's own, so its links count as sent by a person. */
   webLinksFromUserMessages?: boolean;
   /** Estimated prompt tokens per request; the selected model's catalog entry sets it. */
@@ -55,7 +61,8 @@ export interface NativeAgentConfiguration {
   lengthRetries?: number;
   canRetryLength?(): boolean;
   stepEnded?(fields: Record<string, string | number>): void;
-  corrections?(): string[];
+  /** Requester corrections for the next step; resolves once their links are kept. */
+  corrections?(): Promise<string[]>;
   maxSteps: number;
   timeoutMs: number;
   /** False: no `ask_user` (a mention run's answer is its GitLab reply; it can't wait). */
@@ -181,7 +188,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   const withWebAccess = (access: WebAccess | undefined) =>
     access ? { ...modelOptions, searchAllowed: () => access.searchAllowed() } : modelOptions;
   const runAccess = forRun ? undefined : webAccess?.();
-  const model = observeSearchResults(
+  const model = webLookupModel(
     createAnswerModel(options.model, withWebAccess(runAccess)),
     runAccess,
   );
@@ -199,9 +206,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       // Mastra 1.86's durable processor bridge omits its runId argument.
       // Its execution claim is server-owned, refreshed on resume and never
       // serialized into the durable request context.
-      const claims = requestContext?.get('mastra__durableExecutions');
-      const claimIds = claims && typeof claims === 'object' ? Object.keys(claims) : [];
-      const id = runId ?? (claimIds.length === 1 ? claimIds[0] : undefined);
+      const id = frameworkRunId(requestContext, runId);
       if (!id) abort('Studio inference has no framework run identity');
       const { threadId, resourceId } = memoryIdentity(messageList);
       return {
@@ -228,7 +233,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
     id: 'requester-corrections',
     async processInputStep({ sendSignal }) {
       if (!sendSignal) return;
-      for (const text of corrections!())
+      for (const text of await corrections!())
         await sendSignal({ type: 'user', contents: correctionText(text) });
     },
   };
@@ -249,8 +254,11 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   };
   const webLookupProcessor: InputProcessor = {
     id: 'web-lookup-policy',
-    async processInputStep({ messageList, tools, activeTools }) {
-      const access = webAccess!(stepIdentity(messageList));
+    async processInputStep({ messageList, tools, activeTools, runId, requestContext }) {
+      const access = webAccess!(stepIdentity(messageList, frameworkRunId(requestContext, runId)));
+      // Every turn loads (and in Studio first records) the conversation's
+      // state, also one without links or hosted search.
+      await access.load();
       if (options.webLinksFromUserMessages) await access.noteHuman(userTexts(messageList));
       if (!tools || !Object.hasOwn(tools, 'web_search') || (await access.searchAllowed())) return;
       return {
@@ -262,11 +270,15 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
   // executes: a private call commits the latch first, for every call of the step.
   const webLatchProcessor: OutputProcessor = {
     id: 'web-lookup-latch',
-    async processOutputStep({ toolCalls, messageList }) {
+    async processOutputStep({ toolCalls, messageList, requestContext }) {
       if (toolCalls?.length) {
-        const access = webAccess!(stepIdentity(messageList));
+        const access = webAccess!(stepIdentity(messageList, frameworkRunId(requestContext)));
         for (const call of toolCalls) await access.beforeTool(call.toolName);
       }
+      return messageList;
+    },
+    processOutputResult({ messageList, requestContext }) {
+      options.releaseWebAccess?.(stepIdentity(messageList, frameworkRunId(requestContext)));
       return messageList;
     },
   };
@@ -279,10 +291,11 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
       ...(typeof supportAgent.resourceId === 'string'
         ? { resourceId: supportAgent.resourceId }
         : {}),
+      runId: supportAgent.runId,
       remembered: true,
     });
     return {
-      model: observeSearchResults(
+      model: webLookupModel(
         createAnswerModel(forRun(supportAgent.runId), withWebAccess(access)),
         access,
       ),
@@ -384,9 +397,10 @@ function memoryIdentity(messageList: MessageList): { threadId?: string; resource
   };
 }
 
-function stepIdentity(messageList: MessageList): WebAccessIdentity {
+function stepIdentity(messageList: MessageList, runId?: string): WebAccessIdentity {
   return {
     ...memoryIdentity(messageList),
+    ...(runId ? { runId } : {}),
     remembered: messageList.get.remembered.db().length > 0,
   };
 }
@@ -413,28 +427,63 @@ function userTexts(messageList: MessageList): string[] {
     });
 }
 
+/** Whether a model request offers hosted web search, on any route. */
+function offersSearch(tools: ReadonlyArray<{ type: string; id?: string }> | undefined) {
+  return !!tools?.some(
+    (tool) => tool.type !== 'function' && /(^|\.)web_search/.test(tool.id ?? ''),
+  );
+}
+
 /**
- * Notes the URLs of hosted web search results as the provider streams them,
- * before the model can restate them: only those count as this run's search
- * results for `web_fetch`.
+ * A request's prompt without earlier hosted web search calls and results
+ * (`web_search` tool-call and tool-result parts), keeping the answers'
+ * text. Anthropic and Vertex Claude refuse search blocks in a request that
+ * no longer offers the tool, as after the web access latch.
  */
-function observeSearchResults<M extends ReturnType<typeof createAnswerModel>>(
+function withoutSearchHistory<P extends ReadonlyArray<{ role: string; content: unknown }>>(
+  prompt: P,
+): P {
+  const search = (part: unknown) =>
+    !!part &&
+    typeof part === 'object' &&
+    ['tool-call', 'tool-result'].includes((part as { type?: unknown }).type as string) &&
+    (part as { toolName?: unknown }).toolName === 'web_search';
+  return prompt.flatMap((message) => {
+    if (message.role !== 'assistant' && message.role !== 'tool') return [message];
+    if (!Array.isArray(message.content) || !message.content.some(search)) return [message];
+    const content = message.content.filter((part) => !search(part));
+    return content.length ? [{ ...message, content }] : [];
+  }) as unknown as P;
+}
+
+/**
+ * The answer model as the web access policy needs it. A request that does
+ * not offer hosted search carries no earlier search call or result. With a
+ * policy, it notes the URLs of hosted search results as the provider
+ * streams them, before the model can restate them: only those count as this
+ * run's search results for `web_fetch`.
+ */
+function webLookupModel<M extends ReturnType<typeof createAnswerModel>>(
   model: M,
   access: WebAccess | undefined,
 ): M {
-  if (!access) return model;
   type Call = Parameters<M['doStream']>[0];
   const note = (part: { type: string; toolName?: string; result?: unknown }) => {
-    if (part.type === 'tool-result' && part.toolName === 'web_search')
+    if (access && part.type === 'tool-result' && part.toolName === 'web_search')
       access.noteSearchResults(searchResultUrls(part.result));
   };
+  const prepared = (request: Call): Call =>
+    offersSearch(request.tools)
+      ? request
+      : { ...request, prompt: withoutSearchHistory(request.prompt) };
   return {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
     modelId: model.modelId,
     supportedUrls: model.supportedUrls,
     async doStream(request: Call) {
-      const result = await model.doStream(request);
+      const result = await model.doStream(prepared(request));
+      if (!access) return result;
       type Part = typeof result.stream extends ReadableStream<infer T> ? T : never;
       return {
         ...result,
@@ -449,7 +498,7 @@ function observeSearchResults<M extends ReturnType<typeof createAnswerModel>>(
       };
     },
     async doGenerate(request: Call) {
-      const result = await model.doGenerate(request);
+      const result = await model.doGenerate(prepared(request));
       for (const part of result.content) note(part as Parameters<typeof note>[0]);
       return result;
     },

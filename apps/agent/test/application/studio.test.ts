@@ -619,7 +619,7 @@ it('bounds HTTP bodies before Mastra context parsing and serves the stock UI', a
   }
 });
 
-it('keeps a web access latch per Studio chat, across restarts, and fails closed without one', async () => {
+it('keeps a web access latch per Studio chat and a policy per run, and fails closed without one', async () => {
   const identity = {
     teamId: 'TTEAM',
     channelId: 'CCHAN',
@@ -681,25 +681,38 @@ it('keeps a web access latch per Studio chat, across restarts, and fails closed 
         limits: { outputTokens: 64, maxSteps: 3, timeoutMs: 1000 },
       } as unknown as NativeAgentOptions,
     });
-    return { studio, webAccess: factory.mock.calls[calls]![0].webAccess! };
+    const created = factory.mock.calls[calls]![0];
+    return {
+      studio,
+      webAccess: created.webAccess!,
+      release: created.releaseWebAccess!,
+    };
   };
   try {
     const first = await start();
     const { resourceId } = first.studio;
-    const chat = (threadId: string, remembered = false) =>
-      first.webAccess({ threadId, resourceId, remembered });
+    const chat = (threadId: string, remembered = false, runId = 'run-1') =>
+      first.webAccess({ threadId, resourceId, runId, remembered });
     try {
       await expect(chat('chat-1').searchAllowed()).resolves.toBe(true);
+      // One policy per run, for its processors, tools and model requests.
+      expect(chat('chat-1')).toBe(chat('chat-1', true));
       await chat('chat-1').beforeTool('mcp_call');
       await expect(chat('chat-1').searchAllowed()).resolves.toBe(false);
       expect(rows.get(`${resourceId}/chat-1`)).toBe(true);
       // Another chat stays clean; a chat from before the policy counts as private.
       await expect(chat('chat-2').searchAllowed()).resolves.toBe(true);
       await expect(chat('chat-legacy', true).searchAllowed()).resolves.toBe(false);
-      // Another resource, or no thread, allows no lookup.
+      // Another resource, or no thread or run, allows no lookup.
       for (const other of [
-        first.webAccess({ threadId: 'chat-2', resourceId: 'studio:other', remembered: false }),
-        first.webAccess({ resourceId, remembered: false }),
+        first.webAccess({
+          threadId: 'chat-2',
+          resourceId: 'studio:other',
+          runId: 'run-1',
+          remembered: false,
+        }),
+        first.webAccess({ resourceId, runId: 'run-1', remembered: false }),
+        first.webAccess({ threadId: 'chat-2', resourceId, remembered: false }),
         first.webAccess(),
       ]) {
         await expect(other.searchAllowed()).resolves.toBe(false);
@@ -707,6 +720,20 @@ it('keeps a web access latch per Studio chat, across restarts, and fails closed 
           'web_fetch refused',
         );
       }
+      // A search result of one run is no source for the chat's next run.
+      const result = new URL('https://www.example.org/result');
+      const run1 = chat('chat-search', false, 'run-1');
+      await run1.load();
+      run1.noteSearchResults([result.href]);
+      await expect(run1.checkFetch(result)).resolves.toBeUndefined();
+      first.release({ threadId: 'chat-search', resourceId, runId: 'run-1', remembered: true });
+      const run2 = chat('chat-search', true, 'run-2');
+      expect(run2).not.toBe(run1);
+      await expect(run2.checkFetch(result)).rejects.toThrow('web_fetch refused');
+      // A latch another process committed is seen on the chat's next run.
+      await expect(chat('chat-shared', false, 'run-3').searchAllowed()).resolves.toBe(true);
+      rows.set(`${resourceId}/chat-shared`, true);
+      await expect(chat('chat-shared', true, 'run-4').searchAllowed()).resolves.toBe(false);
     } finally {
       await first.studio.close();
     }
@@ -714,7 +741,7 @@ it('keeps a web access latch per Studio chat, across restarts, and fails closed 
     const second = await start();
     try {
       const again = (threadId: string) =>
-        second.webAccess({ threadId, resourceId, remembered: true });
+        second.webAccess({ threadId, resourceId, runId: 'run-5', remembered: true });
       await expect(again('chat-1').searchAllowed()).resolves.toBe(false);
       await expect(again('chat-2').searchAllowed()).resolves.toBe(true);
       down = true;

@@ -16,7 +16,7 @@ import { RuntimeConfigurationError } from '../../src/infrastructure/configuratio
 import { codeModeReads, nativeCodeModeTools } from '../../src/mastra/tools/code-mode.js';
 
 describe('links a person sent', () => {
-  it('reads Slack link forms and plain URLs, exactly', () => {
+  it('reads Slack link forms and plain URLs, one URL per occurrence', () => {
     expect(
       linkedUrls(
         'See <https://example.com/a?b=1&amp;c=2|the page>, <https://www.example.org/x> and https://example.net/path/(v2). Also http://example.com/plain.',
@@ -24,13 +24,45 @@ describe('links a person sent', () => {
     ).toEqual([
       'https://example.com/a?b=1&c=2',
       'https://www.example.org/x',
-      'https://example.net/path/(v2).',
       'https://example.net/path/(v2)',
-      'https://example.net/path/(v2',
-      'http://example.com/plain.',
       'http://example.com/plain',
     ]);
     expect(linkedUrls('no links, only example.com and ftp://example.com/')).toEqual([]);
+  });
+
+  it('ends a plain URL by one rule and never authorizes a shorter or longer variant', () => {
+    const keys = (text: string) => humanUrlKeys([text]);
+    // Trailing punctuation ends a plain URL; only that one form counts.
+    expect(linkedUrls('Read https://example.com/?q=value!')).toEqual([
+      'https://example.com/?q=value',
+    ]);
+    expect(linkedUrls('Is it https://example.com/a?b=1, or not?')).toEqual([
+      'https://example.com/a?b=1',
+    ]);
+    // A closing bracket stays when the URL opened it, and ends the URL otherwise.
+    expect(linkedUrls('(see https://example.com/a_(b)).')).toEqual(['https://example.com/a_(b)']);
+    expect(linkedUrls('(see https://example.com/a)')).toEqual(['https://example.com/a']);
+    expect(linkedUrls('[https://example.com/x]')).toEqual(['https://example.com/x']);
+    // Slack's forms count exactly as given, trailing marks included.
+    expect(linkedUrls('<https://example.com/?q=value!>')).toEqual([
+      'https://example.com/?q=value!',
+    ]);
+    expect(keys('<https://example.com/?q=value!>')).not.toContain(
+      webUrlKey('https://example.com/?q=value'),
+    );
+    expect(keys('<https://example.com/a_(b)|label>')).not.toContain(
+      webUrlKey('https://example.com/a_(b'),
+    );
+    // A plain URL authorizes no shortened variant of itself.
+    for (const shorter of [
+      'https://example.net/path/(v2',
+      'https://example.net/path/',
+      'https://example.com/a?b=',
+    ])
+      expect(
+        keys('https://example.net/path/(v2). and https://example.com/a?b=1.'),
+        shorter,
+      ).not.toContain(webUrlKey(shorter));
   });
 
   it('keys a URL by its normalized public form and drops private ones', () => {
@@ -183,6 +215,57 @@ describe('the latch', () => {
     await access.beforeTool('mcp_call');
     expect(latches).toBe(2);
     await expect(access.searchAllowed()).resolves.toBe(false);
+  });
+});
+
+describe('a latch write that fails', () => {
+  const setup = (mode: 'enforce' | 'log') => {
+    const lines: string[] = [];
+    const store = { failures: 1, writes: 0, latched: false };
+    const access = createWebAccess({
+      mode,
+      log: { info: (l) => lines.push(l), warn: (l) => lines.push(l), error() {} },
+      runId: () => 'run-synthetic',
+      store: {
+        load: async () => ({ latched: store.latched, humanUrls: [] }),
+        latch: async () => {
+          store.writes++;
+          if (store.failures-- > 0) throw new Error('storage down at https://db.example.com');
+          store.latched = true;
+        },
+        rememberUrls: async () => {},
+      },
+    });
+    return { access, store, lines };
+  };
+
+  it('stops the private tool in enforce mode, keeps the latch in memory and retries the write', async () => {
+    const { access, store, lines } = setup('enforce');
+    await expect(access.beforeTool('get_file')).rejects.toThrow('web_lookup_latch_unconfirmed');
+    expect(lines).toEqual([
+      'web_lookup_latch_unconfirmed run_id=run-synthetic tool=get_file reason=Error',
+    ]);
+    await expect(access.searchAllowed()).resolves.toBe(false);
+    // The next private call writes it again; once stored, no further write.
+    await expect(access.beforeTool('mcp_call')).resolves.toBeUndefined();
+    expect(store).toMatchObject({ writes: 2, latched: true });
+    await access.beforeTool('get_file');
+    expect(store.writes).toBe(2);
+  });
+
+  it('lets the tool run in log mode, reports the unconfirmed latch and retries the write', async () => {
+    const { access, store, lines } = setup('log');
+    await expect(access.beforeTool('get_file')).resolves.toBeUndefined();
+    expect(store).toMatchObject({ writes: 1, latched: false });
+    // The latch holds in memory: the run's later search is reported.
+    await expect(access.searchAllowed()).resolves.toBe(true);
+    await access.beforeTool('mcp_call');
+    expect(store).toMatchObject({ writes: 2, latched: true });
+    expect(lines).toEqual([
+      'web_lookup_latch_unconfirmed run_id=run-synthetic tool=get_file reason=Error',
+      'web_lookup_taint_would_block run_id=run-synthetic tool=web_search reason=latched',
+    ]);
+    expect(lines.join('\n')).not.toContain('example.com');
   });
 });
 

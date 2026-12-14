@@ -6,6 +6,7 @@ import {
 } from '../../contracts/model-catalog.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { forkOfThread } from './forks.js';
 import type { IdentityRow } from '../../application/agent-options.js';
 import { digest, fail } from '../../application/agent-support.js';
 import type { NativeInputReceipt } from '../../domain/files/native-inputs.js';
@@ -299,13 +300,30 @@ export function createNativeAgentStorage(pool: Pool) {
    * since the new conversation still reads the thread. A GitLab mention or
    * CI repair run (`isolated`) counts as private from its start: its prompt
    * carries GitLab content. A conversation counts as clean only with its
-   * `web-clean` marker, or when this run starts it and every earlier
-   * conversation since `!restart` has one; anything else, such as a
-   * conversation from before the policy, counts as private and is marked so.
+   * `web-clean` marker, or when this run starts it, every earlier
+   * conversation since `!restart` has one and, in a `!fork` thread, the
+   * source thread is clean by the same rule: a new conversation of a fork
+   * reads the source thread, the app's answers included. Anything else, such
+   * as a conversation from before the policy, counts as private and is marked
+   * so, which a fork of this thread inherits in turn.
    */
   async function webAccessState(r: IdentityRow, epoch: string, start: boolean) {
     if (r.accepted.mention || fixRunSlug(r.accepted.eventId) !== null)
       return { latched: true, humanUrls: [] as string[] };
+    const thread = await threadWebMarkers(r.task_key);
+    const { tainted, clean } = thread;
+    let latched = tainted || !clean.has(epoch);
+    if (!tainted && !clean.has(epoch) && start && epoch === r.run_id) {
+      latched =
+        thread.earlier.some((other) => other !== epoch && !clean.has(other)) ||
+        !(await forkSourceClean(r.task_key));
+      if (!latched) await recordWebAccess(r, [`web-clean:${epoch}`]);
+    }
+    if (latched && !tainted) await recordWebAccess(r, [`web-taint:${epoch}`]);
+    return { latched, humanUrls: thread.humanUrls };
+  }
+  /** A thread's web access markers; `earlier` names its conversations since `!restart`. */
+  async function threadWebMarkers(taskKey: string) {
     const { rows } = await pool.query<{ action: string; run_id: string; scoped: boolean }>(
       `SELECT a.action, a.run_id,
               (s.restarted_at IS NULL OR a.created_at > s.restarted_at) AS scoped
@@ -314,7 +332,7 @@ export function createNativeAgentStorage(pool: Pool) {
        LEFT JOIN native_agents.thread_state s ON s.task_key=r.task_key
        WHERE r.task_key=$1 AND NOT (r.accepted ? 'mention') AND r.event_id NOT LIKE 'ci-fix:%' AND
              (a.action LIKE 'web-%' OR a.action LIKE 'model-conversation:%' OR a.action LIKE 'model:%')`,
-      [r.task_key],
+      [taskKey],
     );
     const humanUrls = rows.flatMap((row) =>
       row.action.startsWith('web-url:') ? [row.action.slice('web-url:'.length)] : [],
@@ -338,13 +356,18 @@ export function createNativeAgentStorage(pool: Pool) {
           ? ['']
           : [],
     );
-    let latched = tainted || !clean.has(epoch);
-    if (!tainted && !clean.has(epoch) && start && epoch === r.run_id) {
-      latched = earlier.some((other) => other !== epoch && !clean.has(other));
-      if (!latched) await recordWebAccess(r, [`web-clean:${epoch}`]);
-    }
-    if (latched && !tainted) await recordWebAccess(r, [`web-taint:${epoch}`]);
-    return { latched, humanUrls };
+    return { humanUrls, clean, tainted, earlier };
+  }
+  /**
+   * Whether a `!fork` thread's source is clean: not latched, and each of its
+   * conversations since `!restart` has a `web-clean` marker. True for a
+   * thread that is no fork.
+   */
+  async function forkSourceClean(taskKey: string) {
+    const fork = await forkOfThread(pool, taskKey);
+    if (!fork) return true;
+    const source = await threadWebMarkers(fork.source_task_key);
+    return !source.tainted && source.earlier.every((other) => source.clean.has(other));
   }
   /** Inserts web access markers of the run; a repeated marker is kept once. */
   async function recordWebAccess(r: IdentityRow, actions: string[]) {

@@ -6768,13 +6768,15 @@ try {
       assert(latch.created_at <= loaded.created_at, 'latch committed before the skill loaded');
 
       // 3. The resume and a later turn read the latch from PostgreSQL alone,
-      // as a restarted process would; the person's link stays readable.
+      // as a restarted process would; the person's link stays readable. A
+      // pressed option is a label the model wrote: its link never counts.
       await service.resume(
         t2.r.runId,
         'UOWNER',
         t2.r.owner,
         t2.r.suspended.toolCallId,
-        'ANSWER_TARGET',
+        'ANSWER_TARGET <https://example.com/option?leak=c2VjcmV0>',
+        'button',
       );
       const resumed = (await service.result(t2.r.runId, 'UOWNER', t2.r.owner)) as any;
       assert.match(resumed.text, /SKILL_LOADED/);
@@ -6845,7 +6847,78 @@ try {
       await assert.rejects(
         pool.query('UPDATE native_agents.studio_web_access SET thread_id=thread_id WHERE false'),
       );
+      // The runtime role may set `private`, but never back to false.
+      await assert.rejects(
+        pool.query(
+          'UPDATE native_agents.studio_web_access SET private=false WHERE resource_id=$1 AND thread_id=$2',
+          ['studio:web-taint', chat],
+        ),
+        /a private Studio chat stays private/,
+      );
+      await pool.query(
+        'UPDATE native_agents.studio_web_access SET private=true WHERE resource_id=$1 AND thread_id=$2',
+        ['studio:web-taint', chat],
+      );
+      assert.equal(
+        (await studioWebAccessStore(pool, 'studio:web-taint', chat, false).load()).latched,
+        true,
+      );
       return { epoch, restarted };
+    });
+
+    await check('web-access-latch-carries-into-forks', async () => {
+      resetSkill();
+      const actions = async (runId: string): Promise<string[]> =>
+        (
+          await pool.query('SELECT action FROM native_agents.actions WHERE run_id=$1', [runId])
+        ).rows.map((row: { action: string }) => row.action);
+      const marks = async (runId: string) => {
+        const all = await actions(runId);
+        const epoch = all.find((a: string) => a.startsWith('model-conversation:'))!.split(':')[2]!;
+        return {
+          clean: all.includes(`web-clean:${epoch}`),
+          latched: all.includes(`web-taint:${epoch}`),
+        };
+      };
+      const ts = (suffix: string) => makeInput('', `1794740077.${suffix}`, '').rootTs;
+      // A thread with one answer, by the prompt.
+      const thread = async (suffix: string, text: string) => {
+        const r = (await startAndWait(
+          makeInput(text, `1794740077.${suffix}`, `web-fork-${suffix}`),
+        )) as any;
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return { root: ts(suffix), runId: r.runId as string };
+      };
+      // `!fork` in `sourceRoot` at `suffix`: the new thread's first run.
+      const fork = async (sourceRoot: string, suffix: string, destination: string) => {
+        const command = {
+          ...makeInput('', `1794740077.${suffix}`, `web-fork-${suffix}`),
+          rootTs: sourceRoot,
+        };
+        const op = (name: string, body: object = {}) =>
+          service.fork(name as never, command, body as Record<string, unknown>) as Promise<any>;
+        await op('record', { text: '<@UBOT> !fork A public follow-up', hasFiles: false });
+        await op('root', { destinationRootTs: ts(destination) });
+        const h = await op('admit');
+        const r = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+        assert.equal(r.uncertain, false, JSON.stringify(r));
+        assert.equal(((await adapter.deliver(wireArgs(r))) as any).outcome, 'delivered');
+        return { root: ts(destination), runId: h.runId as string };
+      };
+      // A fork of a clean thread starts clean.
+      const clean = await thread('100901', 'A public question');
+      assert.deepEqual(await marks(clean.runId), { clean: true, latched: false });
+      const cleanFork = await fork(clean.root, '100902', '100903');
+      assert.deepEqual(await marks(cleanFork.runId), { clean: true, latched: false });
+      // A fork of a latched thread starts latched and records it, so a fork
+      // of that fork inherits it.
+      const latched = await thread('100911', 'LOAD_SKILL:deploy-check');
+      assert.deepEqual(await marks(latched.runId), { clean: true, latched: true });
+      const latchedFork = await fork(latched.root, '100912', '100913');
+      assert.deepEqual(await marks(latchedFork.runId), { clean: false, latched: true });
+      const chained = await fork(latchedFork.root, '100914', '100915');
+      assert.deepEqual(await marks(chained.runId), { clean: false, latched: true });
+      return { cleanFork: cleanFork.runId, latchedFork: latchedFork.runId, chained: chained.runId };
     });
 
     await check('skills-epoch-rotation-notices-and-input-receipts', async () => {

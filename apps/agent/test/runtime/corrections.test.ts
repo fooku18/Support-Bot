@@ -22,7 +22,7 @@ it('adds a correction to the next model call and keeps it in the thread history'
       model: gateway.binding,
       tools: {},
       beforeDispatch: async () => {},
-      corrections: () => arrivals.shift() ?? [],
+      corrections: async () => arrivals.shift() ?? [],
       contextTokens: 100_000,
       outputTokens: 64,
       maxSteps: 4,

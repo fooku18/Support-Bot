@@ -41,6 +41,9 @@ import {
 import type { WebAccessIdentity } from '../mastra/agents/shared.js';
 import { studioWebAccessStore } from '../infrastructure/storage/studio-web-access.js';
 
+/** Studio runs whose web access policy is held at once (`createNativeStudio`). */
+const STUDIO_WEB_ACCESS_RUNS = 256;
+
 // Stock dashboard read queries use POST; mutations remain unavailable.
 const observabilityReads = new Set(
   [
@@ -381,26 +384,37 @@ export async function createNativeStudio(options: {
   // Message reads act for a Slack thread's requester; Studio has no thread.
   const mcpPins = (await service.mcp?.accept(initial, identity, stop.signal)) ?? [];
   const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : []), ...(skillsDigest ? [skillsDigest] : [])]))}`;
-  // The web access policy per chat: keyed by the server-derived resource and
-  // the Mastra thread its ownership check admitted. Another resource or a
-  // missing thread allows no lookup.
+  // The web access policy per run: keyed by the framework run and the
+  // Mastra thread its ownership check admitted, under the server-derived
+  // resource. Each run loads the chat's stored state anew and shares one
+  // policy between its processors, tools and model requests; it is released
+  // when the run ends. A missing run or thread, or another resource, allows
+  // no lookup.
   const webLookupTaint = service.webLookupTaint ?? DEFAULT_WEB_LOOKUP_TAINT_MODE;
-  const chats = new Map<string, WebAccess>();
+  const runs = new Map<string, WebAccess>();
+  const runKey = (chat: WebAccessIdentity) => JSON.stringify([chat.threadId, chat.runId]);
   const webAccess = (chat?: WebAccessIdentity): WebAccess => {
-    if (!chat?.threadId || chat.resourceId !== resourceId)
+    if (!chat?.threadId || !chat.runId || chat.resourceId !== resourceId)
       return closedWebAccess(webLookupTaint, service.log, 'studio');
-    const threadId = chat.threadId;
-    let access = chats.get(threadId);
+    const { threadId, runId } = chat;
+    const key = runKey(chat);
+    let access = runs.get(key);
     if (!access) {
+      // A run that ended without a result (an error or an abort) leaves
+      // oldest first; a later call of it loads the stored state anew.
+      if (runs.size >= STUDIO_WEB_ACCESS_RUNS) runs.delete(runs.keys().next().value!);
       access = createWebAccess({
         mode: webLookupTaint,
         log: service.log,
-        runId: () => `studio-${hash(threadId).slice(0, 16)}`,
+        runId: () => runId,
         store: studioWebAccessStore(service.pool, resourceId, threadId, chat.remembered),
       });
-      chats.set(threadId, access);
+      runs.set(key, access);
     }
     return access;
+  };
+  const releaseWebAccess = (chat: WebAccessIdentity) => {
+    if (chat.threadId && chat.runId) runs.delete(runKey(chat));
   };
   const reads = {
     ...service.mcp?.tools(initial, identity, mcpPins, stop.signal, guard),
@@ -429,6 +443,7 @@ export async function createNativeStudio(options: {
     tools: reads,
     codeMode,
     webAccess,
+    releaseWebAccess,
     webLinksFromUserMessages: true,
     ...(current.skills.length > 0
       ? {
