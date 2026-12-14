@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { createDeflate, deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   nativeInputParts,
@@ -38,6 +39,40 @@ describe('PDF inputs', () => {
       await fixture('panel.png'),
     ])
       await expect(pdfPages(bytes)).rejects.toThrow(new NativeInputSkip('not a readable PDF'));
+  });
+
+  it('names a PDF with no pages, a negative page count or more than 100 pages', async () => {
+    for (const bytes of [pdfWithPages(1, 0), pdfWithPages(1, -3)])
+      await expect(pdfPages(bytes)).rejects.toThrow(new NativeInputSkip('not a readable PDF'));
+    expect(await pdfPages(pdfWithPages(100))).toBe(100);
+    await expect(pdfPages(pdfWithPages(101))).rejects.toThrow(
+      new NativeInputSkip('more than 100 pages'),
+    );
+  });
+
+  it('parses in a bounded worker: a metadata bomb and an aborted run end as unreadable', async () => {
+    const deflate = createDeflate({ level: 9 });
+    const chunks: Buffer[] = [];
+    deflate.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const ended = new Promise((resolve) => deflate.on('end', resolve));
+    const block = Buffer.alloc(1024 ** 2, 'a');
+    for (let i = 0; i < 300; i++) deflate.write(block);
+    deflate.end();
+    await ended;
+    const stream = deflateSync(Buffer.concat(chunks), { level: 9 });
+    const bomb = Buffer.concat([
+      Buffer.from(
+        `%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >> endobj\n4 0 obj << /Type /Metadata /Subtype /XML /Filter [/FlateDecode /FlateDecode] /Length ${stream.length} >>\nstream\n`,
+      ),
+      stream,
+      Buffer.from('\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'),
+    ]);
+    const started = Date.now();
+    await expect(pdfPages(bomb)).rejects.toThrow(new NativeInputSkip('not a readable PDF'));
+    expect(Date.now() - started).toBeLessThan(5000);
+    await expect(pdfPages(await fixture('dispatch.pdf'), AbortSignal.abort())).rejects.toThrow(
+      new NativeInputSkip('not a readable PDF'),
+    );
   });
 
   it('sends a PDF as a file part on the Claude and Gemini routes and skips it on OpenAI', async () => {

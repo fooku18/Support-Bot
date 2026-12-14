@@ -65,7 +65,7 @@ async function countPdfPages(prompt: Prompt) {
 
 function fileTokens({ data, mediaType }: FilePart) {
   if (mediaType === 'application/pdf' && !(data instanceof URL))
-    return NATIVE_PDF_PAGE_TOKENS * (pdfPageCounts.get(contentHash(data)) ?? 1);
+    return NATIVE_PDF_PAGE_TOKENS * Math.max(1, pdfPageCounts.get(contentHash(data)) ?? 1);
   if (!mediaType.startsWith('text/') || data instanceof URL) return MEDIA_TOKENS;
   const bytes = typeof data === 'string' ? Buffer.byteLength(data, 'base64') : data.byteLength;
   return Math.ceil(bytes / CHARS_PER_TOKEN);

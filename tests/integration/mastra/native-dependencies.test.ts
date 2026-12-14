@@ -83,8 +83,12 @@ describe('native package ownership', () => {
     expect(Object.keys(meta.inputs)).toContain(
       'apps/agent/src/infrastructure/sandbox/self-check.ts',
     );
-    const names = packages(meta);
+    const workerPackages = ['unpdf'];
+    const names = [...packages(meta), ...workerPackages].sort();
     expect(names).toEqual(Object.keys(manifest.dependencies).sort());
+    expect(
+      fs.readFileSync(path.join(repo, 'apps/agent/src/mastra/runtime/native-inputs.ts'), 'utf8'),
+    ).toContain("import.meta.resolve('unpdf')");
     for (const name of names) {
       const entry = lockedPackage('agent', name);
       expect(entry.dev).not.toBe(true);

@@ -1419,12 +1419,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             const sha256 = createHash('sha256').update(bytes).digest('hex');
             if (!mine) await authorizeInputSource(r, identity);
             const input = { bytes, receipt: { identity, file, sha256 } };
+            const pages =
+              file.mime === 'application/pdf' ? await pdfPages(bytes, signal.signal) : 1;
+            const extra = (pages - 1) * NATIVE_PDF_PAGE_TOKENS;
+            if (extra > spare) throw new NativeInputSkip('too many pages for one request');
             nativeInputParts(input, model.route);
-            if (file.mime === 'application/pdf') {
-              const extra = ((await pdfPages(bytes)) - 1) * NATIVE_PDF_PAGE_TOKENS;
-              if (extra > spare) throw new NativeInputSkip('too many pages for one request');
-              spare -= extra;
-            }
+            spare -= extra;
             shown.push(input);
           } catch (error) {
             if (signal.signal.aborted) throw error;

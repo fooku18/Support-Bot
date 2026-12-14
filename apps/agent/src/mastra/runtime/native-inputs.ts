@@ -1,29 +1,53 @@
+import { Worker } from 'node:worker_threads';
 import type { ModelRoute } from '../../contracts/model-catalog.js';
 import type { MessageListInput } from '@mastra/core/agent/message-list';
-import { getResolvedPDFJS } from 'unpdf';
 import { isNativeTextType, type NativeInputReceipt } from '../../domain/files/native-inputs.js';
 
 export class NativeInputSkip extends Error {}
 
-export async function pdfPages(bytes: Uint8Array): Promise<number> {
+const PDF_PARSE_MS = 5000;
+const PDF_MAX_PAGES = 100;
+const unpdf = import.meta.resolve('unpdf');
+const pdfWorker = `
+const { parentPort, workerData } = require('node:worker_threads');
+(async () => {
+  const { getDocument } = await (await import(workerData.unpdf)).getResolvedPDFJS();
+  try {
+    const pdf = await getDocument({ data: workerData.bytes, verbosity: 0 }).promise;
+    const { info } = await pdf.getMetadata();
+    parentPort.postMessage(info.EncryptFilterName ? 'encrypted' : pdf.numPages);
+  } catch (error) {
+    parentPort.postMessage(error?.name === 'PasswordException' ? 'encrypted' : 'unreadable');
+  }
+})();
+`;
+
+export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
   if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
     throw new NativeInputSkip('not a readable PDF');
-  const { getDocument } = await getResolvedPDFJS();
-  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0 });
-  try {
-    const pdf = await task.promise;
-    const { info } = await pdf.getMetadata();
-    if ((info as { EncryptFilterName?: unknown }).EncryptFilterName)
-      throw new NativeInputSkip('encrypted PDF');
-    return pdf.numPages;
-  } catch (error) {
-    if (error instanceof NativeInputSkip) throw error;
-    throw new NativeInputSkip(
-      (error as Error)?.name === 'PasswordException' ? 'encrypted PDF' : 'not a readable PDF',
-    );
-  } finally {
-    await task.destroy();
-  }
+  const result = await new Promise<unknown>((resolve) => {
+    const worker = new Worker(pdfWorker, {
+      eval: true,
+      workerData: { unpdf, bytes },
+      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 16 },
+    });
+    const done = (value: unknown) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', fail);
+      void worker.terminate();
+      resolve(value);
+    };
+    const fail = () => done('unreadable');
+    const timer = setTimeout(fail, PDF_PARSE_MS);
+    signal?.addEventListener('abort', fail, { once: true });
+    worker.once('message', done).once('error', fail).once('exit', fail);
+    if (signal?.aborted) fail();
+  });
+  if (result === 'encrypted') throw new NativeInputSkip('encrypted PDF');
+  if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1)
+    throw new NativeInputSkip('not a readable PDF');
+  if (result > PDF_MAX_PAGES) throw new NativeInputSkip(`more than ${PDF_MAX_PAGES} pages`);
+  return result;
 }
 
 /** Native inline parts retain exact bytes in Memory, including on cold turns.
