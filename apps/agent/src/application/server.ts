@@ -243,6 +243,7 @@ export function startNativeAgentServer(options: {
     close() {
       return (closing ??= (async () => {
         await ready;
+        void options.agents.preempt();
         await new Promise<void>((resolve, reject) =>
           server.close((e) => (e ? reject(e) : resolve())),
         );

@@ -58,7 +58,9 @@ that says so; reply again if it still applies. A correction queued before the
 run asks a question reaches it when it resumes. Once the question is posted,
 an unmentioned reply or `continue <answer>` answers it; a mention answers only
 a pending plan. A correction the run has not read yet
-is lost if the run fails or the agent restarts. Files and messages of other
+is lost if the run fails or the agent restarts. A Slack coding or planning run
+that an agent update cuts [continues by itself](native-answer.md#coding-runs-continue-after-a-restart)
+after the restart, with one line in the thread saying so. Files and messages of other
 participants don't correct a run; for the requester's unmentioned reply, the
 thread reply explains how to add to the run or stop it.
 

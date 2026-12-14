@@ -16,6 +16,7 @@ import { routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js'
 import {
   isUncertainPublication,
   PUBLICATION_UNCERTAIN_REFUSAL,
+  PUBLICATION_UPDATING_REFUSAL,
   PublicationRefusal,
   type PublicationGate,
 } from '../../domain/publication/publication-record.js';
@@ -503,9 +504,17 @@ export function createNativeAgentStorage(pool: Pool) {
    * nothing on GitLab for sure resolves the receipt as `failed` instead of
    * leaving it uncertain forever.
    */
-  function publicationGate(r: IdentityRow, guard: () => Promise<void>): PublicationGate {
+  function publicationGate(
+    r: IdentityRow,
+    guard: () => Promise<void>,
+    deploy: { updating(): boolean; entered(): void },
+  ): PublicationGate {
+    const refuseWhileUpdating = () => {
+      if (deploy.updating()) throw new PublicationRefusal(PUBLICATION_UPDATING_REFUSAL);
+    };
     return async (project, send) => {
       await guard();
+      refuseWhileUpdating();
       if (await hasUncertainPublication(pool, r.task_key))
         throw new PublicationRefusal(PUBLICATION_UNCERTAIN_REFUSAL);
       let admitted = false;
@@ -513,6 +522,8 @@ export function createNativeAgentStorage(pool: Pool) {
       try {
         evidence = await send(async (publicationId) => {
           await guard();
+          refuseWhileUpdating();
+          deploy.entered();
           const inserted = await pool.query(
             `INSERT INTO native_agents.publications(task_key,run_id,project,outcome,evidence) VALUES($1,$2,$3,'uncertain',$4)
             ON CONFLICT (run_id,project) DO UPDATE SET outcome='uncertain',evidence=EXCLUDED.evidence

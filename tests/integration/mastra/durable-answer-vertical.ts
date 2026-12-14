@@ -547,6 +547,10 @@ const peer = http.createServer(async (req, res) => {
     holdStarted?.();
     return;
   }
+  if (prompt.includes('HOLD_AFTER_STEP') && prompt.includes('tool_result')) {
+    holdStarted?.();
+    return;
+  }
   if (prompt.includes('HOLD_MODEL')) {
     holdStarted?.();
     if (phase === 'interrupt')
@@ -6571,6 +6575,20 @@ try {
         return { notices: notices.length };
       });
   } else if (phase === 'interrupt') {
+    const stepped = makeInput(
+      'STEER_TARGET HOLD_AFTER_STEP',
+      '1794740041.100041',
+      'cut-after-step',
+    );
+    const afterStep = new Promise<void>((resolve) => {
+      holdStarted = resolve;
+    });
+    const steppedHandle = await service.start(stepped);
+    await afterStep;
+    await fs.writeFile(
+      `${root}/stepped-handle.json`,
+      JSON.stringify({ input: stepped, handle: steppedHandle }, null, 2),
+    );
     const input = makeInput('HOLD_MODEL', '1794740040.100040', 'uncertain-process');
     const inFlight = new Promise<void>((resolve) => {
       holdStarted = resolve;
@@ -6588,6 +6606,25 @@ try {
     );
     await new Promise(() => {});
   } else if (phase === 'inspect-interrupted') {
+    await check('process-killed-after-a-step-keeps-the-step-in-postgres-memory', async () => {
+      const { input, handle } = JSON.parse(
+        await fs.readFile(`${root}/stepped-handle.json`, 'utf8'),
+      );
+      const memory = (await store.getStore('memory'))!;
+      const hash = (parts: string[]) =>
+        createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+      const stored = JSON.stringify(
+        (
+          await memory.listMessages({
+            threadId: hash([NATIVE_INPUT_VERSION, buildTaskKey(input), handle.runId]),
+            resourceId: hash([input.teamId, input.installationId]),
+          })
+        ).messages,
+      );
+      assert.match(stored, /HOLD_AFTER_STEP/);
+      assert.match(stored, /steer-step/);
+      return { runId: handle.runId };
+    });
     await check('restart-posts-one-notice-for-an-interrupted-run', async () => {
       const { input, handle } = JSON.parse(
         await fs.readFile(`${root}/interrupted-handle.json`, 'utf8'),

@@ -128,14 +128,21 @@ it('defers route recovery when the fence is acquired during its lookup', async (
   vi.useFakeTimers();
   const { agent, query, warn } = setup();
   const rows = [{ run_id: 'routed' }];
-  query.mockResolvedValueOnce({ rows: [] }).mockImplementationOnce(async () => {
-    agent.fence('1');
-    return { rows } as never;
-  });
+  const none = { rows: [] };
+  query
+    .mockResolvedValueOnce(none)
+    .mockResolvedValueOnce(none)
+    .mockImplementationOnce(async () => {
+      agent.fence('1');
+      return { rows } as never;
+    });
   await agent.recoverInterrupted();
-  expect(query).toHaveBeenCalledTimes(2);
+  expect(query).toHaveBeenCalledTimes(3);
   expect(warn).not.toHaveBeenCalled();
-  query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows } as never);
+  query
+    .mockResolvedValueOnce(none)
+    .mockResolvedValueOnce(none)
+    .mockResolvedValueOnce({ rows } as never);
   agent.unfence({ owner: '1' });
   await vi.advanceTimersByTimeAsync(0);
   expect(
@@ -153,10 +160,12 @@ it.each(['release', 'expiry'])(
     const { agent, query, warn } = setup();
     let epoch = '';
     const rows = [{ run_id: 'interrupted', actor: 'U1', owner: 'owner' }];
+    query.mockResolvedValueOnce({ rows: [] });
     query.mockImplementationOnce(async () => {
       epoch = agent.fence('1').epoch;
       return { rows } as never;
     });
+    query.mockResolvedValueOnce({ rows: [] });
     query.mockImplementationOnce(async () => ({ rows }) as never);
     await agent.recoverInterrupted();
     await vi.advanceTimersByTimeAsync(300_000);

@@ -8,6 +8,7 @@ import type { IdentityRow } from './agent-options.js';
 import type { CoordinatorConfig } from './configuration/config.js';
 import type { Pool } from 'pg';
 import { CHANGE_OFFER } from '../domain/sandbox/change.js';
+import { CONTINUATION_REFUSED, PREEMPTED } from '../domain/continuation.js';
 import { workspacePaths } from '../infrastructure/storage/workspace-paths.js';
 import { findCheckout, readCheckouts } from '../domain/publication/checkouts.js';
 import { openItemText, readPublicationItems } from '../domain/publication/requirements.js';
@@ -310,6 +311,7 @@ export function createNativeAgentDelivery(
   const claims = new Map<string, Set<Promise<boolean>>>();
   const observers = new Map<string, Set<{ sent: boolean; claims: Promise<boolean>[] }>>();
   const delivery = {
+    sending: () => sending.size,
     /**
      * Watches `runId` for a send until `end()`, which says whether one was
      * under way at the start or took the answer since: a claim in flight
@@ -384,6 +386,13 @@ export function createNativeAgentDelivery(
           // one and make its later answer undeliverable.
           if (inspected.active) fail('native_run_still_active');
           const cancelled = inspected.actions.some((a) => a.action === 'cancel');
+          const cut = inspected.actions.some((a) => a.action === PREEMPTED);
+          if (
+            cut &&
+            !cancelled &&
+            !inspected.actions.some((a) => a.action === CONTINUATION_REFUSED)
+          )
+            return { preempted: true };
           const cfg = await authorize(r, 'task.read');
           // A question needs an answer, and an answer runs only under the
           // run's accepted settings. After a settings change it could never be
@@ -391,7 +400,7 @@ export function createNativeAgentDelivery(
           // A question already withdrawn (the end of a fix run's watch) is
           // never posted after it.
           const withdrawn = inspected.actions.some((a) => a.action === 'notice:failure');
-          const asked = cancelled || withdrawn ? undefined : inspected.suspended;
+          const asked = cancelled || withdrawn || cut ? undefined : inspected.suspended;
           const current = asked ? await policyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(question);

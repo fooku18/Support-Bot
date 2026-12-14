@@ -445,6 +445,23 @@ describe('native presentation', () => {
     expect(f.actions).toEqual([]);
   });
 
+  it('posts nothing for a run a shutdown cut, and the failure notice once its continuation is refused', async () => {
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    const cut = fixture({ active: false, actions: [{ action: 'preempted' }] });
+    expect(await cut.service.present(runId, 'UOWNER', owner, send)).toEqual({ preempted: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(cut.actions).toEqual([]);
+    const refused = fixture({
+      active: false,
+      actions: [{ action: 'preempted' }, { action: 'continuation-refused' }],
+    });
+    expect(await refused.service.present(runId, 'UOWNER', owner, send)).toEqual({
+      notice: 'notice:failure',
+      outcome: 'delivered',
+    });
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('logs the refused result and the failure notice it posts instead', async () => {
     const f = fixture({ active: false });
     const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));

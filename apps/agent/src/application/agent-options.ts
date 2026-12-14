@@ -159,6 +159,8 @@ export type NativeAgentInput = IntakeRequest & {
   boost?: { key: string; effort?: import('../contracts/model-catalog.js').ModelEffort };
   outstandingStop?: { runId: string; cause: 'length' | 'no_answer' };
   phase?: import('./configuration/config.js').RunPhase;
+  handoffOf?: string;
+  continuation?: number;
   /**
    * `CODING_MR_MENTIONS=on`: the GitLab comment a mention run answers, its
    * run-scoped approval of one change to the task merge request.

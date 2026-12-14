@@ -693,9 +693,13 @@ Every later run of a thread with a handoff (the action or a coding run) is a
 coding run too (`accepted.phase`, pinned at admission): it uses the coding
 model and keeps its conversation.
 Without a coding model, or with the same model, the planning run carries the
-plan out itself as before. A handoff that is never admitted (a restart, or a
+plan out itself as before. A handoff a shutdown left unadmitted is admitted
+after the restart from the stored plan. A handoff that is never admitted (a
 reply that took the thread first) leaves the plan confirmed, and the
-requester's next message runs on the coding model. A cancelled planning run
+requester's next message runs on the coding model. A coding or planning run
+that a shutdown cuts [continues after the restart](native-answer.md#coding-runs-continue-after-a-restart)
+in the same workspace; the continuation of a run that implemented a confirmed
+plan keeps that plan's confirming run, so the plan stays confirmed. A cancelled planning run
 hands nothing off.
 
 #### Coding plan progress

@@ -50,6 +50,9 @@ export class PublicationRefusal extends Error {
 export const PUBLICATION_UNCERTAIN_REFUSAL =
   'Refused (publication_uncertain_do_not_replay): an earlier publication in this thread has an unconfirmed outcome on GitLab. It is never retried automatically. Tell the user that an operator has to check the task branch and merge request on GitLab and settle it first.';
 
+export const PUBLICATION_UPDATING_REFUSAL =
+  'Refused: the assistant is being updated and restarts shortly; nothing was published. Publish again after the restart.';
+
 /**
  * Whether a failed publication may have changed GitLab (a push or write
  * whose answer was lost): its receipt stays uncertain and is never replayed.

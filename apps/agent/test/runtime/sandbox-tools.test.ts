@@ -618,6 +618,17 @@ describe('propose_plan', () => {
     await expect(propose(t, CALLER_PLAN)).rejects.toThrow(/Caller check 1 of 3/);
   });
 
+  it('keeps the request of the run a continuation continues, also across a second continuation', async () => {
+    const t = await toolsFixture();
+    await t.nextRun({ runId: 'run-1', request: 'The original request.' });
+    await t.nextRun({ runId: 'run-2', request: 'Continue.', continues: 'run-1' });
+    expect(readPlanRun(t.paths, 'run-2').request).toBe('The original request.');
+    await t.nextRun({ runId: 'run-3', request: 'Continue.', continues: 'run-2' });
+    expect(readPlanRun(t.paths, 'run-3').request).toBe('The original request.');
+    await t.nextRun({ runId: 'run-4', request: 'Continue.', continues: 'run-gone' });
+    expect(readPlanRun(t.paths, 'run-4').request).toBe('Continue.');
+  });
+
   it('marks a search that could not run as a gap and tells only the planner to retry it', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });

@@ -52,6 +52,7 @@ export async function nativeAgentOperations({
     admitted: number;
     receiptsMayHaveChanged: boolean;
     accepting: boolean;
+    blocking: { runs: number; channelRuns: number; deliveries: number };
     fence: { owner: string; secondsLeft: number } | null;
   };
 }) {
@@ -90,12 +91,13 @@ export async function nativeAgentOperations({
       )
     ).rows[0].count,
   );
-  const { admitted, accepting, fence, receiptsMayHaveChanged } = state();
+  const { admitted, accepting, blocking, fence, receiptsMayHaveChanged } = state();
   return {
     undelivered,
     unknownNotices,
     runtime: 'native-answer',
     accepting,
+    blocking,
     fence,
     admitted,
     active: [...active.keys()],

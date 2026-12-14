@@ -152,6 +152,17 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** One fresh run starts, even if the request is redelivered. Status questions preserve the outstanding stop. A length stop names its confirmed publications and suppresses partial text; the agent log line `native length stop` records the model, output budget, retries and limit.
 - **Boundaries.** Automatic intake uses read-only authority. An unmentioned reply in a thread with a confirmed plan, a planning/coding phase or an outstanding stop needs an explicit mention to start work. A pending question takes precedence over a text continuation. The Try again button can consume only the stop on its own notice.
 
+### Keep a coding run going through an agent update
+
+- **Ask.** The agent was updated while it was coding or planning. Does the work continue?
+- **Variants.** A coding run, a planning run before or after the plan was confirmed, a run inside a publication, a requester message or `stop` that arrives first, a refused continuation.
+- **Entry point.** None: the thread gets "I was updated and am continuing." and then the run's progress and answer.
+- **Source of truth.** [Coding runs continue after a restart](native-answer.md#coding-runs-continue-after-a-restart).
+- **Prerequisites.** Sandbox mode with Slack delivery, and a graceful shutdown (SIGTERM).
+- **Checks.** T1 [`deploy-continuation.test.ts`](../apps/agent/test/application/deploy-continuation.test.ts) covers the cut before the abort, a publication finishing first, the publication refusal while fenced, admission once with the cut run's fields, the owner-changed, duplicate, deferred and refused cases, the limit, and plan-handoff recovery; `server.test.ts` covers the cut before the wait for an open presentation. T3 `application` checks that a process killed after a step keeps that step in PostgreSQL memory.
+- **Observable success.** One continuation line, no failure notice, one merge request per task. Agent log lines `native run preempted` and `native continuation`.
+- **Boundaries.** A killed process (no graceful shutdown) and every other kind of run get the failure notice with Try again. At most three continuations per request. A correction the cut run had not read is lost.
+
 ### Answer the bot's follow-up question
 
 - **Ask.** The bot asked me a question. Resume a paused request or find out why my reply was ignored.
