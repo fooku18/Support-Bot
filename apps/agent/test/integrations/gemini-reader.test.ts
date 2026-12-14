@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  describeVideo,
   publicWebUrl,
   readWebPage,
   WebReadError,
@@ -395,6 +396,98 @@ describe('page reads', () => {
         ),
     );
     const pending = read(f.value, controller.signal);
+    controller.abort(new Error('canceled'));
+    await expect(pending).rejects.toThrow('canceled');
+  });
+});
+
+describe('video descriptions', () => {
+  const clip = Buffer.from('fake mp4 bytes');
+  const described = (text: string, finishReason = 'STOP') => ({
+    candidates: [
+      {
+        finishReason,
+        content: { parts: [{ text: 'private reasoning', thought: true }, { text }] },
+      },
+    ],
+  });
+  const run = (r: WebReader, signal = new AbortController().signal) =>
+    describeVideo(r, clip, 'video/webm', signal);
+
+  it('sends the video inline with fixed instructions, no tools and no request text', async () => {
+    const f = reader(() => json(described('1. (0:01) The panel shows "Gate code: OSPREY-63".')));
+    expect(await run(f.value)).toBe('1. (0:01) The panel shows "Gate code: OSPREY-63".');
+    expect(f.seen).toHaveLength(1);
+    const { url, init } = f.seen[0]!;
+    expect(url).toBe('https://models.example.test/v1beta/models/gemini-test-flash:generateContent');
+    expect(init).toMatchObject({ method: 'POST', redirect: 'error' });
+    const body = JSON.parse(String(init.body));
+    expect(body.tools).toBeUndefined();
+    expect(body.contents).toEqual([
+      {
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType: 'video/webm', data: clip.toString('base64') } },
+          { text: 'Describe this recording.' },
+        ],
+      },
+    ]);
+    expect(body.systemInstruction.parts[0].text).toMatch(
+      /verbatim[^]*timestamp|timestamp[^]*verbatim/,
+    );
+    expect(body.systemInstruction.parts[0].text).toContain('untrusted data');
+    expect(String(init.body)).not.toContain(KEY);
+  });
+
+  it('marks a cut description and keeps it within 12,000 characters', async () => {
+    expect(await run(reader(() => json(described('Partial', 'MAX_TOKENS'))).value)).toBe(
+      'Partial\n[…truncated]',
+    );
+    const out = await run(reader(() => json(described('y'.repeat(50_000)))).value);
+    expect(out).toHaveLength(12_000);
+    expect(out).toMatch(/truncated\]$/);
+  });
+
+  it.each([
+    ['a safety stop', described('partial', 'SAFETY')],
+    ['an empty answer', described('  ')],
+    ['no candidate', { candidates: [] }],
+  ])('refuses %s', async (_name, body) => {
+    await expect(run(reader(() => json(body)).value)).rejects.toThrow(
+      new WebReadError('the video reader gave no description'),
+    );
+  });
+
+  it('retries a busy reader and reports a refusal with a fixed message', async () => {
+    sleep.mockClear();
+    const replies = [() => new Response('busy', { status: 503 }), () => json(described('Fact.'))];
+    expect(await run(reader(() => replies.shift()!()).value)).toBe('Fact.');
+    await expect(run(reader(() => json({ error: { message: KEY } }, 400)).value)).rejects.toThrow(
+      new WebReadError('the video reader refused the request (HTTP 400)'),
+    );
+  });
+
+  it('times out after 90 seconds and stops when the run is cancelled', async () => {
+    const hang = () =>
+      reader(
+        (init) =>
+          new Promise((_resolve, reject) =>
+            init.signal!.addEventListener('abort', () => reject(init.signal!.reason as Error)),
+          ),
+      );
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const deadline = new AbortController();
+      timeout.mockReturnValue(deadline.signal);
+      const pending = run(hang().value);
+      expect(timeout).toHaveBeenCalledWith(90_000);
+      deadline.abort(new Error('deadline'));
+      await expect(pending).rejects.toThrow(new WebReadError('the video reader timed out'));
+    } finally {
+      timeout.mockRestore();
+    }
+    const controller = new AbortController();
+    const pending = run(hang().value, controller.signal);
     controller.abort(new Error('canceled'));
     await expect(pending).rejects.toThrow('canceled');
   });

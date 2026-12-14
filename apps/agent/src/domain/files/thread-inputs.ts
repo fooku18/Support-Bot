@@ -7,6 +7,8 @@ import {
   NATIVE_INPUT_BYTES,
   NATIVE_INPUT_COUNT,
   NATIVE_PDF_PAGE_TOKENS,
+  NATIVE_VIDEO_DESCRIPTION_CHARS,
+  NATIVE_VIDEO_TYPES,
 } from './native-inputs.js';
 
 export interface InputSkip {
@@ -30,7 +32,9 @@ const inputTokens = (file: SlackFileDescriptorDto) =>
     ? Math.ceil(file.bytes / 3)
     : file.mime === 'application/pdf'
       ? NATIVE_PDF_PAGE_TOKENS
-      : 1600;
+      : NATIVE_VIDEO_TYPES.includes(file.mime)
+        ? Math.ceil(NATIVE_VIDEO_DESCRIPTION_CHARS / 3)
+        : 1600;
 
 export function selectInputs(
   messages: readonly SlackThreadAttachments[],

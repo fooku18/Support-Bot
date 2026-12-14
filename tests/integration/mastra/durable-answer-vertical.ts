@@ -352,6 +352,8 @@ let revokeInputOnSend = false;
 const inputMode = phase.startsWith('inputs');
 const sources: Array<{ ts: string; rootTs?: string; user: string; files: any[] }> = [];
 const inputBytes = new Map<string, Buffer>();
+const videoReads: string[] = [];
+let videoReply = async () => '1. (0:01) The panel shows "Gate code: OSPREY-63".';
 let member = true;
 let shared = false;
 let fileAvailable = true;
@@ -1188,6 +1190,10 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           baseUrl: `http://127.0.0.1:${port}`,
           token: 'synthetic-input-private',
         }),
+        videoReader: async (video: Buffer, mimeType: string) => {
+          videoReads.push(`${mimeType}:${createHash('sha256').update(video).digest('hex')}`);
+          return videoReply();
+        },
       }
     : {}),
   ...(inputMode
@@ -1964,6 +1970,120 @@ try {
       const model = JSON.stringify(recorded.at(-1));
       assert.match(model, /were not loaded[^]*thread-log[^]*attachment limit for one request/);
       assert(!model.includes('DATA_FACT_THREAD_LOG'));
+      return { runId: a.handle.runId };
+    });
+    const clip = await fs.readFile(
+      path.join(
+        process.env.NATIVE_TEST_REPO ?? process.cwd(),
+        'tests/fixtures/slack-files/gate.mp4',
+      ),
+    );
+    const clipHash = createHash('sha256').update(clip).digest('hex');
+    const userParts = (model: any) =>
+      model.messages.flatMap((m: any) =>
+        m.role === 'user' && Array.isArray(m.content) ? m.content : [],
+      );
+    await check(
+      'video-input-reaches-the-model-as-a-described-text-part-with-its-receipt',
+      async () => {
+        const reads = videoReads.length;
+        const a = await attach('video/mp4', '280015', clip);
+        const result = (await adapter.result(wireArgs(a.handle))) as any;
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        assert.deepEqual(videoReads.slice(reads), [`video/mp4:${clipHash}`]);
+        const parts = userParts(recorded.at(-1));
+        assert(!parts.some((p: any) => p.type === 'document' || p.type === 'image'));
+        const described = parts.find(
+          (p: any) => p.type === 'text' && p.text.includes('Gate code: OSPREY-63'),
+        );
+        assert(described, JSON.stringify(parts));
+        assert.match(
+          described.text,
+          /provenance: [^\n]*"name":"input-280015"[^\n]*"mime":"video\/mp4"/,
+        );
+        assert.match(described.text, /UOWNER/);
+        assert.match(described.text, /The video itself is not attached/);
+        assert(!JSON.stringify(recorded.at(-1)).includes(clip.toString('base64')));
+        const receipt = (
+          await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
+            a.handle.runId,
+          ])
+        ).rows[0].input_receipts[0];
+        assert.equal(receipt.sha256, clipHash);
+        assert.deepEqual(receipt.file, fileDescriptors([a.file], a.input.messageTs)[0]);
+        assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
+        const next = {
+          ...a.input,
+          eventId: `${a.input.eventId}-follow-up`,
+          messageTs: '1794740000.280019',
+          text: 'FOLLOW_UP_VIDEO',
+          canonicalText: 'FOLLOW_UP_VIDEO',
+        };
+        const handle = await service.start(next);
+        const followUp = (await service.result(handle.runId, 'UOWNER', handle.owner)) as any;
+        assert.equal(followUp.uncertain, false, JSON.stringify(followUp));
+        assert.equal(videoReads.length, reads + 1);
+        assert(
+          JSON.stringify(userParts(recorded.at(-1))).includes('Gate code: OSPREY-63'),
+          'thread memory keeps the described text part',
+        );
+        return { runId: a.handle.runId, receipt };
+      },
+    );
+    await check('video-that-cannot-be-described-is-skipped-and-named', async () => {
+      videoReply = async () => {
+        throw new Error('synthetic video reader outage');
+      };
+      try {
+        const a = await attach('video/quicktime', '280016', clip);
+        const result = (await adapter.result(wireArgs(a.handle))) as any;
+        assert.equal(result.uncertain, false, JSON.stringify(result));
+        const model = JSON.stringify(recorded.at(-1));
+        assert.match(model, /were not loaded[^]*input-280016[^]*video could not be described/);
+        assert(!model.includes('Gate code'));
+        const row = (
+          await pool.query('SELECT input_receipts FROM native_agents.requests WHERE run_id=$1', [
+            a.handle.runId,
+          ])
+        ).rows[0];
+        assert.deepEqual(row.input_receipts, []);
+        assert.equal(((await adapter.deliver(wireArgs(a.handle))) as any).outcome, 'delivered');
+        return { runId: a.handle.runId };
+      } finally {
+        videoReply = async () => '1. (0:01) The panel shows "Gate code: OSPREY-63".';
+      }
+    });
+    await check('video-description-returns-its-unused-tokens-to-later-files', async () => {
+      const thread = makeInput('', '1794740000.280017', '').rootTs;
+      const id = `F280017${caseId}`;
+      const pdf = pdfWithPages(6);
+      inputBytes.set(id, pdf);
+      await fs.writeFile(`${root}/source-fixtures/${id}.bin`, pdf);
+      const file = {
+        id,
+        name: 'thread-pdf',
+        mimetype: 'application/pdf',
+        size: pdf.length,
+        updated: 1,
+        created: 1,
+        user: 'UOWNER',
+        mode: 'hosted',
+        is_external: false,
+        url_private_download: `https://files.slack.com/files/${id}`,
+      };
+      sources.push({ ts: thread, user: 'UOWNER', files: [file] });
+      threadAttachments.set(thread, [
+        { userId: 'UOWNER', botId: null, ts: thread, files: fileDescriptors([file], thread) },
+      ]);
+      const a = await attach('video/webm', '280018', clip, thread);
+      const result = (await adapter.result(wireArgs(a.handle))) as any;
+      assert.equal(result.uncertain, false, JSON.stringify(result));
+      const parts = userParts(recorded.at(-1));
+      assert(parts.some((p: any) => p.type === 'text' && p.text.includes('Gate code: OSPREY-63')));
+      assert(
+        parts.some((p: any) => p.type === 'document' && p.source.media_type === 'application/pdf'),
+        JSON.stringify(recorded.at(-1)),
+      );
       return { runId: a.handle.runId };
     });
     await check('mention-with-files-never-steers-a-running-task', async () => {

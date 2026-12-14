@@ -20,6 +20,7 @@ import {
   startChannelMemoryProxy,
 } from '../integrations/slack/channel-memory.js';
 import { createNativeInputClient } from '../integrations/slack/input-client.js';
+import { describeVideo } from '../integrations/web/gemini-reader.js';
 import { createNativeMessageClient } from '../integrations/slack/message-client.js';
 import { assertCodeModeRuntime } from '../mastra/tools/code-mode.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
@@ -359,6 +360,12 @@ export async function startNativeAnswerProcess(
             }
           : {}),
         inputs: createNativeInputClient({ baseUrl: adapterUrl, token }),
+        ...(webReader
+          ? {
+              videoReader: (video, mimeType, signal) =>
+                describeVideo(webReader, video, mimeType, signal),
+            }
+          : {}),
         ...(settings.followups ? { followups: true as const } : {}),
         reanswerLadder: settings.reanswerLadder,
         channelRuns: channelRunClient({ adminUrl, adminToken, adapter }),
