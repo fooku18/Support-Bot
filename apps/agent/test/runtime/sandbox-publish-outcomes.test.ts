@@ -19,7 +19,14 @@ import {
   WORKSPACE_ID,
 } from '../infrastructure/sandbox/session-fixtures.js';
 
-import { MARKER, type FakeMr, publishFixture, publish } from './sandbox-publish-fixtures.js';
+import { git } from '../domain/publication/gitlab-fixtures.js';
+import {
+  BRANCH,
+  MARKER,
+  type FakeMr,
+  publishFixture,
+  publish,
+} from './sandbox-publish-fixtures.js';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -179,9 +186,14 @@ describe('the publish tool', () => {
         output: '{"message":"403 Forbidden"}',
       }),
     );
-    await expect(t.call('publish', publish)).rejects.toThrow(/task MR creation failed/);
+    const refused = (await t.call('publish', publish).catch((err: unknown) => err)) as Error;
     const head = t.head()!;
     expect(head).toMatch(/^[0-9a-f]{40}$/);
+    // The message names what is on GitLab, so the answer can't say nothing was published.
+    expect(refused.message).toMatch(/^task MR creation failed: /);
+    expect(refused.message).toContain(
+      `; task branch ${BRANCH} is on GitLab at commit ${head}; no merge request was created`,
+    );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['failed']);
     t.gl.answers.delete('create_merge_request');
     // The pod and its claim are gone; the mirror holds the verified tree.
@@ -209,6 +221,23 @@ describe('the publish tool', () => {
     });
   });
 
+  it('refuses a merge request target that is no longer a branch before any manifest, capture, commit or push', async () => {
+    const t = await publishFixture();
+    await t.verifiedEdit();
+    // The checkout's base branch was deleted on GitLab after the clone.
+    git(path.join(t.root, 'remotes', 'app.git'), ['update-ref', '-d', 'refs/heads/main']);
+    t.logged.length = 0;
+    const refused = (await t.call('publish', publish).catch((err: unknown) => err)) as Error;
+    expect(refused.message).toBe(
+      `publication refused: main, the base of this checkout and the merge request target, is not a branch of ${PROJECT} (a tag, or a branch deleted since the clone). This thread cannot change the base of its checkout; a change against a branch needs a new thread.`,
+    );
+    expect(refused.message).not.toMatch(/nothing was published/i);
+    expect(t.logged.filter((line) => /publication phase=/.test(line))).toEqual([]);
+    expect(t.head()).toBeNull();
+    expect(t.gl.writes()).toEqual([]);
+    expect(readIntent(t.storageDir, WORKSPACE_ID, SLUG)).toBeNull();
+  });
+
   it('an uncertain outcome is reported, its receipt stays uncertain, and the next publish is refused before anything happens', async () => {
     const t = await publishFixture();
     await t.verifiedEdit();
@@ -223,6 +252,9 @@ describe('the publish tool', () => {
     );
     await expect(t.call('publish', publish)).rejects.toThrow(
       /^Publication outcome unconfirmed: task MR creation outcome uncertain: .*Never publish again in this thread/,
+    );
+    expect(t.results.at(-1)).toContain(
+      `; task branch ${BRANCH} is on GitLab at commit ${t.head()}; whether a merge request was created is uncertain.`,
     );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
     t.gl.answers.delete('create_merge_request');

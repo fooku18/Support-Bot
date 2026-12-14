@@ -9,11 +9,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  CheckoutError,
   CheckoutManager,
   readCheckouts,
   resolveCheckout,
 } from '../../../src/domain/publication/checkouts.js';
-import { cloneApprovedProject, trustedGitEnv } from '../../../src/domain/publication/publisher.js';
+import {
+  cloneApprovedProject,
+  PublisherError,
+  trustedGitEnv,
+} from '../../../src/domain/publication/publisher.js';
 import { identityFromProject } from '../../../src/domain/publication/gitlab-policy.js';
 import {
   workspacePaths,
@@ -83,10 +88,18 @@ describe('multi-repository checkouts', () => {
     expect(fs.readFileSync(path.join(paths.checkouts, 'example-group__test2/hello'), 'utf8')).toBe(
       'cobalt-heron-4417\n',
     );
-    // Re-cloning is a no-op reporting the checkout, without validating the ref.
-    const again = await checkouts.clone('example-group/test', 'support-agent/x');
+    // Re-cloning without a ref or with the checkout's base is a no-op reporting the checkout.
+    expect((await checkouts.clone('example-group/test')).output).toMatch(/^already cloned/);
+    const again = await checkouts.clone('example-group/test', 'main');
     expect(again.output).toMatch(/^already cloned/);
+    // Another ref is refused: the thread cannot change the checkout's base.
+    await expect(checkouts.clone('example-group/test', 'support-agent/x')).rejects.toThrow(
+      new CheckoutError(
+        'example-group/test is already cloned in this thread from main, and this thread cannot change its base, so it was not cloned from support-agent/x. Continue on main (omit ref), or tell the user that a change against another branch needs a new thread.',
+      ),
+    );
     expect(readCheckouts(paths)).toHaveLength(2);
+    expect(readCheckouts(paths)[0]!.baseBranch).toBe('main');
     // Unknown or unreadable projects are explicit.
     await expect(checkouts.clone('group/missing')).rejects.toThrow(/not readable: \[not_found\]/);
     await expect(checkouts.clone('other-group/test2')).rejects.toThrow(
@@ -121,6 +134,66 @@ describe('multi-repository checkouts', () => {
     }
     fs.writeFileSync(file, valid);
     expect(readCheckouts(paths)).toHaveLength(1);
+  });
+
+  it('in sandbox mode, refuses a ref that is not a branch before cloning; explore reads a tag', async () => {
+    const remote = remotes['example-group/test']!;
+    git(remote, ['tag', 'v1', 'main']);
+    git(remote, ['branch', 'develop', 'main']);
+    const sandbox = new CheckoutManager({
+      paths,
+      workspaceId: WORKSPACE_ID,
+      gitlabHost: '127.0.0.1',
+      gitlabToken: TOKEN,
+      gitlab: fake.gitlab,
+      log: createStageLogger('checkouts-test'),
+      transportUrl,
+      requireBranchRef: true,
+    });
+    await expect(sandbox.clone('example-group/test', 'v1')).rejects.toThrow(
+      new CheckoutError(
+        'v1 is not a branch of example-group/test (a tag or commit?). A merge request needs a branch. Omit ref for the default branch main, or name a branch.',
+      ),
+    );
+    expect(fs.existsSync(path.join(paths.checkouts, 'example-group__test'))).toBe(false);
+    expect(fs.existsSync(path.join(paths.tmp, 'clone-100001'))).toBe(false);
+    expect(readCheckouts(paths)).toEqual([]);
+    // A branch is cloned as before.
+    await sandbox.clone('example-group/test', 'develop');
+    expect(readCheckouts(paths)).toMatchObject([{ baseBranch: 'develop', defaultBranch: 'main' }]);
+    // Explore (no flag) reads the tag.
+    const explore = workspacePaths(path.join(root, 'explore'), WORKSPACE_ID);
+    fs.mkdirSync(explore.checkouts, { recursive: true });
+    const reader = new CheckoutManager({
+      paths: explore,
+      workspaceId: WORKSPACE_ID,
+      gitlabHost: '127.0.0.1',
+      gitlabToken: TOKEN,
+      gitlab: fake.gitlab,
+      log: createStageLogger('checkouts-test'),
+      transportUrl,
+    });
+    expect((await reader.clone('example-group/test', 'v1')).output).toContain('from v1 at');
+  });
+
+  it('in sandbox mode, passes a failed branch lookup on as the transport error', async () => {
+    fake = fakeGitlab([{ id: 100009, path: 'example-group/gone' }]);
+    const sandbox = new CheckoutManager({
+      paths,
+      workspaceId: WORKSPACE_ID,
+      gitlabHost: '127.0.0.1',
+      gitlabToken: TOKEN,
+      gitlab: fake.gitlab,
+      log: createStageLogger('checkouts-test'),
+      transportUrl,
+      requireBranchRef: true,
+    });
+    const failure = await sandbox
+      .clone('example-group/gone', 'develop')
+      .catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(PublisherError);
+    expect((failure as Error).message).toMatch(/^Git operation failed/);
+    expect(readCheckouts(paths)).toEqual([]);
   });
 
   it('refuses a missing ref and cleans interrupted clones', async () => {

@@ -45,7 +45,7 @@ import {
   taskBranchName,
   validateTargetBranch,
 } from './gitlab-policy.js';
-import { cloneApprovedProject, cloneTaskBranch } from './publisher.js';
+import { cloneApprovedProject, cloneTaskBranch, lsRemoteHead } from './publisher.js';
 import type { WorkExecResult } from './candidate-manifest.js';
 import {
   FileHashCache,
@@ -578,6 +578,11 @@ export interface CheckoutManagerOptions {
   executor?: CommandExecutor;
   /** The run's sequence number, recorded with each verification. */
   runSeq?: number;
+  /**
+   * Sandbox mode: a `ref` must name a branch of the project, because the
+   * checkout's base becomes the merge request target. Explore reads tags too.
+   */
+  requireBranchRef?: boolean;
 }
 
 /** A cwd relative to the checkout without `..`, `.git` or an absolute path; '' is the root. */
@@ -643,6 +648,10 @@ export class CheckoutManager {
     const data = lookup.data as Record<string, unknown>;
     const existing = this.list().find((entry) => entry.projectId === data.id);
     if (existing !== undefined) {
+      if (ref !== undefined && ref !== null && ref !== '' && ref !== existing.baseBranch)
+        throw new CheckoutError(
+          `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`,
+        );
       return {
         outcome: {
           ok: true,
@@ -668,6 +677,14 @@ export class CheckoutManager {
       baseBranch,
       this.options.transportUrl,
     );
+    if (
+      this.options.requireBranchRef === true &&
+      baseBranch !== defaultBranch &&
+      (await lsRemoteHead(identity.transportUrl, baseBranch, this.options.gitlabToken)) === null
+    )
+      throw new CheckoutError(
+        `${baseBranch} is not a branch of ${identity.canonicalPath} (a tag or commit?). A merge request needs a branch. ${defaultBranch ? `Omit ref for the default branch ${defaultBranch}, or name a branch.` : 'Name a branch.'}`,
+      );
     const slug = freeSlug(this.list(), identity.canonicalPath, identity.projectId);
     const dir = path.join(this.options.paths.checkouts, slug);
     // Named by the project ID, so a long path never makes it too long.

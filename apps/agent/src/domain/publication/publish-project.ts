@@ -285,7 +285,12 @@ async function write(
   return result;
 }
 
-function requireOk(result: GitlabNormalizedResult, what: string): GitlabNormalizedResult {
+function requireOk(
+  result: GitlabNormalizedResult,
+  what: string,
+  /** Appended to the failure: what the remote holds now. */
+  after?: string,
+): GitlabNormalizedResult {
   if (!result.ok) {
     const terminal = ['authentication', 'forbidden', 'invalid_input'].includes(
       result.errorCategory ?? '',
@@ -293,7 +298,7 @@ function requireOk(result: GitlabNormalizedResult, what: string): GitlabNormaliz
     // GitLab's excerpt rides along as detail: runner log only, never the
     // model-visible message.
     throw new PublisherError(
-      `${what} failed: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}`,
+      `${what} failed: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}${after ? `; ${after}` : ''}`,
       terminal,
       result.detail ?? null,
     );
@@ -603,8 +608,8 @@ async function preparedMedia(
 
 /**
  * Publishes the verified tree of one checkout's mirror. Throws CheckoutError
- * for a refusal before any remote write (unverified or stale tree, bad
- * target, unusable media), PublisherError for remote failures (the intent
+ * for a refusal before any remote write (unverified or stale tree, a target
+ * that is not a branch, unusable media), PublisherError for remote failures (the intent
  * keeps the state; `uncertain` when GitLab may have changed). The candidate
  * copy is a full copy of the tree in the workspace: a completed, refused or
  * terminally stopped publication drops it; a retryable failure keeps it for
@@ -659,6 +664,23 @@ async function publishVerifiedTree(
   record: CheckoutRecord,
   args: { title: string; description?: string },
 ): Promise<PublishRecord> {
+  // The merge request target must be a branch (a tag base or a branch deleted
+  // since the clone): one lookup before the manifest, capture, commit and push.
+  const destination = identityFromProject(
+    options.gitlabHost,
+    { id: record.projectId, path_with_namespace: record.project },
+    record.baseBranch,
+    options.transportUrl,
+  );
+  const base = await lsRemoteHead(
+    destination.transportUrl,
+    destination.targetBranch,
+    options.gitlabToken,
+  );
+  if (base === null)
+    throw new CheckoutError(
+      `publication refused: ${record.baseBranch}, the base of this checkout and the merge request target, is not a branch of ${record.project} (a tag, or a branch deleted since the clone). This thread cannot change the base of its checkout; a change against a branch needs a new thread.`,
+    );
   const dir = path.join(options.paths.checkouts, record.slug);
   const scope = candidateScopeForProject(record.projectId);
   // Under the mirror's lock: the digest verified is the digest copied.
@@ -1040,6 +1062,8 @@ async function publishVerifiedTree(
     let target: MrData | null = checked;
     if (target === null) {
       persist({ state: 'mr_outcome_uncertain' });
+      // A failure here leaves the task branch on GitLab (pushed now or by an earlier call).
+      const onGitlab = `task branch ${verified.taskBranch} is on GitLab at commit ${commit}`;
       const created = await write(
         options.gitlab,
         validateGitlabOperation('create_merge_request', {
@@ -1052,7 +1076,15 @@ async function publishVerifiedTree(
         }),
         'task MR creation',
         options.phases,
-      );
+      ).catch((err: unknown) => {
+        if (!(err instanceof PublisherError)) throw err;
+        throw new PublisherError(
+          `${err.message}; ${onGitlab}; ${err.uncertain ? 'whether a merge request was created is uncertain' : 'no merge request was created'}`,
+          err.terminal,
+          err.detail,
+          err.uncertain,
+        );
+      });
       if (!created.ok && created.errorCategory === 'conflict') {
         // An open MR on the task branch appeared since the lookup. It is
         // updated like a found one: the tool runtime checks its whole
@@ -1065,7 +1097,11 @@ async function publishVerifiedTree(
             true,
           );
       } else {
-        const ok = requireOk(created, 'task MR creation');
+        const ok = requireOk(
+          created,
+          'task MR creation',
+          `${onGitlab}; no merge request was created`,
+        );
         wrote = true;
         createdMr = true;
         mr = acknowledged('task MR creation', () =>

@@ -218,6 +218,38 @@ describe('the plan gate', () => {
     expect(fs.existsSync(t.sandboxDir())).toBe(false);
   });
 
+  it('clones only from a branch, the merge request target, before and after the confirmation', async () => {
+    const t = await toolsFixture();
+    const remote = path.join(t.root, 'remotes', 'app.git');
+    spawnSync('git', ['tag', 'v1', 'main'], { cwd: remote });
+    spawnSync('git', ['branch', 'develop', 'main'], { cwd: remote });
+    const ref = (
+      t.binding().tools.clone_repository as unknown as {
+        inputSchema: { shape: { ref: { description?: string } } };
+      }
+    ).inputSchema.shape.ref.description;
+    expect(ref).toContain('the merge request targets it');
+    expect(ref).toContain('A ref in a linked file URL only shows where the user looked');
+    const notBranch = `v1 is not a branch of ${PROJECT} (a tag or commit?). A merge request needs a branch. Omit ref for the default branch main, or name a branch.`;
+    await expect(t.call('clone_repository', { project: PROJECT, ref: 'v1' })).rejects.toThrow(
+      notBranch,
+    );
+    expect(readCheckouts(t.paths)).toEqual([]);
+    t.confirm();
+    await t.nextRun();
+    await expect(t.call('clone_repository', { project: PROJECT, ref: 'v1' })).rejects.toThrow(
+      notBranch,
+    );
+    expect(readCheckouts(t.paths)).toEqual([]);
+    expect(await t.text('clone_repository', { project: PROJECT, ref: 'develop' })).toContain(
+      'from develop at',
+    );
+    // The thread's base stays: another ref is refused before anything reaches the sandbox.
+    await expect(t.call('clone_repository', { project: PROJECT, ref: 'main' })).rejects.toThrow(
+      /already cloned in this thread from develop, and this thread cannot change its base/,
+    );
+  });
+
   it('limits grep context on the mirror and the confirmed workspace', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });

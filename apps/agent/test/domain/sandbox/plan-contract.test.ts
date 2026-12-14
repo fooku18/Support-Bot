@@ -330,6 +330,40 @@ describe('rendering', () => {
     );
   });
 
+  it('Slack names the merge request target of each repository the plan changes', () => {
+    const record = (slug: string, baseBranch: string): CheckoutRecord => ({
+      host: '127.0.0.1',
+      project: slug.replace('__', '/'),
+      projectId: 1,
+      slug,
+      defaultBranch: 'main',
+      baseBranch,
+      taskBranch: 'support-agent/x',
+      baseCommit: '0'.repeat(40),
+      webUrl: null,
+      clonedAtMs: 0,
+      verifications: [],
+    });
+    const checkouts = [record(APP, 'develop'), record(WEB, 'main')];
+    // Only the planned repository: the web checkout has no change.
+    expect(renderPlanForSlack(full, searches, [], checkouts).split('\n').slice(0, 3)).toEqual([
+      '*Goal:* Show prices in euros.',
+      '*Deliverable:* Merge request per repository',
+      '*Targets:* `group__app`: MR into `develop`',
+    ]);
+    const both = {
+      ...full,
+      changes: [...full.changes, { ...full.changes[0]!, file: `${WEB}/slot.js` }],
+    };
+    expect(renderPlanForSlack(both, searches, [], checkouts)).toContain(
+      '*Targets:* `group__app`: MR into `develop`; `group__web`: MR into `main`\n*Changes*',
+    );
+    // A sandbox-only plan opens no merge request.
+    expect(
+      renderPlanForSlack({ ...full, deliverable: 'sandbox_only' }, searches, [], checkouts),
+    ).not.toContain('MR into');
+  });
+
   it('Slack counts only listed callers of a checked search and names a search too broad to check', () => {
     const unlisted = [
       { ...searches[0]!, matches: 4, paths: [...searches[0]!.paths, `${APP}/src/other.ts`] },

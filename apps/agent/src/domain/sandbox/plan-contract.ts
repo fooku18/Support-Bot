@@ -232,8 +232,18 @@ export function renderPlanForSlack(
   plan: PlanContract,
   searches: SymbolSearch[],
   unchecked: string[],
+  /** The thread's checkouts: each planned repository's merge request target is shown. */
+  checkouts?: CheckoutRecord[],
 ): string {
-  const lines = [`*Goal:* ${plan.goal}`, `*Deliverable:* ${deliverableLabel(plan)}`, '*Changes*'];
+  const lines = [`*Goal:* ${plan.goal}`, `*Deliverable:* ${deliverableLabel(plan)}`];
+  if (checkouts !== undefined && plan.deliverable !== 'sandbox_only') {
+    const planned = new Set(plan.changes.map((change) => checkoutOf(change.file)));
+    const targets = checkouts
+      .filter((record) => planned.has(record.slug))
+      .map((record) => `${code(record.slug)}: MR into ${code(record.baseBranch)}`);
+    if (targets.length > 0) lines.push(`*Targets:* ${sentence(targets)}`);
+  }
+  lines.push('*Changes*');
   const areas = new Map<string, Set<string>>();
   for (const change of plan.changes) {
     const area = areaOf(change.file);
