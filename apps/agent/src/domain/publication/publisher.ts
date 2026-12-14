@@ -388,10 +388,18 @@ function brokerBusy(error: unknown): boolean {
 const BROKER_BUSY_BACKOFF_MS = [1_000, 2_000];
 
 /**
+ * The least time left before a read's deadline for another try. Git's exit
+ * can come seconds after its timeout (its HTTP helper keeps the pipes open),
+ * so a try with less would only end past the deadline.
+ */
+const MIN_READ_ATTEMPT_MS = 2_000;
+
+/**
  * A read through the broker (`ls-remote`, `fetch`). A busy refusal of its
  * advertisement is tried again, at most three tries within `timeoutMs` in
  * all: a confirmation must not turn uncertain over seconds of full slots.
- * Never for a push: only reads come here.
+ * A try starts only with `MIN_READ_ATTEMPT_MS` left; otherwise the last
+ * refusal stands. Never for a push: only reads come here.
  */
 async function gitRead(
   args: string[],
@@ -406,8 +414,14 @@ async function gitRead(
       return await git(args, cwd, env, Math.max(1, deadline - Date.now()), undefined, signal);
     } catch (error) {
       const wait = BROKER_BUSY_BACKOFF_MS[attempt];
-      if (wait === undefined || !brokerBusy(error) || deadline - Date.now() <= wait) throw error;
+      if (
+        wait === undefined ||
+        !brokerBusy(error) ||
+        deadline - Date.now() < wait + MIN_READ_ATTEMPT_MS
+      )
+        throw error;
       await delay(wait, undefined, { signal });
+      if (deadline - Date.now() < MIN_READ_ATTEMPT_MS) throw error;
     }
   }
 }
@@ -1237,6 +1251,7 @@ export async function lsRemoteHead(
   branch: string,
   broker: GitBrokerTarget,
   timeoutMs = 30_000,
+  signal?: AbortSignal,
 ): Promise<string | null> {
   const remote = gitRemote(identity, broker);
   const result = await gitRead(
@@ -1244,6 +1259,7 @@ export async function lsRemoteHead(
     os.tmpdir(),
     remote.env,
     timeoutMs,
+    signal,
   );
   // A pattern matches every ref that ends in it at a slash
   // (`refs/heads/foo/refs/heads/v1` for `v1`): only the exact ref counts.
@@ -1282,7 +1298,7 @@ export async function pushTaskBranch(
   }
   if (derived !== taskBranch) throw new PublisherError('unapproved task branch', true);
   const localHead = await git(['rev-parse', 'HEAD'], stagingDir, trustedGitEnv(null));
-  const remoteHead = await lsRemoteHead(identity, taskBranch, broker);
+  const remoteHead = await lsRemoteHead(identity, taskBranch, broker, undefined, options.signal);
   if (remoteHead === localHead) return { remoteHead, alreadyPresent: true };
   if (remoteHead !== expectedRemoteHead)
     throw new PublisherError(
@@ -1337,7 +1353,7 @@ export async function pushTaskBranch(
   }
   let confirmed: string | null;
   try {
-    confirmed = await lsRemoteHead(identity, taskBranch, broker);
+    confirmed = await lsRemoteHead(identity, taskBranch, broker, undefined, options.signal);
   } catch (err) {
     throw uncertain(err);
   }

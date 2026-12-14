@@ -348,6 +348,123 @@ if [ "$1" = push ]; then touch '${bindir}/pushed'; fi
     }
   });
 
+  /** A git on PATH from `script` (a shell body); `calls` lists the reads and pushes it saw. */
+  function fakeGit(script: (dirs: { bindir: string; realGit: string; refused: string }) => string) {
+    const bindir = fs.mkdtempSync(path.join(work, 'bin-'));
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const refused = path.join(bindir, 'refused.txt');
+    fs.writeFileSync(refused, `${ADVERTISEMENT_REFUSED}\n`);
+    fs.writeFileSync(
+      path.join(bindir, 'git'),
+      `#!/bin/sh
+case "$1" in ls-remote|push) echo "$1" >> '${bindir}/calls' ;; esac
+${script({ bindir, realGit, refused })}
+`,
+      { mode: 0o755 },
+    );
+    const old = process.env.PATH;
+    process.env.PATH = `${bindir}:${old}`;
+    const calls = () => {
+      const file = path.join(bindir, 'calls');
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
+    };
+    /** Aborts once `count` calls were seen and the last one had time to end (inside its backoff). */
+    const abortAfter = (count: number) => {
+      const controller = new AbortController();
+      const timer = setInterval(() => {
+        if (calls().length < count) return;
+        clearInterval(timer);
+        setTimeout(() => controller.abort(), 200);
+      }, 10);
+      return { signal: controller.signal, stop: () => clearInterval(timer) };
+    };
+    return { calls, abortAfter, restore: () => (process.env.PATH = old) };
+  }
+
+  it('starts no read attempt the deadline leaves too little time for', async () => {
+    // A slow busy refusal, then an advertisement that stalls with its pipes
+    // held open past a kill (as Git's HTTP helper does).
+    const fake = fakeGit(
+      ({ bindir, realGit, refused }) => `if [ "$1" = ls-remote ]; then
+  if [ "$(wc -l < '${bindir}/calls')" -eq 1 ]; then sleep 2.5; cat '${refused}' >&2; exit 128; fi
+  sleep 4 &
+  wait
+  exit 128
+fi
+exec "${realGit}" "$@"`,
+    );
+    const started = Date.now();
+    try {
+      await expect(
+        lsRemoteHead(identity, 'main', SYNTHETIC_GIT_BROKER, 5_000),
+      ).rejects.toMatchObject({ notSent: true });
+      expect(Date.now() - started).toBeLessThan(5_500);
+      expect(fake.calls()).toEqual(['ls-remote']);
+    } finally {
+      fake.restore();
+    }
+  });
+
+  it('stops a busy read at cancellation: before a push nothing is sent, after it the push stays uncertain', async () => {
+    const dir = path.join(path.dirname(remote.remoteDir), 'seed');
+    const taskBranch = 'support-agent/abcdef1234567890';
+    // Busy for every read before the push: the pre-check is cancelled in its backoff.
+    let fake = fakeGit(
+      ({ realGit, refused }) => `if [ "$1" = ls-remote ]; then cat '${refused}' >&2; exit 128; fi
+exec "${realGit}" "$@"`,
+    );
+    let refusedPushes = 0;
+    try {
+      const cancel = fake.abortAfter(1);
+      const error = await pushTask({
+        ...options,
+        signal: cancel.signal,
+        stagingDir: dir,
+        taskBranch,
+        expectedRemoteHead: null,
+        refusedPush: () => (refusedPushes += 1),
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      cancel.stop();
+      expect(error).toMatchObject({ name: 'AbortError' });
+      expect(fake.calls()).toEqual(['ls-remote']);
+    } finally {
+      fake.restore();
+    }
+    // Busy for every read after the push: the confirmation is cancelled in its backoff.
+    fake = fakeGit(
+      ({ bindir, realGit, refused }) => `if [ "$1" = ls-remote ] && [ -e '${bindir}/pushed' ]; then
+  cat '${refused}' >&2
+  exit 128
+fi
+"${realGit}" "$@" || exit $?
+if [ "$1" = push ]; then touch '${bindir}/pushed'; fi`,
+    );
+    try {
+      const cancel = fake.abortAfter(3);
+      const error = await pushTask({
+        ...options,
+        signal: cancel.signal,
+        stagingDir: dir,
+        taskBranch,
+        expectedRemoteHead: null,
+        refusedPush: () => (refusedPushes += 1),
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      cancel.stop();
+      expect(error).toMatchObject({ uncertain: true, notSent: false, terminal: false });
+      expect((error as Error).message).toMatch(/^push outcome uncertain: commit [0-9a-f]{40}/);
+      expect(fake.calls()).toEqual(['ls-remote', 'push', 'ls-remote']);
+      expect(refusedPushes).toBe(0);
+    } finally {
+      fake.restore();
+    }
+  });
+
   it('keeps a push uncertain after a 503 on its receive-pack request', async () => {
     // The mesh answers 503 when the runtime went away after forwarding the push.
     for (const stderr of [

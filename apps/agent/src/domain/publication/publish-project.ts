@@ -679,7 +679,13 @@ async function publishVerifiedTree(
     record.baseBranch,
     options.transportUrl,
   );
-  const base = await lsRemoteHead(destination, destination.targetBranch, options.gitBroker);
+  const base = await lsRemoteHead(
+    destination,
+    destination.targetBranch,
+    options.gitBroker,
+    undefined,
+    options.signal,
+  );
   if (base === null)
     throw new CheckoutError(
       `publication refused: ${record.baseBranch}, the base of this checkout and the merge request target, is not a branch of ${record.project} (a tag, or a branch deleted since the clone). This thread cannot change the base of its checkout; a change against a branch needs a new thread.`,
@@ -825,7 +831,13 @@ async function publishVerifiedTree(
       // Before the first publication, a task branch already there is a lost push's.
       const remoteHead =
         expectedRemoteHead === null
-          ? await lsRemoteHead(identity, verified.taskBranch, options.gitBroker)
+          ? await lsRemoteHead(
+              identity,
+              verified.taskBranch,
+              options.gitBroker,
+              undefined,
+              options.signal,
+            )
           : null;
       const built = await timedPhase(options.log, 'commit', verified.project, () =>
         buildStagingCommit({
@@ -1173,7 +1185,13 @@ async function publishVerifiedTree(
       options.phases.settle('confirmed', { iid: mr.iid, url: mr.web_url });
       let finalHead: string | null;
       try {
-        finalHead = await lsRemoteHead(identity, verified.taskBranch, options.gitBroker);
+        finalHead = await lsRemoteHead(
+          identity,
+          verified.taskBranch,
+          options.gitBroker,
+          undefined,
+          options.signal,
+        );
       } catch (err) {
         throw new PublisherError(
           `task branch check after the MR write outcome uncertain: ${err instanceof Error ? err.message.slice(0, 200) : 'no answer'}`,

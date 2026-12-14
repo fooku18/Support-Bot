@@ -709,7 +709,13 @@ export class CheckoutManager {
     if (
       this.options.requireBranchRef === true &&
       baseBranch !== defaultBranch &&
-      (await lsRemoteHead(identity, baseBranch, this.options.gitBroker)) === null
+      (await lsRemoteHead(
+        identity,
+        baseBranch,
+        this.options.gitBroker,
+        undefined,
+        this.options.signal,
+      )) === null
     )
       throw new CheckoutError(
         `${baseBranch} is not a branch of ${identity.canonicalPath} (a tag or commit?). A merge request needs a branch. ${defaultBranch ? `Omit ref for the default branch ${defaultBranch}, or name a branch.` : 'Name a branch.'}`,
