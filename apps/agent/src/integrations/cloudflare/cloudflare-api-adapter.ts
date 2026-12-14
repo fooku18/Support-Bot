@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 import { toolFetch } from '../../infrastructure/outbound.js';
+import { boundOutput, credentialFingerprint, readCapped } from '../tools/adapter-support.js';
 
 export const CLOUDFLARE_ADAPTER = 'cloudflare-api-v1';
 export const CLOUDFLARE_CONTRACT_VERSION = 'cloudflare-read-v1';
@@ -609,31 +610,6 @@ export interface CloudflareHttpResult {
   body: string;
 }
 
-async function readCapped(
-  response: Response,
-  maxBytes: number,
-): Promise<{ text: string; truncated: boolean }> {
-  if (!response.body) return { text: '', truncated: false };
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return { text: '', truncated: true };
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return { text: Buffer.concat(chunks).toString('utf8'), truncated: false };
-}
-
 /**
  * The only way a request reaches Cloudflare: the pinned origin over HTTPS,
  * `GET` under the base path or `POST` to `/graphql`, the bearer token
@@ -689,7 +665,7 @@ export async function sendCloudflareRequest(
     await response.body?.cancel().catch(() => {});
     return { errorCategory: 'redirect_refused', httpStatus: response.status, body: '' };
   }
-  let body: { text: string; truncated: boolean };
+  let body: string | null;
   try {
     body = await readCapped(response, options.maxBytes ?? CLOUDFLARE_RESPONSE_MAX_BYTES);
   } catch {
@@ -699,11 +675,11 @@ export async function sendCloudflareRequest(
       body: '',
     };
   }
-  const category = classifyCloudflareHttp(response.status, body.truncated ? '' : body.text);
+  const category = classifyCloudflareHttp(response.status, body ?? '');
   if (category) return { errorCategory: category, httpStatus: response.status, body: '' };
-  if (body.truncated)
+  if (body === null)
     return { errorCategory: 'output_limit', httpStatus: response.status, body: '' };
-  return { httpStatus: response.status, body: body.text };
+  return { httpStatus: response.status, body };
 }
 
 // --- Results ----------------------------------------------------------------------
@@ -716,21 +692,6 @@ export interface CloudflareCallResult {
   /** Bytes of the model-facing output. */
   bytes?: number;
   refused?: string;
-}
-
-/** Bounds the model-facing text; truncation is always marked. */
-export function boundCloudflareOutput(
-  text: string,
-  maxOutputBytes: number,
-): { output: string; truncated: boolean } {
-  const marker = '\n[truncated: Cloudflare result exceeded the output limit]';
-  const bound = Math.max(256, maxOutputBytes);
-  if (Buffer.byteLength(text) <= bound) return { output: text, truncated: false };
-  let out = Buffer.from(text)
-    .subarray(0, bound - Buffer.byteLength(marker))
-    .toString('utf8');
-  while (Buffer.byteLength(out) + Buffer.byteLength(marker) > bound) out = out.slice(0, -1);
-  return { output: `${out}${marker}`, truncated: true };
 }
 
 export function cloudflareFailure(
@@ -748,7 +709,11 @@ export function cloudflareFailure(
 }
 
 function completed(text: string, maxOutputBytes: number): CloudflareCallResult {
-  const bounded = boundCloudflareOutput(text, maxOutputBytes);
+  const bounded = boundOutput(
+    text,
+    maxOutputBytes,
+    '\n[truncated: Cloudflare result exceeded the output limit]',
+  );
   return {
     status: 'completed',
     output: bounded.output,
@@ -871,10 +836,7 @@ export function normalizeCloudflareRest(
 
 /** Stable, non-reversible token identity (changes only when the token is rotated). */
 export function cloudflareCredentialFingerprint(token: string): string {
-  return createHash('sha256')
-    .update(`support-agent-cloudflare-v1\0${token}`)
-    .digest('hex')
-    .slice(0, 16);
+  return credentialFingerprint('support-agent-cloudflare-v1', token);
 }
 
 /** Stable hash of the exposed zone set (independent of order). */

@@ -11,14 +11,14 @@ import { isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RuntimeConfigurationError } from '../../infrastructure/configuration-error.js';
 import { readSecret } from '../../infrastructure/secret.js';
-import { retryAfterMs } from '../providers/transport.js';
+import { RETRYABLE_STATUS, retryAfterMs } from '../providers/transport.js';
+import { readCapped } from '../tools/adapter-support.js';
 
 const DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 /** The whole call, retries and their waits included. */
 const TIMEOUT_MS = 45_000;
 const VIDEO_TIMEOUT_MS = 90_000;
 /** Refusals that pass on their own; the request is sent again after these waits. */
-const RETRYABLE_STATUS = new Set([429, 502, 503]);
 const RETRY_DELAYS_MS = [1000, 3000];
 const MAX_URL_CHARS = 2_048;
 const MAX_RESPONSE_BYTES = 1_000_000;
@@ -117,17 +117,6 @@ export function publicWebUrl(value: unknown): URL {
   return url;
 }
 
-async function readCapped(response: Response, name: string): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for await (const chunk of response.body ?? []) {
-    total += chunk.byteLength;
-    if (total > MAX_RESPONSE_BYTES) throw new WebReadError(`the ${name} answered too much`);
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 interface ReaderAnswer {
   candidates?: Array<{
     finishReason?: unknown;
@@ -180,7 +169,9 @@ async function generate(
         },
       );
       if (response.ok) {
-        text = await readCapped(response, name);
+        const read = await readCapped(response, MAX_RESPONSE_BYTES);
+        if (read === null) throw new WebReadError(`the ${name} answered too much`);
+        text = read;
         break;
       }
       // Error bodies may echo the request or the gateway's configuration.

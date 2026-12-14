@@ -7,7 +7,7 @@ import { modelConnection } from '../../contracts/model-catalog.js';
 import type { ModelBinding } from '../../integrations/providers/access.js';
 import { guardedModelFetch } from '../../integrations/providers/transport.js';
 import { renderInlineCitations } from './citations.js';
-import { answerFailure } from './failure.js';
+import { answerFailure } from '../../integrations/providers/failure.js';
 
 type FetchOptions = Omit<Parameters<typeof guardedModelFetch>[0], 'binding' | 'endpoint'>;
 

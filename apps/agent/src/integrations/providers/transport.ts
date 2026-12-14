@@ -3,8 +3,7 @@ import { providerEstimate } from './estimate.js';
 import type { ModelBinding } from './access.js';
 import { ModelRequestAdmissionError, admitModelRequest } from './request-budget.js';
 import type { RequestObservation } from './ledger.js';
-import { ExecutorError } from './error.js';
-import { answerFailure, providerHttpFailure } from '../../mastra/runtime/failure.js';
+import { ExecutorError, answerFailure, providerHttpFailure } from './failure.js';
 import { createStageLogger, type StageLogger } from '../../infrastructure/logger.js';
 
 type Usage = Pick<RequestObservation, 'inputTokens' | 'outputTokens'> & {
@@ -38,7 +37,7 @@ const RECONNECT_DELAYS_MS = [250, 1000, 3000];
  * with delays that can outlast a short limit. Other statuses are final: the
  * provider may have done the work (500, 504), or would refuse it again.
  */
-const RETRYABLE_STATUS = new Set([429, 502, 503]);
+export const RETRYABLE_STATUS: ReadonlySet<number> = new Set([429, 502, 503]);
 const STATUS_DELAYS_MS = [2000, 5000, 15_000];
 /** A longer `Retry-After` fails the request at once instead of holding the run. */
 const MAX_RETRY_AFTER_MS = 30_000;

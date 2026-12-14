@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   NUMERIC_ID,
   OPTIMIZELY_ERROR_TEXT,
@@ -22,6 +21,7 @@ import {
   probeWithRetry,
   type ReadinessRetryOptions,
 } from '../tools/readiness-grace.js';
+import { credentialFingerprint } from '../tools/adapter-support.js';
 import type {
   OptimizelyRuntimeProject,
   OptimizelyRuntimeProviderStatus,
@@ -40,10 +40,7 @@ const MAX_TEXT_CHARS = 1_000;
 const MAX_CHANGE_VALUE_CHARS = 200;
 
 export function optimizelyCredentialFingerprint(token: string): string {
-  return createHash('sha256')
-    .update(`support-agent-optimizely-v1\0${token}`)
-    .digest('hex')
-    .slice(0, 16);
+  return credentialFingerprint('support-agent-optimizely-v1', token);
 }
 
 export interface OptimizelyCallResult {

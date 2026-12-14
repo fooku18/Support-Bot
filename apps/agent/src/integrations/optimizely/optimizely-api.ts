@@ -1,5 +1,6 @@
 import { OPTIMIZELY_KEY } from '../../contracts/tool-kinds.js';
 import { toolFetch } from '../../infrastructure/outbound.js';
+import { readCapped } from '../tools/adapter-support.js';
 
 export const OPTIMIZELY_API_HOST = 'api.optimizely.com';
 export const OPTIMIZELY_API_ORIGIN = `https://${OPTIMIZELY_API_HOST}`;
@@ -178,28 +179,6 @@ export type OptimizelyFetch = (input: URL, init: RequestInit) => Promise<Respons
 export type OptimizelyResponse =
   | { ok: true; httpStatus: number; data: unknown }
   | { ok: false; httpStatus: number | null; category: OptimizelyErrorCategory };
-
-async function readCapped(response: Response, maxBytes: number): Promise<string | null> {
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
 
 function classify(status: number): OptimizelyErrorCategory | null {
   if (status >= 200 && status < 300) return null;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ATLASSIAN_READINESS_REFRESH_MS,
   AtlassianRestProvider,
-  credentialFingerprint,
+  atlassianCredentialFingerprint,
   type AtlassianInstanceConfig,
 } from '../../src/integrations/atlassian/atlassian-rest-provider.js';
 import type { AtlassianFetch } from '../../src/integrations/atlassian/atlassian-rest-adapter.js';
@@ -109,8 +109,8 @@ describe('Atlassian REST provider', () => {
       `/ex/confluence/${CLOUD}/wiki/api/v2/spaces`,
     ]);
     expect(state.credentialFingerprints).toEqual({
-      jira: credentialFingerprint('jira', 'jira-synthetic-token'),
-      confluence: credentialFingerprint('confluence', 'conf-synthetic-token'),
+      jira: atlassianCredentialFingerprint('jira', 'jira-synthetic-token'),
+      confluence: atlassianCredentialFingerprint('confluence', 'conf-synthetic-token'),
     });
     expect(state.credentialFingerprints.jira).toMatch(/^[a-f0-9]{16}$/);
     expect(JSON.stringify(state)).not.toContain('synthetic-token');
@@ -149,7 +149,7 @@ describe('Atlassian REST provider', () => {
     ).refresh();
     expect(state.products).toEqual({ jira: 'ready', confluence: 'not_configured' });
     expect(state.credentialFingerprints).toEqual({
-      jira: credentialFingerprint('jira', 'jira-synthetic-token'),
+      jira: atlassianCredentialFingerprint('jira', 'jira-synthetic-token'),
     });
     expect(state.operations).not.toContain('getConfluencePage');
   });

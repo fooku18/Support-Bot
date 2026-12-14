@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   OPSGENIE_ALERT_ID,
   OPSGENIE_ERROR_TEXT,
@@ -19,6 +18,7 @@ import {
   probeWithRetry,
   type ReadinessRetryOptions,
 } from '../tools/readiness-grace.js';
+import { credentialFingerprint } from '../tools/adapter-support.js';
 import type { OpsgenieRuntimeProviderStatus } from '../tools/tool-runtime-readiness.js';
 
 const READINESS_REFRESH_MS = 60_000;
@@ -31,10 +31,7 @@ const MAX_LOG_CHARS = 300;
 const READY_DETAIL = 'read-only Opsgenie API access';
 
 export function opsgenieCredentialFingerprint(key: string): string {
-  return createHash('sha256')
-    .update(`support-agent-opsgenie-v1\0${key}`)
-    .digest('hex')
-    .slice(0, 16);
+  return credentialFingerprint('support-agent-opsgenie-v1', key);
 }
 
 export interface OpsgenieCallResult {

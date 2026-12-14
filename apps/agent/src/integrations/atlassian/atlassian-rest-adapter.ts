@@ -12,6 +12,7 @@ import {
   type ValidatedAtlassianArgs,
 } from './atlassian-operations.js';
 import { toolFetch } from '../../infrastructure/outbound.js';
+import { readCapped } from '../tools/adapter-support.js';
 
 export const ATLASSIAN_API_ORIGIN = 'https://api.atlassian.com';
 export const ATLASSIAN_RESPONSE_MAX_BYTES = 2_000_000;
@@ -177,31 +178,6 @@ export interface AtlassianCredential {
 }
 export type AtlassianFetch = (input: URL, init: RequestInit) => Promise<Response>;
 
-async function readCapped(
-  response: Response,
-  maxBytes: number,
-): Promise<{ text: string; truncated: boolean }> {
-  if (!response.body) return { text: '', truncated: false };
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return { text: '', truncated: true };
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return { text: Buffer.concat(chunks).toString('utf8'), truncated: false };
-}
-
 /**
  * Issues one trusted GET. The credential is attached only when the request
  * targets the fixed origin under the product's own `/ex/{product}/` prefix.
@@ -244,7 +220,7 @@ export async function sendAtlassianRequest(
   } catch {
     return { errorCategory: signal.aborted ? 'timeout' : 'network', httpStatus: null, body: '' };
   }
-  let body: { text: string; truncated: boolean };
+  let body: string | null;
   try {
     body = await readCapped(response, options.maxBytes);
   } catch {
@@ -258,7 +234,7 @@ export async function sendAtlassianRequest(
   const category =
     response.status === 0 || response.type === 'opaqueredirect'
       ? 'redirect_refused'
-      : classifyAtlassianHttp(response.status, body.text);
+      : classifyAtlassianHttp(response.status, body ?? '');
   if (category) {
     const retryAfter = response.headers.get('retry-after') ?? '';
     return {
@@ -268,9 +244,9 @@ export async function sendAtlassianRequest(
       ...(category === 'rate_limit' && /^[0-9]{1,6}$/.test(retryAfter) ? { retryAfter } : {}),
     };
   }
-  if (body.truncated)
+  if (body === null)
     return { errorCategory: 'output_limit', httpStatus: response.status, body: '' };
-  return { httpStatus: response.status, body: body.text };
+  return { httpStatus: response.status, body };
 }
 
 export interface AtlassianResult {
