@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   CLOUDFLARE_ENDPOINT,
   CloudflareRequestError,
-  boundCloudflareOutput,
   buildCloudflareRequest,
   classifyCloudflareHttp,
   classifyGraphqlErrors,
@@ -501,7 +500,10 @@ describe('Cloudflare results', () => {
   });
 
   it('bounds output with an explicit marker', () => {
-    const bounded = boundCloudflareOutput('x'.repeat(5_000), 1_000);
+    const bounded = normalizeCloudflareRest(
+      { httpStatus: 200, body: JSON.stringify({ success: true, result: 'x'.repeat(5_000) }) },
+      1_000,
+    );
     expect(bounded.truncated).toBe(true);
     expect(Buffer.byteLength(bounded.output)).toBeLessThanOrEqual(1_000);
     expect(bounded.output).toMatch(/\[truncated: Cloudflare result exceeded the output limit\]$/);

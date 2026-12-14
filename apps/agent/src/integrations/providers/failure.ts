@@ -1,6 +1,14 @@
 /** Fixed public failure labels; provider error text never reaches delivery. */
 import type { ClaudeFailureCategory } from '../../contracts/protocol.js';
 
+/** A provider failure with a fixed, content-free message. */
+export class ExecutorError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ExecutorError';
+  }
+}
+
 /**
  * Fixed category labels for Slack/outbox delivery. Provider detail is discarded,
  * since arbitrary credentials and reflected conversation text cannot be reliably scrubbed.
@@ -26,3 +34,17 @@ export const FAILURE_LABELS: Record<ClaudeFailureCategory, string> = {
   retention_expired:
     'An expired clarification question left unpublished files that fence new work in this thread',
 };
+
+export function answerFailure(category: ClaudeFailureCategory): ExecutorError {
+  return new ExecutorError(`${category}: ${FAILURE_LABELS[category]}`);
+}
+
+/** Classify an HTTP refusal without retaining upstream content. */
+export function providerHttpFailure(status: number): ExecutorError {
+  if (status === 401 || status === 403) return answerFailure('provider_auth');
+  if (status === 404) return answerFailure('model_unavailable');
+  if (status === 408 || status === 504) return answerFailure('timeout');
+  if (status === 413) return answerFailure('context_limit');
+  if (status === 429 || status >= 500) return answerFailure('transient');
+  return answerFailure('invalid_response');
+}

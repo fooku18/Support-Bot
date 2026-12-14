@@ -5,7 +5,6 @@
  * Tokens stay in this process; readiness exposes only categories and
  * fingerprints.
  */
-import { createHash } from 'node:crypto';
 import {
   ATLASSIAN_ADAPTER,
   ATLASSIAN_CONTRACT_VERSION,
@@ -32,6 +31,7 @@ import {
   probeWithRetry,
   type ReadinessRetryOptions,
 } from '../tools/readiness-grace.js';
+import { credentialFingerprint } from '../tools/adapter-support.js';
 
 export const ATLASSIAN_PRODUCTS = ['jira', 'confluence'] as const;
 /** Readiness is re-probed at most this often (on /readyz). */
@@ -45,11 +45,8 @@ export function normalizeAtlassianSite(site: string): string {
   return site;
 }
 /** Stable, non-reversible per-product credential identity (rotates sessions only on token change). */
-export function credentialFingerprint(product: AtlassianProduct, token: string): string {
-  return createHash('sha256')
-    .update(`support-agent-atlassian-v1\0${product}\0${token}`)
-    .digest('hex')
-    .slice(0, 16);
+export function atlassianCredentialFingerprint(product: AtlassianProduct, token: string): string {
+  return credentialFingerprint(`support-agent-atlassian-v1\0${product}`, token);
 }
 
 /** One admin-managed Atlassian instance: site binding plus the scoped product tokens. */
@@ -113,7 +110,7 @@ export class AtlassianRestProvider {
         continue;
       }
       this.credentials[product] = { email, token };
-      this.state.credentialFingerprints[product] = credentialFingerprint(product, token);
+      this.state.credentialFingerprints[product] = atlassianCredentialFingerprint(product, token);
       this.state.products[product] = 'pending';
     }
     if (!Object.keys(this.credentials).length) missing.push('a Jira and/or Confluence token');

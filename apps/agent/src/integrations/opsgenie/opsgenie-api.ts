@@ -1,5 +1,6 @@
 import { OPSGENIE_API_HOST } from '../../contracts/tool-kinds.js';
 import { toolFetch } from '../../infrastructure/outbound.js';
+import { readCapped } from '../tools/adapter-support.js';
 
 const OPSGENIE_API_ORIGIN = `https://${OPSGENIE_API_HOST}`;
 const RESPONSE_MAX_BYTES = 2_000_000;
@@ -168,28 +169,6 @@ export type OpsgenieFetch = (input: URL, init: RequestInit) => Promise<Response>
 type OpsgenieResponse =
   { ok: true; data: unknown } | { ok: false; category: OpsgenieErrorCategory };
 
-async function readCapped(response: Response): Promise<string | null> {
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > RESPONSE_MAX_BYTES) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 function classify(status: number): OpsgenieErrorCategory | null {
   if (status >= 200 && status < 300) return null;
   if (status === 401) return 'invalid_auth';
@@ -235,7 +214,7 @@ export async function sendOpsgenieGet(
   }
   let text: string | null;
   try {
-    text = await readCapped(response);
+    text = await readCapped(response, RESPONSE_MAX_BYTES);
   } catch {
     return { ok: false, category: signal.aborted ? 'timeout' : 'network' };
   }

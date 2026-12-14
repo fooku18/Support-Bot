@@ -17,6 +17,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { canValidateMcpSchema, canonicalJson, mcpOutputValidator } from './mcp-schema.js';
 import { toolFetch } from '../../infrastructure/outbound.js';
+import { boundOutput } from '../tools/adapter-support.js';
 
 export const MCP_RESPONSE_MAX_BYTES = 4_000_000;
 export const MCP_CLIENT_INFO = { name: 'support-agent-cli-runtime', version: '1.0.0' };
@@ -437,21 +438,6 @@ export interface McpCallResult {
 const MAX_LIST_PAGES = 20;
 const MAX_TOOLS = 1000;
 
-/** Bounds the model-facing text; truncation is always marked. */
-export function boundMcpOutput(
-  text: string,
-  maxOutputBytes: number,
-  marker: string,
-): { output: string; truncated: boolean } {
-  const bound = Math.max(256, maxOutputBytes);
-  if (Buffer.byteLength(text) <= bound) return { output: text, truncated: false };
-  let out = Buffer.from(text)
-    .subarray(0, bound - Buffer.byteLength(marker))
-    .toString('utf8');
-  while (Buffer.byteLength(out) + Buffer.byteLength(marker) > bound) out = out.slice(0, -1);
-  return { output: `${out}${marker}`, truncated: true };
-}
-
 /** Renders an MCP tool result as text (non-text items are named, never inlined). */
 export function renderMcpContent(result: unknown): string | null {
   const root = record(result);
@@ -807,11 +793,7 @@ export class McpSession {
       // model correct its call; it is bounded and labelled like any result.
       return this.toolError(name, bounds.maxOutputBytes, text);
     }
-    const bounded = boundMcpOutput(
-      this.redact(text),
-      bounds.maxOutputBytes,
-      profile.truncationMarker,
-    );
+    const bounded = boundOutput(this.redact(text), bounds.maxOutputBytes, profile.truncationMarker);
     return {
       status: 'completed',
       output: bounded.output,
@@ -822,7 +804,7 @@ export class McpSession {
 
   private toolError(name: string, maxOutputBytes: number, text: string): McpCallResult {
     const profile = this.options.profile;
-    const bounded = boundMcpOutput(
+    const bounded = boundOutput(
       this.redact(`${name}: tool_error: ${profile.errorText.tool_error}\n${text}`),
       Math.min(maxOutputBytes, 4_000),
       profile.truncationMarker,

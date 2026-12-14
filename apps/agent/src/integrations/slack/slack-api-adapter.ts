@@ -14,10 +14,10 @@
  * The same validators run in the broker (runner) and in the runtime, so a
  * request that reaches Slack was checked twice.
  */
-import { createHash } from 'node:crypto';
 import { EMAIL } from '../../contracts/tool-kinds.js';
 import { flattenMessageContent } from '../../contracts/slack-message-content.js';
 import { toolFetch } from '../../infrastructure/outbound.js';
+import { credentialFingerprint, readCapped } from '../tools/adapter-support.js';
 
 export const SLACK_ADAPTER = 'slack-api-v1';
 export const SLACK_CONTRACT_VERSION = 'slack-read-v1';
@@ -230,31 +230,6 @@ export interface SlackHttpResult {
   slackError?: string;
 }
 
-async function readCapped(
-  response: Response,
-  maxBytes: number,
-): Promise<{ text: string; truncated: boolean }> {
-  if (!response.body) return { text: '', truncated: false };
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        return { text: '', truncated: true };
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return { text: Buffer.concat(chunks).toString('utf8'), truncated: false };
-}
-
 /**
  * Slack's codes for a rejected search entitlement: a bot token without the
  * Agents & AI Apps feature or an app the method is not available to.
@@ -421,7 +396,7 @@ export async function sendSlackRequest(
     await response.body?.cancel().catch(() => {});
     return fail('redirect_refused');
   }
-  let text: { text: string; truncated: boolean };
+  let text: string | null;
   try {
     text = await readCapped(response, options.maxBytes ?? SLACK_RESPONSE_MAX_BYTES);
   } catch {
@@ -431,10 +406,10 @@ export async function sendSlackRequest(
   if (response.status === 429) return fail('rate_limit');
   if (response.status >= 500) return fail('upstream_error');
   if (response.status < 200 || response.status >= 300) return fail('invalid_shape');
-  if (text.truncated) return fail('output_limit');
+  if (text === null) return fail('output_limit');
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.text);
+    parsed = JSON.parse(text);
   } catch {
     return fail('invalid_shape');
   }
@@ -735,5 +710,5 @@ export function slackSearchOutput(
 
 /** Stable, non-reversible token identity (changes only when the token is rotated). */
 export function slackCredentialFingerprint(token: string): string {
-  return createHash('sha256').update(`support-agent-slack-v1\0${token}`).digest('hex').slice(0, 16);
+  return credentialFingerprint('support-agent-slack-v1', token);
 }

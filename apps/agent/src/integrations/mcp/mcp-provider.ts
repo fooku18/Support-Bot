@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   McpSession,
   classifyMcpError,
@@ -14,10 +13,6 @@ import {
 } from '../tools/readiness-grace.js';
 
 const PROBE_TIMEOUT_MS = 20_000;
-
-export function mcpFingerprint(salt: string, token: string): string {
-  return createHash('sha256').update(`${salt}\0${token}`).digest('hex').slice(0, 16);
-}
 
 export interface McpProviderState {
   ready: boolean;

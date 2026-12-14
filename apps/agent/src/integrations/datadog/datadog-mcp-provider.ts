@@ -25,9 +25,10 @@ import {
   partitionDatadogCatalog,
 } from './datadog-mcp-adapter.js';
 import type { McpFetch, McpSession, McpCallResult } from '../mcp/mcp-client.js';
-import { McpProvider, mcpFingerprint, type McpProviderRules } from '../mcp/mcp-provider.js';
+import { McpProvider, type McpProviderRules } from '../mcp/mcp-provider.js';
 import type { DatadogRuntimeProviderStatus } from '../tools/tool-runtime-readiness.js';
 import type { ReadinessRetryOptions } from '../tools/readiness-grace.js';
+import { credentialFingerprint } from '../tools/adapter-support.js';
 
 /** Readiness is re-probed at most this often (on /readyz). */
 export const DATADOG_READINESS_REFRESH_MS = 60_000;
@@ -38,7 +39,7 @@ const RETENTION_TIMEOUT_MS = 15_000;
 
 /** Stable, non-reversible token identity (changes only when the token is rotated). */
 export function datadogCredentialFingerprint(token: string): string {
-  return mcpFingerprint('support-agent-datadog-v1', token);
+  return credentialFingerprint('support-agent-datadog-v1', token);
 }
 
 /** One admin-managed Datadog instance: site, toolsets and the read-only access token. */

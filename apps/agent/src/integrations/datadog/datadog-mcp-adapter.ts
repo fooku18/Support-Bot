@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { datadogOutputValidator } from './datadog-schema.js';
 import { canonicalJson } from '../mcp/mcp-schema.js';
+import { boundOutput } from '../tools/adapter-support.js';
 /**
  * Runtime-owned Datadog remote MCP client. Trusted code derives the only
  * endpoint (`https://mcp.<site>/v1/mcp`) from the deployment site, attaches
@@ -12,7 +13,6 @@ import { canonicalJson } from '../mcp/mcp-schema.js';
  */
 import {
   McpSession,
-  boundMcpOutput,
   guardedMcpFetch,
   type McpCatalogTool,
   type McpErrorCategory,
@@ -191,7 +191,7 @@ export function boundDatadogOutput(
   text: string,
   maxOutputBytes: number,
 ): { output: string; truncated: boolean } {
-  return boundMcpOutput(text, maxOutputBytes, DATADOG_PROFILE.truncationMarker);
+  return boundOutput(text, maxOutputBytes, DATADOG_PROFILE.truncationMarker);
 }
 
 export class DatadogMcpSession extends McpSession {
