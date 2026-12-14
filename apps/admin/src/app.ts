@@ -1870,17 +1870,14 @@ export function createApp(deps: AppDeps): AdminApp {
             throw err;
           }
         };
-        const mayEdit = async (channelId: string | null) => {
-          if (session.admin !== null) return true;
-          if (channelId === null || session.member === undefined) return false;
-          try {
-            await channelMember(session, teamId, channelId, 'skills');
-            return true;
-          } catch (err) {
-            if (err instanceof HttpError || err instanceof SlackApiError) return false;
-            throw err;
-          }
-        };
+        const mayEdit = (channelId: string | null) =>
+          requireEditor(channelId, 'manage skills').then(
+            () => true,
+            (err: unknown) => {
+              if (err instanceof HttpError) return false;
+              throw err;
+            },
+          );
         const skillChannel = async (value: unknown) => {
           if (value === undefined || value === null || value === '') return null;
           const channelId = String(value);
