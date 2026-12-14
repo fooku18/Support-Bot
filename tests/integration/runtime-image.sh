@@ -28,7 +28,7 @@ run --entrypoint sh "$image" -ec '
   printf "%s\n" "#!/bin/sh" "f=\$1" "test \"\$f\" = --no-node-snapshot && f=\$2" "test -f \"\$f\" || exit 1" "printf \"%s\\\\n\" \"\$@\"" > /tmp/node
   chmod +x /tmp/node
   export PATH=/tmp:$PATH
-  for role in agent provision upgrade telemetry admin admin-cli adapter egress registry-proxy code-mode cli-runtime; do
+  for role in agent provision upgrade telemetry admin admin-cli adapter egress mcp-egress registry-proxy code-mode cli-runtime; do
     case "$role" in
       agent) expected=/app/apps/agent/dist/native/main.mjs ;;
       provision|upgrade|telemetry) expected=/app/apps/agent/dist/native/$role.mjs ;;
@@ -36,6 +36,7 @@ run --entrypoint sh "$image" -ec '
       admin-cli) expected=/app/apps/admin/dist/cli.js ;;
       adapter) expected=/app/apps/slack/dist/index.js ;;
       egress) expected=/app/apps/egress/dist/index.js ;;
+      mcp-egress) expected=/app/apps/egress/dist/mcp-egress.js ;;
       registry-proxy) expected=/app/apps/egress/dist/registry-proxy.js ;;
       cli-runtime) expected=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
       code-mode) expected=/app/apps/code-mode/dist/main.js ;;
@@ -53,6 +54,8 @@ run --entrypoint sh "$image" -ec '
   test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
   test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
   test "$(support-agent admin-cli config-check --offline --role registry-proxy)" = "$(printf "%s\n" /app/apps/egress/dist/registry-proxy.js --offline --role registry-proxy)"
+  test "$(support-agent admin-cli config-check --offline --role egress)" = "$(printf "%s\n" /app/apps/egress/dist/index.js --offline --role egress)"
+  test "$(support-agent admin-cli config-check --offline --role mcp-egress)" = "$(printf "%s\n" /app/apps/egress/dist/mcp-egress.js --offline --role mcp-egress)"
   test "$(support-agent admin-cli config-check --role code-mode)" = "$(printf "%s\n" --no-node-snapshot /app/apps/code-mode/dist/config-check.js --role code-mode)"
   test "$(support-agent admin-cli code-mode-probe --callbacks 10)" = "$(printf "%s\n" /app/apps/agent/dist/native/code-mode-probe.mjs --callbacks 10)"
   test "$(support-agent admin-cli gitlab-probe --project a/b --service upload-pack)" = "$(printf "%s\n" /app/apps/agent/dist/native/gitlab-probe.mjs --project a/b --service upload-pack)"
@@ -221,7 +224,7 @@ run --env CLI_RUNTIME_TOKEN=synthetic --entrypoint sh "$image" -ec '
 run --entrypoint sh "$image" -ec '
   test "$(id -u)" = 1000
   if EGRESS_MODE=bogus support-agent egress > /tmp/result 2>&1; then exit 1; fi
-  grep -Fqx "egress startup refused: EGRESS_MODE: unknown mode \"bogus\"; expected sandbox or unset" /tmp/result
+  grep -Fqx "egress startup refused: EGRESS_MODE: unknown mode \"bogus\"; expected sandbox, allowlist or unset" /tmp/result
   if EGRESS_MODE=sandbox support-agent egress > /tmp/result 2>&1; then exit 1; fi
   grep -Fq "egress startup refused: EGRESS_MODE=sandbox needs at least one host" /tmp/result
   EGRESS_MODE=sandbox EXECUTOR_EGRESS_HOSTS=registry.npmjs.org \
@@ -268,6 +271,106 @@ JS
   grep -q "\"event\":\"allowed\",\"source\":\"sandbox\",\"host\":\"shop.example.com\",\"port\":443,\"list\":\"runtime\"" /tmp/egress.log
   grep -q "\"event\":\"denied\",\"status\":403,\"source\":\"sandbox\",\"reason\":\"host\",\"host\":\"blocked.example.org\",\"port\":443,\"client\"" /tmp/egress.log
   grep -q "\"reason\":\"port\",\"host\":\"registry.npmjs.org\",\"port\":80," /tmp/egress.log
+'
+# The egress role in allowlist mode (a per-role proxy for the agent or the
+# CLI runtime): config-check runs its startup rules; the proxy then decides
+# by exact host on port 443. Without a network the allowed host cannot
+# resolve, so it gets past the policy to a 502; refused targets get a 403
+# naming them. Synthetic hosts only.
+run --entrypoint sh "$image" -ec '
+  test "$(id -u)" = 1000
+  if EGRESS_MODE=allowlist support-agent admin-cli config-check --offline --role egress > /tmp/result; then exit 1; fi
+  grep -Fqx "config-check: egress configuration refused: EGRESS_MODE=allowlist needs at least one host in EGRESS_ALLOWED_HOSTS" /tmp/result
+  if EGRESS_MODE=allowlist EGRESS_ALLOWED_HOSTS="*.example.com" support-agent egress > /tmp/result 2>&1; then exit 1; fi
+  grep -Fqx "egress startup refused: EGRESS_ALLOWED_HOSTS: \"*.example.com\" is not a host name" /tmp/result
+  if EGRESS_MODE=allowlist EGRESS_ALLOWED_HOSTS=gateway.example.com EXECUTOR_EGRESS_HOSTS=registry.npmjs.org support-agent egress > /tmp/result 2>&1; then exit 1; fi
+  grep -Fq "egress startup refused: EXECUTOR_EGRESS_HOSTS is a sandbox mode setting" /tmp/result
+  EGRESS_MODE=allowlist EGRESS_ALLOWED_HOSTS=gateway.example.com,git.example.com \
+    support-agent admin-cli config-check --offline --role egress |
+    grep -Fqx "config-check: egress configuration accepted (allowlist mode, 2 hosts)"
+  EGRESS_MODE=allowlist EGRESS_ALLOWED_HOSTS=gateway.example.com,git.example.com support-agent egress > /tmp/egress.log 2>&1 &
+  child=$!
+  trap "kill $child" EXIT
+  node --input-type=module <<"JS"
+    import net from "node:net";
+    import assert from "node:assert/strict";
+    const ask = (request) => new Promise((resolve, reject) => {
+      const socket = net.connect(3128, "127.0.0.1", () => socket.write(request));
+      let data = "";
+      socket.setEncoding("latin1");
+      socket.on("data", (chunk) => { data += chunk; });
+      socket.on("close", () => resolve(data));
+      socket.on("error", reject);
+      socket.setTimeout(20000, () => socket.destroy(new Error("no answer to " + request)));
+    });
+    const connect = (target) => ask("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n");
+    for (let i = 0; ; i += 1) {
+      try {
+        await new Promise((ok, fail) => net.connect(3128, "127.0.0.1").on("connect", function () { this.destroy(); ok(); }).on("error", fail));
+        break;
+      } catch (error) {
+        if (i >= 40) throw error;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    const allowed = await connect("gateway.example.com:443");
+    assert.match(allowed, /^HTTP\/1\.1 50[24] [^\r]* \(egress failed gateway\.example\.com:443\)/);
+    const denied = await connect("blocked.example.org:443");
+    assert.match(denied, /^HTTP\/1\.1 403 Forbidden \(egress denied blocked\.example\.org:443\)\r\n/);
+    assert.match(denied, /egress denied: blocked\.example\.org:443: the host is not on the egress allowlist\n$/);
+    const port80 = await connect("git.example.com:80");
+    assert.match(port80, /only port 443 is allowed\n$/);
+    const plain = await ask("GET http://git.example.com/group/project?private_token=synthetic HTTP/1.1\r\nHost: git.example.com\r\nConnection: close\r\n\r\n");
+    assert.match(plain, /^HTTP\/1\.1 405 /);
+JS
+  grep -q "\"event\":\"listening\",\"mode\":\"allowlist\",\"port\":3128,.*\"hosts\":\[\"gateway.example.com\",\"git.example.com\"\]" /tmp/egress.log
+  grep -q "\"event\":\"allowed\",\"source\":\"allowlist\",\"host\":\"gateway.example.com\",\"port\":443,\"client\"" /tmp/egress.log
+  grep -q "\"event\":\"denied\",\"status\":403,\"source\":\"allowlist\",\"reason\":\"host\",\"host\":\"blocked.example.org\",\"port\":443,\"client\"" /tmp/egress.log
+  grep -q "\"reason\":\"port\",\"host\":\"git.example.com\",\"port\":80," /tmp/egress.log
+  grep -q "\"reason\":\"plain-http\",\"method\":\"GET\",\"host\":\"git.example.com\",\"port\":80," /tmp/egress.log
+  if grep -q "private_token\|synthetic\|/group/project" /tmp/egress.log; then exit 1; fi
+'
+# The mcp-egress role in Kubernetes mode: no subnet or interface; it listens
+# on 3128 on every interface and refuses every CONNECT until the admin host
+# list loads (the admin service is unreachable without a network).
+run --entrypoint sh "$image" -ec '
+  export ADMIN_URL=http://admin-app:9883 ADMIN_INTERNAL_TOKEN=synthetic-admin-token-for-testing-only
+  if MCP_EGRESS_MODE=kubernetes SUPPORT_AGENT_MCP_SUBNET=10.10.0.0/24 support-agent admin-cli config-check --offline --role mcp-egress 2> /tmp/result; then exit 1; fi
+  grep -Fqx "mcp-egress refused: SUPPORT_AGENT_MCP_SUBNET is a Compose setting; MCP_EGRESS_MODE=kubernetes does not use it" /tmp/result
+  if support-agent admin-cli config-check --offline --role mcp-egress 2> /tmp/result; then exit 1; fi
+  grep -Fqx "mcp-egress refused: SUPPORT_AGENT_MCP_SUBNET must be a private IPv4 subnet" /tmp/result
+  MCP_EGRESS_MODE=kubernetes support-agent admin-cli config-check --offline --role mcp-egress |
+    grep -Fqx "config-check: mcp-egress configuration accepted (kubernetes mode)"
+  MCP_EGRESS_MODE=kubernetes support-agent mcp-egress > /tmp/mcp.log 2>&1 &
+  child=$!
+  trap "kill $child" EXIT
+  node --input-type=module <<"JS"
+    import net from "node:net";
+    import assert from "node:assert/strict";
+    for (let i = 0; ; i += 1) {
+      try {
+        await new Promise((ok, fail) => net.connect(3128, "127.0.0.1").on("connect", function () { this.destroy(); ok(); }).on("error", fail));
+        break;
+      } catch (error) {
+        if (i >= 40) throw error;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    const answer = await new Promise((resolve, reject) => {
+      const socket = net.connect(3128, "127.0.0.1", () => socket.write("CONNECT mcp.example.com:443 HTTP/1.1\r\n\r\n"));
+      let data = "";
+      socket.setEncoding("latin1");
+      socket.on("data", (chunk) => { data += chunk; });
+      socket.on("close", () => resolve(data));
+      socket.on("error", reject);
+    });
+    assert.match(answer, /^HTTP\/1\.1 403 Admin host list unavailable\r\n/);
+JS
+  grep -Fq "{\"event\":\"mcp-egress-listening\",\"mode\":\"kubernetes\",\"port\":3128}" /tmp/mcp.log
+  grep -Fq "{\"event\":\"mcp-connect-refused\",\"reason\":\"Admin host list unavailable\",\"host\":\"mcp.example.com\",\"port\":443}" /tmp/mcp.log
+  for i in $(seq 1 40); do grep -Fq "\"event\":\"mcp-hosts-unavailable\"" /tmp/mcp.log && break; sleep 0.25; done
+  grep -Fq "{\"event\":\"mcp-hosts-unavailable\",\"reason\":\"request failed\"}" /tmp/mcp.log
+  if grep -q "synthetic-admin-token" /tmp/mcp.log; then exit 1; fi
 '
 # Explore clones with the image's own git over HTTPS: a real checkout as UID
 # 1000 on the read-only root into a writable store, from a smart-HTTP fixture

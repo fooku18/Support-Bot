@@ -7,32 +7,77 @@
  * other services); it is logged at start, without secrets (host names and
  * subnets only). EGRESS_MODE=sandbox selects the sandbox allowlist instead of
  * the subnet policy (config.ts), with its tunnel limits per client and in
- * total; a refused configuration exits 1 with
+ * total, and EGRESS_MODE=allowlist the exact-host allowlist of a per-role
+ * proxy with the same limits; a refused configuration exits 1 with
  * `egress startup refused: <reason>` on stderr.
+ *
+ * `admin-cli config-check --role egress` (or `--config-check`) runs the
+ * same startup rules without listening and prints
+ * `config-check: egress configuration accepted (<mode> mode, <n> hosts)` or
+ * `config-check: egress configuration refused: <reason>` (exit 1).
  */
 
 import http from 'node:http';
+import { parseArgs } from 'node:util';
 import { egressConfigFromEnv, positiveIntOr, type EgressConfig } from './config.js';
 import { createProxyServer } from './proxy.js';
+
+/** The number of admitted hosts, for the config-check line. */
+function hostCount(config: EgressConfig): number {
+  switch (config.mode) {
+    case 'subnet':
+      return config.policy.toolsHosts.size;
+    case 'sandbox':
+    case 'allowlist':
+      return config.policy.hosts.size;
+  }
+}
 
 function main(): void {
   const log = (line: Record<string, unknown>): void => {
     console.log(JSON.stringify({ ts: new Date().toISOString(), ...line }));
   };
+  let values: { role?: string; offline?: boolean; 'config-check'?: boolean };
+  try {
+    ({ values } = parseArgs({
+      options: {
+        role: { type: 'string' },
+        offline: { type: 'boolean' },
+        'config-check': { type: 'boolean' },
+      },
+    }));
+  } catch {
+    console.error('egress startup refused: invalid egress command');
+    process.exit(1);
+  }
+  const check = values.role === 'egress' || values['config-check'] === true;
+  if (!check && (values.role !== undefined || values.offline !== undefined)) {
+    console.error('egress startup refused: invalid egress command');
+    process.exit(1);
+  }
   let config: EgressConfig;
   try {
     config = egressConfigFromEnv((name) => process.env[name]);
   } catch (error) {
-    console.error(
-      `egress startup refused: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    const reason = error instanceof Error ? error.message : String(error);
+    if (check) {
+      console.log(`config-check: egress configuration refused: ${reason}`);
+      process.exit(1);
+    }
+    console.error(`egress startup refused: ${reason}`);
     process.exit(1);
+  }
+  if (check) {
+    console.log(
+      `config-check: egress configuration accepted (${config.mode} mode, ${hostCount(config)} hosts)`,
+    );
+    return;
   }
   const proxy = createProxyServer({
     policy: config.policy,
     log,
     idleTimeoutMs: positiveIntOr(process.env.EGRESS_IDLE_TIMEOUT_MS, 600_000, 2 ** 31 - 1),
-    ...(config.mode === 'sandbox'
+    ...(config.mode !== 'subnet'
       ? { maxTunnelsPerClient: config.tunnels.perClient, maxTunnels: config.tunnels.total }
       : {}),
   });
@@ -54,6 +99,18 @@ function main(): void {
   });
 
   proxy.server.listen(port, '0.0.0.0', () => {
+    if (config.mode === 'allowlist') {
+      log({
+        event: 'listening',
+        mode: 'allowlist',
+        port,
+        statusPort,
+        maxTunnelsPerClient: config.tunnels.perClient,
+        maxTunnels: config.tunnels.total,
+        hosts: [...config.policy.hosts].sort(),
+      });
+      return;
+    }
     if (config.mode === 'sandbox') {
       const hosts = (list: string) =>
         [...config.policy.hosts]

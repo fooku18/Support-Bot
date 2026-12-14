@@ -44,11 +44,19 @@ describe('proxiedHost', () => {
       'cli-runtime',
       'web-runtime',
       'egress',
+      'admin-app',
+      'admin-app.namespace.svc',
+      'admin-app.namespace.svc.cluster.local',
+      'kubernetes.default.svc',
+      'Kubernetes.Default.SVC.Cluster.Local.',
       'localhost',
       '127.0.0.1',
       '::1',
     ])
       expect(proxiedHost(host), host).toBe(false);
+    // Only the in-cluster suffixes stay direct, not a public name that ends in them.
+    for (const host of ['svc.example.com', 'example.local', 'cluster.local.example.com'])
+      expect(proxiedHost(host), host).toBe(true);
   });
 });
 

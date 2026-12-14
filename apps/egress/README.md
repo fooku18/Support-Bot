@@ -19,6 +19,9 @@ end to end; the proxy never parses the tunnel and never holds a credential.
   `open` and an end log line per tunnel, denial counters).
 - `src/index.ts`: entry point; `/healthz` and `/metrics` on the loopback
   status port for the Compose healthcheck.
+- `src/mcp-egress.ts`, `src/mcp-connect.ts`, `src/mcp-hosts.ts` and
+  `src/mcp-destination.ts`: the `mcp-egress` role, the dedicated listener for
+  remote MCP servers (see [MCP egress](#mcp-egress)).
 - `src/registry-proxy.ts` and `src/registry/`: the `registry-proxy` role, a
   pull-only TLS proxy for one private registry (see
   [registry proxy](#registry-proxy)).
@@ -29,7 +32,8 @@ end to end; the proxy never parses the tunnel and never holds a credential.
 Kubernetes. It runs from the unified runtime image with container args
 `["egress"]`. Every client gets the same allowlist; a NetworkPolicy, not the
 client's address, decides who may reach the proxy. With `EGRESS_MODE` unset
-the subnet policy above applies unchanged; any other value refuses startup.
+the subnet policy above applies unchanged; `allowlist` selects the
+[allowlist mode](#allowlist-mode); any other value refuses startup.
 
 | Setting                         | Meaning                                                                                        |
 | ------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -79,6 +83,73 @@ the subnet policy above applies unchanged; any other value refuses startup.
   is mapped twice, an invalid upstream or port, and the setting outside the
   sandbox mode. The tunnel's lines carry `"via":"<upstream>:<port>"`.
 
+## Allowlist mode
+
+`EGRESS_MODE=allowlist` turns the proxy into a per-role proxy for one
+non-sandbox caller on Kubernetes, such as the agent (`egress-agent`) or the
+CLI runtime's fixed tools (`egress-tools`). It runs from the unified runtime
+image with container args `["egress"]` and reuses the sandbox mode's CONNECT
+code: one allowlist for every client, exact host names, port 443 only, the
+same tunnel limits, refusals and address check. A NetworkPolicy decides
+which pods may reach it.
+
+| Setting                         | Meaning                                                              |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `EGRESS_MODE`                   | `allowlist`                                                          |
+| `EGRESS_ALLOWED_HOSTS`          | Comma-separated host names, matched exactly (required, at least one) |
+| `EGRESS_PROXY_PORT`             | Listen port, default 3128; an invalid value refuses startup          |
+| `EGRESS_MAX_TUNNELS_PER_CLIENT` | Open tunnels one client address may hold, default 256                |
+| `EGRESS_MAX_TUNNELS`            | Open tunnels of all clients together, default 1024                   |
+| `EGRESS_STATUS_PORT`            | Loopback status port for `/healthz` and `/metrics`, default 3129     |
+
+- Startup refuses an entry that is not a host name (an IP literal, a single
+  label, a wildcard, a URL, a `host:port`), an empty list, an invalid port,
+  and any sandbox setting (`EXECUTOR_EGRESS_HOSTS`,
+  `EXECUTOR_EGRESS_RUNTIME_HOSTS`, `EGRESS_CONNECT_PASSTHROUGH`).
+  `EGRESS_ALLOWED_HOSTS` in any other mode refuses startup too. A refused
+  entry is quoted only when it holds host-name characters alone.
+- An allowed host may resolve to a cluster-private address, such as an
+  internal model gateway. Loopback, link-local, unspecified and cloud
+  metadata addresses are refused (`refusedModelAddress`, the agent's own
+  check for model endpoints), before any dial.
+- Plain HTTP is not forwarded (405). Refusals name the target like the
+  sandbox mode's, with `the host is not on the egress allowlist` for a host
+  outside the list and `too many open tunnels from this client` for the
+  per-client limit.
+- Each CONNECT logs one `allowed` or `denied` line with `source: "allowlist"`;
+  an admitted CONNECT then logs `open` and, when it ends, `tunnel` (bytes,
+  duration, why it ended). No line carries a list name, a path, a query, a
+  header or tunnelled bytes. A malformed target's host is logged only when it
+  holds host-name and address characters alone.
+
+```json
+{"ts":"…","event":"allowed","source":"allowlist","host":"gateway.example.com","port":443,"client":"10.0.4.17"}
+{"ts":"…","event":"denied","status":403,"source":"allowlist","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
+```
+
+`admin-cli config-check --offline --role egress` runs the startup rules of
+any mode without listening: `config-check: egress configuration accepted
+(allowlist mode, 2 hosts)` or `config-check: egress configuration refused:
+<reason>`.
+
+## MCP egress
+
+`["mcp-egress"]` runs the dedicated CONNECT listener for remote MCP servers
+on port 3128. It admits only the hosts of the MCP servers the settings
+service lists (`GET <ADMIN_URL>/internal/mcp-servers` with
+`ADMIN_INTERNAL_TOKEN`, every three seconds), refuses mesh-routed hosts
+(`MCP_MESH_ROUTED_HOSTS`), resolves the host itself, refuses the whole
+connection when any address is private, special or in `MCP_DENY_CIDRS`, and
+dials a validated address on port 443. A list older than ten seconds admits
+nothing; after each poll, tunnels to hosts no longer listed are closed.
+
+`MCP_EGRESS_MODE` selects how clients are restricted: unset or `compose`
+binds the one interface in the private `SUPPORT_AGENT_MCP_SUBNET` and admits
+clients from that subnet only; `kubernetes` binds every interface and admits
+any client, leaving the restriction to a NetworkPolicy (the subnet setting
+refuses startup there). Settings, ports and log lines:
+[Kubernetes runtime](../../docs/kubernetes-runtime.md#mcp-egress).
+
 ## Registry proxy
 
 `["registry-proxy"]` runs a pull-only TLS proxy for one private registry,
@@ -97,6 +168,6 @@ and logs: [Kubernetes runtime](../../docs/kubernetes-runtime.md#registry-proxy).
   allowlist, the proxy's own error bodies, bounds and the log line.
 
 ```sh
-npm test            # policy, tunnel and registry proxy tests against local servers
+npm test            # policy, tunnel, MCP listener and registry proxy tests against local servers
 npm run typecheck
 ```

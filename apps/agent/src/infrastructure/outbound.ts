@@ -7,7 +7,8 @@
  * - `configureOutbound`: undici's global dispatcher for `fetch` (model
  *   providers, GitLab/Atlassian/Datadog/Cloudflare/Slack tool calls). Requests
  *   to Compose service names (no dot: native-answer, admin, executor,
- *   cli-runtime, web-runtime) and loopback stay direct.
+ *   cli-runtime, web-runtime), Kubernetes Service names (a single label, or a
+ *   name under `.svc` or `.cluster.local`) and loopback stay direct.
  * - `outboundProxyUrl`: the configured proxy for git's `http.proxy` and the
  *   web runtime's CONNECT page transport.
  *
@@ -17,13 +18,18 @@ import { lookup } from 'node:dns';
 import { refusedModelAddress } from '../contracts/model-address.js';
 import { Agent, Dispatcher, ProxyAgent, setGlobalDispatcher } from 'undici';
 
-/** Dotted host names and IP literals leave through the proxy; service names and loopback do not. */
+/**
+ * Dotted host names and IP literals leave through the proxy; service names,
+ * in-cluster DNS names and loopback do not.
+ */
 export function proxiedHost(hostname: string): boolean {
   const host = hostname
     .trim()
     .toLowerCase()
-    .replace(/^\[|\]$/g, '');
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
   if (host === 'localhost' || host === '::1' || host.startsWith('127.')) return false;
+  if (/\.(svc|cluster\.local)$/.test(host)) return false;
   return host.includes('.') || host.includes(':');
 }
 

@@ -347,3 +347,56 @@ export function decideSandbox(
   const matched = policy.hosts.get(host);
   return matched === undefined ? { allow: false, reason: 'host' } : { allow: true, list: matched };
 }
+
+/*
+ * Allowlist mode (EGRESS_MODE=allowlist): the per-role proxy in front of a
+ * non-sandbox caller on Kubernetes, such as the agent or the CLI runtime.
+ * Every client gets the same allowlist, EGRESS_ALLOWED_HOSTS, matched by
+ * exact host name on port 443 only; a NetworkPolicy, not the client's
+ * address, decides who may reach the proxy. There is no passthrough and no
+ * list name: one proxy serves one caller role.
+ */
+
+export interface AllowlistPolicy {
+  mode: 'allowlist';
+  /** Admitted host names, exact. */
+  hosts: ReadonlySet<string>;
+}
+
+export type AllowlistDecision =
+  { allow: true } | { allow: false; reason: 'port' | 'host' | 'malformed' };
+
+/** Settings of the other modes; set in allowlist mode they refuse startup. */
+const NOT_IN_ALLOWLIST_MODE = [
+  'EXECUTOR_EGRESS_HOSTS',
+  'EXECUTOR_EGRESS_RUNTIME_HOSTS',
+  'EGRESS_CONNECT_PASSTHROUGH',
+] as const;
+
+/** The allowlist; throws (startup refuses) on an invalid host, an empty list or a setting of another mode. */
+export function allowlistPolicyFromEnv(get: PolicyEnv): AllowlistPolicy {
+  for (const name of NOT_IN_ALLOWLIST_MODE)
+    if ((get(name) ?? '').trim().length > 0)
+      throw new Error(`${name} is a sandbox mode setting; EGRESS_MODE=allowlist does not use it`);
+  const hosts = new Set<string>();
+  list(get('EGRESS_ALLOWED_HOSTS')).forEach((host, index) => {
+    if (!isHostName(host))
+      throw new Error(`EGRESS_ALLOWED_HOSTS: ${describeEntry(host, index)} is not a host name`);
+    hosts.add(host);
+  });
+  if (hosts.size === 0)
+    throw new Error('EGRESS_MODE=allowlist needs at least one host in EGRESS_ALLOWED_HOSTS');
+  return { mode: 'allowlist', hosts };
+}
+
+/** The allowlist decision for one CONNECT target before resolution. */
+export function decideAllowlist(
+  policy: AllowlistPolicy,
+  hostRaw: string,
+  port: number,
+): AllowlistDecision {
+  const host = normalizeHost(hostRaw);
+  if (!isHostName(host)) return { allow: false, reason: 'malformed' };
+  if (port !== 443) return { allow: false, reason: 'port' };
+  return policy.hosts.has(host) ? { allow: true } : { allow: false, reason: 'host' };
+}
