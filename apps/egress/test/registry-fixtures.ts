@@ -12,6 +12,7 @@ import https from 'node:https';
 import type { AddressInfo, LookupFunction } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 export const REGISTRY = 'registry.example.test';
 export const AUTH = 'auth.example.test';
@@ -116,6 +117,7 @@ export interface Seen {
   authorization?: string;
   cookie?: string;
   range?: string;
+  acceptEncoding?: string;
 }
 
 /** The synthetic registry's behaviour; tests change it between requests. */
@@ -137,6 +139,21 @@ export interface UpstreamBehaviour {
   stallBlob?: boolean;
   /** A manifest bigger than the proxy's bound, by its Content-Length. */
   hugeManifest?: boolean;
+  /** A manifest bigger than the proxy's bound, chunked without a Content-Length. */
+  chunkedHugeManifest?: boolean;
+  /** Manifests redirect to the storage, like a blob. */
+  manifestRedirect?: boolean;
+  /** Manifests come gzip-coded (`Content-Encoding: gzip`). */
+  gzipManifest?: boolean;
+  /** Manifest bodies pause after the first bytes for this long (Infinity: stall). */
+  manifestBodyDelayMs?: number;
+  /** Manifest response headers trickle in a line every 50 ms and never end. */
+  dribbleHeaders?: boolean;
+  /**
+   * The next registry request for this kind answers `status` (a 401 with the
+   * configured challenge, a redirect to the storage) and stalls its body.
+   */
+  stallOnce?: { kind: 'manifests' | 'blobs'; status: number };
 }
 
 export const SIGNATURE = 'X-Amz-Signature=deadbeefsignature';
@@ -193,6 +210,9 @@ export async function syntheticRegistry(
           : { authorization: req.headers.authorization }),
         ...(req.headers.cookie === undefined ? {} : { cookie: req.headers.cookie }),
         ...(req.headers.range === undefined ? {} : { range: req.headers.range }),
+        ...(req.headers['accept-encoding'] === undefined
+          ? {}
+          : { acceptEncoding: req.headers['accept-encoding'] }),
       });
       const secretHeaders = {
         'set-cookie': `session=${UPSTREAM_SECRET}`,
@@ -248,6 +268,18 @@ export async function syntheticRegistry(
         res.writeHead(404).end();
         return;
       }
+      const stall = behaviour.stallOnce;
+      if (stall !== undefined && stall.kind === match[2]) {
+        delete behaviour.stallOnce;
+        res.writeHead(stall.status, {
+          'content-type': 'application/json',
+          'content-length': '4096',
+          'www-authenticate': `Bearer realm="${REALM}",service="${SERVICE}"`,
+          location: `https://${STORAGE}/blobs/${match[3] ?? ''}?${SIGNATURE}`,
+        });
+        res.write('{"errors":');
+        return;
+      }
       if (bearer === undefined || !valid.has(bearer) || behaviour.rejectTokens) {
         res.writeHead(401, {
           'www-authenticate':
@@ -265,6 +297,51 @@ export async function syntheticRegistry(
             ...secretHeaders,
           });
           res.end(JSON.stringify({ errors: [{ code: 'X', message: UPSTREAM_SECRET }] }));
+          return;
+        }
+        if (behaviour.manifestRedirect) {
+          res.writeHead(307, { location: `https://${STORAGE}/blobs/${match[3]}?${SIGNATURE}` });
+          res.end();
+          return;
+        }
+        if (behaviour.dribbleHeaders) {
+          const socket = res.socket;
+          if (socket === null) return;
+          socket.write('HTTP/1.1 200 OK\r\n');
+          let line = 0;
+          const timer = setInterval(() => {
+            line += 1;
+            socket.write(`x-slow-${line}: ${line}\r\n`);
+          }, 50);
+          socket.on('close', () => clearInterval(timer));
+          return;
+        }
+        if (behaviour.gzipManifest) {
+          const coded = zlib.gzipSync(manifest);
+          res.writeHead(200, {
+            'content-type': 'application/vnd.oci.image.manifest.v1+json',
+            'content-encoding': 'gzip',
+            'content-length': String(coded.length),
+            'docker-content-digest': manifestDigest,
+          });
+          res.end(req.method === 'HEAD' ? undefined : coded);
+          return;
+        }
+        if (behaviour.chunkedHugeManifest) {
+          res.writeHead(200, { 'content-type': 'application/vnd.oci.image.manifest.v1+json' });
+          const chunk = Buffer.alloc(64 * 1024, 0x20);
+          for (let i = 0; i < 80; i += 1) res.write(chunk);
+          res.end();
+          return;
+        }
+        const delay = behaviour.manifestBodyDelayMs;
+        if (delay !== undefined) {
+          res.writeHead(200, {
+            'content-type': 'application/vnd.oci.image.manifest.v1+json',
+            'content-length': String(manifest.length),
+          });
+          res.write(manifest.subarray(0, 8));
+          if (Number.isFinite(delay)) setTimeout(() => res.end(manifest.subarray(8)), delay);
           return;
         }
         if (match[3] !== 'latest' && match[3] !== '1' && match[3] !== manifestDigest) {

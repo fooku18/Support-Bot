@@ -12,9 +12,13 @@
  *   ETag, Last-Modified) and the body. Never `WWW-Authenticate`,
  *   `Set-Cookie`, `Location`, a token or an upstream error body: errors get
  *   the proxy's own registry-style JSON. A manifest `HEAD` answers with the
- *   upstream's digest, length and type and no body.
+ *   upstream's digest, length and type and no body. An upstream success with
+ *   a content coding other than `identity` is refused (502) before any
+ *   header goes out; every upstream hop asks for `identity`.
  * - Bounds: manifests up to 4 MiB, blobs up to 16 GiB, a body idle for 60 s
- *   is cut, at most 256 upstream requests at once (then 503).
+ *   is cut, at most 256 upstream requests at once (then 503). An upstream
+ *   response the proxy replaces with its own is not drained: unless it has
+ *   already arrived, it is destroyed.
  * - Logs: one JSON line per request with method, repository, reference,
  *   status, the upstream status, the redirect host, bytes and duration;
  *   never a header value, a query string, a token or an upstream body.
@@ -27,7 +31,13 @@ import { Transform, pipeline } from 'node:stream';
 import { normalizeHost } from '../policy.js';
 import type { RegistryProxyConfig } from './config.js';
 import { route, type Route } from './routes.js';
-import { Upstream, UpstreamError, type UpstreamOptions } from './upstream.js';
+import {
+  discard,
+  identityCoded,
+  Upstream,
+  UpstreamError,
+  type UpstreamOptions,
+} from './upstream.js';
 
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
 const MAX_BLOB_BYTES = 16 * 1024 ** 3;
@@ -59,7 +69,7 @@ export interface RegistryProxyOptions {
   upstreamTimeoutMs?: number;
   bodyIdleMs?: number;
   /** Tests: trust roots, name resolution and port of the upstream connections. */
-  upstream?: Pick<UpstreamOptions, 'ca' | 'lookup' | 'port' | 'now'>;
+  upstream?: Pick<UpstreamOptions, 'ca' | 'lookup' | 'port' | 'now' | 'maxSockets'>;
 }
 
 export interface RegistryProxy {
@@ -159,6 +169,7 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
     try {
       result = await upstream.fetch(
         method,
+        target.kind,
         target.repository,
         pathname,
         headers,
@@ -184,7 +195,7 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
     if (redirectedTo !== null) fields.redirectedTo = redirectedTo;
     if (tokenFetched) fields.tokenFetched = true;
     if (status !== 200 && status !== 206) {
-      response.resume();
+      discard(response);
       if (status === 404)
         answer(
           req,
@@ -207,6 +218,14 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
       }
       return;
     }
+    if (!identityCoded(response)) {
+      // The proxy forwards no Content-Encoding: a coded body would reach the
+      // client as if it were the manifest or blob itself.
+      response.destroy();
+      fields.reason = 'content-coding';
+      answer(req, res, 502, 'UNAVAILABLE', 'the registry answered with a content coding');
+      return;
+    }
     const limit = target.kind === 'manifest' ? MAX_MANIFEST_BYTES : MAX_BLOB_BYTES;
     const out = forwardedHeaders(response);
     if (out['content-length'] !== undefined && Number(out['content-length']) > limit) {
@@ -223,7 +242,7 @@ export function createRegistryProxy(options: RegistryProxyOptions): RegistryProx
     }
     res.writeHead(status, { ...API_VERSION, ...out });
     if (method === 'HEAD') {
-      response.resume();
+      discard(response);
       res.end();
       return;
     }

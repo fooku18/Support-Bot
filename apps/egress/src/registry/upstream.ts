@@ -8,8 +8,17 @@
  *   challenge that names anything else is refused, so the login never goes
  *   to another host. Tokens are cached per repository until shortly before
  *   they expire.
- * - Redirects: followed only to `https://` URLs on the allowed redirect hosts
- *   (default port, no user info), at most three, and never with the token.
+ * - Redirects: blob redirects are followed only to `https://` URLs on the
+ *   allowed redirect hosts (default port, no user info), at most three, and
+ *   never with the token. A manifest redirect is refused before its target
+ *   is contacted.
+ * - Deadline: response headers must arrive within `timeoutMs` of submitting
+ *   a request, the wait for a pooled socket included. The body's time is the
+ *   reader's to bound.
+ * - A response the proxy does not read (an error, a challenge, a redirect)
+ *   is destroyed unless it has already arrived in full, so a stalled body
+ *   never holds a pooled socket.
+ * - Every hop asks for `Accept-Encoding: identity`.
  * - Every upstream connection verifies TLS against the system roots (plus
  *   NODE_EXTRA_CA_CERTS) and dials directly: no proxy from the environment.
  *
@@ -33,7 +42,17 @@ const MAX_CACHED_TOKENS = 1024;
 const USER_AGENT = 'support-agent-registry-proxy';
 
 export type UpstreamFailure =
-  'connect' | 'timeout' | 'token' | 'credentials' | 'challenge' | 'redirect' | 'redirect-limit';
+  | 'connect'
+  | 'timeout'
+  | 'token'
+  | 'credentials'
+  | 'challenge'
+  | 'redirect'
+  | 'redirect-limit'
+  | 'manifest-redirect';
+
+/** What a registry request asks for: only blobs may be redirected. */
+export type UpstreamKind = 'manifest' | 'blob';
 
 /** An upstream failure with a fixed reason; `status` is the upstream's when one answered. */
 export class UpstreamError extends Error {
@@ -51,8 +70,10 @@ export interface UpstreamOptions {
   service: string;
   redirectHosts: ReadonlySet<string>;
   credentialsFile: string;
-  /** Waiting for response headers. */
+  /** From submitting a request to its response headers, socket wait included. */
   timeoutMs: number;
+  /** Pooled sockets per upstream origin (default 64). */
+  maxSockets?: number;
   /** Tests: trust roots instead of the system's. */
   ca?: string | Buffer;
   /** Tests: name resolution. */
@@ -108,7 +129,7 @@ export class Upstream {
   constructor(private readonly options: UpstreamOptions) {
     this.agent = new https.Agent({
       keepAlive: true,
-      maxSockets: 64,
+      maxSockets: options.maxSockets ?? 64,
       ...(options.ca === undefined ? {} : { ca: options.ca }),
     });
     this.now = options.now ?? Date.now;
@@ -124,6 +145,7 @@ export class Upstream {
    */
   async fetch(
     method: 'GET' | 'HEAD',
+    kind: UpstreamKind,
     repository: string,
     pathname: string,
     headers: Record<string, string>,
@@ -141,7 +163,7 @@ export class Upstream {
     );
     if (response.statusCode === 401) {
       const challenge = parseBearerChallenge(response.headers['www-authenticate']);
-      response.resume();
+      discard(response);
       if (
         challenge === null ||
         !sameRealm(challenge.get('realm'), this.options.realm) ||
@@ -162,7 +184,9 @@ export class Upstream {
     let current = url;
     for (let hops = 0; isRedirect(response.statusCode); hops += 1) {
       const location = response.headers.location;
-      response.resume();
+      discard(response);
+      // A manifest is served by the registry itself, with the token: never elsewhere.
+      if (kind !== 'blob') throw new UpstreamError('manifest-redirect', response.statusCode);
       if (hops >= MAX_REDIRECTS) throw new UpstreamError('redirect-limit', response.statusCode);
       const next = this.redirectTarget(location, current);
       if (next === null) throw new UpstreamError('redirect', response.statusCode);
@@ -243,8 +267,12 @@ export class Upstream {
       controller.signal,
     );
     if (response.statusCode !== 200) {
-      response.resume();
+      discard(response);
       throw new UpstreamError('token', response.statusCode);
+    }
+    if (!identityCoded(response)) {
+      discard(response);
+      throw new UpstreamError('token', 200);
     }
     const chunks: Buffer[] = [];
     let size = 0;
@@ -299,6 +327,16 @@ export class Upstream {
     signal: AbortSignal,
   ): Promise<IncomingMessage> {
     return new Promise((resolve, reject) => {
+      // An absolute deadline from submission to the response headers: an idle
+      // timeout neither covers the wait for a pooled socket nor headers that
+      // trickle in a byte at a time.
+      // A request still queued for a socket reports no error on destroy until
+      // it gets one, so the deadline settles the promise itself.
+      const deadline = setTimeout(() => {
+        const timeout = new UpstreamError('timeout');
+        reject(timeout);
+        request.destroy(timeout);
+      }, this.options.timeoutMs);
       const request = https.request(
         {
           protocol: 'https:',
@@ -307,26 +345,45 @@ export class Upstream {
           servername: url.hostname,
           path: `${url.pathname}${url.search}`,
           method,
-          headers: { ...headers, host: url.host, 'user-agent': USER_AGENT },
+          headers: {
+            ...headers,
+            host: url.host,
+            'user-agent': USER_AGENT,
+            'accept-encoding': 'identity',
+          },
           agent: this.agent,
           signal,
           ...(this.options.lookup === undefined ? {} : { lookup: this.options.lookup }),
         },
         (response) => {
-          // The body's idle time is the reader's to bound.
-          request.setTimeout(0);
+          // The body's time is the reader's to bound.
+          clearTimeout(deadline);
           resolve(response);
         },
       );
-      request.setTimeout(this.options.timeoutMs, () =>
-        request.destroy(new UpstreamError('timeout')),
-      );
-      request.on('error', (error) =>
-        reject(error instanceof UpstreamError ? error : new UpstreamError('connect')),
-      );
+      request.on('error', (error) => {
+        clearTimeout(deadline);
+        reject(error instanceof UpstreamError ? error : new UpstreamError('connect'));
+      });
       request.end();
     });
   }
+}
+
+/**
+ * Lets go of a response the proxy does not read. One that has fully arrived
+ * is drained, which returns its socket to the pool; any other is destroyed,
+ * so a body that stalls cannot hold a socket.
+ */
+export function discard(response: IncomingMessage): void {
+  if (response.complete) response.resume();
+  else response.destroy();
+}
+
+/** Whether a response carries no content coding (absent or `identity`). */
+export function identityCoded(response: IncomingMessage): boolean {
+  const coding = response.headers['content-encoding'];
+  return coding === undefined || coding.trim().toLowerCase() === 'identity';
 }
 
 function isRedirect(status: number | undefined): boolean {

@@ -18,6 +18,7 @@
 import { createPrivateKey, type KeyObject, X509Certificate } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import tls from 'node:tls';
 import { isHostName, normalizeHost } from '../policy.js';
 import { parseRepositoryName } from './routes.js';
 
@@ -120,11 +121,19 @@ function readFile(file: string, name: string): Buffer {
 
 /**
  * The leaf for `host`: an exact-name certificate (no wildcard, not the
- * subject's common name) that is valid now, and its matching key.
+ * subject's common name) that is valid now, and its matching key, both in
+ * PEM as the TLS server loads them.
  */
 export function loadLeaf(certFile: string, keyFile: string, host: string, now: Date): Leaf {
   const cert = readFile(certFile, 'REGISTRY_PROXY_TLS_CERT_FILE');
   const key = readFile(keyFile, 'REGISTRY_PROXY_TLS_KEY_FILE');
+  // X509Certificate also takes DER, which the TLS server does not: check
+  // the file the way the server will load it.
+  try {
+    tls.createSecureContext({ cert });
+  } catch {
+    throw new Error('REGISTRY_PROXY_TLS_CERT_FILE: not a PEM certificate');
+  }
   let leaf: X509Certificate;
   try {
     leaf = new X509Certificate(cert);
@@ -150,6 +159,11 @@ export function loadLeaf(certFile: string, keyFile: string, host: string, now: D
     throw new Error('REGISTRY_PROXY_TLS_CERT_FILE: the certificate is not valid yet');
   if (notAfter.getTime() <= now.getTime())
     throw new Error('REGISTRY_PROXY_TLS_CERT_FILE: the certificate has expired');
+  try {
+    tls.createSecureContext({ cert, key });
+  } catch {
+    throw new Error('REGISTRY_PROXY_TLS_KEY_FILE: not usable with REGISTRY_PROXY_TLS_CERT_FILE');
+  }
   return { cert, key, notAfter };
 }
 
@@ -160,7 +174,7 @@ export function leafDaysLeft(leaf: Pick<Leaf, 'notAfter'>, now: Date): number {
 
 /**
  * The pull login for `host` from a Docker config JSON (`auths`, keyed by the
- * host or `https://<host>`, with `auth` or `username` and `password`), read
+ * host, `https://<host>` or `https://<host>/`, with `auth` or `username` and `password`), read
  * on every token request so that a rotated Secret takes effect without a
  * restart. Throws without quoting the file.
  */
@@ -178,10 +192,10 @@ export function readCredentials(
   }
   const auths =
     parsed !== null && typeof parsed === 'object' && 'auths' in parsed ? parsed.auths : null;
+  const keys = [host, `https://${host}`, `https://${host}/`];
   const entry =
     auths !== null && typeof auths === 'object'
-      ? ((auths as Record<string, unknown>)[host] ??
-        (auths as Record<string, unknown>)[`https://${host}`])
+      ? keys.map((key) => (auths as Record<string, unknown>)[key]).find((e) => e !== undefined)
       : undefined;
   if (entry === null || typeof entry !== 'object')
     throw new Error(`${name}: no auths entry for REGISTRY_PROXY_HOST`);
@@ -224,7 +238,11 @@ export function registryProxyConfigFromEnv(
     credentialsFile: absoluteFile(get, 'REGISTRY_PROXY_CREDENTIALS_FILE'),
     port: port(get),
   };
-  if (!/^[\x21-\x7e]{1,255}$/.test(config.service) || config.service.includes('"'))
+  if (
+    !/^[\x21-\x7e]{1,255}$/.test(config.service) ||
+    config.service.includes('"') ||
+    config.service.includes('*')
+  )
     throw new Error('REGISTRY_PROXY_TOKEN_SERVICE: not a service name');
   readCredentials(config.credentialsFile, host);
   const leaf = loadLeaf(

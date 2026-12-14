@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -118,6 +119,11 @@ describe('registryProxyConfigFromEnv', () => {
       { REGISTRY_PROXY_TOKEN_SERVICE: 'two words' },
       'REGISTRY_PROXY_TOKEN_SERVICE: not a service name',
     ],
+    [{ REGISTRY_PROXY_TOKEN_SERVICE: '*' }, 'REGISTRY_PROXY_TOKEN_SERVICE: not a service name'],
+    [
+      { REGISTRY_PROXY_TOKEN_SERVICE: 'container_*' },
+      'REGISTRY_PROXY_TOKEN_SERVICE: not a service name',
+    ],
     [{ REGISTRY_PROXY_REDIRECT_HOSTS: ',' }, 'REGISTRY_PROXY_REDIRECT_HOSTS is required'],
     [
       { REGISTRY_PROXY_REDIRECT_HOSTS: 'storage.example.test,*.example.test' },
@@ -187,6 +193,30 @@ describe('registryProxyConfigFromEnv', () => {
     );
   });
 
+  it('refuses a DER leaf, which the TLS server cannot load, and keeps a PEM chain', () => {
+    const der = path.join(pki.dir, 'proxy.der');
+    execFileSync('openssl', [
+      'x509',
+      '-in',
+      pki.leaf('proxy').cert,
+      '-outform',
+      'der',
+      '-out',
+      der,
+    ]);
+    expect(refusal({ REGISTRY_PROXY_TLS_CERT_FILE: der })).toBe(
+      'REGISTRY_PROXY_TLS_CERT_FILE: not a PEM certificate',
+    );
+    const chain = file(
+      'chain.pem',
+      fs.readFileSync(pki.leaf('proxy').cert, 'utf8') +
+        fs.readFileSync(path.join(pki.dir, 'ca.crt'), 'utf8'),
+    );
+    expect(config({ REGISTRY_PROXY_TLS_CERT_FILE: chain }).leaf.cert.toString()).toContain(
+      'BEGIN CERTIFICATE',
+    );
+  });
+
   it('refuses an expired leaf and one not valid yet', () => {
     const inTwoDays = new Date(Date.now() + 2 * 86_400_000);
     expect(refusal({}, inTwoDays)).toBe(
@@ -239,6 +269,17 @@ describe('readCredentials', () => {
         REGISTRY,
       ),
     ).toEqual({ username: 'u', password: 'p:q' });
+    expect(
+      readCredentials(
+        file(
+          'c.json',
+          JSON.stringify({
+            auths: { [`https://${REGISTRY}/`]: { username: 'v', password: 'w' } },
+          }),
+        ),
+        REGISTRY,
+      ),
+    ).toEqual({ username: 'v', password: 'w' });
   });
 });
 

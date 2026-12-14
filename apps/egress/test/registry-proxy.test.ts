@@ -64,6 +64,8 @@ async function harness(
     prefixes?: string[][];
     maxInFlight?: number;
     bodyIdleMs?: number;
+    upstreamTimeoutMs?: number;
+    maxSockets?: number;
   } = {},
 ): Promise<Harness> {
   const upstream = await syntheticRegistry(pki, {
@@ -92,7 +94,16 @@ async function harness(
     log: (line) => lines.push(line),
     ...(options.maxInFlight === undefined ? {} : { maxInFlight: options.maxInFlight }),
     ...(options.bodyIdleMs === undefined ? {} : { bodyIdleMs: options.bodyIdleMs }),
-    upstream: { ca: pki.ca, lookup: loopback, port: upstream.port, now: () => now.ms },
+    ...(options.upstreamTimeoutMs === undefined
+      ? {}
+      : { upstreamTimeoutMs: options.upstreamTimeoutMs }),
+    upstream: {
+      ca: pki.ca,
+      lookup: loopback,
+      port: upstream.port,
+      now: () => now.ms,
+      ...(options.maxSockets === undefined ? {} : { maxSockets: options.maxSockets }),
+    },
   });
   await new Promise<void>((resolve) => proxy.server.listen(0, '127.0.0.1', resolve));
   cleanup.push(() => proxy.close());
@@ -221,6 +232,7 @@ describe('registry proxy: the pull flow', () => {
         method: 'GET',
         path: `/blobs/${h.upstream.blobDigest}`,
         query: `?${SIGNATURE}`,
+        acceptEncoding: 'identity',
       },
     ]);
 
@@ -277,8 +289,16 @@ describe('registry proxy: the pull flow', () => {
     await call(h, 'GET', '/v2/base/manifests/1');
     expect(h.upstream.issued).toHaveLength(2);
     // Each repository has its own pull-scoped token.
-    await call(h, 'GET', '/v2/team/app/manifests/1');
+    expect((await call(h, 'GET', '/v2/team/app/manifests/1')).status).toBe(200);
     expect(h.upstream.issued).toHaveLength(3);
+    const scopes = h.upstream.seen
+      .filter((s) => s.host === AUTH)
+      .map((s) => new URLSearchParams(s.query).get('scope'));
+    expect(scopes).toEqual([
+      'repository:base:pull',
+      'repository:base:pull',
+      'repository:team/app:pull',
+    ]);
   });
 
   it('takes a rotated login on the next token exchange', async () => {
@@ -406,6 +426,43 @@ describe('registry proxy: refusals', () => {
     expectNoSecrets(JSON.stringify(h.lines), h.upstream);
   });
 
+  it.each(['GET', 'HEAD'])(
+    'refuses a %s manifest redirect before contacting its target',
+    async (method) => {
+      const h = await harness({ behaviour: { manifestRedirect: true } });
+      const answer = await call(h, method, '/v2/base/manifests/1');
+      expect(answer.status).toBe(502);
+      expect(h.upstream.seen.filter((s) => s.host === STORAGE)).toEqual([]);
+      expect(h.upstream.seen.filter((s) => s.host === REGISTRY)).toHaveLength(1);
+      expectCleanHeaders(answer);
+      expectNoSecrets(answer.raw, h.upstream);
+      await expect
+        .poll(() => h.lines.at(-1))
+        .toMatchObject({ reason: 'manifest-redirect', upstreamStatus: 307 });
+    },
+  );
+
+  it('asks every upstream hop for the identity coding', async () => {
+    const h = await harness();
+    expect((await call(h, 'GET', `/v2/base/blobs/${h.upstream.blobDigest}`)).status).toBe(200);
+    expect(h.upstream.seen.map((s) => s.host)).toEqual([AUTH, REGISTRY, STORAGE]);
+    for (const s of h.upstream.seen) expect(s.acceptEncoding, s.host).toBe('identity');
+  });
+
+  it.each(['GET', 'HEAD'])(
+    'refuses a %s of a content-coded manifest before any success header',
+    async (method) => {
+      const h = await harness({ behaviour: { gzipManifest: true } });
+      const answer = await call(h, method, '/v2/base/manifests/1', {
+        headers: { 'accept-encoding': 'gzip' },
+      });
+      expect(answer.status).toBe(502);
+      expect(answer.headers).not.toHaveProperty('docker-content-digest');
+      expect(answer.headers).not.toHaveProperty('content-encoding');
+      await expect.poll(() => h.lines.at(-1)?.reason).toBe('content-coding');
+    },
+  );
+
   it('stops after three redirects', async () => {
     const h = await harness({
       behaviour: { blobLocation: (d) => `https://${STORAGE}/loop/${d}` },
@@ -486,6 +543,68 @@ describe('registry proxy: bounds', () => {
     expect(answer.status).toBe(502);
     await expect.poll(() => h.lines.at(-1)?.reason).toBe('too-large');
   });
+
+  it('cuts a chunked manifest once it passes 4 MiB', async () => {
+    const h = await harness({ behaviour: { chunkedHugeManifest: true } });
+    await expect(call(h, 'GET', '/v2/base/manifests/1')).rejects.toThrow();
+    await expect.poll(() => h.lines.at(-1)).toMatchObject({ reason: 'too-large' });
+    expect(h.lines.at(-1)?.bytes).toBeGreaterThan(4 * 1024 * 1024);
+    expect(h.lines.at(-1)?.bytes).toBeLessThan(5 * 1024 * 1024);
+  });
+
+  it.each([
+    ['a manifest 404', 'manifests', 404, 404],
+    ['a 401 challenge', 'manifests', 401, 200],
+    ['a blob redirect', 'blobs', 307, 200],
+  ] as const)(
+    'lets go of %s whose body stalls, so later pulls get the socket',
+    async (_what, kind, status, expected) => {
+      const h = await harness({ maxSockets: 1 });
+      // A token first, so the stalled answer comes on the pooled registry socket.
+      expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(200);
+      h.upstream.behaviour.stallOnce = { kind, status };
+      const target =
+        kind === 'blobs' ? `/v2/base/blobs/${h.upstream.blobDigest}` : '/v2/base/manifests/1';
+      expect((await call(h, 'GET', target)).status).toBe(expected);
+      for (let i = 0; i < 3; i += 1)
+        expect((await call(h, 'GET', '/v2/base/manifests/1')).status).toBe(200);
+    },
+    4000,
+  );
+
+  it('ends the wait for a pooled socket at the header deadline', async () => {
+    const h = await harness({
+      behaviour: { manifestBodyDelayMs: Infinity },
+      maxSockets: 1,
+      upstreamTimeoutMs: 300,
+      bodyIdleMs: 10_000,
+    });
+    // The first pull holds the only registry socket with a stalled body.
+    const stalled = call(h, 'GET', '/v2/base/manifests/1').catch(() => null);
+    await expect.poll(() => h.upstream.seen.filter((s) => s.host === REGISTRY).length).toBe(1);
+    const started = Date.now();
+    const queued = await call(h, 'GET', '/v2/base/manifests/1');
+    expect(queued.status).toBe(502);
+    expect(Date.now() - started).toBeLessThan(2000);
+    await expect.poll(() => h.lines.some((l) => l.reason === 'timeout')).toBe(true);
+    void stalled;
+  }, 4000);
+
+  it('never cuts a body under way at the header deadline', async () => {
+    const h = await harness({ behaviour: { manifestBodyDelayMs: 800 }, upstreamTimeoutMs: 300 });
+    const answer = await call(h, 'GET', '/v2/base/manifests/1');
+    expect(answer.status).toBe(200);
+    expect(answer.body.equals(h.upstream.manifest)).toBe(true);
+  }, 4000);
+
+  it('ends response headers that trickle in at the deadline', async () => {
+    const h = await harness({ behaviour: { dribbleHeaders: true }, upstreamTimeoutMs: 300 });
+    const started = Date.now();
+    const answer = await call(h, 'GET', '/v2/base/manifests/1');
+    expect(answer.status).toBe(502);
+    expect(Date.now() - started).toBeLessThan(2000);
+    await expect.poll(() => h.lines.at(-1)?.reason).toBe('timeout');
+  }, 4000);
 
   it('cuts a blob body that stalls', async () => {
     const h = await harness({ behaviour: { stallBlob: true }, bodyIdleMs: 200 });

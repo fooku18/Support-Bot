@@ -91,7 +91,8 @@ and logs: [Kubernetes runtime](../../docs/kubernetes-runtime.md#registry-proxy).
 - `src/registry/routes.ts`: methods, paths, references and allowed
   repository prefixes.
 - `src/registry/upstream.ts`: the pull-scoped token exchange, the realm and
-  service check of a challenge, redirects to allowed hosts without the token.
+  service check of a challenge, blob redirects to allowed hosts without the
+  token, the response header deadline.
 - `src/registry/server.ts`: TLS name and authority, the response header
   allowlist, the proxy's own error bodies, bounds and the log line.
 
