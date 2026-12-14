@@ -5,8 +5,10 @@ import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { SKILL_WRITE_BODY_BYTES, SkillError } from './generated/skills.js';
 import {
   ChannelCommands,
+  changesChannel,
   channelToolsUrl,
   FEEDBACK_EXPIRED,
+  FULL_MEMBERS_ONLY,
   type CommandSource,
 } from './channel-commands.js';
 /**
@@ -770,6 +772,13 @@ export function createApp(deps: AppDeps): AdminApp {
         const token = await store.botToken(team);
         if (!channel || !token || !(await slack.isChannelMember(token, channel, actor)))
           throw new HttpError(403, 'You do not currently belong to this channel.');
+        const writes =
+          route === 'open' ||
+          route === 'save' ||
+          (route === 'execute' &&
+            changesChannel(b.text, (await store.installation(team))?.botUserId ?? ''));
+        if (writes && !(await slack.isFullMember(token, team, actor)))
+          throw new HttpError(403, FULL_MEMBERS_ONLY);
       }
       let result: unknown;
       switch (route) {

@@ -78,6 +78,34 @@ export class SlackApi {
     throw new SlackApiError('conversations.members', 'pagination_limit');
   }
 
+  /** Whether `user` is a full member of workspace `team`: no guest, bot, deactivated or outside user. */
+  async isFullMember(token: string, team: string, user: string): Promise<boolean> {
+    if (!/^[UW][A-Z0-9]+$/.test(user)) return false;
+    let body: Record<string, unknown>;
+    try {
+      body = await this.call('users.info', { user }, { bearer: token });
+    } catch (err) {
+      if (err instanceof SlackApiError && err.code === 'user_not_found') return false;
+      throw err;
+    }
+    const info = (body.user ?? {}) as {
+      team_id?: unknown;
+      enterprise_user?: { teams?: unknown };
+      deleted?: unknown;
+      is_bot?: unknown;
+      is_restricted?: unknown;
+      is_ultra_restricted?: unknown;
+    };
+    const teams = info.enterprise_user?.teams;
+    return (
+      (info.team_id === team || (Array.isArray(teams) && teams.includes(team))) &&
+      info.deleted !== true &&
+      info.is_bot !== true &&
+      info.is_restricted !== true &&
+      info.is_ultra_restricted !== true
+    );
+  }
+
   async userByEmail(token: string, email: string): Promise<string | null> {
     let body: Record<string, unknown>;
     try {

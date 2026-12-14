@@ -43,6 +43,15 @@ paired, that the channel is enabled, and that the compiled authorization
 policy lets the requester start a task there. The internal service credential
 authenticates the controller; it does not replace these checks.
 
+`!config` (invocation, opening the form and saving) and the memory writes
+(`remember`, `replace`, `delete`) also need a full member of the installing
+workspace: Slack's `users.info` must name that workspace (or list it among an
+Enterprise Grid user's workspaces) and the user must not be a guest, a bot or
+deactivated. Guests and people from another organization in a shared channel
+get a private refusal; `!help`, `!feedback` and `!memory list` stay open to
+every channel member. If `users.info` fails, the command fails like a failed
+membership check.
+
 ## Thread commands
 
 `!mute`, `!unmute` and `!restart` change one thread. They must stand alone
