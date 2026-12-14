@@ -419,7 +419,10 @@ export class SkillStore {
         teamId,
         channelId,
       );
-      const assignedSet = new Set(assignedRows.map((row) => String(row.skill_id)));
+      const workspaceIds = new Set(workspaceSkills.map((skill) => skill.id));
+      const assignedSet = new Set(
+        assignedRows.map((row) => String(row.skill_id)).filter((id) => workspaceIds.has(id)),
+      );
       const skillIds = [...assignedSet].sort();
       // Deliberately omits `revision` so description/body edits do not cause
       // spurious 409s on open channel forms.

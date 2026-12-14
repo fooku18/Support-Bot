@@ -289,6 +289,7 @@ describe('channel skills', () => {
     expect(await store.skills.listChannelMappings(TEAM)).toEqual([
       { teamId: TEAM, channelId: CHANNEL, skillId: skill.id },
     ]);
+    expect((await store.skills.assignmentView(TEAM, OTHER)).skillIds).toEqual([]);
 
     for (let index = 0; index < 16; index++)
       await store.skills.create('test', TEAM, { ...skillForm(`shared-${index}`), enabled: true });
