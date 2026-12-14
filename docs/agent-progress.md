@@ -54,7 +54,7 @@ corrects a read-only run outside planning and coding the same way, unless the
 [reply decider](thread-replies.md#reply-decider) skips it. A planning or
 coding run, or a channel with automatic replies off, needs the mention. If
 the run finishes before it reads the correction, its answer ends with a line
-that says so; reply again if it still applies. A correction queued before the
+that says so; mention the bot again if it still applies. A correction queued before the
 run asks a question reaches it when it resumes. Once the question is posted,
 an unmentioned reply or `continue <answer>` answers it; a mention answers only
 a pending plan. A correction the run has not read yet

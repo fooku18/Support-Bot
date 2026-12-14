@@ -558,7 +558,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await send('do that again', { type: 'message', thread_ts: '1792940000.000001' });
     expect(postMessage).not.toHaveBeenCalled();
     expect(postEphemeral).toHaveBeenLastCalledWith(
-      expect.objectContaining({ text: 'Mention me to continue in this thread.' }),
+      expect.objectContaining({
+        text: 'Mention me to continue: in this thread I act only on messages that mention me, so it stays free for discussion.',
+      }),
     );
   });
 

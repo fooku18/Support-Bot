@@ -6,7 +6,7 @@ export const correctionText = (text: string) => `${CORRECTION_PREFIX}\n\n${text}
 export const isCorrectionText = (text: string) => text.startsWith(`${CORRECTION_PREFIX}\n\n`);
 
 export const LATE_CORRECTION =
-  'A message you sent while I was working arrived after I finished, so this answer does not include it. Reply again if it still applies.';
+  'A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies.';
 
 export function correctionQueue(carried: string[] = []) {
   let queue: string[] | undefined = [...carried];

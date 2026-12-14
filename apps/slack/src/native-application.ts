@@ -2344,7 +2344,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             decision.request.userId,
             decision.request.rootTs,
             error.code === 'thread_requires_explicit_mention'
-              ? 'Mention me to continue in this thread.'
+              ? 'Mention me to continue: in this thread I act only on messages that mention me, so it stays free for discussion.'
               : undefined,
           );
         return;
