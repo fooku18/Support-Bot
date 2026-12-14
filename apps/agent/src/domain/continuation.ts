@@ -13,5 +13,5 @@ export const CONTINUATION_REFUSED = 'continuation-refused';
 export const MAX_CONTINUATIONS = 3;
 
 export const CONTINUATION_PROMPT =
-  'The assistant was updated while this run was in progress. Continue the task from where you left off.';
+  'The assistant was updated while this run was in progress. Continue the task from where you left off. A tool call that the update stopped did not finish: call it again if the task still needs it. A stopped publish call published nothing and left no unconfirmed publication, so call publish again.';
 export const CONTINUATION_NOTICE = 'I was updated and am continuing.';
