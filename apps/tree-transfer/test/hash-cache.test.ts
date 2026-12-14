@@ -66,13 +66,11 @@ describe('buildTreeManifestAsync with a FileHashCache', () => {
   it('gives the event loop a turn while it walks, with the same manifest', async () => {
     let clock = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => (clock += 20));
-    let walking = true;
     let turned = false;
     setImmediate(() => {
-      turned = walking;
+      turned = true;
     });
     const manifest = await buildTreeManifestAsync(dir, policy);
-    walking = false;
     expect(turned).toBe(true);
     expect(manifest).toEqual(buildTreeManifest(dir, policy));
   });

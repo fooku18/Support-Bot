@@ -528,12 +528,28 @@ export function buildTreeManifest(
   return finishManifest(files, rootLabel, totalBytes);
 }
 
-const WALK_SLICE_MS = 10;
+/**
+ * Gives the event loop a turn after every `sliceMs` of synchronous work, so
+ * a long loop of synchronous file system calls (or of cache hits, which
+ * resolve without I/O) never keeps a timer, such as a request's deadline,
+ * from firing.
+ */
+export class Pacer {
+  private last = performance.now();
+
+  constructor(private readonly sliceMs = 10) {}
+
+  async step(): Promise<void> {
+    if (performance.now() - this.last < this.sliceMs) return;
+    await nextTurn();
+    this.last = performance.now();
+  }
+}
 
 /**
  * `buildTreeManifest` without blocking the event loop: the same
  * walk, entry function, bounds and errors, hashing each file in bounded
- * chunks, and giving the event loop a turn every `WALK_SLICE_MS`. Publication
+ * chunks, and giving the event loop a turn through a `Pacer`. Publication
  * uses it before its network calls, so a large worktree never stalls the
  * runner's other connections.
  */
@@ -548,12 +564,7 @@ export async function buildTreeManifestAsync(
   const buffer = Buffer.alloc(256 * 1024);
   const { hashes } = options;
   const nextHashes = new Map<string, CachedHash>();
-  let sliceStart = performance.now();
-  const pace = async (): Promise<void> => {
-    if (performance.now() - sliceStart < WALK_SLICE_MS) return;
-    await nextTurn();
-    sliceStart = performance.now();
-  };
+  const pacer = new Pacer();
   const walk = async (relative: string): Promise<void> => {
     const current = relative.length === 0 ? rootDir : path.join(rootDir, relative);
     let entries: fs.Dirent[];
@@ -563,7 +574,7 @@ export async function buildTreeManifestAsync(
       throw new TransferError(`directory cannot be read: ${relative.slice(0, 80)}`);
     }
     for (const entry of entries) {
-      await pace();
+      await pacer.step();
       const childRelative = relative.length === 0 ? entry.name : `${relative}/${entry.name}`;
       const action = entryAction(entry, childRelative);
       if (action === 'skip') continue;
@@ -618,7 +629,7 @@ export async function buildTreeManifestAsync(
           if (bytesRead === 0) break;
           read += bytesRead;
           hash.update(buffer.subarray(0, bytesRead));
-          await pace();
+          await pacer.step();
         }
         if (read !== stat.size) throw drifted(childRelative);
         const sha256 = hash.digest('hex');

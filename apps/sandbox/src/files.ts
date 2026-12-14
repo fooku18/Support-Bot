@@ -1,6 +1,8 @@
 import fs from 'node:fs';
-import { setImmediate as nextTurn } from 'node:timers/promises';
+import { Pacer } from '../../tree-transfer/src/transfer.js';
 import type { RunAs } from './identity.js';
+
+export { Pacer };
 
 const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
 /** A directory, opened only if the name is a real directory (never a link). */
@@ -215,23 +217,5 @@ export function readdirIfPresent(dir: string): fs.Dirent[] {
   } catch (err) {
     if (absentError(err)) return [];
     throw err;
-  }
-}
-
-/**
- * Gives the event loop a turn after every `sliceMs` of synchronous work, so
- * a long loop of synchronous file system calls (or of cache hits, which
- * resolve without I/O) never keeps a timer, such as a request's deadline,
- * from firing.
- */
-export class Pacer {
-  private last = performance.now();
-
-  constructor(private readonly sliceMs = 10) {}
-
-  async step(): Promise<void> {
-    if (performance.now() - this.last < this.sliceMs) return;
-    await nextTurn();
-    this.last = performance.now();
   }
 }
