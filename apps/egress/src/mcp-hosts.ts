@@ -1,4 +1,9 @@
-/** A failed admin poll can use a previous list for at most 10 seconds after the last success. */
+/**
+ * A failed admin poll can use a previous list for at most 10 seconds after the
+ * last success. At that deadline the list expires on its own timer, whether or
+ * not a poll is running: it admits nothing and its expiry listeners close every
+ * open tunnel until a fresh list arrives.
+ */
 export const MCP_HOST_REFRESH_MS = 3000;
 const MAX_HOST_AGE_MS = 10000;
 
@@ -35,6 +40,8 @@ export function mcpAdminConfig(env: NodeJS.ProcessEnv) {
 export class McpHosts {
   private hosts = new Map<string, string[]>();
   private validUntil = 0;
+  private expiry?: ReturnType<typeof setTimeout>;
+  private readonly expiryListeners: (() => void)[] = [];
   private pending?: Promise<void>;
   private loaded?: string;
   private failing = false;
@@ -44,6 +51,21 @@ export class McpHosts {
     private readonly now = Date.now,
     private readonly log = (line: Record<string, unknown>) => console.log(JSON.stringify(line)),
   ) {}
+  /** Runs `listener` each time the cached list reaches its deadline without a fresh one. */
+  onExpiry(listener: () => void) {
+    this.expiryListeners.push(listener);
+  }
+  private scheduleExpiry() {
+    clearTimeout(this.expiry);
+    this.expiry = setTimeout(() => this.expire(), Math.max(0, this.validUntil - this.now()));
+    this.expiry.unref?.();
+  }
+  private expire() {
+    this.expiry = undefined;
+    this.hosts = new Map();
+    this.validUntil = 0;
+    for (const listener of this.expiryListeners) listener();
+  }
   private unavailable(reason: string) {
     if (!this.failing) this.log({ event: 'mcp-hosts-unavailable', reason });
     this.failing = true;
@@ -83,6 +105,7 @@ export class McpHosts {
       for (const ids of hosts.values()) ids.sort();
       this.hosts = hosts;
       this.validUntil = started + MAX_HOST_AGE_MS;
+      this.scheduleExpiry();
       const names = [...hosts.keys()].sort();
       const loaded = JSON.stringify([list.enabled, names]);
       if (this.failing || loaded !== this.loaded)

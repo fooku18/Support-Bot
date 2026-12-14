@@ -17,7 +17,7 @@
  */
 
 import { modelEgressHosts, parseModelCatalog } from './generated/model-catalog.js';
-import { type Cidr, cidrContains, parseCidr, parseIpv4 } from './net.js';
+import { type Cidr, cidrContains, parseCidr, parseIpv4, readsAsIpAddress } from './net.js';
 
 export const SLACK_HOSTS = [
   'slack.com',
@@ -69,12 +69,13 @@ export function normalizeHost(host: string): string {
 const HOST_PATTERN =
   /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
-/** A DNS host name with at least two labels; IP literals are not host names. */
+/**
+ * A DNS host name with at least two labels. IP literals, and names a resolver
+ * would read as an IPv4 address (decimal, octal, hex or shortened forms such
+ * as `192.168.1` or `0xc0.0x00.0x02.0x01`), are not host names.
+ */
 export function isHostName(host: string): boolean {
-  if (!HOST_PATTERN.test(host)) return false;
-  if (parseIpv4(host) !== null) return false;
-  const lastLabel = host.slice(host.lastIndexOf('.') + 1);
-  return !/^\d+$/.test(lastLabel);
+  return HOST_PATTERN.test(host) && !readsAsIpAddress(host);
 }
 
 function list(value: string | undefined): string[] {

@@ -140,8 +140,10 @@ service lists (`GET <ADMIN_URL>/internal/mcp-servers` with
 `ADMIN_INTERNAL_TOKEN`, every three seconds), refuses mesh-routed hosts
 (`MCP_MESH_ROUTED_HOSTS`), resolves the host itself, refuses the whole
 connection when any address is private, special or in `MCP_DENY_CIDRS`, and
-dials a validated address on port 443. A list older than ten seconds admits
-nothing; after each poll, tunnels to hosts no longer listed are closed.
+dials a validated address on port 443. After each poll, tunnels to hosts no
+longer listed are closed. Ten seconds after the last successful poll the list
+expires on its own timer, whether or not a poll is still running: every open
+tunnel closes and nothing is admitted until a fresh list arrives.
 
 `MCP_EGRESS_MODE` selects how clients are restricted: unset or `compose`
 binds the one interface in the private `SUPPORT_AGENT_MCP_SUBNET` and admits

@@ -935,7 +935,7 @@ describe('CONNECT proxy, allowlist mode', () => {
       lines,
     } = await allowlistProxy({
       // The gateway resolves to an internal address, like a cluster ingress.
-      resolve: async () => ['10.59.0.10'],
+      resolve: async () => ['10.0.0.10'],
       dial: (address, upstreamPort, timeout) => {
         dialed.push(`${address}:${upstreamPort}`);
         return defaultDial('127.0.0.1', target, timeout);
@@ -950,7 +950,7 @@ describe('CONNECT proxy, allowlist mode', () => {
     expect(await read(client)).toBe('ping');
     client.destroy();
     await closed(client);
-    expect(dialed).toEqual(['10.59.0.10:443']);
+    expect(dialed).toEqual(['10.0.0.10:443']);
     await expect.poll(() => lines.map((l) => l.event)).toEqual(['allowed', 'open', 'tunnel']);
     expect(lines[0]).toEqual({
       event: 'allowed',
@@ -1051,7 +1051,7 @@ describe('CONNECT proxy, allowlist mode', () => {
   it.each([
     ['loopback', ['127.0.0.1']],
     ['IPv6 loopback', ['::1']],
-    ['link-local metadata', ['10.59.0.10', '169.254.169.254']],
+    ['link-local metadata', ['10.0.0.10', '169.254.169.254']],
     ['a mapped metadata address', ['::ffff:169.254.169.254']],
     ['cloud metadata', ['100.100.100.200']],
     ['IPv6 metadata', ['fd00:ec2::254']],
@@ -1093,7 +1093,7 @@ describe('CONNECT proxy, allowlist mode', () => {
       },
     });
     for (const target of [
-      '10.59.0.10:443',
+      '10.0.0.10:443',
       'gateway.example.test?token=opaque-value:443',
       'x%40y:443',
     ]) {
@@ -1107,7 +1107,7 @@ describe('CONNECT proxy, allowlist mode', () => {
     expect(await read(garbage)).toMatch(/^HTTP\/1\.1 400 /);
     expect(resolved).toBe(0);
     expect(lines.map((l) => [l.status, l.reason, l.host ?? null])).toEqual([
-      [403, 'malformed', '10.59.0.10'],
+      [403, 'malformed', '10.0.0.10'],
       [403, 'malformed', null],
       [403, 'malformed', null],
       [400, 'malformed', null],
@@ -1145,7 +1145,7 @@ describe('CONNECT proxy, allowlist mode', () => {
   it('logs no header, credential or tunnelled payload', async () => {
     const target = await echoServer();
     const { port, lines } = await allowlistProxy({
-      resolve: async () => ['10.59.0.10'],
+      resolve: async () => ['10.0.0.10'],
       dial: (_address, _port, timeout) => defaultDial('127.0.0.1', target, timeout),
     });
     const secrets = [
@@ -1189,20 +1189,20 @@ describe('CONNECT proxy, allowlist mode', () => {
       socket.write('CONNECT gateway.example.test:443 HTTP/1.1\r\n\r\n');
       return { socket, answer: await read(socket) };
     };
-    const a = await open('10.58.0.1');
+    const a = await open('10.0.4.1');
     expect(a.answer).toMatch(/^HTTP\/1\.1 200 /);
-    const again = await open('10.58.0.1');
+    const again = await open('10.0.4.1');
     expect(again.answer).toMatch(/^HTTP\/1\.1 503 Service Unavailable \(egress failed /);
     expect(again.answer).toContain('too many open tunnels from this client\n');
-    const b = await open('10.58.0.2');
+    const b = await open('10.0.4.2');
     expect(b.answer).toMatch(/^HTTP\/1\.1 200 /);
-    const c = await open('10.58.0.3');
+    const c = await open('10.0.4.3');
     expect(c.answer).toContain('too many open tunnels in total\n');
     expect(lines.filter((l) => l.event === 'denied').map((l) => [l.status, l.reason])).toEqual([
       [503, 'limit'],
       [503, 'limit-total'],
     ]);
-    expect(p.stats().clients).toEqual({ '10.58.0.1': 1, '10.58.0.2': 1 });
+    expect(p.stats().clients).toEqual({ '10.0.4.1': 1, '10.0.4.2': 1 });
     for (const { socket } of [a, b]) socket.destroy();
   });
 });

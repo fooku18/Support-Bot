@@ -40,6 +40,9 @@ describe('proxiedHost', () => {
       '::1',
     ])
       expect(proxiedHost(host), host).toBe(false);
+    // Loopback means IP literals only, not a DNS name that starts with 127.
+    for (const host of ['127.example.com', '127.0.0.1.example.com'])
+      expect(proxiedHost(host), host).toBe(true);
   });
 });
 

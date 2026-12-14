@@ -266,6 +266,47 @@ describe('EGRESS_MODE=allowlist', () => {
       });
   });
 
+  // Numeric IPv4 forms a resolver or URL parser reads as an address, never as a DNS name.
+  const NUMERIC_HOSTS = [
+    '0xc0.0x00.0x02.0x01', // hex
+    '0xC0.0xA8.0x00.0x01', // hex, upper case
+    '0300.0250.0.1', // octal
+    '3221225985', // a single number
+    '0xc0000201', // a single hex number
+    '192.168.1', // shortened
+    '192.0x01', // shortened, hex
+    '0300.168.0x0.1', // mixed
+    'a.0x', // an empty hex label
+    'a.09', // an invalid octal label
+  ];
+
+  it('refuses numeric IPv4 forms at CONNECT admission', () => {
+    const c = config(ALLOWLIST);
+    if (c.mode !== 'allowlist') throw new Error('unreachable');
+    for (const host of NUMERIC_HOSTS)
+      expect(decideAllowlist(c.policy, host, 443), host).toEqual({
+        allow: false,
+        reason: 'malformed',
+      });
+  });
+
+  it('refuses numeric IPv4 forms in the allowlist and keeps names that only contain digits', () => {
+    for (const host of NUMERIC_HOSTS)
+      expect(() => config({ ...ALLOWLIST, EGRESS_ALLOWED_HOSTS: host }), host).toThrow(
+        /^EGRESS_ALLOWED_HOSTS: .* is not a host name$/,
+      );
+    const c = config({
+      ...ALLOWLIST,
+      EGRESS_ALLOWED_HOSTS: '0x7f.example.test,123.example.test,1password.example',
+    });
+    if (c.mode !== 'allowlist') throw new Error('unreachable');
+    expect([...c.policy.hosts]).toEqual([
+      '0x7f.example.test',
+      '123.example.test',
+      '1password.example',
+    ]);
+  });
+
   it.each([
     [
       { EGRESS_MODE: 'allowlist' },
@@ -280,8 +321,8 @@ describe('EGRESS_MODE=allowlist', () => {
       'EGRESS_ALLOWED_HOSTS: "*.example.test" is not a host name',
     ],
     [
-      { ...ALLOWLIST, EGRESS_ALLOWED_HOSTS: '10.59.0.10' },
-      'EGRESS_ALLOWED_HOSTS: "10.59.0.10" is not a host name',
+      { ...ALLOWLIST, EGRESS_ALLOWED_HOSTS: '10.0.0.10' },
+      'EGRESS_ALLOWED_HOSTS: "10.0.0.10" is not a host name',
     ],
     [
       { ...ALLOWLIST, EGRESS_ALLOWED_HOSTS: 'gateway' },

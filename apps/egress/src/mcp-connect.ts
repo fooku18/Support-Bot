@@ -20,13 +20,18 @@ export interface McpRefusalTarget {
  * listener to the private MCP interface and passes its subnet. `null` admits
  * any client (Kubernetes), where a NetworkPolicy decides who may connect.
  *
+ * When `hosts` reports that its list expired, every open tunnel closes.
+ *
  * A refusal logs one line, `{"event":"mcp-connect-refused","reason":…}`, with
  * the host and port once the host has passed the hostname check; never a
  * URL, header or payload.
  */
 export function mcpConnectServer(
   subnet: Cidr | null,
-  hosts: { require(host: string): readonly string[] | void },
+  hosts: {
+    require(host: string): readonly string[] | void;
+    onExpiry?(listener: () => void): void;
+  },
   policy: ReturnType<typeof mcpDestinationPolicy>,
   log = (reason: string, target: McpRefusalTarget = {}) =>
     console.log(JSON.stringify({ event: 'mcp-connect-refused', reason, ...target })),
@@ -37,6 +42,10 @@ export function mcpConnectServer(
     res.writeHead(405, { allow: 'CONNECT', connection: 'close' }).end();
   });
   server.maxConnections = 128;
+  // An expired list admits no host, so no tunnel may outlive it.
+  hosts.onExpiry?.(() => {
+    for (const client of tunnels.keys()) client.destroy();
+  });
   server.on('connect', async (req, stream, head) => {
     const client = stream as net.Socket;
     let upstream: net.Socket | undefined;

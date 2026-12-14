@@ -9,14 +9,23 @@
  *   to Compose service names (no dot: native-answer, admin, executor,
  *   cli-runtime, web-runtime), Kubernetes Service names (a single label, or a
  *   name under `.svc` or `.cluster.local`) and loopback stay direct.
+ * - `modelFetch`: model gateway, price catalogue and web reader requests.
+ *   They carry credentials and always name an external API, so with a proxy
+ *   configured they always tunnel through it, whatever the host name.
  * - `outboundProxyUrl`: the configured proxy for git's `http.proxy` and the
  *   web runtime's CONNECT page transport.
  *
  */
 
 import { lookup } from 'node:dns';
+import { isIP } from 'node:net';
 import { refusedModelAddress } from '../contracts/model-address.js';
 import { Agent, Dispatcher, ProxyAgent, setGlobalDispatcher } from 'undici';
+
+/** `localhost` and loopback IP literals (127.0.0.0/8, ::1); never a DNS name such as `127.example.com`. */
+function loopbackHost(host: string): boolean {
+  return host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
+}
 
 /**
  * Dotted host names and IP literals leave through the proxy; service names,
@@ -28,7 +37,7 @@ export function proxiedHost(hostname: string): boolean {
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
     .replace(/\.$/, '');
-  if (host === 'localhost' || host === '::1' || host.startsWith('127.')) return false;
+  if (loopbackHost(host)) return false;
   if (/\.(svc|cluster\.local)$/.test(host)) return false;
   return host.includes('.') || host.includes(':');
 }
@@ -82,12 +91,15 @@ export function egressProxyUrlFromEnv(env: NodeJS.ProcessEnv = process.env): str
 }
 
 let configuredProxyUrl: string | undefined;
+let configuredProxy: Dispatcher | undefined;
 
 /** Routes the global fetch through the proxy when a proxy URL is configured. */
 export function configureOutbound(proxyUrl: string | undefined): RoutingDispatcher | undefined {
   configuredProxyUrl = proxyUrl;
+  configuredProxy = undefined;
   if (proxyUrl === undefined) return undefined;
-  const dispatcher = new RoutingDispatcher(new ProxyAgent(proxyUrl), new Agent());
+  configuredProxy = new ProxyAgent(proxyUrl);
+  const dispatcher = new RoutingDispatcher(configuredProxy, new Agent());
   setGlobalDispatcher(dispatcher);
   return dispatcher;
 }
@@ -117,8 +129,12 @@ const modelDispatcher = new Agent({
   },
 });
 
-/** The CONNECT proxy checks its own DNS answers. Direct connections use the checked lookup. */
-export const modelFetch: typeof fetch = (input, init) => {
-  const options = configuredProxyUrl ? init : { ...init, dispatcher: modelDispatcher };
-  return fetch(input, options);
-};
+/**
+ * Model and web reader requests. With a proxy configured they always tunnel
+ * through it, with no service-name or loopback exception, so the egress
+ * allowlist decides every credential-bearing request; the CONNECT proxy
+ * checks its own DNS answers. Without a proxy, connections use the checked
+ * lookup.
+ */
+export const modelFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, dispatcher: configuredProxy ?? modelDispatcher });

@@ -6,7 +6,27 @@
  * web runtime.
  */
 
+import { isIP } from 'node:net';
+
 export type Ipv4 = [number, number, number, number];
+
+/** A label that URL parsers and inet_aton read as a number: decimal, octal or 0x hex. */
+const NUMERIC_LABEL = /^(?:\d+|0x[0-9a-f]*)$/i;
+
+/**
+ * Whether a resolver or URL parser would treat `host` as an IP address rather
+ * than a DNS name: an IP literal, a name whose last label is numeric (as in
+ * `192.168.1`, `0300.0250.0.1` or `0xc0.0x00.0x02.0x01`, which WHATWG URL
+ * canonicalization and inet_aton read as IPv4), or a name that WHATWG URL
+ * parsing rejects or turns into an IP.
+ */
+export function readsAsIpAddress(host: string): boolean {
+  const bare = host.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (isIP(bare)) return true;
+  if (NUMERIC_LABEL.test(bare.slice(bare.lastIndexOf('.') + 1))) return true;
+  const canonical = URL.parse(`http://${bare}/`)?.hostname;
+  return canonical === undefined || isIP(canonical.replace(/^\[|\]$/g, '')) !== 0;
+}
 
 export function parseIpv4(value: string): Ipv4 | null {
   if (!/^[0-9.]+$/.test(value)) return null;

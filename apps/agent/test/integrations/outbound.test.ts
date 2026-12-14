@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
 import {
   RoutingDispatcher,
   configureOutbound,
   egressProxyUrlFromEnv,
   egressProxyUrlProblem,
+  modelFetch,
   outboundProxyUrl,
   proxiedHost,
 } from '../../src/infrastructure/outbound.js';
@@ -57,6 +60,44 @@ describe('proxiedHost', () => {
     // Only the in-cluster suffixes stay direct, not a public name that ends in them.
     for (const host of ['svc.example.com', 'example.local', 'cluster.local.example.com'])
       expect(proxiedHost(host), host).toBe(true);
+    // Loopback means IP literals only, not a DNS name that starts with 127.
+    for (const host of ['127.reader.example.com', '127.0.0.1.example.com', '127.x'])
+      expect(proxiedHost(host), host).toBe(true);
+  });
+});
+
+describe('modelFetch', () => {
+  it('tunnels every model and web reader request through a configured proxy', async () => {
+    // A synthetic CONNECT proxy that records the requested authority and refuses it.
+    const connects: string[] = [];
+    const proxy = createServer((socket) => {
+      socket.once('data', (chunk) => {
+        connects.push(chunk.toString('latin1').split(' ')[1] ?? '');
+        socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+      });
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    try {
+      configureOutbound(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`);
+      for (const url of [
+        // A name the reader validation accepts that starts with 127.
+        'https://127.reader.example.com/v1beta/models',
+        // A configured name under the in-cluster suffix, e.g. an ExternalName Service.
+        'https://gateway.namespace.svc/v1/messages',
+        'https://gateway.namespace.svc.cluster.local/v1/messages',
+        'https://gateway/v1/messages',
+      ])
+        await expect(modelFetch(url, { method: 'POST' }), url).rejects.toThrow();
+      expect(connects).toEqual([
+        '127.reader.example.com:443',
+        'gateway.namespace.svc:443',
+        'gateway.namespace.svc.cluster.local:443',
+        'gateway:443',
+      ]);
+    } finally {
+      proxy.close();
+    }
   });
 });
 

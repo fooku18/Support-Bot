@@ -369,7 +369,7 @@ describe('Kubernetes mode', () => {
       await refresh();
 
       // Validated dialing: a denied answer is refused before any dial.
-      for (ip of ['10.58.0.7', '203.0.113.9', '169.254.169.254'])
+      for (ip of ['10.0.4.7', '203.0.113.9', '169.254.169.254'])
         expect((await open('next.example:443')).status).toBe(
           '403 Endpoint resolves to a denied network',
         );
@@ -429,6 +429,87 @@ describe('Kubernetes mode', () => {
     }
   });
 
+  it('closes every tunnel at the list deadline without waiting for a poll', async () => {
+    // Only the timers are fake: the clock is `now`, advanced together with them.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = 50_000;
+    const advance = (ms: number) => {
+      now += ms;
+      vi.advanceTimersByTime(ms);
+    };
+    const hosts = new McpHosts(
+      mcpEgressConfiguration(k8s).admin,
+      async () =>
+        Response.json({ enabled: true, servers: [{ endpoint: 'https://mcp.example/mcp' }] }),
+      () => now,
+      () => {},
+    );
+    const upstream = net.createServer((socket) => socket.pipe(socket));
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    const refusals: string[] = [];
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const policy = mcpDestinationPolicy({});
+    const proxy = mcpConnectServer(
+      null,
+      hosts,
+      {
+        ...policy,
+        resolve: (host) => policy.resolve(host, async () => [{ address: '1.1.1.1', family: 4 }]),
+      },
+      (reason) => refusals.push(reason),
+      async () => {
+        const socket = net.connect((upstream.address() as net.AddressInfo).port, '127.0.0.1');
+        await once(socket, 'connect');
+        return socket;
+      },
+    );
+    proxy.server.listen(0, '127.0.0.1');
+    await once(proxy.server, 'listening');
+    const open = () =>
+      new Promise<{ status: string; socket: net.Socket }>((ok, failed) => {
+        const req = http.request({
+          host: '127.0.0.1',
+          port: (proxy.server.address() as net.AddressInfo).port,
+          method: 'CONNECT',
+          path: 'mcp.example:443',
+        });
+        req.once('error', failed);
+        req.once('connect', (res, socket) =>
+          ok({ status: `${res.statusCode} ${res.statusMessage}`, socket }),
+        );
+        req.end();
+      });
+    try {
+      await hosts.refresh();
+      const first = await open();
+      expect(first.status).toBe('200 Connection Established');
+      // A successful refresh five seconds in moves the deadline to fifteen seconds.
+      advance(5_000);
+      await hosts.refresh();
+      advance(9_999);
+      expect(first.socket.destroyed).toBe(false);
+      const second = await open();
+      expect(second.status).toBe('200 Connection Established');
+      // No poll runs past this point: the deadline alone closes both tunnels.
+      const closed = Promise.all([once(first.socket, 'close'), once(second.socket, 'close')]);
+      advance(1);
+      await closed;
+      expect((await open()).status).toBe('403 Admin host list unavailable');
+      // A fresh list admits again.
+      await hosts.refresh();
+      const third = await open();
+      expect(third.status).toBe('200 Connection Established');
+      third.socket.destroy();
+      expect(refusals).toEqual(['Admin host list unavailable']);
+    } finally {
+      vi.useRealTimers();
+      logs.mockRestore();
+      proxy.server.close();
+      upstream.close();
+    }
+  });
+
   it('never logs a host that could carry more than a host name', async () => {
     const refusals: McpRefusalTarget[] = [];
     const policy = mcpDestinationPolicy({});
@@ -456,6 +537,22 @@ describe('Kubernetes mode', () => {
       server.close();
     }
     expect(refusals).toEqual([{ port: 443 }, { host: '10.0.0.1', port: 443 }]);
+  });
+});
+
+describe('MCP host names', () => {
+  it('refuses numeric IPv4 forms a resolver reads as an address', () => {
+    const policy = mcpDestinationPolicy({});
+    for (const host of [
+      '0xc0.0x00.0x02.0x01',
+      '0300.0250.0.1',
+      '3221225985',
+      '192.168.1',
+      '1.0x1',
+      'a.0x',
+    ])
+      expect(() => policy.checkHost(host), host).toThrow('Invalid MCP hostname');
+    expect(policy.checkHost('0x7f.example.test')).toBe('0x7f.example.test');
   });
 });
 

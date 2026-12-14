@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { BlockList, isIP } from 'node:net';
-import { isPrivateAddress } from './net.js';
+import { isPrivateAddress, readsAsIpAddress } from './net.js';
 
 // IANA globally-reachable column, with conservative IPv4 protocol and 6to4 exclusions.
 // https://www.iana.org/assignments/iana-ipv4-special-registry/
@@ -83,7 +83,7 @@ export function mcpDestinationPolicy(env: NodeJS.ProcessEnv) {
     const host = normalizeHost(raw);
     if (
       !hostname.test(host) ||
-      isIP(host) ||
+      readsAsIpAddress(host) ||
       /\.(?:localhost|local|internal|localdomain|svc|lan|home|corp|arpa)$/.test(host)
     )
       throw new Error('Invalid MCP hostname');
