@@ -192,7 +192,7 @@ A refusal names the target, in the status line and in the body: `HTTP/1.1 403 Fo
 {"ts":"…","event":"denied","status":403,"source":"sandbox","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
 ```
 
-The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP refusal logs the request's host and port, never its path or query. See [the egress workspace](../apps/egress/README.md#sandbox-mode) for the details.
+The `allowed` line is the policy decision and comes before the tunnel limits, DNS, the address check and the dial; when one of those fails, the same CONNECT also logs a `denied` line (403 `private-address`, 502, 503 or 504). The tunnel's later `open`, `tunnel` and such `denied` lines carry the list too. A plain-HTTP refusal logs the request's host and port, never its path or query. See [the egress workspace](../apps/egress/README.md#sandbox-mode) for the details.
 
 `EGRESS_CONNECT_PASSTHROUGH` sends the tunnels of an allowed host to a fixed upstream instead of the host's own addresses, for the [registry proxy](#registry-proxy): `registry.example.com=registry-proxy.<namespace>.svc.cluster.local:8443`. The host must be on one of the two lists, each host may appear once, the upstream is a host name (a Service name too) or an IPv4 address, and the port is 1–65535; anything else refuses startup, and so does the setting without `EGRESS_MODE=sandbox`. A client's CONNECT still needs port 443. The proxy splices the bytes without terminating TLS. When the upstream does not resolve or answer, the CONNECT fails with 502 (`egress failed … the host is unreachable`); the proxy never dials the host itself instead. The lines of such a tunnel carry `"via":"<upstream>:<port>"`, and the `listening` line lists the mapping.
 
@@ -278,10 +278,14 @@ An allowed host may resolve to a cluster-private address, such as an internal mo
 
 What each allowlist holds:
 
-- `egress-agent`: the host of every model route's base URL (`NATIVE_ANTHROPIC_BASE_URL`, `NATIVE_OPENAI_BASE_URL`, `NATIVE_VERTEX_BASE_URL`) and of `NATIVE_WEB_FETCH_BASE_URL`; the GitLab hosts the agent clones from and publishes to; `oauth2.googleapis.com` only when Vertex runs with service account credentials instead of a gateway.
+- `egress-agent`:
+  - for each model connection the catalogue's routes use, the host of its base URL, or its default host when the base URL is unset: `api.anthropic.com` without `NATIVE_ANTHROPIC_BASE_URL`, `api.openai.com` without `NATIVE_OPENAI_BASE_URL`, and without `NATIVE_VERTEX_BASE_URL` the Vertex host of `NATIVE_VERTEX_LOCATION` (`aiplatform.googleapis.com` for `global`, `<location>-aiplatform.googleapis.com` otherwise). A configured gateway's price catalogue uses the gateway's host;
+  - `oauth2.googleapis.com`, the token endpoint of the Vertex service account credentials, whenever Vertex runs without `NATIVE_VERTEX_BASE_URL` (a Vertex gateway uses an API key instead);
+  - for the web page reader, the host of `NATIVE_WEB_FETCH_BASE_URL`, or `generativelanguage.googleapis.com` when `NATIVE_WEB_FETCH_MODEL` is set without it;
+  - the GitLab hosts the agent clones from and publishes to.
 - `egress-tools`: the hosts of the configured tool instances: `GITLAB_HOSTS`, `api.atlassian.com` (with `ATLASSIAN_SITES`), `mcp.<site>` for each `DATADOG_SITES` entry, `api.cloudflare.com` (with `CLOUDFLARE_HOSTS`), and `slack.com`, `api.optimizely.com` and `api.opsgenie.com` for the Slack, Optimizely and Opsgenie instances. Never the hosts of remote MCP servers or their OAuth endpoints: those go through `mcp-egress`.
 
-Each CONNECT logs one JSON line on stdout, then `open` and `tunnel` lines for an admitted one. No line carries a path, a query, a header, a credential or tunnelled bytes:
+Each CONNECT ends in exactly one terminal JSON line on stdout: `allowed` once the upstream connection is open, then `open` and, when the tunnel ends, `tunnel`; or `denied` when any check fails, the allowlist's or a later one (tunnel limit, DNS, address check, dial). A listed host that then fails logs only `denied`, never `allowed` too; a client that hangs up first logs neither. No line carries a path, a query, a header, a credential or tunnelled bytes:
 
 ```json
 {"ts":"…","event":"listening","mode":"allowlist","port":3128,"statusPort":3129,"maxTunnelsPerClient":256,"maxTunnels":1024,"hosts":["gateway.example.com","gitlab.example.com"]}

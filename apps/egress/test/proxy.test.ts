@@ -1084,6 +1084,51 @@ describe('CONNECT proxy, allowlist mode', () => {
     });
   });
 
+  it.each([
+    [
+      'does not resolve',
+      {
+        resolve: async () => {
+          throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' });
+        },
+      },
+      502,
+      'unresolved',
+    ],
+    ['resolves to nothing', { resolve: async () => [] }, 502, 'unresolved'],
+    [
+      'resolves to a refused address',
+      { resolve: async () => ['169.254.169.254'] },
+      403,
+      'private-address',
+    ],
+    [
+      'does not answer',
+      {
+        resolve: async () => ['10.0.0.10'],
+        dial: async () => {
+          throw new Error('connect ECONNREFUSED');
+        },
+      },
+      502,
+      'upstream',
+    ],
+    ['is over the tunnel limit', { maxTunnels: 0 }, 503, 'limit-total'],
+  ] as const)(
+    'logs one denied line and no allowed line for a matched host that %s',
+    async (_name, overrides, status, reason) => {
+      const { port, proxy: p, lines } = await allowlistProxy(overrides);
+      const client = await connect(port);
+      client.write('CONNECT gateway.example.test:443 HTTP/1.1\r\n\r\n');
+      expect(await read(client)).toMatch(new RegExp(`^HTTP/1\\.1 ${status} `));
+      await closed(client);
+      expect(lines).toEqual([
+        expect.objectContaining({ event: 'denied', status, reason, host: 'gateway.example.test' }),
+      ]);
+      expect(p.stats()).toMatchObject({ tunnels: { allowlist: 0 }, denied: { allowlist: 1 } });
+    },
+  );
+
   it('refuses IP literals and malformed targets, and never logs a host that could carry more', async () => {
     let resolved = 0;
     const { port, lines } = await allowlistProxy({

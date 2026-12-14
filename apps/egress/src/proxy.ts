@@ -28,12 +28,19 @@
  * does not resolve or answer fails the CONNECT with 502: the proxy never
  * falls back to the host's own addresses.
  *
+ * In sandbox mode an admitted host's `allowed` line is its policy decision
+ * only: a later capacity, DNS, address or upstream failure adds a `denied`
+ * line for the same CONNECT.
+ *
  * With an allowlist policy (EGRESS_MODE=allowlist) every client is the source
  * `allowlist` and is treated like a sandbox client: the same tunnel limits,
- * one `allowed` or `denied` line per CONNECT, named refusals, plain HTTP
- * refused, and the same address check (cluster-private addresses such as an
- * internal gateway pass; loopback, link-local and metadata addresses do
- * not). Its lines carry no list and never a passthrough. A malformed target
+ * named refusals, plain HTTP refused, and the same address check
+ * (cluster-private addresses such as an internal gateway pass; loopback,
+ * link-local and metadata addresses do not). Each CONNECT ends in exactly one
+ * terminal line: `allowed` once the upstream connection is open (followed by
+ * `open`), or `denied` when any check fails, the policy's or a later one. A
+ * client that hangs up before then gets neither. Its lines carry no list and
+ * never a passthrough. A malformed target
  * is logged without its host unless the host holds only host-name and
  * address characters, so a CONNECT line cannot put a path, query or payload
  * into the log.
@@ -363,7 +370,11 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       ...('list' in decision ? { list: decision.list as SandboxList } : {}),
       ...(passthrough === undefined ? {} : { via: `${passthrough.host}:${passthrough.port}` }),
     };
-    if (single !== null)
+    // Sandbox mode logs its policy decision here, before the address and
+    // upstream checks; allowlist mode logs `allowed` only once the upstream
+    // is open, so each of its CONNECTs ends in exactly one `allowed` or
+    // `denied` line.
+    if (sandbox !== null)
       log({ event: 'allowed', source, host, port, ...listed, client: clientAddress });
     const limit = overLimit(source, clientAddress);
     if (limit !== null) {
@@ -440,6 +451,7 @@ export function createProxyServer(options: ProxyOptions): ProxyServer {
       }
       opened = true;
       add(stats.tunnels, source, 1);
+      if (allowlist !== null) log({ event: 'allowed', source, host, port, client: clientAddress });
       // Long-lived tunnels (Socket Mode, keep-alive pools) end hours later;
       // the open line makes them visible while they run.
       log({ event: 'open', source, host, port, mode, ...listed });

@@ -62,11 +62,14 @@ the subnet policy above applies unchanged; `allowlist` selects the
   An admitted host that does not resolve or answer gets 502 or 504, named the
   same way as `egress failed`, so upstream failures stay apart from policy
   refusals (403).
-- Each decision logs one JSON line. An admitted CONNECT logs `allowed` with
-  the list that matched; its later `open` and `tunnel` lines (or a 502/504
-  `denied` line) carry the list too. A refusal logs `denied` with the reason
-  (`host`, `port`, `malformed`, `plain-http`) and no list. A plain-HTTP line
-  holds the host and port of the request, never its path or query.
+- Each policy decision logs one JSON line. An admitted CONNECT logs `allowed`
+  with the list that matched, before the tunnel limits, DNS, the address check
+  and the dial; its later `open` and `tunnel` lines carry the list too, and so
+  does a `denied` line (403 `private-address`, 502, 503 or 504) when one of
+  those later checks fails, so such a CONNECT logs both `allowed` and
+  `denied`. A policy refusal logs `denied` with the reason (`host`, `port`,
+  `malformed`, `plain-http`) and no list. A plain-HTTP line holds the host and
+  port of the request, never its path or query.
 
 ```json
 {"ts":"…","event":"allowed","source":"sandbox","host":"registry.npmjs.org","port":443,"list":"build","client":"10.0.4.17"}
@@ -116,16 +119,27 @@ which pods may reach it.
   sandbox mode's, with `the host is not on the egress allowlist` for a host
   outside the list and `too many open tunnels from this client` for the
   per-client limit.
-- Each CONNECT logs one `allowed` or `denied` line with `source: "allowlist"`;
-  an admitted CONNECT then logs `open` and, when it ends, `tunnel` (bytes,
-  duration, why it ended). No line carries a list name, a path, a query, a
-  header or tunnelled bytes. A malformed target's host is logged only when it
-  holds host-name and address characters alone.
+- Each CONNECT ends in exactly one terminal line with `source: "allowlist"`:
+  `allowed` once the upstream connection is open, or `denied` when any check
+  fails, the policy's (403) or a later one (tunnel limit, DNS, address check,
+  dial). Unlike the sandbox mode, a host on the list that then fails logs only
+  `denied`. A client that hangs up before then logs neither. After `allowed`
+  come `open` and, when the tunnel ends, `tunnel` (bytes, duration, why it
+  ended). No line carries a list name, a path, a query, a header or tunnelled
+  bytes. A malformed target's host is logged only when it holds host-name and
+  address characters alone.
 
 ```json
 {"ts":"…","event":"allowed","source":"allowlist","host":"gateway.example.com","port":443,"client":"10.0.4.17"}
 {"ts":"…","event":"denied","status":403,"source":"allowlist","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
 ```
+
+- List every host the caller dials, including the defaults it uses when a
+  base URL is unset, such as `api.anthropic.com`, `api.openai.com`,
+  `aiplatform.googleapis.com` or `<location>-aiplatform.googleapis.com` with
+  `oauth2.googleapis.com`, and `generativelanguage.googleapis.com` for the
+  web page reader. [What each allowlist holds](../../docs/kubernetes-runtime.md#egress-agent-and-egress-tools)
+  has the full list per role.
 
 `admin-cli config-check --offline --role egress` runs the startup rules of
 any mode without listening: `config-check: egress configuration accepted
