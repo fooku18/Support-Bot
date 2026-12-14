@@ -165,6 +165,24 @@ describe('registry config', () => {
     expect(output).toBe('ok\n');
   });
 
+  it('refuses a login file that is not JSON without quoting it', async () => {
+    const h = harness();
+    const mounted = path.join(h.root, 'registry', 'config.json');
+    fs.mkdirSync(path.dirname(mounted));
+    fs.writeFileSync(
+      mounted,
+      '{"auths":{"registry.example.com":{"password":synthetic-password-0123456789}}}',
+    );
+    const failure = await h.start({ settings: { proxy: PROXY } }).then(
+      () => null,
+      (error: unknown) => (error as Error).message,
+    );
+    expect(failure).toContain(`${mounted} is not valid JSON`);
+    expect(failure).not.toContain('synthetic');
+    expect(failure).not.toContain('password');
+    expect(fs.existsSync(path.join(h.workspace, '.home', '.docker', 'config.json'))).toBe(false);
+  });
+
   it('writes the proxies alone when nothing is mounted', async () => {
     const h = harness();
     await h.start({ settings: { proxy: PROXY } });

@@ -122,8 +122,9 @@ function withoutProxiedLogins(
  * the mounted registry configuration, if any, plus the Docker CLI `proxies`
  * section from the proxy settings, so a plain `docker run` or `docker build`
  * gets the proxy too. Rewritten on every start; a copied file that is not
- * JSON stops the start. For the `proxiedHosts`, those with a registry proxy
- * CA installed, the copy keeps no login: the proxy pulls with its own. Logins
+ * a JSON object stops the start, with an error that does not quote it. For
+ * the `proxiedHosts`, those with a registry proxy CA installed, the copy
+ * keeps no login: the proxy pulls with its own. Logins
  * for other registries stay (`filtered`); with none left nothing is copied
  * (`skipped`).
  */
@@ -137,7 +138,14 @@ export function writeDockerConfig(options: {
   let copy: RegistryConfigCopy = 'none';
   let config: Record<string, unknown> = {};
   if (fs.existsSync(options.source)) {
-    const parsed: unknown = JSON.parse(fs.readFileSync(options.source, 'utf8'));
+    const text = fs.readFileSync(options.source, 'utf8');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // The parser's message can quote the file, which holds registry logins.
+      throw new Error(`${options.source} is not valid JSON`);
+    }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error(`${options.source} is not a JSON object`);
     }
