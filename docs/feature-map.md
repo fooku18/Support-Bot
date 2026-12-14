@@ -200,7 +200,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Entry point.** Read the recovery notice in the coding thread after the agent restarts.
 - **Source of truth.** [Sandbox publication](sandbox.md#publication).
 - **Prerequisites.** An admitted publication attempt and a restarted agent with access to the task's retained workspace.
-- **Checks.** T1 reads the journal before a follow-up push and during ready restoration, and checks that a refused or uncertain merge request creation names the task branch and commit on GitLab and that a target that is not a branch refuses before any publication work (`sandbox-publish-outcomes.test.ts`). T3 `application` exercises the one-shot Slack notice after a process restart. T3 `sandbox` checks the same six interruption points against real local Git remotes and a synthetic GitLab API. [Crash fixture](../tests/integration/mastra/publication-crash.ts)
+- **Checks.** T1 reads the journal before a follow-up push and during ready restoration, and checks that a refused or uncertain merge request creation names the task branch and the commit last confirmed on GitLab and that a target that is not a branch refuses before any publication work (`sandbox-publish-outcomes.test.ts`). T3 `application` exercises the one-shot Slack notice after a process restart. T3 `sandbox` checks the same six interruption points against real local Git remotes and a synthetic GitLab API. [Crash fixture](../tests/integration/mastra/publication-crash.ts)
 - **Observable success.** Each project has its own outcome. The notice identifies an unconfirmed push, upload, or MR write and links a known MR.
 - **Boundaries.** When a remote write has no acknowledgement, a person checks GitLab before retrying.
 

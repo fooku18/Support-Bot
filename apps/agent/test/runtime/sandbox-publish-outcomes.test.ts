@@ -189,10 +189,10 @@ describe('the publish tool', () => {
     const refused = (await t.call('publish', publish).catch((err: unknown) => err)) as Error;
     const head = t.head()!;
     expect(head).toMatch(/^[0-9a-f]{40}$/);
-    // The message names what is on GitLab, so the answer can't say nothing was published.
+    // The message names the last commit confirmed on GitLab, so the answer can't say nothing was published.
     expect(refused.message).toMatch(/^task MR creation failed: /);
     expect(refused.message).toContain(
-      `; task branch ${BRANCH} is on GitLab at commit ${head}; no merge request was created`,
+      `; task branch ${BRANCH} was last confirmed on GitLab at commit ${head}; no merge request was created`,
     );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['failed']);
     t.gl.answers.delete('create_merge_request');
@@ -274,7 +274,7 @@ describe('the publish tool', () => {
       /^Publication outcome unconfirmed: task MR creation outcome uncertain: GitLab returned an unreadable merge request/,
     );
     expect((failure as Error).message).toContain(
-      `; task branch ${BRANCH} is on GitLab at commit ${t.head()}; whether a merge request was created is uncertain.`,
+      `; task branch ${BRANCH} was last confirmed on GitLab at commit ${t.head()}; whether a merge request was created is uncertain.`,
     );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
   });
@@ -288,7 +288,7 @@ describe('the publish tool', () => {
     );
     const refused = (await t.call('publish', publish).catch((err: unknown) => err)) as Error;
     expect(refused.message).toBe(
-      `an open MR for the task branch exists without the task marker; operator decision required; task branch ${BRANCH} is on GitLab at commit ${t.head()}`,
+      `an open MR for the task branch exists without the task marker; operator decision required; task branch ${BRANCH} was last confirmed on GitLab at commit ${t.head()}`,
     );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['failed']);
   });
@@ -309,7 +309,7 @@ describe('the publish tool', () => {
       /^Publication outcome unconfirmed: task MR creation outcome uncertain: .*Never publish again in this thread/,
     );
     expect(t.results.at(-1)).toContain(
-      `; task branch ${BRANCH} is on GitLab at commit ${t.head()}; whether a merge request was created is uncertain.`,
+      `; task branch ${BRANCH} was last confirmed on GitLab at commit ${t.head()}; whether a merge request was created is uncertain.`,
     );
     expect(t.gate.receipts.map((r) => r.outcome)).toEqual(['uncertain']);
     t.gl.answers.delete('create_merge_request');

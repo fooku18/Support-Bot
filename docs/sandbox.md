@@ -1060,8 +1060,8 @@ instructions point the model at its `AGENTS.md`, `CLAUDE.md` or
    appears on the task branch meanwhile (GitLab answers the creation with a
    conflict) is updated like a found one, so the tool runtime confirms its
    section is the task's before anything is confirmed. A creation GitLab
-   refuses or leaves uncertain names the task branch and commit that are on
-   GitLab, so the answer never says nothing was published. Its source and target
+   refuses or leaves uncertain names the task branch and the commit last
+   confirmed on GitLab, so the answer never says nothing was published. Its source and target
    are the checkout's project, never a fork. The bot section of its
    description (between `<!-- support-agent:start -->` and
    `<!-- support-agent:end -->`) holds the description, the media's Markdown

@@ -1067,8 +1067,9 @@ async function publishVerifiedTree(
     let target: MrData | null = checked;
     if (target === null) {
       persist({ state: 'mr_outcome_uncertain' });
-      // A failure here leaves the task branch on GitLab (pushed now or by an earlier call).
-      const onGitlab = `task branch ${verified.taskBranch} is on GitLab at commit ${commit}`;
+      // A failure here leaves the task branch on GitLab (pushed now or by an earlier call). A
+      // retry skips the push by its saved head, so the commit is only the last one confirmed.
+      const onGitlab = `task branch ${verified.taskBranch} was last confirmed on GitLab at commit ${commit}`;
       const created = await write(
         options.gitlab,
         validateGitlabOperation('create_merge_request', {

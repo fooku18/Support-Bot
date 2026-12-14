@@ -20,7 +20,11 @@ import {
 import { Observability } from '@mastra/observability';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { cleanupHarnesses, writeTree } from '../../../../sandbox/test/helpers.js';
-import { checkoutDigest, readCheckouts } from '../../../src/domain/publication/checkouts.js';
+import {
+  CheckoutError,
+  checkoutDigest,
+  readCheckouts,
+} from '../../../src/domain/publication/checkouts.js';
 import {
   readGitDependencies,
   recordGitDependency,
@@ -162,6 +166,21 @@ describe('the sandbox session', () => {
     expect(fs.readFileSync(path.join(f.mirrorDir, 'src/util.js'), 'utf8')).toBe(
       'export const x = 1;\n',
     );
+  });
+
+  it('refuses another base for an existing checkout before it acquires a cold sandbox', async () => {
+    const f = await sessionFixture();
+    await f.session().cloneRecord(PROJECT);
+    await f.suspend();
+    const acquires = f.provider.calls.filter((call) => call.startsWith('acquire')).length;
+    const refused = await f
+      .session()
+      .cloneRecord(PROJECT, 'develop')
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(CheckoutError);
+    expect((refused as Error).message).toContain(`already cloned in this run from main`);
+    expect(f.provider.calls.filter((call) => call.startsWith('acquire'))).toHaveLength(acquires);
+    expect(f.uploads()).toBe(1);
   });
 
   it('re-uploads a checkout the resumed sandbox no longer has', async () => {

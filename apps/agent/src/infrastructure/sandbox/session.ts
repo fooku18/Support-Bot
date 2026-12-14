@@ -717,6 +717,8 @@ export class SandboxSession {
     project: unknown,
     ref?: unknown,
   ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
+    // A ref the existing checkout's base refuses is refused before a cold sandbox starts.
+    await this.checkouts.refuseOtherBase(project, ref);
     // Acquired first, so the sandbox's checkouts are compared with the records before this
     // clone adds one: a new record must never make an unrecorded checkout of its slug count.
     await this.ensure();

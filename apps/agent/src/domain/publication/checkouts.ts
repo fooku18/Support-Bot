@@ -631,10 +631,20 @@ export class CheckoutManager {
     return withCheckoutsLock(this.options.paths, () => this.cloneLocked(project, ref));
   }
 
-  private async cloneLocked(
-    project: unknown,
-    ref?: unknown,
-  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
+  /**
+   * Refuses, without cloning, a ref other than the base of the project's
+   * existing checkout: the check `clone` makes first, for a caller that must
+   * not start anything (the sandbox) before a clone it would refuse.
+   */
+  async refuseOtherBase(project: unknown, ref?: unknown): Promise<void> {
+    if (ref === undefined || ref === null || ref === '') return;
+    if (this.list().every((entry) => entry.baseBranch === ref)) return;
+    const data = await this.lookupProject(project);
+    const existing = this.list().find((entry) => entry.projectId === data.id);
+    if (existing !== undefined) this.refuseOtherRef(existing, ref);
+  }
+
+  private async lookupProject(project: unknown): Promise<Record<string, unknown>> {
     const reference = parseProjectRef(project, 'clone_repository');
     const lookup = await hintProjectPaths(
       await this.options.gitlab({ kind: 'get_project', project: reference }),
@@ -645,15 +655,26 @@ export class CheckoutManager {
         `GitLab project ${reference.slice(0, 120)} is not readable: [${lookup.errorCategory ?? 'upstream'}] ${lookup.error ?? 'lookup failed'}`,
       );
     }
-    const data = lookup.data as Record<string, unknown>;
+    return lookup.data as Record<string, unknown>;
+  }
+
+  private refuseOtherRef(existing: CheckoutRecord, ref: unknown): void {
+    if (ref !== undefined && ref !== null && ref !== '' && ref !== existing.baseBranch)
+      throw new CheckoutError(
+        this.options.requireBranchRef === true
+          ? `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`
+          : `${existing.project} is already cloned in this run from ${existing.baseBranch}; one checkout per project, so it was not cloned from ${String(ref).slice(0, 120)}. Omit ref or use ${existing.baseBranch}.`,
+      );
+  }
+
+  private async cloneLocked(
+    project: unknown,
+    ref?: unknown,
+  ): Promise<{ outcome: CommandOutcome; record: CheckoutRecord }> {
+    const data = await this.lookupProject(project);
     const existing = this.list().find((entry) => entry.projectId === data.id);
     if (existing !== undefined) {
-      if (ref !== undefined && ref !== null && ref !== '' && ref !== existing.baseBranch)
-        throw new CheckoutError(
-          this.options.requireBranchRef === true
-            ? `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`
-            : `${existing.project} is already cloned in this run from ${existing.baseBranch}; one checkout per project, so it was not cloned from ${String(ref).slice(0, 120)}. Omit ref or use ${existing.baseBranch}.`,
-        );
+      this.refuseOtherRef(existing, ref);
       return {
         outcome: {
           ok: true,
