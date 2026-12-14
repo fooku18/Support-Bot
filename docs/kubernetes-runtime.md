@@ -46,7 +46,7 @@ Use the published image (or a downstream wrapper image built from it) as the con
 | Workload                | Container args       | Purpose                                                                                                                                 |
 | ----------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Agent Deployment        | `["agent"]`          | Answers and, with the [coding switches](#coding-switches), coding runs. Use one replica and a Recreate rollout for the singleton lease. |
-| Adapter Deployment      | `["adapter"]`        | Defaults to `--process-env`. Run one Slack Socket Mode receiver per app. Use Recreate to avoid overlap.                                 |
+| Adapter Deployment      | `["adapter"]`        | Reads its configuration from the process environment. Run one Slack Socket Mode receiver per app. Use Recreate to avoid overlap.        |
 | Admin Deployment        | `["admin"]`          | Settings service. Mount writable storage at `/var/lib/support-agent-admin` for local state.                                             |
 | Admin Job               | `["admin-cli", ...]` | Pass admin CLI arguments as separate strings.                                                                                           |
 | Provision Job           | `["provision"]`      | Explicit fresh-install hook for database and role creation.                                                                             |

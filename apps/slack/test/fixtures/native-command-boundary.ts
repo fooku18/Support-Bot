@@ -230,7 +230,7 @@ try {
     res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
   });
   const log = fs.openSync(path.join(root, 'adapter.log'), 'a', 0o600);
-  child = spawn(process.execPath, [entrypoint, '--process-env'], {
+  child = spawn(process.execPath, [entrypoint], {
     env: {
       PATH: process.env.PATH,
       HOME: root,

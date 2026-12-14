@@ -1,8 +1,7 @@
 /**
- * Deterministic tests of deploy/docker/admin-backup.sh and its systemd units: a fake
- * `docker` on PATH stands in for the admin container, so no Docker, root or
- * real admin store is touched. Running the units on the VM is the live
- * evidence (docs/production-recovery.md, "Admin store backups").
+ * Deterministic tests of deploy/docker/admin-backup.sh: a fake `docker` on
+ * PATH stands in for the admin container, so no Docker, root or real admin
+ * store is touched.
  */
 import { spawnSync } from 'node:child_process';
 import {
@@ -228,25 +227,5 @@ describe('deploy/docker/admin-backup.sh', () => {
     expect(run(s, ['--reason', 'Bad Label']).stderr).toContain('--reason must be');
     expect(run(s, ['--keep-hours', '0']).stderr).toContain('--keep-hours must be');
     expect(run(s, ['--keep-min', 'x']).stderr).toContain('--keep-min must be');
-  });
-});
-
-describe('admin backup systemd units', () => {
-  const unit = (name: string) => readFileSync(path.join(REPO_ROOT, 'deploy/docker', name), 'utf8');
-
-  it('backs up at shutdown before Docker stops the containers', () => {
-    const shutdown = unit('admin-backup-shutdown@.service');
-    // Units stop in reverse start order: After=docker.service stops first.
-    expect(shutdown).toMatch(/^After=docker\.service$/m);
-    expect(shutdown).toMatch(/^RemainAfterExit=yes$/m);
-    expect(shutdown).toMatch(/^ExecStart=\/bin\/true$/m);
-    expect(shutdown).toMatch(/^ExecStop=.*admin-backup\.sh .*--reason shutdown$/m);
-    expect(shutdown).toMatch(/^WantedBy=multi-user\.target$/m);
-  });
-
-  it("runs the backup script from the timer's service", () => {
-    expect(unit('admin-backup@.service')).toMatch(
-      /^ExecStart=.*admin-backup\.sh .*--reason hourly$/m,
-    );
   });
 });

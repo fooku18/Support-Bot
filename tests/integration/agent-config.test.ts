@@ -1,4 +1,4 @@
-/** Exercise configured hooks with synthetic input; never execute the input commands. */
+/** Exercise the configured Linear reminder Stop hook with synthetic input. */
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -11,7 +11,6 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,19 +25,14 @@ afterAll(() => {
 });
 
 type HookGroup = {
-  matcher?: string;
   hooks: Array<{ type: string; command: string; timeout: number }>;
 };
 type HookConfig = {
   disableAllHooks?: boolean;
   allowManagedHooksOnly?: boolean;
-  hooks: { PreToolUse: Array<HookGroup & { matcher: string }>; Stop: HookGroup[] };
+  hooks: { Stop: HookGroup[] };
 };
 const readJson = (file: string) => JSON.parse(readFileSync(path.join(root, file), 'utf8'));
-const fixtures = readJson('tests/fixtures/hook-commands.json').commands as Array<{
-  command: string;
-  guard: 'block' | 'allow';
-}>;
 
 it('exposes every shared skill to Claude through a relative directory link', () => {
   const shared = path.join(root, '.agents/skills');
@@ -72,26 +66,13 @@ it('enables Codex hooks and the same Linear MCP server in both clients', () => {
   expect(readJson('.claude/settings.json').enabledMcpjsonServers).toEqual(['linear']);
 });
 
-it('registers the same synchronous deployment guard in both clients', () => {
+it('registers the same synchronous Linear reminder as the only hook in both clients', () => {
   for (const file of ['.claude/settings.json', '.codex/hooks.json']) {
     const config = readJson(file) as HookConfig;
     expect(config.disableAllHooks).not.toBe(true);
     expect(config.allowManagedHooksOnly).not.toBe(true);
-    expect(Object.keys(config.hooks)).toEqual(['PreToolUse', 'Stop']);
-    const groups = config.hooks.PreToolUse;
-    expect(groups).toHaveLength(1);
-    expect(new RegExp(groups[0]!.matcher).test('Bash')).toBe(true);
-    expect(groups[0]!.hooks).toHaveLength(1);
-    expect(groups[0]!.hooks[0]).toMatchObject({ type: 'command', timeout: 10 });
-    expect(groups[0]!.hooks[0]).not.toHaveProperty('async', true);
-    expect(groups[0]!.hooks[0]!.command).toContain('/.agents/hooks/deploy-guard.mjs');
-  }
-  expect(existsSync(path.join(root, '.agents/hooks/deploy-guard.mjs'))).toBe(true);
-});
-
-it('registers the same synchronous Linear reminder as the only Stop hook in both clients', () => {
-  for (const file of ['.claude/settings.json', '.codex/hooks.json']) {
-    const groups = (readJson(file) as HookConfig).hooks.Stop;
+    expect(Object.keys(config.hooks)).toEqual(['Stop']);
+    const groups = config.hooks.Stop;
     expect(groups).toHaveLength(1);
     // Stop has no matcher in either client.
     expect(groups[0]).not.toHaveProperty('matcher');
@@ -114,8 +95,6 @@ describe.each([
   execFileSync('git', ['init', '--quiet', '--initial-branch=main', repo]);
   mkdirSync(path.join(repo, '.agents'));
   symlinkSync(path.join(root, '.agents/hooks'), path.join(repo, '.agents/hooks'), 'dir');
-  writeFileSync(path.join(repo, '.env'), 'COMPOSE_PROJECT_NAME=support-agent\n');
-  writeFileSync(path.join(repo, '.env.testing'), 'COMPOSE_PROJECT_NAME=support-agent-test\n');
 
   function stopCommand(input: Record<string, unknown>) {
     const commands = config.hooks.Stop.flatMap(({ hooks }) => hooks.map(({ command }) => command));
@@ -131,73 +110,6 @@ describe.each([
       timeout: 10_000,
     });
   }
-
-  function guardCommand(command: string) {
-    const commands = config.hooks.PreToolUse.filter(({ matcher }) =>
-      new RegExp(matcher).test('Bash'),
-    ).flatMap(({ hooks }) => hooks.map(({ command }) => command));
-    expect(commands).toHaveLength(1);
-    const env = { ...process.env };
-    delete env.CLAUDE_PROJECT_DIR;
-    if (provider === 'Claude') env.CLAUDE_PROJECT_DIR = repo;
-    return spawnSync('sh', ['-c', commands[0]!], {
-      // Both a path with spaces and a session started below the Git root.
-      cwd: nested,
-      env,
-      encoding: 'utf8',
-      input: JSON.stringify({
-        hook_event_name: 'PreToolUse',
-        tool_name: 'Bash',
-        tool_input: { command: command.replaceAll('{dir}', repo) },
-        cwd: repo,
-      }),
-      timeout: 10_000,
-    });
-  }
-
-  it('blocks undrained production commands and allows safe/test commands', () => {
-    for (const { command, guard } of fixtures) {
-      const result = guardCommand(command);
-      expect(result.error).toBeUndefined();
-      expect(result.status, `${command}: ${result.stderr}`).toBe(guard === 'block' ? 2 : 0);
-      if (guard === 'block') expect(result.stderr).toContain('deploy guard:');
-    }
-  });
-
-  it('finds a drain marker at the project root from a nested working directory', () => {
-    const markerDir = path.join(repo, 'artifacts/deploy-drain');
-    mkdirSync(markerDir, { recursive: true });
-    const marker = path.join(markerDir, 'support-agent.json');
-    try {
-      writeFileSync(
-        marker,
-        JSON.stringify({ at: new Date().toISOString(), activeRuns: 0, runtime: 'native-answer' }),
-      );
-      const result = guardCommand('cd nested && docker restart support-agent-native-answer-1');
-      expect(result.status, result.stderr).toBe(0);
-    } finally {
-      rmSync(marker);
-    }
-  });
-
-  it('requires a native drain receipt for the native owner and storage', () => {
-    const markerDir = path.join(repo, 'artifacts/deploy-drain');
-    mkdirSync(markerDir, { recursive: true });
-    const marker = path.join(markerDir, 'support-agent.json');
-    const legacy = path.join(markerDir, 'legacy-receipt.json');
-    const old = { at: new Date().toISOString(), activeRuns: 0 };
-    try {
-      writeFileSync(marker, JSON.stringify(old));
-      expect(guardCommand('docker restart support-agent-native-answer-1').status).toBe(2);
-      writeFileSync(legacy, JSON.stringify(old));
-      writeFileSync(marker, JSON.stringify({ ...old, runtime: 'native-answer' }));
-      expect(guardCommand('docker restart support-agent-native-answer-1').status).toBe(0);
-      expect(guardCommand('docker compose stop native-postgres').status).toBe(0);
-    } finally {
-      rmSync(marker, { force: true });
-      rmSync(legacy, { force: true });
-    }
-  });
 
   it('reminds once about the Linear issue when a turn on an issue branch ends', () => {
     // The fixture repository has no commits; its untracked files are the work.

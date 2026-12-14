@@ -65,7 +65,7 @@ run --entrypoint sh "$image" -ec '
   test "$(support-agent admin-cli sandbox-checks)" = "$(printf "%s\n" /app/apps/admin/dist/cli.js sandbox-checks)"
   if support-agent admin-cli config-check --role bogus 2>/tmp/error; then exit 1; fi
   grep -q "config-check: unknown role" /tmp/error
-  test "$(support-agent adapter)" = "$(printf "%s\n" /app/apps/slack/dist/index.js --process-env)"
+  test "$(support-agent adapter)" = /app/apps/slack/dist/index.js
   if support-agent bogus 2>/tmp/error; then exit 1; fi
   grep -q "Unknown support-agent role" /tmp/error
 '

@@ -381,7 +381,7 @@ export function compose(d, args) {
     d.overrides,
   );
 }
-export function services(d) {
+function services(d) {
   const ids = docker(['ps', '-aq', '--filter', `label=com.docker.compose.project=${d.project}`])
     .trim()
     .split(/\s+/)
@@ -444,7 +444,7 @@ export async function drain(d, waitMs = 90_000) {
   const end = Date.now() + waitMs;
   for (;;) {
     const value = status(d);
-    if (value.idle) return value;
+    if (value.idle) return;
     if (Date.now() >= end) {
       const active = Array.isArray(value.active) ? value.active.length : 'unknown';
       throw new Error(
@@ -453,19 +453,4 @@ export async function drain(d, waitMs = 90_000) {
     }
     await new Promise((r) => setTimeout(r, Math.min(1000, end - Date.now())));
   }
-}
-export function marker(d, value) {
-  const file = path.join(path.dirname(d.envFile), 'artifacts', 'deploy-drain', `${d.project}.json`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(
-    file,
-    JSON.stringify({
-      at: new Date().toISOString(),
-      project: d.project,
-      runtime: 'native-answer',
-      activeRuns: 0,
-      waits: value.waits.length,
-    }),
-    { mode: 0o600 },
-  );
 }

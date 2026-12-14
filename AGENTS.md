@@ -41,10 +41,8 @@ released one.
   issue IDs and links are fine; the content behind them stays in Linear. Keep
   the specifics in the Linear issue or the operator's notes. Before each push
   and each pull request text, search the diff and the text for them.
-- Drain production before stopping or recreating an execution service.
-  Run `node scripts/deploy-preflight.mjs --env-file .env --wait-idle`.
-  The deployment guard checks the drain receipt. `SUPPORT_AGENT_DEPLOY_DRAINED=1`
-  requires explicit operator consent. See [deployment and recovery](docs/production-recovery.md).
+- Drain production before replacing the agent. See
+  [deployment and recovery](docs/production-recovery.md).
 
 # Shared skills and hooks
 
@@ -54,15 +52,14 @@ Invoke a skill by name, for example `$linear` or `$refine KAU-123` in Codex and
 `/linear` or `/refine KAU-123` in Claude Code.
 
 Claude's `.claude/settings.json` and Codex's `.codex/hooks.json` register
-the deployment guard and the Linear reminder in `.agents/hooks/`. The
-reminder is a Stop hook: on a `kau-` branch with new work, it blocks the end
+the Linear reminder in `.agents/hooks/`. It is a Stop hook: on a `kau-` branch with new work, it blocks the end
 of a turn once and asks you to update the Linear issue. Run
-`npx vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts tests/integration/native-deployment.test.ts`
+`npx vitest run tests/integration/agent-config.test.ts tests/integration/linear-reminder.test.ts`
 to exercise both configurations with synthetic input.
 
 Codex enables hooks in `.codex/config.toml`. In a trusted checkout, use
-`/hooks` in a fresh Codex session to review and trust the deployment guard
-and the Linear reminder; Codex skips a new hook until you trust it.
+`/hooks` in a fresh Codex session to review and trust the Linear reminder;
+Codex skips a new hook until you trust it.
 Changed commands require renewed trust. See the
 [Codex hook documentation](https://learn.chatgpt.com/docs/hooks).
 

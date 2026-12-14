@@ -19,10 +19,8 @@
 # mode 0600, DIR mode 0700) and then prunes archives older than --keep-hours
 # (default 72), always keeping the newest --keep-min (default 6). Restore:
 # stop the admin service, extract the archive into ADMIN_STORE_DIR (owner uid
-# 1000), start it; see docs/production-recovery.md.
+# 1000), start it.
 #
-# Run by admin-backup@<instance>.timer (hourly) and at shutdown by
-# admin-backup-shutdown@<instance>.service (before Docker stops the stack).
 # The archive holds credentials encrypted with ADMIN_STORE_KEY; treat it like
 # the credentials. Nothing secret is printed.
 set -euo pipefail

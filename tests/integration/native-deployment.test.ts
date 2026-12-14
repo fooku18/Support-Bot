@@ -137,7 +137,6 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     save,
     run,
     calls,
-    marker: path.join(dir, 'artifacts/deploy-drain/native-test.json'),
   };
 }
 function fakeClock(dir: string) {
@@ -502,13 +501,6 @@ describe('native deployment conversion', () => {
     f.env.SLACK_APP_TOKEN = '';
     f.save();
     expect(deployment(path.join(f.dir, '.env.testing')).socketMode).toBe('off');
-    const preflight = f.run('deploy-preflight.mjs', [
-      '--env-file',
-      path.join(f.dir, '.env.testing'),
-      '--no-docker',
-    ]);
-    expect(preflight.status).toBe(2);
-    expect(preflight.stderr).toContain('test instances only');
   });
 
   it('keeps maintenance and the stub opt-in, the networks internal and egress the only way out', () => {
@@ -624,26 +616,7 @@ describe('native deployment conversion', () => {
     expect(c.services.admin.ports).toHaveLength(1);
     expect(c.services.admin.ports[0]).toMatch(/^127\.0\.0\.1:/);
   });
-  it('validates config without Docker, startup, or a drain marker', () => {
-    const f = fixture(),
-      r = f.run('deploy-preflight.mjs', [
-        '--env-file',
-        path.join(f.dir, '.env.testing'),
-        '--no-docker',
-      ]);
-    expect(r.status, r.stderr).toBe(0);
-    expect(f.calls()).toEqual([]);
-    expect(fs.existsSync(f.marker)).toBe(false);
-  });
   it('runs the agent from the unprivileged native-answer image with only the coding store', () => {
-    const f = fixture();
-    const r = f.run('deploy-preflight.mjs', ['--env-file', path.join(f.dir, '.env.testing')]);
-    expect(r.status, r.stderr).toBe(0);
-    const compose = f.calls().filter((c) => c.args[0] === 'compose');
-    expect(compose.length).toBeGreaterThan(0);
-    expect(compose.every((c) => c.args.includes(path.join(repo, 'deploy/compose.yaml')))).toBe(
-      true,
-    );
     const c = parse(fs.readFileSync('deploy/compose.yaml', 'utf8'));
     const agent = c.services['native-answer'];
     expect(agent.build.target).toBe('native-answer');
@@ -657,26 +630,19 @@ describe('native deployment conversion', () => {
     expect(agent.volumes).toEqual(['native-coding:/var/lib/native-coding']);
     expect(agent.read_only).toBe(true);
   });
-  it.each(['deploy-preflight.mjs', 'test-stack.mjs'])(
-    '%s waits out an in-flight sweep',
-    (script) => {
-      const f = fixture();
-      fs.writeFileSync(
-        path.join(f.dir, 'busy-once.json'),
-        JSON.stringify({ runtime: 'native-answer', idle: false, admitted: 1, waits: [] }),
-      );
-      const args =
-        script === 'test-stack.mjs'
-          ? ['up', '--instance-dir', f.dir]
-          : ['--env-file', path.join(f.dir, '.env.testing')];
-      const result = f.run(script, args, fakeClock(f.dir).clock);
-      expect(result.status, result.stderr).toBe(0);
-      expect(f.calls().filter((call) => call.args.includes('exec')).length).toBeGreaterThan(1);
-    },
-  );
-  it('writes a native drain marker only for authenticated idle status', () => {
+  it('waits out an in-flight sweep', () => {
+    const f = fixture();
+    fs.writeFileSync(
+      path.join(f.dir, 'busy-once.json'),
+      JSON.stringify({ runtime: 'native-answer', idle: false, admitted: 1, waits: [] }),
+    );
+    const result = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir], fakeClock(f.dir).clock);
+    expect(result.status, result.stderr).toBe(0);
+    expect(f.calls().filter((call) => call.args.includes('exec')).length).toBeGreaterThan(1);
+  });
+  it('recreates only after authenticated idle status', () => {
     const f = fixture(),
-      args = ['--env-file', path.join(f.dir, '.env.testing')];
+      args = ['up', '--instance-dir', f.dir];
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),
       JSON.stringify({
@@ -688,13 +654,13 @@ describe('native deployment conversion', () => {
       }),
     );
     const { clock, elapsed } = fakeClock(f.dir);
-    const refused = f.run('deploy-preflight.mjs', args, clock);
+    const refused = f.run('test-stack.mjs', args, clock);
     expect(refused.status, refused.stderr).toBe(2);
     expect(refused.stderr).toContain('admitted=2 active=1');
     expect(f.calls().filter((call) => call.args.includes('exec')).length).toBeGreaterThan(1);
     const { start, end } = JSON.parse(fs.readFileSync(elapsed, 'utf8'));
     expect(end - start).toBeGreaterThanOrEqual(90_000);
-    expect(fs.existsSync(f.marker)).toBe(false);
+    expect(f.calls().some((call) => call.args.includes('native-upgrade'))).toBe(false);
     fs.writeFileSync(
       path.join(f.dir, 'state.json'),
       JSON.stringify({
@@ -704,12 +670,9 @@ describe('native deployment conversion', () => {
         waits: [{ taskKey: 'retained' }],
       }),
     );
-    expect(f.run('deploy-preflight.mjs', args).status).toBe(0);
-    expect(JSON.parse(fs.readFileSync(f.marker, 'utf8'))).toMatchObject({
-      runtime: 'native-answer',
-      activeRuns: 0,
-      waits: 1,
-    });
+    const idle = f.run('test-stack.mjs', args);
+    expect(idle.status, idle.stderr).toBe(0);
+    expect(f.calls().some((call) => call.args.includes('native-upgrade'))).toBe(true);
     expect(
       f
         .calls()

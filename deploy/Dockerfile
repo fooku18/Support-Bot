@@ -10,11 +10,6 @@
 # Node 26.14.0, Debian 12 (bookworm) slim, pinned to the linux/amd64 manifest.
 FROM node:26.14.0-bookworm-slim@sha256:6e51a111eda76beb77c2d4ff863d21727f0a4e11239afd06280c4a00b0b68c3a AS base
 
-# Marks every Support Agent image, prod and test, for deploy/docker/docker-gc.sh,
-# which removes them once they are dangling (untagged). Every target must
-# derive from base to carry it; an image without it is never cleaned.
-LABEL org.support-agent.image=1
-
 # --------------------------------------------------------------------------
 # Shared build stage for the adapter and runner TypeScript packages.
 # --------------------------------------------------------------------------
@@ -269,11 +264,9 @@ ENTRYPOINT ["/usr/local/bin/support-agent"]
 # tini as PID 1, which reaps orphans (Node does not) and passes SIGTERM on.
 # The daemon runs as root inside gVisor to supervise dockerd and runs
 # commands as uid/gid 1000. Ubuntu 24.04 LTS (noble), pinned to the
-# linux/amd64 manifest; Node comes from base. It does not derive from base,
-# so its root stage sets the cleanup label itself.
+# linux/amd64 manifest; Node comes from base.
 # --------------------------------------------------------------------------
 FROM ubuntu:24.04@sha256:b7521181b30c566b297c6b60a0a59124213353c05552c67c76285ffef2866486 AS sandbox-base
-LABEL org.support-agent.image=1
 
 # The sentinel image (apps/sandbox/README.md): a static C binary, packed as a
 # `docker save` archive without Docker.

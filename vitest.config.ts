@@ -14,7 +14,6 @@ export default defineConfig({
       'tests/integration/mastra/native-dependencies.test.ts',
       'tests/integration/mastra/native-tools-upstream.test.ts',
       'tests/integration/admin-backup-script.test.ts',
-      'tests/integration/docker-gc-script.test.ts',
       'tests/integration/publish-images.test.ts',
     ],
     env: { DOCKER_HOST: 'tcp://127.0.0.1:9' },

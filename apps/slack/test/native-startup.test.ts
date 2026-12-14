@@ -15,7 +15,10 @@ let bundle: string;
 
 beforeAll(async () => {
   fs.mkdirSync(root, { recursive: true });
-  fs.symlinkSync(fs.realpathSync(path.join(repo, 'node_modules')), path.join(root, 'node_modules'));
+  fs.symlinkSync(
+    fs.realpathSync(path.join(repo, '../..', 'node_modules')),
+    path.join(root, 'node_modules'),
+  );
   bundle = path.join(root, 'index.mjs');
   await build({
     absWorkingDir: repo,
@@ -31,19 +34,14 @@ beforeAll(async () => {
 
 function start(env: NodeJS.ProcessEnv) {
   return new Promise<{ code: number | string | undefined; stderr: string }>((resolve) => {
-    execFile(
-      process.execPath,
-      [bundle, '--process-env'],
-      { env, timeout: 5000 },
-      (error, stdout, stderr) => {
-        const result = { code: error?.code, stderr };
-        fs.writeFileSync(
-          path.join(root, `${randomUUID()}.json`),
-          JSON.stringify({ ...result, stdout }),
-        );
-        resolve(result);
-      },
-    );
+    execFile(process.execPath, [bundle], { env, timeout: 5000 }, (error, stdout, stderr) => {
+      const result = { code: error?.code, stderr };
+      fs.writeFileSync(
+        path.join(root, `${randomUUID()}.json`),
+        JSON.stringify({ ...result, stdout }),
+      );
+      resolve(result);
+    });
   });
 }
 

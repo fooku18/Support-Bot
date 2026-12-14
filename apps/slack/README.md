@@ -27,9 +27,12 @@ adapter’s `SERVICE_TOKEN`.
 
 ## Run and verify
 
-Use the root workspace lockfile to install dependencies. The Compose `adapter`
-service starts with `--process-env`. For local development, pass the private
-adapter environment file with `npm run dev --workspace @support-agent/slack -- --env <path>`.
+Use the root workspace lockfile to install dependencies. The adapter reads its
+configuration from the process environment only. For local development, let
+Node load the private adapter environment file:
+`npx tsx --env-file=<path> apps/slack/src/index.ts`. Variables already set in
+the shell win over the file, so start from a shell without another instance's
+values.
 
 ```sh
 npm run typecheck --workspace @support-agent/slack
