@@ -32,6 +32,7 @@ export function nativeInputParts(
   };
   if (isNativeTextType(receipt.file.mime)) {
     if (bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) bytes = bytes.subarray(3);
+    if (!bytes.length) throw new Error('native input text is empty');
     // Fail before framework persistence; never replace invalid bytes with U+FFFD.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (text.includes('\0')) throw new Error('native input text must be UTF-8 without NUL');

@@ -242,6 +242,12 @@ describe('answer@2 native durable execution', () => {
         text: 'DATA_FACT_BOM\r\n',
       },
     );
+    const bom = Buffer.from('\uFEFF');
+    expect(() =>
+      nativeInputMessage('Read', [
+        { receipt: { ...receipt, file: { ...receipt.file, bytes: bom.length } }, bytes: bom },
+      ]),
+    ).toThrow('empty');
   });
   it('framework memory supplies follow-up history and isolates both resource and thread', async () => {
     const f = await fixture();

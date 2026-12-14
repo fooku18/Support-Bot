@@ -407,8 +407,10 @@ it('reserves the serialized active tools and output above the deployed 32k allow
   expect(() => request(7500)).toThrow(TripWire);
 });
 
-it('fits a full attachment budget beside the sandbox instructions, a large tool set and the request', async () => {
-  const processor = new ContextBudgetProcessor(DEFAULT_CONTEXT_TOKENS);
+it('fits a full attachment budget beside the sandbox instructions, a large tool set, full repository rules and the request', async () => {
+  const processor = new ContextBudgetProcessor(DEFAULT_CONTEXT_TOKENS, async (max) =>
+    'r'.repeat(max),
+  );
   const state = {};
   const tool = (n: number) => ({
     description: `Tool ${n}`,
@@ -433,5 +435,12 @@ it('fits a full attachment budget beside the sandbox instructions, a large tool 
       ],
     },
   ];
-  expect(processor.processLLMRequest({ state, prompt } as never)).toEqual({});
+  const fitted = (await processor.processLLMRequest({ state, prompt } as never)) as {
+    prompt: Prompt;
+  };
+  expect(
+    fitted.prompt
+      .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+      .some((part) => part.type === 'file'),
+  ).toBe(true);
 });
