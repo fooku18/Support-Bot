@@ -41,8 +41,9 @@ deployment's NetworkPolicy decides what else the pod may reach.
 ### Private registry images
 
 A sandbox pulls private images through the
-[registry proxy](kubernetes-runtime.md#registry-proxy), without any registry
-credential in the pod. Image references stay as the repositories have them:
+[registry proxy](kubernetes-runtime.md#registry-proxy), which holds the pull
+login, so the pod needs no registry credential (see the rollout note below).
+Image references stay as the repositories have them:
 
 1. The deployment mounts the proxy's public CA read-only at
    `/etc/sandbox/certs.d/<registry host>/ca.crt`. On every start, before
@@ -60,6 +61,15 @@ credential in the pod. Image references stay as the repositories have them:
    (below) into the commands' Docker configuration, which then holds only
    the CLI proxy settings. The daemon logs
    `{"event":"registry-trust","caHosts":["<host>"],"registryConfig":"skipped"}`.
+
+`skipped` does not mean the sandbox holds no credential. While the
+deployment still mounts the registry login next to the CA (the transitional
+dual mount of the rollout), the login file stays in the pod: the daemon only
+stops copying it. Logins copied by earlier starts, before the CA was
+mounted, may also survive where a command put them, and they stay valid.
+The sandbox is isolated from the registry credential only once the login
+mount is removed and those old copies are retired, by rotating the login
+that sandboxes received. The next rollout step plans both.
 
 The mount holds one directory per registry host (entries starting with `.`,
 such as a Kubernetes volume's own, are ignored), each with a `ca.crt` of PEM

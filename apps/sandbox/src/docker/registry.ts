@@ -84,7 +84,7 @@ export function installRegistryCas(options: { source: string; target: string }):
  * `docker run` or `docker build` gets the proxy too. Rewritten on every
  * start; a copied file that is not JSON stops the start. The daemon skips
  * the copy whenever a registry proxy CA is installed: the proxy pulls with
- * its own login, and the sandbox holds none.
+ * its own login, and the sandbox needs none.
  */
 export function writeDockerConfig(options: {
   source: string;
