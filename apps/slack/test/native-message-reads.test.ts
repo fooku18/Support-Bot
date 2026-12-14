@@ -860,6 +860,33 @@ describe('channel thread listings', () => {
     expect(none.status).toBe(503);
   });
 
+  it('stops a long scan at the read cap and continues at the first thread left out', async () => {
+    const page = scanPage(10, (i) => `P2 buy-box failures ${i}`);
+    const { channel, historyReads, channelReads } = await setup({
+      historyPages: [page, scanPage(40, (i) => `disk ${i}`)],
+      threads: Object.fromEntries(page.map((m) => [m.ts, [m]])),
+    });
+    const listing = (await (await channel({ hours: 8_760, query: 'buy-box' })).json()) as Listing;
+    expect(channelReads).toHaveLength(15);
+    expect(listing.next).toBe(page[15]!.ts);
+    expect(historyReads).toHaveLength(1);
+  });
+
+  it('fails a listing with words that finds the budget spent before any match', async () => {
+    const many = Array.from({ length: 15 }, (_, i) =>
+      opsgenie(`17929${String(39000 - i * 10).padStart(5, '0')}.000001`, `alert ${i}`, 1),
+    );
+    const spend = await setup({
+      history: many,
+      threads: Object.fromEntries(many.map((m) => [m.ts, [m]])),
+    });
+    await spend.channel();
+    await spend.channel();
+    await adapter!.close();
+    const { channel } = await setup({ history, threads });
+    expect((await channel({ query: 'buy-box' })).status).toBe(503);
+  });
+
   it('serves a run an app started, and fails closed for a lost origin or bad input', async () => {
     const trusted = { userId: 'UOPS', authorBotId: 'BOPS', messageTs: rootTs };
     const { channel } = await setup({

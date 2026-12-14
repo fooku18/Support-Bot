@@ -207,6 +207,11 @@ describe('adapter client', () => {
         'before lies outside the look-back: repeat the hours of the listing that returned it.',
     });
     expect(channel).not.toHaveBeenCalled();
+    channel.mockResolvedValue({ threads: [], omitted: 0, next: null });
+    expect(
+      await listChannelThreads(client, identity, { hours: 8_760, before }, signal()),
+    ).toMatchObject({ ok: true });
+    expect(channel).toHaveBeenCalledOnce();
   });
 
   it('turns a failed or malformed listing into a fixed sentence', async () => {

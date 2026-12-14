@@ -285,7 +285,7 @@ export async function readChannelThreads(
         root.ts === origin.rootTs ||
         (root.thread_ts !== undefined && root.thread_ts !== root.ts) ||
         !ROOT_SUBTYPES.has(root.subtype) ||
-        (rootsOnly && !matches(root))
+        (terms.length > 0 && (rootsOnly || !root.reply_count) && !matches(root))
       )
         continue;
       if (root.reply_count) {
@@ -349,6 +349,7 @@ export async function readChannelThreads(
     };
     return [{ thread, size: Buffer.byteLength(JSON.stringify(thread)) }];
   });
+  if (spent && !threads.length) throw new Error('channel listing budget spent');
   let bytes = 0;
   const kept = new Set<SlackChannelThread>();
   let cutoff: string | null = null;
