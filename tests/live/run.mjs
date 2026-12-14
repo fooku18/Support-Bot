@@ -3496,6 +3496,12 @@ export async function runOne({ root, file, values, skipPassed = false, deps = {}
     // web_fetch needs a page transport: the isolated web runtime or the page reader.
     if (scenario.steps.some((s) => s.webFetch) && !d.webFetch)
       fail('direct_fetch_transport_required');
+    // A video is described only by the Gemini page reader.
+    if (
+      scenario.steps.some((s) => s.attachments?.some((f) => /\.(mp4|mov|webm)$/i.test(f.name))) &&
+      d.webFetch !== 'reader'
+    )
+      fail('video_reader_required');
     if (!values.run) {
       report.outcome = 'configuration_valid_live_not_run';
       return { code: 0, report, output };
