@@ -24,6 +24,8 @@ interface Fake {
   /** Methods answering 429 (with this Retry-After) for their next N calls. */
   rateLimits: Map<string, { remaining: number; retryAfter: string }>;
   botsInfoHold: Promise<void>;
+  /** `users.info` answers by user ID; a missing user is `user_not_found`. */
+  users: Record<string, Record<string, unknown>>;
   close(): Promise<void>;
 }
 
@@ -51,6 +53,12 @@ async function fakeSlack(): Promise<Fake> {
     memberChannels,
     rateLimits,
     botsInfoHold: Promise.resolve(),
+    users: {
+      U0ALICE: { team_id: 'T0TEAM1' },
+      U0GUEST: { team_id: 'T0TEAM1', is_restricted: true },
+      U0OUTSIDER: { team_id: 'T0OTHER' },
+      U0GRID: { team_id: 'T0OTHER', enterprise_user: { teams: ['T0OTHER', 'T0TEAM1'] } },
+    },
     close: async () => undefined,
   };
   const channels: Record<
@@ -120,12 +128,7 @@ async function fakeSlack(): Promise<Fake> {
       return reply({ ok: true, members });
     }
     if (method === 'users.info') {
-      const user = {
-        U0ALICE: { team_id: 'T0TEAM1' },
-        U0GUEST: { team_id: 'T0TEAM1', is_restricted: true },
-        U0OUTSIDER: { team_id: 'T0OTHER' },
-        U0GRID: { team_id: 'T0OTHER', enterprise_user: { teams: ['T0OTHER', 'T0TEAM1'] } },
-      }[params.get('user') ?? ''];
+      const user = fake.users[params.get('user') ?? ''];
       if (user === undefined) return reply({ ok: false, error: 'user_not_found' });
       return reply({ ok: true, user: { id: params.get('user'), ...user } });
     }
@@ -4178,7 +4181,12 @@ describe('admin app', () => {
 
     const configured = await execute('U0ALICE', '!config');
     const { grant } = (await configured.json()) as { grant: string };
-    expect((await command('open', 'U0GUEST', { channelId: 'C0GENERAL', grant })).status).toBe(403);
+    // The same requester's form checks the account again on open and on save.
+    slack.users.U0ALICE = { team_id: 'T0TEAM1', is_restricted: true };
+    const demoted = await command('open', 'U0ALICE', { channelId: 'C0GENERAL', grant });
+    expect(demoted.status).toBe(403);
+    expect(await demoted.json()).toEqual(refusal);
+    slack.users.U0ALICE = { team_id: 'T0TEAM1' };
     const opened = await command('open', 'U0ALICE', { channelId: 'C0GENERAL', grant });
     const { session } = (await opened.json()) as { session: string };
     const save = (userId: string) =>
@@ -4191,8 +4199,10 @@ describe('admin app', () => {
         newThreads: false,
         deadline: Date.now() + 1000,
       });
-    expect((await save('U0GUEST')).status).toBe(403);
+    slack.users.U0ALICE = { team_id: 'T0TEAM1', is_ultra_restricted: true };
+    expect((await save('U0ALICE')).status).toBe(403);
     expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).prompt).toBeNull();
+    slack.users.U0ALICE = { team_id: 'T0TEAM1' };
     expect((await save('U0ALICE')).status).toBe(200);
     expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).prompt).toBe('Answer in English.');
     const notes = await store.all('SELECT entry_json FROM channel_memory');
