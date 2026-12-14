@@ -138,6 +138,10 @@ import {
 } from '../domain/sandbox/plan.js';
 import { renderPlanForImplementer } from '../domain/sandbox/plan-contract.js';
 import {
+  PUBLICATION_UPDATING_REFUSAL,
+  PublicationRefusal,
+} from '../domain/publication/publication-record.js';
+import {
   CONTINUATION_NOTICE,
   CONTINUATION_PROMPT,
   CONTINUATION_REFUSED,
@@ -258,6 +262,7 @@ type ActiveRun = {
   corrections: CorrectionQueue;
   run: IdentityRow;
   preempted?: boolean;
+  streaming?: boolean;
   settled?: boolean;
   publishing?: boolean;
 };
@@ -554,6 +559,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   }
   async function preemptRun(handle: ActiveRun) {
     const { run_id: runId, accepted } = handle.run;
+    while (!handle.streaming && active.get(runId) === handle)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (active.get(runId) !== handle) return;
     handle.preempted = true;
     try {
       await options.pool.query(
@@ -1074,7 +1082,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ...(options.coding?.publish
               ? {
                   publication: publicationGate(r, () => guard('gitlab'), {
-                    updating: () => admissionRefusal() !== null,
+                    clear: async () => {
+                      if (!preemptable(handle)) return;
+                      while (!closing && admissionRefusal() !== null && !signal.signal.aborted)
+                        await new Promise((resolve) => setTimeout(resolve, 250));
+                      if (closing) throw new PublicationRefusal(PUBLICATION_UPDATING_REFUSAL);
+                    },
                     entered: () => {
                       handle.publishing = true;
                     },
@@ -1644,6 +1657,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         await segment.abort('Authorized cancellation');
       };
       if (signal.signal.aborted) await segment.abort('Authorized cancellation');
+      handle.streaming = true;
       started();
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -5048,7 +5062,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     } catch (error) {
       const code = error instanceof CoordinatorError ? error.code : undefined;
       if (code === 'thread_owner_required' || code === 'handoff_cancelled') return;
-      if (!code || code === 'native_agent_closing' || code === 'native_agent_fenced') {
+      if (
+        !code ||
+        code === 'native_agent_closing' ||
+        code === 'native_agent_fenced' ||
+        FIX_BUSY.has(code)
+      ) {
         options.log.warn(
           `native continuation deferred run_id=${cut.run_id} reason=${reason(error)}`,
         );
@@ -5171,7 +5190,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
          JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='plan-handoff'
         WHERE a.created_at BETWEEN $1::timestamptz - interval '6 hours' AND $1::timestamptz
           AND NOT EXISTS (SELECT 1 FROM native_agents.actions x WHERE x.run_id=r.run_id
-                          AND x.action IN ('cancel','${BUDGET_HANDOFF_ACTION.plan}'))
+                          AND x.action IN ('cancel','notice:failure','${BUDGET_HANDOFF_ACTION.plan}'))
           AND NOT EXISTS (SELECT 1 FROM native_agents.requests c
                           WHERE c.task_key=r.task_key AND c.event_id='plan-handoff:' || r.run_id::text)`,
       [createdAt.toISOString()],

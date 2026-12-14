@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { Pool } from 'pg';
 import { expect, it } from 'vitest';
 import { createNativeAgentStorage } from '../../src/infrastructure/storage/agent-storage.js';
+import { PublicationRefusal } from '../../src/domain/publication/publication-record.js';
 
 it('keeps a held task lock connection error from crashing the process', async () => {
   const client = Object.assign(new EventEmitter(), {
@@ -92,7 +93,7 @@ const record = (project: string) => ({
   lastError: null,
 });
 
-const open = { updating: () => false, entered: () => {} };
+const open = { clear: async () => {}, entered: () => {} };
 
 it('publication receipts: none starts while the agent is updating, and one past its receipt is marked entered', async () => {
   const { rows, pool } = publicationsPool();
@@ -100,7 +101,9 @@ it('publication receipts: none starts while the agent is updating, and one past 
   let updating = true;
   const entered: string[] = [];
   const gate = storage.publicationGate(identity('run-1'), async () => {}, {
-    updating: () => updating,
+    clear: async () => {
+      if (updating) throw new PublicationRefusal('updating');
+    },
     entered: () => entered.push(rows.has('run-1\0group/project') ? 'after receipt' : 'before'),
   });
   let sent = false;
@@ -109,7 +112,7 @@ it('publication receipts: none starts while the agent is updating, and one past 
       sent = true;
       return record('group/project');
     }),
-  ).rejects.toThrow(/being updated.*nothing was published/);
+  ).rejects.toThrow(PublicationRefusal);
   expect(sent).toBe(false);
   updating = false;
   await expect(
@@ -118,7 +121,7 @@ it('publication receipts: none starts while the agent is updating, and one past 
       await beforeRemote('attempt-1');
       return record('group/project');
     }),
-  ).rejects.toThrow(/being updated/);
+  ).rejects.toThrow(PublicationRefusal);
   expect(rows.size).toBe(0);
   expect(entered).toEqual([]);
   updating = false;

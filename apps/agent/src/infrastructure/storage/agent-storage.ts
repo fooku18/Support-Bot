@@ -16,7 +16,6 @@ import { routedFrom, type PlanConfirmation } from '../../domain/sandbox/plan.js'
 import {
   isUncertainPublication,
   PUBLICATION_UNCERTAIN_REFUSAL,
-  PUBLICATION_UPDATING_REFUSAL,
   PublicationRefusal,
   type PublicationGate,
 } from '../../domain/publication/publication-record.js';
@@ -507,14 +506,11 @@ export function createNativeAgentStorage(pool: Pool) {
   function publicationGate(
     r: IdentityRow,
     guard: () => Promise<void>,
-    deploy: { updating(): boolean; entered(): void },
+    deploy: { clear(): Promise<void>; entered(): void },
   ): PublicationGate {
-    const refuseWhileUpdating = () => {
-      if (deploy.updating()) throw new PublicationRefusal(PUBLICATION_UPDATING_REFUSAL);
-    };
     return async (project, send) => {
       await guard();
-      refuseWhileUpdating();
+      await deploy.clear();
       if (await hasUncertainPublication(pool, r.task_key))
         throw new PublicationRefusal(PUBLICATION_UNCERTAIN_REFUSAL);
       let admitted = false;
@@ -522,7 +518,7 @@ export function createNativeAgentStorage(pool: Pool) {
       try {
         evidence = await send(async (publicationId) => {
           await guard();
-          refuseWhileUpdating();
+          await deploy.clear();
           deploy.entered();
           const inserted = await pool.query(
             `INSERT INTO native_agents.publications(task_key,run_id,project,outcome,evidence) VALUES($1,$2,$3,'uncertain',$4)

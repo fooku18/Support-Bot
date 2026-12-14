@@ -132,10 +132,14 @@ function anthropicValid(request: ModelRequest) {
   return null;
 }
 
-async function cutRun(cutIn: 'tool' | 'model', how: 'abort' | 'crash') {
+async function cutRun(cutIn: 'tool' | 'model' | 'first', how: 'abort' | 'crash') {
   const h = await harness([
-    { text: 'Step one.', tool: true },
-    { text: 'Step two.', tool: true },
+    ...(cutIn === 'first'
+      ? []
+      : [
+          { text: 'Step one.', tool: true },
+          { text: 'Step two.', tool: true },
+        ]),
     cutIn === 'tool' ? { text: 'Step three.', tool: true } : { text: '', hang: true },
     { text: 'Continued answer.' },
   ]);
@@ -151,7 +155,10 @@ async function cutRun(cutIn: 'tool' | 'model', how: 'abort' | 'crash') {
     ...options,
     abortSignal: controller.signal,
   });
-  const waitFor = cutIn === 'tool' ? () => h.toolCalls.length >= 3 : () => h.requests.length >= 3;
+  const waitFor =
+    cutIn === 'tool'
+      ? () => h.toolCalls.length >= 3
+      : () => h.requests.length >= (cutIn === 'first' ? 1 : 3);
   const consumed = runNativeSegment(segment).catch((e) => ({ error: String(e) }));
   const t0 = Date.now();
   while (!waitFor() && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 20));
@@ -187,6 +194,19 @@ it.each([
     }
     expect(blocks.at(-1)).toBe(`text:${CONTINUATION_PROMPT}`);
     expect(r.text).toBe('Continued answer.');
+  },
+  60000,
+);
+
+it.each(['abort', 'crash'] as const)(
+  'a continuation after a cut during the first model call by %s still sees the request',
+  async (how) => {
+    const r = await cutRun('first', how);
+    expect(r.invalid).toBeNull();
+    expect(r.resumed.flatMap((m) => m.blocks)).toEqual([
+      'text:Do the task.',
+      `text:${CONTINUATION_PROMPT}`,
+    ]);
   },
   60000,
 );

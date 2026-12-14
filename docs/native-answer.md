@@ -510,14 +510,16 @@ runs, channel runs, GitLab mention runs, CI-fix runs, scheduled follow-ups, a
 run whose outcome is already final and a run that recorded a plan handoff.
 They finish within the stop window or get the failure notice as before.
 
+A run that is still preparing is cut once its request is in the conversation.
 A run inside a publication (from its receipt until the publish tool returned)
 is aborted only once the tool returned, so a shutdown turns no publication
-uncertain. While the agent is fenced or shutting down, a new publication is
-refused before its receipt ("the assistant is being updated … nothing was
-published"); the continuation publishes.
+uncertain. While the agent is fenced, a new publication of such a run waits
+before its receipt: it goes on when the fence is released, and the shutdown
+refuses it ("the assistant is being updated … nothing was published") and
+cuts the run; the continuation publishes.
 
-After the restart, the recovery pass (at startup and every 300 seconds, for
-cuts up to six hours old) admits one continuation per cut run that still
+After the restart, the recovery pass (at startup and once more 300 seconds
+later, for cuts up to six hours old) admits one continuation per cut run that still
 owns its thread: a new run of the same requester in the same thread, with
 the event ID `deploy-continue:<cut run>`, the cut run's phase, plan
 confirmation and change target, and a fixed prompt to continue the task. The
@@ -525,7 +527,8 @@ thread gets one line, "I was updated and am continuing.", and the run's
 progress and answer as usual. A redelivery is a duplicate. The requester's
 newer message, `stop` or `cancel` takes the thread first, and then nothing
 is continued. A continuation that cannot be decided yet (storage or settings
-unavailable, the agent fenced) is tried again on the next pass. One that is
+unavailable, the thread or the agent busy, the agent fenced) is tried again on
+the second pass. One that is
 refused for good (the budget, a disabled channel, the limit of three
 continuations per request) records `continuation-refused`, and the cut run
 gets the failure notice with Try again. A process that is killed without the
