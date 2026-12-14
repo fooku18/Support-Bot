@@ -295,25 +295,25 @@ Each CONNECT ends in exactly one terminal JSON line on stdout: `allowed` once th
 {"ts":"…","event":"denied","status":403,"source":"allowlist","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
 ```
 
-To watch refusals, filter `"event":"denied"`. `reason` is `host` (not on the list), `port` (not 443), `malformed` (not a host name; the host is logged only when it holds host-name and address characters alone) or `plain-http` (405), all with status 403 or 405; `private-address` (403) for a refused address; `unresolved` (502, with the resolver's `code`), `upstream` (502 or 504) when an allowed host fails; `limit` or `limit-total` (503) at a tunnel limit. The client gets the target and the reason in the status line and body: `HTTP/1.1 403 Forbidden (egress denied example.org:443)`.
+To watch refusals, filter `"event":"denied"`. `reason` is `host` (not on the list), `port` (not 443), `malformed` (not a host name, 403; a target that does not parse as `host:port` gets 400; the host is logged only when it holds host-name and address characters alone) or `plain-http` (405); `private-address` (403) for a refused address; `unresolved` (502, with the resolver's `code`), `upstream` (502 or 504) when an allowed host fails; `limit` or `limit-total` (503) at a tunnel limit. The client gets the target and the reason in the status line and body: `HTTP/1.1 403 Forbidden (egress denied example.org:443)`.
 
 ### `mcp-egress`
 
 The dedicated listener for remote MCP servers ([MCP egress](../apps/egress/README.md#mcp-egress)):
 
-| Setting                 | Required | Format and default                                                                                                          |
-| ----------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `MCP_EGRESS_MODE`       | yes      | `kubernetes`. Unset or `compose` is the Compose stack's mode, which needs `SUPPORT_AGENT_MCP_SUBNET` and an interface in it |
-| `ADMIN_URL`             | yes      | The settings service's `http(s)` origin, without credentials, path, query or fragment, such as `http://admin:9883`          |
-| `ADMIN_INTERNAL_TOKEN`  | yes      | The settings service's internal token: at least 32 printable ASCII characters. A Secret                                     |
-| `MCP_MESH_ROUTED_HOSTS` | no       | Comma-separated host names or `*.` suffixes the mesh routes; refused before DNS. Keep equal to the CLI runtime's            |
-| `MCP_DENY_CIDRS`        | no       | Comma-separated IPv4 or IPv6 ranges refused in addition to every private and special range. Keep equal to the CLI runtime's |
+| Setting                 | Required | Format and default                                                                                                            |
+| ----------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `MCP_EGRESS_MODE`       | yes      | `kubernetes`. Unset or `compose` is the Compose stack's mode, which needs `SUPPORT_AGENT_MCP_SUBNET` and an interface in it   |
+| `ADMIN_URL`             | yes      | The settings service's `http(s)` origin, without credentials, path, query or fragment, such as `http://admin:9883`; see below |
+| `ADMIN_INTERNAL_TOKEN`  | yes      | The settings service's internal token: at least 32 printable ASCII characters. A Secret                                       |
+| `MCP_MESH_ROUTED_HOSTS` | no       | Comma-separated host names or `*.` suffixes the mesh routes; refused before DNS. Keep equal to the CLI runtime's              |
+| `MCP_DENY_CIDRS`        | no       | Comma-separated IPv4 or IPv6 ranges refused in addition to every private and special range. Keep equal to the CLI runtime's   |
 
 `SUPPORT_AGENT_MCP_SUBNET` refuses startup in the Kubernetes mode; a NetworkPolicy, not the client's address, decides who may connect. Startup and `config-check` refuse with `mcp-egress refused: <reason>`.
 
 The listener binds port 3128 on every interface; the port is fixed. There is no status port: use a `tcpSocket` probe on 3128. It reads the host list every three seconds from `GET <ADMIN_URL>/internal/mcp-servers` with the internal token, the only request that carries it. It admits only listed hosts of enabled MCP settings, resolves the host itself, refuses the whole connection when any answer is private, special, in `MCP_DENY_CIDRS` or the host is mesh-routed, and dials a validated address on port 443. After every poll it closes the open tunnels whose host is no longer listed. Ten seconds after the last successful poll the list expires on its own timer, whether or not a poll is still running: every open tunnel closes and nothing is admitted until a fresh list arrives. A removed or disabled server, or a settings service unreachable for ten seconds, fails closed.
 
-It needs a network path to the settings service, DNS and TCP 443. When the settings service accepts only mesh identities, run `mcp-egress` with the mesh sidecar and exclude outbound port 443 from the sidecar (`traffic.sidecar.istio.io/excludeOutboundPorts: "443"`), so MCP connections go straight to the validated address instead of being rerouted by the mesh. It needs no service account token. Until the sidecar is ready the polls fail and every CONNECT is refused. On SIGTERM it exits at once; clients reconnect through another replica.
+It needs a network path to the settings service, DNS and TCP 443. Every poll sends `ADMIN_INTERNAL_TOKEN`, in cleartext unless the settings service is reached over TLS (`https://`) or an encrypted mesh path: on a network you do not trust, use one of the two. When the settings service accepts only mesh identities, run `mcp-egress` with the mesh sidecar and exclude outbound port 443 from the sidecar (`traffic.sidecar.istio.io/excludeOutboundPorts: "443"`), so MCP connections go straight to the validated address instead of being rerouted by the mesh. That exclusion also takes an `https://…:443` `ADMIN_URL` out of the mesh, so keep `ADMIN_URL` on the settings Service's own port inside the mesh, such as `http://admin:9883`. It needs no service account token. Until the sidecar is ready the polls fail and every CONNECT is refused. On SIGTERM it exits at once; clients reconnect through another replica.
 
 Log lines (JSON, stdout; the container runtime adds the time):
 
@@ -329,7 +329,7 @@ Log lines (JSON, stdout; the container runtime adds the time):
 
 ### External calls and their route
 
-With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes through the proxy for every dotted host name and IP literal. A single-label name (`admin`, `cli-runtime`), a name under `.svc` or `.cluster.local`, and loopback stay direct, so address internal services by a Service name. Calls over `node:http(s)` and PostgreSQL never use the proxy.
+With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes through the proxy for every dotted host name and IP literal. A single-label name (`admin`, `cli-runtime`), a name under `.svc` or `.cluster.local`, and loopback stay direct, so address internal services by a Service name. The exceptions are credential-bearing requests: `modelFetch` (model routes, price catalog, web page reader) and `toolFetch` (the CLI runtime's tool calls and readiness probes, and `admin-cli gitlab-probe`) always go through the proxy, also for a `.svc` or `.cluster.local` name, a single label or loopback, so the proxy's host, port and address policy decides each one. Calls over `node:http(s)` and PostgreSQL never use the proxy.
 
 | Role        | Call                                                                                                                        | Client                                                        | Route          |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | -------------- |
@@ -337,13 +337,13 @@ With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes thro
 | agent       | The gateway's price catalog (`/model/info`)                                                                                 | `modelFetch`                                                  | `egress-agent` |
 | agent       | The web page reader (`NATIVE_WEB_FETCH_BASE_URL`)                                                                           | `modelFetch`                                                  | `egress-agent` |
 | agent       | The Vertex token endpoint, only with service account credentials                                                            | global `fetch`                                                | `egress-agent` |
-| agent       | Git clone, fetch, `ls-remote` and push to GitLab, and `admin-cli gitlab-probe`                                              | `git` with `http.proxy`; `fetch`                              | `egress-agent` |
+| agent       | Git clone, fetch, `ls-remote` and push to GitLab, and `admin-cli gitlab-probe`                                              | `git` with `http.proxy`; `toolFetch`                          | `egress-agent` |
 | agent       | The settings service, the adapter, the CLI runtime, the Code Mode worker                                                    | `fetch`, `undici` to a Service name                           | direct         |
 | agent       | PostgreSQL                                                                                                                  | `pg`                                                          | direct         |
 | agent       | The Kubernetes API (`KUBERNETES_SERVICE_HOST`)                                                                              | `node:https`                                                  | direct         |
 | agent       | Sandbox daemons (pod addresses)                                                                                             | `node:http(s)`                                                | direct         |
 | agent       | Tracing                                                                                                                     | none in the application; the mesh sidecar reports to the node | direct         |
-| cli-runtime | GitLab, Atlassian, Datadog (`mcp.<site>`), Cloudflare, Slack, Optimizely and Opsgenie tool calls and their readiness probes | global `fetch`                                                | `egress-tools` |
+| cli-runtime | GitLab, Atlassian, Datadog (`mcp.<site>`), Cloudflare, Slack, Optimizely and Opsgenie tool calls and their readiness probes | `toolFetch`                                                   | `egress-tools` |
 | cli-runtime | Remote MCP servers                                                                                                          | a per-endpoint `ProxyAgent` (`MCP_EGRESS_PROXY_URL`)          | `mcp-egress`   |
 | cli-runtime | The settings service (tool instances, credentials, MCP configuration)                                                       | `fetch` to a Service name; a direct dispatcher for MCP        | direct         |
 
