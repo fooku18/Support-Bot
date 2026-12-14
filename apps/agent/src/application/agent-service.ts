@@ -1657,7 +1657,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         signal.abort();
         await segment.abort('Authorized cancellation');
       };
-      if (signal.signal.aborted) await segment.abort('Authorized cancellation');
+      if (signal.signal.aborted) await handle.abort();
       handle.streaming = true;
       started();
       clearTimeout(timer);
