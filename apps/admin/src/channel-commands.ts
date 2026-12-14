@@ -69,6 +69,13 @@ export interface Receipt {
   lease: string;
   committedAt: number;
 }
+export const FULL_MEMBERS_ONLY =
+  'Only full members of this workspace can change my settings and memory here. Mention me with your question as usual.';
+/** Whether `text` is a command that changes channel settings or memory. */
+export function changesChannel(text: unknown, botUserId: string): boolean {
+  const kind = typeof text === 'string' ? classifyChannelCommand(text, botUserId)?.kind : undefined;
+  return kind === 'configure' || kind === 'remember' || kind === 'replace' || kind === 'delete';
+}
 export function channelToolsUrl(publicUrl: string, team: string, channel: string): string {
   return `${publicUrl}/workspaces/${team}/channels/${channel}/tools`;
 }

@@ -24,6 +24,8 @@ interface Fake {
   /** Methods answering 429 (with this Retry-After) for their next N calls. */
   rateLimits: Map<string, { remaining: number; retryAfter: string }>;
   botsInfoHold: Promise<void>;
+  /** `users.info` answers by user ID; a missing user is `user_not_found`. */
+  users: Record<string, Record<string, unknown>>;
   close(): Promise<void>;
 }
 
@@ -51,6 +53,12 @@ async function fakeSlack(): Promise<Fake> {
     memberChannels,
     rateLimits,
     botsInfoHold: Promise.resolve(),
+    users: {
+      U0ALICE: { team_id: 'T0TEAM1' },
+      U0GUEST: { team_id: 'T0TEAM1', is_restricted: true },
+      U0OUTSIDER: { team_id: 'T0OTHER' },
+      U0GRID: { team_id: 'T0OTHER', enterprise_user: { teams: ['T0OTHER', 'T0TEAM1'] } },
+    },
     close: async () => undefined,
   };
   const channels: Record<
@@ -114,8 +122,15 @@ async function fakeSlack(): Promise<Fake> {
       });
     }
     if (method === 'conversations.members') {
-      const members = memberChannels.has(params.get('channel') ?? '') ? ['U0ALICE'] : [];
+      const members = memberChannels.has(params.get('channel') ?? '')
+        ? ['U0ALICE', 'U0GUEST', 'U0OUTSIDER', 'U0GRID', 'U0GONE']
+        : [];
       return reply({ ok: true, members });
+    }
+    if (method === 'users.info') {
+      const user = fake.users[params.get('user') ?? ''];
+      if (user === undefined) return reply({ ok: false, error: 'user_not_found' });
+      return reply({ ok: true, user: { id: params.get('user'), ...user } });
     }
     if (method === 'bots.info') {
       await fake.botsInfoHold;
@@ -4122,6 +4137,76 @@ describe('admin app', () => {
     } finally {
       slack.memberChannels.add('C0GENERAL');
     }
+  });
+
+  it('lets only full members of the workspace change channel settings and memory', async () => {
+    await pair();
+    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+    let ts = Math.floor(Date.now() / 1000) + 5;
+    const command = (route: string, userId: string, body: Record<string, unknown>) =>
+      fetch(`${base}/internal/channel-commands/${route}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${INTERNAL}`,
+          'x-support-agent-adapter-token': ADAPTER,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ teamId: 'T0TEAM1', userId, ...body }),
+      });
+    const execute = (userId: string, text: string) =>
+      command('execute', userId, {
+        channelId: 'C0GENERAL',
+        messageTs: `${ts++}.000100`,
+        text: `<@U0BOTUSER> ${text}`,
+      });
+    const refusal = {
+      error:
+        'Only full members of this workspace can change my settings and memory here. Mention me with your question as usual.',
+    };
+    for (const user of ['U0GUEST', 'U0OUTSIDER', 'U0GONE'])
+      for (const text of [
+        '!config',
+        '!memory remember a note',
+        '!memory replace #1 x',
+        '!memory delete #1',
+      ]) {
+        const refused = await execute(user, text);
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toEqual(refusal);
+      }
+    for (const text of ['!help', '!feedback', '!memory list'])
+      expect((await execute('U0GUEST', text)).status).toBe(200);
+    const grid = await execute('U0GRID', '!memory remember from a sibling workspace');
+    expect(grid.status).toBe(200);
+
+    const configured = await execute('U0ALICE', '!config');
+    const { grant } = (await configured.json()) as { grant: string };
+    // The same requester's form checks the account again on open and on save.
+    slack.users.U0ALICE = { team_id: 'T0TEAM1', is_restricted: true };
+    const demoted = await command('open', 'U0ALICE', { channelId: 'C0GENERAL', grant });
+    expect(demoted.status).toBe(403);
+    expect(await demoted.json()).toEqual(refusal);
+    slack.users.U0ALICE = { team_id: 'T0TEAM1' };
+    const opened = await command('open', 'U0ALICE', { channelId: 'C0GENERAL', grant });
+    const { session } = (await opened.json()) as { session: string };
+    const save = (userId: string) =>
+      command('save', userId, {
+        session,
+        model: null,
+        part1: 'Answer in English.',
+        part2: '',
+        autoReplies: true,
+        newThreads: false,
+        deadline: Date.now() + 1000,
+      });
+    slack.users.U0ALICE = { team_id: 'T0TEAM1', is_ultra_restricted: true };
+    expect((await save('U0ALICE')).status).toBe(403);
+    expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).prompt).toBeNull();
+    slack.users.U0ALICE = { team_id: 'T0TEAM1' };
+    expect((await save('U0ALICE')).status).toBe(200);
+    expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).prompt).toBe('Answer in English.');
+    const notes = await store.all('SELECT entry_json FROM channel_memory');
+    expect(notes).toHaveLength(1);
   });
 
   it('refuses a written feedback delete from a single sign-on member with 401', async () => {
