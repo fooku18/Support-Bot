@@ -32,7 +32,6 @@
  */
 import { compareTarget, sameTargetProof } from '../../domain/publication/target-comparison.js';
 import { workspacePaths } from '../../infrastructure/storage/workspace-paths.js';
-import { isExpectedGitlabValue } from '../../integrations/gitlab/gitlab-redaction.js';
 import { publicationFooter } from '../../integrations/gitlab/mr-bot-section.js';
 import {
   freezeRequirements,
@@ -857,47 +856,34 @@ export class CiWatchPoller {
     requiredMarker?: string,
   ) {
     const marker = `[task:${workspaceId}]`;
-    const webUrl = (iid: unknown) =>
-      `https://${intent.host}/${intent.canonicalPath}/-/merge_requests/${String(iid)}`;
-    // A branch name or URL the runtime redacted (it looks like a secret)
-    // matches as what the redaction makes of the expected value.
     const matches = (row: Record<string, unknown>) =>
       row.project_id === intent.projectId &&
       row.source_project_id === intent.projectId &&
       row.target_project_id === intent.projectId &&
-      isExpectedGitlabValue(row.source_branch, intent.taskBranch) &&
-      isExpectedGitlabValue(row.target_branch, intent.targetBranch) &&
+      row.source_branch === intent.taskBranch &&
+      row.target_branch === intent.targetBranch &&
       Number.isSafeInteger(row.iid) &&
       (!requiredMarker ||
         (row.description_truncated === true
           ? row.publication_footer
           : publicationFooter(row.description)) === `${workspaceId}:${requiredMarker}`) &&
-      isExpectedGitlabValue(row.web_url, webUrl(row.iid)) &&
+      row.web_url ===
+        `https://${intent.host}/${intent.canonicalPath}/-/merge_requests/${row.iid}` &&
       (intent.mrIid !== null
         ? row.iid === intent.mrIid
         : (typeof row.description === 'string' && row.description.includes(marker)) ||
           row.description_truncated === true);
-    // The merge request goes on with the publication's own values.
-    const own = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
-      row && {
-        ...row,
-        source_branch: intent.taskBranch,
-        target_branch: intent.targetBranch,
-        web_url: webUrl(row.iid),
-      };
     if (intent.mrIid === null) {
-      return own(
-        await this.recoveryRow(
-          intent,
-          'list_merge_requests',
-          {
-            search: marker,
-            state: 'all',
-            source_branch: intent.taskBranch,
-            target_branch: intent.targetBranch,
-          },
-          matches,
-        ),
+      return this.recoveryRow(
+        intent,
+        'list_merge_requests',
+        {
+          search: marker,
+          state: 'all',
+          source_branch: intent.taskBranch,
+          target_branch: intent.targetBranch,
+        },
+        matches,
       );
     }
     const result = await this.read(intent, 'get_merge_request', {
@@ -905,7 +891,7 @@ export class CiWatchPoller {
     });
     if (result.ok || result.errorCategory !== 'not_found') {
       const row = dataOf<Record<string, unknown>>(result, 'task merge request');
-      if (matches(row)) return own(row);
+      if (matches(row)) return row;
     }
     return undefined;
   }

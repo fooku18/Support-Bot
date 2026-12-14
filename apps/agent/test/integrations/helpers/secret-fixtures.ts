@@ -198,6 +198,57 @@ export const SECRET_CASES: ReadonlyArray<{
     secret: 'assign',
     expected: expected!,
   })),
+  // A shell word is the whole value: quoted and unquoted parts together, escapes kept in it.
+  ...[
+    ['ANSI-C quotes, job token', "JOB_TOKEN=$'fake assign'", "JOB_TOKEN=$'[redacted]'", 'assign'],
+    ['escaped space, token', 'PRIVATE_TOKEN=one\\ two', 'PRIVATE_TOKEN=[redacted]', 'two'],
+    ['escaped ampersand', 'JOB_TOKEN=fake\\&still-secret', 'JOB_TOKEN=[redacted]', 'still-secret'],
+    ['leading comma', 'DB_PASSWORD=,fake', 'DB_PASSWORD=[redacted]', 'fake'],
+    ['leading bracket', 'DB_PASSWORD=]fake', 'DB_PASSWORD=[redacted]', 'fake'],
+    ['comma inside', 'DB_PASSWORD=foo,bar', 'DB_PASSWORD=[redacted]', 'bar'],
+    [
+      'empty single quotes, then text',
+      "DB_PASSWORD=''fake-entire-value",
+      'DB_PASSWORD=[redacted]',
+      'fake-entire-value',
+    ],
+    [
+      'empty double quotes, then text',
+      'DB_PASSWORD=""fake-suffix',
+      'DB_PASSWORD=[redacted]',
+      'fake-suffix',
+    ],
+    ['adjacent parts', `DB_PASSWORD='fa'part"two"end`, 'DB_PASSWORD=[redacted]', 'part'],
+    [
+      'unclosed quote, to the end of the line',
+      "DB_PASSWORD='fake unclosed\nnext line",
+      'DB_PASSWORD=[redacted]\nnext line',
+      'unclosed',
+    ],
+    [
+      'query value',
+      'GET /api?job_token=fake-q&page=2',
+      'GET /api?job_token=[redacted]&page=2',
+      'fake-q',
+    ],
+    [
+      'double-encoded escaped quote',
+      String.raw`{\"SERVICE_TOKEN\": \"fake\\\"assign\", \"n\": 1}`,
+      String.raw`{\"SERVICE_TOKEN\": \"[redacted]\", \"n\": 1}`,
+      'assign',
+    ],
+    [
+      'authorization, double-encoded escaped quote',
+      String.raw`{\"Authorization\": \"Token fake\\\"assign\", \"n\": 1}`,
+      String.raw`{\"Authorization\": \"[redacted]\", \"n\": 1}`,
+      'assign',
+    ],
+  ].map(([label, text, expected, secret]) => ({
+    label: `shell word, ${label!}`,
+    text: text!,
+    secret: secret!,
+    expected: expected!,
+  })),
 ];
 
 /** Text the redaction must leave as it is. */
@@ -220,4 +271,8 @@ export const BENIGN_CASES: readonly string[] = [
   'Set DEPLOY_TOKEN in the CI settings.',
   `${dashes}BEGIN PUBLIC KEY${dashes}\nFAKEPUBLICKEY\n${dashes}END PUBLIC KEY${dashes}`,
   'Use the token from the vault; never paste it.',
+  // A header without a value never takes the next line.
+  'Authorization:\nnext-line-value',
+  'PRIVATE-TOKEN:\nnext-line-value',
+  'proxy-authorization: \t\nnext-line-value',
 ];

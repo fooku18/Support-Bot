@@ -36,7 +36,8 @@ was cut at its bound or is malformed, it is withheld with the reason,
 because a JSON escape (`\u0041uthorization`) would hide a secret from the
 text rules; any other failure body is redacted as text. A withheld answer
 keeps its status, HTTP status and `truncated` flag, so a smaller-page retry
-still works. A job trace stays text.
+still works. A job trace stays text. The identity fields of an answer skip
+the pattern rules ([below](#identity-fields)).
 
 The redaction replaces with `[redacted]`:
 
@@ -48,34 +49,51 @@ The redaction replaces with `[redacted]`:
   `xoxr-`, `xapp-`), and `sk-`, `ATP`, `ddpat_` and `ddsat_` keys;
 - `Basic` and `Bearer` credentials, the rest of an `Authorization:` or
   `Proxy-Authorization:` line (or its quoted value, as in
-  `{"Authorization": "..."}`), `Private-Token`, `Job-Token` and
-  `Deploy-Token` values after `:` or `=`, bare or quoted (also as a JSON
-  key), and the values of `token=`, `access_token=`, `private_token=`,
+  `{"Authorization": "..."}`; a header with nothing after the colon on its
+  line stays), `Private-Token`, `Job-Token` and `Deploy-Token` values after
+  `:` or `=`, bare or quoted (also as a JSON key), and in a URL query (after
+  `?` or `&`) the values of `token=`, `access_token=`, `private_token=`,
   `auth_token=`, `refresh_token=` and `job_token=`;
+- in a JSON answer, a string value whose key names a header or an
+  assignment the text rules cover (`Authorization`, `Proxy-Authorization`,
+  `Private-Token`, `Job-Token`, `Deploy-Token`, `*_token`, `*_secret`,
+  `*_password`, any case), whole: the answer's parsed strings are redacted
+  one at a time, so `{"DB_PASSWORD": "x"}` holds no `=` or `:` for the text
+  rules to see;
 - the user and password in a URL (`https://user:password@host`, also with
   an empty user name, `https://:password@host`);
 - the value assigned to a name ending in `_SECRET`, `_PASSWORD` or `_TOKEN`
-  with `=` or `:=`, bare, quoted (`"..."`, `'...'`, shell `$'...'`) or with
-  escaped quotes (`\"...\"`, JSON inside a JSON string), and with `:` when
-  the value is quoted (YAML, JSON). A backslash-escaped character stays part
-  of a bare value. An empty value, `$NAME`, `${...}`, `$(...)` and the
-  masking markers `[redacted]` and `[MASKED]` stay, and so does a bare value
-  after `==` or `===` (a comparison). A value that starts with `=`, such as
-  `"=x"`, is redacted. A quoted value without its closing quote stays.
+  with `=` or `:=`, and with `:` when the value is quoted (YAML, JSON). After
+  `=` the value is the whole shell word: quoted and unquoted parts next to
+  each other are one value (`'a'b"c"`, `""x`), a backslash escapes the next
+  character (`one\ two`, `x\&y`), `${...}` and `$(...)` are one part, and
+  the word ends at unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`, or
+  at the quote the whole assignment sits in (`"NAME=x"`). After `:` the
+  value is one quoted string (`"..."`, `'...'`, or `\"...\"`, JSON inside a
+  JSON string). A quote that doesn't close on its line takes the rest of the
+  line. A value that is one quoted part keeps its quotes around
+  `[redacted]`. An empty value, `$NAME`, `${...}`, `$(...)` and the masking
+  markers `[redacted]` and `[MASKED]` stay, also in one pair of quotes, and
+  so does a value after `==` or `===` (a comparison). A value that starts
+  with `=` inside quotes, such as `"=x"`, is redacted.
 
-A private key block (`-----BEGIN ... PRIVATE KEY-----` to its `END` line)
-becomes `[private key withheld]`. A block without an `END` line is withheld
-to the end of the text, or up to the agent's own section markers in a
-merge request description when they come first (`<!-- support-agent:...`,
-with the `[task:...]` line right above the end marker). So a person's key
-header without an `END` line above the agent's section never hides its task
-ownership and publication footer, and publication and the pipeline watch
-still recognize their merge request. A key body never holds those markers,
-and model text in the section can't write one (its markers are broken up).
+A private key block (`-----BEGIN ... PRIVATE KEY-----` through the next
+`END` line) becomes `[private key withheld]`. A block without an `END` line
+is withheld to the end of the text. Nothing in between ends a block. In a
+merge request description, the agent's own marker lines inside a withheld
+block come back right after `[private key withheld]`, each alone on its
+line: only whole lines in their fixed format (`<!-- support-agent:start -->`,
+`<!-- support-agent:publication:<uuid> -->`, `[task:<32 to 64 hex>]`,
+`<!-- support-agent:end -->`), never the text between or after them. So a
+person's key header without an `END` line above the agent's section never
+hides its task ownership and publication footer, and a marker a person
+writes into a key block brings back nothing but itself.
 In a job trace the runtime follows the blocks over
 the whole stream, so the retained head or tail never shows key material
-from a block whose `BEGIN` or `END` line it cut off. The trace's byte counts
-stay those of the raw log. The partial line at the retained part's cut edge
+from a block whose `BEGIN` or `END` line it cut off. It finds the markers
+in the text the agent reads: terminal escapes, control characters and
+carriage returns inside a marker (`-----BEGIN RSA \x1b[0mPRIVATE KEY-----`)
+hide nothing. The trace's byte counts stay those of the raw log. The partial line at the retained part's cut edge
 is dropped, so a value never appears without the name before it. A
 retained part with no line break at all (one line longer than the bound) is
 dropped whole: the trace comes back empty with `returned_bytes` 0 and a
@@ -105,48 +123,53 @@ This is defence in depth, not a boundary. It does not cover:
   file;
 - a secret in a file whose name isn't on the list, such as
   `config/secrets.yml`, or in a diff of such a file;
-- a secret in a commit message, title, branch name or path: these are
-  redacted by pattern too, never withheld ([identity fields](#identity-fields-the-app-checks));
+- a secret in a commit message or title: these are redacted by pattern
+  too, never withheld;
+- a secret in an identity field (a branch name, a project path or URL):
+  only the runtime's own credentials and URL credentials are taken out of
+  those ([below](#identity-fields));
 - the agent's own checkouts in explore and sandbox mode: those reads don't
   go through the tool runtime;
 - custom MCP servers and the other tool services, which keep their own
   redaction of held credentials.
 
 False positives are possible: the assignment rule also redacts code such as
-`db_password = read_secret()`, and text after a private key header without
-an `END` line is withheld.
+`db_password = read_secret()`, a quote that doesn't close takes the rest
+of its line, and text after a private key header without an `END` line is
+withheld.
+
+Every rule runs in time linear in the text: a URL scheme is matched up to
+25 characters, and an unclosed quote, `${` or `$(` ends at its line, so
+long adversarial input (a 200 KB run of `a-` or of unclosed `${`) costs
+milliseconds.
 
 The merge request update reads the description whole and unredacted inside
 the runtime ([below](#publication-writes)), so a person's text reaches
 GitLab as they wrote it; only what the runtime answers is redacted.
 
-#### Identity fields the app checks
+#### Identity fields
 
-The redaction also runs on names: a valid branch name or project path that
-starts like a token (`release/xapp-...`, `group/glrt-...`) reaches every
-reader redacted, the agent's own checks included. Those checks compare an
-answer with the names the app itself recorded when it opened the merge
-request: publication (the task merge request's source and target branch
-and web URL, on every lookup and after every write), the pipeline watch
-(the same fields when it recovers a publication whose answer was lost, and
-the target branch and the target pipelines' `ref` in the target
-comparison) and a mention run's resume (source and target branch). A field
-matches when it is the expected value or exactly what the redaction makes
-of it, and the check then goes on with the recorded value, never the
-redacted one, so a link or a report names the real branch and URL. The
-numeric project and merge request IDs, `iid` and the commit `sha` are never
-redacted and stay exact.
+The structural identity fields of an answer skip the pattern rules: branch
+and ref names (`source_branch`, `target_branch`, `ref`, `default_branch`,
+and a branch's `name` in `list_branches`), project identity (`path`,
+`path_with_namespace`, `name_with_namespace`, `full_path`,
+`http_url_to_repo`, `ssh_url_to_repo`, `web_url`, `references`), and IDs
+and commit SHAs (`id`, `iid`, `sha`, `short_id`, `parent_ids`, `*_sha`),
+with everything below such a key. The app needs them exact, and they carry
+names, not file content. A valid branch name or project path that starts
+like a token (`release/xapp-...`, `group/glrt-...`) would otherwise reach
+the app redacted, and two names that redact to the same text would look
+alike: publication would push, upload and reply to a merge request a person
+retargeted, a mention run would check out against the old target, the
+pipeline watch would compare with the wrong branch, and a clone or a
+mention run's checkout would refuse the redacted project path. So
+publication, the pipeline watch, a mention run's resume and the target
+comparison compare these fields exactly with what the app recorded.
 
-Two names that the redaction turns into the same text (two branches that
-differ only inside the redacted part) can't be told apart by these read
-checks. Every update, draft or ready change, close and reopen of a task
-merge request still sends the expected target branch, and the runtime
-compares it with the unredacted merge request it reads right before the
-write, so a write to a retargeted merge request is refused. A name that holds one of the runtime's own credentials can't
-match, and the check refuses. A project's path and default branch read for
-a clone have no recorded value to compare with: a redacted one fails the
-path and branch checks, and the clone is refused (name the branch with
-`ref`).
+An identity field still loses every credential the runtime holds (its exact
+value), and a URL field with `user:password@` in it loses those. The same
+names in free text (a title, a description, a commit message) get every
+rule.
 
 "What changed" in a project and a time window takes three reads:
 `list_commits` (`since`, `until`, optionally a `ref` and a `path`),

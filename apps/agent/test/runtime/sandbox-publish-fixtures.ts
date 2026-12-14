@@ -75,7 +75,11 @@ export interface FakeMr {
  */
 function publishingGitlab(
   base: (validated: ValidatedGitlabArgs) => Promise<GitlabNormalizedResult>,
+  /** Further projects' paths by ID, besides `PROJECT`. */
+  projects: ReadonlyArray<{ id: number; path: string }> = [],
 ) {
+  const pathOf = (project: string) =>
+    projects.find((entry) => String(entry.id) === project)?.path ?? PROJECT;
   const mrs: FakeMr[] = [];
   const calls: ValidatedGitlabArgs[] = [];
   const answers = new Map<string, (validated: ValidatedGitlabArgs) => GitlabNormalizedResult>();
@@ -109,12 +113,13 @@ function publishingGitlab(
     if (mrs.some((mr) => mr.source_branch === validated.source_branch && mr.state === 'opened'))
       return failed(validated, 409, 'Another open merge request already exists');
     const iid = mrs.length + 1;
+    const projectId = /^\d+$/.test(validated.project) ? Number(validated.project) : 4242;
     const mr: FakeMr = {
       iid,
-      project_id: 4242,
-      source_project_id: 4242,
-      target_project_id: 4242,
-      web_url: `https://127.0.0.1/${PROJECT}/-/merge_requests/${iid}`,
+      project_id: projectId,
+      source_project_id: projectId,
+      target_project_id: projectId,
+      web_url: `https://127.0.0.1/${pathOf(validated.project)}/-/merge_requests/${iid}`,
       source_branch: validated.source_branch,
       target_branch: validated.target_branch,
       state: 'opened',
@@ -282,7 +287,7 @@ function memoryGate() {
 
 export async function publishFixture(options?: Parameters<typeof sessionFixture>[0]) {
   const f = await sessionFixture(options);
-  const gl = publishingGitlab(f.gitlab);
+  const gl = publishingGitlab(f.gitlab, options?.projects);
   const gate = memoryGate();
   const logged: string[] = [];
   const log = {

@@ -52,7 +52,6 @@ import {
   type ValidatedGitlabArgs,
 } from '../../integrations/gitlab/gitlab-operations.js';
 import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
-import { isExpectedGitlabValue } from '../../integrations/gitlab/gitlab-redaction.js';
 import {
   BOT_END,
   BOT_START,
@@ -325,12 +324,7 @@ async function resolveCommitIdentity(gitlab: TrustedGitlab): Promise<CommitIdent
   return { name: name.slice(0, 200), email };
 }
 
-/**
- * The open task MR must still be ours: same branches, open, carrying the
- * marker. A branch name or URL the runtime redacted (it looks like a
- * secret) matches as what the redaction makes of the expected value; the
- * MR goes on with the expected values, never the redacted ones.
- */
+/** The open task MR must still be ours: same branches, open, carrying the marker. */
 function validateTaskMr(
   mr: MrData,
   options: PublishProjectOptions,
@@ -339,16 +333,16 @@ function validateTaskMr(
   marker: string,
   expectedIid: number | null = null,
 ): MrData {
-  const webUrl = `https://${options.gitlabHost.trim().toLowerCase()}/${record.project}/-/merge_requests/${mr.iid}`;
   if (
     mr.project_id !== record.projectId ||
     mr.source_project_id !== record.projectId ||
     mr.target_project_id !== record.projectId ||
     (expectedIid !== null && mr.iid !== expectedIid) ||
-    !isExpectedGitlabValue(mr.web_url, webUrl) ||
+    mr.web_url !==
+      `https://${options.gitlabHost.trim().toLowerCase()}/${record.project}/-/merge_requests/${mr.iid}` ||
     mr.state !== 'opened' ||
-    !isExpectedGitlabValue(mr.source_branch, record.taskBranch) ||
-    !isExpectedGitlabValue(mr.target_branch, targetBranch) ||
+    mr.source_branch !== record.taskBranch ||
+    mr.target_branch !== targetBranch ||
     (!mr.description.includes(marker) && !mr.truncated)
   ) {
     const state =
@@ -362,7 +356,7 @@ function validateTaskMr(
       true,
     );
   }
-  return { ...mr, web_url: webUrl, source_branch: record.taskBranch, target_branch: targetBranch };
+  return mr;
 }
 
 async function findTaskMr(
@@ -1302,16 +1296,15 @@ export async function resumeTaskMergeRequest(
   if (found.state !== 'opened')
     throw new CheckoutError(`the merge request !${mr.mrIid} is ${String(found.state)}`);
   if (
-    !isExpectedGitlabValue(found.source_branch, taskBranch) ||
+    found.source_branch !== taskBranch ||
     found.source_project_id !== mr.projectId ||
     typeof found.target_branch !== 'string' ||
     typeof head !== 'string' ||
     !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head)
   )
     throw new CheckoutError(`the merge request !${mr.mrIid} is not on this thread's task branch`);
-  // Retargeted since it was opened: the checkout and the record stay as they
-  // are. A target the runtime redacted matches as the redacted tracked one.
-  if (!isExpectedGitlabValue(found.target_branch, mr.targetBranch))
+  // Retargeted since it was opened: the checkout and the record stay as they are.
+  if (found.target_branch !== mr.targetBranch)
     throw new CheckoutError(
       `the merge request !${mr.mrIid} targets ${found.target_branch.slice(0, 200)} now, not ${mr.targetBranch.slice(0, 200)} as when it was opened`,
     );
@@ -1375,7 +1368,6 @@ export async function resumeTaskMergeRequest(
     record.baseBranch,
     options.transportUrl,
   );
-  const mrUrl = `https://${identity.host}/${identity.canonicalPath}/-/merge_requests/${mr.mrIid}`;
   writeIntent(options.storageDir, options.workspaceId, record.slug, {
     version: 1,
     assignment: options.assignment,
@@ -1395,11 +1387,7 @@ export async function resumeTaskMergeRequest(
     runSeq: options.run.runSeq,
     state: 'completed',
     mrIid: mr.mrIid,
-    mrUrl: isExpectedGitlabValue(found.web_url, mrUrl)
-      ? mrUrl
-      : typeof found.web_url === 'string'
-        ? found.web_url
-        : (prior?.intent?.mrUrl ?? null),
+    mrUrl: typeof found.web_url === 'string' ? found.web_url : (prior?.intent?.mrUrl ?? null),
     mrTitle: prior?.intent?.mrTitle ?? null,
     lastError: null,
     updatedAtMs: Date.now(),

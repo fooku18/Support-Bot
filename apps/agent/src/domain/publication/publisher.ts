@@ -200,7 +200,7 @@ export function redactGitStderr(text: string, env: Record<string, string> = {}):
       out = out.replaceAll(literal, '[redacted]');
   }
   return redactGitlabTokens(out)
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
+    .replace(/([a-z][a-z0-9+.-]{0,24}:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
     .replace(/(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]');
 }
 

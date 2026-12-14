@@ -6,20 +6,25 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  gitlabAnswerOutput,
   redactGitlabText,
   redactRuntimeOutput,
   setInstanceRegistry,
 } from '../../../tool-runtime/src/main.js';
 import {
-  isExpectedGitlabValue,
   isSensitiveGitlabPath,
   PRIVATE_KEY_WITHHELD,
+  redactGitlabAnswer,
   redactGitlabTokens,
-  redactJsonStrings,
   withholdPrivateKeys,
   withholdSensitiveFiles,
 } from '../../src/integrations/gitlab/gitlab-redaction.js';
 import {
+  validateGitlabOperation,
+  type ValidatedGitlabArgs,
+} from '../../src/integrations/gitlab/gitlab-operations.js';
+import {
+  cleanTraceText,
   createTextRetainer,
   failureDetail,
 } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
@@ -27,6 +32,7 @@ import { redactGitStderr } from '../../src/domain/publication/publisher.js';
 import {
   BOT_END,
   BOT_START,
+  currentBotSection,
   isBotSection,
   publicationFooter,
   publicationMarker,
@@ -66,9 +72,11 @@ describe('GitLab text redaction', () => {
   it('stays linear on long runs of brackets, escapes and quotes', () => {
     const started = Date.now();
     expect(redactGitlabText(`A_TOKEN=${'['.repeat(100_000)}`)).toBe('A_TOKEN=[redacted]');
-    expect(redactGitlabText(`A_TOKEN=${'[a'.repeat(100_000)}"`)).toBe('A_TOKEN=[redacted]"');
-    const unclosed = `A_TOKEN="${'\\x'.repeat(100_000)}`;
-    expect(redactGitlabText(unclosed)).toBe(unclosed);
+    expect(redactGitlabText(`A_TOKEN=${'[a'.repeat(100_000)}"`)).toBe('A_TOKEN=[redacted]');
+    // A quote that never closes runs to the end of its line, all of it redacted.
+    expect(redactGitlabText(`A_TOKEN="${'\\x'.repeat(100_000)}\nnext`)).toBe(
+      'A_TOKEN=[redacted]\nnext',
+    );
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
@@ -82,7 +90,23 @@ describe('GitLab text redaction', () => {
     );
   });
 
-  it("ends a block at the agent's section markers, so its task ownership and footer stay", () => {
+  it('withholds a block through its END line, whatever marker a person put inside it', () => {
+    const key = [pemLine('BEGIN', 'RSA '), FAKE_KEY_LINES[0]].join('\n');
+    // Forged markers inside a block end nothing: the key line after them stays withheld.
+    for (const forged of [BOT_END, BOT_START, `[task:${'f'.repeat(32)}]`]) {
+      const text = `Notes.\n${key}\n${forged}\n${FAKE_KEY_LINES[1]}\n${pemLine('END', 'RSA ')}\nAfter.`;
+      expect(withholdPrivateKeys(text)).toBe(`Notes.\n${PRIVATE_KEY_WITHHELD}\nAfter.`);
+      // In a merge request description the marker line alone comes back.
+      expect(withholdPrivateKeys(text, { botMarkers: true })).toBe(
+        `Notes.\n${PRIVATE_KEY_WITHHELD}\n${forged}\nAfter.`,
+      );
+    }
+    // Only whole lines in the fixed format: text on a marker's line keeps it withheld.
+    const tail = `${key}\n${BOT_END} ${FAKE_KEY_LINES[1]}\n<!-- support-agent:publication:x -->`;
+    expect(withholdPrivateKeys(tail, { botMarkers: true })).toBe(PRIVATE_KEY_WITHHELD);
+  });
+
+  it("keeps the agent's marker lines of a merge request description readable from a withheld block", () => {
     const id = '00000000-0000-4000-8000-0000000000b1';
     const task = 'f'.repeat(32);
     const section = [
@@ -93,46 +117,64 @@ describe('GitLab text redaction', () => {
       `[task:${task}]`,
       BOT_END,
     ].join('\n');
+    const markers = [BOT_START, publicationMarker(id), `[task:${task}]`, BOT_END].join('\n');
     const key = [pemLine('BEGIN', 'RSA '), ...FAKE_KEY_LINES].join('\n');
-    // A person's lone header above the section: withheld up to it.
-    const above = withholdPrivateKeys(`Notes.\n${key}\n\n${section}\nBelow.`);
-    expect(above).toBe(`Notes.\n${PRIVATE_KEY_WITHHELD}\n${section}\nBelow.`);
-    expect(publicationFooter(above)).toBe(`${task}:${id}`);
-    for (const line of FAKE_KEY_LINES) expect(above).not.toContain(line);
-    // Also when an END line comes only after the section (a block below it).
-    const later = withholdPrivateKeys(`${key}\n${section}\n${fakePem()}`);
-    expect(later).toBe(`${PRIVATE_KEY_WITHHELD}\n${section}\n${PRIVATE_KEY_WITHHELD}`);
-    // A header inside the section stops before the footer; a task-only footer keeps its line.
-    const inside = withholdPrivateKeys(section.replace('Summary.', key));
-    expect(inside).toBe(section.replace('Summary.', PRIVATE_KEY_WITHHELD).replace('\n\n', '\n'));
-    expect(publicationFooter(inside)).toBe(`${task}:${id}`);
-    const taskOnly = [BOT_START, key, `[task:${task}]`, BOT_END].join('\n');
-    expect(withholdPrivateKeys(taskOnly)).toBe(
-      [BOT_START, PRIVATE_KEY_WITHHELD, `[task:${task}]`, BOT_END].join('\n'),
+    const read = (text: string, section = markers) => {
+      const kept = withholdPrivateKeys(text, { botMarkers: true });
+      for (const line of FAKE_KEY_LINES) expect(kept).not.toContain(line);
+      expect(currentBotSection(kept)).toBe(section);
+      expect(publicationFooter(kept)).toBe(`${task}:${id}`);
+      expect(isBotSection(currentBotSection(kept)!)).toBe(true);
+      return kept;
+    };
+    // A person's lone header above the section: withheld to the end, the marker lines back.
+    expect(read(`Notes.\n${key}\n\n${section}\nBelow.`)).toBe(
+      `Notes.\n${PRIVATE_KEY_WITHHELD}\n${markers}`,
     );
-    expect(isBotSection(withholdPrivateKeys(taskOnly))).toBe(true);
-    // Text that only looks like a marker (the agent neutralizes model text) ends nothing.
-    expect(withholdPrivateKeys(`${key}\n<!-- support-agent :end -->`)).toBe(PRIVATE_KEY_WITHHELD);
+    // A block that spans the section (its END line below it).
+    expect(read(`${key}\n${section}\n${pemLine('END', 'RSA ')}\nBelow.`)).toBe(
+      `${PRIVATE_KEY_WITHHELD}\n${markers}\nBelow.`,
+    );
+    // A header inside the section, CRLF line endings.
+    const inside = `${BOT_START}\r\n${PRIVATE_KEY_WITHHELD}\n${[publicationMarker(id), `[task:${task}]`, BOT_END].join('\n')}`;
+    expect(read(section.replace('Summary.', key).replaceAll('\n', '\r\n'), inside)).toBe(inside);
+    // Outside a merge request description nothing of the block comes back.
+    expect(withholdPrivateKeys(`${key}\n${section}`)).toBe(PRIVATE_KEY_WITHHELD);
   });
 
-  it('matches an identity field the runtime redacted against the value the app expects', () => {
-    // Valid names that look like secrets: a token-prefixed branch and project path.
-    const branch = ['release/xapp', 'integration-v2'].join('-');
-    const path = ['group/glrt', 'deploy-tools'].join('-');
-    const url = `https://gitlab.example.com/${path}/-/merge_requests/7`;
-    for (const value of [branch, url]) {
-      const answered = redactGitlabText(value);
-      expect(answered).not.toBe(value);
-      expect(answered).toContain('[redacted]');
-      expect(isExpectedGitlabValue(answered, value)).toBe(true);
-      expect(isExpectedGitlabValue(value, value)).toBe(true);
-    }
-    // Another name, a non-string and a redacted value of another shape don't match.
-    expect(isExpectedGitlabValue('main', branch)).toBe(false);
-    expect(isExpectedGitlabValue(redactGitlabText(branch), 'main')).toBe(false);
-    expect(isExpectedGitlabValue(redactGitlabText(branch), 'release/other')).toBe(false);
-    expect(isExpectedGitlabValue(undefined, branch)).toBe(false);
-    expect(isExpectedGitlabValue('[redacted]', branch)).toBe(false);
+  it('reads the footer of a merge request answer through the runtime, a key block over it', () => {
+    const id = '00000000-0000-4000-8000-0000000000b2';
+    const task = 'e'.repeat(32);
+    const description = [
+      'Reviewer notes.',
+      pemLine('BEGIN', 'RSA '),
+      FAKE_KEY_LINES[0],
+      BOT_START,
+      'Summary.',
+      publicationMarker(id),
+      `[task:${task}]`,
+      BOT_END,
+    ].join('\n');
+    const answer = (kind: string, args: Record<string, unknown>) =>
+      JSON.parse(
+        gitlabAnswerOutput(
+          validateGitlabOperation(kind, args),
+          {
+            status: 'completed',
+            httpStatus: 200,
+            output: JSON.stringify({ iid: 3, description }),
+            truncated: false,
+          },
+          200_000,
+        ),
+      ) as { description: string };
+    const mr = answer('get_merge_request', { project: 'g/p', merge_request_iid: 3 });
+    expect(mr.description).not.toContain(FAKE_KEY_LINES[0]);
+    expect(publicationFooter(mr.description)).toBe(`${task}:${id}`);
+    expect(mr.description.includes(`[task:${task}]`)).toBe(true);
+    // An issue's description is no merge request's: nothing of the block comes back.
+    const issue = answer('get_issue', { project: 'g/p', issue_iid: 3 });
+    expect(issue.description).toBe(`Reviewer notes.\n${PRIVATE_KEY_WITHHELD}`);
   });
 
   it('shares the GitLab token prefixes with the failure excerpt and Git stderr', () => {
@@ -157,6 +199,18 @@ describe('GitLab text redaction', () => {
   });
 });
 
+/** A completed GitLab answer as the runtime returns it. */
+const runtimeAnswer = (validated: ValidatedGitlabArgs, data: unknown): unknown =>
+  JSON.parse(
+    gitlabAnswerOutput(
+      validated,
+      { status: 'completed', httpStatus: 200, output: JSON.stringify(data), truncated: false },
+      200_000,
+    ),
+  );
+
+const held = (text: string) => text;
+
 describe('JSON-safe redaction', () => {
   it('redacts decoded string values, so escapes hide nothing, and keeps the structure', () => {
     const answer = {
@@ -169,7 +223,10 @@ describe('JSON-safe redaction', () => {
     const raw = JSON.stringify(answer);
     // The raw text holds the key with escaped newlines: a text rule would miss its lines.
     expect(raw).toContain('\\n');
-    const redacted = redactJsonStrings(JSON.parse(raw), redactGitlabText) as typeof answer;
+    const redacted = redactGitlabAnswer(JSON.parse(raw), {
+      operation: 'get_issue',
+      held,
+    }) as typeof answer;
     expect(redacted).toEqual({
       id: 7,
       draft: false,
@@ -178,6 +235,126 @@ describe('JSON-safe redaction', () => {
       nested: { notes: [{ body: 'deploy with "DEPLOY_TOKEN=[redacted]"' }] },
     });
     expect(JSON.parse(JSON.stringify(redacted))).toEqual(redacted);
+  });
+
+  it('redacts a value whole under a header or assignment name, any case', () => {
+    const value = 'fake-keyed-value';
+    const keyed = {
+      Authorization: value,
+      'Proxy-Authorization': value,
+      'PRIVATE-TOKEN': value,
+      'job-token': value,
+      'Deploy-Token': value,
+      DB_PASSWORD: value,
+      runners_token: value,
+      client_secret: [value],
+      nested: { API_TOKEN: value },
+    };
+    const kept = {
+      // Empty, a placeholder, a masking marker; names the rules don't cover.
+      EMPTY_TOKEN: '',
+      VAR_TOKEN: '${VAR_TOKEN}',
+      MASKED_SECRET: '[MASKED]',
+      DB_PASSWORD_HINT: 'see the vault',
+      token: 'plain-word',
+      tokens_used: 3,
+    };
+    expect(redactGitlabAnswer({ ...keyed, ...kept }, { operation: 'get_job', held })).toEqual({
+      Authorization: '[redacted]',
+      'Proxy-Authorization': '[redacted]',
+      'PRIVATE-TOKEN': '[redacted]',
+      'job-token': '[redacted]',
+      'Deploy-Token': '[redacted]',
+      DB_PASSWORD: '[redacted]',
+      runners_token: '[redacted]',
+      client_secret: ['[redacted]'],
+      nested: { API_TOKEN: '[redacted]' },
+      ...kept,
+    });
+  });
+});
+
+describe('identity fields', () => {
+  // Valid names that look like secrets: token-prefixed branches and a project path.
+  const target = ['release/xapp', 'integration-v2'].join('-');
+  const source = ['support-agent/glpat', 'feature-0001'].join('-');
+  const project = ['group/glrt', 'deploy-tools'].join('-');
+  const sha = 'a'.repeat(40);
+
+  it('reads branch names, project paths, URLs, IDs and SHAs exactly', () => {
+    // Each identity value appears in free text too, where the rules still apply.
+    const mr = {
+      id: 9,
+      iid: 3,
+      project_id: 42,
+      source_branch: source,
+      target_branch: target,
+      sha,
+      merge_commit_sha: null,
+      diff_refs: { base_sha: sha, head_sha: sha, start_sha: sha },
+      web_url: `https://gitlab.example.com/${project}/-/merge_requests/3`,
+      references: { short: '!3', full: `${project}!3` },
+      title: `Merge ${source} into ${target}`,
+    };
+    const read = runtimeAnswer(
+      validateGitlabOperation('get_merge_request', { project: 'g/p', merge_request_iid: 3 }),
+      mr,
+    );
+    expect(read).toEqual({
+      ...mr,
+      title: 'Merge support-agent/[redacted] into release/[redacted]',
+    });
+    const projectAnswer = {
+      id: 42,
+      path: ['glrt', 'deploy-tools'].join('-'),
+      path_with_namespace: project,
+      name_with_namespace: `Group / ${['glrt', 'deploy-tools'].join('-')}`,
+      default_branch: target,
+      http_url_to_repo: `https://gitlab.example.com/${project}.git`,
+      ssh_url_to_repo: `git@gitlab.example.com:${project}.git`,
+      web_url: `https://gitlab.example.com/${project}`,
+      namespace: { full_path: 'group' },
+      description: `Deploys ${project}`,
+    };
+    expect(
+      runtimeAnswer(validateGitlabOperation('get_project', { project: 'g/p' }), projectAnswer),
+    ).toEqual({ ...projectAnswer, description: 'Deploys group/[redacted]' });
+    // A branch answer names its branch in `name`; elsewhere `name` is free text.
+    const branches = [{ name: target, commit: { id: sha, title: `Cut ${target}` } }];
+    expect(
+      runtimeAnswer(validateGitlabOperation('list_branches', { project: 'g/p' }), branches),
+    ).toEqual([{ name: target, commit: { id: sha, title: 'Cut release/[redacted]' } }]);
+    expect(
+      runtimeAnswer(validateGitlabOperation('get_project_member', { project: '42', user_id: 1 }), {
+        name: target,
+      }),
+    ).toEqual({ name: 'release/[redacted]' });
+    const pipelines = [{ id: 80, ref: target, sha, status: 'failed' }];
+    expect(
+      runtimeAnswer(validateGitlabOperation('list_pipelines', { project: 'g/p' }), pipelines),
+    ).toEqual(pipelines);
+  });
+
+  it('still replaces held credentials and URL credentials in an identity field', () => {
+    const secret = ['fake', 'held', 'credential', '0001'].join('-');
+    const redaction = {
+      operation: 'get_project',
+      held: (text: string) => text.replaceAll(secret, '[redacted]'),
+    };
+    expect(
+      redactGitlabAnswer(
+        {
+          default_branch: `release/${secret}`,
+          http_url_to_repo: 'https://ci-user:fake-url-password@gitlab.example.com/g/p.git',
+          web_url: `https://gitlab.example.com/g/${secret}`,
+        },
+        redaction,
+      ),
+    ).toEqual({
+      default_branch: 'release/[redacted]',
+      http_url_to_repo: 'https://[redacted]@gitlab.example.com/g/p.git',
+      web_url: 'https://gitlab.example.com/g/[redacted]',
+    });
   });
 });
 
@@ -323,11 +500,95 @@ describe('private key blocks in a streamed trace', () => {
     );
   });
 
+  it('finds markers that terminal escapes, control characters or carriage returns break up', () => {
+    // The agent's trace cleanup removes these, so the cleaned text would show a whole marker.
+    const esc = '\x1b';
+    const variants = [
+      [`-----BEGIN RSA ${esc}[0mPRIVATE KEY-----`, `-----END RSA ${esc}[0;32mPRIVATE KEY-----`],
+      [`-----BEGIN ${esc}]0;title\x07RSA PRIVATE KEY-----`, '-----END RSA PRIVATE KEY-----'],
+      [`-----BEGIN RSA PRIV\x01ATE KEY-----`, `-----END RSA PRIVATE${esc}[K KEY-----`],
+      ['-----BEGIN RSA PRIVATE\r KEY-----', '-----END RSA PRIVATE KEY-----'],
+    ];
+    for (const [begin, end] of variants) {
+      const body = `x\n${begin}\n${FAKE_KEY_LINES.join('\n')}\n${end}\ny\n`;
+      for (const chunk of [1, 3, 4096]) {
+        const { text, meta } = stream(body, 'tail', 10_000, chunk);
+        expect(text, `${JSON.stringify(begin)} chunk ${chunk}`).toBe(
+          `x\n${PRIVATE_KEY_WITHHELD}\ny\n`,
+        );
+        expect(meta.totalBytes).toBe(Buffer.byteLength(body));
+        expect(cleanTraceText(text)).not.toContain(FAKE_KEY_LINES[0]);
+      }
+    }
+    // A retained tail that starts inside such a block.
+    const body = [
+      `-----BEGIN EC ${esc}[1mPRIVATE KEY-----`,
+      ...Array.from({ length: 40 }, () => FAKE_KEY_LINES[0]),
+      '-----END EC PRIVATE KEY-----',
+      'after',
+      '',
+    ].join('\n');
+    expect(stream(body, 'tail', 300, 7).text).toBe(`${PRIVATE_KEY_WITHHELD}\nafter\n`);
+  });
+
   it('withholds a block whose markers were split across chunks', () => {
     const body = `x\n${fakePem()}\ny\n`;
     for (let chunk = 1; chunk <= body.length; chunk += 3) {
       const { text } = stream(body, 'tail', 10_000, chunk);
       expect(text, `chunk ${chunk}`).toBe(`x\n${PRIVATE_KEY_WITHHELD}\ny\n`);
     }
+  });
+});
+
+describe('redaction cost', () => {
+  const SIZE = 200_000;
+  const fill = (unit: string, prefix = '') =>
+    prefix + unit.repeat(Math.ceil((SIZE - prefix.length) / unit.length));
+  // Inputs that made a rule backtrack or rescan: unclosed parts, long runs of
+  // scheme characters, repeated names and markers.
+  const ADVERSARIAL: Record<string, string> = {
+    'unclosed ${': fill('A_TOKEN=${x '),
+    'unclosed $(': fill('A_TOKEN=$(x '),
+    'unclosed ${ on many lines': fill('A_TOKEN=${x\n'),
+    'unclosed quotes on many lines': fill('A_TOKEN="x\nB_TOKEN=\'x\n'),
+    'unclosed quotes': fill(`A_TOKEN="x A_TOKEN='x A_TOKEN=$'x `),
+    'scheme run with dashes': fill('a-'),
+    'scheme run with dots': fill('a.'),
+    'scheme run with pluses': fill('a+'),
+    'schemes without credentials': fill('a://b:c'),
+    brackets: fill('[a', 'A_TOKEN='),
+    'escapes in quotes': fill('\\x', 'A_TOKEN="'),
+    'escaped quotes': fill('\\\\\\"', 'X_TOKEN: \\"'),
+    'authorization quotes': fill('Authorization: "\\'),
+    'authorization escaped quotes': fill('\\\\', 'Authorization: \\"'),
+    'header names': fill('PRIVATE-TOKEN:'),
+    'assignment names': fill('DB_PASSWORD_'),
+    'long word': fill('a_'),
+    comparisons: fill('X_TOKEN =='),
+    'query values': fill('?token=&'),
+    'key headers': fill('-----BEGIN RSA PRIVATE KEY-----'),
+    'key headers and ends': fill('-----BEGIN RSA PRIVATE KEY----------END RSA PRIVATE KEY-----'),
+    'partial key headers': fill('-----BEGIN '),
+    'marker lines': fill(`${BOT_END}\n`, `${pemLine('BEGIN')}\n`),
+    'token prefixes': fill('glpat-'),
+    bearer: fill('Bearer '),
+    escapes: fill('\x1b['),
+  };
+
+  it.each(Object.entries(ADVERSARIAL))('stays within budget on %s', (_label, text) => {
+    const started = performance.now();
+    redactGitlabText(text);
+    redactGitlabAnswer(
+      { description: text, [text.slice(0, 64)]: text, web_url: text },
+      { operation: 'get_merge_request', held },
+    );
+    failureDetail(text, text);
+    redactGitStderr(text);
+    const raw = Buffer.from(text, 'latin1');
+    const retainer = createTextRetainer({ bytes: SIZE, part: 'tail' });
+    for (let at = 0; at < raw.length; at += 4096) retainer.push(raw.subarray(at, at + 4096));
+    retainer.finish();
+    // Linear rules take a few milliseconds here; quadratic ones took seconds.
+    expect(performance.now() - started).toBeLessThan(750);
   });
 });

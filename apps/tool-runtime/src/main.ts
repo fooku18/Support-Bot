@@ -59,7 +59,7 @@ import {
 } from '../../agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
   isSensitiveGitlabPath,
-  redactJsonStrings,
+  redactGitlabAnswer,
   redactSecretText,
   redactTokenShapes,
   SENSITIVE_FILE_NOTE,
@@ -701,8 +701,11 @@ function resolveInstance(
 
 // --- Credential redaction (credential-owning runtime) ---------------------------------
 
-/** Redacts every held credential and generic token-shaped material. Exported for MCP paths. */
-export function redactRuntimeOutput(text: string, requestSecrets: readonly string[] = []): string {
+/** Replaces every exact credential the runtime holds (and the request's own). */
+export function redactHeldCredentials(
+  text: string,
+  requestSecrets: readonly string[] = [],
+): string {
   let out = text;
   // Longest first: base64(`email:token`) must go before base64(token).
   for (const secret of [
@@ -711,7 +714,12 @@ export function redactRuntimeOutput(text: string, requestSecrets: readonly strin
   ].sort((a, b) => b.length - a.length)) {
     out = out.replaceAll(secret, '[redacted]');
   }
-  return redactTokenShapes(out);
+  return out;
+}
+
+/** Redacts every held credential and generic token-shaped material. Exported for MCP paths. */
+export function redactRuntimeOutput(text: string, requestSecrets: readonly string[] = []): string {
+  return redactTokenShapes(redactHeldCredentials(text, requestSecrets));
 }
 
 /**
@@ -723,6 +731,19 @@ export function redactRuntimeOutput(text: string, requestSecrets: readonly strin
  */
 export function redactGitlabText(text: string): string {
   return redactSecretText(redactRuntimeOutput(text));
+}
+
+/**
+ * A parsed GitLab answer as it leaves the runtime: every string redacted,
+ * identity fields (branch names, project paths, IDs) only of held
+ * credentials and URL credentials ({@link redactGitlabAnswer}).
+ */
+export function gitlabAnswerValue(validated: ValidatedGitlabArgs, value: unknown): unknown {
+  return redactGitlabAnswer(value, {
+    operation: validated.kind,
+    ...(validated.kind === 'search' ? { scope: validated.scope } : {}),
+    held: (text) => redactHeldCredentials(text),
+  });
 }
 
 /** A body that is meant as JSON: its first character opens an object or an array. */
@@ -746,7 +767,7 @@ export function gitlabAnswerOutput(
   maxOutputBytes: number,
 ): string {
   if (outcome.textMeta !== undefined) return redactGitlabText(outcome.output);
-  const redactJson = (value: unknown) => JSON.stringify(redactJsonStrings(value, redactGitlabText));
+  const redactJson = (value: unknown) => JSON.stringify(gitlabAnswerValue(validated, value));
   if (outcome.status !== 'completed') {
     if (outcome.output === '') return '';
     const { httpStatus } = outcome;
@@ -978,7 +999,7 @@ export async function handleGitlab(
         return {
           status: 'completed',
           httpStatus: 200,
-          output: JSON.stringify(redactJsonStrings(read.unchanged, redactGitlabText)),
+          output: JSON.stringify(gitlabAnswerValue(validated, read.unchanged)),
           truncated: false,
         };
       current = read;

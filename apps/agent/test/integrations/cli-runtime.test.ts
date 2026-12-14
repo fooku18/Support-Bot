@@ -1051,7 +1051,7 @@ describe('job trace streaming retention (get_job_trace)', () => {
         '> authorization: Basic dXNlcjpwYXNz',
         'PRIVATE-TOKEN: s3cr3t-value',
         'JOB-TOKEN: 64_abcdef',
-        'GET https://h/api?private_token=abc123&page=2 and ?access_token=xyz&x=1 and token=plain',
+        'GET https://h/api?private_token=abc123&page=2 and ?access_token=xyz&x=1&token=plain',
         'clone https://oauth2:pa55word@gitlab.example.test/g/p.git',
         'no secret: tokenizer=fast, https://gitlab.example.test/g/p',
       ].join('\n'),
@@ -1727,7 +1727,8 @@ describe('every GitLab answer leaves the runtime redacted (synthetic secrets)', 
     expect(await handleGitlab(call('get_project', { project: 'g/p' }))).toEqual({
       status: 'failed',
       httpStatus: 502,
-      output: '<html>bad gateway DB_PASSWORD=[redacted]',
+      // The shell word ends at `<`, so the markup after the value stays.
+      output: '<html>bad gateway DB_PASSWORD=[redacted]</html>',
       truncated: false,
     });
   });

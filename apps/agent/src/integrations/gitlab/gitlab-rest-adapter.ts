@@ -1256,7 +1256,7 @@ export function failureDetail(reason: string, output: string): string | undefine
   const text = [reason, output]
     .map((part) =>
       redactGitlabTokens(part)
-        .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
+        .replace(/([a-z][a-z0-9+.-]{0,24}:\/\/)[^/@\s]*@/gi, '$1[redacted]@')
         .replace(/\b(Basic|Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
         .replace(/\b((?:private|job|deploy)-token\s*[:=]\s*)\S+/gi, '$1[redacted]')
         .replace(/\s+/g, ' ')

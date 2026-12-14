@@ -153,6 +153,39 @@ describe('multi-repository checkouts', () => {
     expect(readCheckouts(paths)[0]).toMatchObject({ baseBranch: 'main', defaultBranch: '' });
   });
 
+  it('clones and rehydrates a project whose path and default branch look like secrets', async () => {
+    // Valid names that start like a GitLab runner token and a Slack app token:
+    // identity fields of the runtime's project answer, read exactly.
+    const project = ['example-group/glrt', 'deploy-tools'].join('-');
+    const branch = ['release/xapp', 'integration-v2'].join('-');
+    const remote = makeRemote(root, 'secret-looking', { hello: 'teal-otter-5520\n' });
+    git(remote, ['branch', branch, 'main']);
+    remotes[project] = remote;
+    fake = fakeGitlab([{ id: 100003, path: project, defaultBranch: branch }]);
+    const checkouts = manager();
+    const cloned = await checkouts.clone(project);
+    expect(cloned.output).toContain(`cloned ${project} (project 100003)`);
+    expect(readCheckouts(paths)).toEqual([
+      expect.objectContaining({
+        project,
+        projectId: 100003,
+        baseBranch: branch,
+        defaultBranch: branch,
+      }),
+    ]);
+    // A mention run's checkout of the task branch at its merge request's head.
+    git(remote, ['branch', TASK_BRANCH, branch]);
+    const head = git(remote, ['rev-parse', TASK_BRANCH]);
+    const record = await checkouts.rehydrate({ projectId: 100003, targetBranch: branch, head });
+    expect(record).toMatchObject({
+      project,
+      slug: 'example-group__glrt-deploy-tools',
+      baseBranch: branch,
+    });
+    const dir = path.join(paths.checkouts, record.slug);
+    expect(git(dir, ['rev-parse', 'HEAD'])).toBe(head);
+  });
+
   it('keeps the token out of URLs, argv, the checkout and its records', async () => {
     await manager().clone('example-group/test');
     const dir = path.join(paths.checkouts, 'example-group__test');

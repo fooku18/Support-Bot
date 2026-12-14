@@ -249,7 +249,7 @@ describe("a mention run's checkout", () => {
   });
 
   it('goes on through the runtime when the target branch and project path look like secrets', async () => {
-    // Valid names that start like tokens: the runtime redacts them in its answer.
+    // Valid names that start like tokens: identity fields, read exactly.
     const target = ['release/xapp', 'integration-v2'].join('-');
     const project = ['group/glrt', 'deploy-tools'].join('-');
     const url = `https://gitlab.example.com/${project}/-/merge_requests/3`;
@@ -267,10 +267,12 @@ describe("a mention run's checkout", () => {
       canonicalPath: project,
       mrUrl: url,
     });
-    // Retargeted: still refused, the tracked branch named as the record has it.
-    const retargeted = await setup({ ...named, target_branch: 'release/other' }, options);
+    // Retargeted to another secret-looking branch that the free-text rules would
+    // turn into the same text: refused before any checkout.
+    const other = ['release/xapp', 'integration-v3'].join('-');
+    const retargeted = await setup({ ...named, target_branch: other, sha: pushed }, options);
     await expect(retargeted.resume(target)).rejects.toThrow(
-      `targets release/other now, not ${target} as when it was opened`,
+      `targets ${other} now, not ${target} as when it was opened`,
     );
     expect(retargeted.rehydrate).not.toHaveBeenCalled();
   });

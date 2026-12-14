@@ -3,7 +3,6 @@ import {
   type GitlabNormalizedResult,
   type GitlabTraceData,
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
-import { isExpectedGitlabValue } from '../../integrations/gitlab/gitlab-redaction.js';
 import type { ComparisonAnchor } from './ci-watch.js';
 import { literal } from './mr-digest.js';
 
@@ -71,8 +70,15 @@ function pytestFailure(line: string) {
   if (/^\S.*$/.test(message)) return { id, message };
 }
 
+/**
+ * A span the runtime or GitLab hid: redacted, masked or filtered values,
+ * a withheld private key block, a withheld answer. Two traces that differ
+ * only inside such spans read the same, so neither is comparable evidence.
+ */
+const HIDDEN_SPAN = /\[(?:redacted|masked|filtered)\]|\[private key withheld\]|\[withheld\b/i;
+
 function diagnostics(text: string) {
-  if (/\[redacted\]|\[masked\]|\[filtered\]/i.test(text)) return;
+  if (HIDDEN_SPAN.test(text)) return;
   if (/^\d{4}-[^\n]*Z (?:\d{2}[OE][ +])?\[section step_script\]/m.test(text))
     text = text.replace(RUNNER_TIMESTAMP, '');
   const exits = text.split('\n').filter((line) => EXIT_LINE.test(line.trim()));
@@ -207,7 +213,7 @@ async function targetPipeline(target: ComparisonAnchor, read: Read) {
       if (
         !rows.every(
           (row) =>
-            isExpectedGitlabValue(row?.ref, target.branch) &&
+            row?.ref === target.branch &&
             row.status === status &&
             Number.isSafeInteger(row.id) &&
             typeof row.sha === 'string',
@@ -242,7 +248,7 @@ export async function compareTarget(
     proven,
   });
   if (!target) return inconclusive('no target branch and base commit recorded');
-  if (!isExpectedGitlabValue(selectedBranch, target.branch))
+  if (target.branch !== selectedBranch)
     return inconclusive('the MR target no longer matches the recorded branch');
   if (!failed.length || failed.length > 10)
     return inconclusive('comparison requires one to ten failed jobs');

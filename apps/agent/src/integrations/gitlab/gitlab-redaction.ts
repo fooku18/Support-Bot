@@ -4,9 +4,11 @@
  * The credential-owning tool runtime applies these rules to every GitLab
  * answer before it leaves the runtime: string values of a JSON answer
  * after decoding, a failure body as text, a job trace as text with its
- * private key blocks tracked across the whole stream. Pattern redaction is
- * defence in depth, never a boundary: a secret in a shape these rules do
- * not know passes. See docs/gitlab.md for what they don't cover.
+ * private key blocks tracked across the whole stream. Structural identity
+ * fields (branch names, project paths, IDs) skip the pattern rules: the app
+ * needs them exact. Pattern redaction is defence in depth, never a
+ * boundary: a secret in a shape these rules do not know passes. See
+ * docs/gitlab.md for what they don't cover.
  */
 
 /** Prefixes of GitLab's own token types (personal, deploy, trigger, runner, OAuth, CI build, incoming mail). */
@@ -51,52 +53,124 @@ export function redactTokenShapes(text: string): string {
 /** What a withheld private key block becomes. */
 export const PRIVATE_KEY_WITHHELD = '[private key withheld]';
 
-const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
-const PEM_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/;
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
+const PEM_END = /-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 /** Longer than any marker either pattern matches. */
 const PEM_MARKER_MAX = 96;
 
 /**
- * The start of the agent's own text in a merge request description: one of
- * its section markers (`<!-- support-agent:...`), with the line break
- * before it and the `[task:...]` line right above it. Key material never
- * holds one.
+ * One of the agent's own marker lines in a merge request description, the
+ * whole line in its fixed format: the section's start and end, the
+ * publication marker and the task line. Nothing else fits on such a line.
  */
-const BOT_MARKER =
-  /(?:\r?\n\[task:[0-9a-f]{32,64}\])?(?:\r?\n)?<!-- support-agent:(?:start|publication:|end)/;
+const BOT_MARKER_LINE =
+  /^(?:<!-- support-agent:(?:start|end) -->|<!-- support-agent:publication:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} -->|\[task:[0-9a-f]{32,64}\])$/;
+
+/** The agent's marker lines among the whole lines of a withheld span, each after a line break. */
+function botMarkerLines(span: string): string {
+  // The first piece starts at the BEGIN marker, so it is never a whole line;
+  // the last is one only when the span runs to the end of the text.
+  return span
+    .split('\n')
+    .slice(1)
+    .map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
+    .filter((line) => BOT_MARKER_LINE.test(line))
+    .map((line) => `\n${line}`)
+    .join('');
+}
 
 /**
- * Withholds each private key block, from its BEGIN line through its END
- * line. A block without an END (a lone header, or text cut inside the
- * block) is withheld to the end of the text, or up to the agent's own
- * section markers when they come first: a person's lone header above the
- * agent's section never hides its task ownership and publication footer.
+ * Withholds each private key block, from its BEGIN marker through the
+ * next END marker, or to the end of the text when none follows. Nothing in
+ * between ends a block. With `botMarkers` (a merge request description),
+ * the agent's own marker lines inside a withheld span come back after the
+ * withheld marker, alone and in their fixed format, so the task ownership
+ * and publication footer stay readable; no other text of the span does.
  */
-export function withholdPrivateKeys(text: string): string {
+export function withholdPrivateKeys(text: string, options: { botMarkers?: boolean } = {}): string {
+  const begin = new RegExp(PEM_BEGIN);
+  const end = new RegExp(PEM_END);
   let out = '';
-  let rest = text;
+  let cursor = 0;
   for (;;) {
-    const begin = PEM_BEGIN.exec(rest);
-    if (begin === null) return out + rest;
-    out += rest.slice(0, begin.index) + PRIVATE_KEY_WITHHELD;
-    const after = rest.slice(begin.index + begin[0].length);
-    const end = PEM_END.exec(after);
-    const marker = BOT_MARKER.exec(after);
-    if (marker !== null && (end === null || marker.index < end.index)) {
-      rest = after.slice(marker.index);
-      continue;
-    }
-    if (end === null) return out;
-    rest = after.slice(end.index + end[0].length);
+    begin.lastIndex = cursor;
+    const opened = begin.exec(text);
+    if (opened === null) return out + text.slice(cursor);
+    end.lastIndex = opened.index + opened[0].length;
+    const closed = end.exec(text);
+    const stop = closed === null ? text.length : closed.index + closed[0].length;
+    out += text.slice(cursor, opened.index) + PRIVATE_KEY_WITHHELD;
+    if (options.botMarkers === true) out += botMarkerLines(text.slice(opened.index, stop));
+    if (closed === null) return out;
+    cursor = stop;
   }
+}
+
+/**
+ * Terminal output the trace cleanup removes before the agent reads a job
+ * trace, as a byte-at-a-time state machine: ANSI CSI, OSC and two-byte
+ * escapes, control characters other than tab and line feed, and carriage
+ * returns. An OSC string ends at BEL, ST or a line feed.
+ */
+function createTerminalFilter(): (byte: number) => boolean {
+  /** 0 text, 1 after ESC, 2 CSI parameters, 3 CSI intermediates, 4 OSC, 5 ESC inside OSC. */
+  let state = 0;
+  const text = (byte: number) => {
+    if (byte === 0x1b) {
+      state = 1;
+      return false;
+    }
+    return byte === 0x09 || byte === 0x0a || (byte >= 0x20 && byte !== 0x7f);
+  };
+  return (byte) => {
+    switch (state) {
+      case 1:
+        if (byte === 0x5b) state = 2;
+        else if (byte === 0x5d) state = 4;
+        else if (byte >= 0x40 && byte <= 0x5f) state = 0;
+        else {
+          state = 0;
+          return text(byte);
+        }
+        return false;
+      case 2:
+        if (byte >= 0x30 && byte <= 0x3f) return false;
+      // falls through
+      case 3:
+        if (byte >= 0x20 && byte <= 0x2f) {
+          state = 3;
+          return false;
+        }
+        state = 0;
+        if (byte >= 0x40 && byte <= 0x7e) return false;
+        return text(byte);
+      case 4:
+        if (byte === 0x07) state = 0;
+        else if (byte === 0x1b) state = 5;
+        else if (byte === 0x0a) {
+          state = 0;
+          return true;
+        }
+        return false;
+      case 5:
+        state = byte === 0x5c ? 0 : 4;
+        return false;
+      default:
+        return text(byte);
+    }
+  };
 }
 
 /**
  * Tracks private key blocks in a byte stream read in chunks: the byte
  * ranges (offsets in the whole stream) from each BEGIN marker through its
- * END marker, an open block running to the stream's end. Markers split
- * across chunks are found. `forget` drops ranges that end before an offset,
- * so a long stream keeps only the ranges a retained window can still meet.
+ * END marker, an open block running to the stream's end. The markers are
+ * matched on the text the agent reads (terminal escapes, control
+ * characters and carriage returns removed), so an escape inside a marker
+ * hides nothing; the ranges are offsets in the raw stream. Markers split
+ * across chunks are found. `forget` drops ranges that end before an
+ * offset, so a long stream keeps only the ranges a retained window can
+ * still meet.
  */
 export function createPrivateKeyScanner(): {
   push(chunk: Buffer): void;
@@ -105,27 +179,39 @@ export function createPrivateKeyScanner(): {
   ranges(): ReadonlyArray<{ start: number; end: number | null }>;
 } {
   const ranges: Array<{ start: number; end: number | null }> = [];
+  const keep = createTerminalFilter();
+  /** Kept characters not yet ruled out as part of a marker, with their stream offsets. */
   let carry = '';
-  /** Stream offset of `carry`'s first byte. */
-  let carryAt = 0;
+  let carryAt: number[] = [];
+  /** Stream offset of the next byte. */
+  let offset = 0;
   return {
     push(chunk) {
       // latin1 maps each byte to one character, so string offsets are byte offsets.
-      let text = carry + chunk.toString('latin1');
-      let at = carryAt;
+      const raw = chunk.toString('latin1');
+      const kept: string[] = [];
+      const at = carryAt;
+      for (let i = 0; i < raw.length; i += 1) {
+        if (!keep(raw.charCodeAt(i))) continue;
+        kept.push(raw[i]!);
+        at.push(offset + i);
+      }
+      offset += raw.length;
+      const text = carry + kept.join('');
+      let cursor = 0;
       for (;;) {
         const open = ranges.length > 0 && ranges[ranges.length - 1]!.end === null;
-        const match = (open ? PEM_END : PEM_BEGIN).exec(text);
+        const marker = open ? PEM_END : PEM_BEGIN;
+        marker.lastIndex = cursor;
+        const match = marker.exec(text);
         if (match === null) break;
-        const consumed = match.index + match[0].length;
-        if (open) ranges[ranges.length - 1]!.end = at + consumed;
-        else ranges.push({ start: at + match.index, end: null });
-        text = text.slice(consumed);
-        at += consumed;
+        cursor = match.index + match[0].length;
+        if (open) ranges[ranges.length - 1]!.end = at[cursor - 1]! + 1;
+        else ranges.push({ start: at[match.index]!, end: null });
       }
-      const keep = Math.min(text.length, PEM_MARKER_MAX);
-      carry = text.slice(text.length - keep);
-      carryAt = at + text.length - keep;
+      const from = Math.max(cursor, text.length - PEM_MARKER_MAX);
+      carry = text.slice(from);
+      carryAt = at.slice(from);
     },
     forget(before) {
       while (ranges.length > 0 && ranges[0]!.end !== null && ranges[0]!.end <= before)
@@ -171,100 +257,220 @@ const PLACEHOLDER = /^\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)$/;
 const MASK_MARKER = /^\[(?:redacted|masked)\]$/i;
 
 /**
- * An optional quote, possibly escaped (`"`, `\"`, `'`), between a name and
- * its separator: `"NAME": ...` in JSON, `\"NAME\": ...` in JSON inside a
- * JSON string.
+ * The content of a JSON string inside JSON text, after the opening `\"`:
+ * a plain character, an escape pair that decodes to another character, or
+ * an escaped backslash with the character it escapes (so `\\\"` is a quote
+ * inside the string, not its end). The alternatives are disjoint, so a
+ * match stays linear.
  */
-const NAME_QUOTE = String.raw`(?:\\?["'])?`;
+const ESCAPED_CONTENT = String.raw`(?:[^"\\\n]|\\[^"\\\n]|\\\\(?:\\[^\n]|[^"\\\n]))*`;
+
+/** One whole quoted value, in each quoting the assignment rules keep. */
+const QUOTED_FORMS: ReadonlyArray<{ form: RegExp; open: string; close: string }> = [
+  { form: /^"(?:[^"\\]|\\[\s\S])*"$/, open: '"', close: '"' },
+  { form: new RegExp(String.raw`^\\"${ESCAPED_CONTENT}\\"$`), open: '\\"', close: '\\"' },
+  { form: /^\$'(?:[^'\\]|\\[\s\S])*'$/, open: "$'", close: "'" },
+  { form: /^'(?:[^']|'')*'$/, open: "'", close: "'" },
+];
 
 /**
- * A value after a separator, one named group per form: `double` quoted,
- * `escaped` quoted (`\"...\"`), `ansi` (shell `$'...'`), `single` quoted, a
- * `${...}` or `$(...)` `placeholder`, or `bare` up to whitespace or a
- * delimiter (a backslash escapes the next character, a bracketed part
- * such as `[MASKED]` is one piece).
+ * Whether a value names or masks a value rather than holding one: empty,
+ * a placeholder or a masking marker, bare or in one pair of quotes.
  */
-const VALUE =
-  String.raw`(?:"(?<double>(?:[^"\\\n]|\\[^\n])*)"|\\"(?<escaped>(?:[^"\\\n]|\\[^"\n])*)\\"|\$'(?<ansi>(?:[^'\\\n]|\\[^\n])*)'|'(?<single>[^'\n]*)'|(?<placeholder>\$\{[^}\n]*\}|\$\([^)\n]*\))|(?<bare>(?:\[[^[\]\s]{0,64}\]|\\[^\n]|[^\s"'` +
-  '`' +
-  String.raw`;&|,)}\]\\])+))`;
+function keepsValue(value: string): boolean {
+  for (const { form, open, close } of QUOTED_FORMS)
+    if (form.test(value)) {
+      const inner = value.slice(open.length, value.length - close.length);
+      return inner === '' || PLACEHOLDER.test(inner) || MASK_MARKER.test(inner);
+    }
+  return value === '' || PLACEHOLDER.test(value) || MASK_MARKER.test(value);
+}
 
-interface ValueGroups {
-  double?: string;
-  escaped?: string;
-  ansi?: string;
-  single?: string;
-  placeholder?: string;
-  bare?: string;
+/** `[redacted]` in the value's own quotes when it is one quoted part, bare otherwise. */
+function redactedValue(value: string): string {
+  const quoted = QUOTED_FORMS.find(({ form }) => form.test(value));
+  return quoted === undefined ? '[redacted]' : `${quoted.open}[redacted]${quoted.close}`;
+}
+
+/** Where the line that holds `from` ends, before its line break (and a CR before it). */
+function lineEnd(text: string, from: number): number {
+  const newline = text.indexOf('\n', from);
+  if (newline < 0) return text.length;
+  return text[newline - 1] === '\r' && newline - 1 >= from ? newline - 1 : newline;
+}
+
+/** Characters that end an unquoted shell word. */
+const WORD_END = new Set([' ', '\t', '\r', '\n', ';', '&', '|', '<', '>', ')']);
+
+/**
+ * The end of the shell word that starts at `start`: adjacent quoted and
+ * unquoted parts form one word (`'a'b"c"`), a backslash escapes the next
+ * character, `${...}` and `$(...)` are one part, and the word ends at
+ * unquoted whitespace, `;`, `&`, `|`, `<`, `>` or `)`, or at `enclosing`,
+ * the quote the whole assignment sits in. A part whose quote or bracket
+ * doesn't close on its line runs to the end of the line.
+ */
+function shellWordEnd(text: string, start: number, enclosing: string | null): number {
+  let i = start;
+  while (i < text.length) {
+    if (enclosing !== null && text.startsWith(enclosing, i)) return i;
+    const c = text[i]!;
+    if (WORD_END.has(c)) return i;
+    if (c === '\\') {
+      i = Math.min(i + 2, text.length);
+      continue;
+    }
+    const next = text[i + 1];
+    const close =
+      c === "'"
+        ? closingQuote(text, i + 1, "'", false)
+        : c === '"'
+          ? closingQuote(text, i + 1, '"', true)
+          : c === '$' && next === "'"
+            ? closingQuote(text, i + 2, "'", true)
+            : c === '$' && (next === '{' || next === '(')
+              ? closingQuote(text, i + 2, next === '{' ? '}' : ')', false)
+              : null;
+    if (close === null) i += 1;
+    else if (close < 0) return lineEnd(text, i);
+    else i = close + 1;
+  }
+  return i;
 }
 
 /**
- * Replaces the value a `VALUE` match captured with `[redacted]`, keeping
- * `head` (the name and separator) and the value's quoting. An empty value,
- * a placeholder, a masking marker, and with `comparison` a bare value that
- * starts with `=` (the `==` or `===` operator, not an assignment) stay.
+ * The index of the character that closes a part opened before `from` (a
+ * quote, `}` or `)`), or -1 when the line ends first. With `escapes`, a
+ * backslash escapes the next character.
  */
-function redactValue(
-  match: string,
-  head: string,
-  groups: ValueGroups,
-  comparison: boolean,
-): string {
-  const { double, escaped, ansi, single, placeholder, bare } = groups;
-  const value = double ?? escaped ?? ansi ?? single ?? bare ?? '';
-  if (
-    placeholder !== undefined ||
-    value === '' ||
-    PLACEHOLDER.test(value) ||
-    MASK_MARKER.test(value) ||
-    (comparison && bare !== undefined && bare.startsWith('='))
-  )
-    return match;
-  if (double !== undefined) return `${head}"[redacted]"`;
-  if (escaped !== undefined) return `${head}\\"[redacted]\\"`;
-  if (ansi !== undefined) return `${head}$'[redacted]'`;
-  if (single !== undefined) return `${head}'[redacted]'`;
-  return `${head}[redacted]`;
+function closingQuote(text: string, from: number, quote: string, escapes: boolean): number {
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i]!;
+    if (c === '\n') return -1;
+    if (escapes && c === '\\') i += 1;
+    else if (c === quote) return i;
+  }
+  return -1;
 }
 
 /**
- * `NAME_SECRET=`, `NAME_PASSWORD=`, `NAME_TOKEN=` (also `:=` and a YAML or
- * JSON `NAME_TOKEN: "quoted"`, its quotes possibly escaped), with optional
- * whitespace and shell quoting. Group 1 is the name and separator, then a
- * `VALUE`.
+ * The end of a JSON or YAML quoted value that starts at `start` (a `"`,
+ * `\"` or `'`), or the end of its line when it doesn't close there. A YAML
+ * single-quoted value escapes a quote as `''`.
  */
-const ASSIGNMENT = new RegExp(
-  String.raw`\b([A-Za-z0-9_]*[A-Za-z0-9]_(?:SECRET|PASSWORD|TOKEN)${NAME_QUOTE}(?:[ \t]*:?=[ \t]*|:[ \t]*(?=\\?["'])))` +
-    VALUE,
-  'gi',
-);
+function quotedValueEnd(text: string, start: number): number {
+  if (text.startsWith('\\"', start)) {
+    const match = new RegExp(String.raw`\\"${ESCAPED_CONTENT}\\"`, 'y');
+    match.lastIndex = start;
+    return match.test(text) ? match.lastIndex : lineEnd(text, start);
+  }
+  if (text[start] === '"') {
+    const close = closingQuote(text, start + 1, '"', true);
+    return close < 0 ? lineEnd(text, start) : close + 1;
+  }
+  for (let i = start + 1; i < text.length; i += 1) {
+    if (text[i] === '\n') break;
+    if (text[i] !== "'") continue;
+    if (text[i + 1] !== "'") return i + 1;
+    i += 1;
+  }
+  return lineEnd(text, start);
+}
 
-/** `Private-Token`, `Job-Token`, `Deploy-Token` with `:` or `=`, bare or quoted. */
-const TOKEN_HEADER = new RegExp(
-  String.raw`\b((?:private|job|deploy)-token${NAME_QUOTE}\s*[:=]\s*)` + VALUE,
-  'gi',
-);
+/**
+ * The name and separator of a secret assignment or token header:
+ * `NAME_SECRET`, `NAME_PASSWORD`, `NAME_TOKEN` (any case) or
+ * `Private-Token`, `Job-Token`, `Deploy-Token`, then an optional quote
+ * (possibly escaped, as in `"NAME": ...` and `\"NAME\": ...`), then `=`,
+ * `:=` or `:` with optional spaces or tabs.
+ */
+const SECRET_HEAD =
+  /\b(?:[A-Za-z0-9_]*[A-Za-z0-9]_(?:SECRET|PASSWORD|TOKEN)|(?<header>(?:private|job|deploy)-token))(?<quote>\\?["'])?(?<separator>[ \t]*:?=[ \t]*|:[ \t]*)/gi;
 
-/** `Authorization:` and `Proxy-Authorization:`: a quoted value, or the rest of the line. */
+/**
+ * Redacts the whole value of every secret assignment and token header. A
+ * value after `=` or `:=` is a shell word; a value after `:` is one JSON
+ * or YAML quoted string (a token header's may also be a bare word). The
+ * name, separator and, for one quoted part, the quotes stay. An empty
+ * value, a placeholder, a masking marker and a comparison (`==`, `===`)
+ * stay as they are.
+ */
+function redactAssignments(text: string): string {
+  const head = new RegExp(SECRET_HEAD);
+  let out = '';
+  let cursor = 0;
+  for (;;) {
+    const match = head.exec(text);
+    if (match === null) return out + text.slice(cursor);
+    const { header, quote, separator } = match.groups as {
+      header?: string;
+      quote?: string;
+      separator: string;
+    };
+    const start = match.index + match[0].length;
+    let end = -1;
+    if (separator.includes('=')) {
+      // `NAME == x` compares; a name in quotes (`"NAME=x"`) ends its value at them.
+      if (text[start] !== '=') {
+        const before = text.slice(Math.max(0, match.index - 2), match.index);
+        const enclosing =
+          quote !== undefined
+            ? null
+            : before.endsWith('\\"')
+              ? '\\"'
+              : /["']$/.test(before)
+                ? before.at(-1)!
+                : null;
+        end = shellWordEnd(text, start, enclosing);
+      }
+    } else if (/^(?:\\"|"|')/.test(text.slice(start, start + 2))) {
+      end = quotedValueEnd(text, start);
+    } else if (header !== undefined) {
+      end = shellWordEnd(text, start, null);
+    }
+    if (end < 0) {
+      head.lastIndex = start;
+      continue;
+    }
+    const value = text.slice(start, end);
+    out += text.slice(cursor, start) + (keepsValue(value) ? value : redactedValue(value));
+    cursor = end;
+    head.lastIndex = Math.max(end, start + 1);
+  }
+}
+
+/**
+ * `Authorization:` and `Proxy-Authorization:` (the name possibly quoted):
+ * a quoted value, or the rest of the line. Spaces and tabs only around the
+ * colon, so a header without a value never takes the next line.
+ */
 const AUTHORIZATION = new RegExp(
-  String.raw`\b((?:proxy-)?authorization${NAME_QUOTE}\s*:\s*)(?:"(?:[^"\\\n]|\\[^\n])*"|\\"(?:[^"\\\n]|\\[^"\n])*\\"|'[^'\n]*'|[^\r\n]*)`,
+  String.raw`\b((?:proxy-)?authorization(?:\\?["'])?[ \t]*:[ \t]*)(?:"(?:[^"\\\n]|\\[^\n])*"|\\"${ESCAPED_CONTENT}\\"|'[^'\n]*'|[^\r\n]*)`,
   'gi',
 );
 
-const valueReplacer =
-  (comparison: boolean) =>
-  (match: string, head: string, ...rest: unknown[]): string =>
-    redactValue(match, head, rest.at(-1) as ValueGroups, comparison);
+/**
+ * URL credentials: `scheme://user:password@`. The scheme is bounded, so
+ * long runs of scheme characters stay linear.
+ */
+const URL_CREDENTIALS = /([a-z][a-z0-9+.-]{0,24}:\/\/)[^\s/@:"']*:[^\s/@"']+@/gi;
+
+/** Replaces the user and password of each `scheme://user:password@` with `[redacted]`. */
+export function redactUrlCredentials(text: string): string {
+  return text.replace(URL_CREDENTIALS, '$1[redacted]@');
+}
 
 /**
  * The GitLab rule set beyond the runtime's own credentials and generic
  * token shapes: private key blocks, GitLab, cloud, GitHub, Vault and Slack
- * token shapes, HTTP auth headers, token query values, URL credentials and
- * secret assignments. Runs on decoded text (a JSON string value after
- * parsing), never on escaped JSON.
+ * token shapes, HTTP auth headers, secret assignments and token headers,
+ * token query values and URL credentials. Runs on decoded text (a JSON
+ * string value after parsing), never on escaped JSON. `botMarkers` keeps
+ * the agent's marker lines of a merge request description readable
+ * ({@link withholdPrivateKeys}).
  */
-export function redactSecretText(text: string): string {
-  return redactGitlabTokens(withholdPrivateKeys(text))
+export function redactSecretText(text: string, options: { botMarkers?: boolean } = {}): string {
+  const redacted = redactGitlabTokens(withholdPrivateKeys(text, options))
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, '[redacted]')
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '[redacted]')
     .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}/g, '[redacted]')
@@ -274,55 +480,114 @@ export function redactSecretText(text: string): string {
     .replace(/\bxapp-[A-Za-z0-9-]{10,}/g, '[redacted]')
     .replace(AUTHORIZATION, (match, head: string) => {
       const value = match.slice(head.length);
+      if (value.trim() === '') return match;
       const quote = /^(?:\\"|"|')/.exec(value)?.[0];
       return quote === undefined || value.length <= quote.length
         ? `${head}[redacted]`
         : `${head}${quote}[redacted]${quote}`;
-    })
-    .replace(TOKEN_HEADER, valueReplacer(false))
-    .replace(/\b((?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi, '$1[redacted]')
-    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:"']*:[^\s/@"']+@/gi, '$1[redacted]@')
-    .replace(ASSIGNMENT, valueReplacer(true));
-}
-
-/**
- * What the tool runtime makes of one string of a GitLab answer, apart from
- * the credentials it holds (those it replaces first).
- */
-export function redactGitlabAnswerText(text: string): string {
-  return redactSecretText(redactTokenShapes(text));
-}
-
-/**
- * Whether an identity field of a GitLab answer (a branch name, a web URL)
- * names the value the app expects, for the app's own checks of what it
- * created. The runtime redacts every string of an answer, so a valid name
- * that looks like a secret (a target branch or project path that starts
- * like a token) arrives redacted; it is the expected value when it is
- * exactly what the redaction makes of that value. The caller then goes on
- * with its own value, never the redacted one. Numeric IDs stay the exact
- * identity, and a write's own check runs in the runtime on the unredacted
- * answer.
- */
-export function isExpectedGitlabValue(received: unknown, expected: string): boolean {
-  return (
-    typeof received === 'string' &&
-    (received === expected || received === redactGitlabAnswerText(expected))
+    });
+  // Whole assignments first, so a query rule never cuts one short.
+  return redactUrlCredentials(
+    redactAssignments(redacted).replace(
+      /([?&](?:access_|private_|auth_|refresh_|job_)?token=)[^&\s"'#]+/gi,
+      '$1[redacted]',
+    ),
   );
 }
 
 /**
- * A JSON value with `redact` applied to every string (keys and values),
- * the structure unchanged.
+ * A JSON key whose string value is a secret by name: an HTTP auth or
+ * GitLab token header, or a `*_token`, `*_secret` or `*_password` name,
+ * the names the text rules cover. Any case.
  */
-export function redactJsonStrings(value: unknown, redact: (text: string) => string): unknown {
-  if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) return value.map((entry) => redactJsonStrings(entry, redact));
-  if (value !== null && typeof value === 'object')
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [redact(key), redactJsonStrings(entry, redact)]),
-    );
-  return value;
+const SECRET_KEY =
+  /^(?:(?:proxy-)?authorization|(?:private|job|deploy)-token|[a-z0-9_]*[a-z0-9]_(?:token|secret|password))$/i;
+
+/**
+ * Structural identity fields of a GitLab answer: branch and ref names,
+ * project paths and URLs, IDs and commit SHAs. The app compares them
+ * exactly with what it recorded, and they carry names, not file content,
+ * so the pattern rules skip them. Everything below such a key counts
+ * (`references.full`, `parent_ids[0]`).
+ */
+const IDENTITY_KEYS = new Set([
+  'source_branch',
+  'target_branch',
+  'ref',
+  'default_branch',
+  'path',
+  'path_with_namespace',
+  'name_with_namespace',
+  'full_path',
+  'http_url_to_repo',
+  'ssh_url_to_repo',
+  'web_url',
+  'references',
+  'id',
+  'iid',
+  'sha',
+  'short_id',
+  'parent_ids',
+]);
+
+const isIdentityKey = (key: string, operation: string) =>
+  IDENTITY_KEYS.has(key) ||
+  key.endsWith('_sha') ||
+  // A branch answer names its branch in `name`.
+  (key === 'name' && operation === 'list_branches');
+
+/** The operations whose answer is a merge request or a list of them. */
+const MERGE_REQUEST_ANSWERS = new Set([
+  'get_merge_request',
+  'list_merge_requests',
+  'create_merge_request',
+  'update_merge_request',
+  'set_merge_request_state',
+  'mark_merge_request_ready',
+  'mark_merge_request_draft',
+]);
+
+/** How the runtime redacts one GitLab answer. */
+export interface GitlabAnswerRedaction {
+  /** The validated operation (`search` with its `scope`). */
+  operation: string;
+  scope?: string;
+  /** Replaces the exact credentials the runtime holds. */
+  held: (text: string) => string;
+}
+
+/**
+ * A parsed GitLab answer with every string redacted after decoding, the
+ * structure unchanged. Keys and free text get the held credentials, the
+ * generic token shapes and the GitLab rule set; a merge request
+ * description keeps the agent's marker lines from withheld key blocks. A
+ * string under a secret key ({@link SECRET_KEY}) is redacted whole. An
+ * identity field ({@link IDENTITY_KEYS}) gets the held credentials and the
+ * URL credential rule only, so the app reads it exactly.
+ */
+export function redactGitlabAnswer(value: unknown, redaction: GitlabAnswerRedaction): unknown {
+  const { operation, scope, held } = redaction;
+  const mergeRequests =
+    MERGE_REQUEST_ANSWERS.has(operation) || (operation === 'search' && scope === 'merge_requests');
+  const free = (text: string, botMarkers = false) =>
+    redactSecretText(redactTokenShapes(held(text)), { botMarkers });
+  const walk = (entry: unknown, key: string | null, identity: boolean): unknown => {
+    if (typeof entry === 'string') {
+      if (identity) return redactUrlCredentials(held(entry));
+      if (key !== null && SECRET_KEY.test(key) && !keepsValue(entry)) return '[redacted]';
+      return free(entry, mergeRequests && key === 'description');
+    }
+    if (Array.isArray(entry)) return entry.map((item) => walk(item, key, identity));
+    if (entry !== null && typeof entry === 'object')
+      return Object.fromEntries(
+        Object.entries(entry).map(([name, item]) => [
+          free(name),
+          walk(item, name, identity || isIdentityKey(name, operation)),
+        ]),
+      );
+    return entry;
+  };
+  return walk(value, null, false);
 }
 
 // --- Sensitive paths ------------------------------------------------------------
