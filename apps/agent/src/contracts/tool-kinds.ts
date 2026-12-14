@@ -68,7 +68,7 @@ export const CREDENTIAL_KINDS: readonly ToolKind[] = [
   'opsgenie',
 ];
 
-/** Kinds served by the credential-owning cli-runtime (the others need no runtime or use the web runtime). */
+/** Kinds served by the credential-owning cli-runtime (the others need no runtime). */
 export const CLI_RUNTIME_KINDS = [
   'gitlab',
   'atlassian',
@@ -78,13 +78,6 @@ export const CLI_RUNTIME_KINDS = [
   'optimizely',
   'opsgenie',
 ] as const satisfies readonly ToolKind[];
-/**
- * Hosted search runs inside the selected model provider.
- *
- * @public
- */
-export const WEB_RUNTIME_KINDS: readonly ToolKind[] = ['webFetch'];
-
 /**
  * Kinds that are also MCP servers for authorization (`mcp.use`).
  *

@@ -385,7 +385,7 @@ export async function startNativeAnswerProcess(
           configuration,
           cli,
           messages,
-          ...(webReader ? { web: webReader } : {}),
+          web: webReader,
         }),
         authority: adapterAuthority(adapter),
         forkRoot: adapterForkRoot(adapter),

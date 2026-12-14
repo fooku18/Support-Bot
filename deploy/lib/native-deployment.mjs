@@ -241,17 +241,8 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
       throw new Error('telemetry secret is unreadable by the selected container user');
   }
   const reader = webReader(env, { modelMode });
-  let adminPublic;
-  try {
-    adminPublic = new URL(env.ADMIN_PUBLIC_URL);
-  } catch {
-    throw new Error('ADMIN_PUBLIC_URL is invalid');
-  }
-  if (
-    !['http:', 'https:'].includes(adminPublic.protocol) ||
-    adminPublic.username ||
-    adminPublic.password
-  )
+  const adminPublic = URL.parse(env.ADMIN_PUBLIC_URL);
+  if (!adminPublic || adminPublic.username || adminPublic.password)
     throw new Error('ADMIN_PUBLIC_URL is invalid');
   if (adminPublic.protocol !== 'https:' || adminPublic.pathname !== '/')
     throw new Error('ADMIN_PUBLIC_URL must be an HTTPS origin');

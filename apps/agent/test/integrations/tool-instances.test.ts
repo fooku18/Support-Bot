@@ -250,7 +250,7 @@ describe('ToolInstanceSync', () => {
       adminUrl: ' ',
       adminToken: ADMIN_TOKEN,
       caller: 'cli-runtime',
-      kinds: ['webFetch'],
+      kinds: ['gitlab'],
       fetchImpl: idle.fetchImpl,
     });
     expect(unconfigured.configured).toBe(false);

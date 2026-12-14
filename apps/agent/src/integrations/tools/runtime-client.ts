@@ -393,7 +393,6 @@ export interface RuntimeReadResult {
   status: 'completed' | 'failed' | 'timed_out' | 'not_run';
   output: string;
   errorCategory?: string;
-  truncated: boolean;
   refused?: string;
 }
 
@@ -406,13 +405,13 @@ interface RuntimeReadRequests {
   slack: SlackTransportRequest;
 }
 
-const READ_PRODUCTS: Record<keyof RuntimeReadRequests, string> = {
-  atlassian: 'Atlassian',
-  optimizely: 'Optimizely',
-  opsgenie: 'Opsgenie',
-  datadog: 'Datadog',
-  cloudflare: 'Cloudflare',
-  slack: 'Slack',
+const READ_PRODUCTS: Record<keyof RuntimeReadRequests, [product: string, call: string]> = {
+  atlassian: ['Atlassian', 'read'],
+  optimizely: ['Optimizely', 'read'],
+  opsgenie: ['Opsgenie', 'read'],
+  datadog: ['Datadog', 'read'],
+  cloudflare: ['Cloudflare', 'read'],
+  slack: ['Slack', 'lookup'],
 };
 
 /**
@@ -428,7 +427,7 @@ export async function readViaRuntime<R extends keyof RuntimeReadRequests>(
   runtimeToken: string,
   attemptSignal?: AbortSignal,
 ): Promise<RuntimeReadResult> {
-  const product = READ_PRODUCTS[route];
+  const [product, call] = READ_PRODUCTS[route];
   const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
   exchange.check();
   let response: globalThis.Response;
@@ -442,9 +441,7 @@ export async function readViaRuntime<R extends keyof RuntimeReadRequests>(
     });
   } catch {
     exchange.check();
-    throw new BrokerError(
-      `isolated tool runtime request failed; ${product} ${route === 'slack' ? 'lookup' : 'read'} unavailable`,
-    );
+    throw new BrokerError(`isolated tool runtime request failed; ${product} ${call} unavailable`);
   }
   exchange.check();
   if (response.status === 401 || response.status === 403)
@@ -465,7 +462,6 @@ export async function readViaRuntime<R extends keyof RuntimeReadRequests>(
     status: parsed.status as RuntimeReadResult['status'],
     output: parsed.output,
     errorCategory: typeof parsed.errorCategory === 'string' ? parsed.errorCategory : undefined,
-    truncated: parsed.truncated === true,
     refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
   };
 }

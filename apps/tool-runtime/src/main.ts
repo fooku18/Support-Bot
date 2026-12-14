@@ -969,9 +969,8 @@ export async function handleGitlab(
     return { status: 'not_run', httpStatus: null, output: refused, truncated: false, refused };
   };
   if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (Object.keys(parsed).some((key) => !TRANSPORT_KEYS.includes(key)))
-    return refuse('unknown transport field');
+  if (!hasOnlyKeys(body, TRANSPORT_KEYS)) return refuse('unknown transport field');
+  const parsed = body;
   if (isGitlabWriteOperation(parsed.operation) && !currentRegistry().codingPublish)
     return refuse(`GitLab write ${parsed.operation} refused: CODING_PUBLISH is not on`);
   const resolved = resolveInstance(parsed, 'gitlab');
@@ -1131,7 +1130,7 @@ function readinessReport(): RuntimeReadinessReport {
   };
 }
 
-const TRANSPORT_FIELDS = ['instanceId', 'teamId', 'binding', 'timeoutMs', 'maxOutputBytes'];
+const READ_TRANSPORT_FIELDS = ['instanceId', 'teamId', 'binding', 'timeoutMs', 'maxOutputBytes'];
 
 function refuse(refused: string): { status: 'not_run'; output: string; refused: string } {
   return { status: 'not_run', output: refused, refused };
@@ -1151,7 +1150,9 @@ function transportRequest(
   fields: readonly string[],
 ): Record<string, unknown> | string {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return 'invalid request';
-  return hasOnlyKeys(body, [...TRANSPORT_FIELDS, ...fields]) ? body : 'unknown transport field';
+  return hasOnlyKeys(body, [...READ_TRANSPORT_FIELDS, ...fields])
+    ? body
+    : 'unknown transport field';
 }
 
 function executionBounds(
@@ -1230,9 +1231,8 @@ export async function handleAtlassian(
     return refuse('Atlassian site/cloud-ID/credential binding mismatch');
   const bounds = executionBounds(parsed, 60000, 200000);
   if (!bounds) return refuse('invalid execution bounds');
-  const { timeoutMs, maxOutputBytes } = bounds;
   try {
-    const result = await provider.read(validated, timeoutMs, maxOutputBytes, signal);
+    const result = await provider.read(validated, bounds.timeoutMs, bounds.maxOutputBytes, signal);
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
     return refuse('Atlassian request unavailable');
@@ -1271,9 +1271,8 @@ export async function handleOptimizely(
     return refuse('Optimizely credential binding mismatch');
   const bounds = executionBounds(parsed, 30000, 48000, 256);
   if (!bounds) return refuse('invalid execution bounds');
-  const { timeoutMs, maxOutputBytes } = bounds;
   try {
-    const result = await provider.read(validated, { timeoutMs, maxOutputBytes, signal });
+    const result = await provider.read(validated, { ...bounds, signal });
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
     return refuse('Optimizely request unavailable');
@@ -1309,9 +1308,8 @@ export async function handleOpsgenie(
     return refuse('Opsgenie credential binding mismatch');
   const bounds = executionBounds(parsed, 30000, 48000, 256);
   if (!bounds) return refuse('invalid execution bounds');
-  const { timeoutMs, maxOutputBytes } = bounds;
   try {
-    const result = await provider.read(validated, { timeoutMs, maxOutputBytes, signal });
+    const result = await provider.read(validated, { ...bounds, signal });
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
     return refuse('Opsgenie request unavailable');
@@ -1370,13 +1368,8 @@ export async function handleDatadog(
     return refuse('Datadog site/catalog/credential binding mismatch');
   const bounds = executionBounds(parsed, 60000, 200000);
   if (!bounds) return refuse('invalid execution bounds');
-  const { timeoutMs, maxOutputBytes } = bounds;
   try {
-    const result = await provider.call(tool, parsed.arguments, {
-      timeoutMs,
-      maxOutputBytes,
-      signal,
-    });
+    const result = await provider.call(tool, parsed.arguments, { ...bounds, signal });
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
     return refuse('Datadog request unavailable');
@@ -1421,13 +1414,8 @@ export async function handleCloudflare(
     return refuse('Cloudflare endpoint/zone/credential binding mismatch');
   const bounds = executionBounds(parsed, 60000, 200000);
   if (!bounds) return refuse('invalid execution bounds');
-  const { timeoutMs, maxOutputBytes } = bounds;
   try {
-    const result = await provider.call(operation, parsed.request, {
-      timeoutMs,
-      maxOutputBytes,
-      signal,
-    });
+    const result = await provider.call(operation, parsed.request, { ...bounds, signal });
     return { ...result, output: redactRuntimeOutput(result.output) };
   } catch {
     return refuse('Cloudflare request unavailable');
@@ -1485,14 +1473,13 @@ export async function handleSlack(
     return refuse('Slack endpoint/workspace/credential binding mismatch');
   const bounds = executionBounds(parsed, 60000, 200000);
   if (!bounds) return refuse('invalid execution bounds');
-  const { timeoutMs, maxOutputBytes } = bounds;
   const requestSecrets = typeof actionToken === 'string' ? [actionToken] : [];
   try {
-    const bounds = { timeoutMs, maxOutputBytes, signal };
+    const limits = { ...bounds, signal };
     const result =
       operation === 'searchMessages'
-        ? await provider.search(parsed.arguments, actionToken as string, bounds)
-        : await provider.call(operation, parsed.arguments, bounds);
+        ? await provider.search(parsed.arguments, actionToken as string, limits)
+        : await provider.call(operation, parsed.arguments, limits);
     return { ...result, output: redactRuntimeOutput(result.output, requestSecrets) };
   } catch {
     return refuse('Slack request unavailable');

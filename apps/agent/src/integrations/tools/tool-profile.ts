@@ -29,7 +29,7 @@ import {
 import { OPSGENIE_ADAPTER, OPSGENIE_CONTRACT_VERSION } from '../opsgenie/opsgenie-operations.js';
 
 /** Adapter id of the web fetch tool. */
-export const WEB_RUNTIME_ADAPTER = 'web-runtime-v1';
+export const WEB_FETCH_ADAPTER = 'web-runtime-v1';
 
 /** Adapter ID of provider-hosted web search. */
 export const WEB_SEARCH_ADAPTER = 'anthropic-web-search-v1';
@@ -117,7 +117,7 @@ function effectiveTool(tool: ChannelToolDto): EffectiveTool | null {
     case 'webSearch':
       return { ...base, name: 'webSearch', adapter: WEB_SEARCH_ADAPTER };
     case 'webFetch':
-      return { ...base, name: 'webFetch', adapter: WEB_RUNTIME_ADAPTER };
+      return { ...base, name: 'webFetch', adapter: WEB_FETCH_ADAPTER };
     case 'optimizely':
       return {
         ...base,
