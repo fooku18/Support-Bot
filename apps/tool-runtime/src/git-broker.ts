@@ -38,7 +38,8 @@
  * protocol headers are forwarded either way; an upstream error body is
  * bounded and redacted. Bodies stream with backpressure under per-route
  * deadlines, idle timeouts and byte bounds; at most `maxStreams` requests
- * run at once (503 beyond).
+ * run at once (503 beyond). Every 503 is refused before any upstream
+ * request and its body starts with `GIT_BROKER_NOT_SENT_MARKER`.
  */
 
 import { timingSafeEqual } from 'node:crypto';
@@ -49,6 +50,7 @@ import { toolFetch } from '../../agent/src/infrastructure/outbound.js';
 import {
   GIT_BROKER_HEADERS,
   GIT_BROKER_INSTANCE,
+  GIT_BROKER_NOT_SENT_MARKER,
   GIT_BROKER_PROJECT,
   GITLAB_PROJECT_PATH_MAX,
   type GitBrokerService,
@@ -305,7 +307,9 @@ export class GitBroker {
     }
     // Unread request bytes must never reach the next request on this connection.
     if (!req.complete) res.setHeader('connection', 'close');
-    const body = `${text}\n`;
+    // A 503 is always the broker's own refusal before any upstream request; its
+    // fixed marker lets the agent tell it from a 503 of the mesh in between.
+    const body = status === 503 ? `${GIT_BROKER_NOT_SENT_MARKER}: ${text}\n` : `${text}\n`;
     res.writeHead(status, {
       'content-type': 'text/plain; charset=utf-8',
       'content-length': Buffer.byteLength(body),

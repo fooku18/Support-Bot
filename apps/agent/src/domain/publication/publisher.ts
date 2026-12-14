@@ -57,7 +57,11 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { SANDBOX_TREE_POLICY } from '../../../../sandbox/src/protocol.js';
 import { validateRelativePath, type TreeManifest } from '../../../../tree-transfer/src/transfer.js';
-import { GIT_BROKER_HEADERS, gitBrokerRepositoryUrl } from '../../contracts/git-broker.js';
+import {
+  GIT_BROKER_HEADERS,
+  GIT_BROKER_NOT_SENT_MARKER,
+  gitBrokerRepositoryUrl,
+} from '../../contracts/git-broker.js';
 import { redactGitlabTokens } from '../../integrations/gitlab/gitlab-redaction.js';
 import { taskBranchName, type GitLabProjectIdentity } from './gitlab-policy.js';
 
@@ -107,8 +111,9 @@ export class PublisherError extends Error {
   /** The remote may have changed (a push or write whose answer was lost): never replayed. */
   readonly uncertain: boolean;
   /**
-   * The Git broker refused the request before it reached GitLab (its HTTP
-   * 503: busy or the instance not ready). Nothing changed; a retry is safe.
+   * The Git broker refused Git's first request, the advertisement, with its
+   * own 503 (busy or the instance not ready): no receive-pack request was
+   * sent. Nothing changed; a retry is safe.
    */
   readonly notSent: boolean;
   constructor(
@@ -302,6 +307,25 @@ function stderrExcerpt(stderr: string, max = 400): string {
 }
 
 /**
+ * Git stopped at its first request, the `info/refs` advertisement, because
+ * the broker refused it with its own 503: no receive-pack request was ever
+ * sent, so nothing can have changed. It takes all three: Git's fatal line
+ * for a failed advertisement (a failed receive-pack POST reports `RPC
+ * failed` instead), no `RPC failed` anywhere, and the broker's marker as the
+ * body Git shows. A 503 of the mesh in between, a `remote:` sideband line
+ * of GitLab or the broker's 502 for a GitLab 5xx never pass.
+ */
+function brokerRefusedAdvertisement(stderr: string): boolean {
+  if (/RPC failed/.test(stderr)) return false;
+  const lines = stderr.split(/\r?\n|\r/);
+  return (
+    lines.some((line) =>
+      /^fatal: unable to access '[^']*': The requested URL returned error: 503\s*$/.test(line),
+    ) && lines.some((line) => line.startsWith(`remote: ${GIT_BROKER_NOT_SENT_MARKER}: `))
+  );
+}
+
+/**
  * Maps a failed Git invocation to a publication error. A remote that
  * declines the push (GitLab push rules, protected branches, pre-receive
  * hooks) is distinct from a task branch that moved (non-fast-forward or a
@@ -327,9 +351,7 @@ export function classifyGitFailure(redactedStderr: string): PublisherError {
       true,
       detail,
     );
-  // The broker answers 503 only for its own refusals before any upstream
-  // request (busy, instance not ready); a GitLab 5xx reaches git as 502.
-  if (/returned error: 503\b|\bHTTP 503\b/.test(redactedStderr))
+  if (brokerRefusedAdvertisement(redactedStderr))
     return new PublisherError(
       withReason('Git broker refused the request before GitLab (HTTP 503)'),
       false,
@@ -1253,8 +1275,11 @@ export async function pushTaskBranch(
       options.signal,
     );
   } catch (err) {
-    // Refused by GitLab, or by the broker before GitLab (`notSent`, a retry is
-    // safe): nothing changed, never uncertain.
+    // Refused by GitLab, or by the broker at the advertisement, before any
+    // receive-pack request (`notSent`, a retry is safe): nothing changed,
+    // never uncertain. Any other failure, also a 503 on the receive-pack
+    // request (the mesh answers one when the runtime went away after
+    // forwarding it), is uncertain.
     if (err instanceof PublisherError && (err.terminal || err.notSent)) {
       options.refusedPush?.();
       throw err;

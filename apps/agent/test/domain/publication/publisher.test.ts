@@ -32,6 +32,20 @@ import {
   type PublisherOptions,
 } from '../../../src/domain/publication/publisher.js';
 import { SYNTHETIC_GIT_BROKER } from '../../git-broker-fixture.js';
+import { GIT_BROKER_NOT_SENT_MARKER } from '../../../src/contracts/git-broker.js';
+
+const BROKER_URL = 'http://cli-runtime.example.test:9877/git/ti_0123456789abcdef/g/p.git/';
+/** What git prints when the broker refuses the push's advertisement with its own 503. */
+const ADVERTISEMENT_REFUSED = [
+  `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`,
+  `fatal: unable to access '${BROKER_URL}': The requested URL returned error: 503`,
+].join('\n');
+/** What git prints for a 503 on the receive-pack request (the mesh, after forwarding it). */
+const RECEIVE_PACK_503 = [
+  'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503',
+  'send-pack: unexpected disconnect while reading sideband packet',
+  'fatal: the remote end hung up unexpectedly',
+].join('\n');
 
 function git(cwd: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 30_000 });
@@ -219,18 +233,17 @@ if [ "$1" = push ]; then touch "${marker}"; fi
     }
   });
 
-  it('settles a push the Git broker refused before GitLab as refused, never uncertain', async () => {
+  /** Runs `pushTask` with a git whose push fails with `stderr`. */
+  async function failedPush(stderr: string) {
     const dir = path.join(path.dirname(remote.remoteDir), 'seed');
-    const bindir = path.join(work, 'bin');
-    fs.mkdirSync(bindir);
+    const bindir = fs.mkdtempSync(path.join(work, 'bin-'));
     const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
-    // The broker is busy for the push: git reports its 503 and sends nothing.
+    fs.writeFileSync(path.join(bindir, 'stderr.txt'), `${stderr}\n`);
     fs.writeFileSync(
       path.join(bindir, 'git'),
       `#!/bin/sh
 if [ "$1" = push ]; then
-  echo 'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503' >&2
-  echo 'fatal: the remote end hung up unexpectedly' >&2
+  cat '${path.join(bindir, 'stderr.txt')}' >&2
   exit 1
 fi
 exec "${realGit}" "$@"
@@ -241,27 +254,52 @@ exec "${realGit}" "$@"
     process.env.PATH = `${bindir}:${old}`;
     let refused = 0;
     try {
-      await expect(
-        pushTask({
-          ...options,
-          stagingDir: dir,
-          taskBranch: 'support-agent/abcdef1234567890',
-          expectedRemoteHead: null,
-          refusedPush: () => {
-            refused += 1;
-          },
-        }),
-      ).rejects.toMatchObject({
-        terminal: false,
-        uncertain: false,
-        notSent: true,
-        message: expect.stringMatching(
-          /^Git broker refused the request before GitLab \(HTTP 503\)/,
-        ),
-      });
-      expect(refused).toBe(1);
+      const error = await pushTask({
+        ...options,
+        stagingDir: dir,
+        taskBranch: 'support-agent/abcdef1234567890',
+        expectedRemoteHead: null,
+        refusedPush: () => {
+          refused += 1;
+        },
+      }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      return { error, refused };
     } finally {
       process.env.PATH = old;
+    }
+  }
+
+  it('settles a push whose advertisement the Git broker refused as refused, never uncertain', async () => {
+    // The broker is busy for the push's first request: git sends nothing more.
+    const { error, refused } = await failedPush(ADVERTISEMENT_REFUSED);
+    expect(error).toMatchObject({
+      terminal: false,
+      uncertain: false,
+      notSent: true,
+      message: expect.stringMatching(/^Git broker refused the request before GitLab \(HTTP 503\)/),
+    });
+    expect(refused).toBe(1);
+  });
+
+  it('keeps a push uncertain after a 503 on its receive-pack request', async () => {
+    // The mesh answers 503 when the runtime went away after forwarding the push.
+    for (const stderr of [
+      RECEIVE_PACK_503,
+      // A GitLab hook message about HTTP 503, then a lost connection.
+      [
+        'remote: webhook delivery failed: HTTP 503',
+        `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`,
+        'send-pack: unexpected disconnect while reading sideband packet',
+        'fatal: the remote end hung up unexpectedly',
+      ].join('\n'),
+    ]) {
+      const { error, refused } = await failedPush(stderr);
+      expect(error).toMatchObject({ terminal: false, uncertain: true, notSent: false });
+      expect((error as Error).message).toMatch(/^push outcome uncertain: commit [0-9a-f]{40}/);
+      expect(refused).toBe(0);
     }
   });
 
@@ -918,6 +956,39 @@ describe('Git failure classification and stderr redaction', () => {
   };
   const encoded = Buffer.from(`oauth2:${token}`).toString('base64');
 
+  it("takes only the broker's marked 503 on the advertisement as not sent", () => {
+    expect(classifyGitFailure(ADVERTISEMENT_REFUSED)).toMatchObject({
+      terminal: false,
+      uncertain: false,
+      notSent: true,
+    });
+    for (const stderr of [
+      // The receive-pack request got a 503: it may have reached GitLab.
+      RECEIVE_PACK_503,
+      // The same with the broker's marked body shown.
+      `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy\n${RECEIVE_PACK_503}`,
+      // GitLab sideband lines (a hook or webhook message), then a lost connection.
+      [
+        'remote: webhook delivery failed: HTTP 503',
+        `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`,
+        "remote: fatal: unable to access 'x': The requested URL returned error: 503",
+        'error: RPC failed; curl 18 transfer closed with outstanding read data remaining',
+        'send-pack: unexpected disconnect while reading sideband packet',
+        'fatal: the remote end hung up unexpectedly',
+      ].join('\n'),
+      'remote: webhook delivery failed: HTTP 503\nfatal: the remote end hung up unexpectedly',
+      // The broker's 502 for a GitLab 503.
+      `remote: GitLab answered HTTP 503: Service Unavailable\nfatal: unable to access '${BROKER_URL}': The requested URL returned error: 502`,
+      'error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502',
+      // A 503 on the advertisement without the broker's marker (the mesh's own).
+      `remote: upstream connect error or disconnect/reset before headers. reset reason: connection termination\nfatal: unable to access '${BROKER_URL}': The requested URL returned error: 503`,
+      // The marker without git's fatal line for the advertisement.
+      `remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy\nfatal: the remote end hung up unexpectedly`,
+    ]) {
+      expect(classifyGitFailure(stderr), stderr).toMatchObject({ terminal: false, notSent: false });
+    }
+  });
+
   it('separates a declined push from a moved branch and keeps the reason', () => {
     const declined = classifyGitFailure(
       [
@@ -949,22 +1020,6 @@ describe('Git failure classification and stderr redaction', () => {
       classifyGitFailure("fatal: Authentication failed for 'https://gitlab.example.test/g/p.git/'")
         .message,
     ).toMatch(/^Git authentication failed: /);
-    // The broker's 503 is its own refusal before GitLab; a GitLab 5xx reaches git as 502.
-    for (const stderr of [
-      "remote: git broker busy\nfatal: unable to access 'http://cli-runtime.example.test:9877/git/ti_0123456789abcdef/g/p.git/': The requested URL returned error: 503",
-      'error: RPC failed; HTTP 503 curl 22 The requested URL returned error: 503',
-    ]) {
-      expect(classifyGitFailure(stderr)).toMatchObject({
-        terminal: false,
-        uncertain: false,
-        notSent: true,
-      });
-    }
-    expect(
-      classifyGitFailure(
-        'error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502',
-      ).notSent,
-    ).toBe(false);
     const generic = classifyGitFailure('fatal: unable to access: Could not resolve host');
     expect(generic.terminal).toBe(false);
     expect(generic.message).toBe(

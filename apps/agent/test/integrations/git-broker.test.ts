@@ -14,7 +14,11 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkReceivePackCommands } from '../../../tool-runtime/src/git-broker.js';
-import { GIT_BROKER_HEADERS, gitBrokerRepositoryUrl } from '../../src/contracts/git-broker.js';
+import {
+  GIT_BROKER_HEADERS,
+  GIT_BROKER_NOT_SENT_MARKER,
+  gitBrokerRepositoryUrl,
+} from '../../src/contracts/git-broker.js';
 import { classifyGitFailure, trustedGitEnv } from '../../src/domain/publication/publisher.js';
 import {
   SYNTHETIC_GITLAB_CREDENTIAL,
@@ -813,9 +817,130 @@ describe('the Git broker limits', () => {
     release();
     await held;
     expect(push.code).not.toBe(0);
+    // Git stopped at the advertisement and shows the broker's marked body.
+    const lines = push.stderr.split('\n');
+    expect(lines).toContain(`remote: ${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`);
+    expect(lines).toContain(
+      `fatal: unable to access '${r.repo}/': The requested URL returned error: 503`,
+    );
+    expect(push.stderr).not.toMatch(/RPC failed/);
     expect(classifyGitFailure(push.stderr)).toMatchObject({ notSent: true, uncertain: false });
     expect(pushPosts(r)).toEqual([]);
     expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBeNull();
+  });
+});
+
+describe("a failed push's receive-pack request is never taken as not sent", () => {
+  /**
+   * The agent's mesh in front of the broker: it forwards the push, the
+   * broker updates the branch upstream, and the mesh answers 503 in place
+   * of the lost answer (the runtime went away before its response headers).
+   */
+  async function meshLosingThePushAnswer(r: Rig): Promise<string> {
+    const target = new URL(r.broker.url);
+    const server = http.createServer((req, res) => {
+      const forwarded = http.request(
+        {
+          host: target.hostname,
+          port: target.port,
+          method: req.method,
+          path: req.url,
+          headers: req.headers,
+          agent: false,
+        },
+        (answer) => {
+          if (req.method === 'POST' && (req.url ?? '').endsWith('/git-receive-pack')) {
+            answer.resume();
+            answer.on('end', () => {
+              const body =
+                'upstream connect error or disconnect/reset before headers. reset reason: connection termination';
+              res.writeHead(503, {
+                'content-type': 'text/plain',
+                'content-length': Buffer.byteLength(body),
+              });
+              res.end(body);
+            });
+            return;
+          }
+          res.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(res);
+        },
+      );
+      forwarded.on('error', () => res.destroy());
+      req.pipe(forwarded);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    const { port } = server.address() as { port: number };
+    return `http://127.0.0.1:${port}`;
+  }
+
+  it('keeps a 503 on the receive-pack request uncertain: the push may have landed', async () => {
+    const r = await rig({ codingPublish: true });
+    const dir = await cloneWithCommit(r);
+    const mesh = await meshLosingThePushAnswer(r);
+    const env = trustedGitEnv({
+      broker: {
+        url: mesh,
+        token: SYNTHETIC_RUNTIME_TOKEN,
+        instanceId: SYNTHETIC_INSTANCE,
+        teamId: SYNTHETIC_TEAM,
+        credentialVersion: 3,
+      },
+      host: SYNTHETIC_HOST,
+      workspaceId: WORKSPACE,
+    });
+    const push = await git(
+      dir,
+      ['push', `${mesh}/git/${SYNTHETIC_INSTANCE}/${PROJECT}.git`, `HEAD:refs/heads/${BRANCH}`],
+      env,
+    );
+    const pushed = (await git(dir, ['rev-parse', 'HEAD'], pinnedEnv(r))).stdout.trim();
+    expect(push.code).not.toBe(0);
+    expect(push.stderr).toMatch(/RPC failed; HTTP 503/);
+    // The branch moved although git saw a 503.
+    expect(bareRef(r.bare, `refs/heads/${BRANCH}`)).toBe(pushed);
+    expect(classifyGitFailure(push.stderr)).toMatchObject({ notSent: false, terminal: false });
+  });
+
+  it('keeps a lost push uncertain after a GitLab message about HTTP 503 or the broker marker', async () => {
+    const r = await rig({ codingPublish: true, limits: { receivePackIdleMs: 300 } });
+    const dir = await cloneWithCommit(r);
+    const band = (text: string) => pkt(`\u0002${text}\n`);
+    r.upstream.intercept = (request) =>
+      request.method === 'POST' && request.url.endsWith('/git-receive-pack')
+        ? new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  Buffer.from(
+                    band('webhook delivery failed: HTTP 503') +
+                      band(`${GIT_BROKER_NOT_SENT_MARKER}: git broker busy`) +
+                      band("fatal: unable to access 'x': The requested URL returned error: 503"),
+                  ),
+                );
+                // Then GitLab's answer stalls and the broker cuts the lost exchange.
+              },
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/x-git-receive-pack-result' },
+            },
+          )
+        : null;
+    const push = await git(
+      dir,
+      ['push', r.repo, `HEAD:refs/heads/${BRANCH}`],
+      pinnedEnv(r, WORKSPACE),
+    );
+    expect(push.code).not.toBe(0);
+    expect(push.stderr).toMatch(/^remote: webhook delivery failed: HTTP 503/m);
+    expect(push.stderr).toMatch(new RegExp(`^remote: ${GIT_BROKER_NOT_SENT_MARKER}: `, 'm'));
+    expect(pushPosts(r)).toHaveLength(1);
+    expect(classifyGitFailure(push.stderr)).toMatchObject({ notSent: false, terminal: false });
   });
 
   it('runs at most maxStreams git requests at once; other routes stay responsive', async () => {

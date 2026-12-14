@@ -30,6 +30,15 @@ export const GIT_BROKER_HEADERS = {
 export const GIT_BROKER_SERVICES = ['git-upload-pack', 'git-receive-pack'] as const;
 export type GitBrokerService = (typeof GIT_BROKER_SERVICES)[number];
 
+/**
+ * The first words of the broker's `503` body (busy, instance not ready):
+ * its own refusal before any upstream request, `<marker>: <reason>`. Git
+ * shows the body of a refused `info/refs` as `remote: <marker>: <reason>`
+ * before `fatal: unable to access`; only that shape proves a push never
+ * sent its receive-pack request (see `classifyGitFailure`).
+ */
+export const GIT_BROKER_NOT_SENT_MARKER = 'support-agent-git-broker refused before upstream';
+
 /** Instance IDs the broker route admits (the admin service issues `ti_<hex>`). */
 export const GIT_BROKER_INSTANCE = /^[A-Za-z0-9_-]{1,64}$/;
 
