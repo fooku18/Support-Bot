@@ -1,12 +1,12 @@
 /**
  * Outbound HTTP through the instance's egress proxy.
- * The runner, executor, cli-runtime and web-runtime sit on internal Compose
+ * The runner, executor and cli-runtime sit on internal Compose
  * networks with no route out; their external HTTPS tunnels through the
  * proxy as CONNECT requests:
  *
  * - `configureOutbound`: undici's global dispatcher for `fetch`. Requests
  *   to Compose service names (no dot: native-answer, admin, executor,
- *   cli-runtime, web-runtime), Kubernetes Service names (a single label, or a
+ *   cli-runtime), Kubernetes Service names (a single label, or a
  *   name under `.svc` or `.cluster.local`) and loopback stay direct.
  * - `modelFetch`: model gateway, price catalogue and web reader requests.
  *   They carry credentials and always name an external API, so with a proxy

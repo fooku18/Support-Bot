@@ -369,7 +369,7 @@ describe('cli-runtime instance registry', () => {
         gitlabInstance({ credentialVersion: 3 }),
         atlassianInstance({ credentialVersion: 2 }),
         datadogInstance({ credentialVersion: 5 }),
-        // Kinds of the web runtime are not served here.
+        // Web fetch is not served here.
         {
           id: 'ti_0000000000000009',
           teamId: TEAM,

@@ -249,7 +249,7 @@ describe('ToolInstanceSync', () => {
     const unconfigured = new ToolInstanceSync({
       adminUrl: ' ',
       adminToken: ADMIN_TOKEN,
-      caller: 'web-runtime',
+      caller: 'cli-runtime',
       kinds: ['webFetch'],
       fetchImpl: idle.fetchImpl,
     });

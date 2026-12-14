@@ -79,7 +79,6 @@ describe('web reader configuration', () => {
       [{ NATIVE_WEB_FETCH_API_KEY: KEY }, /NATIVE_WEB_FETCH_MODEL/],
       [{ ...env, NATIVE_WEB_FETCH_MODEL: '../x' }, /NATIVE_WEB_FETCH_MODEL/],
       [{ NATIVE_WEB_FETCH_MODEL: 'm' }, /NATIVE_WEB_FETCH_API_KEY/],
-      [{ ...env, WEB_RUNTIME_URL: 'http://web' }, /not both/],
       ...[
         'http://gateway.example.test',
         'https://user:pw@gateway.example.test',

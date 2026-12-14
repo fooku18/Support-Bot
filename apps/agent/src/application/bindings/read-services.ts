@@ -18,14 +18,8 @@ import {
 } from '../../integrations/tools/tool-runtime-readiness.js';
 import {
   gitlabViaRuntime,
-  atlassianViaRuntime,
-  datadogViaRuntime,
   describeDatadogCatalog,
-  cloudflareViaRuntime,
-  slackViaRuntime,
-  optimizelyViaRuntime,
-  opsgenieViaRuntime,
-  webViaRuntime,
+  readViaRuntime,
   type BrokerToolResult,
 } from '../../integrations/tools/runtime-client.js';
 import {
@@ -78,8 +72,8 @@ function webQuestion(value: unknown): string {
 export function nativeReadServices(options: {
   configuration(): Promise<CoordinatorConfig>;
   cli?: { url: string; token: string; readinessRetryMs?: number };
-  /** Page reads: Gemini's URL context, or the isolated web runtime. */
-  web?: { reader: WebReader } | { url: string; token: string };
+  /** Page reads through Gemini's URL context. */
+  web?: WebReader;
   /** Linked message reads; offered with an assigned, ready Slack instance. */
   messages?: NativeMessageClient;
 }): NativeAgentOptions['services'] {
@@ -200,7 +194,8 @@ export function nativeReadServices(options: {
       actionToken?: string,
     ): Promise<BrokerToolResult> => {
       if (!cli || !slack) return unavailable();
-      const response = await slackViaRuntime(
+      const response = await readViaRuntime(
+        'slack',
         {
           ...ref(sl?.instanceId),
           operation,
@@ -250,7 +245,8 @@ export function nativeReadServices(options: {
               validated.project,
             ).projectId;
           return reply(
-            await optimizelyViaRuntime(
+            await readViaRuntime(
+              'optimizely',
               {
                 ...ref(op?.instanceId),
                 operation: validated.kind,
@@ -267,7 +263,8 @@ export function nativeReadServices(options: {
           if (!cli || !opsgenie) return unavailable();
           const validated = validateOpsgenieOperation(operation, args);
           return reply(
-            await opsgenieViaRuntime(
+            await readViaRuntime(
+              'opsgenie',
               {
                 ...ref(og?.instanceId),
                 operation: validated.kind,
@@ -282,38 +279,18 @@ export function nativeReadServices(options: {
         },
         async webFetch(input, check) {
           if (!webFetch || !options.web) return unavailable();
-          // Both transports read only a public URL the web access policy allows,
+          // The reader reads only a public URL the web access policy allows,
           // checked before any request. Without the policy nothing is read.
           const target = publicWebUrl(input.url);
           if (!check) throw new WebFetchRefused();
           await check(target);
-          if ('reader' in options.web) {
-            const output = await readWebPage(
-              options.web.reader,
-              target,
-              webQuestion(input.question),
-              signal,
-            );
-            return { ok: true, output, operationId: 'native-web-fetch' };
-          }
-          const result = await webViaRuntime(
-            {
-              path: '/fetch',
-              body: {
-                instanceId: webFetch.instanceId,
-                teamId: identity.teamId,
-                url: target.href,
-                maxOutputBytes: 48000,
-              },
-            },
-            options.web.url,
-            options.web.token,
-            30000,
+          const output = await readWebPage(
+            options.web,
+            target,
+            webQuestion(input.question),
             signal,
           );
-          if (Buffer.byteLength(result.output) > 48000)
-            throw new Error('web_fetch output bound exceeded');
-          return { ok: true, output: result.output, operationId: 'native-web-fetch' };
+          return { ok: true, output, operationId: 'native-web-fetch' };
         },
         async gitlab(operation, args) {
           if (!cli || !gitlab || typeof operation !== 'string') return unavailable();
@@ -434,7 +411,8 @@ export function nativeReadServices(options: {
           if (!cli || typeof operation !== 'string') return unavailable();
           if (!atlassian?.operations.includes(operation)) return unavailable();
           return reply(
-            await atlassianViaRuntime(
+            await readViaRuntime(
+              'atlassian',
               {
                 ...ref(at?.instanceId),
                 operation,
@@ -455,7 +433,8 @@ export function nativeReadServices(options: {
           const entry = datadog?.tools.find((t) => t.name === tool);
           if (!cli || !entry || !datadog) return unavailable();
           return reply(
-            await datadogViaRuntime(
+            await readViaRuntime(
+              'datadog',
               {
                 ...ref(dd?.instanceId),
                 tool,
@@ -471,7 +450,8 @@ export function nativeReadServices(options: {
         async cloudflareGet(args) {
           if (!cli || !cloudflare) return unavailable();
           return reply(
-            await cloudflareViaRuntime(
+            await readViaRuntime(
+              'cloudflare',
               {
                 ...ref(cf?.instanceId),
                 operation: 'get',
@@ -491,7 +471,8 @@ export function nativeReadServices(options: {
         async cloudflareGraphql(args) {
           if (!cli || !cloudflare) return unavailable();
           return reply(
-            await cloudflareViaRuntime(
+            await readViaRuntime(
+              'cloudflare',
               {
                 ...ref(cf?.instanceId),
                 operation: 'graphql',

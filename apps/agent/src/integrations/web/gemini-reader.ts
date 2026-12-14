@@ -69,10 +69,6 @@ export function webReaderFromEnv(
     (name) => `NATIVE_WEB_FETCH_${name}`,
   );
   if (!names.some((name) => env[name]?.trim())) return undefined;
-  if (env.WEB_RUNTIME_URL?.trim() || env.WEB_RUNTIME_TOKEN?.trim())
-    throw new RuntimeConfigurationError(
-      'configure either NATIVE_WEB_FETCH_* or WEB_RUNTIME_*, not both',
-    );
   const model = env.NATIVE_WEB_FETCH_MODEL?.trim() ?? '';
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(model))
     throw new RuntimeConfigurationError('NATIVE_WEB_FETCH_MODEL must name a Gemini model');

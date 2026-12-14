@@ -1223,7 +1223,7 @@ describe('native live driver', () => {
       validateScenario({ ...scenario, steps: [{ ...scenario.steps[0], mention: 'false' }] }),
     ).toThrow(exactly('invalid_native_scenario'));
   });
-  it('requires a page transport for web_fetch scenarios: the page reader or the web runtime', async () => {
+  it('requires the page reader for web_fetch scenarios', async () => {
     const { root, env, write } = fixture();
     const dir = root + '/artifacts/native-live';
     fs.mkdirSync(dir, { recursive: true });
@@ -1241,7 +1241,7 @@ describe('native live driver', () => {
     const none = await latest();
     expect(none.code).toBe(2);
     expect(none.report.reason).toBe('direct_fetch_transport_required');
-    // The Gemini page reader (setup step 6) is a transport.
+    // The Gemini page reader (setup step 6).
     fs.writeFileSync(root + '/web-reader', 'synthetic-reader-key', { mode: 0o644 });
     write('.env.testing', {
       ...env,
@@ -1251,16 +1251,6 @@ describe('native live driver', () => {
     const reader = await latest();
     expect(reader.code, JSON.stringify(reader.report)).toBe(0);
     expect(reader.report.outcome).toBe('configuration_valid_live_not_run');
-    // So is the isolated web runtime.
-    write('.env.testing', {
-      ...env,
-      NATIVE_WEB_RUNTIME_URL: 'http://test-web-runtime:9876',
-      WEB_RUNTIME_TOKEN: 'synthetic-web',
-      NATIVE_WEB_NETWORK: 'test-webapi',
-    });
-    const runtime = await latest();
-    expect(runtime.code, JSON.stringify(runtime.report)).toBe(0);
-    expect(runtime.report.outcome).toBe('configuration_valid_live_not_run');
   });
   it('requires the Gemini page reader for scenarios with a video attachment', async () => {
     const { root, env, write } = fixture();
@@ -1277,13 +1267,6 @@ describe('native live driver', () => {
       const id = fs.readdirSync(dir).find((x) => !before.has(x))!;
       return { code, report: JSON.parse(fs.readFileSync(`${dir}/${id}/report.json`, 'utf8')) };
     };
-    expect((await latest()).report.reason).toBe('video_reader_required');
-    write('.env.testing', {
-      ...env,
-      NATIVE_WEB_RUNTIME_URL: 'http://test-web-runtime:9876',
-      WEB_RUNTIME_TOKEN: 'synthetic-web',
-      NATIVE_WEB_NETWORK: 'test-webapi',
-    });
     expect((await latest()).report.reason).toBe('video_reader_required');
     fs.writeFileSync(root + '/web-reader', 'synthetic-reader-key', { mode: 0o644 });
     write('.env.testing', {

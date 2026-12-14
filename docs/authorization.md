@@ -67,7 +67,7 @@ outside model context.
 | [Cloudflare](cloudflare.md)         | Use an account or zone-scoped Read token.                                              |
 | [Slack](slack-tool.md)              | Reuse the installed workspace bot token for linked messages and lookup.                |
 | Web search                          | Assign the provider search tool. Requests use the selected model connection.           |
-| Web fetch                           | Assign the read tool and enable the isolated web runtime or the page reader.           |
+| Web fetch                           | Assign the read tool and enable the page reader.                                       |
 | [Optimizely](optimizely.md)         | List the projects (name and project ID) and enter an Optimizely API token. Reads only. |
 | [Opsgenie](opsgenie.md)             | Enter an Opsgenie API key. Reads routing, on-call and alert responses only.            |
 | Code Mode                           | Assign it next to read tools.                                                          |

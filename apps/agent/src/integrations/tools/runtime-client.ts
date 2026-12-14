@@ -2,7 +2,6 @@
 import type { ToolFailureClass } from '../../contracts/protocol.js';
 import { isGitlabWriteOperation, type ValidatedGitlabArgs } from '../gitlab/gitlab-operations.js';
 import type { GitlabTextMeta } from '../gitlab/gitlab-rest-adapter.js';
-import type { AtlassianResult } from '../atlassian/atlassian-rest-adapter.js';
 import type {
   AtlassianBinding,
   CloudflareQualification,
@@ -11,24 +10,17 @@ import type {
   OpsgenieBinding,
   SlackBinding,
 } from './tool-runtime-readiness.js';
-import type { OptimizelyCallResult } from '../optimizely/optimizely-provider.js';
 import type {
   OptimizelyOperation,
   ValidatedOptimizelyArgs,
 } from '../optimizely/optimizely-operations.js';
-import type { OpsgenieCallResult } from '../opsgenie/opsgenie-provider.js';
 import type { OpsgenieOperation, ValidatedOpsgenieArgs } from '../opsgenie/opsgenie-operations.js';
-import type { DatadogCallResult, DatadogCatalogTool } from '../datadog/datadog-mcp-adapter.js';
+import type { DatadogCatalogTool } from '../datadog/datadog-mcp-adapter.js';
 import type {
-  CloudflareCallResult,
   CloudflareOperation,
   ValidatedCloudflareGet,
 } from '../cloudflare/cloudflare-api-adapter.js';
-import type {
-  SlackCallResult,
-  SlackOperation,
-  ValidatedSlackRequest,
-} from '../slack/slack-api-adapter.js';
+import type { SlackOperation, ValidatedSlackRequest } from '../slack/slack-api-adapter.js';
 export class BrokerError extends Error {
   /** Tool trace class of the refusal: the broker's own refusals are `policy`. */
   readonly failureClass: ToolFailureClass;
@@ -136,8 +128,6 @@ export interface AtlassianTransportRequest extends InstanceRef {
   maxOutputBytes: number;
 }
 
-export type AtlassianTransportResponse = AtlassianResult;
-
 /** Datadog MCP read dispatched to the credential-owning tool runtime. */
 export interface DatadogTransportRequest extends InstanceRef {
   /** Upstream tool name from the pinned catalog. */
@@ -149,8 +139,6 @@ export interface DatadogTransportRequest extends InstanceRef {
   maxOutputBytes: number;
 }
 
-export type DatadogTransportResponse = DatadogCallResult;
-
 /** Cloudflare API read dispatched to the credential-owning tool runtime. */
 export interface CloudflareTransportRequest extends InstanceRef {
   operation: CloudflareOperation;
@@ -161,8 +149,6 @@ export interface CloudflareTransportRequest extends InstanceRef {
   timeoutMs: number;
   maxOutputBytes: number;
 }
-
-export type CloudflareTransportResponse = CloudflareCallResult;
 
 /** Slack user lookup or message search dispatched to the credential-owning tool runtime. */
 export interface SlackTransportRequest extends InstanceRef {
@@ -177,8 +163,6 @@ export interface SlackTransportRequest extends InstanceRef {
   actionToken?: string;
 }
 
-export type SlackTransportResponse = SlackCallResult;
-
 export interface OptimizelyTransportRequest extends InstanceRef {
   operation: OptimizelyOperation;
   operationArgs: ValidatedOptimizelyArgs;
@@ -186,8 +170,6 @@ export interface OptimizelyTransportRequest extends InstanceRef {
   timeoutMs: number;
   maxOutputBytes: number;
 }
-
-export type OptimizelyTransportResponse = OptimizelyCallResult;
 
 export interface OpsgenieTransportRequest extends InstanceRef {
   operation: OpsgenieOperation;
@@ -407,24 +389,52 @@ function parseTextMeta(value: unknown): GitlabTextMeta | undefined {
   };
 }
 
+export interface RuntimeReadResult {
+  status: 'completed' | 'failed' | 'timed_out' | 'not_run';
+  output: string;
+  errorCategory?: string;
+  truncated: boolean;
+  refused?: string;
+}
+
+interface RuntimeReadRequests {
+  atlassian: AtlassianTransportRequest;
+  optimizely: OptimizelyTransportRequest;
+  opsgenie: OpsgenieTransportRequest;
+  datadog: DatadogTransportRequest;
+  cloudflare: CloudflareTransportRequest;
+  slack: SlackTransportRequest;
+}
+
+const READ_PRODUCTS: Record<keyof RuntimeReadRequests, string> = {
+  atlassian: 'Atlassian',
+  optimizely: 'Optimizely',
+  opsgenie: 'Opsgenie',
+  datadog: 'Datadog',
+  cloudflare: 'Cloudflare',
+  slack: 'Slack',
+};
+
 /**
- * Sends a typed Atlassian operation to the credential-owning tool runtime's
- * /atlassian route. The runtime holds the scoped read-only tokens and the
- * trusted site/cloud-ID binding; the controller sends neither credentials
- * nor model-selected tenants. No task files are transferred.
+ * Sends one read to the credential-owning tool runtime's `/<route>` route.
+ * The runtime holds the read-only credential and re-checks the binding and
+ * the arguments; the controller sends neither credentials nor endpoints.
+ * The routes are read-only: a lost answer is failed, not uncertain.
  */
-export async function atlassianViaRuntime(
-  request: AtlassianTransportRequest,
+export async function readViaRuntime<R extends keyof RuntimeReadRequests>(
+  route: R,
+  request: RuntimeReadRequests[R],
   runtimeUrl: string,
   runtimeToken: string,
   attemptSignal?: AbortSignal,
-): Promise<AtlassianTransportResponse> {
+): Promise<RuntimeReadResult> {
+  const product = READ_PRODUCTS[route];
   const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
   exchange.check();
   let response: globalThis.Response;
   try {
     exchange.start();
-    response = await fetch(new URL('/atlassian', runtimeUrl), {
+    response = await fetch(new URL(`/${route}`, runtimeUrl), {
       method: 'POST',
       headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
       body: JSON.stringify(request),
@@ -432,10 +442,9 @@ export async function atlassianViaRuntime(
     });
   } catch {
     exchange.check();
-    // Reads are idempotent GET-like operations; a transport failure is
-    // failed, not uncertain (no write intent was recorded as uncertain here
-    // because the Atlassian contract has no mutations).
-    throw new BrokerError('isolated tool runtime request failed; Atlassian read unavailable');
+    throw new BrokerError(
+      `isolated tool runtime request failed; ${product} ${route === 'slack' ? 'lookup' : 'read'} unavailable`,
+    );
   }
   exchange.check();
   if (response.status === 401 || response.status === 403)
@@ -446,113 +455,14 @@ export async function atlassianViaRuntime(
       `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
     );
   }
-  const parsed = (await runtimeBody(
-    response,
-    exchange,
-    'json',
-  )) as Partial<AtlassianTransportResponse>;
-  if (
-    typeof parsed.output !== 'string' ||
-    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
-  ) {
-    throw new BrokerError('isolated tool runtime returned an invalid Atlassian result');
-  }
-  return {
-    status: parsed.status as AtlassianTransportResponse['status'],
-    output: parsed.output,
-    errorCategory: parsed.errorCategory,
-    truncated: parsed.truncated === true,
-    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
-  };
-}
-
-export async function optimizelyViaRuntime(
-  request: OptimizelyTransportRequest,
-  runtimeUrl: string,
-  runtimeToken: string,
-  attemptSignal?: AbortSignal,
-): Promise<OptimizelyTransportResponse> {
-  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
-  exchange.check();
-  let response: globalThis.Response;
-  try {
-    exchange.start();
-    response = await fetch(new URL('/optimizely', runtimeUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-      signal: exchange.signal,
-    });
-  } catch {
-    exchange.check();
-    throw new BrokerError('isolated tool runtime request failed; Optimizely read unavailable');
-  }
-  exchange.check();
-  if (response.status === 401 || response.status === 403)
-    throw new BrokerError('isolated tool runtime rejected authentication');
-  if (!response.ok) {
-    const detail = (await runtimeBody(response, exchange, 'text')) as string;
-    throw new BrokerError(
-      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
-    );
-  }
-  const parsed = (await runtimeBody(
-    response,
-    exchange,
-    'json',
-  )) as Partial<OptimizelyTransportResponse>;
+  const parsed = (await runtimeBody(response, exchange, 'json')) as Partial<RuntimeReadResult>;
   if (
     typeof parsed.output !== 'string' ||
     !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
   )
-    throw new BrokerError('isolated tool runtime returned an invalid Optimizely result');
+    throw new BrokerError(`isolated tool runtime returned an invalid ${product} result`);
   return {
-    status: parsed.status as OptimizelyTransportResponse['status'],
-    output: parsed.output,
-    errorCategory: typeof parsed.errorCategory === 'string' ? parsed.errorCategory : undefined,
-    truncated: parsed.truncated === true,
-    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
-  };
-}
-
-export async function opsgenieViaRuntime(
-  request: OpsgenieTransportRequest,
-  runtimeUrl: string,
-  runtimeToken: string,
-  attemptSignal?: AbortSignal,
-): Promise<OpsgenieCallResult> {
-  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
-  exchange.check();
-  let response: globalThis.Response;
-  try {
-    exchange.start();
-    response = await fetch(new URL('/opsgenie', runtimeUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-      signal: exchange.signal,
-    });
-  } catch {
-    exchange.check();
-    throw new BrokerError('isolated tool runtime request failed; Opsgenie read unavailable');
-  }
-  exchange.check();
-  if (response.status === 401 || response.status === 403)
-    throw new BrokerError('isolated tool runtime rejected authentication');
-  if (!response.ok) {
-    const detail = (await runtimeBody(response, exchange, 'text')) as string;
-    throw new BrokerError(
-      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
-    );
-  }
-  const parsed = (await runtimeBody(response, exchange, 'json')) as Partial<OpsgenieCallResult>;
-  if (
-    typeof parsed.output !== 'string' ||
-    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
-  )
-    throw new BrokerError('isolated tool runtime returned an invalid Opsgenie result');
-  return {
-    status: parsed.status as OpsgenieCallResult['status'],
+    status: parsed.status as RuntimeReadResult['status'],
     output: parsed.output,
     errorCategory: typeof parsed.errorCategory === 'string' ? parsed.errorCategory : undefined,
     truncated: parsed.truncated === true,
@@ -615,237 +525,4 @@ export function describeDatadogCatalog(
     return { ok: true, operationId, output: JSON.stringify(matches) };
   }
   return { ok: false, operationId, output: 'Pass search keywords or a list of tool names.' };
-}
-
-/**
- * Sends one Datadog read to the credential-owning tool runtime's /datadog
- * route. The runtime holds the read-only token and re-checks the binding and
- * the arguments; the controller sends neither credentials nor endpoints.
- */
-export async function datadogViaRuntime(
-  request: DatadogTransportRequest,
-  runtimeUrl: string,
-  runtimeToken: string,
-  attemptSignal?: AbortSignal,
-): Promise<DatadogTransportResponse> {
-  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
-  exchange.check();
-  let response: globalThis.Response;
-  try {
-    exchange.start();
-    response = await fetch(new URL('/datadog', runtimeUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-      signal: exchange.signal,
-    });
-  } catch {
-    exchange.check();
-    // Datadog access is read-only (scope mcp_read): a lost answer is failed, not uncertain.
-    throw new BrokerError('isolated tool runtime request failed; Datadog read unavailable');
-  }
-  exchange.check();
-  if (response.status === 401 || response.status === 403)
-    throw new BrokerError('isolated tool runtime rejected authentication');
-  if (!response.ok) {
-    const detail = (await runtimeBody(response, exchange, 'text')) as string;
-    throw new BrokerError(
-      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
-    );
-  }
-  const parsed = (await runtimeBody(
-    response,
-    exchange,
-    'json',
-  )) as Partial<DatadogTransportResponse>;
-  if (
-    typeof parsed.output !== 'string' ||
-    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
-  ) {
-    throw new BrokerError('isolated tool runtime returned an invalid Datadog result');
-  }
-  return {
-    status: parsed.status as DatadogTransportResponse['status'],
-    output: parsed.output,
-    errorCategory: parsed.errorCategory,
-    truncated: parsed.truncated === true,
-    bytes: typeof parsed.bytes === 'number' ? parsed.bytes : undefined,
-    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
-  };
-}
-
-/**
- * Sends one Cloudflare read to the credential-owning tool runtime's
- * /cloudflare route. The runtime holds the read-only token and re-checks the
- * binding and the request; the controller sends neither credentials nor
- * endpoints.
- */
-export async function cloudflareViaRuntime(
-  request: CloudflareTransportRequest,
-  runtimeUrl: string,
-  runtimeToken: string,
-  attemptSignal?: AbortSignal,
-): Promise<CloudflareTransportResponse> {
-  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
-  exchange.check();
-  let response: globalThis.Response;
-  try {
-    exchange.start();
-    response = await fetch(new URL('/cloudflare', runtimeUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-      signal: exchange.signal,
-    });
-  } catch {
-    exchange.check();
-    // Cloudflare access is read-only: a lost answer is failed, not uncertain.
-    throw new BrokerError('isolated tool runtime request failed; Cloudflare read unavailable');
-  }
-  exchange.check();
-  if (response.status === 401 || response.status === 403)
-    throw new BrokerError('isolated tool runtime rejected authentication');
-  if (!response.ok) {
-    const detail = (await runtimeBody(response, exchange, 'text')) as string;
-    throw new BrokerError(
-      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
-    );
-  }
-  const parsed = (await runtimeBody(
-    response,
-    exchange,
-    'json',
-  )) as Partial<CloudflareTransportResponse>;
-  if (
-    typeof parsed.output !== 'string' ||
-    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
-  ) {
-    throw new BrokerError('isolated tool runtime returned an invalid Cloudflare result');
-  }
-  return {
-    status: parsed.status as CloudflareTransportResponse['status'],
-    output: parsed.output,
-    errorCategory: parsed.errorCategory,
-    truncated: parsed.truncated === true,
-    bytes: typeof parsed.bytes === 'number' ? parsed.bytes : undefined,
-    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
-  };
-}
-
-/**
- * Sends one Slack lookup or search to the credential-owning tool runtime's
- * /slack route. The runtime holds the workspace's bot token and re-checks
- * the binding and the arguments; the controller sends neither, only a
- * search's per-event action token.
- */
-export async function slackViaRuntime(
-  request: SlackTransportRequest,
-  runtimeUrl: string,
-  runtimeToken: string,
-  attemptSignal?: AbortSignal,
-): Promise<SlackTransportResponse> {
-  const exchange = runtimeExchange(Math.min(300_000, request.timeoutMs + 30_000), attemptSignal);
-  exchange.check();
-  let response: globalThis.Response;
-  try {
-    exchange.start();
-    response = await fetch(new URL('/slack', runtimeUrl), {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-      signal: exchange.signal,
-    });
-  } catch {
-    exchange.check();
-    // Slack lookups are read-only: a lost answer is failed, not uncertain.
-    throw new BrokerError('isolated tool runtime request failed; Slack lookup unavailable');
-  }
-  exchange.check();
-  if (response.status === 401 || response.status === 403)
-    throw new BrokerError('isolated tool runtime rejected authentication');
-  if (!response.ok) {
-    const detail = (await runtimeBody(response, exchange, 'text')) as string;
-    throw new BrokerError(
-      `isolated tool runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail.slice(0, 200)}` : ''}`,
-    );
-  }
-  const parsed = (await runtimeBody(response, exchange, 'json')) as Partial<SlackTransportResponse>;
-  if (
-    typeof parsed.output !== 'string' ||
-    !['completed', 'failed', 'timed_out', 'not_run'].includes(String(parsed.status))
-  ) {
-    throw new BrokerError('isolated tool runtime returned an invalid Slack result');
-  }
-  return {
-    status: parsed.status as SlackTransportResponse['status'],
-    output: parsed.output,
-    errorCategory: parsed.errorCategory,
-    truncated: parsed.truncated === true,
-    bytes: typeof parsed.bytes === 'number' ? parsed.bytes : undefined,
-    refused: typeof parsed.refused === 'string' ? parsed.refused : undefined,
-    pages: typeof parsed.pages === 'number' ? parsed.pages : undefined,
-    resultCount: typeof parsed.resultCount === 'number' ? parsed.resultCount : undefined,
-    emptyHits: typeof parsed.emptyHits === 'number' ? parsed.emptyHits : undefined,
-  };
-}
-
-/** Web fetch call forwarded to the isolated web runtime (the only internet path for page downloads). */
-export type WebRuntimeRequest = {
-  path: '/fetch';
-  body: InstanceRef & { url: string; maxOutputBytes: number };
-};
-
-/** Bounded, already-shaped web runtime result. */
-export interface WebRuntimeResult {
-  output: string;
-  evidence: string;
-}
-
-export async function webViaRuntime(
-  request: WebRuntimeRequest,
-  runtimeUrl: string,
-  runtimeToken: string,
-  timeoutMs: number,
-  attemptSignal?: AbortSignal,
-): Promise<WebRuntimeResult> {
-  const exchange = runtimeExchange(Math.min(300_000, timeoutMs + 10_000), attemptSignal);
-  exchange.check();
-  let response: globalThis.Response;
-  try {
-    exchange.start();
-    response = await fetch(new URL(request.path, runtimeUrl), {
-      method: 'POST',
-      redirect: 'error',
-      headers: { authorization: `Bearer ${runtimeToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request.body),
-      signal: exchange.signal,
-    });
-  } catch {
-    exchange.check();
-    // Web reads are idempotent; a transport failure is failed, not uncertain.
-    throw new BrokerError('isolated web runtime request failed; web call unavailable');
-  }
-  exchange.check();
-  if (response.status === 401 || response.status === 403)
-    throw new BrokerError('isolated web runtime rejected authentication');
-  const parsed = (await runtimeBody(response, exchange, 'json').catch(() => {
-    exchange.check();
-    return {};
-  })) as {
-    output?: unknown;
-    evidence?: unknown;
-    error?: unknown;
-  };
-  if (!response.ok) {
-    const detail = typeof parsed.error === 'string' ? parsed.error.slice(0, 200) : '';
-    throw new BrokerError(
-      `web runtime returned HTTP ${response.status}${detail.length > 0 ? `: ${detail}` : ''}`,
-    );
-  }
-  if (typeof parsed.output !== 'string')
-    throw new BrokerError('isolated web runtime returned an invalid result');
-  return {
-    output: parsed.output,
-    evidence: typeof parsed.evidence === 'string' ? parsed.evidence.slice(0, 200) : '',
-  };
 }

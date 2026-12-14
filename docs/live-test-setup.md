@@ -261,44 +261,36 @@ separate value for each.
 | `ADMIN_STORE_DIR`                                                                   | `$D/admin-store`                                                                          |
 | `ADMIN_STORE_KEY`, `ADMIN_SESSION_KEY`                                              | Two different 64-hex-character keys                                                       |
 | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`                                            | Test app's OAuth client ID and secret                                                     |
-| `NATIVE_WEB_RUNTIME_URL`, `WEB_RUNTIME_TOKEN`, `NATIVE_WEB_NETWORK`                 | Empty unless you have a web runtime (all three or none)                                   |
-| `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY_FILE`                           | Empty, or the Gemini page reader for `web_fetch` (below); not with the web runtime        |
+| `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY_FILE`                           | Empty, or the Gemini page reader for `web_fetch` (below)                                  |
 | `NATIVE_WEB_FETCH_BASE_URL`                                                         | Empty calls the Gemini API; or a Gemini-compatible gateway's HTTPS base URL on port 443   |
 | `NATIVE_OBSERVABILITY_SOURCE`, `NATIVE_OBSERVABILITY_PASSWORD_FILE`                 | Empty, or see [shared telemetry](native-answer.md#shared-telemetry)                       |
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-`web_fetch` needs one page transport, either the Gemini page reader or an
-isolated web runtime, never both.
+`web_fetch` needs the Gemini page reader (no extra service): Google retrieves
+the page with
+Gemini's URL context tool, and a Gemini Flash model answers the agent's
+question about it. Set
+`NATIVE_WEB_FETCH_MODEL` to a Gemini Flash model that supports the URL
+context tool, for example `gemini-3.5-flash`. Put one test Gemini API key
+in `$D/secrets/web-reader` with the other secrets in step 5 (owner root,
+group 1000, mode 0640) and set `NATIVE_WEB_FETCH_API_KEY_FILE` to that
+path. The agent runs as UID/GID 1000 without capabilities, so the file
+must be readable through its owner (UID 1000), its group (GID 1000) or
+others; the tooling refuses it otherwise. A plain
+`NATIVE_WEB_FETCH_API_KEY` in the env file is refused. Leave
+`NATIVE_WEB_FETCH_BASE_URL` empty for `generativelanguage.googleapis.com`,
+or set the HTTPS base URL of a gateway that serves the Gemini
+`models/<model>:generateContent` API on the default port 443. The egress
+proxy tunnels port 443 only, so the tooling refuses a base URL with any
+other port (such as `:8443`) before the stack starts. In gateway mode
+`test:stack:up` adds
+[`compose.web-reader.yaml`](../deploy/compose.web-reader.yaml): it mounts
+the key into the agent only, and the egress proxy admits the reader's host
+on port 443 from the agent's tools network. Stub mode leaves the reader
+off.
 
-- **Gemini page reader** (no extra service): Google retrieves the page with
-  Gemini's URL context tool, and a Gemini Flash model answers the agent's
-  question about it. Set
-  `NATIVE_WEB_FETCH_MODEL` to a Gemini Flash model that supports the URL
-  context tool, for example `gemini-3.5-flash`. Put one test Gemini API key
-  in `$D/secrets/web-reader` with the other secrets in step 5 (owner root,
-  group 1000, mode 0640) and set `NATIVE_WEB_FETCH_API_KEY_FILE` to that
-  path. The agent runs as UID/GID 1000 without capabilities, so the file
-  must be readable through its owner (UID 1000), its group (GID 1000) or
-  others; the tooling refuses it otherwise. A plain
-  `NATIVE_WEB_FETCH_API_KEY` in the env file is refused. Leave
-  `NATIVE_WEB_FETCH_BASE_URL` empty for `generativelanguage.googleapis.com`,
-  or set the HTTPS base URL of a gateway that serves the Gemini
-  `models/<model>:generateContent` API on the default port 443. The egress
-  proxy tunnels port 443 only, so the tooling refuses a base URL with any
-  other port (such as `:8443`) before the stack starts. In gateway mode
-  `test:stack:up` adds
-  [`compose.web-reader.yaml`](../deploy/compose.web-reader.yaml): it mounts
-  the key into the agent only, and the egress proxy admits the reader's host
-  on port 443 from the agent's tools network. Stub mode leaves the reader
-  off.
-- **Isolated web runtime**: supply the existing service's base URL, its
-  transport token and the existing external Docker network on which the agent
-  can reach it. The service must accept authenticated `POST /fetch` requests
-  and be able to fetch the scenario URL. Compose attaches the agent to that
-  network.
-
-Either way, the agent offers `web_fetch` only in a channel with a `webFetch`
+The agent offers `web_fetch` only in a channel with a `webFetch`
 tool instance assigned. Create one **Web fetch** connection with **Add
 connection** on the workspace's **Connections** page. It has no credential or
 settings and no runtime probe, so it is ready as soon as it is enabled. With `E2E_ADMIN_TOKEN` the driver assigns it
@@ -750,8 +742,8 @@ scenario the section must be absent.
 | `sender_identity_not_designated`                                                 | `auth.test` team or bot ID differs from the registered sender, or the token is the app's own                                                                                                                                                |
 | `answer_fixture_requires_channel_without_tools`                                  | Check the test channel’s built-in tool assignments                                                                                                                                                                                          |
 | `ready_search_assignment_required` / `ready_fetch_assignment_required`           | Assign a ready `webSearch` / `webFetch` instance                                                                                                                                                                                            |
-| `direct_fetch_transport_required`                                                | Configure the Gemini page reader or the isolated web runtime in step 6 (the reader is off in stub mode)                                                                                                                                     |
-| `video_reader_required`                                                          | A scenario attaches a video: configure the Gemini page reader in step 6; the isolated web runtime cannot describe videos                                                                                                                    |
+| `direct_fetch_transport_required`                                                | Configure the Gemini page reader in step 6 (the reader is off in stub mode)                                                                                                                                                                 |
+| `video_reader_required`                                                          | A scenario attaches a video: configure the Gemini page reader in step 6                                                                                                                                                                     |
 | `invalid_native_scenario`                                                        | A malformed scenario, or a prompt containing `<operator:`, `<@` or `<!`                                                                                                                                                                     |
 | `sandbox_reset_failed`                                                           | The static sandbox could not be emptied: check `npm run test:stack:ps`, the `sandbox` service's health and `NATIVE_SANDBOX_TOKEN`; the agent must run in sandbox mode                                                                       |
 | `sandbox_command_missing`                                                        | The run of a `sandbox` step recorded no `exec` or `verify`: the model did not run a command, or the agent is not in sandbox mode                                                                                                            |

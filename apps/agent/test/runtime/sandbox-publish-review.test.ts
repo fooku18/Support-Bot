@@ -4,8 +4,6 @@
  * the acceptance case's evidence.
  */
 import fs from 'node:fs';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanupHarnesses } from '../../../sandbox/test/helpers.js';
@@ -406,10 +404,6 @@ it('the GitLab credential never reaches a tool result, a log line, the MR, the i
 
 it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s assignment', async () => {
   const t = await publishFixture();
-  // The web runtime's readiness answer (no fetch is made here).
-  const server = http.createServer((_, res) => res.end(JSON.stringify({ instances: [] })));
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const web = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const identity = { teamId: 'TTEAM', channelId: 'CCHAN', userId: 'UTEST' } as IntakeRequest;
   const tools = async (assigned: boolean) => {
     const config = testConfig({
@@ -440,7 +434,14 @@ it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s ass
     });
     const binding = await nativeReadServices({
       configuration: async () => config,
-      web: { url: web, token: 'synthetic-web-transport' },
+      web: {
+        baseUrl: 'https://models.example.test/v1beta',
+        model: 'gemini-test',
+        apiKey: 'synthetic-reader-key',
+        fetchImpl: (() => {
+          throw new Error('no page is read here');
+        }) as unknown as typeof fetch,
+      },
     })(identity, new AbortController().signal);
     const reads = createReadServiceTools({ ...binding, authorize: async () => {} });
     const { InMemoryStore } = await import('@mastra/core/storage');
@@ -477,8 +478,6 @@ it('sandbox mode with CODING_PUBLISH=on: web fetch only with the channel’s ass
   const unassigned = await tools(false);
   expect(unassigned.direct).toEqual(assigned.direct);
   expect(unassigned.discovered).toEqual([]);
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
 describe("closing and reopening the thread's task merge request", () => {

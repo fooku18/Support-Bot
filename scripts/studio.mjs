@@ -429,12 +429,6 @@ try {
       CLI_RUNTIME_TOKEN: d.env.CLI_RUNTIME_TOKEN,
       // The stack's Code Mode worker, if it runs; Studio runs no script itself.
       ...(codeMode ? { CODE_MODE_URL: `http://${codeMode}:9885` } : {}),
-      ...(d.env.NATIVE_WEB_RUNTIME_URL
-        ? {
-            WEB_RUNTIME_URL: d.env.NATIVE_WEB_RUNTIME_URL,
-            WEB_RUNTIME_TOKEN: d.env.WEB_RUNTIME_TOKEN,
-          }
-        : {}),
       ...Object.fromEntries(providerMounts.map(({ env, target }) => [env, target])),
       ...(d.connections.includes('vertex')
         ? {
@@ -544,7 +538,6 @@ try {
     if (telemetryNetwork) docker(['network', 'connect', telemetryNetwork, name]);
     docker(['network', 'connect', `${d.project}_tools`, name]);
     if (codeMode) docker(['network', 'connect', `${d.project}_code-mode`, name]);
-    if (d.env.NATIVE_WEB_NETWORK) docker(['network', 'connect', d.env.NATIVE_WEB_NETWORK, name]);
     docker(['start', name]);
     for (let attempt = 0; !(await ready(port)); attempt++) {
       if (attempt >= 59 || !running(name))

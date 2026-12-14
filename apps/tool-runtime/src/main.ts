@@ -1131,6 +1131,51 @@ function readinessReport(): RuntimeReadinessReport {
   };
 }
 
+const TRANSPORT_FIELDS = ['instanceId', 'teamId', 'binding', 'timeoutMs', 'maxOutputBytes'];
+
+function refuse(refused: string): { status: 'not_run'; output: string; refused: string } {
+  return { status: 'not_run', output: refused, refused };
+}
+
+function hasOnlyKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) => keys.includes(key))
+  );
+}
+
+function transportRequest(
+  body: unknown,
+  fields: readonly string[],
+): Record<string, unknown> | string {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return 'invalid request';
+  return hasOnlyKeys(body, [...TRANSPORT_FIELDS, ...fields]) ? body : 'unknown transport field';
+}
+
+function executionBounds(
+  parsed: Record<string, unknown>,
+  defaultTimeoutMs: number,
+  defaultOutputBytes: number,
+  minOutputBytes = 1,
+): { timeoutMs: number; maxOutputBytes: number } | undefined {
+  const timeoutMs = parsed.timeoutMs ?? defaultTimeoutMs;
+  const maxOutputBytes = parsed.maxOutputBytes ?? defaultOutputBytes;
+  if (
+    typeof timeoutMs !== 'number' ||
+    !Number.isInteger(timeoutMs) ||
+    timeoutMs < 1 ||
+    timeoutMs > 300000 ||
+    typeof maxOutputBytes !== 'number' ||
+    !Number.isInteger(maxOutputBytes) ||
+    maxOutputBytes < minOutputBytes ||
+    maxOutputBytes > 200000
+  )
+    return undefined;
+  return { timeoutMs, maxOutputBytes };
+}
+
 const ATLASSIAN_BINDING_KEYS = [
   'site',
   'cloudId',
@@ -1146,28 +1191,8 @@ export async function handleAtlassian(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<AtlassianRuntimeResponse> {
-  const refuse = (refused: string): AtlassianRuntimeResponse => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'operation',
-          'operationArgs',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
+  const parsed = transportRequest(body, ['operation', 'operationArgs']);
+  if (typeof parsed === 'string') return refuse(parsed);
   const resolved = resolveInstance(parsed, 'atlassian');
   if ('refused' in resolved) return refuse(resolved.refused);
   const provider = resolved.entry.atlassian!;
@@ -1182,16 +1207,13 @@ export async function handleAtlassian(
   }
   if (!state.operations.includes(validated.kind))
     return refuse(`operation not ready: ${atlassianProduct(validated.kind)} unavailable`);
-  const binding = parsed.binding as Record<string, unknown> | null;
+  const binding = parsed.binding;
   const fingerprints = (value: unknown): string =>
     JSON.stringify(
       ['jira', 'confluence'].map((p) => (value as Record<string, unknown> | null)?.[p] ?? null),
     );
   if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((k) => !ATLASSIAN_BINDING_KEYS.includes(k)) ||
+    !hasOnlyKeys(binding, ATLASSIAN_BINDING_KEYS) ||
     binding.site !== state.site ||
     binding.cloudId !== state.cloudId ||
     binding.adapter !== ATLASSIAN_ADAPTER ||
@@ -1206,19 +1228,9 @@ export async function handleAtlassian(
     binding.operations.some((op) => typeof op !== 'string')
   )
     return refuse('Atlassian site/cloud-ID/credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 60000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 1 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
+  const bounds = executionBounds(parsed, 60000, 200000);
+  if (!bounds) return refuse('invalid execution bounds');
+  const { timeoutMs, maxOutputBytes } = bounds;
   try {
     const result = await provider.read(validated, timeoutMs, maxOutputBytes, signal);
     return { ...result, output: redactRuntimeOutput(result.output) };
@@ -1234,28 +1246,8 @@ export async function handleOptimizely(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<OptimizelyRuntimeResponse> {
-  const refuse = (refused: string): OptimizelyRuntimeResponse => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'operation',
-          'operationArgs',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
+  const parsed = transportRequest(body, ['operation', 'operationArgs']);
+  if (typeof parsed === 'string') return refuse(parsed);
   const resolved = resolveInstance(parsed, 'optimizely');
   if ('refused' in resolved) return refuse(resolved.refused);
   const provider = resolved.entry.optimizely!;
@@ -1267,12 +1259,9 @@ export async function handleOptimizely(
   } catch {
     return refuse('invalid Optimizely operation or arguments');
   }
-  const binding = parsed.binding as Record<string, unknown> | null;
+  const binding = parsed.binding;
   if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((k) => !OPTIMIZELY_BINDING_KEYS.includes(k)) ||
+    !hasOnlyKeys(binding, OPTIMIZELY_BINDING_KEYS) ||
     binding.adapter !== OPTIMIZELY_ADAPTER ||
     binding.contractVersion !== OPTIMIZELY_CONTRACT_VERSION ||
     state.adapter !== OPTIMIZELY_ADAPTER ||
@@ -1280,19 +1269,9 @@ export async function handleOptimizely(
     binding.credentialFingerprint !== state.credentialFingerprint
   )
     return refuse('Optimizely credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 30000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 48000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 256 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
+  const bounds = executionBounds(parsed, 30000, 48000, 256);
+  if (!bounds) return refuse('invalid execution bounds');
+  const { timeoutMs, maxOutputBytes } = bounds;
   try {
     const result = await provider.read(validated, { timeoutMs, maxOutputBytes, signal });
     return { ...result, output: redactRuntimeOutput(result.output) };
@@ -1307,28 +1286,8 @@ export async function handleOpsgenie(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<OpsgenieCallResult> {
-  const refuse = (refused: string): OpsgenieCallResult => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'operation',
-          'operationArgs',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
+  const parsed = transportRequest(body, ['operation', 'operationArgs']);
+  if (typeof parsed === 'string') return refuse(parsed);
   const resolved = resolveInstance(parsed, 'opsgenie');
   if ('refused' in resolved) return refuse(resolved.refused);
   const provider = resolved.entry.opsgenie!;
@@ -1340,30 +1299,17 @@ export async function handleOpsgenie(
   } catch {
     return refuse('invalid Opsgenie operation or arguments');
   }
-  const binding = parsed.binding as Record<string, unknown> | null;
+  const binding = parsed.binding;
   if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((k) => !OPSGENIE_BINDING_KEYS.includes(k)) ||
+    !hasOnlyKeys(binding, OPSGENIE_BINDING_KEYS) ||
     binding.adapter !== OPSGENIE_ADAPTER ||
     binding.contractVersion !== OPSGENIE_CONTRACT_VERSION ||
     binding.credentialFingerprint !== state.credentialFingerprint
   )
     return refuse('Opsgenie credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 30000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 48000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 256 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
+  const bounds = executionBounds(parsed, 30000, 48000, 256);
+  if (!bounds) return refuse('invalid execution bounds');
+  const { timeoutMs, maxOutputBytes } = bounds;
   try {
     const result = await provider.read(validated, { timeoutMs, maxOutputBytes, signal });
     return { ...result, output: redactRuntimeOutput(result.output) };
@@ -1402,28 +1348,8 @@ export async function handleDatadog(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<DatadogRuntimeResponse> {
-  const refuse = (refused: string): DatadogRuntimeResponse => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'tool',
-          'arguments',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
+  const parsed = transportRequest(body, ['tool', 'arguments']);
+  if (typeof parsed === 'string') return refuse(parsed);
   const resolved = resolveInstance(parsed, 'datadog');
   if ('refused' in resolved) return refuse(resolved.refused);
   const provider = resolved.entry.datadog!;
@@ -1431,12 +1357,9 @@ export async function handleDatadog(
   if (!state.ready) return refuse(`datadog not ready: ${state.status}`);
   const tool = typeof parsed.tool === 'string' ? parsed.tool : '';
   if (!state.tools.includes(tool)) return refuse('tool not in the pinned read catalog');
-  const binding = parsed.binding as Record<string, unknown> | null;
+  const binding = parsed.binding;
   if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((key) => !DATADOG_BINDING_KEYS.includes(key)) ||
+    !hasOnlyKeys(binding, DATADOG_BINDING_KEYS) ||
     binding.site !== state.site ||
     binding.endpoint !== state.endpoint ||
     binding.adapter !== DATADOG_ADAPTER ||
@@ -1445,19 +1368,9 @@ export async function handleDatadog(
     binding.credentialFingerprint !== state.credentialFingerprint
   )
     return refuse('Datadog site/catalog/credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 60000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 1 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
+  const bounds = executionBounds(parsed, 60000, 200000);
+  if (!bounds) return refuse('invalid execution bounds');
+  const { timeoutMs, maxOutputBytes } = bounds;
   try {
     const result = await provider.call(tool, parsed.arguments, {
       timeoutMs,
@@ -1485,28 +1398,8 @@ export async function handleCloudflare(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<CloudflareRuntimeResponse> {
-  const refuse = (refused: string): CloudflareRuntimeResponse => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'operation',
-          'request',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
+  const parsed = transportRequest(body, ['operation', 'request']);
+  if (typeof parsed === 'string') return refuse(parsed);
   const resolved = resolveInstance(parsed, 'cloudflare');
   if ('refused' in resolved) return refuse(resolved.refused);
   const provider = resolved.entry.cloudflare!;
@@ -1514,12 +1407,9 @@ export async function handleCloudflare(
   if (!state.ready) return refuse(`cloudflare not ready: ${state.status}`);
   const operation = parsed.operation;
   if (operation !== 'graphql' && operation !== 'get') return refuse('unknown Cloudflare operation');
-  const binding = parsed.binding as Record<string, unknown> | null;
+  const binding = parsed.binding;
   if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((key) => !CLOUDFLARE_BINDING_KEYS.includes(key)) ||
+    !hasOnlyKeys(binding, CLOUDFLARE_BINDING_KEYS) ||
     binding.endpoint !== CLOUDFLARE_ENDPOINT ||
     state.endpoint !== CLOUDFLARE_ENDPOINT ||
     binding.adapter !== CLOUDFLARE_ADAPTER ||
@@ -1529,19 +1419,9 @@ export async function handleCloudflare(
     binding.credentialFingerprint !== state.credentialFingerprint
   )
     return refuse('Cloudflare endpoint/zone/credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 60000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 1 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
+  const bounds = executionBounds(parsed, 60000, 200000);
+  if (!bounds) return refuse('invalid execution bounds');
+  const { timeoutMs, maxOutputBytes } = bounds;
   try {
     const result = await provider.call(operation, parsed.request, {
       timeoutMs,
@@ -1574,29 +1454,8 @@ export async function handleSlack(
   body: unknown,
   signal?: AbortSignal,
 ): Promise<SlackRuntimeResponse> {
-  const refuse = (refused: string): SlackRuntimeResponse => ({
-    status: 'not_run',
-    output: refused,
-    refused,
-  });
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse('invalid request');
-  const parsed = body as Record<string, unknown>;
-  if (
-    Object.keys(parsed).some(
-      (key) =>
-        ![
-          'instanceId',
-          'teamId',
-          'operation',
-          'arguments',
-          'binding',
-          'timeoutMs',
-          'maxOutputBytes',
-          'actionToken',
-        ].includes(key),
-    )
-  )
-    return refuse('unknown transport field');
+  const parsed = transportRequest(body, ['operation', 'arguments', 'actionToken']);
+  if (typeof parsed === 'string') return refuse(parsed);
   const resolved = resolveInstance(parsed, 'slack');
   if ('refused' in resolved) return refuse(resolved.refused);
   const provider = resolved.entry.slack!;
@@ -1611,12 +1470,9 @@ export async function handleSlack(
       return refuse("Slack message search needs the triggering mention's action token");
   } else if (actionToken !== undefined)
     return refuse('only a message search carries an action token');
-  const binding = parsed.binding as Record<string, unknown> | null;
+  const binding = parsed.binding;
   if (
-    !binding ||
-    typeof binding !== 'object' ||
-    Array.isArray(binding) ||
-    Object.keys(binding).some((key) => !SLACK_BINDING_KEYS.includes(key)) ||
+    !hasOnlyKeys(binding, SLACK_BINDING_KEYS) ||
     binding.endpoint !== SLACK_ENDPOINT ||
     state.endpoint !== SLACK_ENDPOINT ||
     binding.adapter !== SLACK_ADAPTER ||
@@ -1627,19 +1483,9 @@ export async function handleSlack(
     binding.credentialFingerprint !== state.credentialFingerprint
   )
     return refuse('Slack endpoint/workspace/credential binding mismatch');
-  const timeoutMs = parsed.timeoutMs ?? 60000;
-  const maxOutputBytes = parsed.maxOutputBytes ?? 200000;
-  if (
-    typeof timeoutMs !== 'number' ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 300000 ||
-    typeof maxOutputBytes !== 'number' ||
-    !Number.isInteger(maxOutputBytes) ||
-    maxOutputBytes < 1 ||
-    maxOutputBytes > 200000
-  )
-    return refuse('invalid execution bounds');
+  const bounds = executionBounds(parsed, 60000, 200000);
+  if (!bounds) return refuse('invalid execution bounds');
+  const { timeoutMs, maxOutputBytes } = bounds;
   const requestSecrets = typeof actionToken === 'string' ? [actionToken] : [];
   try {
     const bounds = { timeoutMs, maxOutputBytes, signal };

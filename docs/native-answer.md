@@ -114,22 +114,12 @@ The live `tests/live/scenarios/web-search.json` scenario requires a new confirme
 search for each question, service-dependent facts and source URLs. It runs discovery
 through the shared agent. Search results do not prove direct page retrieval.
 
-Direct page fetching uses the Mastra `web_fetch` read tool through the existing
-isolated web runtime. Configure `NATIVE_WEB_RUNTIME_URL`, `WEB_RUNTIME_TOKEN`
-and `NATIVE_WEB_NETWORK` together; `native-deployment.mjs` selects
-`deploy/compose.web-fetch.yaml`. The extra network is the private web API network,
-not the public web egress network. The agent sends only the assigned instance,
-workspace, target URL and 48,000-byte output bound; it never downloads the page
-itself or passes service authentication to the public target. The isolated
-runtime/proxy enforces public destinations and redirect restrictions. Current
-assignment/actor checks surround each read; the transport honors cancellation
-and refuses redirects of its authenticated internal request. Without transport
-configuration or a ready assignment the tool is absent.
-
-Alternatively, `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY` (or
-`_FILE`) and optionally `NATIVE_WEB_FETCH_BASE_URL` read pages with Gemini's URL
-context tool. Google retrieves the page, so nothing in this network does, and
-no web runtime is needed. The base is the Gemini API's
+Direct page fetching uses the Mastra `web_fetch` read tool.
+`NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY` (or `_FILE`) and
+optionally `NATIVE_WEB_FETCH_BASE_URL` read pages with Gemini's URL context
+tool. Google retrieves the page, so nothing in this network does. Current
+assignment/actor checks surround each read. Without reader configuration or a
+ready assignment the tool is absent. The base is the Gemini API's
 `https://generativelanguage.googleapis.com/v1beta` by default; a gateway must
 serve `POST /models/<model>:generateContent` with `x-goog-api-key`. Use a Flash
 model: the request turns thinking off. `web_fetch(url, question)` then returns
@@ -139,19 +129,19 @@ to Google; pages behind a login or in a private network cannot be read. Reader
 requests are not in the cost ledger. HTTP 429, 502 and 503 from the reader are
 retried after 1 s and 3 s, or later when `Retry-After` asks for it. The whole
 call, waits included, ends after 45 s; a wait that would pass that ends it at
-once. Configure either this or the web runtime.
+once.
 On the Compose stack, `native-deployment.mjs` selects
 `deploy/compose.web-reader.yaml` in gateway mode when `NATIVE_WEB_FETCH_MODEL`
 is set: the key comes only from `NATIVE_WEB_FETCH_API_KEY_FILE` as a Compose
 secret, and the egress proxy admits the reader's API host on 443 from the
 tools network.
 
-The pinned Mastra built-in fetch tool cannot use this transport: it owns raw
+The pinned Mastra built-in fetch tool is not used: it owns raw
 Node HTTP requests and DNS lookup with no proxy injection. Native fetch
 receipts retain hashed call/URL/content identities and byte counts, never page
 bodies. `tests/live/scenarios/web-fetch.json` requires fresh direct reads of the
 fixture URL on both questions and refuses search substitution.
-Studio uses the same binding and optional private network.
+Studio uses the same binding.
 
 ### Web lookups after private reads
 
@@ -214,7 +204,7 @@ guards Slack runs and Studio:
   an option a person pressed to answer a question (the model wrote its
   label). Before the latch, a URL of the same run's web search results is
   also read, as the provider returned it. Anything else is refused before
-  any request, on both transports, with a fixed message. Slack keeps the
+  any request, with a fixed message. Slack keeps the
   links as hashes (`web-url:<hash>`); Studio reads them from the chat's own
   messages.
 - **Code Mode** never offers `web_fetch` (see [Code Mode](code-mode.md)).

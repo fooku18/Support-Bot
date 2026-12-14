@@ -1,6 +1,6 @@
 /**
  * Admin-managed tool instances as seen by the credential-owning runtimes
- * (cli-runtime, web-runtime) and the runner's trusted controller.
+ * (cli-runtime) and the runner's trusted controller.
  *
  * - `ToolInstanceSync` polls `GET <ADMIN_URL>/internal/tool-instances`
  *   (ETag revalidation, at most `pollMs` old) and keeps the instances of the
@@ -23,7 +23,7 @@ import {
   type ToolSettingsByKind,
 } from '../../contracts/tool-kinds.js';
 
-export type ToolInstanceCaller = 'runner' | 'cli-runtime' | 'web-runtime';
+export type ToolInstanceCaller = 'runner' | 'cli-runtime';
 
 export interface SyncedToolInstance<K extends ToolKind = ToolKind> {
   id: string;
