@@ -234,6 +234,13 @@ lookups, so switching back to `enforce` finds no conversation clean that ran
 a private tool meanwhile. A private tool also needs its latch stored in
 every mode.
 
+`log` changes nothing the model sees; it only reports. Only `enforce` gives
+`web_fetch` a description that names the URLs it reads (a link a person sent,
+or this run's search results) and tells the model never to build one. In
+`off` and `log` the description is the one from before the policy, so the
+model still calls `web_fetch` with a URL it built, and the `log` lines count
+what `enforce` would refuse. Code Mode has no `web_fetch` in every mode.
+
 The lines name the run, the tool (`web_search`, `web_fetch`) and the reason
 (`latched`, `not_human`, `unknown_origin`), never a URL or a query.
 

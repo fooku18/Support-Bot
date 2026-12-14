@@ -15,6 +15,7 @@ import type {
   WebFetchCheck,
 } from '../../integrations/tools/runtime-client.js';
 import type { WebAccessIdentity } from '../agents/shared.js';
+import type { WebLookupTaintMode } from '../../application/web-access.js';
 import { frameworkRunId } from '../run-identity.js';
 import type { EffectiveToolName } from '../../integrations/tools/tool-profile.js';
 import { OPTIMIZELY_TOOLS } from '../../integrations/optimizely/optimizely-operations.js';
@@ -67,10 +68,16 @@ export function createReadServiceTools(options: {
   catalog: BrokerToolCatalogOptions;
   authorize(capability: string): Promise<void>;
   /**
-   * The web access policy's URL check for the calling conversation. Without
-   * it `web_fetch` reads nothing.
+   * The web access policy: its `WEB_LOOKUP_TAINT_MODE` and its URL check for
+   * the calling conversation. Without it `web_fetch` reads nothing. The mode
+   * also picks the `web_fetch` description: only `enforce` tells the model
+   * which URLs it may pass. `log` changes nothing the model sees, so its
+   * `web_lookup_taint_would_block` lines count what the model would do.
    */
-  webFetchCheck?(identity: WebAccessIdentity): WebFetchCheck;
+  webAccess?: {
+    mode: WebLookupTaintMode;
+    check(identity: WebAccessIdentity): WebFetchCheck;
+  };
 }) {
   const allowed = new Set<string>([
     ...GITLAB_READ_OPERATIONS,
@@ -99,7 +106,11 @@ export function createReadServiceTools(options: {
       slackChannelThreads: options.services.slackChannelThreads ?? unavailable,
     },
     options.enabled,
-    options.catalog,
+    {
+      ...options.catalog,
+      // Without the policy every URL is refused, as in `enforce`.
+      webFetchProvenance: (options.webAccess?.mode ?? 'enforce') === 'enforce',
+    },
   ).filter((d) => allowed.has(d.name));
   const webFetch = async (
     args: { url?: unknown; question?: unknown },
@@ -108,7 +119,7 @@ export function createReadServiceTools(options: {
     if (!options.services.webFetch) return unavailable();
     const agent = context?.agent;
     const runId = frameworkRunId(context?.requestContext);
-    const check = options.webFetchCheck?.({
+    const check = options.webAccess?.check({
       ...(agent?.threadId ? { threadId: agent.threadId } : {}),
       ...(agent?.resourceId ? { resourceId: agent.resourceId } : {}),
       ...(runId ? { runId } : {}),

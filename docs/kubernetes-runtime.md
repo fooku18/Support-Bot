@@ -86,7 +86,7 @@ Coding is off by default. Each step has its own switch on the agent, and merged 
 
 `WEBHOOKS` (`off`, `on`, default `off`) turns on the runs of [channel webhooks](application-settings.md#channel-webhooks).
 
-`WEB_LOOKUP_TAINT_MODE` (`off`, `log`, `enforce`, default `enforce`) sets the [web lookup policy](native-answer.md#web-lookups-after-private-reads) of Slack runs and Studio. `log` reports what `enforce` would refuse without refusing it; `config-check` refuses another value.
+`WEB_LOOKUP_TAINT_MODE` (`off`, `log`, `enforce`, default `enforce`) sets the [web lookup policy](native-answer.md#web-lookups-after-private-reads) of Slack runs and Studio. `log` reports what `enforce` would refuse without refusing it, and changes nothing the model sees; `config-check` refuses another value.
 
 `REANSWER_LADDER` (default empty) lists model families for [answering again after a Not helpful vote](native-answer.md#slack-and-operations): a JSON object of at most two families, each an array of `MODEL_CATALOG` keys from weakest to strongest, for example `{"anthropic":["claude","opus"],"gemini":["gemini-flash","gemini-pro"]}`. A key may appear once; an unknown key stops startup. Empty or unset offers only Try again and Think harder.
 
