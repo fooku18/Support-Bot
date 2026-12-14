@@ -229,7 +229,8 @@ It runs one script that makes `--callbacks` (default 100) sequential calls of
 a synthetic `echo` tool and times each round trip inside the isolate: it
 passes when the p95 is at most 25 ms. Then it checks that `/healthz` advertises
 `--expect-capacity` slots (default 8), waits for an idle worker, starts that
-many scripts that each hold `--hold-mb` MiB for `--hold-ms` ms, waits until
+many scripts that each hold `--hold-mb` MiB (default 48, at most 64, the
+isolate limit) for `--hold-ms` ms, waits until
 `/healthz` shows every slot taken and starts one more. That one must be
 refused as busy, with the worker's HTTP 503, within 1 s: a timeout or a network
 error does not count. A health read that times out meanwhile is retried until
@@ -238,4 +239,7 @@ the worker's peak RSS and prints one JSON object (`pass`, `overhead.p50Ms`,
 `p95Ms`, `maxMs`, `concurrency.capacity`, `expectedCapacity`, `saturated`,
 `extraRefused`, `extraRefusal`, `peakRssMiB`) and exits 0 when both parts
 pass. The scripts fill the worker for a few seconds:
-run it when the worker is otherwise idle.
+run it when the worker is otherwise idle. To size the worker's memory limit,
+run it with `--hold-mb` near 64 (see
+[the Code Mode worker](kubernetes-runtime.md#code-mode-worker)): the isolate
+limit is approximate, so measure the peak rather than trust the estimate.

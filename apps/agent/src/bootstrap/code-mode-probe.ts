@@ -215,35 +215,42 @@ function positive(raw: string | undefined, fallback: number, max: number): numbe
   return value;
 }
 
+/** The probe's options from its command line and environment; throws
+ * `RuntimeConfigurationError` on usage. `--hold-mb` goes up to the isolate's
+ * memory limit, so a run can approach the worst case of a script. */
+export function probeOptions(args: string[], env: NodeJS.ProcessEnv) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args,
+      options: {
+        url: { type: 'string' },
+        callbacks: { type: 'string' },
+        'hold-mb': { type: 'string' },
+        'hold-ms': { type: 'string' },
+        'expect-capacity': { type: 'string' },
+      },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch {
+    throw new RuntimeConfigurationError(USAGE);
+  }
+  const raw = values.url ?? env.CODE_MODE_URL?.trim();
+  if (!raw) throw new RuntimeConfigurationError('CODE_MODE_URL required');
+  return {
+    url: serviceUrl(raw, 'CODE_MODE_URL'),
+    callbacks: positive(values.callbacks, 100, 1000),
+    holdMb: positive(values['hold-mb'], 48, CODE_MODE_LIMITS.memoryLimitMb),
+    holdMs: positive(values['hold-ms'], 3000, 10_000),
+    expectCapacity: positive(values['expect-capacity'], CODE_MODE_DEFAULT_MAX_CONCURRENT, 64),
+  };
+}
+
 const invokedAsMain = process.argv[1]?.endsWith('code-mode-probe.mjs') === true;
 if (invokedAsMain) {
   try {
-    let values;
-    try {
-      ({ values } = parseArgs({
-        args: process.argv.slice(2),
-        options: {
-          url: { type: 'string' },
-          callbacks: { type: 'string' },
-          'hold-mb': { type: 'string' },
-          'hold-ms': { type: 'string' },
-          'expect-capacity': { type: 'string' },
-        },
-        strict: true,
-        allowPositionals: false,
-      }));
-    } catch {
-      throw new RuntimeConfigurationError(USAGE);
-    }
-    const raw = values.url ?? process.env.CODE_MODE_URL?.trim();
-    if (!raw) throw new RuntimeConfigurationError('CODE_MODE_URL required');
-    const report = await probeCodeMode({
-      url: serviceUrl(raw, 'CODE_MODE_URL'),
-      callbacks: positive(values.callbacks, 100, 1000),
-      holdMb: positive(values['hold-mb'], 48, 60),
-      holdMs: positive(values['hold-ms'], 3000, 10_000),
-      expectCapacity: positive(values['expect-capacity'], CODE_MODE_DEFAULT_MAX_CONCURRENT, 64),
-    });
+    const report = await probeCodeMode(probeOptions(process.argv.slice(2), process.env));
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.pass ? 0 : 1;
   } catch (error) {

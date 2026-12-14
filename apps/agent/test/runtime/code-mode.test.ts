@@ -789,6 +789,20 @@ it('measures callback overhead and the concurrency cap without credentials', asy
   }
 });
 
+it('lets the probe hold up to the isolate memory limit per script', async () => {
+  const { probeOptions } = await import('../../src/bootstrap/code-mode-probe.js');
+  const env = { CODE_MODE_URL: 'http://code-mode:9885' };
+  expect(probeOptions(['--hold-mb', String(CODE_MODE_LIMITS.memoryLimitMb)], env)).toMatchObject({
+    url: 'http://code-mode:9885',
+    holdMb: CODE_MODE_LIMITS.memoryLimitMb,
+  });
+  expect(probeOptions([], env).holdMb).toBe(48);
+  expect(() =>
+    probeOptions(['--hold-mb', String(CODE_MODE_LIMITS.memoryLimitMb + 1)], env),
+  ).toThrow('usage');
+  expect(() => probeOptions([], {})).toThrow('CODE_MODE_URL required');
+});
+
 it('fails the concurrency check when the worker advertises another capacity', async () => {
   const { probeCodeMode } = await import('../../src/bootstrap/code-mode-probe.js');
   const small = await startCodeModeWorker({

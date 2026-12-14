@@ -99,7 +99,8 @@ ingress only from the agent on the worker's port and no egress.
 
 Request 250m CPU and 512 MiB, and limit it to 500m CPU and 1 GiB. A script
 that hits its memory limit is disposed of alone; the worker keeps running.
-The worst case of one script, from the [protocol bounds](code-mode.md#the-worker-protocol):
+An estimate of the worst case of one script, from the
+[protocol bounds](code-mode.md#the-worker-protocol):
 
 | Part                                            | Bound                    | Memory at most                                                            |
 | ----------------------------------------------- | ------------------------ | ------------------------------------------------------------------------- |
@@ -107,13 +108,32 @@ The worst case of one script, from the [protocol bounds](code-mode.md#the-worker
 | Calls queued or waiting on the agent            | 4 MiB of JSON per script | 8 MiB: V8 keeps a string with non-Latin-1 text at two bytes per character |
 | Read results not yet copied into a busy isolate | 16 in flight × 512 KiB   | 16 MiB, for the same reason                                               |
 | The frame being received and decoded            | 2 MiB                    | about 10 MiB: the raw frame, its text and the parsed value                |
-| **One script**                                  |                          | **about 104 MiB**                                                         |
+| **One script**                                  |                          | **about 104 MiB, estimated**                                              |
 
-Eight scripts need about 832 MiB, and Node with `ws` and `isolated-vm`
-about 80 MiB more: about 910 MiB, under the 1 GiB limit. If the cap is
-raised, raise the memory limit by about 104 MiB per extra script. Measure
-the peak with the probe's `peakRssMiB`; pass `--expect-capacity` with the
-worker's `CODE_MODE_MAX_CONCURRENT`.
+By that estimate, eight scripts need about 832 MiB, and Node with `ws` and
+`isolated-vm` about 80 MiB more: about 910 MiB, under the 1 GiB limit.
+These totals are estimates, not bounds. isolated-vm documents its isolate
+memory limit as approximate: a script can exceed it, by two to three times,
+before V8 ends it. If the worker's container goes over its memory limit,
+Kubernetes kills the container, and that ends every script it is running,
+not only the one that overshot.
+
+Measure the worker before you rely on the estimate. Run the probe from the
+agent's pod while the worker is otherwise idle, with each script holding
+nearly the isolate limit and `--expect-capacity` set to the worker's
+`CODE_MODE_MAX_CONCURRENT`:
+
+```sh
+support-agent admin-cli code-mode-probe --hold-mb 62 --hold-ms 5000 --expect-capacity 8
+```
+
+`--hold-mb` takes up to 64, the isolate limit. Read `concurrency.peakRssMiB`
+in the report. The probe fills each isolate but does not exercise the queued
+calls, results and frames in the table, so add about 34 MiB per script for
+them. Set the memory limit with a margin above that total, or lower
+`CODE_MODE_MAX_CONCURRENT` until the total fits. If the cap is raised, raise
+the memory limit by at least the measured amount per extra script, and measure
+again.
 
 One replica is enough. With more, the Service spreads connections across
 them, and each replica keeps its own cap.
