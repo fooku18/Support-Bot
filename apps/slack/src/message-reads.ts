@@ -268,7 +268,7 @@ export async function readChannelThreads(
   const rootsOnly = terms.length > 0 && hours > SLACK_CHANNEL_REPLY_HOURS;
   const teamId = installation.identity.teamId;
   const oldest = (now / 1000 - hours * 3600).toFixed(6);
-  let latest = before;
+  let latest = before ?? (now / 1000).toFixed(6);
   let next: string | null = null;
   let spent = false;
   const roots: Reply[] = [];
@@ -277,7 +277,7 @@ export async function readChannelThreads(
     const history = await fetchHistoryPage(installation.slack, {
       channel,
       oldest,
-      ...(latest ? { latest } : {}),
+      latest,
       limit: CHANNEL_HISTORY,
     });
     for (const root of history.messages) {
@@ -289,7 +289,7 @@ export async function readChannelThreads(
       )
         continue;
       if (root.reply_count) {
-        spent = reads < CHANNEL_THREAD_READS && !takeScanRead(teamId, now);
+        spent = reads < CHANNEL_THREAD_READS && !takeScanRead(teamId, Date.now());
         if (spent || reads === CHANNEL_THREAD_READS) {
           next = root.ts;
           break;
@@ -301,7 +301,7 @@ export async function readChannelThreads(
     if (next || !history.hasMore || !history.messages.length) break;
     latest = justBefore(history.messages.at(-1)!.ts);
     const more = rootsOnly && pages < CHANNEL_SCAN_PAGES;
-    spent = more && !takeScanRead(teamId, now);
+    spent = more && !takeScanRead(teamId, Date.now());
     if (!more || spent) {
       next = latest;
       break;

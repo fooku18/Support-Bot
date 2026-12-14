@@ -654,6 +654,7 @@ describe('channel thread listings', () => {
       expect.objectContaining({
         channel: 'C1',
         oldest: ((Date.now() - 48 * 3_600_000) / 1000).toFixed(6),
+        latest: (Date.now() / 1000).toFixed(6),
         limit: 200,
       }),
     ]);
