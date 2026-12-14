@@ -59,7 +59,8 @@ async function countPdfPages(prompt: Prompt) {
         const key = contentHash(data);
         if (pdfPageCounts.has(key)) continue;
         const bytes = typeof data === 'string' ? Buffer.from(data, 'base64') : data;
-        pdfPageCounts.set(key, await pdfPages(bytes).catch(() => 1));
+        const pages = await pdfPages(bytes).catch(() => undefined);
+        if (pages) pdfPageCounts.set(key, pages);
       }
 }
 

@@ -6,6 +6,7 @@ import { isNativeTextType, type NativeInputReceipt } from '../../domain/files/na
 export class NativeInputSkip extends Error {}
 
 const PDF_PARSE_MS = 5000;
+const PDF_PARSE_RSS = 256 * 2 ** 20;
 const PDF_MAX_PAGES = 100;
 const unpdf = import.meta.resolve('unpdf');
 const pdfWorker = `
@@ -21,11 +22,12 @@ const { parentPort, workerData } = require('node:worker_threads');
   }
 })();
 `;
+let pdfQueue: Promise<unknown> = Promise.resolve();
 
-export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
-  if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
-    throw new NativeInputSkip('not a readable PDF');
-  const result = await new Promise<unknown>((resolve) => {
+function parsePdf(bytes: Uint8Array, signal?: AbortSignal) {
+  return new Promise<unknown>((resolve) => {
+    if (signal?.aborted) return resolve('unreadable');
+    const base = process.memoryUsage.rss();
     const worker = new Worker(pdfWorker, {
       eval: true,
       workerData: { unpdf, bytes },
@@ -33,16 +35,27 @@ export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise
     });
     const done = (value: unknown) => {
       clearTimeout(timer);
+      clearInterval(watch);
       signal?.removeEventListener('abort', fail);
-      void worker.terminate();
-      resolve(value);
+      worker.removeAllListeners().on('error', () => {});
+      void worker.terminate().finally(() => resolve(value));
     };
     const fail = () => done('unreadable');
     const timer = setTimeout(fail, PDF_PARSE_MS);
+    const watch = setInterval(() => {
+      if (process.memoryUsage.rss() - base > PDF_PARSE_RSS) fail();
+    }, 5);
     signal?.addEventListener('abort', fail, { once: true });
     worker.once('message', done).once('error', fail).once('exit', fail);
-    if (signal?.aborted) fail();
   });
+}
+
+export async function pdfPages(bytes: Uint8Array, signal?: AbortSignal): Promise<number> {
+  if (Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-')
+    throw new NativeInputSkip('not a readable PDF');
+  const parse = pdfQueue.then(() => parsePdf(bytes, signal));
+  pdfQueue = parse.catch(() => undefined);
+  const result = await parse;
   if (result === 'encrypted') throw new NativeInputSkip('encrypted PDF');
   if (typeof result !== 'number' || !Number.isSafeInteger(result) || result < 1)
     throw new NativeInputSkip('not a readable PDF');

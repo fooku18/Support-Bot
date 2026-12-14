@@ -524,9 +524,11 @@ the receipt keeps the original bytes' hash. A PDF goes inline as a base64
 `application/pdf` file part on the `anthropic`, `vertex-claude` and
 `vertex-gemini` routes, after [unpdf](https://github.com/unjs/unpdf) has read
 its page count and refused an encrypted or unparsable file or one of more than
-100 pages (the provider's limit). The parse runs in a short-lived worker thread
-with a 128 MB heap and a 5-second limit, also ended when the run is cancelled;
-a worker that fails or runs out counts the file as unparsable. The context
+100 pages (the provider's limit). One parse runs at a time, in a short-lived
+worker thread with a 128 MB heap and a 5-second limit. It ends early when the
+run is cancelled or the process has grown by 256 MB, because decompressed PDF
+streams live outside the heap limit. A worker that fails or runs out counts the
+file as unparsable. The context
 budget counts a PDF at 3,000 tokens a page. The provider request gate admits only that
 inline form, never a PDF URL or remote file. Anything else, and a PDF on the
 `openai` route, is skipped and named to the model, never refused.
