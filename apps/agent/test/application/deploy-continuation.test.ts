@@ -6,7 +6,7 @@ import { digest } from '../../src/application/agent-support.js';
 import { CoordinatorError } from '../../src/application/errors.js';
 import type { IdentityRow, NativeAgentSender } from '../../src/application/agent-options.js';
 import { recordPlanConfirmation } from '../../src/domain/sandbox/plan.js';
-import { workspacePaths } from '../../src/infrastructure/storage/workspace-paths.js';
+import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import * as sandboxTools from '../../src/mastra/tools/sandbox.js';
 import * as runtime from '../../src/mastra/runtime/agent.js';
 import { request, RUN, setupSandboxService } from './sandbox-service-fixture.js';
