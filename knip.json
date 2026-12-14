@@ -36,7 +36,7 @@
       "ignoreDependencies": ["@slack/web-api"]
     },
     "apps/egress": {
-      "entry": ["src/index.ts", "src/mcp-egress.ts"]
+      "entry": ["src/index.ts", "src/mcp-egress.ts", "src/registry-proxy.ts"]
     },
     "apps/sandbox": {
       "entry": ["src/main.ts", "src/protocol.ts", "test/fakes/*.mjs"]

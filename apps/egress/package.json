@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Per-instance egress proxy: the only container with a route out. CONNECT-only HTTP proxy with a hostname allowlist per source network. No runtime dependencies.",
+  "description": "Per-instance egress proxy: the only container with a route out. CONNECT-only HTTP proxy with a hostname allowlist per source network, and the sandboxes' pull-only registry proxy. No runtime dependencies.",
   "engines": {
     "node": ">=26"
   },

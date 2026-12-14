@@ -54,6 +54,7 @@ Use the published image (or a downstream wrapper image built from it) as the con
 | Telemetry Deployment    | `["telemetry"]`      | Optional long-running partition maintenance.                                                                                            |
 | Tool runtime Deployment | `["cli-runtime"]`    | Starts the REST/MCP service with `--serve`. Explicit arguments replace that default.                                                    |
 | Egress Deployment       | `["egress"]`         | Coding sandbox proxy with `EGRESS_MODE=sandbox`. See [sandbox egress proxy](#sandbox-egress-proxy).                                     |
+| Registry proxy          | `["registry-proxy"]` | Pull-only TLS proxy for one private registry, so sandboxes pull without a credential. See [registry proxy](#registry-proxy).            |
 
 Use `runAsNonRoot: true`, `runAsUser: 1000`, a read-only root filesystem, dropped capabilities and a writable `emptyDir` at `/tmp`. Set volume ownership for UID/GID 1000. Configure agent probes to send its service bearer token to `/healthz` and `/readyz` (for example via an exec probe reading the container environment). Set each workload's own env and service ports using [the Compose roles](../deploy/compose.yaml) as a reference. Omit `EGRESS_PROXY_URL` when cluster policy handles outbound traffic. Restrict ingress, egress and Secret references per role.
 
@@ -108,6 +109,7 @@ The coding sandboxes reach the internet only through the egress proxy. Run it fr
 | `EGRESS_PROXY_PORT`             | Listen port, default `3128`                                                                              |
 | `EGRESS_MAX_TUNNELS_PER_CLIENT` | Open tunnels one client address (one sandbox pod) may hold, default `256`                                |
 | `EGRESS_MAX_TUNNELS`            | Open tunnels of all clients together, default `1024`                                                     |
+| `EGRESS_CONNECT_PASSTHROUGH`    | Comma-separated `<host>=<upstream>:<port>` entries, default none: see below                              |
 
 Every client gets the same allowlist, the union of both lists, by exact host name and on port 443 only. A NetworkPolicy decides which pods may reach the proxy. The proxy refuses to start with an unknown `EGRESS_MODE`, an entry that is not a host name, no host in either list, or an invalid port, and prints `egress startup refused: <reason>`. An admitted host may resolve to a cluster-private address; loopback, link-local and cloud metadata addresses are refused. Plain HTTP requests are not forwarded (405). Use a `tcpSocket` probe on the proxy port; the status port listens on loopback only.
 
@@ -122,6 +124,58 @@ A refusal names the target, in the status line and in the body: `HTTP/1.1 403 Fo
 
 The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP refusal logs the request's host and port, never its path or query. See [the egress workspace](../apps/egress/README.md#sandbox-mode) for the details.
 
+`EGRESS_CONNECT_PASSTHROUGH` sends the tunnels of an allowed host to a fixed upstream instead of the host's own addresses, for the [registry proxy](#registry-proxy): `registry.example.com=registry-proxy.<namespace>.svc.cluster.local:8443`. The host must be on one of the two lists, each host may appear once, the upstream is a host name (a Service name too) or an IPv4 address, and the port is 1–65535; anything else refuses startup, and so does the setting without `EGRESS_MODE=sandbox`. A client's CONNECT still needs port 443. The proxy splices the bytes without terminating TLS. When the upstream does not resolve or answer, the CONNECT fails with 502 (`egress failed … the host is unreachable`); the proxy never dials the host itself instead. The lines of such a tunnel carry `"via":"<upstream>:<port>"`, and the `listening` line lists the mapping.
+
+## Registry proxy
+
+Sandboxes pull private images without any registry credential in the pod. Run the registry proxy from the same image with container args `["registry-proxy"]`. It serves the private registry's own host name with a leaf certificate from a CA that only the sandboxes trust ([private registry images](sandbox.md#private-registry-images)), and the sandbox egress proxy's `EGRESS_CONNECT_PASSTHROUGH` sends `CONNECT <registry host>:443` to it. It holds the registry's pull login, exchanges it for a token with pull scope only, and serves only `GET` and `HEAD` on `/v2/` and on the manifests and blobs of allowed repositories.
+
+| Setting                           | Required | Meaning                                                                                                                                                                       |
+| --------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REGISTRY_PROXY_HOST`             | yes      | The registry's host name, exactly as image references name it. The only TLS name (SNI) and authority (`Host`, with or without `:443`) served.                                 |
+| `REGISTRY_PROXY_ALLOWED_PREFIXES` | yes      | Comma-separated repository paths, such as `group/shared-images/`; a repository is allowed when its path starts with one on whole path segments                                |
+| `REGISTRY_PROXY_TOKEN_REALM`      | yes      | The token service's `https://` URL, without credentials, query or fragment. The registry's `Bearer` challenge must name exactly this realm                                    |
+| `REGISTRY_PROXY_TOKEN_SERVICE`    | yes      | The `service` the challenge must name, without a wildcard                                                                                                                     |
+| `REGISTRY_PROXY_REDIRECT_HOSTS`   | yes      | Comma-separated host names blob downloads may be redirected to, such as the registry's object storage; `https://` on port 443 only                                            |
+| `REGISTRY_PROXY_CREDENTIALS_FILE` | yes      | Absolute path of a mounted Docker config JSON with the pull login under `auths`, keyed `<host>`, `https://<host>` or `https://<host>/` (`auth`, or `username` and `password`) |
+| `REGISTRY_PROXY_TLS_CERT_FILE`    | yes      | Absolute path of the PEM leaf certificate for the host (the chain may follow)                                                                                                 |
+| `REGISTRY_PROXY_TLS_KEY_FILE`     | yes      | Absolute path of the leaf's PEM private key                                                                                                                                   |
+| `REGISTRY_PROXY_PORT`             | no       | Listen port, default `8443`                                                                                                                                                   |
+
+The proxy refuses to start, with `registry-proxy startup refused: <reason>`, when a required setting is missing or blank, a host name or prefix list is empty, holds a wildcard or an entry that is not a host name or repository path, the realm is not a plain `https://` URL, the token service holds a wildcard, the port is invalid, the login file has no username and password for the host, the certificate or key is not PEM as the TLS server loads it (a DER file is refused), or the leaf does not name the host exactly (a wildcard or common-name match does not count), does not match the key, is a CA, has expired or is not valid yet. A refusal names the setting, never a value from a file. It runs as UID 1000 and writes nothing, so a read-only root filesystem fits.
+
+Requests:
+
+- Only the configured name gets a TLS handshake; another authority gets 421. `/v2/` is answered by the proxy itself: dockerd starts with a `HEAD` of the manifest, which the proxy answers with the registry's `Docker-Content-Digest`, `Content-Length` and `Content-Type`.
+- Other methods get 405; other paths (tag lists, the catalog, uploads), a query string, percent-encoding and an invalid tag or digest get 404 or 400; a repository outside the prefixes gets 403 `DENIED`. Nothing of that reaches the registry.
+- Client `Authorization` and `Cookie` headers are dropped; only `Accept` and a byte `Range` go upstream. Before the first request of a repository, and once after a 401 whose challenge names the configured realm and service, the proxy fetches a token for `repository:<name>:pull` with the login. The challenge's quoted values are compared after decoding their quoted pairs (`\\` and `\"`). A challenge that names another realm or service, or another scheme, fails the request with 502, and the login goes nowhere else. Tokens are reused per repository until 15 seconds before they expire. A 401 evicts only the token it rejected: when a concurrent request has already cached a newer one, the request retries with that one without another exchange. The login file is read on each exchange, so a rotated Secret takes effect without a restart.
+- Blob redirects are followed by the proxy, at most three, only to `https://` URLs on a redirect host on port 443, and never with the token or a cookie. Any other redirect fails with 502. A manifest redirect fails with 502 for `GET` and `HEAD` alike, before its target is contacted.
+- Every upstream request asks for `Accept-Encoding: identity`. A manifest or blob answered with any other content coding fails with 502 before a success header goes out, since the proxy does not pass `Content-Encoding` on.
+- Responses carry the status, the content type and length, `Content-Range`, `Accept-Ranges`, `Docker-Content-Digest`, `ETag` and `Last-Modified`, and the body; never `WWW-Authenticate`, `Set-Cookie`, `Location`, a token, a signed URL or an upstream error body. Upstream 404 stays 404, 401 and 403 become 403, 416 and 429 stay, anything else becomes 502, each with the proxy's own registry-style JSON error.
+- Bounds: manifests up to 4 MiB, by `Content-Length` before the body and by counting a body without one; blobs up to 16 GiB; a body idle for 60 seconds is cut; at most 256 upstream requests at once (then 503 with `Retry-After: 1`). Each upstream request must have its response headers within 30 seconds of being sent, including any wait for a pooled connection; the deadline ends when the headers arrive and never cuts a body. A request that reaches the deadline while it waits for a pooled connection gets its 502 then, but stays queued for that connection until one frees, and counts against the 256 until it has closed. An upstream response the proxy replaces with its own (an error, a challenge, a redirect) is not drained: unless it has already arrived in full, its connection is closed, so a stalled body cannot hold a pooled connection.
+
+The proxy dials the registry, the token service and the redirect hosts directly and verifies them against the system roots (add a private root with `NODE_EXTRA_CA_CERTS`); it ignores the proxy variables, so its NetworkPolicy must allow those hosts on 443. Only the sandbox egress proxy needs to reach its port. Use a `tcpSocket` probe on the port.
+
+Each request logs one JSON line, without header values, query strings, tokens or upstream bodies:
+
+```json
+{
+  "ts": "…",
+  "event": "request",
+  "method": "GET",
+  "kind": "blob",
+  "repository": "group/shared-images/base",
+  "reference": "sha256:…",
+  "upstreamStatus": 200,
+  "redirectedTo": "storage.example.com",
+  "bytes": 3145728,
+  "status": 200,
+  "ms": 412
+}
+```
+
+A refused or failed request carries `reason` (`method`, `query`, `path`, `reference`, `repository`, `authority`, `tls-name`, `limit`, `challenge`, `token`, `credentials`, `redirect`, `redirect-limit`, `manifest-redirect`, `connect`, `timeout`, `upstream-status`, `content-coding`, `too-large`, `idle`, `client-closed`, `body`); a request that came with client credentials carries `"strippedCredentials":true`. At startup and once a day the proxy logs the leaf's expiry, `{"event":"tls-leaf","host":"…","notAfter":"…","daysLeft":…}`, as `tls-leaf-expiring` when fewer than 30 days are left: renew the leaf then. The proxy reads the certificate and key once, at startup: after renewing them, run `admin-cli config-check --offline --role registry-proxy` on the new files and restart the proxy (`kubectl rollout restart deployment/<registry proxy>`); until then it serves the old leaf, also past its expiry.
+
 ## Configuration check
 
 `admin-cli config-check` runs a role's startup configuration rules on the container's environment, without a database or network, and exits non-zero with the refusal reason. It reports setting names and refusal reasons. A malformed MCP destination range identifies the invalid entry. Secret values are never printed. Run it from the same image and env as the workload, for example as a CI gate before a deploy:
@@ -130,6 +184,8 @@ The tunnel's later `open` and `tunnel` lines carry the list too. A plain-HTTP re
 - `["admin-cli", "config-check", "--offline", "--role", "cli-runtime"]`: the tool runtime's rules: no controller credentials, a `CLI_RUNTIME_TOKEN`, the listening port (1–65535), `EGRESS_PROXY_URL`, the MCP egress settings below and `CODING_PUBLISH` (`off` or `on`).
 
 For remote MCP clients, `MCP_MESH_ROUTED_HOSTS` lists comma-separated hostnames or wildcard suffixes such as `*.example.com`. Matches are case-insensitive, ignore a trailing dot, and are refused before DNS. `MCP_DENY_CIDRS` adds comma-separated IPv4 or IPv6 destination ranges. A bare address means /32 or /128. Whitespace around entries is allowed. Malformed or empty elements in a nonempty list prevent startup. Unset or empty lists add no exclusions. If any DNS answer is denied, the entire connection is refused. In Kubernetes, cli-runtime dials a validated IP and verifies TLS for the endpoint hostname. `MCP_EGRESS_PROXY_URL` selects a dedicated MCP proxy. A runtime configured with `EGRESS_PROXY_URL` requires that dedicated URL to contact MCP servers.
+
+`admin-cli config-check --offline --role registry-proxy` checks the [registry proxy](#registry-proxy)'s settings and files as its startup does, without listening or contacting the registry, and prints the leaf's expiry (a warning under 30 days). Mount the same files.
 
 `admin-cli config-check --offline --role mcp-egress` checks the dedicated listener’s `ADMIN_URL`, `ADMIN_INTERNAL_TOKEN`, `SUPPORT_AGENT_MCP_SUBNET` and destination restrictions. The listener polls the admin host list every three seconds. A successful empty list takes effect immediately, and a cached list expires ten seconds after its last successful poll.
 

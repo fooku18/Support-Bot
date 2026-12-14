@@ -218,6 +218,8 @@ export function harness(scenario = 'ok'): Harness {
       runAs: null,
       host: '127.0.0.1',
       registryConfig: path.join(root, 'registry', 'config.json'),
+      registryCaSource: path.join(root, 'registry', 'certs.d'),
+      dockerCertsDir: path.join(root, 'docker-certs.d'),
       shimDir: path.join(root, 'shim'),
       docker: {
         binary: dockerd,

@@ -8,7 +8,7 @@ import { DigestCache } from './digest-cache.js';
 import { WorkspaceFiles } from './file-api.js';
 import { ComposeOverrides } from './compose-overrides.js';
 import { Media } from './media.js';
-import { writeDockerConfig } from './docker/registry.js';
+import { installRegistryCas, writeDockerConfig } from './docker/registry.js';
 import { writeDockerShim } from './docker/shim.js';
 import type { ResetFs } from './docker/reset.js';
 import { DockerStore, writeTerminationMessage } from './docker/store.js';
@@ -39,6 +39,10 @@ export interface DaemonOptions {
   host: string;
   /** The mounted registry configuration (`/etc/sandbox/docker/config.json`). */
   registryConfig: string;
+  /** The mounted registry proxy CAs (`/etc/sandbox/certs.d`, `<host>/ca.crt`). */
+  registryCaSource: string;
+  /** Where dockerd reads them (`/etc/docker/certs.d`). */
+  dockerCertsDir: string;
   /** Where the command shim `docker` is written; first in every command's `PATH`. */
   shimDir: string;
   docker: {
@@ -126,12 +130,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     previousStop,
     commandUid: runAs?.uid ?? null,
   });
-  writeDockerConfig({
+  // Registry proxy CAs, before dockerd starts; the sandbox gets no registry
+  // login for their hosts: the proxy pulls with its own.
+  const registryCas = installRegistryCas({
+    source: options.registryCaSource,
+    target: options.dockerCertsDir,
+  });
+  const registryConfig = writeDockerConfig({
     source: options.registryConfig,
+    proxiedHosts: registryCas,
     dir: layout.dockerConfig,
     proxy: settings.proxy,
     runAs,
   });
+  if (registryCas.length > 0 || registryConfig !== 'none')
+    log('registry-trust', { caHosts: registryCas, registryConfig });
   writeDockerShim({
     dir: options.shimDir,
     realDocker: options.docker.cli,

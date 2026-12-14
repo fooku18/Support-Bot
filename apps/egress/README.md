@@ -19,6 +19,9 @@ end to end; the proxy never parses the tunnel and never holds a credential.
   `open` and an end log line per tunnel, denial counters).
 - `src/index.ts`: entry point; `/healthz` and `/metrics` on the loopback
   status port for the Compose healthcheck.
+- `src/registry-proxy.ts` and `src/registry/`: the `registry-proxy` role, a
+  pull-only TLS proxy for one private registry (see
+  [registry proxy](#registry-proxy)).
 
 ## Sandbox mode
 
@@ -34,6 +37,7 @@ the subnet policy above applies unchanged; any other value refuses startup.
 | `EXECUTOR_EGRESS_HOSTS`         | Comma-separated host names builds fetch from (registries); the `build` list                    |
 | `EXECUTOR_EGRESS_RUNTIME_HOSTS` | Comma-separated host names the target project's running apps need; the `runtime` list          |
 | `EGRESS_PROXY_PORT`             | Listen port, default 3128 (both modes; in sandbox mode an invalid value refuses startup)       |
+| `EGRESS_CONNECT_PASSTHROUGH`    | `<host>=<upstream>:<port>` entries: tunnels of an allowed host go to a fixed upstream          |
 | `EGRESS_STATUS_PORT`            | Loopback status port for `/healthz` and `/metrics`, default 3129 (probe the proxy port by TCP) |
 
 - The allowlist is the union of both lists, matched by exact host name (no
@@ -65,7 +69,34 @@ the subnet policy above applies unchanged; any other value refuses startup.
 {"ts":"…","event":"denied","status":403,"source":"sandbox","reason":"host","host":"example.org","port":443,"client":"10.0.4.17"}
 ```
 
+- `EGRESS_CONNECT_PASSTHROUGH` (sandbox mode only) maps an allowed host to
+  an upstream, comma-separated: `registry.example.com=registry-proxy:8443`.
+  A CONNECT to that host, still on port 443 only, is spliced to the upstream
+  (a host name, a single-label Service name too, or an IPv4 address) without
+  terminating TLS. An upstream that does not resolve or answer fails the
+  CONNECT with 502; the proxy never dials the host itself instead. Startup
+  refuses an entry that is malformed, a host that is not on either list or
+  is mapped twice, an invalid upstream or port, and the setting outside the
+  sandbox mode. The tunnel's lines carry `"via":"<upstream>:<port>"`.
+
+## Registry proxy
+
+`["registry-proxy"]` runs a pull-only TLS proxy for one private registry,
+on port 8443 by default. Sandboxes reach it through the sandbox mode's
+passthrough under the registry's own name and trust it through a CA the
+deployment mounts into them; it pulls with its own login. Settings, refusals
+and logs: [Kubernetes runtime](../../docs/kubernetes-runtime.md#registry-proxy).
+
+- `src/registry/config.ts`: the settings, the leaf and login checks.
+- `src/registry/routes.ts`: methods, paths, references and allowed
+  repository prefixes.
+- `src/registry/upstream.ts`: the pull-scoped token exchange, the realm and
+  service check of a challenge, blob redirects to allowed hosts without the
+  token, the response header deadline.
+- `src/registry/server.ts`: TLS name and authority, the response header
+  allowlist, the proxy's own error bodies, bounds and the log line.
+
 ```sh
-npm test            # policy and tunnel tests against local servers
+npm test            # policy, tunnel and registry proxy tests against local servers
 npm run typecheck
 ```

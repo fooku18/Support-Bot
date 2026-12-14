@@ -24,7 +24,7 @@ run --entrypoint sh "$image" -ec '
   printf "%s\n" "#!/bin/sh" "test -f \"\$1\" || exit 1" "printf \"%s\\\\n\" \"\$@\"" > /tmp/node
   chmod +x /tmp/node
   export PATH=/tmp:$PATH
-  for role in agent provision upgrade telemetry admin admin-cli adapter egress cli-runtime; do
+  for role in agent provision upgrade telemetry admin admin-cli adapter egress registry-proxy cli-runtime; do
     case "$role" in
       agent) expected=/app/apps/agent/dist/native/main.mjs ;;
       provision|upgrade|telemetry) expected=/app/apps/agent/dist/native/$role.mjs ;;
@@ -32,6 +32,7 @@ run --entrypoint sh "$image" -ec '
       admin-cli) expected=/app/apps/admin/dist/cli.js ;;
       adapter) expected=/app/apps/slack/dist/index.js ;;
       egress) expected=/app/apps/egress/dist/index.js ;;
+      registry-proxy) expected=/app/apps/egress/dist/registry-proxy.js ;;
       cli-runtime) expected=/app/apps/tool-runtime/dist/cli-runtime-service.js ;;
     esac
     test "$(support-agent "$role" "two words" tail)" = "$(printf "%s\n" "$expected" "two words" tail)"
@@ -44,6 +45,7 @@ run --entrypoint sh "$image" -ec '
   test "$(support-agent admin-cli config-check --role agent)" = "$(printf "%s\n" /app/apps/agent/dist/native/config-check.mjs --role agent)"
   test "$(support-agent admin-cli config-check --offline --role cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --offline --role cli-runtime)"
   test "$(support-agent admin-cli config-check --role=cli-runtime)" = "$(printf "%s\n" /app/apps/tool-runtime/dist/config-check.js --role=cli-runtime)"
+  test "$(support-agent admin-cli config-check --offline --role registry-proxy)" = "$(printf "%s\n" /app/apps/egress/dist/registry-proxy.js --offline --role registry-proxy)"
   test "$(support-agent admin-cli gitlab-probe --project a/b --service upload-pack)" = "$(printf "%s\n" /app/apps/agent/dist/native/gitlab-probe.mjs --project a/b --service upload-pack)"
   test "$(support-agent admin-cli sandbox-check)" = /app/apps/agent/dist/native/sandbox-check.mjs
   test "$(support-agent admin-cli sandbox-check --develop)" = "$(printf "%s\n" /app/apps/agent/dist/native/sandbox-check.mjs --develop)"
@@ -290,4 +292,82 @@ run --tmpfs /store:uid=1000,gid=1000 -v "$fixture:/fixture:ro" --entrypoint sh "
     git clone -q --depth 1 --single-branch --no-tags --branch main https://localhost:8443/repo.git /store/clone
   test "$(cat /store/clone/hello)" = amber-falcon-3102
   test "$(stat -c %u /store/clone/hello)" = 1000
+'
+# The registry-proxy role: refuses an incomplete configuration, accepts a
+# complete one in config-check, then serves TLS on 8443 as UID 1000 for the
+# one configured name. Without a network the registry is unreachable, so an
+# allowed manifest fails closed with 502. Disposable key material only.
+registry=$(mktemp -d)
+trap 'rm -rf "$fixture" "$registry"' EXIT
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=contract-ca \
+  -addext basicConstraints=critical,CA:TRUE -keyout "$registry/ca.key" -out "$registry/ca.crt" 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=leaf \
+  -keyout "$registry/leaf.key" -out "$registry/leaf.csr" 2>/dev/null
+printf 'basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:registry.example.test\n' > "$registry/leaf.ext"
+openssl x509 -req -in "$registry/leaf.csr" -CA "$registry/ca.crt" -CAkey "$registry/ca.key" -CAcreateserial \
+  -days 1 -extfile "$registry/leaf.ext" -out "$registry/leaf.crt" 2>/dev/null
+rm -f "$registry/ca.key"
+printf '{"auths":{"registry.example.test":{"auth":"%s"}}}\n' "$(printf 'pull:synthetic-%s' "$(openssl rand -hex 8)" | base64)" > "$registry/config.json"
+chmod -R a+rX "$registry"
+run -v "$registry:/registry:ro" \
+  --env REGISTRY_PROXY_ALLOWED_PREFIXES=team/app \
+  --env REGISTRY_PROXY_TOKEN_REALM=https://auth.example.test/jwt/auth \
+  --env REGISTRY_PROXY_TOKEN_SERVICE=container_registry \
+  --env REGISTRY_PROXY_REDIRECT_HOSTS=storage.example.test \
+  --env REGISTRY_PROXY_CREDENTIALS_FILE=/registry/config.json \
+  --env REGISTRY_PROXY_TLS_CERT_FILE=/registry/leaf.crt \
+  --env REGISTRY_PROXY_TLS_KEY_FILE=/registry/leaf.key \
+  --entrypoint sh "$image" -ec '
+  test "$(id -u)" = 1000
+  if support-agent registry-proxy > /tmp/result 2>&1; then exit 1; fi
+  grep -Fqx "registry-proxy startup refused: REGISTRY_PROXY_HOST is required" /tmp/result
+  if support-agent admin-cli config-check --role registry-proxy > /tmp/result 2>&1; then exit 1; fi
+  grep -Fqx "config-check: registry-proxy configuration refused: REGISTRY_PROXY_HOST is required" /tmp/result
+  export REGISTRY_PROXY_HOST=registry.example.test
+  support-agent admin-cli config-check --offline --role registry-proxy > /tmp/result
+  grep -q "^config-check: registry-proxy configuration accepted (leaf valid until " /tmp/result
+  grep -q "^config-check: warning: the leaf certificate expires in 0 days" /tmp/result
+  if REGISTRY_PROXY_ALLOWED_PREFIXES="*" support-agent admin-cli config-check --role registry-proxy > /tmp/result 2>&1; then exit 1; fi
+  grep -Fq "REGISTRY_PROXY_ALLOWED_PREFIXES: entry 1 is not a repository path" /tmp/result
+  support-agent registry-proxy > /tmp/proxy.log 2>&1 &
+  child=$!
+  trap "kill $child" EXIT
+  node --input-type=module <<"JS"
+    import https from "node:https";
+    import fs from "node:fs";
+    import assert from "node:assert/strict";
+    const ca = fs.readFileSync("/registry/ca.crt");
+    const call = (method, path, servername = "registry.example.test") => new Promise((resolve, reject) => {
+      const request = https.request({ host: "127.0.0.1", port: 8443, method, path, servername, ca, agent: false,
+        headers: { host: servername, authorization: "Basic Y2xpZW50OnNlY3JldA==" },
+        checkServerIdentity: (_host, cert) => (cert.subjectaltname === "DNS:" + servername ? undefined : new Error("name")) }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => { body += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
+      });
+      request.on("error", reject);
+      request.end();
+    });
+    for (let i = 0; ; i += 1) {
+      try { await call("GET", "/v2/"); break; } catch (error) { if (i >= 40) throw error; await new Promise((r) => setTimeout(r, 250)); }
+    }
+    const ping = await call("GET", "/v2/");
+    assert.equal(ping.status, 200);
+    assert.equal(ping.body, "{}\n");
+    const manifest = await call("HEAD", "/v2/team/app/web/manifests/latest");
+    assert.equal(manifest.status, 502);
+    assert.equal((await call("GET", "/v2/team/other/manifests/latest")).status, 403);
+    assert.equal((await call("PUT", "/v2/team/app/web/manifests/latest")).status, 405);
+    assert.equal((await call("GET", "/v2/_catalog")).status, 404);
+    for (const answer of [ping, manifest]) {
+      for (const name of ["www-authenticate", "set-cookie", "location"]) assert.equal(answer.headers[name], undefined, name);
+    }
+    await assert.rejects(call("GET", "/v2/", "other.example.test"));
+JS
+  grep -q "\"event\":\"tls-leaf-expiring\",\"host\":\"registry.example.test\"" /tmp/proxy.log
+  grep -q "\"event\":\"listening\",\"port\":8443,\"host\":\"registry.example.test\",\"prefixes\":\[\"team/app\"\]" /tmp/proxy.log
+  grep -q "\"event\":\"request\",\"method\":\"HEAD\",\"strippedCredentials\":true,\"kind\":\"manifest\",\"repository\":\"team/app/web\",\"reference\":\"latest\",\"reason\":\"connect\",\"status\":502" /tmp/proxy.log
+  grep -q "\"event\":\"tls-refused\"" /tmp/proxy.log
+  if grep -q "Y2xpZW50OnNlY3JldA\|synthetic-" /tmp/proxy.log; then exit 1; fi
 '

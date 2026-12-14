@@ -128,6 +128,65 @@ describe('egressConfigFromEnv', () => {
   });
 });
 
+describe('EGRESS_CONNECT_PASSTHROUGH', () => {
+  const policy = (value: string) => {
+    const c = config({ ...SANDBOX, EGRESS_CONNECT_PASSTHROUGH: value });
+    if (c.mode !== 'sandbox') throw new Error('unreachable');
+    return c.policy.passthrough;
+  };
+
+  it('maps admitted hosts of either list to an upstream host name or IPv4 address and port', () => {
+    expect([
+      ...policy(
+        ' Registry.npmjs.org.=registry-proxy.tools.svc.cluster.local:8443 , shop.example.com=10.43.0.7:443',
+      ),
+    ]).toEqual([
+      ['registry.npmjs.org', { host: 'registry-proxy.tools.svc.cluster.local', port: 8443 }],
+      ['shop.example.com', { host: '10.43.0.7', port: 443 }],
+    ]);
+    // A single-label Service name is an upstream too.
+    expect([...policy('registry.npmjs.org=registry-proxy:8443')]).toEqual([
+      ['registry.npmjs.org', { host: 'registry-proxy', port: 8443 }],
+    ]);
+    expect([...policy('')]).toEqual([]);
+    expect([...policy(' , ')]).toEqual([]);
+  });
+
+  it.each([
+    ['registry.npmjs.org', 'entry 1 is not <host>=<upstream>:<port>'],
+    ['registry.npmjs.org=registry-proxy', 'entry 1 is not <host>=<upstream>:<port>'],
+    ['registry.npmjs.org=https://registry-proxy:8443', 'entry 1 is not <host>=<upstream>:<port>'],
+    ['registry.npmjs.org=registry-proxy:8443:1', 'entry 1 is not <host>=<upstream>:<port>'],
+    ['registry.npmjs.org=[::1]:8443', 'entry 1 is not <host>=<upstream>:<port>'],
+    ['*.npmjs.org=registry-proxy:8443', 'entry 1 does not name a host'],
+    ['10.0.0.1=registry-proxy:8443', 'entry 1 does not name a host'],
+    [
+      'pypi.org=registry-proxy:8443',
+      '"pypi.org" is not in EXECUTOR_EGRESS_HOSTS or EXECUTOR_EGRESS_RUNTIME_HOSTS',
+    ],
+    ['registry.npmjs.org=a:1,Registry.npmjs.org=b:2', '"registry.npmjs.org" is mapped twice'],
+    ['registry.npmjs.org=-bad-:8443', 'entry 1 has no valid upstream host name or IPv4 address'],
+    ['registry.npmjs.org=1.2.3:8443', 'entry 1 has no valid upstream host name or IPv4 address'],
+    ['registry.npmjs.org=registry-proxy:0', 'entry 1 has no valid port (1-65535)'],
+    ['registry.npmjs.org=registry-proxy:65536', 'entry 1 has no valid port (1-65535)'],
+  ])('refuses startup: %s', (value, message) => {
+    expect(() => policy(value)).toThrow(`EGRESS_CONNECT_PASSTHROUGH: ${message}`);
+  });
+
+  it('refuses startup in the subnet mode', () => {
+    expect(() =>
+      config({ EGRESS_CONNECT_PASSTHROUGH: 'registry.npmjs.org=registry-proxy:8443' }),
+    ).toThrow('EGRESS_CONNECT_PASSTHROUGH needs EGRESS_MODE=sandbox');
+    expect(config({ EGRESS_CONNECT_PASSTHROUGH: ' ' }).mode).toBe('subnet');
+  });
+
+  it('never echoes an entry that could carry more than a host name', () => {
+    expect(() => policy('https://user:s3cret@x.example/?t=1=registry-proxy:8443')).toThrow(
+      'EGRESS_CONNECT_PASSTHROUGH: entry 1 is not <host>=<upstream>:<port>',
+    );
+  });
+});
+
 describe('decideSandbox', () => {
   const policy = sandboxPolicyFromEnv((name) => SANDBOX[name]);
 

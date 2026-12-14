@@ -234,14 +234,30 @@ export function decide(policy: Policy, source: Source, hostRaw: string, port: nu
  *   runtime: EXECUTOR_EGRESS_RUNTIME_HOSTS, the hosts running apps need
  *
  * Port 443 only. A host on both lists is reported as `build`.
+ *
+ * EGRESS_CONNECT_PASSTHROUGH maps an admitted host to a fixed upstream:
+ * comma-separated `<host>=<upstream>:<port>` entries. A CONNECT to that host
+ * (still port 443 only) is spliced to the upstream instead of the host's own
+ * addresses, without terminating TLS: the registry proxy, which serves the
+ * registry's own name to the sandboxes. The upstream is a host name (a
+ * single-label Service name too) or an IPv4 address. Its failures stay
+ * failures (502): the proxy never dials the host itself instead.
  */
 
 export type SandboxList = 'build' | 'runtime';
+
+export interface Passthrough {
+  /** The upstream host name or IPv4 address. */
+  host: string;
+  port: number;
+}
 
 export interface SandboxPolicy {
   mode: 'sandbox';
   /** Admitted host name to the list that admitted it. */
   hosts: ReadonlyMap<string, SandboxList>;
+  /** Admitted host name to the upstream its tunnels are spliced to. */
+  passthrough: ReadonlyMap<string, Passthrough>;
 }
 
 export type SandboxDecision =
@@ -271,7 +287,52 @@ export function sandboxPolicyFromEnv(get: PolicyEnv): SandboxPolicy {
     throw new Error(
       'EGRESS_MODE=sandbox needs at least one host in EXECUTOR_EGRESS_HOSTS or EXECUTOR_EGRESS_RUNTIME_HOSTS',
     );
-  return { mode: 'sandbox', hosts };
+  return { mode: 'sandbox', hosts, passthrough: passthroughFromEnv(get, hosts) };
+}
+
+const UPSTREAM_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** A passthrough upstream: an IPv4 address or a host name of one or more labels. */
+function isUpstreamHost(host: string): boolean {
+  if (parseIpv4(host) !== null) return true;
+  if (host.length > 253 || /^[\d.]+$/.test(host)) return false;
+  return host.split('.').every((label) => UPSTREAM_LABEL.test(label));
+}
+
+/**
+ * EGRESS_CONNECT_PASSTHROUGH; throws (startup refuses) on an entry that is
+ * not `<host>=<upstream>:<port>`, a host that is not on the allowlist or is
+ * mapped twice, or an invalid upstream or port.
+ */
+function passthroughFromEnv(
+  get: PolicyEnv,
+  hosts: ReadonlyMap<string, SandboxList>,
+): ReadonlyMap<string, Passthrough> {
+  const name = 'EGRESS_CONNECT_PASSTHROUGH';
+  const passthrough = new Map<string, Passthrough>();
+  const entries = (get(name) ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  entries.forEach((entry, index) => {
+    const match = /^([^=\s]+)=([^:=\s]+):(\d{1,5})$/.exec(entry);
+    const shown = `entry ${index + 1}`;
+    if (match === null) throw new Error(`${name}: ${shown} is not <host>=<upstream>:<port>`);
+    const host = normalizeHost(match[1] ?? '');
+    const upstream = normalizeHost(match[2] ?? '');
+    const port = Number.parseInt(match[3] ?? '', 10);
+    if (!isHostName(host)) throw new Error(`${name}: ${shown} does not name a host`);
+    if (!hosts.has(host))
+      throw new Error(
+        `${name}: ${describeEntry(host, index)} is not in EXECUTOR_EGRESS_HOSTS or EXECUTOR_EGRESS_RUNTIME_HOSTS`,
+      );
+    if (passthrough.has(host)) throw new Error(`${name}: "${host}" is mapped twice`);
+    if (!isUpstreamHost(upstream))
+      throw new Error(`${name}: ${shown} has no valid upstream host name or IPv4 address`);
+    if (port < 1 || port > 65535) throw new Error(`${name}: ${shown} has no valid port (1-65535)`);
+    passthrough.set(host, { host: upstream, port });
+  });
+  return passthrough;
 }
 
 /** The sandbox decision for one CONNECT target before resolution. */
