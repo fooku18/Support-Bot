@@ -324,7 +324,8 @@ run --entrypoint sh "$image" -ec '
     assert.match(plain, /^HTTP\/1\.1 405 /);
 JS
   grep -q "\"event\":\"listening\",\"mode\":\"allowlist\",\"port\":3128,.*\"hosts\":\[\"gateway.example.com\",\"git.example.com\"\]" /tmp/egress.log
-  grep -q "\"event\":\"allowed\",\"source\":\"allowlist\",\"host\":\"gateway.example.com\",\"port\":443,\"client\"" /tmp/egress.log
+  grep -Eq "\"event\":\"denied\",\"status\":50[24],\"source\":\"allowlist\",\"reason\":\"(unresolved|upstream)\",.*\"host\":\"gateway.example.com\",\"port\":443[,}]" /tmp/egress.log
+  if grep -q "\"event\":\"allowed\",\"source\":\"allowlist\"" /tmp/egress.log; then exit 1; fi
   grep -q "\"event\":\"denied\",\"status\":403,\"source\":\"allowlist\",\"reason\":\"host\",\"host\":\"blocked.example.org\",\"port\":443,\"client\"" /tmp/egress.log
   grep -q "\"reason\":\"port\",\"host\":\"git.example.com\",\"port\":80," /tmp/egress.log
   grep -q "\"reason\":\"plain-http\",\"method\":\"GET\",\"host\":\"git.example.com\",\"port\":80," /tmp/egress.log
