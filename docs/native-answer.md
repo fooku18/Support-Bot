@@ -517,11 +517,16 @@ network. Credentials remain in the tool runtime, outside model memory.
 
 ## Attachments
 
-The shared agent accepts UTF-8 text (`text/*`, JSON, XML and YAML) and
+The shared agent accepts UTF-8 text (`text/*`, JSON, XML and YAML), PDF and
 PNG/JPEG/WebP inputs within the [Slack input limits](slack-files.md#limits).
 Text goes to the provider as `text/plain` without a leading byte order mark;
-the receipt keeps the original bytes' hash. Anything else, PDFs included, is
-skipped and named to the model, never refused.
+the receipt keeps the original bytes' hash. A PDF goes inline as a base64
+`application/pdf` file part on the `anthropic`, `vertex-claude` and
+`vertex-gemini` routes, after [unpdf](https://github.com/unjs/unpdf) has read
+its page count and refused an encrypted or unparsable file; the context budget
+counts it at 3,000 tokens a page. The provider request gate admits only that
+inline form, never a PDF URL or remote file. Anything else, and a PDF on the
+`openai` route, is skipped and named to the model, never refused.
 Mastra Memory retains the bytes sent and their provenance. Current source,
 requester, channel sharing and byte checks apply before delivery, result reads
 and inspection. During a run they apply before provider and tool dispatch at
