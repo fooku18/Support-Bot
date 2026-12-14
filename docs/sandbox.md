@@ -687,7 +687,8 @@ run>` (a second admission is a duplicate) and the planning run's request and
 the whole plan as Markdown, callers and caller-check notes included, as its
 prompt, and
 presents its answer itself, like a CI fix run's. The coding run starts a fresh
-model conversation (its answer carries the notice) and sees the thread only
+model conversation, without the "selected model changed" notice (the
+confirmation already named the model), and sees the thread only
 before the original request, so `propose_plan` asks for a self-contained plan.
 Every later run of a thread with a handoff (the action or a coding run) is a
 coding run too (`accepted.phase`, pinned at admission): it uses the coding

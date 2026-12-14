@@ -3697,10 +3697,9 @@ async function client() {
       const answer = await until("the coding run's answer", () =>
         posted.slice(from).find((p) => p.text.includes('SANDBOX_T3_PCODE_DONE')),
       );
-      assert.equal(
-        answer.text.split('The selected model changed').length,
-        2,
-        'only the handed-off coding run says the model changed',
+      assert(
+        !answer.text.includes('The selected model changed'),
+        'the plan confirmation already named the coding model',
       );
       assert.equal(posted.slice(from)[0]!.text, architectRoute, "the route's answer goes first");
       const coder = (
@@ -3731,6 +3730,16 @@ async function client() {
       assert(
         !routedEpoch.rows[0].action.endsWith(':changed'),
         'a routed run leaves no pending model-change notice',
+      );
+      const codingEpoch = await pool.query(
+        `SELECT a.action FROM native_agents.actions a JOIN native_agents.requests r ON r.run_id=a.run_id
+       WHERE r.event_id=$1 AND a.action LIKE 'model-conversation:%'`,
+        [`plan-handoff:${planner.run_id}`],
+      );
+      assert.equal(codingEpoch.rowCount, 1);
+      assert(
+        !codingEpoch.rows[0].action.endsWith(':changed'),
+        'a handed-off coding run leaves no pending model-change notice',
       );
       return { routingRun: started.runId, planningRun: planner.run_id };
     },
