@@ -2201,7 +2201,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     verify: createTool({
       id: 'verify',
       description:
-        "Run one of the repository's checks or test suites (lint, typecheck, tests, its full check) in the sandbox and record the result against the current tree. It may run as long as the run's remaining budget.",
+        "Run one of the repository's checks or test suites (lint, typecheck, tests, its full check) in the sandbox and record the result against the current tree. It may run as long as the run's remaining budget. Run the command unpiped (no | head or | tail): its output is already shortened, and a failure anywhere in a pipe fails the check.",
       inputSchema: z.object({
         project,
         command: z.string().min(1).max(8000),
@@ -2261,15 +2261,18 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             };
             let input = await inputState();
             const { jobs } = input;
-            if (args.job === undefined)
-              return (
+            if (args.job === undefined) {
+              const listing =
                 jobs
                   .map(
                     (job) =>
                       `${job.name ?? '.gitlab-ci.yml'}${job.base ? ' (base definition)' : ''}: ${job.reason ?? 'runnable'}`,
                   )
-                  .join('\n') || 'No CI jobs found for these changes.'
-              );
+                  .join('\n') || 'No CI jobs found for these changes.';
+              return jobs.length === 0 || jobs.some((job) => job.command && job.scriptHash)
+                ? listing
+                : `${listing}\nNone of these jobs can run in the sandbox: don't call ci_job again for ${record.project} in this run, and run its checks with verify.`;
+            }
             const selected = jobs.filter(
               (job) => job.name === args.job && job.command && job.scriptHash,
             );
@@ -2325,7 +2328,9 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
           .min(1)
           .max(8000)
           .optional()
-          .describe('The command that runs the case and asserts its outcome (not for blocked).'),
+          .describe(
+            'The command that runs the case and asserts its outcome (not for blocked), unpiped (no | head or | tail): a failure anywhere in a pipe fails the case.',
+          ),
         cwd: z.string().optional().describe('Relative to the checkout.'),
         video: z
           .string()

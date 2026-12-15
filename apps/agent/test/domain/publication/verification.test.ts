@@ -451,7 +451,7 @@ describe('commands and verification records', () => {
     const overlapping: CommandExecutor = {
       async run(args) {
         const ran = await local.executor.run(args);
-        if (args.command === 'true || npx knip')
+        if (args.command.endsWith('true || npx knip'))
           await checkouts.exec({ command: stale, timeoutMs: 5000 });
         return ran;
       },
@@ -603,6 +603,27 @@ describe('commands and verification records', () => {
     expect(readCheckouts(paths)[0]!.failedChecks?.map((entry) => entry.command)).toEqual([
       'false && npm test -- "a  b"',
     ]);
+  });
+
+  it('fails a check and an acceptance run whose failure a pipe hides, recording the command as written', async () => {
+    const checkouts = manager();
+    await checkouts.clone('example-group/test');
+    const command = 'false | tail -n 1';
+    expect((await checkouts.exec({ command, timeoutMs: 5000 })).ok).toBe(true);
+    expect((await checkouts.verify({ command, timeoutMs: 5000 })).ok).toBe(false);
+    expect(readCheckouts(paths)[0]!.verifications[0]).toMatchObject({ command, status: 'failed' });
+    const accepted = await checkouts.acceptance({
+      command,
+      timeoutMs: 5000,
+      participants: readCheckouts(paths),
+    });
+    expect(accepted).toMatchObject({ status: 'failed' });
+    expect((await checkouts.verify({ command: 'true | tail -n 1', timeoutMs: 5000 })).ok).toBe(
+      true,
+    );
+    await expect(checkouts.verify({ command: ' \n', timeoutMs: 5000 })).rejects.toThrow(
+      'the command is empty',
+    );
   });
 
   it('holds publication on a check killed in exec, and never takes a check that did not finish as pre-existing', async () => {

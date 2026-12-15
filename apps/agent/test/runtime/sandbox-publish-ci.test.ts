@@ -22,6 +22,19 @@ afterEach(async () => {
 });
 
 describe('the publish tool', () => {
+  it('says to stop calling ci_job when the listing has no runnable job', async () => {
+    const t = await publishFixture({
+      files: { '.gitlab-ci.yml': "remote: {image: php, script: 'php -v'}" },
+    });
+    t.confirm();
+    await t.call('clone_repository', { project: PROJECT });
+    const listing = await t.text('ci_job', {});
+    expect(listing).toContain('remote: image');
+    expect(listing).toMatch(
+      /\nNone of these jobs can run in the sandbox: don't call ci_job again for \S+ in this run, and run its checks with verify\./,
+    );
+  });
+
   it('runs CI definitions by name and refuses a different failure after a base reproduction', async () => {
     const t = await publishFixture({
       files: {
@@ -39,7 +52,9 @@ describe('the publish tool', () => {
       inputSchema: { safeParse(args: unknown): { success: boolean } };
     };
     expect(tool.inputSchema.safeParse({ job: 'unit', command: 'true' }).success).toBe(false);
-    expect(await t.text('ci_job', {})).toContain('remote: image');
+    const listing = await t.text('ci_job', {});
+    expect(listing).toContain('remote: image');
+    expect(listing).not.toContain("don't call ci_job again");
     expect(await t.text('ci_job', { job: 'lint' })).toContain('failed');
     const edit = (file: string, content: string) =>
       t.call('mastra_workspace_write_file', { path: `${SLUG}/${file}`, content });

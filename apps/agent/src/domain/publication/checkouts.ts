@@ -153,6 +153,11 @@ function declaredNote(status: VerificationRecord['status'], preexisting: boolean
 const failedRun = (result: WorkExecResult) =>
   result.status !== 'not_run' && !(result.status === 'completed' && result.exitCode === 0);
 
+function withPipefail(command: string): string {
+  if (!command.trim()) throw new CheckoutError('the command is empty');
+  return `set -o pipefail\n${command}`;
+}
+
 export function isCheckCommand(command: string): boolean {
   for (const segment of command.split(/&&|\|\||[;|\n]/)) {
     const words = segment
@@ -984,7 +989,7 @@ export class CheckoutManager {
     const executor = this.executor();
     const { result, synced, refused, notes } = await executor.run({
       record,
-      command: args.command,
+      command: withPipefail(args.command),
       cwd,
       beforeStart: args.beforeStart,
       timeoutMs: args.timeoutMs,
@@ -1086,7 +1091,7 @@ export class CheckoutManager {
     }
     const execution = await this.run(
       record,
-      { command: args.command, cwd, timeoutMs: args.timeoutMs },
+      { command: job ? args.command : withPipefail(args.command), cwd, timeoutMs: args.timeoutMs },
       { command, cwd: key },
       job?.beforeDigest,
     );
