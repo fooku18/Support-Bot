@@ -379,6 +379,51 @@ it('validates the latch fields of the web scenarios', () => {
     expect(broken((s) => (s.steps[latched].question = true))).toThrow(
       exactly('invalid_web_latch_fixture'),
     );
+    // Nor can any other step that returns before them: a thread command, a
+    // held step and the step that cancels it.
+    expect(
+      broken((s) => {
+        s.budget.turns += 1;
+        s.steps.splice(latched, 0, {
+          prompt: '!restart',
+          command: true,
+          contains: ['restarted'],
+          webLatched: true,
+        });
+      }),
+    ).toThrow(exactly('invalid_web_latch_fixture'));
+    for (const at of [latch, latched])
+      expect(
+        broken((s) => {
+          s.budget.turns += 1;
+          s.steps[at].wait = false;
+          delete s.steps[at].contains;
+          s.steps.splice(at + 1, 0, { prompt: 'cancel', cancel: true, contains: ['Cancelled'] });
+        }),
+      ).toThrow(exactly('invalid_web_latch_fixture'));
+    expect(
+      broken((s) => {
+        s.budget.turns += 2;
+        s.steps.splice(
+          latched,
+          0,
+          { prompt: 'Discovery only: list the project files.', wait: false, discovery: true },
+          { prompt: 'cancel', cancel: true, contains: ['Cancelled'], webLatched: true },
+        );
+      }),
+    ).toThrow(exactly('invalid_web_latch_fixture'));
+    // A held step and its cancel are valid without them.
+    expect(
+      broken((s) => {
+        s.budget.turns += 2;
+        s.steps.splice(
+          latched,
+          0,
+          { prompt: 'Discovery only: list the project files.', wait: false, discovery: true },
+          { prompt: 'cancel', cancel: true, contains: ['Cancelled'], discovery: true },
+        );
+      }),
+    ).not.toThrow();
     // Not in the isolation thread.
     expect(
       broken((s) => {

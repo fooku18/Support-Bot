@@ -556,10 +556,14 @@ export function validateScenario(value, file) {
     }
     // KAU-318's latch: a private read (`webLatch`, a discovery step) and the
     // lookups of a later step of the same thread (`webLatched`). Both are
-    // checked on a delivered answer, so a question step can't declare either.
+    // checked on a delivered answer, so a step that returns before one (a
+    // question, a thread command, a refused, held or cancel step) can't
+    // declare either.
     const index = value.steps.indexOf(step);
+    const undelivered =
+      step.question || step.command || step.refused || step.wait === false || step.cancel;
     if (
-      ((step.webLatch !== undefined || step.webLatched !== undefined) && step.question) ||
+      ((step.webLatch !== undefined || step.webLatched !== undefined) && undelivered) ||
       (step.webLatch !== undefined &&
         (step.webLatch !== true || step.discovery !== true || value.mode !== 'tools')) ||
       (step.webLatched !== undefined &&
