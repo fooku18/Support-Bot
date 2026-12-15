@@ -235,7 +235,7 @@ export function webhookChannelRun(delivery: WebhookDelivery): ChannelRun {
   };
 }
 
-function stayingSilent(silence: () => void) {
+export function stayingSilent(silence: () => void) {
   return createTool({
     id: 'stay_silent',
     description:

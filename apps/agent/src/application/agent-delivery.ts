@@ -20,6 +20,7 @@ import { interruptedPublications } from '../domain/publication/publication-phase
 import { mentionRunReply } from '../domain/publication/mentions.js';
 import { MENTION_NOTICES, unsentMentionNotice } from '../infrastructure/storage/gitlab-mentions.js';
 import { fixRunSlug } from '../domain/publication/ci-watch.js';
+import { FOLLOWUP_SILENT } from '../domain/followup.js';
 import type { readNativeRun } from '../mastra/runtime/inspection.js';
 import { buildAnswerFooter, STOPPED_NO_ANSWER } from '../domain/delivery/replies.js';
 import {
@@ -391,6 +392,8 @@ export function createNativeAgentDelivery(
           if (inspected.active) fail('native_run_still_active');
           const cancelled = inspected.actions.some((a) => a.action === 'cancel');
           const cut = inspected.actions.some((a) => a.action === PREEMPTED);
+          if (!cancelled && inspected.actions.some((a) => a.action === FOLLOWUP_SILENT))
+            return { silent: true };
           if (
             cut &&
             !cancelled &&

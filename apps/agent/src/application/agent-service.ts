@@ -162,7 +162,7 @@ import {
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
 import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
-import { startChannelRunPoller } from './channel-runs.js';
+import { startChannelRunPoller, stayingSilent } from './channel-runs.js';
 import { workspacePaths } from '../domain/sandbox/workspace-paths.js';
 import { isModelEffort, sameModelConversation } from '../contracts/model-catalog.js';
 import {
@@ -226,6 +226,7 @@ import type { MentionRefusal } from '../integrations/gitlab/gitlab-operations.js
 import {
   FOLLOWUP_GRACE_MS,
   FOLLOWUP_PENDING_MAX,
+  FOLLOWUP_SILENT,
   followupEventId,
   followupId,
   followupPrompt,
@@ -969,9 +970,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }
       | undefined;
     /** The run's status line and checklist controller, created before binding/runtime so early hooks buffer cleanly. */
-    const runStatus = mention ? undefined : options.status;
-    const checklistEligible = !mention && !repairing && Boolean(options.status);
+    const followup = !!followupId(r.accepted.eventId);
+    const runStatus = mention || followup ? undefined : options.status;
+    const checklistEligible = !repairing && Boolean(runStatus);
     let checklistOwner: ChecklistOwner = 'model';
+    let silent = false;
     let bufferedChecklist: RunChecklist | undefined;
     let statusSink:
       | { report(text: string, urgent?: boolean): void; setChecklist(c: RunChecklist): void }
@@ -1338,10 +1341,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               }),
             }
           : {}),
+        ...(followup ? { stay_silent: stayingSilent(() => (silent = true)) } : {}),
         ...(followupSend &&
         !mention &&
         !foreignPress(r.accepted) &&
-        !followupId(r.accepted.eventId) &&
+        !followup &&
         !fixRunSlug(r.accepted.eventId)
           ? {
               schedule_followup: followupTool(async (request, instruction) => {
@@ -1769,7 +1773,20 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const publications = options.coding?.publish ? await publicationReceipts(r) : [];
       const ending = steps.ending();
       const handoff = handoffs.get(r.run_id);
-      const stopped = !result.suspended && !result.uncertain && result.noAnswer && !handoff;
+      const silenced =
+        silent &&
+        !result.suspended &&
+        !result.uncertain &&
+        !handoff &&
+        !(
+          await options.pool.query(
+            "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'steer:%'",
+            [r.run_id],
+          )
+        ).rowCount;
+      if (silenced) await recordAction(options.pool, r.run_id, FOLLOWUP_SILENT, r.accepted.userId);
+      const stopped =
+        !silenced && !result.suspended && !result.uncertain && result.noAnswer && !handoff;
       const answer = handoff
         ? transitionReply(handoff.kind, handoff.model)
         : stopped
@@ -1799,9 +1816,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           : publications;
       // A mention run's reply names every publication, also after a length
       // stop (GitLab shows no Slack footer); only its answer is cut.
-      let text = mention
-        ? mentionRunReply(answer, publications)
-        : [answer, ...remaining.map(publicationLine)].filter(Boolean).join('\n\n');
+      let text = silenced
+        ? ''
+        : mention
+          ? mentionRunReply(answer, publications)
+          : [answer, ...remaining.map(publicationLine)].filter(Boolean).join('\n\n');
       const withConversationNotice = (answer: string) =>
         conversation.changed
           ? `The selected model changed. This reply starts a fresh model conversation in this thread.\n\n${answer}`
@@ -4704,7 +4723,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         WHERE NOT EXISTS (SELECT 1 FROM native_agents.deliveries d
                           WHERE d.run_id=r.run_id AND d.outcome <> 'retained')
           AND NOT EXISTS (SELECT 1 FROM native_agents.actions a WHERE a.run_id=r.run_id
-                          AND a.action IN ('cancel','notice:failure','notice:cancel'))
+                          AND a.action IN ('cancel','notice:failure','notice:cancel','${FOLLOWUP_SILENT}'))
           AND (SELECT max(a.created_at) FROM native_agents.actions a WHERE a.run_id=r.run_id
                 AND (a.action='start' OR a.action LIKE 'resume:%'))
               BETWEEN (CASE

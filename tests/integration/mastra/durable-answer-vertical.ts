@@ -191,6 +191,7 @@ let codingPreparations = 0;
 const followupTools: boolean[] = [];
 const followupReads: Array<{ after: string | null; through?: string }> = [];
 const followupSends: string[] = [];
+const followupStatuses: string[] = [];
 // Admin settings the boundary-policy cases change between runs.
 let channelEnabled = true;
 let channelModel: string | null = null;
@@ -819,9 +820,26 @@ const peer = http.createServer(async (req, res) => {
     const tools = (body.tools ?? []).map((t: any) => t.name);
     followupTools.push(tools.includes('schedule_followup'));
     const fact = prompt.match(/FOLLOWUP_FACT_[0-9]+/)?.[0];
-    if (prompt.includes('Scheduled follow-up') && fact === 'FOLLOWUP_FACT_11') {
+    if (prompt.includes('SILENT_THREAD_NEXT')) {
+      content = [{ type: 'text', text: 'SILENT_THREAD_NEXT_DONE' }];
+    } else if (prompt.includes('Scheduled follow-up') && fact === 'FOLLOWUP_FACT_11') {
       content = [];
       reason = 'max_tokens';
+    } else if (
+      prompt.includes('Scheduled follow-up') &&
+      (fact === 'FOLLOWUP_FACT_12' || fact === 'FOLLOWUP_FACT_14') &&
+      tools.includes('stay_silent') &&
+      !last.includes('tool_result')
+    ) {
+      content = [
+        { type: 'tool_use', id: `silent-${gatewayCalls}`, name: 'stay_silent', input: {} },
+      ];
+      reason = 'tool_use';
+    } else if (
+      prompt.includes('Scheduled follow-up') &&
+      (fact === 'FOLLOWUP_FACT_12' || fact === 'FOLLOWUP_FACT_14')
+    ) {
+      content = [];
     } else if (prompt.includes('Scheduled follow-up')) {
       const mention = prompt.match(/the requester (<@[UW][A-Z0-9]+>)/)?.[1] ?? 'NO_REQUESTER';
       content = [{ type: 'text', text: `FOLLOWUP_DONE ${fact} ${mention}` }];
@@ -835,7 +853,7 @@ const peer = http.createServer(async (req, res) => {
             ...(prompt.includes('SCHEDULE_RECURRING')
               ? { cron: `${(new Date().getUTCMinutes() + 30) % 60} * * * *`, timezone: 'UTC' }
               : { at: new Date(Date.now() + 61_000).toISOString() }),
-            instruction: `Check ${fact} again and mention the requester.`,
+            instruction: `Check ${fact} again and mention the requester.${fact === 'FOLLOWUP_FACT_14' ? ' HOLD_TURN' : ''}`,
           },
         },
       ];
@@ -1139,6 +1157,9 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
         },
         followups: true as const,
         followupPassMs: 200,
+        status: async (payload: { runId: string }) => {
+          followupStatuses.push(payload.runId);
+        },
         messages: {
           thread: async (_identity, after, _signal, through) => {
             followupReads.push({ after, ...(through ? { through } : {}) });
@@ -3285,6 +3306,124 @@ try {
         [runId],
       );
       assert.deepEqual(rows, [{ action: 'stopped:no-answer' }]);
+      return { runId };
+    });
+    await check('silent-followup-posts-nothing-and-leaves-the-thread-open', async () => {
+      const input = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_12',
+        '1794740050.100244',
+        'followup-silent',
+      );
+      const taskKey = buildTaskKey(input);
+      const h = await service.start(input);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      assert(followupStatuses.includes(h.runId), 'the requester’s run showed no status line');
+      const [scheduled] = (
+        await pool.query('SELECT id FROM native_agents.followups WHERE task_key=$1', [taskKey])
+      ).rows;
+      const sends = followupSends.length;
+      await pool.query('UPDATE native_agents.followups SET due_at=now() WHERE id=$1', [
+        scheduled.id,
+      ]);
+      const silentRun = async () =>
+        (
+          await pool.query(
+            `SELECT r.run_id FROM native_agents.requests r
+               JOIN native_agents.actions a ON a.run_id=r.run_id AND a.action='silent'
+              WHERE r.task_key=$1 AND r.event_id=$2`,
+            [taskKey, `followup:${scheduled.id}`],
+          )
+        ).rows[0]?.run_id as string | undefined;
+      const deadline = Date.now() + 60_000;
+      while (!(await silentRun())) {
+        assert(Date.now() < deadline, 'the silent follow-up never ran');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const runId = (await silentRun())!;
+      const owner = (await service.thread(input)).owner;
+      assert.deepEqual(
+        await service.present(runId, 'UOWNER', owner, async () => {
+          throw new Error('a silent follow-up sent something');
+        }),
+        { silent: true },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(followupSends.length, sends, 'a silent follow-up posted');
+      assert(!followupStatuses.includes(runId), 'a follow-up showed a status line');
+      const actions = (
+        await pool.query('SELECT action FROM native_agents.actions WHERE run_id=$1', [runId])
+      ).rows.map((row: { action: string }) => row.action);
+      assert(
+        !actions.some((a: string) => /^(notice:|outstanding:|stopped:)/.test(a)),
+        actions.join(),
+      );
+      assert.equal(
+        (await pool.query('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1', [runId]))
+          .rowCount,
+        0,
+      );
+      const next = await service.start({
+        ...input,
+        text: 'SILENT_THREAD_NEXT',
+        canonicalText: 'SILENT_THREAD_NEXT',
+        eventId: input.eventId + '-next',
+        messageTs: (Date.now() / 1000 + 1).toFixed(6),
+      });
+      await service.result(next.runId, 'UOWNER', next.owner);
+      assert.equal(((await adapter.deliver(wireArgs(next))) as any).outcome, 'delivered');
+      return { runId };
+    });
+    await check('followup-the-requester-steered-into-never-stays-silent', async () => {
+      const input = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_14',
+        '1794740050.100246',
+        'followup-steered',
+      );
+      const taskKey = buildTaskKey(input);
+      const h = await service.start(input);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      const [scheduled] = (
+        await pool.query('SELECT id FROM native_agents.followups WHERE task_key=$1', [taskKey])
+      ).rows;
+      const sends = followupSends.length;
+      const holding = new Promise<void>((resolve) => {
+        boundaryStarted = resolve;
+      });
+      await pool.query('UPDATE native_agents.followups SET due_at=now() WHERE id=$1', [
+        scheduled.id,
+      ]);
+      await holding;
+      try {
+        const steered = await service.start({
+          ...input,
+          eventId: input.eventId + '-steer',
+          messageTs: `${baseTs}.100247`,
+          text: '<@UBOT> CORRECTION_FACT',
+          canonicalText: '<@UBOT> CORRECTION_FACT',
+        });
+        assert.equal((steered as { steered?: boolean }).steered, true);
+      } finally {
+        boundaryStarted = undefined;
+        releaseBoundary?.();
+      }
+      const deadline = Date.now() + 60_000;
+      while (followupSends.length === sends) {
+        assert(Date.now() < deadline, 'the steered follow-up posted nothing');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const runId = (
+        await pool.query(
+          'SELECT run_id FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+          [taskKey, `followup:${scheduled.id}`],
+        )
+      ).rows[0].run_id as string;
+      const actions = (
+        await pool.query('SELECT action FROM native_agents.actions WHERE run_id=$1', [runId])
+      ).rows.map((row: { action: string }) => row.action);
+      assert(!actions.includes('silent'), actions.join());
+      assert(actions.includes('stopped:no-answer'), actions.join());
       return { runId };
     });
   } else if (phase === 'boundary-busy') {

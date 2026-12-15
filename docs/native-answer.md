@@ -375,7 +375,7 @@ it starts a run that proposes a plan. See [Create MR](sandbox.md#sandbox-mode).
 With `FOLLOWUPS=on` the agent offers `schedule_followup` in runs the requester
 started: a requester can ask for something later in the same thread, from one minute to
 seven days ahead, or on a recurring five-field cron schedule in a named IANA
-time zone, at least an hour apart, until an end (default seven days, at most 30) or for at most 50 runs; at most three pending per thread. The follow-up is stored in
+time zone, at least 10 minutes apart, until an end (default seven days, at most 30) or for at most 50 runs (about eight hours at 10 minutes); at most three pending per thread. The follow-up is stored in
 `native_agents.followups` with its instruction until it fires, is cancelled or
 is skipped. A one-minute pass admits each due follow-up as the requester who
 scheduled it (its prompt names the requester's mention, for "tag me"), under that requester's current authority, with the continuation
@@ -390,7 +390,11 @@ revoked origin or authorization ends it; another refusal leaves it pending.
 One not admitted within an hour of its time is skipped silently; a recurring
 one moves to its next run instead. A follow-up can't schedule another, has no Slack search, and can't be
 retried with `retry`; one stopped at its step or output limit leaves no
-outstanding stop. `stop` in the thread cancels its pending follow-ups.
+outstanding stop. It shows no status line. It is offered `stay_silent`: when its
+instruction says to post nothing this time ("tell me once it is deployed"), it
+calls the tool, records the action `silent` and posts nothing, no answer and no
+notice; restart recovery skips it. A run the requester steered a message into
+is never silent. `stop` in the thread cancels its pending follow-ups.
 
 The adapter calls result/inspection and one-shot presentation for each admitted
 request. It runs no redispatch/recovery poller. Confirmed answers use the existing
