@@ -127,6 +127,35 @@ import {
 } from './views/pages.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
+const BODY_LIMITS: readonly { method?: string; path: RegExp; bytes: number }[] = [
+  { path: /^\/internal\/costs$/, bytes: MAX_COST_BODY_BYTES },
+  { path: /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/, bytes: MCP_STATUS_BYTES },
+  {
+    method: 'POST',
+    path: /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/permissions\/?$/,
+    bytes: 2 * 1024 * 1024, // Two permission panels and URL-encoded displayed names.
+  },
+  {
+    method: 'PATCH',
+    path: /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/,
+    bytes: 512 * 1024,
+  },
+  {
+    method: 'POST',
+    path: /^\/workspaces\/T[A-Z0-9]+\/skills(?:\/sk-[a-f0-9]{16})?\/?$/,
+    bytes: SKILL_WRITE_BODY_BYTES,
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/installations\/T[A-Z0-9]+\/skills\/?$/,
+    bytes: SKILL_WRITE_BODY_BYTES,
+  },
+  {
+    method: 'PATCH',
+    path: /^\/api\/installations\/T[A-Z0-9]+\/skills\/sk-[a-f0-9]{16}\/?$/,
+    bytes: SKILL_WRITE_BODY_BYTES,
+  },
+];
 const BOT_NAME_DEADLINE_MS = 1_500;
 const HOOK_PATH = /^\/hooks\/channel\/([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{43})$/;
 const MAX_HOOK_BYTES = 64 * 1024;
@@ -887,14 +916,8 @@ export function createApp(deps: AppDeps): AdminApp {
     if (req.method === 'GET' && req.path === '/internal/config') {
       const document = await store.currentDocument();
       if (document === null) throw new HttpError(503, 'no configuration document');
-      const etag = `"${document.hash}"`;
-      const match = (req.headers['if-none-match'] ?? '').split(',').map((v) => v.trim());
-      if (match.includes(etag) || match.includes(document.hash)) {
-        res.writeHead(304, { etag, 'cache-control': 'no-store' });
-        res.end();
-        return;
-      }
-      json(res, 200, document, { etag });
+      if (notModified(req, res, document.hash)) return;
+      json(res, 200, document, { etag: `"${document.hash}"` });
       return;
     }
     const token = /^\/internal\/installations\/([A-Z0-9]+)\/token$/.exec(req.path);
@@ -935,14 +958,8 @@ export function createApp(deps: AppDeps): AdminApp {
         });
       });
       const hash = createHash('sha256').update(body).digest('hex');
-      const etag = `"${hash}"`;
-      const match = (req.headers['if-none-match'] ?? '').split(',').map((v) => v.trim());
-      if (match.includes(etag) || match.includes(hash)) {
-        res.writeHead(304, { etag, 'cache-control': 'no-store' });
-        res.end();
-        return;
-      }
-      send(res, 200, body, 'application/json', { etag });
+      if (notModified(req, res, hash)) return;
+      send(res, 200, body, 'application/json', { etag: `"${hash}"` });
       return;
     }
     const secret = /^\/internal\/tool-instances\/([^/]+)\/secret$/.exec(req.path);
@@ -2854,34 +2871,7 @@ export function createApp(deps: AppDeps): AdminApp {
           path: url.pathname.replace(/\/+$/, '') || '/',
           query: url.searchParams,
           headers: incoming.headers,
-          body: await readBody(
-            incoming,
-            url.pathname === '/internal/costs'
-              ? MAX_COST_BODY_BYTES
-              : /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/.test(url.pathname)
-                ? MCP_STATUS_BYTES
-                : incoming.method === 'POST' &&
-                    /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/permissions\/?$/.test(
-                      url.pathname,
-                    )
-                  ? 2 * 1024 * 1024 // Two permission panels and URL-encoded displayed names.
-                  : incoming.method === 'PATCH' &&
-                      /^\/api\/installations\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/?$/.test(
-                        url.pathname,
-                      )
-                    ? 512 * 1024
-                    : (incoming.method === 'POST' &&
-                          (/^\/workspaces\/T[A-Z0-9]+\/skills(?:\/sk-[a-f0-9]{16})?\/?$/.test(
-                            url.pathname,
-                          ) ||
-                            /^\/api\/installations\/T[A-Z0-9]+\/skills\/?$/.test(url.pathname))) ||
-                        (incoming.method === 'PATCH' &&
-                          /^\/api\/installations\/T[A-Z0-9]+\/skills\/sk-[a-f0-9]{16}\/?$/.test(
-                            url.pathname,
-                          ))
-                      ? SKILL_WRITE_BODY_BYTES
-                      : MAX_BODY_BYTES,
-          ),
+          body: await readBody(incoming, bodyLimit(incoming.method, url.pathname)),
         };
         await handle(request, res);
       } catch (err) {
@@ -2946,6 +2936,22 @@ function cookies(header: string | undefined): Record<string, string> {
     if (index > 0) result[part.slice(0, index).trim()] = part.slice(index + 1).trim();
   }
   return result;
+}
+
+export function bodyLimit(method: string | undefined, pathname: string): number {
+  const limit = BODY_LIMITS.find(
+    (entry) => (entry.method === undefined || entry.method === method) && entry.path.test(pathname),
+  );
+  return limit?.bytes ?? MAX_BODY_BYTES;
+}
+
+function notModified(req: Request, res: ServerResponse, hash: string): boolean {
+  const etag = `"${hash}"`;
+  const match = (req.headers['if-none-match'] ?? '').split(',').map((v) => v.trim());
+  if (!match.includes(etag) && !match.includes(hash)) return false;
+  res.writeHead(304, { etag, 'cache-control': 'no-store' });
+  res.end();
+  return true;
 }
 
 async function readBody(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
