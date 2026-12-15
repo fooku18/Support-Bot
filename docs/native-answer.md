@@ -368,23 +368,25 @@ An answer that names a concrete code fix can also have a **Create MR** button,
 where the channel can publish merge requests. Only the requester's click counts;
 it starts a run that proposes a plan. See [Create MR](sandbox.md#sandbox-mode).
 
-With `FOLLOWUPS=on` the agent offers `schedule_followup` in answer runs: a
-requester can ask for something later in the same thread, from one minute to
+With `FOLLOWUPS=on` the agent offers `schedule_followup` in runs the requester
+started: a requester can ask for something later in the same thread, from one minute to
 seven days ahead, or on a recurring five-field cron schedule in a named IANA
 time zone, at least an hour apart, until an end (default seven days, at most 30) or for at most 50 runs; at most three pending per thread. The follow-up is stored in
 `native_agents.followups` with its instruction until it fires, is cancelled or
 is skipped. A one-minute pass admits each due follow-up as the requester who
 scheduled it (its prompt names the requester's mention, for "tag me"), under that requester's current authority, with the continuation
 checks of a CI fix run (an existing thread owner, no open question, the
-previous answer presented), read-only and with the thread read up to the
-moment it fires. The admitting transaction marks it fired, or moves a
+previous answer presented, no plan handoff or restart continuation pending),
+read-only and with the thread read up to the moment it fires. In a thread with a
+confirmed plan it runs on the thread's planning or coding model and conversation,
+still read-only: no workspace, no push, no merge request. The admitting transaction marks it fired, or moves a
 recurring one to its next run, so a crash before admission leaves it pending
 and an admitted run is never replayed (each run has its own event ID). A
 revoked origin or authorization ends it; another refusal leaves it pending.
 One not admitted within an hour of its time is skipped silently; a recurring
-one moves to its next run instead. A follow-up can't schedule another, has no Slack search, can't be
-retried with `retry`, and is refused in a planning or coding thread. `stop` in
-the thread cancels its pending follow-ups.
+one moves to its next run instead. A follow-up can't schedule another, has no Slack search, and can't be
+retried with `retry`; one stopped at its step or output limit leaves no
+outstanding stop. `stop` in the thread cancels its pending follow-ups.
 
 The adapter calls result/inspection and one-shot presentation for each admitted
 request. It runs no redispatch/recovery poller. Confirmed answers use the existing

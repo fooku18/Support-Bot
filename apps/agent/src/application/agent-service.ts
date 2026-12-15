@@ -266,11 +266,7 @@ const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
 const SANDBOX_SWEEP_INTERVAL_MS = 60 * 1000;
 const FENCE_DURATION_MS = 900_000;
 const FOLLOWUP_PASS_MS = 60 * 1000;
-const FOLLOWUP_ENDING_REFUSALS = new Set([
-  'origin_revoked',
-  'authorization_revoked',
-  'followup_coding_thread',
-]);
+const FOLLOWUP_ENDING_REFUSALS = new Set(['origin_revoked', 'authorization_revoked']);
 /** Refusals of a fix run's admission that a later pass may not meet: the thread is busy. */
 /** Appended to a watch's report that withdrew its fix run's question. */
 const FIX_QUESTION_WITHDRAWN =
@@ -1345,10 +1341,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         ...(followupSend &&
         !mention &&
         !foreignPress(r.accepted) &&
-        !r.accepted.phase &&
         !followupId(r.accepted.eventId) &&
-        !fixRunSlug(r.accepted.eventId) &&
-        !codingThread(r.task_key)
+        !fixRunSlug(r.accepted.eventId)
           ? {
               schedule_followup: followupTool(async (request, instruction) => {
                 await guard();
@@ -1828,7 +1822,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             await receipts.stopped(r);
             await recordAction(lock, r.run_id, STOPPED_NO_ANSWER, r.accepted.userId);
             // A mention run's stop is answered on GitLab; Slack has no Resume for it.
-            if (!mention && !(await latestStop(lock, r.task_key))?.open) {
+            if (
+              !mention &&
+              !followupId(r.accepted.eventId) &&
+              !(await latestStop(lock, r.task_key))?.open
+            ) {
               await recordAction(
                 lock,
                 r.run_id,
@@ -2613,8 +2611,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         prompt = request;
       }
       if (fix && fix.followup) {
-        // A follow-up answers; it never continues planning or coding.
-        if (safe.phase || codingThread(r.task_key)) fail('followup_coding_thread');
+        const dir = options.coding?.storageDir;
+        if (
+          current &&
+          (handoffs.has(current.run_id) ||
+            (dir !== undefined &&
+              readRouteHandoff(workspacePaths(dir, digest(r.task_key)), current.run_id) !== null) ||
+            (await continuationPending(current.run_id)))
+        )
+          fail('thread_handoff_pending');
         safe.readOnly = true;
         // Claimed after the task row (`threadOwner` locked it), as `stop` cancels:
         // one of the two wins, and a refusal below rolls the claim back.
@@ -3200,9 +3205,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const schedule = followupSchedule(request, new Date());
     if (typeof schedule === 'string') return { error: schedule };
     const { dueAt, recurrence } = schedule;
-    // A plan confirmed earlier in this run makes it a coding thread too.
-    if (codingThread(r.task_key))
-      return { error: 'Follow-ups are unavailable in a coding thread.' };
     const tx = await options.pool.connect();
     try {
       await tx.query('BEGIN');
@@ -3371,10 +3373,6 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         continue;
       }
       if (running.has(digest(f.task_key))) continue;
-      if (codingThread(f.task_key)) {
-        await skipFollowup(f.id, 'coding_thread');
-        continue;
-      }
       const prompt = followupPrompt(
         f.created_at,
         f.due_at,
