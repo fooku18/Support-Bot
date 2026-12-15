@@ -3170,7 +3170,7 @@ try {
     await check('coding-thread-followup-waits-for-a-continuation-and-runs-read-only', async () => {
       const input = makeInput(
         'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_10',
-        '1794740050.100230',
+        '1794740050.100240',
         'coding-followup',
       );
       const taskKey = buildTaskKey(input);
@@ -3252,7 +3252,7 @@ try {
     await check('followup-stopped-at-its-limit-leaves-no-outstanding-stop', async () => {
       const input = makeInput(
         'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_11',
-        '1794740050.100232',
+        '1794740050.100242',
         'followup-length',
       );
       const taskKey = buildTaskKey(input);
