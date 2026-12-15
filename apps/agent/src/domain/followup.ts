@@ -4,13 +4,14 @@ const FOLLOWUP_MIN_MS = 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const FOLLOWUP_MAX_MS = 7 * DAY_MS;
 const HOUR_MS = 60 * 60_000;
-const RECURRING_INTERVAL_MIN_MS = HOUR_MS;
+const RECURRING_INTERVAL_MIN_MS = 10 * 60_000;
 const RECURRING_LIFETIME_MAX_MS = 30 * DAY_MS;
 export const RECURRING_RUNS_MAX = 50;
 export const FOLLOWUP_PENDING_MAX = 3;
 export const FOLLOWUP_INSTRUCTION_MAX = 1_000;
 /** A follow-up not admitted this long after it was due is skipped. */
 export const FOLLOWUP_GRACE_MS = 60 * 60_000;
+export const FOLLOWUP_SILENT = 'silent';
 
 const FOLLOWUP_EVENT = /^followup:([0-9a-f-]{36})(?::\d+)?$/;
 
@@ -54,7 +55,7 @@ export function followupPrompt(
   const when = recurrence
     ? `on the schedule \`${recurrence.cron}\` (${recurrence.timezone}) until ${utc(recurrence.expiresAt)}; this run was due at ${utc(dueAt)}`
     : `at ${utc(dueAt)}`;
-  return `Scheduled follow-up: the requester${who} asked on ${utc(createdAt)} for this ${when}. Do it now and answer in this thread. Mention someone only if the instruction asks for it.\n\n${instruction}`;
+  return `Scheduled follow-up: the requester${who} asked on ${utc(createdAt)} for this ${when}. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call \`stay_silent\` and end without an answer.\n\n${instruction}`;
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -129,7 +130,7 @@ export function followupSchedule(
       break;
     }
     if (next.getTime() - prev.getTime() < RECURRING_INTERVAL_MIN_MS)
-      return 'Runs must be at least one hour apart.';
+      return 'Runs must be at least 10 minutes apart.';
     prev = next;
     next = runAfter(job, next);
   }

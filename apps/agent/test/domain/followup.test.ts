@@ -49,7 +49,7 @@ describe('follow-ups', () => {
       '<!date^1796673600^{date_short_pretty} at {time}|2026-12-07 20:00 UTC>',
     );
     expect(followupPrompt(now, later(3_600_000), 'Check the pipeline.', 'UREQ')).toBe(
-      'Scheduled follow-up: the requester <@UREQ> asked on 2026-12-07 20:00 UTC for this at 2026-12-07 21:00 UTC. Do it now and answer in this thread. Mention someone only if the instruction asks for it.\n\nCheck the pipeline.',
+      'Scheduled follow-up: the requester <@UREQ> asked on 2026-12-07 20:00 UTC for this at 2026-12-07 21:00 UTC. Do it now and answer in this thread. Mention someone only if the instruction asks for it. When the instruction says to post nothing this time, call `stay_silent` and end without an answer.\n\nCheck the pipeline.',
     );
     expect(followupPrompt(now, later(60_000), 'x', 'B0BOT')).toMatch(
       /^Scheduled follow-up: the requester asked/,
@@ -136,11 +136,16 @@ describe('recurring follow-ups', () => {
       dueAt: later(3_600_000),
       recurrence: { expiresAt: later(51 * 3_600_000) },
     });
+    expect(recurring('*/10 * * * *')).toMatchObject({
+      dueAt: later(600_000),
+      recurrence: { expiresAt: later(51 * 600_000) },
+    });
   });
 
-  it('refuses runs less than an hour apart, a bad pattern or zone', () => {
-    expect(recurring('*/30 * * * *')).toMatch(/one hour apart/);
-    expect(recurring('0,30 9 * * *')).toMatch(/one hour apart/);
+  it('refuses runs less than 10 minutes apart, a bad pattern or zone', () => {
+    expect(recurring('*/5 * * * *')).toMatch(/10 minutes apart/);
+    expect(recurring('0,9 9 * * *')).toMatch(/10 minutes apart/);
+    expect(recurring('0,10 9 * * *')).toMatchObject({ recurrence: {} });
     expect(recurring('0 9 * * * *')).toMatch(/five fields/);
     expect(recurring('2026-12-08T09:00:00Z')).toMatch(/five fields/);
     expect(recurring('Dec 08 2026 09:00:00 GMT+0000')).toMatch(/five fields/);
