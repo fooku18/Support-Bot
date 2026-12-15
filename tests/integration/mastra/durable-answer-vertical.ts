@@ -829,7 +829,7 @@ const peer = http.createServer(async (req, res) => {
       prompt.includes('Scheduled follow-up') &&
       (fact === 'FOLLOWUP_FACT_12' || fact === 'FOLLOWUP_FACT_14') &&
       tools.includes('stay_silent') &&
-      !prompt.includes('tool_result')
+      !last.includes('tool_result')
     ) {
       content = [
         { type: 'tool_use', id: `silent-${gatewayCalls}`, name: 'stay_silent', input: {} },
