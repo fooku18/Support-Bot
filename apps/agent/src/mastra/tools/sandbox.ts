@@ -2269,9 +2269,10 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
                       `${job.name ?? '.gitlab-ci.yml'}${job.base ? ' (base definition)' : ''}: ${job.reason ?? 'runnable'}`,
                   )
                   .join('\n') || 'No CI jobs found for these changes.';
-              return jobs.length === 0 || jobs.some((job) => job.command && job.scriptHash)
+              return jobs.length === 0 ||
+                jobs.some((job) => job.discoveryFailed || (job.command && job.scriptHash))
                 ? listing
-                : `${listing}\nNone of these jobs can run in the sandbox: don't call ci_job again for ${record.project} in this run, and run its checks with verify.`;
+                : `${listing}\nNone of these jobs can run in the sandbox: run the checks of ${record.project} with verify, and don't call ci_job for it again in this run unless you change its CI configuration or publish names a CI job.`;
             }
             const selected = jobs.filter(
               (job) => job.name === args.job && job.command && job.scriptHash,

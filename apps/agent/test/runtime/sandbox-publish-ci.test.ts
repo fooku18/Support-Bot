@@ -31,8 +31,15 @@ describe('the publish tool', () => {
     const listing = await t.text('ci_job', {});
     expect(listing).toContain('remote: image');
     expect(listing).toMatch(
-      /\nNone of these jobs can run in the sandbox: don't call ci_job again for \S+ in this run, and run its checks with verify\./,
+      /\nNone of these jobs can run in the sandbox: run the checks of \S+ with verify, and don't call ci_job for it again in this run unless you change its CI configuration or publish names a CI job\./,
     );
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/.gitlab-ci.yml`,
+      content: 'test: [',
+    });
+    const unreadable = await t.text('ci_job', {});
+    expect(unreadable).toContain('could not be read completely');
+    expect(unreadable).not.toContain("don't call ci_job");
   });
 
   it('runs CI definitions by name and refuses a different failure after a base reproduction', async () => {
@@ -54,7 +61,7 @@ describe('the publish tool', () => {
     expect(tool.inputSchema.safeParse({ job: 'unit', command: 'true' }).success).toBe(false);
     const listing = await t.text('ci_job', {});
     expect(listing).toContain('remote: image');
-    expect(listing).not.toContain("don't call ci_job again");
+    expect(listing).not.toContain("don't call ci_job");
     expect(await t.text('ci_job', { job: 'lint' })).toContain('failed');
     const edit = (file: string, content: string) =>
       t.call('mastra_workspace_write_file', { path: `${SLUG}/${file}`, content });
