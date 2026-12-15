@@ -106,7 +106,6 @@ export function setupSandboxService(
     pass: vi.fn(async () => {}),
   };
   const coding: CodingBinding = {
-    mode: 'sandbox',
     version: 'sandbox-4',
     publish: false,
     sandbox: sandbox as unknown as SandboxRuntime,

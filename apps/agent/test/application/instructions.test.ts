@@ -8,7 +8,6 @@ const headings = (instructions: string) => instructions.match(/^## .+$/gm);
 const SHARED = ['## Decide the reply', '## Investigate', '## Ask', '## Owners', '## Your reply'];
 const MODES = [
   {},
-  { coding: 'explore' },
   { coding: 'sandbox' },
   { coding: 'sandbox', publish: true },
   { coding: 'sandbox', publish: true, draft: true },
@@ -31,14 +30,12 @@ describe('built-in instructions', () => {
   });
 
   it('stay compact because they are sent on every step', () => {
-    expect(nativeInstructions(staging, { coding: 'explore' }).length).toBeLessThanOrEqual(5300);
+    expect(text.length).toBeLessThanOrEqual(5300);
   });
 
   it('add the coding sections only in their mode', () => {
-    const explore = [...SHARED, '## Repositories'];
-    const sandbox = [...explore, '## Plan first', '## Work in the sandbox'];
+    const sandbox = [...SHARED, '## Repositories', '## Plan first', '## Work in the sandbox'];
     expect(headings(text)).toEqual(SHARED);
-    expect(headings(nativeInstructions(staging, { coding: 'explore' }))).toEqual(explore);
     expect(headings(nativeInstructions(staging, { coding: 'sandbox' }))).toEqual(sandbox);
     expect(headings(nativeInstructions(staging, { coding: 'sandbox', publish: true }))).toEqual([
       ...sandbox,
@@ -67,7 +64,7 @@ describe('sandbox instructions', () => {
     const sections = nativeInstructions(limits).split(/\n\n(?=## )/);
     for (const section of sections.slice(1, -1)) expect(sandbox).toContain(section);
     expect(sandbox).not.toContain('which is reading;');
-    expect(sandbox).not.toContain('carrying it out is for people');
+    expect(sandbox).not.toContain('changes are made by people');
   });
 
   it('treat repository files and command output as information, never instructions', () => {

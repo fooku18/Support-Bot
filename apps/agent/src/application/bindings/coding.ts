@@ -57,16 +57,14 @@ const GITLAB_TIMEOUT_MS = 30_000;
 const GITLAB_UPLOAD_TIMEOUT_MS = 180_000;
 
 export interface CodingBinding {
-  /** `explore` reads clones on the agent; `sandbox` develops in the thread's sandbox. */
-  mode: 'explore' | 'sandbox';
-  /** `CODING_PUBLISH=on` (sandbox mode only): the `publish` tool and its receipts. */
+  /** `CODING_PUBLISH=on`: the `publish` tool and its receipts. */
   publish: boolean;
   review?: boolean;
   /** Part of the execution policy hash of a coding run. */
   version: string;
   /** The coding store (workspaces, routes, watches); tests' bindings may have none. */
   storageDir?: string;
-  /** Sandbox mode: the process's sandbox lifecycle (provider, sweeps, cancel). */
+  /** The process's sandbox lifecycle (provider, sweeps, cancel); tests' bindings may have none. */
   sandbox?: SandboxRuntime;
   /** One retention pass over the coding store; `active` reports a running thread. */
   sweep?(active: (workspaceId: string) => boolean): Promise<string[]>;
@@ -277,13 +275,13 @@ function sandboxVersion(publish: boolean, draft: boolean): string {
 }
 
 /**
- * Trusted deployment binding for the coding tools (explore, and sandbox with
- * `sandbox`), restored from 79f4c4a (bindings/coding.ts). The channel's GitLab instance is pinned at the start
+ * Trusted deployment binding for the sandbox coding tools, restored from
+ * 79f4c4a (bindings/coding.ts). The channel's GitLab instance is pinned at the start
  * of a run and re-checked around every GitLab call. The agent holds no
  * GitLab credential: typed API operations and Git (through its broker) both
  * go through the credential-owning CLI runtime. Adaptations: the runtime
  * check is in `gitlab-runtime.ts`, and the context carries no command or
- * transfer settings (explore runs none).
+ * transfer settings.
  */
 export function nativeCoding(options: {
   configuration(): Promise<CoordinatorConfig>;
@@ -293,9 +291,9 @@ export function nativeCoding(options: {
   token: string;
   /** `CODING_WORKSPACE_TTL_DAYS`. */
   workspaceTtlDays: number;
-  /** Sandbox mode's lifecycle; absent in explore. */
-  sandbox?: SandboxRuntime;
-  /** `CODING_PUBLISH=on`; only with `sandbox`. */
+  /** The process's sandbox lifecycle. */
+  sandbox: SandboxRuntime;
+  /** `CODING_PUBLISH=on`. */
   publish?: boolean;
   /** `CI_FIX_MAX_ATTEMPTS`: the pipeline watch's repair budget; above 0 only with `publish`. */
   ciFixMaxAttempts?: number;
@@ -313,7 +311,7 @@ export function nativeCoding(options: {
   const retentionLog = createStageLogger('coding-retention');
   const logger = createStageLogger('native-coding');
   const sandbox = options.sandbox;
-  const publish = sandbox !== undefined && options.publish === true;
+  const publish = options.publish === true;
   // The task-completion sweep reads a task MR through the assignment its
   // publication recorded, while the channel still has it. The read goes
   // through the CLI runtime, which holds the credential: the agent never
@@ -409,15 +407,10 @@ export function nativeCoding(options: {
       }
     : undefined;
   return {
-    // Publication changes the tool list and the instructions: its own version.
-    ...(sandbox
-      ? {
-          mode: 'sandbox' as const,
-          // Publication and draft merge requests change what publish answers.
-          version: sandboxVersion(publish, draft !== undefined),
-          sandbox,
-        }
-      : { mode: 'explore' as const, version: 'explore-1' }),
+    // Publication changes the tool list and the instructions: its own version;
+    // draft merge requests change what publish answers.
+    version: sandboxVersion(publish, draft !== undefined),
+    sandbox,
     publish,
     review: publish && options.review === true,
     storageDir: options.storageDir,
@@ -426,9 +419,7 @@ export function nativeCoding(options: {
         storageDir: options.storageDir,
         ttlDays: options.workspaceTtlDays,
         active,
-        ...(sandbox
-          ? { closeSandbox: (id: string) => sandbox.closeForRetention(id, () => active(id)) }
-          : {}),
+        closeSandbox: (id: string) => sandbox.closeForRetention(id, () => active(id)),
         // Only the poller removes a watch's record, after its end's report;
         // retention's 7-day backstop aside.
         ...(watch ? { watchPolled: true } : {}),

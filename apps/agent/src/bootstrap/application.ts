@@ -262,7 +262,6 @@ export async function startNativeAnswerProcess(
       stage = 'readiness-adapter';
       await adapter('/native-authority/ready');
     };
-    // Explore runs clone and read repositories: the pre-#51 coding budget.
     // Sandbox runs build and test in the sandbox: an ideal end-to-end run
     // needed about 1600 s before model time, hence the hour.
     const { outputCaps, lengthRetries } = settings;
@@ -271,9 +270,7 @@ export async function startNativeAnswerProcess(
       ...(Object.values(outputCaps).some((cap) => cap !== outputCaps.answer) ? { outputCaps } : {}),
       ...(coding.mode === 'sandbox'
         ? { maxSteps: 150, timeoutMs: 3_600_000 }
-        : coding.mode === 'explore'
-          ? { maxSteps: 40, timeoutMs: 600000 }
-          : { maxSteps: 25, timeoutMs: 300000 }),
+        : { maxSteps: 25, timeoutMs: 300000 }),
     };
     // Sandbox mode: one provider for the process, reconciled before coding
     // runs use it. A failure leaves the sandbox tools refusing, never a crash.
@@ -328,19 +325,19 @@ export async function startNativeAnswerProcess(
             },
           ),
         instructions: nativeInstructions(limits, {
-          ...(coding.mode !== 'off' ? { coding: coding.mode } : {}),
+          ...(coding.mode === 'sandbox' ? { coding: coding.mode } : {}),
           ...(coding.mode === 'sandbox' && coding.publish ? { publish: true } : {}),
           ...(coding.mode === 'sandbox' && coding.mrDraft ? { draft: true } : {}),
         }),
-        ...(coding.mode !== 'off' && cli
+        ...(coding.mode === 'sandbox' && sandbox && cli
           ? {
               coding: nativeCoding({
                 configuration,
                 storageDir: coding.storageDir,
                 workspaceTtlDays: coding.workspaceTtlDays,
                 ...cli,
-                ...(sandbox ? { sandbox } : {}),
-                ...(coding.mode === 'sandbox' && coding.publish
+                sandbox,
+                ...(coding.publish
                   ? {
                       publish: true,
                       ciFixMaxAttempts: coding.ciFixMaxAttempts,

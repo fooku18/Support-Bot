@@ -94,7 +94,7 @@ export interface NativeAgentOptions {
     attribution?: { runId: string; runSeq: number; studio?: boolean },
   ): ModelBinding;
   instructions: string;
-  /** Trusted coding binding (explore). Absent while coding is off; a run gets
+  /** Trusted coding binding (sandbox). Absent while coding is off; a run gets
    * no coding tools when its channel has no ready GitLab assignment. */
   coding?: CodingBinding;
   services(

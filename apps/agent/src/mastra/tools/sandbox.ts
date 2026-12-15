@@ -796,8 +796,6 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
     log: context.log,
     transportUrl: context.transportUrl,
     runSeq: context.runSeq,
-    // The checkout's base is the merge request target: a tag or commit is refused.
-    requireBranchRef: true,
   };
   // Before the plan is confirmed: clones into the mirror only, no sandbox.
   const mirror = new CheckoutManager({

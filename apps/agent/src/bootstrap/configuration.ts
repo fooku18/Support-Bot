@@ -35,19 +35,13 @@ import {
 import { sandboxConfiguration, type SandboxConfiguration } from './sandbox-configuration.js';
 import { MAX_MR_REVIEWERS, parseReviewers } from '../integrations/gitlab/gitlab-operations.js';
 
-export const CODING_MODES = ['off', 'explore', 'sandbox'] as const;
-export type CodingMode = (typeof CODING_MODES)[number];
+export const CODING_MODES = ['off', 'sandbox'] as const;
 
 export type CodingConfiguration =
   | { mode: 'off' }
   | {
-      mode: 'explore';
-      /** Absolute directory on a persistent volume (`NATIVE_CODING_STORE`). */
-      storageDir: string;
-      workspaceTtlDays: number;
-    }
-  | {
       mode: 'sandbox';
+      /** Absolute directory on a persistent volume (`NATIVE_CODING_STORE`). */
       storageDir: string;
       workspaceTtlDays: number;
       /** The validated `SANDBOX_*` settings and template files. */
@@ -90,10 +84,10 @@ export interface AgentConfiguration {
 }
 
 /** `NATIVE_CODING_STORE`: absolute; online also an existing, writable, real directory. */
-function codingStore(env: NodeJS.ProcessEnv, mode: CodingMode, offline: boolean): string {
+function codingStore(env: NodeJS.ProcessEnv, offline: boolean): string {
   const dir = setting(env, 'NATIVE_CODING_STORE');
   if (dir === undefined)
-    throw new RuntimeConfigurationError(`CODING_MODE=${mode} requires NATIVE_CODING_STORE`);
+    throw new RuntimeConfigurationError('CODING_MODE=sandbox requires NATIVE_CODING_STORE');
   if (!path.isAbsolute(dir))
     throw new RuntimeConfigurationError('NATIVE_CODING_STORE must be an absolute path');
   if (offline) return dir;
@@ -150,7 +144,7 @@ export function codingConfiguration(
     throw new RuntimeConfigurationError(
       `CODING_MODE=${mode} requires CLI_RUNTIME_URL and CLI_RUNTIME_TOKEN`,
     );
-  const storageDir = codingStore(env, mode, options.offline === true);
+  const storageDir = codingStore(env, options.offline === true);
   const workspaceTtlDays = integer(
     env,
     'CODING_WORKSPACE_TTL_DAYS',
@@ -158,7 +152,6 @@ export function codingConfiguration(
     365,
     DEFAULT_WORKSPACE_TTL_DAYS,
   );
-  if (mode === 'explore') return { mode, storageDir, workspaceTtlDays };
   return {
     mode,
     storageDir,

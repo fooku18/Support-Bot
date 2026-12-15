@@ -160,7 +160,7 @@ it('configures the static provider with its endpoint and token (also from a file
   ).toThrow('SANDBOX_STATIC_URL');
 });
 
-it('is part of the coding configuration in sandbox mode, and ignored otherwise', () => {
+it('is part of the coding configuration in sandbox mode', () => {
   const store = path.join(dir, 'store');
   fs.mkdirSync(store);
   const coding = { CODING_MODE: 'sandbox', NATIVE_CODING_STORE: store, SANDBOX_NAMESPACE: 'ns' };
@@ -174,10 +174,4 @@ it('is part of the coding configuration in sandbox mode, and ignored otherwise',
   expect(
     codingConfiguration({ ...env, ...coding, SANDBOX_NAMESPACE: '' }, { cli: true, offline: true }),
   ).toMatchObject({ mode: 'sandbox', sandbox: { namespace: '' } });
-  expect(
-    codingConfiguration(
-      { ...env, CODING_MODE: 'explore', NATIVE_CODING_STORE: store },
-      { cli: true },
-    ),
-  ).toEqual({ mode: 'explore', storageDir: store, workspaceTtlDays: 7 });
 });

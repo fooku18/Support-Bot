@@ -111,12 +111,12 @@ it('changes the hash with the instructions, the limits and the coding deployment
   const hashes = await Promise.all(
     [
       {},
-      { instructions: nativeInstructions(limits, { coding: 'explore' }) },
+      { instructions: nativeInstructions(limits, { coding: 'sandbox' }) },
       { limits: { ...limits, maxSteps: 26 } },
       { limits: { ...limits, timeoutMs: 300001 } },
       { limits: { ...limits, outputTokens: 6001 } },
-      { coding: { version: 'explore-1' } },
-      { coding: { version: 'explore-2' } },
+      { coding: { version: 'synthetic-1' } },
+      { coding: { version: 'synthetic-2' } },
     ].map((definition) => policy(definition)),
   );
   expect(new Set(hashes).size).toBe(hashes.length);

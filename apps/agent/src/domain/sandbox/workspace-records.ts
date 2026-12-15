@@ -21,9 +21,6 @@
  *   (`missingSandboxRecords`), and the readers of `checkouts.json` and
  *   `git-deps.json` throw instead of answering an empty list.
  *
- * Explore mode keeps its own checkouts below `explore/`, where none of these
- * signals exist, so it never counts as established.
- *
  * Not detectable here: every local file of a workspace lost while its
  * sandbox's claim survives holding a git dependency but no checkout (the
  * daemon reports checkouts, which the session compares with the records,

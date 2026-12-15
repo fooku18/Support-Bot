@@ -5,7 +5,6 @@ import type { ToolsInput } from '@mastra/core/agent';
 import { isRequesterId } from '../domain/authorization/trusted-bot-sender.js';
 import { modelOffersWebSearch, providerSearchEnabled } from '../mastra/tools/provider-search.js';
 import { nativeCodeModeTools } from '../mastra/tools/code-mode.js';
-import { createExploreBinding } from '../mastra/tools/coding.js';
 import { createSandboxBinding } from '../mastra/tools/sandbox.js';
 import type { RulesMessage } from '../mastra/runtime/context-budget.js';
 import { channelToolGranted } from './tool-grant.js';
@@ -556,7 +555,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
   function preemptable(handle: ActiveRun) {
     const { accepted, run_id: runId, task_key: taskKey } = handle.run;
     return (
-      options.coding?.mode === 'sandbox' &&
+      !!options.coding &&
       !!options.send &&
       !handle.settled &&
       !handoffs.has(runId) &&
@@ -979,9 +978,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         });
     let coding:
       | {
-          workspace?: Awaited<ReturnType<typeof createExploreBinding>>['workspace'];
           tools: ToolsInput;
-          confirmed?(): boolean;
+          confirmed(): boolean;
           rules?: RulesMessage;
         }
       | undefined;
@@ -1006,7 +1004,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     let cancelledPlan: PlanConfirmation | undefined;
     if (codingContext) {
       try {
-        const sandbox = options.coding?.mode === 'sandbox' ? options.coding.sandbox : undefined;
+        const sandbox = options.coding?.sandbox;
         if (sandbox) {
           const codingDestination =
             !mention && !repairing && r.accepted.phase !== 'coding' && otherModel('coding');
@@ -1209,13 +1207,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           if (binding.implementing) checklistOwner = 'coding';
           coding = { tools: binding.tools, rules: binding.rules, confirmed: binding.confirmed };
           onCodingClose(binding.close);
-        } else if (!repairing)
-          coding = await createExploreBinding({
-            ...codingContext,
-            workspaceId: digest(r.task_key),
-            signal: signal.signal,
-            authorize: () => guard('gitlab'),
-          });
+        }
       } catch (error) {
         // An unusable coding store (full, read-only, damaged) costs this run
         // its coding tools, never its answer. A cancelled run still stops.
@@ -1277,7 +1269,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     const budget = () =>
       outputBudget(
         options.limits,
-        !coding ? 'answer' : coding.confirmed?.() ? 'sandbox' : 'explore',
+        !coding ? 'answer' : coding.confirmed() ? 'sandbox' : 'plan',
         modelBinding.selection,
       );
     const citationIds = new Set<string>();
@@ -1329,7 +1321,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ? { webSearch: { authorize: () => guard('webSearch') } }
             : // Sandbox mode: web search in every coding run (operator, 2026-11-30),
               // under the run's coding authority; web fetch stays an assigned read.
-              coding && options.coding?.mode === 'sandbox' && modelOffersWebSearch(cfg, r.accepted)
+              coding && modelOffersWebSearch(cfg, r.accepted)
               ? { webSearch: { authorize: () => guard('gitlab') } }
               : {}),
       instructions,
@@ -1441,7 +1433,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         'answer' in input ? input.answer : undefined,
       );
       admitted = true;
-      if (coding && codingContext && options.coding?.mode === 'sandbox' && ciWatch) {
+      if (coding && codingContext && ciWatch) {
         // A Create MR click is the requester's own request, not its answer run's
         // child: that run may have been read-only and recorded none.
         const parentRunId =
@@ -3193,8 +3185,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     db: Pick<PoolClient, 'query'> = options.pool,
   ): Promise<'change_unavailable' | 'change_already_started' | null> {
     if (
-      options.coding?.mode !== 'sandbox' ||
-      !options.coding.publish ||
+      !options.coding?.publish ||
       !coordinatorRunConfiguration(cfg, r.accepted.teamId, r.accepted.channelId).tools.some(
         (tool) => tool.kind === 'gitlab' && tool.ready,
       )

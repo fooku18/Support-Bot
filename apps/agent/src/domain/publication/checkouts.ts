@@ -1,6 +1,6 @@
 /**
  * Several GitLab checkouts per task workspace. Restored from 79f4c4a
- * (checkouts.ts): the clone half serves explore and the sandbox's mirror;
+ * (checkouts.ts): the clone half serves the sandbox's mirror;
  * commands and verification records run through a `CommandExecutor` (the
  * sandbox session's remote executor) and bind a verification to the
  * mirror's tree digest after the command's changes were mirrored.
@@ -10,8 +10,7 @@
  *   <root>/checkouts/<project-slug>/   one clone per project (task branch)
  *   <root>/checkouts.json              checkout records (this module)
  *
- * `<root>` is the thread workspace `workspaces/<id>/`; explore uses its own
- * `workspaces/<id>/explore/` (`explorePaths` in mastra/tools/coding.ts).
+ * `<root>` is the thread workspace `workspaces/<id>/`.
  *
  * The slug is the canonical project path with `/` → `__`. A thread may clone
  * any project the GitLab token can read; identity (numeric ID, canonical
@@ -22,8 +21,7 @@
  * one workspace run one at a time, and each clones into `tmp/` first and is
  * renamed into `checkouts/` complete, so the read tools never see a partial
  * clone and a concurrent call never removes one; a clone whose record can't
- * be written is removed again. Explore empties the checkouts at the start of
- * every run (`resetCheckouts` in mastra/tools/coding.ts).
+ * be written is removed again.
  */
 
 import { createHash } from 'node:crypto';
@@ -217,7 +215,7 @@ interface CheckoutsState {
 /** Serializes changes to one workspace's checkouts within this process. */
 const workspaceLocks = new Map<string, Promise<unknown>>();
 
-export async function withCheckoutsLock<T>(paths: WorkspacePaths, work: () => Promise<T>) {
+async function withCheckoutsLock<T>(paths: WorkspacePaths, work: () => Promise<T>) {
   const previous = workspaceLocks.get(paths.root) ?? Promise.resolve();
   const current = previous.catch(() => {}).then(work);
   const settled = current.catch(() => {});
@@ -535,15 +533,10 @@ export interface CheckoutManagerOptions {
   signal?: AbortSignal;
   /** Deterministic tests only (loopback GITLAB_HOST): local clone transport. */
   transportUrl?: (canonicalPath: string) => string;
-  /** Commands (`exec`, `verify`): the sandbox's remote executor; absent in explore. */
+  /** Commands (`exec`, `verify`): the sandbox's remote executor; absent on the mirror. */
   executor?: CommandExecutor;
   /** The run's sequence number, recorded with each verification. */
   runSeq?: number;
-  /**
-   * Sandbox mode: a `ref` must name a branch of the project, because the
-   * checkout's base becomes the merge request target. Explore reads tags too.
-   */
-  requireBranchRef?: boolean;
 }
 
 /** A cwd relative to the checkout without `..`, `.git` or an absolute path; '' is the root. */
@@ -622,9 +615,7 @@ export class CheckoutManager {
   private refuseOtherRef(existing: CheckoutRecord, ref: unknown): void {
     if (ref !== undefined && ref !== null && ref !== '' && ref !== existing.baseBranch)
       throw new CheckoutError(
-        this.options.requireBranchRef === true
-          ? `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`
-          : `${existing.project} is already cloned in this run from ${existing.baseBranch}; one checkout per project, so it was not cloned from ${String(ref).slice(0, 120)}. Omit ref or use ${existing.baseBranch}.`,
+        `${existing.project} is already cloned in this thread from ${existing.baseBranch}, and this thread cannot change its base, so it was not cloned from ${String(ref).slice(0, 120)}. Continue on ${existing.baseBranch} (omit ref), or tell the user that a change against another branch needs a new thread.`,
       );
   }
 
@@ -662,7 +653,6 @@ export class CheckoutManager {
       this.options.transportUrl,
     );
     if (
-      this.options.requireBranchRef === true &&
       baseBranch !== defaultBranch &&
       (await lsRemoteHead(
         identity,

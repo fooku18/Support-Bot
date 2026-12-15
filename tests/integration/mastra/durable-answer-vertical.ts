@@ -15,7 +15,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { spawnSync } from 'node:child_process';
 const fixtureSdkToken = randomBytes(24).toString('hex');
 const { Pool } = createRequire(
   path.join(process.env.NATIVE_TEST_REPO ?? process.cwd(), 'apps/agent/package.json'),
@@ -104,6 +103,7 @@ import {
 import { nativeReadServices } from '../../../apps/agent/src/application/bindings/read-services.js';
 import { discoveryScenario, discoveryState, discoveryReply } from './native-discovery-scenario.js';
 import { SYNTHETIC_GIT_BROKER } from '../../../apps/agent/test/git-broker-fixture.js';
+import { fakeGitlab } from '../../../apps/agent/test/domain/publication/gitlab-fixtures.js';
 
 const root = process.env.NATIVE_TEST_ROOT;
 if (!root || !path.isAbsolute(root)) throw new Error('Explicit owned native fixture required');
@@ -181,6 +181,8 @@ const progressStatuses: Array<{
   editOnly: boolean;
 }> = [];
 const progressRouteRootTs = `${baseTs}.100066`;
+/** A progress run whose coding store is a file: the binding fails, the answer does not. */
+const brokenStoreRootTs = `${baseTs}.100068`;
 let truncateNext = false;
 let failServicesOnce = false;
 let lengthScript: ('length' | 'load' | 'read' | 'ask' | 'hold')[] = [];
@@ -813,23 +815,6 @@ const peer = http.createServer(async (req, res) => {
     } else {
       content = [{ type: 'text', text: 'PROGRESS_PLAIN_DONE' }];
     }
-  } else if (phase === 'explore' && prompt.includes('EXPLORE_PLAIN')) {
-    content = [{ type: 'text', text: 'PLAIN_ANSWER_115' }];
-  } else if (phase === 'explore' && prompt.includes('EXPLORE_REPO')) {
-    const fact = prompt.match(/REPO_FACT_[a-z0-9_]+/)?.[0];
-    if (fact) content = [{ type: 'text', text: `The repository says ${fact}.` }];
-    else {
-      const cloned = prompt.includes('cloned synthetic/explore');
-      content = [
-        {
-          type: 'tool_use',
-          id: `explore-115-${gatewayCalls}`,
-          name: cloned ? 'mastra_workspace_read_file' : 'clone_repository',
-          input: cloned ? { path: 'synthetic__explore/FACT.md' } : { project: 'synthetic/explore' },
-        },
-      ];
-      reason = 'tool_use';
-    }
   } else if (phase === 'followups') {
     const tools = (body.tools ?? []).map((t: any) => t.name);
     followupTools.push(tools.includes('schedule_followup'));
@@ -978,55 +963,18 @@ const nativeInputs = nativeInputHandler({
 const unavailable = async () => {
   throw new Error('Unavailable scoped service');
 };
-// Explore: a coding binding over a local Git remote (file://, loopback host).
-const exploreRemote = `${root}/explore-remote.git`;
-if (phase === 'explore') {
-  const git = (cwd: string, ...args: string[]) => {
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
+/** A coding context over the loopback GitLab host; the phases using it clone nothing. */
+const codingContext = async ({ authorize }: { authorize(): Promise<void> }) => {
+  await authorize();
+  return {
+    storageDir: `${root}/coding-store`,
+    gitlabHost: '127.0.0.1',
+    gitBroker: SYNTHETIC_GIT_BROKER,
+    gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
+    redact: (text: string) => text,
+    log: { info() {}, warn() {}, error() {} },
+    gitlab: fakeGitlab([{ id: 7115, path: 'synthetic/project' }]).gitlab,
   };
-  const seed = `${root}/explore-seed`;
-  await fs.mkdir(seed, { recursive: true });
-  git(root, 'init', '-q', '--bare', '--initial-branch=main', exploreRemote);
-  git(seed, 'init', '-q', '--initial-branch=main');
-  await fs.writeFile(`${seed}/FACT.md`, 'REPO_FACT_amber_115\n');
-  git(seed, 'add', 'FACT.md');
-  git(seed, '-c', 'user.name=t', '-c', 'user.email=t@local', 'commit', '-qm', 'seed');
-  git(seed, 'push', '-q', exploreRemote, 'main');
-}
-/** When set, the coding store is a file: every explore setup fails. */
-let exploreStoreBroken = false;
-const exploreCoding = {
-  mode: 'explore' as const,
-  version: 'explore-1',
-  publish: false,
-  async prepare({ authorize }: { authorize(): Promise<void> }) {
-    await authorize();
-    return {
-      storageDir: exploreStoreBroken ? `${root}/coding-store-file` : `${root}/coding-store`,
-      gitlabHost: '127.0.0.1',
-      gitBroker: SYNTHETIC_GIT_BROKER,
-      gitlabAssignment: { teamId: 'TTEAM', channelId: 'CCHAN', instanceId: 'ti_1' },
-      redact: (text: string) => text,
-      log: { info() {}, warn() {}, error() {} },
-      gitlab: async (validated: { kind: string }) =>
-        ({
-          ok: true,
-          operation: validated.kind,
-          project: 'synthetic/explore',
-          data: {
-            id: 7115,
-            path_with_namespace: 'synthetic/explore',
-            default_branch: 'main',
-            web_url: null,
-          },
-          pagination: {},
-          truncated: false,
-          warnings: [],
-        }) as never,
-      transportUrl: () => `file://${exploreRemote}`,
-    };
-  },
 };
 const stopDir = path.join(root, 'requester-controls');
 const stopLog = { info() {}, warn() {}, error() {} };
@@ -1051,11 +999,11 @@ const codeModeWorker = phase.startsWith('mcp')
   : undefined;
 const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   ...(codeModeWorker ? { codeMode: { url: `http://127.0.0.1:${codeModeWorker.port}` } } : {}),
-  ...(phase === 'explore' ? { coding: exploreCoding } : {}),
   ...(['interrupt', 'inspect-interrupted'].includes(phase)
     ? {
         coding: {
-          ...exploreCoding,
+          version: 'crash-fixture',
+          publish: false,
           storageDir: root + '/crash-store',
           prepare: async () => undefined,
         },
@@ -1079,14 +1027,15 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           });
         },
         coding: {
-          mode: 'sandbox' as const,
           publish: false,
           version: 'progress-fixture',
           storageDir: `${root}/progress-store`,
           prepare: async (args: { identity: { rootTs: string }; authorize(): Promise<void> }) =>
             args.identity.rootTs === progressRouteRootTs
-              ? { ...(await exploreCoding.prepare(args)), storageDir: `${root}/progress-store` }
-              : undefined,
+              ? { ...(await codingContext(args)), storageDir: `${root}/progress-store` }
+              : args.identity.rootTs === brokenStoreRootTs
+                ? { ...(await codingContext(args)), storageDir: `${root}/coding-store-file` }
+                : undefined,
           sandbox: new SandboxRuntime({
             provider: () => {
               throw new Error('test without provider');
@@ -1138,14 +1087,13 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
           },
         },
         coding: {
-          mode: 'sandbox' as const,
           publish: true,
           version: 'stop-fixture',
           storageDir: stopDir,
           prepare: async (args) => {
             codingPreparations++;
             return [stopHandoffInput.rootTs, budgetRouteInput.rootTs].includes(args.identity.rootTs)
-              ? { ...(await exploreCoding.prepare(args)), storageDir: stopDir }
+              ? { ...(await codingContext(args)), storageDir: stopDir }
               : undefined;
           },
           sandbox: new SandboxRuntime({
@@ -1628,77 +1576,6 @@ try {
       assert(state.actions.some((a) => a.action === 'cancel'));
       assert(!state.actions.some((a) => a.action.startsWith('outstanding:')));
       return { requests: 2, completedAttempts: 1, dispatchedTools: 0 };
-    });
-  } else if (phase === 'explore') {
-    await check('explore-clones-and-reads-in-the-thread-workspace', async () => {
-      const h = await service.start(
-        makeInput('EXPLORE_REPO what does the repository say?', '1794740000.300115', 'explore-115'),
-      );
-      const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
-      assert.equal(result.uncertain, false, JSON.stringify(result));
-      assert.equal(result.text, 'The repository says REPO_FACT_amber_115.');
-      const offered = ((recorded[0] as any).tools ?? []).map((t: any) => t.name);
-      assert(offered.includes('clone_repository'), JSON.stringify(offered));
-      assert(offered.includes('mastra_workspace_read_file'), JSON.stringify(offered));
-      for (const name of ['mastra_workspace_write_file', 'mastra_workspace_execute_command'])
-        assert(!offered.includes(name), name);
-      const called = recorded.flatMap((body: any) =>
-        body.messages.flatMap((m: any) =>
-          Array.isArray(m.content)
-            ? m.content.filter((p: any) => p.type === 'tool_use').map((p: any) => p.name)
-            : [],
-        ),
-      );
-      assert.deepEqual([...new Set(called)], ['clone_repository', 'mastra_workspace_read_file']);
-      const workspaces = await fs.readdir(`${root}/coding-store/workspaces`);
-      assert.equal(workspaces.length, 1);
-      const dir = `${root}/coding-store/workspaces/${workspaces[0]}`;
-      const records = JSON.parse(await fs.readFile(`${dir}/explore/checkouts.json`, 'utf8'));
-      assert.deepEqual(
-        records.checkouts.map((c: any) => [c.project, c.slug]),
-        [['synthetic/explore', 'synthetic__explore']],
-      );
-      assert.equal(
-        await fs.readFile(`${dir}/explore/checkouts/synthetic__explore/FACT.md`, 'utf8'),
-        'REPO_FACT_amber_115\n',
-      );
-      await fs.access(`${dir}/last-run`);
-      // The run records each successful explore call, hashed, for the live evidence.
-      const recordedCalls = (
-        await pool.query(
-          "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'coding:%' ORDER BY action",
-          [h.runId],
-        )
-      ).rows.map((row: { action: string }) => row.action.split(':')[1]);
-      assert.deepEqual([...new Set(recordedCalls)].sort(), [
-        'clone_repository',
-        'mastra_workspace_read_file',
-      ]);
-      const inspected = (await service.inspect(h.runId, 'UOWNER', h.owner)) as any;
-      assert.deepEqual([...new Set(inspected.coding.map((c: any) => c.tool))].sort(), [
-        'clone_repository',
-        'mastra_workspace_read_file',
-      ]);
-      return { tools: offered.length, called };
-    });
-    await check('explore-unusable-store-still-answers-without-coding-tools', async () => {
-      await fs.writeFile(`${root}/coding-store-file`, 'not a directory');
-      exploreStoreBroken = true;
-      try {
-        const before = recorded.length;
-        const h = await service.start(
-          makeInput('EXPLORE_PLAIN a plain question', '1794740000.310115', 'explore-plain-115'),
-        );
-        const result = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
-        assert.equal(result.uncertain, false, JSON.stringify(result));
-        assert.equal(result.text, 'PLAIN_ANSWER_115');
-        const offered = ((recorded[before] as any).tools ?? []).map((t: any) => t.name);
-        assert(!offered.includes('clone_repository'), JSON.stringify(offered));
-        assert(!offered.some((n: string) => n.startsWith('mastra_workspace_')));
-        return { tools: offered.length };
-      } finally {
-        exploreStoreBroken = false;
-      }
     });
   } else if (phase === 'inputs-corrections') {
     await check('input-over-the-request-token-budget-is-skipped-and-named', async () => {
@@ -7625,6 +7502,18 @@ try {
         `checklist must stay closed after route_to_coding: ${JSON.stringify(runEvents)}`,
       );
       return { runId: result.runId, closedAfterRoute: true };
+    });
+
+    await check('unusable-coding-store-still-answers-without-coding-tools', async () => {
+      await fs.writeFile(`${root}/coding-store-file`, 'not a directory');
+      const before = recorded.length;
+      const input = makeInput('PROGRESS_PLAIN broken store', brokenStoreRootTs, 'progress-store');
+      const result = (await startAndWait(input)) as any;
+      assert.equal(result.text, 'PROGRESS_PLAIN_DONE');
+      const offered = ((recorded[before] as any).tools ?? []).map((t: any) => t.name);
+      assert(!offered.includes('clone_repository'), JSON.stringify(offered));
+      assert(!offered.includes('propose_plan'), JSON.stringify(offered));
+      return { tools: offered.length };
     });
   } else {
     await check('native-agent-answer-via-actual-app-transport-and-slack-bytes', async () => {

@@ -1,5 +1,5 @@
 /**
- * The explore binding pins the channel's GitLab instance for a run: no
+ * The coding binding pins the channel's GitLab instance for a run: no
  * context without a ready assignment, the Git broker target only after the
  * runtime confirms the instance, no GitLab credential read at all, and every
  * GitLab call re-checked and redacted.
@@ -167,6 +167,7 @@ const binding = (assigned = true) =>
     workspaceTtlDays: 7,
     url: base,
     token: CLI_TOKEN,
+    sandbox: {} as never,
   });
 
 const prepare = (assigned = true, authorize = async () => {}) =>
@@ -231,6 +232,7 @@ it('offers no coding context when the assignment changes while the runtime answe
         workspaceTtlDays: 7,
         url: base,
         token: CLI_TOKEN,
+        sandbox: {} as never,
       }).prepare({ identity, signal: new AbortController().signal, authorize: async () => {} }),
     ).rejects.toThrow('coding GitLab binding changed');
   } finally {
@@ -258,6 +260,7 @@ it('requires an absolute store', () => {
       workspaceTtlDays: 7,
       url: base,
       token: 'x',
+      sandbox: {} as never,
     }),
   ).toThrow('absolute coding store required');
 });
