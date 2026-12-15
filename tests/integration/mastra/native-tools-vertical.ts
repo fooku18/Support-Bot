@@ -30,9 +30,8 @@ import { nativeReadServices } from '../../../apps/agent/src/application/bindings
 import { createReadServiceTools } from '../../../apps/agent/src/mastra/tools/read-services.js';
 import { fetchCliRuntimeReadiness } from '../../../apps/agent/src/integrations/tools/tool-runtime-readiness.js';
 import {
-  atlassianViaRuntime,
-  datadogViaRuntime,
   gitlabViaRuntime,
+  readViaRuntime,
 } from '../../../apps/agent/src/integrations/tools/runtime-client.js';
 import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
 import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
@@ -894,7 +893,8 @@ async function client(): Promise<void> {
       'operations',
       'credentialFingerprints',
     ]);
-    const dd = await datadogViaRuntime(
+    const dd = await readViaRuntime(
+      'datadog',
       {
         instanceId: ids.datadog,
         teamId: TEAM_ID,
@@ -909,7 +909,8 @@ async function client(): Promise<void> {
     );
     assert.equal(dd.status, 'not_run');
     assert.match(dd.refused ?? '', /not in the pinned read catalog/);
-    const at = await atlassianViaRuntime(
+    const at = await readViaRuntime(
+      'atlassian',
       {
         instanceId: ids.atlassian,
         teamId: TEAM_ID,

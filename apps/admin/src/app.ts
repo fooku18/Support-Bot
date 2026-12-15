@@ -155,7 +155,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SECRET_KINDS_BY_CALLER: Record<string, readonly string[]> = {
   'cli-runtime': CLI_RUNTIME_KINDS,
 };
-const STATUS_REPORTERS = ['cli-runtime', 'web-runtime'];
+const STATUS_REPORTERS = ['cli-runtime'];
 const MAX_STATUS_REPORTS = 256;
 const TOOL_STATES = ['ready', 'error', 'blocked'];
 

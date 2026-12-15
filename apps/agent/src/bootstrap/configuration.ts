@@ -263,13 +263,6 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     throw new RuntimeConfigurationError((error as Error).message);
   }
   const webReader = webReaderFromEnv(env, modelFetch);
-  const webRuntime =
-    !webReader && (env.WEB_RUNTIME_URL || env.WEB_RUNTIME_TOKEN)
-      ? {
-          url: serviceUrl(required(env, 'WEB_RUNTIME_URL'), 'WEB_RUNTIME_URL'),
-          token: required(env, 'WEB_RUNTIME_TOKEN'),
-        }
-      : undefined;
   const instance = required(env, 'SUPPORT_AGENT_INSTANCE');
   const pgHost = required(env, 'NATIVE_PG_HOST');
   const postgres = {
@@ -292,7 +285,6 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     adapterUrl,
     providers,
     webReader,
-    webRuntime,
     instance,
     postgres,
     telemetry,

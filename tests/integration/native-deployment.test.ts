@@ -212,27 +212,6 @@ describe('native deployment conversion', () => {
     expect(consumers).toEqual(['adapter', 'admin']);
   });
 
-  it('requires complete isolated fetch transport configuration and selects its private overlay', () => {
-    const f = fixture();
-    f.env.NATIVE_WEB_RUNTIME_URL = 'http://test-web-runtime:9876';
-    f.save();
-    expect(f.run('test-stack.mjs', ['ps', '--instance-dir', f.dir]).status).toBe(2);
-    expect(f.calls()).toHaveLength(0);
-    f.env.WEB_RUNTIME_TOKEN = 'synthetic-test-web';
-    f.env.NATIVE_WEB_NETWORK = 'test-webapi';
-    f.save();
-    const result = f.run('test-stack.mjs', ['ps', '--instance-dir', f.dir]);
-    expect(result.status, result.stderr).toBe(0);
-    expect(
-      f
-        .calls()
-        .filter((c) => c.args[0] === 'compose')
-        .every((c) => c.args.includes(path.join(repo, 'deploy/compose.web-fetch.yaml'))),
-    ).toBe(true);
-    const c = parse(fs.readFileSync('deploy/compose.web-fetch.yaml', 'utf8'));
-    expect(c.services['native-answer'].networks).toEqual({ webapi: {} });
-    expect(c.networks.webapi.external).toBe(true);
-  });
   it('selects the page reader overlay only with the reader and in gateway mode', () => {
     const overlay = path.join(repo, 'deploy/compose.web-reader.yaml');
     const composeArgs = (f: ReturnType<typeof fixture>) =>
@@ -251,9 +230,6 @@ describe('native deployment conversion', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(composeArgs(f).length).toBeGreaterThan(0);
     expect(composeArgs(f).every((c) => c.args.includes(overlay))).toBe(true);
-    expect(
-      composeArgs(f).some((c) => c.args.includes(path.join(repo, 'deploy/compose.web-fetch.yaml'))),
-    ).toBe(false);
     expect(deployment(path.join(f.dir, '.env.testing')).webFetch).toBe('reader');
     // Stub mode mounts no model credentials: no reader, and no key file check.
     expect(deployment(path.join(f.dir, '.env.testing'), { modelMode: 'stub' }).webFetch).toBeNull();
@@ -288,7 +264,7 @@ describe('native deployment conversion', () => {
       expect(Object.keys(service.environment ?? {}).join(' ')).not.toMatch(/NATIVE_WEB_FETCH_/);
   });
 
-  it('refuses incomplete, plain-key, placeholder and mixed page reader settings before Docker', () => {
+  it('refuses incomplete, plain-key and placeholder page reader settings before Docker', () => {
     const cases: Array<[Record<string, string>, string]> = [
       [
         { NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash' },
@@ -358,24 +334,6 @@ describe('native deployment conversion', () => {
       [
         { NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash', NATIVE_WEB_FETCH_API_KEY_FILE: 'MISSING' },
         'NATIVE_WEB_FETCH_API_KEY_FILE must name an existing secret file',
-      ],
-      [
-        {
-          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
-          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
-          NATIVE_WEB_RUNTIME_URL: 'http://test-web-runtime:9876',
-          WEB_RUNTIME_TOKEN: 'synthetic-test-web',
-          NATIVE_WEB_NETWORK: 'test-webapi',
-        },
-        'configure either NATIVE_WEB_FETCH_* or the web runtime, not both',
-      ],
-      [
-        {
-          NATIVE_WEB_FETCH_MODEL: 'gemini-test-flash',
-          NATIVE_WEB_FETCH_API_KEY_FILE: 'KEY',
-          NATIVE_WEB_NETWORK: 'test-webapi',
-        },
-        'is required for direct web fetch',
       ],
     ];
     for (const [index, [settings, message]] of cases.entries()) {

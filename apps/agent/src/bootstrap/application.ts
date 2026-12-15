@@ -153,7 +153,7 @@ export async function startNativeAnswerProcess(
   // Exactly the rules `admin-cli config-check --role agent` runs, before anything connects.
   const settings = agentStartupSettings(env);
   const { cli, coding, token, adminUrl, adminToken, adapterUrl } = settings;
-  const { providers, webReader, webRuntime, instance } = settings;
+  const { providers, webReader, instance } = settings;
   const admission = { global: 8, perThread: 1 };
   const pool = new Pool({
     ...settings.postgres,
@@ -385,7 +385,7 @@ export async function startNativeAnswerProcess(
           configuration,
           cli,
           messages,
-          ...(webReader ? { web: { reader: webReader } } : webRuntime ? { web: webRuntime } : {}),
+          web: webReader,
         }),
         authority: adapterAuthority(adapter),
         forkRoot: adapterForkRoot(adapter),

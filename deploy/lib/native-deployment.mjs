@@ -74,7 +74,6 @@ function readableByAgent(file) {
   const readBit = secret.uid === AGENT_UID ? 0o400 : secret.gid === AGENT_GID ? 0o040 : 0o004;
   return (secret.mode & readBit) !== 0;
 }
-const WEB_RUNTIME_KEYS = ['NATIVE_WEB_RUNTIME_URL', 'WEB_RUNTIME_TOKEN', 'NATIVE_WEB_NETWORK'];
 const WEB_READER_KEYS = [
   'NATIVE_WEB_FETCH_MODEL',
   'NATIVE_WEB_FETCH_API_KEY_FILE',
@@ -82,13 +81,11 @@ const WEB_READER_KEYS = [
 ];
 /** Validates the Gemini page reader settings (the agent's webReaderFromEnv
  * rules); true when the reader overlay applies. */
-function webReader(env, { webRuntime, modelMode }) {
+function webReader(env, { modelMode }) {
   // Keys come from files only: the plain key would sit in the env file.
   if ('NATIVE_WEB_FETCH_API_KEY' in env)
     throw new Error('NATIVE_WEB_FETCH_API_KEY is forbidden; use NATIVE_WEB_FETCH_API_KEY_FILE');
   if (!WEB_READER_KEYS.some((key) => env[key]?.trim())) return false;
-  if (webRuntime)
-    throw new Error('configure either NATIVE_WEB_FETCH_* or the web runtime, not both');
   for (const key of WEB_READER_KEYS) {
     if (key === 'NATIVE_WEB_FETCH_BASE_URL' && !env[key]?.trim()) continue;
     if (!env[key]?.trim() || /<operator:|placeholder/i.test(env[key]))
@@ -243,28 +240,12 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     if (!readableByAgent(file))
       throw new Error('telemetry secret is unreadable by the selected container user');
   }
-  const webRuntime = WEB_RUNTIME_KEYS.some((key) => env[key]?.trim());
-  if (webRuntime) {
-    for (const key of WEB_RUNTIME_KEYS)
-      if (!env[key]?.trim() || /<operator:|placeholder/i.test(env[key]))
-        throw new Error(`${key} is required for direct web fetch`);
-  }
-  const reader = webReader(env, { webRuntime, modelMode });
-  for (const key of [
-    'ADMIN_PUBLIC_URL',
-    ...(env.NATIVE_WEB_RUNTIME_URL ? ['NATIVE_WEB_RUNTIME_URL'] : []),
-  ]) {
-    let u;
-    try {
-      u = new URL(env[key]);
-    } catch {
-      throw new Error(`${key} is invalid`);
-    }
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password)
-      throw new Error(`${key} is invalid`);
-    if (key === 'ADMIN_PUBLIC_URL' && (u.protocol !== 'https:' || u.pathname !== '/'))
-      throw new Error('ADMIN_PUBLIC_URL must be an HTTPS origin');
-  }
+  const reader = webReader(env, { modelMode });
+  const adminPublic = URL.parse(env.ADMIN_PUBLIC_URL);
+  if (!adminPublic || adminPublic.username || adminPublic.password)
+    throw new Error('ADMIN_PUBLIC_URL is invalid');
+  if (adminPublic.protocol !== 'https:' || adminPublic.pathname !== '/')
+    throw new Error('ADMIN_PUBLIC_URL must be an HTTPS origin');
   const catalog = parseModelCatalog(env.MODEL_CATALOG, env.MODEL_DEFAULT_KEY);
   if (
     Object.keys(env).some(
@@ -324,9 +305,9 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
         : {}),
       ...(codingMode === 'review' ? { NATIVE_TEST_CODING_REVIEW: 'advise' } : {}),
     },
-    // How web_fetch reaches pages: the isolated web runtime, the Gemini page
-    // reader (gateway mode only: stub mode mounts no model credentials), or none.
-    webFetch: webRuntime ? 'runtime' : reader ? 'reader' : null,
+    // How web_fetch reaches pages: the Gemini page reader (gateway mode only:
+    // stub mode mounts no model credentials), or none.
+    webFetch: reader ? 'reader' : null,
     project: env.COMPOSE_PROJECT_NAME,
     modelMode,
     codingMode,
@@ -370,7 +351,6 @@ export function compose(d, args) {
         '-f',
         path.join(repo, `deploy/compose.model-${connection}.yaml`),
       ]),
-      ...(d.webFetch === 'runtime' ? ['-f', path.join(repo, 'deploy/compose.web-fetch.yaml')] : []),
       ...(d.webFetch === 'reader' ? ['-f', path.join(repo, 'deploy/compose.web-reader.yaml')] : []),
       ...(d.env.NATIVE_OBSERVABILITY_SOURCE === 'native'
         ? ['-f', path.join(repo, 'deploy/compose.observability.yaml')]

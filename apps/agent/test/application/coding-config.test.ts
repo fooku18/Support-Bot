@@ -446,7 +446,6 @@ const cases: Case[] = [
       ['NATIVE_OUTPUT_TOKENS_REVIEW', 'abc', 'Invalid NATIVE_OUTPUT_TOKENS_REVIEW'],
       ['NATIVE_LENGTH_RETRIES', 'abc', 'Invalid NATIVE_LENGTH_RETRIES'],
       ['NATIVE_OBSERVABILITY_SOURCE', 'remote', 'invalid native observability source'],
-      ['WEB_RUNTIME_URL', 'http://web-runtime:9878', 'WEB_RUNTIME_TOKEN required'],
     ] as const
   ).map(([name, value, refused]) => ({
     name: `${name}=${JSON.stringify(value)}`,

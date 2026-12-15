@@ -2138,7 +2138,7 @@ describe('admin app', () => {
       expect(
         (
           await report({
-            reporter: 'web-runtime',
+            reporter: 'cli-runtime',
             statuses: [{ instanceId: gitlab.id, state: 'fine', credentialVersion: 2 }],
           })
         ).status,
@@ -2146,7 +2146,7 @@ describe('admin app', () => {
       expect(
         (
           await report({
-            reporter: 'web-runtime',
+            reporter: 'cli-runtime',
             statuses: Array.from({ length: 257 }, () => ready.statuses[0]),
           })
         ).status,

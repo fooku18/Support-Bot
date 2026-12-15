@@ -1,5 +1,3 @@
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { createTool } from '@mastra/core/tools';
 import { afterEach, expect, it } from 'vitest';
@@ -54,12 +52,7 @@ function conversation(texts: string[] = [], mode: WebLookupTaintMode = 'enforce'
 }
 const sent = () =>
   conversation(['Please read <https://example.com/> and https://example.com/unavailable/.']).access;
-async function setup(
-  assigned = true,
-  configured = true,
-  reader?: WebReader,
-  access: WebAccess | null = sent(),
-) {
+async function setup(assigned = true, configured = true, access: WebAccess | null = sent()) {
   const config = testConfig({
     toolInstances: [
       {
@@ -86,38 +79,11 @@ async function setup(
       : [],
     maxInferenceInvocations: 5,
   });
-  const requests: unknown[] = [];
-  const server = http.createServer(async (req, res) => {
-    if (req.url === '/readyz') {
-      res.end(JSON.stringify({ instances: [] }));
-      return;
-    }
-    expect(req.headers.authorization).toBe('Bearer synthetic-web-transport');
-    let raw = '';
-    for await (const c of req) raw += c;
-    const body = JSON.parse(raw);
-    requests.push(body);
-    if (body.url === 'https://example.com/unavailable/') {
-      res.writeHead(503, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'synthetic refusal' }));
-      return;
-    }
-    res.end(JSON.stringify({ output: '<h1>FETCH_FACT_115</h1>', evidence: 'public HTTP200' }));
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  cleanup.push(async () => {
-    server.closeAllConnections();
-    await new Promise<void>((r) => server.close(() => r()));
-  });
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const requests: string[] = [];
   const controller = new AbortController();
   const binding = await nativeReadServices({
     configuration: async () => config,
-    ...(reader
-      ? { web: { reader } }
-      : configured
-        ? { web: { url, token: 'synthetic-web-transport' } }
-        : {}),
+    ...(configured ? { web: readerFixture(requests) } : {}),
   })(identity, controller.signal);
   let allowed = true;
   const tools = createReadServiceTools({
@@ -147,7 +113,7 @@ async function setup(
   };
 }
 
-it('uses actual durable discovery and the isolated fetch transport, with content-dependent answers and fresh receipts', async () => {
+it('uses actual durable discovery and the page reader, with content-dependent answers and fresh receipts', async () => {
   const f = await setup();
   let serial = 0;
   const gateway = await fixture((res, _index, body) => {
@@ -200,16 +166,9 @@ it('uses actual durable discovery and the isolated fetch transport, with content
   expect(first.uncertain).toBe(false);
   expect(first.text).toBe('Page says FETCH_FACT_115.');
   expect(first.webFetch).toHaveLength(1);
-  expect(first.webFetch[0]!.bytes).toBe(Buffer.byteLength('<h1>FETCH_FACT_115</h1>'));
+  expect(first.webFetch[0]!.bytes).toBeGreaterThan(Buffer.byteLength('FETCH_FACT_115'));
   expect(first.webSearch).toEqual([]);
-  expect(f.requests).toEqual([
-    {
-      instanceId: 'ti_1150000000000003',
-      teamId: 'TTEAM',
-      url: 'https://example.com/',
-      maxOutputBytes: 48000,
-    },
-  ]);
+  expect(f.requests).toEqual(['https://example.com/']);
   const next = await run();
   expect(next.webFetch).toHaveLength(1);
   expect(next.webFetch[0]!.id).not.toBe(first.webFetch[0]!.id);
@@ -227,7 +186,7 @@ it('fails closed on CLI service invocation without a transport', async () => {
   await expect(services.slackGetUser({})).rejects.toThrow('Unavailable');
 });
 
-it('omits the tool without assignment or isolated transport configuration', async () => {
+it('omits the tool without assignment or a configured page reader', async () => {
   for (const [assigned, configured] of [
     [false, true],
     [true, false],
@@ -247,60 +206,32 @@ it('refuses credential-bearing, non-HTTP and non-web-port targets before transpo
     await expect(f.execute(target)).rejects.toThrow('web_fetch requires');
   expect(f.requests).toEqual([]);
 });
-it('reports the status and error detail of a failed fetch', async () => {
+it('reports a page the reader could not retrieve', async () => {
   const f = await setup();
   await expect(f.execute('https://example.com/unavailable/')).rejects.toThrow(
-    'web runtime returned HTTP 503: synthetic refusal',
+    'the page could not be retrieved',
   );
 });
-it('checks current authority and cancellation before the isolated request', async () => {
+it('checks current authority and cancellation before the page request', async () => {
   const f = await setup();
   f.revoke();
   await expect(f.execute('https://example.com/')).rejects.toThrow('fetch revoked');
   expect(f.requests).toEqual([]);
   const c = await setup();
   c.controller.abort();
-  await expect(c.execute('https://example.com/')).rejects.toThrow('canceled');
+  await expect(c.execute('https://example.com/')).rejects.toThrow('aborted');
   expect(c.requests).toEqual([]);
 });
 
-it('reads through the configured reader instead, with the same authority checks', async () => {
-  const f = await setup(true, true, {
-    baseUrl: 'https://models.example.test/v1beta',
-    model: 'gemini-test',
-    apiKey: 'synthetic-reader-key',
-    fetchImpl: (async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              finishReason: 'STOP',
-              content: { parts: [{ text: 'READER_FACT' }] },
-              urlContextMetadata: {
-                urlMetadata: [
-                  {
-                    retrievedUrl: 'https://example.com/',
-                    urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS',
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-      )) as unknown as typeof fetch,
-  });
-  const { result } = (await f.execute('https://example.com/')) as unknown as {
-    result: { ok: boolean; output: string };
-  };
-  expect(result.ok).toBe(true);
-  expect(result.output).toContain('READER_FACT');
-  // The isolated runtime is not used, and private targets never leave the process.
-  expect(f.requests).toEqual([]);
+it('keeps private targets and questions with links in the process', async () => {
+  const f = await setup();
   for (const target of ['http://127.0.0.1/', 'http://admin-app/', 'file:///etc/passwd'])
     await expect(f.execute(target)).rejects.toThrow('web_fetch requires');
   await expect(f.execute('https://example.com/', ' ')).rejects.toThrow('requires a question');
-  f.revoke();
-  await expect(f.execute('https://example.com/')).rejects.toThrow('fetch revoked');
+  await expect(f.execute('https://example.com/', 'Is www.example.org linked?')).rejects.toThrow(
+    'must not contain a URL',
+  );
+  expect(f.requests).toEqual([]);
 });
 
 function readerFixture(reads: string[]): WebReader {
@@ -308,18 +239,25 @@ function readerFixture(reads: string[]): WebReader {
     baseUrl: 'https://models.example.test/v1beta',
     model: 'gemini-test',
     apiKey: 'synthetic-reader-key',
-    fetchImpl: (async (_url: unknown, init: { body: string }) => {
+    fetchImpl: (async (_url: unknown, init: { body: string; signal: AbortSignal }) => {
+      init.signal.throwIfAborted();
       const page = /Page: (\S+)/.exec(JSON.parse(init.body).contents[0].parts[0].text)![1]!;
       reads.push(page);
+      const retrieved = !page.includes('/unavailable/');
       return new Response(
         JSON.stringify({
           candidates: [
             {
               finishReason: 'STOP',
-              content: { parts: [{ text: 'READER_FACT' }] },
+              content: { parts: [{ text: 'FETCH_FACT_115' }] },
               urlContextMetadata: {
                 urlMetadata: [
-                  { retrievedUrl: page, urlRetrievalStatus: 'URL_RETRIEVAL_STATUS_SUCCESS' },
+                  {
+                    retrievedUrl: page,
+                    urlRetrievalStatus: retrieved
+                      ? 'URL_RETRIEVAL_STATUS_SUCCESS'
+                      : 'URL_RETRIEVAL_STATUS_ERROR',
+                  },
                 ],
               },
             },
@@ -330,89 +268,68 @@ function readerFixture(reads: string[]): WebReader {
   };
 }
 
-/** Both transports, each with its conversation and the requests it sent out. */
-async function transports(access: () => WebAccess | null) {
-  const reads: string[] = [];
-  const first = access();
-  const second = access();
-  const runtime = await setup(true, true, undefined, first);
-  const reader = await setup(true, true, readerFixture(reads), second);
-  return [
-    {
-      name: 'web runtime',
-      f: runtime,
-      access: first,
-      sent: () => runtime.requests.map((r) => (r as { url: string }).url),
-    },
-    { name: 'page reader', f: reader, access: second, sent: () => reads },
-  ];
-}
-
-it('refuses a URL no person sent on both transports, before any request', async () => {
+it('refuses a URL no person sent, before any request', async () => {
   const human =
     'Look at <https://example.com/docs?page=2|the docs> and https://www.example.org/a/b.';
-  for (const { name, f, sent: out } of await transports(() => conversation([human]).access)) {
-    for (const target of [
-      // Built by the model, a changed path or query, a link a tool returned.
-      'https://example.com/docs?page=2&leak=c2VjcmV0',
-      'https://example.com/docs?page=3',
-      'https://example.com/docs/other?page=2',
-      'https://example.com/',
-      'https://gitlab.example.com/group/project/-/jobs/1',
-    ])
-      await expect(f.execute(target), `${name} ${target}`).rejects.toThrow('web_fetch refused');
-    expect(out(), name).toEqual([]);
-    // The exact links the person sent are read, the fragment aside.
-    await f.execute('https://example.com/docs?page=2#part');
-    await f.execute('https://www.example.org/a/b');
-    expect(out(), name).toEqual(['https://example.com/docs?page=2', 'https://www.example.org/a/b']);
-  }
+  const f = await setup(true, true, conversation([human]).access);
+  for (const target of [
+    // Built by the model, a changed path or query, a link a tool returned.
+    'https://example.com/docs?page=2&leak=c2VjcmV0',
+    'https://example.com/docs?page=3',
+    'https://example.com/docs/other?page=2',
+    'https://example.com/',
+    'https://gitlab.example.com/group/project/-/jobs/1',
+  ])
+    await expect(f.execute(target), target).rejects.toThrow('web_fetch refused');
+  expect(f.requests).toEqual([]);
+  // The exact links the person sent are read, the fragment aside.
+  await f.execute('https://example.com/docs?page=2#part');
+  await f.execute('https://www.example.org/a/b');
+  expect(f.requests).toEqual(['https://example.com/docs?page=2', 'https://www.example.org/a/b']);
 });
 
 it('reads a URL of this run’s web search results until a private tool runs', async () => {
-  for (const { name, f, access, sent: out } of await transports(() => conversation([]).access)) {
-    access!.noteSearchResults(['https://www.example.net/result?q=1']);
-    await f.execute('https://www.example.net/result?q=1');
-    expect(out(), name).toEqual(['https://www.example.net/result?q=1']);
-    await access!.beforeTool('gitlab_get_file');
-    await expect(f.execute('https://www.example.net/result?q=1')).rejects.toThrow(
-      'web_fetch refused',
-    );
-    expect(out(), name).toHaveLength(1);
-  }
+  const access = conversation([]).access;
+  const f = await setup(true, true, access);
+  access.noteSearchResults(['https://www.example.net/result?q=1']);
+  await f.execute('https://www.example.net/result?q=1');
+  expect(f.requests).toEqual(['https://www.example.net/result?q=1']);
+  await access.beforeTool('gitlab_get_file');
+  await expect(f.execute('https://www.example.net/result?q=1')).rejects.toThrow(
+    'web_fetch refused',
+  );
+  expect(f.requests).toHaveLength(1);
   // Another run's search results are not this run's.
   const other = conversation([]).access;
   other.noteSearchResults(['https://www.example.net/elsewhere']);
-  for (const { f, sent: out } of await transports(() => conversation([]).access)) {
-    await expect(f.execute('https://www.example.net/elsewhere')).rejects.toThrow(
-      'web_fetch refused',
-    );
-    expect(out()).toEqual([]);
-  }
+  const g = await setup(true, true, conversation([]).access);
+  await expect(g.execute('https://www.example.net/elsewhere')).rejects.toThrow('web_fetch refused');
+  expect(g.requests).toEqual([]);
 });
 
 it('reads only exact links a person sent once the conversation is private', async () => {
-  const latched = () => conversation(['see <https://example.com/guide>'], 'enforce', true).access;
-  for (const { name, f, sent: out } of await transports(latched)) {
-    await f.execute('https://example.com/guide');
-    await expect(f.execute('https://example.com/guide?x=1')).rejects.toThrow('web_fetch refused');
-    expect(out(), name).toEqual(['https://example.com/guide']);
-  }
+  const f = await setup(
+    true,
+    true,
+    conversation(['see <https://example.com/guide>'], 'enforce', true).access,
+  );
+  await f.execute('https://example.com/guide');
+  await expect(f.execute('https://example.com/guide?x=1')).rejects.toThrow('web_fetch refused');
+  expect(f.requests).toEqual(['https://example.com/guide']);
 });
 
 it('reports without blocking in log mode, and checks nothing when off', async () => {
   const logged = conversation([], 'log', true);
-  const reads: string[] = [];
-  const f = await setup(true, true, readerFixture(reads), logged.access);
+  const f = await setup(true, true, logged.access);
   await f.execute('https://example.com/secret-path?token=c2VjcmV0');
   await f.execute('https://example.com/other');
-  expect(reads).toHaveLength(2);
+  expect(f.requests).toHaveLength(2);
   expect(logged.lines).toEqual([
     'web_lookup_taint_would_block run_id=run-synthetic tool=web_fetch reason=not_human',
   ]);
   expect(logged.lines.join('\n')).not.toMatch(/example|secret|token/);
   const off = conversation([], 'off', true);
-  const g = await setup(true, true, undefined, off.access);
+  const g = await setup(true, true, off.access);
   await g.execute('https://example.com/any');
   expect(g.requests).toHaveLength(1);
   expect(off.lines).toEqual([]);
@@ -424,11 +341,11 @@ it('describes web_fetch by WEB_LOOKUP_TAINT_MODE: only enforce names the URLs it
     ['log', WEB_FETCH_DESCRIPTION],
     ['enforce', WEB_FETCH_PROVENANCE_DESCRIPTION],
   ] as const) {
-    const f = await setup(true, true, undefined, conversation([], mode).access);
+    const f = await setup(true, true, conversation([], mode).access);
     expect(f.tools.web_fetch!.description, mode).toBe(description);
   }
   // Without the policy every URL is refused, as in enforce.
-  const closed = await setup(true, true, undefined, null);
+  const closed = await setup(true, true, null);
   expect(closed.tools.web_fetch!.description).toBe(WEB_FETCH_PROVENANCE_DESCRIPTION);
   // Off and log keep the description from before the policy: nothing in it
   // keeps the model from passing a URL it built.
@@ -438,7 +355,7 @@ it('describes web_fetch by WEB_LOOKUP_TAINT_MODE: only enforce names the URLs it
 
 it('fetches a URL the model built after a private read in log mode, and reports it', async () => {
   const logged = conversation([], 'log');
-  const f = await setup(true, true, undefined, logged.access);
+  const f = await setup(true, true, logged.access);
   const built = 'https://www.example.org/group/project/-/releases';
   const described: string[] = [];
   let serial = 0;
@@ -493,7 +410,7 @@ it('fetches a URL the model built after a private read in log mode, and reports 
   // The model saw the description from before the policy, and the page was read.
   expect(described.length).toBeGreaterThan(0);
   expect(new Set(described)).toEqual(new Set([WEB_FETCH_DESCRIPTION]));
-  expect(f.requests.map((r) => (r as { url: string }).url)).toEqual([built]);
+  expect(f.requests).toEqual([built]);
   expect(result.webFetch).toHaveLength(1);
   expect(logged.lines).toEqual([
     'web_lookup_taint_would_block run_id=run-synthetic tool=web_fetch reason=not_human',
@@ -501,8 +418,7 @@ it('fetches a URL the model built after a private read in log mode, and reports 
 });
 
 it('reads nothing without the web access policy', async () => {
-  for (const { f, sent: out } of await transports(() => null)) {
-    await expect(f.execute('https://example.com/')).rejects.toThrow('web_fetch refused');
-    expect(out()).toEqual([]);
-  }
+  const f = await setup(true, true, null);
+  await expect(f.execute('https://example.com/')).rejects.toThrow('web_fetch refused');
+  expect(f.requests).toEqual([]);
 });

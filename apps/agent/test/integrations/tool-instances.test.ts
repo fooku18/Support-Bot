@@ -249,8 +249,8 @@ describe('ToolInstanceSync', () => {
     const unconfigured = new ToolInstanceSync({
       adminUrl: ' ',
       adminToken: ADMIN_TOKEN,
-      caller: 'web-runtime',
-      kinds: ['webFetch'],
+      caller: 'cli-runtime',
+      kinds: ['gitlab'],
       fetchImpl: idle.fetchImpl,
     });
     expect(unconfigured.configured).toBe(false);
