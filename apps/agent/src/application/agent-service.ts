@@ -1825,6 +1825,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             if (
               !mention &&
               !followupId(r.accepted.eventId) &&
+              !fixRunSlug(r.accepted.eventId) &&
               !(await latestStop(lock, r.task_key))?.open
             ) {
               await recordAction(

@@ -3587,6 +3587,22 @@ try {
         client.release();
       }
     });
+    await check('ci-fix-stopped-at-its-limit-leaves-no-outstanding-stop', async () => {
+      const input = {
+        ...makeInput('Fix the failing job.', '1794740050.100243', 'fix-length'),
+        eventId: 'ci-fix:group__app:102',
+      };
+      truncateNext = true;
+      const h = await service.start(input);
+      const stopped = (await service.result(h.runId, 'UOWNER', h.owner)) as { cause?: string };
+      assert.equal(stopped.cause, 'length');
+      const { rows } = await pool.query(
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND (action LIKE 'outstanding:%' OR action='stopped:no-answer')",
+        [h.runId],
+      );
+      assert.deepEqual(rows, [{ action: 'stopped:no-answer' }]);
+      return { runId: h.runId };
+    });
     await check(
       'stop-cancels-the-lock-holder-and-reconciles-a-pending-first-publication',
       async () => {

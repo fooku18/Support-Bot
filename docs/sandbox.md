@@ -1388,7 +1388,9 @@ too; a question that was cancelled or withdrawn with the failure notice
 publishing a new commit ends the watch unless it qualifies for a settings
 retry; its publication without one says so. If the second retry also records
 a transient settings refusal and publishes nothing, the watch ends with
-`config-unavailable` and asks a person to take over. When the watch ends while its fix run still
+`config-unavailable` and asks a person to take over. A fix run that stops
+without an answer leaves no outstanding stop: a person's `retry` can't run
+it again. When the watch ends while its fix run still
 holds a question (for example at its expiry), the question is withdrawn:
 it could not be answered without the watch. The report says so, and the
 next message in the thread starts a new request. Only that watch's fix run
