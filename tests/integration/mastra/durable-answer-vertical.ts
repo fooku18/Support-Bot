@@ -818,8 +818,11 @@ const peer = http.createServer(async (req, res) => {
   } else if (phase === 'followups') {
     const tools = (body.tools ?? []).map((t: any) => t.name);
     followupTools.push(tools.includes('schedule_followup'));
-    const fact = prompt.match(/FOLLOWUP_FACT_[0-9]/)?.[0];
-    if (prompt.includes('Scheduled follow-up')) {
+    const fact = prompt.match(/FOLLOWUP_FACT_[0-9]+/)?.[0];
+    if (prompt.includes('Scheduled follow-up') && fact === 'FOLLOWUP_FACT_11') {
+      content = [];
+      reason = 'max_tokens';
+    } else if (prompt.includes('Scheduled follow-up')) {
       const mention = prompt.match(/the requester (<@[UW][A-Z0-9]+>)/)?.[1] ?? 'NO_REQUESTER';
       content = [{ type: 'text', text: `FOLLOWUP_DONE ${fact} ${mention}` }];
     } else if (!prompt.includes('tool_result')) {
@@ -990,6 +993,7 @@ let budgetRefuseFrom: number | null = null;
 let budgetCalls = 0;
 /** The followups phase's workspace budget is used up. */
 let followupBudgetSpent = false;
+const followupStore = `${root}/followup-store`;
 const originalRequests = new Map<string, string>();
 // The mcp phases run Code Mode scripts: through the real worker, over its
 // WebSocket, as in the stack (the driver starts these phases with
@@ -1127,6 +1131,12 @@ const serviceOptions: Parameters<typeof createNativeAgentService>[0] = {
   ...(phase === 'inspect-interrupted' ? { send: nativeAgentSender(slack) } : {}),
   ...(phase === 'followups'
     ? {
+        coding: {
+          version: 'followup-fixture',
+          publish: false,
+          storageDir: followupStore,
+          prepare: async () => undefined,
+        },
         followups: true as const,
         followupPassMs: 200,
         messages: {
@@ -3156,6 +3166,126 @@ try {
         readOnly: true,
       });
       return { followup: scheduled[0].id };
+    });
+    await check('coding-thread-followup-waits-for-a-continuation-and-runs-read-only', async () => {
+      const input = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_10',
+        '1794740050.100240',
+        'coding-followup',
+      );
+      const taskKey = buildTaskKey(input);
+      const h = await service.start(input);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      const [scheduled] = (
+        await pool.query('SELECT id FROM native_agents.followups WHERE task_key=$1', [taskKey])
+      ).rows;
+      const state = async () =>
+        (await pool.query('SELECT state FROM native_agents.followups WHERE id=$1', [scheduled.id]))
+          .rows[0].state;
+      await pool.query(
+        "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'plan-handoff','UOWNER'),($1,'preempted','UOWNER')",
+        [h.runId],
+      );
+      recordPlanConfirmation(
+        workspacePaths(followupStore, createHash('sha256').update(taskKey).digest('hex')),
+        {
+          runId: h.runId,
+          confirmedBy: 'UOWNER',
+          confirmedAtMs: Date.now(),
+          via: 'reply',
+          planSha256: '0'.repeat(64),
+        },
+      );
+      phaseAssignments = true;
+      try {
+        const answers = () =>
+          followupSends.filter((text) => text.includes('FOLLOWUP_DONE FOLLOWUP_FACT_10'));
+        await pool.query('UPDATE native_agents.followups SET due_at=now() WHERE id=$1', [
+          scheduled.id,
+        ]);
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        assert.equal(await state(), 'pending', 'a follow-up took the thread from a continuation');
+        assert.equal(answers().length, 0);
+        assert.equal((await service.thread(input)).owner, h.owner);
+        await pool.query(
+          "INSERT INTO native_agents.actions(run_id,action,actor) VALUES($1,'continuation-refused','UOWNER')",
+          [h.runId],
+        );
+        const deadline = Date.now() + 60_000;
+        while (answers().length === 0) {
+          assert(Date.now() < deadline, 'the coding thread’s follow-up never fired');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.equal(await state(), 'fired');
+        const fired = (
+          await pool.query(
+            'SELECT accepted FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+            [taskKey, `followup:${scheduled.id}`],
+          )
+        ).rows[0].accepted;
+        assert.partialDeepStrictEqual(fired, { phase: 'coding', readOnly: true });
+        const offered = followupTools.length;
+        const next = await service.start({
+          ...input,
+          eventId: input.eventId + '-next',
+          messageTs: (Date.now() / 1000 + 1).toFixed(6),
+        });
+        await service.result(next.runId, 'UOWNER', next.owner);
+        assert.equal(followupTools[offered], true, 'a coding run offers schedule_followup');
+        const nextRequest = (
+          await pool.query('SELECT accepted FROM native_agents.requests WHERE run_id=$1', [
+            next.runId,
+          ])
+        ).rows[0].accepted;
+        assert.equal(nextRequest.phase, 'coding');
+        assert.notEqual(nextRequest.readOnly, true);
+        return { followup: scheduled.id };
+      } finally {
+        phaseAssignments = false;
+        await pool.query(
+          "UPDATE native_agents.followups SET state='cancelled' WHERE task_key=$1 AND state='pending'",
+          [taskKey],
+        );
+      }
+    });
+    await check('followup-stopped-at-its-limit-leaves-no-outstanding-stop', async () => {
+      const input = makeInput(
+        'SCHEDULE_FOLLOWUP FOLLOWUP_FACT_11',
+        '1794740050.100242',
+        'followup-length',
+      );
+      const taskKey = buildTaskKey(input);
+      const h = await service.start(input);
+      await service.result(h.runId, 'UOWNER', h.owner);
+      assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
+      const [scheduled] = (
+        await pool.query('SELECT id FROM native_agents.followups WHERE task_key=$1', [taskKey])
+      ).rows;
+      await pool.query('UPDATE native_agents.followups SET due_at=now() WHERE id=$1', [
+        scheduled.id,
+      ]);
+      const run = async () =>
+        (
+          await pool.query(
+            `SELECT r.run_id FROM native_agents.requests r
+               JOIN native_agents.deliveries d ON d.run_id=r.run_id AND d.outcome='delivered'
+              WHERE r.task_key=$1 AND r.event_id=$2`,
+            [taskKey, `followup:${scheduled.id}`],
+          )
+        ).rows[0]?.run_id as string | undefined;
+      const deadline = Date.now() + 60_000;
+      while (!(await run())) {
+        assert(Date.now() < deadline, 'the follow-up never presented its stopped answer');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const runId = (await run())!;
+      const { rows } = await pool.query(
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND (action LIKE 'outstanding:%' OR action='stopped:no-answer')",
+        [runId],
+      );
+      assert.deepEqual(rows, [{ action: 'stopped:no-answer' }]);
+      return { runId };
     });
   } else if (phase === 'boundary-busy') {
     await check('read-only-length-stop-survives-status-turns-and-retries-once', async () => {
