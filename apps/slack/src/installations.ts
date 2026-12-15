@@ -20,7 +20,11 @@ import type { Dispatcher } from 'undici';
 import type { BotIdentity } from './intake.js';
 import type { StageLogger } from './logger.js';
 import { createSlackClient, type SlackDeps } from './slackclient.js';
-import type { TrustedBotSender } from './generated/trusted-bot-sender.js';
+import type { TrustedBotSender } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
+import {
+  parseCoordinatorAdminDocument,
+  type CoordinatorAdminDocument,
+} from '../../agent/src/contracts/admin-document.js';
 
 /** A paired, verified workspace: its bot identity and Slack client. */
 export interface Installation {
@@ -57,14 +61,7 @@ export interface InstallationRegistryOptions {
   now?: () => number;
 }
 
-interface DocumentInstallation {
-  teamId: string;
-  botUserId: string;
-  botId: string;
-  trustedBotSenders: { botId: string; channelIds: string[]; allChannels?: true }[];
-  /** Last OAuth install: a reinstall (possibly a new bot token) re-keys the team. */
-  installedAt: number | null;
-}
+type DocumentInstallation = CoordinatorAdminDocument['installations'][number];
 
 interface ConfigDocument {
   version: number;
@@ -72,11 +69,6 @@ interface ConfigDocument {
   installations: DocumentInstallation[];
   newThreads: Set<string>;
 }
-
-const TEAM_ID = /^T[A-Z0-9]+$/;
-const USER_ID = /^[UW][A-Z0-9]+$/;
-const BOT_ID = /^B[A-Z0-9]+$/;
-const CHANNEL_ID = /^[CG][A-Z0-9]+$/;
 
 /** No successful sync for this long (at least 60 s, at least 3 poll intervals) fails readiness. */
 export function adminStaleAfterMs(pollIntervalMs: number): number {
@@ -214,13 +206,10 @@ export class InstallationRegistry implements InstallationLookup {
     if (response.status !== 200) {
       throw new AdminRequestError(`config request answered HTTP ${response.status}`);
     }
-    let document: ConfigDocument | null;
+    let document: ConfigDocument;
     try {
       document = parseDocument(await response.json());
     } catch {
-      document = null;
-    }
-    if (document === null) {
       throw new AdminRequestError('config document is malformed');
     }
     this.apply(document);
@@ -283,23 +272,14 @@ export class InstallationRegistry implements InstallationLookup {
   }
 
   private updateSender(entry: DocumentInstallation, installation: Installation): void {
-    try {
-      const identity = buildIdentity(entry);
-      this.ready.set(entry.teamId, {
-        installation: { identity, slack: installation.slack },
-        key: identityKey(entry),
-      });
-      this.options.log.info(
-        `installation updated team=${entry.teamId} trusted_bot_senders=${identity.trustedBotSenders.map((sender) => sender.botId).join(',') || 'none'} config_version=${this.version ?? 'n/a'}`,
-      );
-    } catch (err) {
-      this.ready.delete(entry.teamId);
-      this.failed.set(entry.teamId, {
-        key: identityKey(entry),
-        retryAt: this.now() + (this.options.setupRetryMs ?? 30_000),
-      });
-      this.options.log.error(`installation unusable team=${entry.teamId}: ${summary(err)}`);
-    }
+    const identity = buildIdentity(entry);
+    this.ready.set(entry.teamId, {
+      installation: { identity, slack: installation.slack },
+      key: identityKey(entry),
+    });
+    this.options.log.info(
+      `installation updated team=${entry.teamId} trusted_bot_senders=${identity.trustedBotSenders.map((sender) => sender.botId).join(',') || 'none'} config_version=${this.version ?? 'n/a'}`,
+    );
   }
 
   private startSetup(entry: DocumentInstallation, key: string): void {
@@ -408,23 +388,16 @@ export class AdminRequestError extends Error {
 }
 
 function buildIdentity(entry: DocumentInstallation): BotIdentity {
-  const identity: BotIdentity = {
+  return {
     teamId: entry.teamId,
     installationId: entry.botUserId,
     botUserId: entry.botUserId,
     botId: entry.botId,
-    trustedBotSenders: [],
+    trustedBotSenders: entry.trustedBotSenders.map((sender) => ({
+      teamId: entry.teamId,
+      ...sender,
+    })),
   };
-  for (const listed of entry.trustedBotSenders) {
-    const sender: TrustedBotSender = { teamId: entry.teamId, ...listed };
-    // The admin service checks this too; the application must never be
-    // able to trigger itself.
-    if (sender.botId === identity.botId) {
-      throw new InstallationSetupError('a trusted bot sender is the application itself');
-    }
-    identity.trustedBotSenders.push(sender);
-  }
-  return identity;
 }
 
 function identityKey(entry: DocumentInstallation): string {
@@ -443,78 +416,19 @@ function sameSenders(current: TrustedBotSender[], entry: DocumentInstallation): 
   );
 }
 
-/** Strict shape check; any malformed entry rejects the whole document (fail closed). */
-function parseDocument(raw: unknown): ConfigDocument | null {
-  const body = (raw ?? {}) as Record<string, unknown>;
-  if (
-    typeof body.version !== 'number' ||
-    !Number.isInteger(body.version) ||
-    typeof body.hash !== 'string' ||
-    body.hash.length === 0 ||
-    !Array.isArray(body.installations)
-  ) {
-    return null;
-  }
-  const installations: DocumentInstallation[] = [];
-  const teams = new Set<string>();
-  for (const item of body.installations as unknown[]) {
-    const row = (item ?? {}) as Record<string, unknown>;
-    const senders = row.trustedBotSenders as unknown;
-    if (
-      typeof row.teamId !== 'string' ||
-      !TEAM_ID.test(row.teamId) ||
-      teams.has(row.teamId) ||
-      typeof row.botUserId !== 'string' ||
-      !USER_ID.test(row.botUserId) ||
-      typeof row.botId !== 'string' ||
-      !BOT_ID.test(row.botId) ||
-      (row.installedAt !== undefined &&
-        row.installedAt !== null &&
-        !Number.isSafeInteger(row.installedAt)) ||
-      !Array.isArray(senders)
-    ) {
-      return null;
-    }
-    const trustedBotSenders: DocumentInstallation['trustedBotSenders'] = [];
-    for (const item of senders as unknown[]) {
-      const sender = (item ?? {}) as Record<string, unknown>;
-      const allChannels = sender.allChannels === true;
-      if (
-        typeof sender.botId !== 'string' ||
-        !BOT_ID.test(sender.botId) ||
-        !Array.isArray(sender.channelIds) ||
-        !(sender.allChannels === undefined || allChannels) ||
-        (allChannels ? sender.channelIds.length !== 0 : sender.channelIds.length === 0) ||
-        !sender.channelIds.every((id) => typeof id === 'string' && CHANNEL_ID.test(id))
-      ) {
-        return null;
-      }
-      trustedBotSenders.push({
-        botId: sender.botId,
-        channelIds: [...(sender.channelIds as string[])],
-        ...(allChannels ? { allChannels: true } : {}),
-      });
-    }
-    teams.add(row.teamId);
-    installations.push({
-      teamId: row.teamId,
-      botUserId: row.botUserId,
-      botId: row.botId,
-      trustedBotSenders,
-      installedAt: typeof row.installedAt === 'number' ? row.installedAt : null,
-    });
-  }
-  const newThreads = new Set<string>();
-  for (const item of Array.isArray(body.toolAssignments) ? body.toolAssignments : []) {
-    const row = (item ?? {}) as Record<string, unknown>;
-    if (
-      row.newThreads === true &&
-      typeof row.teamId === 'string' &&
-      typeof row.channelId === 'string'
-    )
-      newThreads.add(`${row.teamId}/${row.channelId}`);
-  }
-  return { version: body.version, hash: body.hash, installations, newThreads };
+/** The agent's strict parser; any malformed entry rejects the whole document (fail closed). */
+function parseDocument(raw: unknown): ConfigDocument {
+  const { document } = parseCoordinatorAdminDocument(raw);
+  return {
+    version: document.version,
+    hash: document.hash,
+    installations: document.installations,
+    newThreads: new Set(
+      document.toolAssignments
+        .filter((row) => row.newThreads)
+        .map((row) => `${row.teamId}/${row.channelId}`),
+    ),
+  };
 }
 
 function safeId(value: string | undefined): string {

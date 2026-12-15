@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
-import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
+import { parseCoordinatorAdminDocument } from '../../src/contracts/admin-document.js';
 import { rehash } from '../config-fixture.js';
 
 function document(planning = true) {
@@ -153,6 +153,9 @@ it('refuses malformed or omitted sections even when their document hash is recom
     (v) => {
       v.authorizationPolicy.defaults = { decision: 'allow' };
     },
+    (v) => {
+      v.installations[0]!.botUserId = `U${'A'.repeat(32)}`;
+    },
   ];
   for (const mutate of mutations) {
     const source = document();
@@ -161,6 +164,25 @@ it('refuses malformed or omitted sections even when their document hash is recom
       'Invalid coordinator admin document',
     );
   }
+});
+
+it('accepts IDs up to 32 characters and documents up to 1 MiB', () => {
+  const longest = document();
+  longest.installations[0]!.botUserId = `U${'A'.repeat(31)}`;
+  expect(parseCoordinatorAdminDocument(rehash(longest)).document.installations[0]!.botUserId).toBe(
+    longest.installations[0]!.botUserId,
+  );
+  const sized = (teamName: string) => {
+    const source = document();
+    const spare = source.installations[0]!;
+    for (let i = 0; i < 1100; i++)
+      source.installations.push({ ...spare, teamId: `TX${i}`, teamName, trustedBotSenders: [] });
+    return rehash(source);
+  };
+  expect(parseCoordinatorAdminDocument(sized('n')).document.installations).toHaveLength(1101);
+  expect(() => parseCoordinatorAdminDocument(sized('n'.repeat(1000)))).toThrow(
+    'Invalid coordinator admin document',
+  );
 });
 
 it('rejects stale hashes, unsupported top-level fields and duplicate or foreign channel identities', () => {

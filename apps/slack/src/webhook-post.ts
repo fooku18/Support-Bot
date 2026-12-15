@@ -1,4 +1,4 @@
-import { SLACK_MARKDOWN_CHARS } from './generated/long-answer.js';
+import { SLACK_MARKDOWN_CHARS } from '../../agent/src/domain/delivery/long-answer.js';
 import { mrkdwnEscape as mrkdwn, postMessage, type SlackDeps } from './slackclient.js';
 
 const BROADCASTS =

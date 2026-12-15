@@ -116,7 +116,7 @@ describe('native package ownership', () => {
     ).toEqual(['node_modules/@mastra/isolated-vm', 'node_modules/isolated-vm']);
   });
 
-  it('packages the Code Mode worker alone with isolated-vm and without agent code', async () => {
+  it('packages the Code Mode worker alone with isolated-vm and only the model catalog of the agent', async () => {
     const meta = await graph(['apps/code-mode/src/main.ts', 'apps/code-mode/src/config-check.ts']);
     const owner = read('apps/code-mode/package.json');
     // @mastra/core is the transport's peer dependency, installed with it.
@@ -134,8 +134,8 @@ describe('native package ownership', () => {
         .filter((f) => !f.startsWith('apps/code-mode/src/'))
         .sort(),
     ).toEqual([
+      'apps/agent/src/contracts/model-catalog.ts',
       'apps/tool-runtime/src/forbidden-env.ts',
-      'apps/tool-runtime/src/generated/model-catalog.ts',
     ]);
   });
 

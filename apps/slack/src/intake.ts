@@ -1,7 +1,10 @@
-import { flattenMessageContent } from './generated/slack-message-content.js';
-import type { IntakeRequest } from './generated/protocol.js';
-import { matchesTrustedBotSender, type TrustedBotSender } from './generated/trusted-bot-sender.js';
-import { buildTaskKey } from './taskkey.js';
+import { flattenMessageContent } from '../../agent/src/contracts/slack-message-content.js';
+import type { IntakeRequest } from '../../agent/src/contracts/dto.js';
+import {
+  matchesTrustedBotSender,
+  type TrustedBotSender,
+} from '../../agent/src/domain/authorization/trusted-bot-sender.js';
+import { buildTaskKey } from '../../agent/src/contracts/task-key.js';
 
 /**
  * The subset of the Slack `app_mention` event this handler needs.

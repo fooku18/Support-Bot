@@ -1,5 +1,5 @@
 import type { Installation } from './installations.js';
-import { matchesTrustedBotSender } from './generated/trusted-bot-sender.js';
+import { matchesTrustedBotSender } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 
 /** Installation-scoped roster lookup. Slack includes guests and Connect users.
  * Do not compare the actor's home team with the installing workspace.

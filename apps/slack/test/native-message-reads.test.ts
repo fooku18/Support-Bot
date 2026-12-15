@@ -4,7 +4,7 @@ import {
   parseSlackMessageLink,
   SLACK_READ_BYTES,
   SLACK_READ_MESSAGES,
-} from '../src/generated/slack-messages.js';
+} from '../../agent/src/contracts/slack-messages.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
 vi.mock('../src/receiver.js', async (original) => ({

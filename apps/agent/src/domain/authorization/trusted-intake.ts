@@ -1,6 +1,6 @@
 import type { AcceptedRequestDto } from '../../contracts/dto.js';
 import { matchesTrustedBotSender } from './trusted-bot-sender.js';
-import type { CoordinatorAdminDocument } from '../../application/configuration/admin-document.js';
+import type { CoordinatorAdminDocument } from '../../contracts/admin-document.js';
 
 /** Current trust is a grant, never a rewrite of the historical accepted author.
  * Use this at both admission and every authorization derived from retained input.

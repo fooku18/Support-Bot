@@ -1,6 +1,6 @@
 import type { SlackDeps } from './slackclient.js';
 import { fileDescriptors } from './file-descriptors.js';
-import type { SlackFileDescriptorDto } from './generated/protocol.js';
+import type { SlackFileDescriptorDto } from '../../agent/src/contracts/dto.js';
 
 /** Resolve a private URL only after current thread membership and uploader checks. */
 export async function authorizedFileUrl(

@@ -4,8 +4,8 @@ import {
   longAnswerNotice,
   SLACK_MARKDOWN_CHARS,
   splitLongAnswer,
-} from '../src/generated/long-answer.js';
-import { buildTaskKey } from '../src/taskkey.js';
+} from '../../agent/src/domain/delivery/long-answer.js';
+import { buildTaskKey } from '../../agent/src/contracts/task-key.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown, transfers: 0 }));
 vi.mock('../src/receiver.js', async (original) => ({

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { SlackFileDescriptorDto } from './generated/protocol.js';
-import { parseFileDescriptors } from './generated/file-inputs.js';
-import { isNativeTextType } from './generated/native-inputs.js';
+import type { SlackFileDescriptorDto } from '../../agent/src/contracts/dto.js';
+import { parseFileDescriptors } from '../../agent/src/domain/files/file-inputs.js';
+import { isNativeTextType } from '../../agent/src/domain/files/native-inputs.js';
 
 /** Slack represents directly uploaded editable text files as snippets. */
 export function isSlackStoredFile(file: {

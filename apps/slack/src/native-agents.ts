@@ -1,8 +1,14 @@
 import { decideMention, type BotIdentity, type MentionEvent } from './intake.js';
 import { postMessage, type QuestionChoices, type SlackDeps } from './slackclient.js';
 import { fileDescriptors } from './file-descriptors.js';
-import { longAnswerMessage, type AnswerFileReceipt } from './generated/long-answer.js';
-import { botUserMention, flattenMessageContent } from './generated/slack-message-content.js';
+import {
+  longAnswerMessage,
+  type AnswerFileReceipt,
+} from '../../agent/src/domain/delivery/long-answer.js';
+import {
+  botUserMention,
+  flattenMessageContent,
+} from '../../agent/src/contracts/slack-message-content.js';
 
 const PROFILE_LOOKUP_MS = 2000;
 

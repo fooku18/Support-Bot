@@ -1,4 +1,4 @@
-import { isRequesterId } from './generated/trusted-bot-sender.js';
+import { isRequesterId } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 import { requesterOf } from './intake.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -8,14 +8,14 @@ import { fetchRepliesPage } from './slackclient.js';
 import { fileDescriptors } from './file-descriptors.js';
 import { authorizedFileUrl } from './file-authority.js';
 import { assertPrivateWorkspaceChannel, slackFileUrl } from './file-upload.js';
-import { buildTaskKey } from './taskkey.js';
+import { buildTaskKey } from '../../agent/src/contracts/task-key.js';
 import {
   nativeInputFiles,
   NATIVE_INPUT_BYTES,
   NATIVE_INPUT_COUNT,
   type NativeInputIdentity,
   type NativeInputReceipt,
-} from './generated/native-inputs.js';
+} from '../../agent/src/domain/files/native-inputs.js';
 
 /** Private adapter byte boundary. All URLs and installation credentials stay in
  * this process. Mount alongside the native transport, never the legacy file API. */

@@ -1,4 +1,8 @@
-import { normalizeStepTitle, type RunChecklist, type RunStep } from './generated/run-status.js';
+import {
+  normalizeStepTitle,
+  type RunChecklist,
+  type RunStep,
+} from '../../agent/src/contracts/run-status.js';
 import { RUN_STATUS_TYPE, type SlackDeps } from './slackclient.js';
 
 export const RUN_STATUS_CHARS = 120;

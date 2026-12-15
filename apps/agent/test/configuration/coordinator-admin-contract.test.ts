@@ -10,7 +10,7 @@ import {
   evaluateAuthorization,
   parseAuthorizationPolicy,
 } from '../../src/domain/authorization/policy.js';
-import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
+import { parseCoordinatorAdminDocument } from '../../src/contracts/admin-document.js';
 import { createAdminConfigSync } from '../../src/application/configuration/admin-sync.js';
 import { rehash } from '../config-fixture.js';
 

@@ -3,7 +3,7 @@ import { InMemoryStore } from '@mastra/core/storage';
 import { compileDocument, type SkillRow } from '../../../admin/src/compile.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
 import { skillsEligible } from '../../src/application/agent-authority.js';
-import { parseCoordinatorAdminDocument } from '../../src/application/configuration/admin-document.js';
+import { parseCoordinatorAdminDocument } from '../../src/contracts/admin-document.js';
 import {
   coordinatorRunConfiguration,
   deriveCoordinatorConfig,

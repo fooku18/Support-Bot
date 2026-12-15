@@ -33,6 +33,8 @@ FROM node-build AS adapter-build
 RUN --mount=type=cache,target=/root/.npm npm ci --workspace @support-agent/slack --include-workspace-root=false --ignore-scripts --no-audit --no-fund
 COPY apps/slack/tsconfig.json ./apps/slack/
 COPY apps/slack/src ./apps/slack/src
+COPY apps/agent/src ./apps/agent/src
+COPY apps/agent/tsconfig.json ./apps/agent/
 COPY apps/slack/scripts ./apps/slack/scripts
 RUN npm run build --workspace @support-agent/slack
 
@@ -186,7 +188,7 @@ COPY apps/code-mode/scripts ./apps/code-mode/scripts
 COPY apps/code-mode/src ./apps/code-mode/src
 # The startup guard refuses the credential names the CLI runtime refuses.
 COPY apps/tool-runtime/src/forbidden-env.ts ./apps/tool-runtime/src/forbidden-env.ts
-COPY apps/tool-runtime/src/generated/model-catalog.ts ./apps/tool-runtime/src/generated/model-catalog.ts
+COPY apps/agent/src/contracts/model-catalog.ts ./apps/agent/src/contracts/model-catalog.ts
 RUN npm run build --workspace @support-agent/code-mode
 
 FROM workspace-manifests AS code-mode-deps

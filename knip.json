@@ -3,7 +3,6 @@
   "ignoreExportsUsedInFile": true,
   "ignore": [
     "apps/*/src/generated/**",
-    "apps/slack/src/taskkey.ts",
     "deploy/lib/model-catalog.mjs",
     "tests/fixtures/repository/**"
   ],

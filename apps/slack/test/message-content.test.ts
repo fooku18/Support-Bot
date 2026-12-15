@@ -5,7 +5,7 @@ import {
   MAX_MESSAGE_CONTENT_BYTES,
   MAX_OWN_ANSWER_BYTES,
   TRUNCATED_MARKER,
-} from '../src/generated/slack-message-content.js';
+} from '../../agent/src/contracts/slack-message-content.js';
 
 describe('flattenMessageContent', () => {
   it('flattens an Opsgenie-style alert: short text plus attachment fields', () => {

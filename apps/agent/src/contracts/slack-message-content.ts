@@ -1,8 +1,7 @@
 /**
  * Flattens one Slack message into the plain text the model reads. Shared
  * source: the adapter's thread context and the runner's Slack
- * message search read the same mirror, generated into each package's
- * `src/generated/slack-message-content.ts` by `npm run generate:protocol`.
+ * message search import this module.
  *
  * Alert and integration bots (Opsgenie, Datadog, GitLab, n8n, …) put their
  * payload into `attachments` and `blocks`; Slack's `text` is empty or a short

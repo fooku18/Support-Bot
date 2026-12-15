@@ -3,17 +3,6 @@
 export { TaskKeyError, buildTaskKey, compareTs, displayTaskId, parseTaskKey } from './task-key.js';
 
 /**
- * Version of the agent's service contract (dto.ts plus the types in this
- * file). The Slack adapter vendors it into `src/generated/protocol.ts` via
- * `npm run generate:protocol`; its `--check` mode fails when the generated
- * mirrors drift. Bump together with any incompatible DTO change and
- * regenerate.
- *
- * @public
- */
-export const PROTOCOL_VERSION = 30;
-
-/**
  * Upper bound of an admin channel system prompt in UTF-16 code units; same
  * bound as the admin service (`apps/admin/src/prompts.ts`).
  */

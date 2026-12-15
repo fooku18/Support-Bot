@@ -1,8 +1,8 @@
 /**
- * Shared run-status checklist wire contract, mirrored verbatim to
- * `apps/slack/src/generated/run-status.ts` via `npm run generate:protocol`.
+ * Shared run-status checklist wire contract, imported by the Slack adapter.
  *
- * This module must stay dependency-free: it is copied verbatim.
+ * This module must stay dependency-free: the adapter image installs none of
+ * the agent's packages.
  */
 
 export const RUN_STEP_STATUSES = ['pending', 'in_progress', 'done', 'skipped', 'failed'] as const;

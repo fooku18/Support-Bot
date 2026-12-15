@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { testInstallation } from './helpers/installations.js';
-import { buildTaskKey } from '../src/taskkey.js';
+import { buildTaskKey } from '../../agent/src/contracts/task-key.js';
 
 const fixtures = vi.hoisted(() => ({ installation: undefined as unknown }));
 vi.mock('../src/receiver.js', async (original) => ({

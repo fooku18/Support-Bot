@@ -7,7 +7,10 @@ import {
   SlackPostError,
   type ReplyPage,
 } from './slackclient.js';
-import { flattenMessageContent, flattenOwnAnswer } from './generated/slack-message-content.js';
+import {
+  flattenMessageContent,
+  flattenOwnAnswer,
+} from '../../agent/src/contracts/slack-message-content.js';
 import {
   SLACK_CHANNEL_HOURS,
   SLACK_CHANNEL_MAX_HOURS,
@@ -28,7 +31,7 @@ import {
   type SlackMessageRefusal,
   type SlackThreadContext,
   type SlackThreadMessage,
-} from './generated/slack-messages.js';
+} from '../../agent/src/contracts/slack-messages.js';
 
 /**
  * Message reads for an admitted request. The caller has already established

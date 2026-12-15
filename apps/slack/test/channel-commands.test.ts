@@ -15,7 +15,7 @@ import {
   splitPrompt,
   receiptBlocks,
 } from '../src/channel-commands.js';
-import { classifyChannelCommand } from '../src/generated/channel-commands.js';
+import { classifyChannelCommand } from '../../agent/src/contracts/channel-commands.js';
 import type { Installation } from '../src/installations.js';
 import { handleEnvelope } from '../src/receiver.js';
 function setup() {
