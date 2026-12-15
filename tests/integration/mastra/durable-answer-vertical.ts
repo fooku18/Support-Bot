@@ -3281,10 +3281,10 @@ try {
       }
       const runId = (await run())!;
       const { rows } = await pool.query(
-        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND action LIKE 'outstanding:%'",
+        "SELECT action FROM native_agents.actions WHERE run_id=$1 AND (action LIKE 'outstanding:%' OR action='stopped:no-answer')",
         [runId],
       );
-      assert.deepEqual(rows, []);
+      assert.deepEqual(rows, [{ action: 'stopped:no-answer' }]);
       return { runId };
     });
   } else if (phase === 'boundary-busy') {
