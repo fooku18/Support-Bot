@@ -111,8 +111,10 @@ marks a refusal that is not retried.
 Actual provider-executed call/result pairs produce counts-only receipts in the
 existing native action records. Queries and result bodies are not copied there.
 The live `tests/live/scenarios/web-search.json` scenario requires a new confirmed
-search for each question, service-dependent facts and source URLs. It runs discovery
+search for its first question, service-dependent facts and source URLs. It runs discovery
 through the shared agent. Search results do not prove direct page retrieval.
+After a GitLab read latches the conversation, its last question must complete
+without a search.
 
 Direct page fetching uses the Mastra `web_fetch` read tool.
 `NATIVE_WEB_FETCH_MODEL`, `NATIVE_WEB_FETCH_API_KEY` (or `_FILE`) and
@@ -140,7 +142,9 @@ The pinned Mastra built-in fetch tool is not used: it owns raw
 Node HTTP requests and DNS lookup with no proxy injection. Native fetch
 receipts retain hashed call/URL/content identities and byte counts, never page
 bodies. `tests/live/scenarios/web-fetch.json` requires fresh direct reads of the
-fixture URL on both questions and refuses search substitution.
+fixture URL before and after a GitLab read latches the conversation, and
+refuses search substitution. Between them, a page without a posted link must
+not be fetched.
 Studio uses the same binding.
 
 ### Web lookups after private reads

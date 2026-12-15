@@ -297,7 +297,10 @@ for `web-fetch.json` and restores the channel afterwards; without it, assign
 it yourself.
 For hosted search, enable `"webSearch":true` on the selected model's catalog
 entry and assign the ready `webSearch` instance (the managed driver does the
-assignment). These scenarios have independent prerequisites.
+assignment). Both scenarios also read the GitLab test project
+(`E2E_GITLAB_PROJECT`, `E2E_GITLAB_PROJECT_ID`) through the GitLab test
+instance, so that a private read latches the conversation before their later
+lookups.
 
 Values are literal. Leave no `<operator: …>` placeholders: the tooling refuses
 them as missing. Keep `ADMIN_STORE_KEY` safe outside the instance as well:
