@@ -393,7 +393,8 @@ retried with `retry`; one stopped at its step or output limit leaves no
 outstanding stop. It shows no status line. It is offered `stay_silent`: when its
 instruction says to post nothing this time ("tell me once it is deployed"), it
 calls the tool, records the action `silent` and posts nothing, no answer and no
-notice; restart recovery skips it. `stop` in the thread cancels its pending follow-ups.
+notice; restart recovery skips it. A run the requester steered a message into
+is never silent. `stop` in the thread cancels its pending follow-ups.
 
 The adapter calls result/inspection and one-shot presentation for each admitted
 request. It runs no redispatch/recovery poller. Confirmed answers use the existing

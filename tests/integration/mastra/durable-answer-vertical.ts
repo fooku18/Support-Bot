@@ -3315,7 +3315,7 @@ try {
       const h = await service.start(input);
       await service.result(h.runId, 'UOWNER', h.owner);
       assert.equal(((await adapter.deliver(wireArgs(h))) as any).outcome, 'delivered');
-      assert(followupStatuses.includes(h.runId), 'the requester’s run shows no status line');
+      assert(followupStatuses.includes(h.runId), 'the requester’s run showed no status line');
       const [scheduled] = (
         await pool.query('SELECT id FROM native_agents.followups WHERE task_key=$1', [taskKey])
       ).rows;

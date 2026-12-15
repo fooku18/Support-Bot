@@ -972,9 +972,10 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     /** The run's status line and checklist controller, created before binding/runtime so early hooks buffer cleanly. */
     const followup = !!followupId(r.accepted.eventId);
     const runStatus = mention || followup ? undefined : options.status;
-    const checklistEligible = !mention && !followup && !repairing && Boolean(options.status);
+    const checklistEligible = !repairing && Boolean(runStatus);
     let checklistOwner: ChecklistOwner = 'model';
     let silent = false;
+    let corrected = false;
     let bufferedChecklist: RunChecklist | undefined;
     let statusSink:
       | { report(text: string, urgent?: boolean): void; setChecklist(c: RunChecklist): void }
@@ -1294,6 +1295,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         // A mention run takes no Slack text (`steer` routes none to it).
         if (mention || handoffs.has(r.run_id)) return [];
         const taken = handle.corrections.take();
+        if (taken.length) corrected = true;
         if (taken.length)
           options.log.info(`native correction applied run_id=${r.run_id} count=${taken.length}`);
         // Their links count before the model reads them.
@@ -1773,7 +1775,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       const publications = options.coding?.publish ? await publicationReceipts(r) : [];
       const ending = steps.ending();
       const handoff = handoffs.get(r.run_id);
-      const silenced = silent && !result.suspended && !result.uncertain && !handoff;
+      const silenced =
+        silent &&
+        !corrected &&
+        !unread.length &&
+        !result.suspended &&
+        !result.uncertain &&
+        !handoff;
       if (silenced) await recordAction(options.pool, r.run_id, FOLLOWUP_SILENT, r.accepted.userId);
       const stopped =
         !silenced && !result.suspended && !result.uncertain && result.noAnswer && !handoff;
