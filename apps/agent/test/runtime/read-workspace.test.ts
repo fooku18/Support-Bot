@@ -17,7 +17,8 @@ import { CheckoutManager } from '../../src/domain/publication/checkouts.js';
 import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { createStageLogger } from '../../src/infrastructure/logger.js';
 import { SYNTHETIC_GIT_BROKER } from '../git-broker-fixture.js';
-import { fakeGitlab, git } from '../domain/publication/gitlab-fixtures.js';
+import { fakeGitlab } from '../domain/publication/gitlab-fixtures.js';
+import { git } from '../git-fixture.js';
 
 const WORKSPACE = '0123456789abcdef0123456789abcdef';
 let root: string;
