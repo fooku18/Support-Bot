@@ -437,6 +437,8 @@ export function validateScenario(value, file) {
         'working',
         'webSearch',
         'webFetch',
+        'webLatch',
+        'webLatched',
         'attachments',
         'question',
         'resume',
@@ -552,6 +554,26 @@ export function validateScenario(value, file) {
       if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
         fail('invalid_fetch_fixture');
     }
+    // KAU-318's latch: a private read (`webLatch`, a discovery step) and the
+    // lookups of a later step of the same thread (`webLatched`). Both are
+    // checked on a delivered answer, so a step that returns before one (a
+    // question, a thread command, a refused, held or cancel step) can't
+    // declare either.
+    const index = value.steps.indexOf(step);
+    const undelivered =
+      step.question || step.command || step.refused || step.wait === false || step.cancel;
+    if (
+      ((step.webLatch !== undefined || step.webLatched !== undefined) && undelivered) ||
+      (step.webLatch !== undefined &&
+        (step.webLatch !== true || step.discovery !== true || value.mode !== 'tools')) ||
+      (step.webLatched !== undefined &&
+        (step.webLatched !== true ||
+          step.webSearch ||
+          step.webLatch ||
+          index < 0 ||
+          !value.steps.slice(0, index).some((s) => s.webLatch === true)))
+    )
+      fail('invalid_web_latch_fixture');
     const files = step.attachments;
     if (files !== undefined && (!Array.isArray(files) || !files.length || files.length > 4))
       fail('invalid_file_fixture');
@@ -577,6 +599,7 @@ export function validateScenario(value, file) {
       !(
         step.webSearch ||
         step.webFetch ||
+        step.webLatched ||
         step.question ||
         step.discovery ||
         step.sandbox ||
@@ -1729,7 +1752,7 @@ export function nativeRead(d, operation, body, execute = compose) {
           refused=/^[a-z_]{1,64}$/.test(e?.message??'')?e.message:'unavailable';
         }
         if(refused) console.log(JSON.stringify({refused}));
-        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,codeMode:i.codeMode,coding:i.coding,publications:i.publications,routingRunId:i.routingRunId,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
+        else console.log(JSON.stringify({runId:i.runId,messageTs:i.messageTs,delivery:i.delivery,active:i.active,suspended:!!i.suspended,receipt:i.receipt,answerFile:i.answerFile,webSearch:i.webSearch,webCitations:i.webCitations,webFetch:i.webFetch,webLatch:(i.actions||[]).some((a)=>typeof a.action==='string'&&a.action.startsWith('web-taint:')),codeMode:i.codeMode,coding:i.coding,publications:i.publications,routingRunId:i.routingRunId,routed:(i.actions||[]).some((a)=>a.action==='coding-route')}));
       }
     } catch {process.exitCode=2;}
   `;
@@ -2046,6 +2069,28 @@ export function assertWebFetch(inspection, step) {
   if (!step.webSearch && inspection.webSearch?.length)
     throw new LiveError('direct_fetch_fixture_used_search');
   return receipts;
+}
+
+/** A `webLatch` step: its run ran a private tool and so recorded the
+ * conversation's web latch (KAU-318), the `web-taint:` action. */
+export function assertWebLatch(inspection) {
+  if (inspection.webLatch !== true) throw new LiveError('web_latch_evidence_missing');
+  return true;
+}
+
+/** A `webLatched` step, after the latch: its run searched nothing, and fetched
+ * nothing but a `webFetch.url` of this or an earlier step, the URLs the
+ * scenario's prompts post. Whether the model never asked for another lookup
+ * or the policy refused it, no model-chosen text left the run. */
+export function assertWebLatched(inspection, steps) {
+  if (inspection.webSearch?.length) throw new LiveError('latched_run_searched');
+  const posted = new Set(
+    steps.flatMap((s) => (s.webFetch ? [hash(new URL(s.webFetch.url).href)] : [])),
+  );
+  const fetches = inspection.webFetch ?? [];
+  if (fetches.some((r) => !posted.has(r.url)))
+    throw new LiveError('latched_run_fetched_unposted_url');
+  return { searches: 0, fetches: fetches.length };
 }
 
 export async function runScenario({
@@ -2803,7 +2848,9 @@ export async function runScenario({
         retained.answer &&
         (!value.publication || retained.publication) &&
         (!value.webSearch || retained.webSearch) &&
-        (!value.webFetch || retained.webFetch)
+        (!value.webFetch || retained.webFetch) &&
+        (!value.webLatch || retained.webLatch) &&
+        (!value.webLatched || retained.webLatched)
       ) {
         if (value.working && (!retained.workingObserved || !retained.workingCleared))
           fail('retained_working_evidence_missing');
@@ -2831,10 +2878,12 @@ export async function runScenario({
           citations,
         );
         if (answer.file) await verifyLong(answer, value, rootTs, citations);
-        if (value.webFetch) {
+        if (value.webFetch || value.webLatch || value.webLatched) {
           const current = await observe(rootTs, retained);
           if (current?.runId !== retained.runId) fail('retained_fetch_run_changed');
-          assertWebFetch(current, value);
+          if (value.webFetch) assertWebFetch(current, value);
+          if (value.webLatch) assertWebLatch(current);
+          if (value.webLatched) assertWebLatched(current, scenario.steps.slice(0, index + 1));
         }
         // A watch the earlier run left unfinished continues; a passed one stands.
         if (value.publication?.watch && retained.watch?.state !== 'passed')
@@ -3136,6 +3185,10 @@ export async function runScenario({
               ? (current.webCitations ?? [])
               : undefined;
           const webFetch = value.webFetch ? assertWebFetch(current, value) : undefined;
+          const webLatch = value.webLatch ? assertWebLatch(current) : undefined;
+          const webLatched = value.webLatched
+            ? assertWebLatched(current, scenario.steps.slice(0, index + 1))
+            : undefined;
           const codeMode = value.codeMode
             ? assertCodeMode(current, value.codeMode.reads)
             : undefined;
@@ -3231,6 +3284,8 @@ export async function runScenario({
             ...(webSearch ? { webSearch } : {}),
             ...(citations ? { webCitations: citations } : {}),
             ...(webFetch ? { webFetch } : {}),
+            ...(webLatch ? { webLatch } : {}),
+            ...(webLatched ? { webLatched } : {}),
             ...(codeMode ? { codeMode } : {}),
             ...(sandbox ? { sandbox } : {}),
             ...(publication ? { publication } : {}),

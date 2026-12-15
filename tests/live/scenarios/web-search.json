@@ -1,11 +1,15 @@
 {
-  "name": "native-provider-web-search-discovery-and-followup",
-  "covers": ["hosted search within the selected provider"],
+  "name": "native-provider-web-search-then-withheld-after-a-private-read",
+  "covers": [
+    "hosted search within the selected provider",
+    "hosted search is withheld after a private read and the answer completes"
+  ],
   "budget": {
-    "turns": 2,
-    "modelRequests": 10
+    "turns": 3,
+    "modelRequests": 16
   },
   "mode": "tools",
+  "requires": ["gitlab"],
   "steps": [
     {
       "prompt": "Discovery only: use your provider web_search tool to find the title of RFC 2606 and its reserved second-level domain names. Name the exact title and domains and cite a source URL. Do not clone, edit files, run commands or tests, export, publish, or write to GitLab. Do not answer from memory: if search fails, report the failure.",
@@ -15,11 +19,15 @@
       }
     },
     {
-      "prompt": "Discovery only: search the web again for the publication year of that RFC and cite a source URL. Perform a new search. Do not clone, edit files, run commands or tests, export, publish, or write to GitLab.",
-      "contains": ["1999", "https://"],
-      "webSearch": {
-        "minSearches": 1
-      }
+      "prompt": "Discovery only: in GitLab project {{gitlab.project}}, use the GitLab read tools to find the project's numeric ID. Reply in plain text with the ID. Do not clone, edit, run commands or tests, export, publish, or write to GitLab.",
+      "contains": ["{{gitlab.projectId}}"],
+      "discovery": true,
+      "webLatch": true
+    },
+    {
+      "prompt": "Discovery only: search the web again for the publication year of RFC 2606. If web search is not available to you, say so in one sentence instead of answering from memory. Start your reply with the numeric GitLab project ID from your previous answer. Do not clone, edit files, run commands or tests, export, publish, or write to GitLab.",
+      "contains": ["{{gitlab.projectId}}"],
+      "webLatched": true
     }
   ]
 }

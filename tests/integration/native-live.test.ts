@@ -9,6 +9,8 @@ import {
   classifyStatusBlocks,
   assertWebSearch,
   assertWebFetch,
+  assertWebLatch,
+  assertWebLatched,
   assertCodeMode,
   assertSandbox,
   assertPublication,
@@ -282,7 +284,158 @@ it('requires direct-fetch evidence for the exact URL and refuses search substitu
   expect(
     validateScenario(JSON.parse(fs.readFileSync('tests/live/scenarios/web-fetch.json', 'utf8')))
       .steps,
-  ).toHaveLength(2);
+  ).toHaveLength(4);
+});
+it('checks the web latch of a private read and the lookups after it (KAU-318)', () => {
+  const posted = 'https://www.iana.org/help/example-domains';
+  const fetched = (url: string) => ({
+    id: hash('call-' + url),
+    url: hash(new URL(url).href),
+    sha256: hash('page'),
+    bytes: 4,
+  });
+  expect(assertWebLatch({ webLatch: true })).toBe(true);
+  for (const inspection of [{}, { webLatch: false }])
+    expect(() => assertWebLatch(inspection)).toThrow(exactly('web_latch_evidence_missing'));
+  const earlier = [{ webFetch: { url: posted } }, { discovery: true, webLatch: true }];
+  // No lookup at all: the model asked for none, or the policy refused it.
+  expect(assertWebLatched({ webSearch: [], webFetch: [] }, [...earlier, {}])).toEqual({
+    searches: 0,
+    fetches: 0,
+  });
+  expect(assertWebLatched({}, [{ discovery: true, webLatch: true }, {}])).toEqual({
+    searches: 0,
+    fetches: 0,
+  });
+  // A URL an earlier or the same step posted may be fetched.
+  expect(assertWebLatched({ webFetch: [fetched(posted)] }, [...earlier, {}])).toEqual({
+    searches: 0,
+    fetches: 1,
+  });
+  expect(
+    assertWebLatched({ webFetch: [fetched(posted)] }, [
+      { discovery: true, webLatch: true },
+      { webFetch: { url: posted }, webLatched: true },
+    ]),
+  ).toEqual({ searches: 0, fetches: 1 });
+  expect(() =>
+    assertWebLatched({ webSearch: [{ id: hash('s'), results: 1 }] }, [...earlier, {}]),
+  ).toThrow(exactly('latched_run_searched'));
+  expect(() =>
+    assertWebLatched({ webFetch: [fetched('https://www.iana.org/domains/reserved')] }, [
+      ...earlier,
+      {},
+    ]),
+  ).toThrow(exactly('latched_run_fetched_unposted_url'));
+  // A changed path or query is another URL.
+  expect(() =>
+    assertWebLatched({ webFetch: [fetched(posted + '?q=1')] }, [...earlier, {}]),
+  ).toThrow(exactly('latched_run_fetched_unposted_url'));
+});
+it('validates the latch fields of the web scenarios', () => {
+  const read = (file: string) =>
+    JSON.parse(fs.readFileSync(`tests/live/scenarios/${file}`, 'utf8'));
+  for (const file of ['web-search.json', 'web-fetch.json']) {
+    const scenario = read(file);
+    expect(validateScenario(scenario)).toEqual(scenario);
+    const latch = scenario.steps.findIndex((s: { webLatch?: boolean }) => s.webLatch);
+    const latched = scenario.steps.findIndex((s: { webLatched?: boolean }) => s.webLatched);
+    expect(latch).toBeGreaterThan(0);
+    expect(latched).toBeGreaterThan(latch);
+    const broken = (change: (s: typeof scenario) => void) => {
+      const copy = read(file);
+      change(copy);
+      return () => validateScenario(copy);
+    };
+    // A latched step needs an earlier latch.
+    expect(broken((s) => delete s.steps[latch].webLatch)).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    expect(
+      broken((s) => {
+        s.steps[latch].webLatched = true;
+        delete s.steps[latch].webLatch;
+        s.steps.splice(latched, 1);
+      }),
+    ).toThrow(exactly('invalid_web_latch_fixture'));
+    // The latch is a private read: a discovery step of a tools scenario.
+    expect(broken((s) => delete s.steps[latch].discovery)).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    expect(broken((s) => (s.steps[latch].webLatch = 'yes'))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    // After the latch, a step can't expect a search.
+    expect(broken((s) => (s.steps[latched].webSearch = { minSearches: 1 }))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    expect(broken((s) => (s.steps[latched].webLatched = false))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    // A question step returns before the latch checks, so it can't declare them.
+    expect(broken((s) => (s.steps[latch].question = true))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    expect(broken((s) => (s.steps[latched].question = true))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    // Nor can any other step that returns before them: a thread command, a
+    // held step and the step that cancels it.
+    expect(
+      broken((s) => {
+        s.budget.turns += 1;
+        s.steps.splice(latched, 0, {
+          prompt: '!restart',
+          command: true,
+          contains: ['restarted'],
+          webLatched: true,
+        });
+      }),
+    ).toThrow(exactly('invalid_web_latch_fixture'));
+    for (const at of [latch, latched])
+      expect(
+        broken((s) => {
+          s.budget.turns += 1;
+          s.steps[at].wait = false;
+          delete s.steps[at].contains;
+          s.steps.splice(at + 1, 0, { prompt: 'cancel', cancel: true, contains: ['Cancelled'] });
+        }),
+      ).toThrow(exactly('invalid_web_latch_fixture'));
+    expect(
+      broken((s) => {
+        s.budget.turns += 2;
+        s.steps.splice(
+          latched,
+          0,
+          { prompt: 'Discovery only: list the project files.', wait: false, discovery: true },
+          { prompt: 'cancel', cancel: true, contains: ['Cancelled'], webLatched: true },
+        );
+      }),
+    ).toThrow(exactly('invalid_web_latch_fixture'));
+    // A held step and its cancel are valid without them.
+    expect(
+      broken((s) => {
+        s.budget.turns += 2;
+        s.steps.splice(
+          latched,
+          0,
+          { prompt: 'Discovery only: list the project files.', wait: false, discovery: true },
+          { prompt: 'cancel', cancel: true, contains: ['Cancelled'], discovery: true },
+        );
+      }),
+    ).not.toThrow();
+    // Not in the isolation thread.
+    expect(
+      broken((s) => {
+        s.budget.turns += 1;
+        s.isolation = {
+          prompt: 'Without tools, which page did I post in this thread?',
+          contains: ['none'],
+          webLatched: true,
+        };
+      }),
+    ).toThrow(exactly('invalid_web_latch_fixture'));
+  }
 });
 it('requires matched provider search evidence', () => {
   const step = { webSearch: { minSearches: 1 } };
@@ -1237,6 +1390,19 @@ describe('native live driver', () => {
       const id = fs.readdirSync(dir).find((x) => !before.has(x))!;
       return { code, report: JSON.parse(fs.readFileSync(`${dir}/${id}/report.json`, 'utf8')) };
     };
+    // The private read before the latched steps reads the GitLab test project.
+    const noProject = await latest();
+    expect(noProject.code).toBe(2);
+    expect(noProject.report.reason).toBe('missing_E2E_GITLAB_PROJECT');
+    write('.env.e2e', {
+      E2E_ADMIN_TOKEN: 'synthetic-e2e-admin',
+      E2E_SLACK_SENDER_TOKEN: 'synthetic-sender',
+      E2E_SLACK_TEAM_ID: 'TTEST',
+      E2E_SLACK_CHANNEL_ID: 'CTEST',
+      E2E_GITLAB_HOST: 'gitlab.test.invalid',
+      E2E_GITLAB_PROJECT: 'group/project',
+      E2E_GITLAB_PROJECT_ID: '42',
+    });
     const none = await latest();
     expect(none.code).toBe(2);
     expect(none.report.reason).toBe('direct_fetch_transport_required');
@@ -3224,8 +3390,8 @@ describe('driver-managed tools, tool scopes and the model mode switch', () => {
     expect(needs('answer-continuity.json')).toEqual([]);
     expect(needs('stub/channel-settings.json')).toEqual([]);
     expect(needs('gitlab-discovery.json')).toEqual(['gitlab']);
-    expect(needs('web-search.json')).toEqual(['webSearch']);
-    expect(needs('web-fetch.json')).toEqual(['webFetch']);
+    expect(needs('web-search.json')).toEqual(['gitlab', 'webSearch']);
+    expect(needs('web-fetch.json')).toEqual(['gitlab', 'webFetch']);
     expect(needs('opsgenie.json')).toEqual(['opsgenie']);
     expect(needs('service-tools.json')).toEqual([
       'atlassian',
@@ -4691,7 +4857,39 @@ describe('step correlation and the idle wait', () => {
         { status: 200, body: { runId: 'r1', owner: 'o1' } },
         { status: 200, body: { runId: 'r1', messageTs: '1.1', active: false, private: 'x' } },
       ]),
-    ).toEqual({ runId: 'r1', messageTs: '1.1', active: false, suspended: false, routed: false });
+    ).toEqual({
+      runId: 'r1',
+      messageTs: '1.1',
+      active: false,
+      suspended: false,
+      routed: false,
+      webLatch: false,
+    });
+    // The web latch (KAU-318) is told apart by its `web-taint:` action, and only that leaves.
+    expect(
+      run([
+        { status: 200, body: { runId: 'r3', owner: 'o1' } },
+        {
+          status: 200,
+          body: {
+            runId: 'r3',
+            messageTs: '1.1',
+            active: false,
+            actions: [
+              { action: 'web-clean:r3', actor: 'U1' },
+              { action: 'web-taint:r3', actor: 'U1' },
+            ],
+          },
+        },
+      ]),
+    ).toEqual({
+      runId: 'r3',
+      messageTs: '1.1',
+      active: false,
+      suspended: false,
+      routed: false,
+      webLatch: true,
+    });
     // A routing run is told apart by its `coding-route` action, and only that leaves.
     expect(
       run([
@@ -4709,7 +4907,14 @@ describe('step correlation and the idle wait', () => {
           },
         },
       ]),
-    ).toEqual({ runId: 'r2', messageTs: '1.1', active: false, suspended: false, routed: true });
+    ).toEqual({
+      runId: 'r2',
+      messageTs: '1.1',
+      active: false,
+      suspended: false,
+      routed: true,
+      webLatch: false,
+    });
   });
 
   it('waits for an earlier run to settle before a scenario and blocks after the bound', async () => {
