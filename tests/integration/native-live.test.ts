@@ -372,6 +372,13 @@ it('validates the latch fields of the web scenarios', () => {
     expect(broken((s) => (s.steps[latched].webLatched = false))).toThrow(
       exactly('invalid_web_latch_fixture'),
     );
+    // A question step returns before the latch checks, so it can't declare them.
+    expect(broken((s) => (s.steps[latch].question = true))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
+    expect(broken((s) => (s.steps[latched].question = true))).toThrow(
+      exactly('invalid_web_latch_fixture'),
+    );
     // Not in the isolation thread.
     expect(
       broken((s) => {

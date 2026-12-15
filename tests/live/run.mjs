@@ -555,9 +555,11 @@ export function validateScenario(value, file) {
         fail('invalid_fetch_fixture');
     }
     // KAU-318's latch: a private read (`webLatch`, a discovery step) and the
-    // lookups of a later step of the same thread (`webLatched`).
+    // lookups of a later step of the same thread (`webLatched`). Both are
+    // checked on a delivered answer, so a question step can't declare either.
     const index = value.steps.indexOf(step);
     if (
+      ((step.webLatch !== undefined || step.webLatched !== undefined) && step.question) ||
       (step.webLatch !== undefined &&
         (step.webLatch !== true || step.discovery !== true || value.mode !== 'tools')) ||
       (step.webLatched !== undefined &&
