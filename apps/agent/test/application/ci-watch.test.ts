@@ -4709,6 +4709,27 @@ describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => 
     expect(watchNow()).toBeNull();
   });
 
+  it('rereads the failed pipeline for a saved end where a person must act after a restart', async () => {
+    const p = poller(0);
+    publish(p, A);
+    pipeline(100, A, 'running');
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'running' });
+    pipelines[0]!.status = 'failed';
+    jobs.set(100, [lintFailure(1000)]);
+    Object.assign(mr, { head_pipeline: { id: 100, sha: A, status: 'failed' } });
+    await p.pass({
+      ...statusHooks(),
+      status: async () => Promise.reject(new Error('Slack is unavailable')),
+    });
+    expect(watchNow()?.ended?.key).toContain(':repair-off');
+    reports.length = 0;
+    await poller(0).pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'failed', watchText: null });
+    expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:repair-off`]);
+    expect(watchNow()).toBeNull();
+  });
+
   it('asks for no merge report of its own when a saved fix was never admitted (busy)', async () => {
     const p = poller(2);
     admitAnswer = { outcome: 'busy', reason: 'thread_busy' };
@@ -4750,9 +4771,12 @@ describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => 
     expect(watchNow()?.ended?.key).toContain(':passed');
     expect(lines.some((line) => line.includes('ci watch report deferred'))).toBe(true);
     fail = false;
-    // A restart in between: only the saved end is known, not the reads.
+    Object.assign(mr, { head_pipeline: { id: 100, sha: A, status: 'success' } });
+    // A restart in between: only the saved end is known, so the pipeline is read again.
     await poller().pass(failing);
-    expect(shown).toEqual([{ watchText: expect.stringContaining('CI passed:') }]);
+    expect(shown).toEqual([
+      { pipelineStatus: 'success', watchText: expect.stringContaining('CI passed:') },
+    ]);
     expect(reports).toEqual([]);
     expect(watchNow()).toBeNull();
   });

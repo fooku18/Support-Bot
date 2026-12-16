@@ -1257,7 +1257,7 @@ export class CiWatchPoller {
       // A saved end after a restart: no pass read the merge request, so its
       // last pipeline and comment count are read again, never left as the
       // message showed them.
-      if (ending && hooks.status !== undefined && read?.pipelineStatus === undefined)
+      if (hooks.status !== undefined && read?.pipelineStatus === undefined)
         read = { ...read, ...(await this.lastRead(workspaceId, watch)) };
       // A fix run's open question goes first, as without status messages:
       // the report withdraws it before anything else is sent, so a status
