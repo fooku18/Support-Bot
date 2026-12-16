@@ -278,6 +278,24 @@ describe('the publish tool', () => {
     expect(t.head()).toBeNull();
   });
 
+  it('keeps a CI job the change removes as an open item', async () => {
+    const t = await publishFixture({
+      files: { '.gitlab-ci.yml': "lint: {script: 'true'}\nunit: {script: 'true'}" },
+    });
+    await t.verifiedEdit();
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/.gitlab-ci.yml`,
+      content: "lint: {script: 'true'}",
+    });
+    await t.call('ci_job', { job: 'lint' });
+    await t.call('verify', { command: 'true' });
+    const published = await t.text('publish', publish);
+    expect(published).toContain(
+      'Open items: unit (base definition: unknown: removed by this change)',
+    );
+    expect(t.gl.mrs[0]!.draft).toBe(true);
+  });
+
   it('publishes after a failed job passes and a later edit makes job discovery unreadable', async () => {
     const t = await publishFixture({
       files: { '.gitlab-ci.yml': "lint: {script: 'grep -q good src/util.js'}" },

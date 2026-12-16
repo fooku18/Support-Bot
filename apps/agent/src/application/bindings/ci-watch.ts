@@ -187,8 +187,9 @@ export interface CiWatchHooks {
     key: string,
     text: string,
     /**
-     * `withdrawing`: the status message already shows this end; the report
-     * is posted only when it withdraws a fix run's open question.
+     * `withdrawing`: the report is posted only when it withdraws a fix run's
+     * open question; otherwise the status message or a later report shows
+     * this end.
      */
     options?: { withdrawing?: boolean },
   ): Promise<void>;
@@ -1943,7 +1944,7 @@ export class CiWatchPoller {
       if (jobs.length >= MAX_JOBS && list.length > 0)
         throw new WatchEnd(
           'unfixable',
-          `Pipeline ${where} of ${mrOf(watch)} ${pipeline.status === 'failed' ? 'failed and ' : ''}has more than ${MAX_JOBS} jobs, more than the watch reads. ${PERSON}: ${pipeline.status === 'failed' ? 'fix the failure' : 'check the open verification items'}. ${WATCH_ENDS}.`,
+          `Pipeline ${where} of ${mrOf(watch)} ${pipeline.status === 'failed' ? 'failed and ' : ''}has more than ${MAX_JOBS} jobs, more than the watch reads. ${PERSON}: ${pipeline.status === 'failed' ? 'fix the failure' : "check the merge request's open verification items in GitLab"}. ${WATCH_ENDS}.`,
         );
       jobs.push(...list);
       if (list.length < perPage) break;
