@@ -1254,9 +1254,9 @@ export class CiWatchPoller {
       const reason = ended.key.slice(ended.key.lastIndexOf(':') + 1);
       const ending = reason === 'merged' || reason === 'closed';
       let read = this.seen.get(seen);
-      // A saved end after a restart: no pass read the merge request, so its
-      // last pipeline and comment count are read again, never left as the
-      // message showed them.
+      // A saved end whose pass read no pipeline (after a restart, or an
+      // unpublished fix run): its last pipeline and comment count are read
+      // again, never left as the message showed them.
       if (hooks.status !== undefined && read?.pipelineStatus === undefined)
         read = { ...read, ...(await this.lastRead(workspaceId, watch)) };
       // A fix run's open question goes first, as without status messages:
