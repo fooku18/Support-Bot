@@ -68,7 +68,9 @@ describe('the publish tool', () => {
     await edit('src/util.js', 'export const x = 1;');
     await t.call('verify', { command: 'true' });
     await t.call('ci_job', { job: 'lint' });
-    await t.call('publish', publish);
+    const published = await t.text('publish', publish);
+    expect(published).toContain('Open items: unit (not run: no sandbox job result)');
+    expect(published).not.toContain('remote (');
     const description = t.gl.mrs[0]!.description;
     expect(description).toContain('CI job `unit` | not run');
     expect(description).toContain('CI job `lint` | preexisting (reproduced on the unchanged base');
@@ -274,6 +276,24 @@ describe('the publish tool', () => {
       /CI job lint failed.*could not be read/,
     );
     expect(t.head()).toBeNull();
+  });
+
+  it('keeps a CI job the change removes as an open item', async () => {
+    const t = await publishFixture({
+      files: { '.gitlab-ci.yml': "lint: {script: 'true'}\nunit: {script: 'true'}" },
+    });
+    await t.verifiedEdit();
+    await t.call('mastra_workspace_write_file', {
+      path: `${SLUG}/.gitlab-ci.yml`,
+      content: "lint: {script: 'true'}",
+    });
+    await t.call('ci_job', { job: 'lint' });
+    await t.call('verify', { command: 'true' });
+    const published = await t.text('publish', publish);
+    expect(published).toContain(
+      'Open items: unit (base definition: unknown: removed by this change)',
+    );
+    expect(t.gl.mrs[0]!.draft).toBe(true);
   });
 
   it('publishes after a failed job passes and a later edit makes job discovery unreadable', async () => {

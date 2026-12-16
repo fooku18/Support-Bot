@@ -737,6 +737,7 @@ async function publishVerifiedTree(
   const items: PublicationItem[] = [];
   for (const { job, status, reason } of captured.evidence) {
     if (status === 'passed' || status === 'failed') continue;
+    if (status === 'unknown' && job.reason !== 'removed by this change') continue;
     const kind = status === 'not_run' ? 'not run' : status;
     items.push({
       id: `ci${items.length + 1}`,

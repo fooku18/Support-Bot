@@ -3470,7 +3470,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     // Before the report (also one that is refused): the question is never
     // left open after its watch.
     const withdrawn = 'ended' in watch && (await withdrawFixQuestion(r, watch));
-    // The status message shows this end already: nothing to withdraw, no report.
+    // Nothing to withdraw: the status message or a later report shows this end.
     if (withdrawing && !withdrawn) return;
     const notice = withdrawn ? `${text} ${FIX_QUESTION_WITHDRAWN}` : text;
     try {

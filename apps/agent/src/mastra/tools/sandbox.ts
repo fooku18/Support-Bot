@@ -764,7 +764,7 @@ export function publishedText(
     record.media.length > 0 ? ` It shows ${record.media.join(', ')} in its description.` : '';
   const commit = `commit ${(record.commit ?? '').slice(0, 12)} on ${record.branch}`;
   if (items.length) {
-    const refs = openItemText({ ...record, items });
+    const refs = openItemText(items);
     const ready = record.draft === false;
     return `${record.created ? 'Opened' : 'Updated'} ${ready ? 'ready' : 'draft'} merge request !${record.mrIid} (${record.mrUrl}) of ${record.project} into ${record.targetBranch} with ${commit}.${media} Open items: ${refs}. Include these in your answer. ${ready ? 'The MR stays ready for review.' : 'The MR stays a draft until its open items clear and its pipeline passes.'}`;
   }

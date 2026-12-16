@@ -73,7 +73,8 @@ export function confirmedStopPublications(
     try {
       const checkout = findCheckout(readCheckouts(paths), receipt.project);
       const current = checkout && readPublicationItems(paths, checkout.slug);
-      const items = current?.publicationId === evidence.publicationId ? openItemText(current) : '';
+      const items =
+        current?.publicationId === evidence.publicationId ? openItemText(current.items) : '';
       return [items ? `${line} Open items: ${items}.` : line];
     } catch {
       // A damaged or expired workspace must not hide a confirmed database receipt.

@@ -237,14 +237,14 @@ describe('the status text', () => {
         pipelineStatus: '<!here>',
         // The watch's end as it names a failed job, with an open item whose
         // label the watch escaped already.
-        watchText: `Pipeline ${url(7)}/pipelines/1 failed in job ${job} (script_failure). A person must act: fix the failure. The CI watch ends. Open items: case (&lt;b&gt;: no case).`,
+        watchText: `Pipeline ${url(7)}/pipelines/1 failed in job ${job} (script_failure). A person must act: fix the failure. The CI watch ends. Open items: &lt;b&gt; (no case).`,
       },
       hooks,
     );
     const text = posts.at(-1)!.text;
     expect(text).toBe(
       `Task merge request !7 (${url(7)}): ready for review, pipeline &lt;!here&gt;.\n` +
-        `Pipeline ${url(7)}/pipelines/1 failed in job &lt;https://evil.example|click&gt; &lt;!channel&gt; a&amp;b (script_failure). A person must act: fix the failure. The CI watch ends. Open items: case (&lt;b&gt;: no case).`,
+        `Pipeline ${url(7)}/pipelines/1 failed in job &lt;https://evil.example|click&gt; &lt;!channel&gt; a&amp;b (script_failure). A person must act: fix the failure. The CI watch ends. Open items: &lt;b&gt; (no case).`,
     );
     // Slack reads markup only between angle brackets: none is left.
     expect(text).not.toMatch(/[<>]/);

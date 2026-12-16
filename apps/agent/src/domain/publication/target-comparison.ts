@@ -280,7 +280,7 @@ export async function compareTarget(
       failed.filter((other) => other.name === job.name && other.stage === job.stage).length === 1 &&
       same
     ) {
-      if (same.status === 'success') outcome = 'regression (target job passed)';
+      if (same.status === 'success') outcome = 'passed on the target branch';
       if (same.status === 'failed') {
         const [mrItems, targetItems] = await Promise.all([
           trace(read, job),
