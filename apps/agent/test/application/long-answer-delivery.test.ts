@@ -139,7 +139,7 @@ it('adds current open items only to their confirmed publication in stop notices'
     receipt,
     { ...receipt, outcome: 'uncertain' },
   ]);
-  expect(lines).toEqual([`${verified} Open items: !3 ${runId} item-1 (lint: job skipped).`]);
+  expect(lines).toEqual([`${verified} Open items: lint (job skipped).`]);
   expect(
     confirmedStopPublications(dir, 'task', [
       { ...receipt, evidence: { ...receipt.evidence, publicationId: owner } },

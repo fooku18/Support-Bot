@@ -1210,13 +1210,14 @@ export class CiWatchPoller {
       this.options.ready !== undefined && end.draft === true && !NO_DRAFT_NOTE.has(end.key)
         ? `${end.text} !${watch.mrIid} stays a draft.`
         : end.text;
-    const publication = readPublicationItems(
+    const stored = readPublicationItems(
       workspacePaths(this.options.storageDir, workspaceId),
       watch.slug,
     );
+    const publication = stored?.publicationId === watch.publicationId ? stored : null;
     const refs =
-      publication && publication.publicationId === watch.publicationId
-        ? openItemText(publication)
+      publication && (end.key === 'open-items' || end.key === 'passed')
+        ? openItemText(publication.items)
         : '';
     const hint = publication?.items.some(canAccept)
       ? ' Reply `accept` to list the available decisions.'
@@ -1228,7 +1229,7 @@ export class CiWatchPoller {
       // also of the same commit.
       ended: {
         key: `${watch.slug}:${watch.startedAtMs}:${short(watch.sha)}:${end.key}`,
-        text: refs ? `${text} Open items: ${refs}.${hint}` : text,
+        text: `${text}${refs ? ` Open items: ${refs}.` : ''}${hint}`,
       },
     };
     if (!replaceWatch(this.options.storageDir, workspaceId, watch, final)) return null;
@@ -1263,20 +1264,21 @@ export class CiWatchPoller {
       // past the watch. That notice is sent again by the status pass.
       if (hooks.status !== undefined && watch.fix !== null)
         await hooks.report(workspaceId, watch, ended.key, ended.text, { withdrawing: true });
+      // A new message only when a person must act (one that withdrew the
+      // question above was that report: it goes once per key). A merge or a
+      // close has its own notice: its open items ask nothing more. A fix run
+      // that published another commit may still hold its question: the
+      // service withdraws it only when the checkout's owner does.
+      const personActs = !ending && (!STATUS_ONLY.has(reason) || PERSON_ACTS.test(ended.text));
       const shown =
         hooks.status !== undefined &&
         (await hooks.status(workspaceId, watch, {
           ...read,
-          ...(ending ? { status: reason, watchText: `${WATCH_ENDS}.` } : { watchText: ended.text }),
+          ...(ending
+            ? { status: reason, watchText: `${WATCH_ENDS}.` }
+            : { watchText: personActs ? null : ended.text }),
         }));
-      // The status message shows this end; a new message only when a person
-      // must act (one that withdrew the question above was that report: it
-      // goes once per key). A merge or a close has its own notice: its open
-      // items ask nothing more. A fix run that published another commit may
-      // still hold its question: the service withdraws it only when the
-      // checkout's owner does.
-      if (!shown || (!ending && (!STATUS_ONLY.has(reason) || PERSON_ACTS.test(ended.text))))
-        await hooks.report(workspaceId, watch, ended.key, ended.text);
+      if (!shown || personActs) await hooks.report(workspaceId, watch, ended.key, ended.text);
     } catch (error) {
       if (this.now() - watch.publishedAtMs < 2 * WATCH_MAX_AGE_MS) {
         this.options.log.warn(
@@ -1623,18 +1625,11 @@ export class CiWatchPoller {
         `Pipeline ${where} of ${mrOf(watch)} still fails after ${watch.attempts} fix ${watch.attempts === 1 ? 'run' : 'runs'} (the limit). ${comparison.summary} ${PERSON}: take over. ${WATCH_ENDS}.`,
       );
     // Checked before the attempt is spent: an unfixable failure ends the watch.
-    let failed: Job[];
-    try {
-      failed = await this.failedJobs(
-        watch,
-        pipeline,
-        jobs?.filter((job) => !comparison.proven.has(job.id)),
-      );
-    } catch (error) {
-      if (error instanceof WatchEnd)
-        throw new WatchEnd(error.key, error.text + ' ' + comparison.summary);
-      throw error;
-    }
+    const failed = await this.failedJobs(
+      watch,
+      pipeline,
+      jobs?.filter((job) => !comparison.proven.has(job.id)),
+    );
     const next: CiWatch = {
       ...watch,
       attempts: watch.attempts + (retry ? 0 : 1),
@@ -1978,10 +1973,15 @@ export class CiWatchPoller {
       );
       job.failure_reason = typeof detail.failure_reason === 'string' ? detail.failure_reason : '';
       const deploys = DEPLOY_JOB.test(job.name) || DEPLOY_JOB.test(job.stage ?? '');
-      if (job.failure_reason !== FIXABLE_REASON || deploys)
+      if (deploys)
         throw new WatchEnd(
           'unfixable',
-          `Pipeline ${where} of ${mrOf(watch)} failed in job ${literal(job.name)} (${deploys ? 'a deploy or release job' : job.failure_reason || 'no failure reason'}), which needs more than a code change in the sandbox. ${PERSON}: fix the failure. ${WATCH_ENDS}.`,
+          `Pipeline ${where} of ${mrOf(watch)} failed in job ${literal(job.name)}, a deploy or release job, which the sandbox can't run. ${PERSON}: check the job. ${WATCH_ENDS}.`,
+        );
+      if (job.failure_reason !== FIXABLE_REASON)
+        throw new WatchEnd(
+          'unfixable',
+          `Pipeline ${where} of ${mrOf(watch)} failed in job ${literal(job.name)} (${job.failure_reason || 'no failure reason'}), not a script failure, so a code change can't fix it. ${PERSON}: retry the job in GitLab (a retry runs with that person's access) and check its log if it fails again. ${WATCH_ENDS}.`,
         );
     }
     return failed;

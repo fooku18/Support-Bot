@@ -68,7 +68,9 @@ describe('the publish tool', () => {
     await edit('src/util.js', 'export const x = 1;');
     await t.call('verify', { command: 'true' });
     await t.call('ci_job', { job: 'lint' });
-    await t.call('publish', publish);
+    const published = await t.text('publish', publish);
+    expect(published).toContain('Open items: unit (not run: no sandbox job result)');
+    expect(published).not.toContain('remote (');
     const description = t.gl.mrs[0]!.description;
     expect(description).toContain('CI job `unit` | not run');
     expect(description).toContain('CI job `lint` | preexisting (reproduced on the unchanged base');

@@ -121,28 +121,20 @@ export function savePublicationItems(
   atomicWrite(path.join(dir, 'current'), JSON.stringify(publication));
 }
 
-export function openItemText(publication: {
-  items: PublicationItem[];
-  mrIid: number | null;
-  publicationId?: string;
-}): string {
+export function openItemText(items: PublicationItem[]): string {
   const label = (value: string) =>
     value
       .replace(/\s+/g, ' ')
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
-  const open = publication.items.filter((item) => item.state.kind === 'open');
+  const open = items.filter((item) => item.state.kind === 'open');
   if (!open.length) return '';
   const shown = open
     .slice(0, 10)
-    .map((item) => `${item.id} (${item.job ? label(item.job) + ': ' : ''}${label(item.reason)})`);
+    .map((item) => (item.job ? `${label(item.job)} (${label(item.reason)})` : label(item.reason)));
   if (open.length > shown.length) shown.push(`and ${open.length - shown.length} more`);
-  const ref =
-    publication.mrIid && publication.publicationId
-      ? `!${publication.mrIid} ${publication.publicationId} `
-      : '';
-  return ref + shown.join(', ');
+  return shown.join(', ');
 }
 
 function read<T>(file: string): T | null {

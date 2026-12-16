@@ -736,7 +736,7 @@ async function publishVerifiedTree(
   const targetBranch = validateTargetBranch(verified.baseBranch);
   const items: PublicationItem[] = [];
   for (const { job, status, reason } of captured.evidence) {
-    if (status === 'passed' || status === 'failed') continue;
+    if (status === 'passed' || status === 'failed' || status === 'unknown') continue;
     const kind = status === 'not_run' ? 'not run' : status;
     items.push({
       id: `ci${items.length + 1}`,

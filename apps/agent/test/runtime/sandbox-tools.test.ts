@@ -141,7 +141,7 @@ describe("a publication's tool result", () => {
     // A mention keeps a ready merge request ready despite its open items.
     const ready = publishedText(record(false), items);
     expect(ready).toMatch(/^Updated ready merge request !3 /);
-    expect(ready).toContain('Open items: !3 pub-1 item-1 (lint: job skipped).');
+    expect(ready).toContain('Open items: lint (job skipped).');
     expect(ready).toContain('The MR stays ready for review.');
     expect(ready).not.toMatch(/draft/);
     const draft = publishedText(record(true), items);

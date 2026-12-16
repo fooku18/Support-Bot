@@ -678,10 +678,18 @@ describe('the pipeline watch', () => {
   );
 
   it.each([
-    ['a runner failure', { failure_reason: 'runner_system_failure' }, 'runner_system_failure'],
-    ['a timeout', { failure_reason: 'job_execution_timeout' }, 'job_execution_timeout'],
-    ['a deploy job', { name: 'deploy-review', stage: 'review' }, 'a deploy or release job'],
-    ['a release stage', { name: 'upload', stage: 'release' }, 'a deploy or release job'],
+    [
+      'a runner failure',
+      { failure_reason: 'runner_system_failure' },
+      '(runner_system_failure), not a script failure',
+    ],
+    [
+      'a timeout',
+      { failure_reason: 'job_execution_timeout' },
+      '(job_execution_timeout), not a script failure',
+    ],
+    ['a deploy job', { name: 'deploy-review', stage: 'review' }, ', a deploy or release job,'],
+    ['a release stage', { name: 'upload', stage: 'release' }, ', a deploy or release job,'],
   ])('stops at an unfixable job (%s) without spending an attempt', async (_name, change, why) => {
     const p = poller();
     publish(p, A);
@@ -691,7 +699,7 @@ describe('the pipeline watch', () => {
     expect(admissions).toEqual([]);
     expect(reports).toHaveLength(1);
     expect(reports[0]!.key).toBe(`${SLUG}:${A.slice(0, 12)}:unfixable`);
-    expect(reports[0]!.text).toContain(`(${why})`);
+    expect(reports[0]!.text).toContain(why);
     expect(watchNow()).toBeNull();
   });
 
@@ -1085,7 +1093,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:unfixable`,
-        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed in job deploy (a deploy or release job), which needs more than a code change in the sandbox. A person must act: fix the failure. The CI watch ends. Target comparison inconclusive: no target branch and base commit recorded.`,
+        text: `Pipeline https://gitlab.example.com/p/-/pipelines/100 of task merge request !7 (${MR_URL}) failed in job deploy, a deploy or release job, which the sandbox can't run. A person must act: check the job. The CI watch ends.`,
       },
     ]);
   });
@@ -1104,7 +1112,7 @@ describe('the pipeline watch: blockers, the repair budget and a new head', () =>
     await p.pass(hooks);
     expect(reports.map((r) => r.text)).toEqual([
       expect.stringContaining(
-        'failed in job deploy &lt;!channel&gt; &amp; &lt;https://example.com|x&gt; (a deploy or release job)',
+        'failed in job deploy &lt;!channel&gt; &amp; &lt;https://example.com|x&gt;, a deploy or release job,',
       ),
     ]);
   });
@@ -3107,10 +3115,8 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     expect(readyCalls).toEqual([]);
     expect(watchNow()).toBeNull();
     const report = reports[0]!.text;
-    expect(report).toContain(
-      `!${IID} ${publicationId} ci2 (integration: unknown), case (no acceptance case)`,
-    );
-    expect(report.split(publicationId)).toHaveLength(2);
+    expect(report).toContain('Open items: integration (unknown), no acceptance case.');
+    expect(report).not.toContain(publicationId);
     expect(report).toContain('Reply `accept`');
     expect(report).toContain('Check the listed items in GitLab and mark the MR ready yourself');
     expect(report).toContain(`!${IID} stays a draft`);
@@ -3159,18 +3165,19 @@ describe('draft merge requests (CODING_MR_DRAFT=on)', () => {
     const publicationId = '00000000-0000-4000-8000-000000000011';
     const items = Array.from({ length: 12 }, (_, i): PublicationItem => ({
       id: `ci${i + 1}`,
-      kind: 'unknown',
-      job: null,
-      reason: 'include',
+      kind: 'not run',
+      job: `job${i + 1}`,
+      reason: 'not run',
       state: { kind: 'open' },
     }));
     publish(draftPoller(), A, false, { publicationId, items });
     pipeline(100, A, 'success');
     await draftPoller().pass(hooks);
     const report = reports[0]!.text;
-    expect(report).toContain(`!${IID} ${publicationId} ci1 (include)`);
-    expect(report).toContain('ci10 (include), and 2 more');
-    expect(report).not.toContain('ci11');
+    expect(report).toContain('Open items: job1 (not run), job2 (not run)');
+    expect(report).toContain('job10 (not run), and 2 more.');
+    expect(report).not.toContain('job11');
+    expect(report).not.toContain(publicationId);
     expect(report).not.toContain('Reply `accept`');
     expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toHaveLength(12);
   });
@@ -4111,7 +4118,7 @@ describe('comparison with the recorded target commit', () => {
     await p.pass(hooks);
     expect(admissions).toEqual([]);
     expect(reports[0]?.key).toContain('blocked-by-target');
-    expect(reports[0]?.text).toContain('job1000');
+    expect(reports[0]?.text).toContain('Reply `accept` to list the available decisions.');
     expect(readPublicationItems(workspacePaths(storageDir, WS), SLUG)?.items).toMatchObject([
       {
         id: 'job1000',
@@ -4304,14 +4311,27 @@ describe('comparison with the recorded target commit', () => {
     expect(admissions[0]?.prompt).toContain('inconclusive');
   });
 
-  it('selects a newer successful pipeline over an older failed one and reports the regression at zero budget', async () => {
+  it('selects a newer successful pipeline over an older failed one and reports its passed job at zero budget', async () => {
     const p = poller(0);
     setup(p);
     targetPipeline(90, 'success');
     jobs.set(90, [{ ...lintFailure(900), status: 'success' }]);
     await p.pass(hooks);
     expect(reports[0]?.text).toContain('Target pipeline 90');
-    expect(reports[0]?.text).toContain('regression');
+    expect(reports[0]?.text).toContain('lint: passed on the target branch');
+  });
+
+  it('reports a runner failure without the target comparison', async () => {
+    const p = poller();
+    setup(p);
+    targetPipeline(90, 'success');
+    jobs.set(90, [{ ...lintFailure(900), status: 'success' }]);
+    jobs.set(100, [{ ...lintFailure(1000), failure_reason: 'runner_configuration_error' }]);
+    await p.pass(hooks);
+    expect(admissions).toEqual([]);
+    expect(reports[0]?.text).toContain('(runner_configuration_error), not a script failure');
+    expect(reports[0]?.text).toContain('retry the job in GitLab');
+    expect(reports[0]?.text).not.toContain('Target pipeline');
   });
 
   it('reports a missing exact target or a page limit as inconclusive', async () => {
@@ -4464,17 +4484,14 @@ describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => 
     expect(seen).toHaveLength(2);
   });
 
-  it('still posts an end where a person must act, and shows it in the message too', async () => {
+  it('posts an end where a person must act once: the message keeps its first line', async () => {
     const p = poller(0);
     publish(p, A);
     pipeline(100, A, 'failed');
     jobs.set(100, [lintFailure(1000)]);
     await p.pass(statusHooks());
     expect(reports.map((r) => r.key)).toEqual([`${SLUG}:${A.slice(0, 12)}:repair-off`]);
-    expect(shown.at(-1)).toMatchObject({
-      pipelineStatus: 'failed',
-      watchText: reports[0]!.text,
-    });
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'failed', watchText: null });
   });
 
   it('shows a merge in the message only, with the watch ending', async () => {
@@ -4582,12 +4599,12 @@ describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => 
     mr.state = 'closed';
     await p.pass(statusHooks());
     expect(shown.at(-1)).toMatchObject({ status: 'closed', watchText: 'The CI watch ends.' });
-    // The end's text names the open items, yet the status hook's close
-    // notice stands alone: the report only withdraws a fix run's question.
+    // The status hook's close notice stands alone: the report only
+    // withdraws a fix run's question, and only an open-items end lists items.
     expect(reports).toEqual([
       {
         key: `${SLUG}:${A.slice(0, 12)}:closed`,
-        text: expect.stringContaining('Open items:'),
+        text: 'Task merge request !7 was closed. The CI watch ends. Reply `accept` to list the available decisions.',
         withdrawing: true,
       },
     ]);
@@ -4615,6 +4632,22 @@ describe('the pipeline watch with status messages (CODING_MR_STATUS=on)', () => 
     expect(reports).toEqual([
       { key: `${SLUG}:${B.slice(0, 12)}:passed`, text: expect.any(String), withdrawing: true },
     ]);
+    expect(watchNow()).toBeNull();
+  });
+
+  it("keeps a fix run's end where a person must act out of the status message", async () => {
+    const p = poller(1);
+    publish(p, A);
+    pipeline(100, A, 'failed');
+    jobs.set(100, [lintFailure(1000)]);
+    await p.pass(statusHooks());
+    publish(p, B, true);
+    mr.sha = B;
+    pipeline(101, B, 'failed');
+    jobs.set(101, [lintFailure(1010)]);
+    await p.pass(statusHooks());
+    expect(shown.at(-1)).toMatchObject({ pipelineStatus: 'failed', watchText: null });
+    expect(reports.map((r) => r.key)).toContain(`${SLUG}:${B.slice(0, 12)}:max-attempts`);
     expect(watchNow()).toBeNull();
   });
 
