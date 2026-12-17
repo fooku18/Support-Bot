@@ -917,10 +917,11 @@ boundaries.
 
 Cross-posting ([`slack_cross_post`](cross-post.md)) posts outside the
 registered test channel, so neither the stub nor the gateway suite covers it.
-The model stub's `STUB_CROSS_POST <#C…> <text>` directive calls the tool for a
-future scenario, once an operator designates a second public test channel and
-adds its exception to the live test rules. Until then its live acceptance is
-BLOCKED.
+The live test rules allow one manual check instead: a person's **Post** click
+in the test channel, to the operator-designated
+`E2E_SLACK_CROSS_POST_CHANNEL_ID` only. The model stub's
+`STUB_CROSS_POST <#C…> <text>` directive calls the tool, but no scenario uses
+it. Live acceptance stays BLOCKED until that manual check passes.
 
 ### Remote MCP instance checks
 

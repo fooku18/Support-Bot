@@ -159,7 +159,8 @@ there. Only the cross-post destination waives membership, and only with
 - T3 `application` applies migration `0017-cross-posts` and checks the grants
   of the runtime role.
 - The model stub's `STUB_CROSS_POST <#C…> <text>` directive calls the tool.
-  A stub or gateway scenario would post outside the registered test
-  channel, so it needs a designated second test channel and an exception in
-  the [live test rules](live-test-rules.md). Until then, live acceptance is
-  BLOCKED.
+  No stub or gateway scenario cross-posts: it would post outside the
+  registered test channel. The [live test rules](live-test-rules.md) allow
+  one manual check instead, from the test channel to the operator-designated
+  `E2E_SLACK_CROSS_POST_CHANNEL_ID`, after a person's own **Post** click.
+  Live acceptance is BLOCKED until that check passes.
