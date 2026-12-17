@@ -8,6 +8,7 @@ import {
   type CommandReceiptTable,
 } from '../../agent/src/contracts/channel-commands.js';
 import type { Installation, InstallationLookup } from './installations.js';
+import { botInChannel } from './file-upload.js';
 import type { MentionEvent } from './intake.js';
 import type { EnvelopeArgs, JoinEvent } from './receiver.js';
 import {
@@ -462,6 +463,8 @@ export class ChannelCommandHandler {
     }
     const text = joinMessage(joined, installation.identity.botUserId, event.inviter);
     if (text === null) return;
+    // A redelivered join after the bot was removed again posts no welcome.
+    if (!(await botInChannel(installation.slack, event.channel))) return;
     try {
       await installation.slack.webClient.chat.postMessage({
         channel: event.channel,
@@ -789,7 +792,7 @@ export class ChannelCommandHandler {
       // Only where the bot still is a member: with `chat:write.public` Slack
       // would accept a post in a public channel it has left. Like a revoked
       // receipt, the lease then expires.
-      const channel = await installation.slack.webClient.conversations.info({
+      const channel = await receiptSlack.webClient.conversations.info({
         channel: receipt.channelId,
       });
       if (channel.channel?.is_member !== true) return;

@@ -27,6 +27,8 @@ export const CHAT_WRITE_PUBLIC = 'chat:write.public';
 const CHANNEL_ID = /^C[A-Z0-9]{2,}$/;
 const OPERATION_ID = /^[0-9a-f-]{36}$/;
 const THREAD_PAGES = 10;
+/** How long a confirmed post waits for its optional permalink. */
+export const PERMALINK_TIMEOUT_MS = 5000;
 
 /**
  * Why a cross-post was refused. Each is definite: nothing was posted.
@@ -65,6 +67,7 @@ interface ChannelFlags {
   is_mpim?: boolean;
   is_private?: boolean;
   is_archived?: boolean;
+  is_read_only?: boolean;
   is_general?: boolean;
   is_member?: boolean;
   is_shared?: boolean;
@@ -115,9 +118,11 @@ export async function checkSource(slack: SlackDeps, channel: string): Promise<vo
 }
 
 /**
- * The destination: public and workspace-local, not `#general`, not the
- * source. The bot need not be a member, but without `chat:write.public` it
- * must be: Slack names the token's scopes on the response, when it does.
+ * The destination: public and workspace-local, not archived or read-only,
+ * not `#general`, not the source. The bot need not be a member, but without
+ * `chat:write.public` it must be: Slack names the token's scopes on the
+ * response, when it does. Posting restrictions `conversations.info` does not
+ * report are caught at the send (`restricted_action*`).
  */
 export async function checkDestination(
   slack: SlackDeps,
@@ -133,7 +138,8 @@ export async function checkDestination(
     channel.is_private !== false ||
     channel.is_im === true ||
     channel.is_mpim === true ||
-    channel.is_archived !== false
+    channel.is_archived !== false ||
+    channel.is_read_only === true
   )
     throw new CrossPostRefused('channel_unavailable');
   if (!publicLocal(channel)) throw new CrossPostRefused('channel_shared');
@@ -216,17 +222,26 @@ export async function threadNamesChannel(
 /**
  * The model's text as it may be posted: no broadcast, no user-group
  * mention and no user mention notifies anyone. A user mention keeps its
- * label or ID as plain text; channel references stay.
+ * label or ID as plain text; channel references stay. Repeated until
+ * nothing changes, so a nested form (`<@U1|<@U2>>`) leaves no live mention
+ * and the result neutralizes to itself. Every pass that changes the text
+ * shortens it, so the loop ends.
  */
 export function neutralizeBody(text: string): string {
-  const mentions = text
-    .replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id: string, label?: string) =>
-      label?.trim() ? label.trim().replace(/^@/, '') : id,
-    )
-    .replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/gi, (_, label?: string) =>
-      label?.trim() ? label.trim().replace(/^@/, '') : '',
+  let value = text;
+  for (let previous: string | undefined; previous !== value;) {
+    previous = value;
+    value = withoutBroadcasts(
+      value
+        .replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g, (_, id: string, label?: string) =>
+          label?.trim() ? label.trim().replace(/^@/, '') : id,
+        )
+        .replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/gi, (_, label?: string) =>
+          label?.trim() ? label.trim().replace(/^@/, '') : '',
+        ),
     );
-  return withoutBroadcasts(mentions).trim();
+  }
+  return value.trim();
 }
 
 /** The application's attribution line: the verified requester and the source thread. */
@@ -293,13 +308,39 @@ export type CrossPostSent =
   | { outcome: 'uncertain' };
 
 /**
+ * The permalink of a confirmed post, or undefined after `ms`: on the bounded
+ * transport when the installation has one, and never longer than `ms`.
+ */
+async function confirmedPermalink(
+  slack: SlackDeps,
+  channel: string,
+  ts: string,
+  ms: number,
+): Promise<string | undefined> {
+  const bounded = slack.receiptWebClient ? { ...slack, webClient: slack.receiptWebClient } : slack;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      permalink(bounded, channel, ts),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(resolve, ms, undefined);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Posts the frozen text once as a new top-level message. A definite Slack
  * refusal is `refused`; a timeout, a 5xx or a lost connection is
- * `uncertain`, never retried here.
+ * `uncertain`, never retried here. Once Slack confirmed the post, it is
+ * `sent`: a slow or failed permalink lookup only leaves the link out.
  */
 export async function sendCrossPost(
   slack: SlackDeps,
   value: { target: string; body: string; footer: string; operationId: string },
+  options: { permalinkTimeoutMs?: number } = {},
 ): Promise<CrossPostSent> {
   if (!OPERATION_ID.test(value.operationId)) throw new Error('cross-post operation refused');
   let ts: unknown;
@@ -328,6 +369,11 @@ export async function sendCrossPost(
   }
   // Slack answered ok without a timestamp: posted, but where is unknown.
   if (typeof ts !== 'string' || !SLACK_TS_PATTERN.test(ts)) return { outcome: 'uncertain' };
-  const link = await permalink(slack, value.target, ts);
+  const link = await confirmedPermalink(
+    slack,
+    value.target,
+    ts,
+    options.permalinkTimeoutMs ?? PERMALINK_TIMEOUT_MS,
+  );
   return { outcome: 'sent', ts, ...(link ? { link } : {}) };
 }

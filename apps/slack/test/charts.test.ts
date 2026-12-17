@@ -4,6 +4,7 @@ import {
   CHART_NOT_SHOWN,
   chartBlock,
   replyParts,
+  verbatimFence,
 } from '../../agent/src/domain/delivery/slack-charts.js';
 import { postMessage, replyBlocks } from '../src/slackclient.js';
 import { flattenOwnAnswer } from '../../agent/src/contracts/slack-message-content.js';
@@ -182,6 +183,33 @@ describe('reply parts', () => {
       type: 'markdown',
       text: '    indented code',
     });
+  });
+
+  it('shows a verbatim fence character for character, fences and mentions inside it too', () => {
+    const exact = 'Run:\n```sh\nnpm ci <@U0PERSON>\n```\nand ````x```` | a | b |\n|---|---|';
+    const text = `**Post this?**\n${verbatimFence(exact)}\nPress *Post*.`;
+    const verbatim = {
+      type: 'rich_text',
+      elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: exact }] }],
+    };
+    expect(replyBlocks(text)).toEqual([
+      { type: 'markdown', text: '**Post this?**' },
+      verbatim,
+      { type: 'markdown', text: 'Press *Post*.' },
+    ]);
+    expect(replyBlocks(verbatimFence('plain'))).toEqual([
+      {
+        type: 'rich_text',
+        elements: [{ type: 'rich_text_preformatted', elements: [{ type: 'text', text: 'plain' }] }],
+      },
+    ]);
+    // Another info string, or a tilde fence, stays Markdown.
+    expect(replyBlocks('```verbatimx\na\n```')).toEqual([
+      { type: 'markdown', text: '```verbatimx\na\n```' },
+    ]);
+    expect(replyBlocks('~~~verbatim\na\n~~~')).toEqual([
+      { type: 'markdown', text: '~~~verbatim\na\n~~~' },
+    ]);
   });
 
   it('reads a posted chart back as its title', () => {

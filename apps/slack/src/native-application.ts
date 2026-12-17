@@ -21,7 +21,7 @@ import { createRunStatuses, RUN_STATUS_CHARS } from './run-status.js';
 import { parseRunChecklist } from '../../agent/src/contracts/run-status.js';
 import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from '../../agent/src/domain/delivery/long-answer.js';
-import { assertJoinedWorkspaceChannel, BotNotMember } from './file-upload.js';
+import { assertJoinedWorkspaceChannel, BotNotMember, botInChannel } from './file-upload.js';
 import {
   checkDestination,
   checkFullMember,
@@ -1891,7 +1891,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           `reanswer offer unavailable run_id=${runId} reason=${error instanceof NativeTransportRefusal ? error.code : 'unavailable'}`,
         );
       }
-    if (!offered.length) {
+    // The offer is public: only where the bot still is a member.
+    if (!offered.length || !(await botInChannel(installation.slack, channel))) {
       await notice('Thanks, your feedback was saved.');
       return true;
     }
@@ -2259,15 +2260,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         log.info(
           `thread command ${threadCommand.kind} outcome=${outcome} channel=${event.channel} event_id=${eventId}`,
         );
-        if (reply && 'public' in reply)
-          await installation.slack.webClient.chat
-            .postMessage({
-              channel: event.channel,
-              thread_ts: decision.request.rootTs,
-              text: reply.public,
-            })
-            .catch(() => log.warn('thread command confirmation unconfirmed'));
-        else if (reply)
+        if (reply && 'public' in reply) {
+          // Only where the bot still is a member: with `chat:write.public`
+          // Slack would accept the post in a public channel it has left.
+          if (await botInChannel(installation.slack, event.channel))
+            await installation.slack.webClient.chat
+              .postMessage({
+                channel: event.channel,
+                thread_ts: decision.request.rootTs,
+                text: reply.public,
+              })
+              .catch(() => log.warn('thread command confirmation unconfirmed'));
+          else log.warn('thread command confirmation skipped: the bot is not in the channel');
+        } else if (reply)
           await postEphemeral(installation.slack, {
             channel: event.channel,
             user: decision.request.userId,

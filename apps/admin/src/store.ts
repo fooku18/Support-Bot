@@ -2249,6 +2249,8 @@ export class AdminStore {
           channelId,
         );
       const document = await this.recompile(actor);
+      // Live `/config` subscribers see the toggle as they see any other change.
+      this.notify(['config']);
       await this.audit(
         actor,
         'channel.crossPost',

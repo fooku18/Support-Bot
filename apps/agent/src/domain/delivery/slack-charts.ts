@@ -16,21 +16,41 @@ type TableCell =
   | { type: 'raw_text'; text: string }
   | { type: 'rich_text'; elements: { type: 'rich_text_section'; elements: Json[] }[] };
 type TableBlock = { type: 'table'; column_settings: { is_wrapped: true }[]; rows: TableCell[][] };
+type VerbatimBlock = {
+  type: 'rich_text';
+  elements: [{ type: 'rich_text_preformatted'; elements: [{ type: 'text'; text: string }] }];
+};
 export type ReplyPart =
   | { kind: 'text'; text: string }
   | { kind: 'chart'; block: ChartBlock }
-  | { kind: 'table'; block: TableBlock; text: string };
+  | { kind: 'table'; block: TableBlock; text: string }
+  | { kind: 'verbatim'; block: VerbatimBlock; text: string };
 
 const OPENING = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const VERBATIM = 'verbatim';
+
+/**
+ * `text` in a `verbatim` fence: shown exactly, character for character, as
+ * a preformatted rich-text block, with no Markdown or mention parsing. The
+ * fence is longer than any backtick run in the text, so a fence inside it
+ * (```` ``` ````) is part of the text.
+ */
+export function verbatimFence(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `${fence}${VERBATIM}\n${text}\n${fence}`;
+}
 
 /** @public */
 export function replyParts(text: string): ReplyPart[] {
-  if (!text.includes('```chart') && !text.includes('|')) return [{ kind: 'text', text }];
+  if (!text.includes('```chart') && !text.includes('```verbatim') && !text.includes('|'))
+    return [{ kind: 'text', text }];
   const lines = text.split('\n');
   const parts: ReplyPart[] = [];
   let charts = 0;
   let seenTable = false;
-  let convertedChart = false;
+  /** A chart or verbatim fence became its own part. */
+  let convertedFence = false;
   let pending: string[] = [];
   const flush = () => {
     const value = pending
@@ -100,12 +120,30 @@ export function replyParts(text: string): ReplyPart[] {
       pending.push(...lines.slice(i));
       break;
     }
-    if (marker !== '```' || (open[2] ?? '').trim() !== 'chart') {
+    const info = (open[2] ?? '').trim();
+    const content = lines.slice(i + 1, close).join('\n');
+    if (marker.startsWith('`') && info === VERBATIM && content.trim()) {
+      convertedFence = true;
+      flush();
+      parts.push({
+        kind: 'verbatim',
+        text: lines.slice(i, close + 1).join('\n'),
+        block: {
+          type: 'rich_text',
+          elements: [
+            { type: 'rich_text_preformatted', elements: [{ type: 'text', text: content }] },
+          ],
+        },
+      });
+      i = close;
+      continue;
+    }
+    if (marker !== '```' || info !== 'chart') {
       pending.push(...lines.slice(i, close + 1));
       i = close;
       continue;
     }
-    convertedChart = true;
+    convertedFence = true;
     flush();
     const block = chartBlock(lines.slice(i + 1, close).join('\n'));
     if (!block || charts >= CHART_LIMITS.charts) pending.push(CHART_NOT_SHOWN, '');
@@ -115,11 +153,11 @@ export function replyParts(text: string): ReplyPart[] {
     }
     i = close;
   }
-  if (!parts.length && !convertedChart) return [{ kind: 'text', text }];
+  if (!parts.length && !convertedFence) return [{ kind: 'text', text }];
   flush();
   const merged = mergeText(parts);
   const [first] = merged;
-  if (!convertedChart && !seenTable && first?.kind === 'text' && first.text.length > text.length)
+  if (!convertedFence && !seenTable && first?.kind === 'text' && first.text.length > text.length)
     return [{ kind: 'text', text }];
   return merged;
 }

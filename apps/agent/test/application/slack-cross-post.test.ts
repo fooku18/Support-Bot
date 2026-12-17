@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { replyParts } from '../../src/domain/delivery/slack-charts.js';
 import { payloadDigest, type CrossPostRow } from '../../src/infrastructure/storage/cross-posts.js';
 import { requesterConfirmation } from '../../src/mastra/tools/requester-confirmation.js';
 import {
@@ -204,6 +205,28 @@ describe('slack_cross_post tool', () => {
       expect.stringMatching(/^cross_post outcome=sent .* ts=1700000001\.000100$/),
     ]);
     expect(lines.join('\n')).not.toContain('Builds fail');
+  });
+
+  it('shows a fenced code block in the summary on the card exactly as it is posted', async () => {
+    const { run, send } = fixture();
+    const text = [
+      'Builds fail since 10:00 UTC:',
+      '```',
+      'error: `npm ci` exited 1 | see <#C0OTHER001>',
+      '````',
+      '```',
+      '| not | a table |',
+      '|-----|---------|',
+      '*Fix* pending.',
+    ].join('\n');
+    const asked = await run({ ...input, text });
+    const [card] = asked.suspend.mock.calls[0] as unknown as [{ question: string }];
+    const verbatim = replyParts(card.question).filter((part) => part.kind === 'verbatim');
+    expect(verbatim).toHaveLength(1);
+    expect(verbatim[0]!.block.elements[0].elements[0].text).toBe(`${text}\n\n${footer}`);
+    expect(card.question).not.toContain("'''");
+    await run(input, 'Post');
+    expect(send.mock.calls[0]![0]).toMatchObject({ body: text, footer });
   });
 
   it('keeps the first payload when the first execution repeats', async () => {

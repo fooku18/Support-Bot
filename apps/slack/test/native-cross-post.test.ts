@@ -5,9 +5,12 @@ import {
   CROSS_POST_MAX_CHARS,
   CROSS_POST_TYPE,
   crossPostFooter,
+  frozenPayloadValid,
   neutralizeBody,
   outgoingText,
+  sendCrossPost,
 } from '../src/cross-post.js';
+import type { SlackDeps } from '../src/slackclient.js';
 
 const fixtures = vi.hoisted(() => ({
   installation: undefined as unknown,
@@ -197,6 +200,63 @@ describe('cross-post text', () => {
       neutralizeBody('a <!<!here>here> b'),
     );
   });
+
+  it.each([
+    '<@U123|<@U456>>',
+    '<@U123|<@U456|<@U789>>>',
+    '<!subteam^S1|<@U456>> and <@U1|<!subteam^S2>>',
+    '<@U1|<!here>> <@<!channel>U2>',
+  ])('leaves no live mention in the nested form %s, and is a fixed point', (text) => {
+    const body = neutralizeBody(text);
+    expect(body).not.toMatch(/<@|<!/);
+    expect(neutralizeBody(body)).toBe(body);
+  });
+
+  it('keeps an unchanged card with a nested mention valid at Post', () => {
+    const body = neutralizeBody('Thanks <@U123|<@U456>> for the fix');
+    expect(body).toBe('Thanks U456 for the fix');
+    const footer = crossPostFooter('U1', SOURCE, LINK);
+    expect(
+      frozenPayloadValid({ source: SOURCE, requester: 'U1', body, footer, permalink: LINK }),
+    ).toBe(true);
+  });
+});
+
+describe('a confirmed cross-post', () => {
+  const posted = (getPermalink: () => Promise<unknown>, bounded?: () => Promise<unknown>) =>
+    ({
+      webClient: {
+        chat: {
+          postMessage: async () => ({ ok: true, ts: '1792940000.300001' }),
+          getPermalink,
+        },
+      },
+      ...(bounded ? { receiptWebClient: { chat: { getPermalink: bounded } } } : {}),
+      botUserId: 'UBOT',
+    }) as unknown as SlackDeps;
+  const value = { target: TARGET, body: 'Done.', footer: 'footer', operationId: OPERATION };
+
+  it('is sent with its ts when the permalink lookup hangs, and leaves the link out', async () => {
+    const hanging = vi.fn(() => new Promise(() => {}));
+    const started = Date.now();
+    expect(await sendCrossPost(posted(hanging), value, { permalinkTimeoutMs: 20 })).toEqual({
+      outcome: 'sent',
+      ts: '1792940000.300001',
+    });
+    expect(hanging).toHaveBeenCalledOnce();
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('is sent without a link when the lookup fails, and reads it on the bounded transport', async () => {
+    const unbounded = vi.fn(async () => ({ ok: true, permalink: 'https://example.com/unbounded' }));
+    const failed = vi.fn(async () => Promise.reject(new Error('timeout')));
+    expect(await sendCrossPost(posted(unbounded, failed), value)).toEqual({
+      outcome: 'sent',
+      ts: '1792940000.300001',
+    });
+    expect(failed).toHaveBeenCalledOnce();
+    expect(unbounded).not.toHaveBeenCalled();
+  });
 });
 
 describe('cross-post routes', () => {
@@ -244,6 +304,7 @@ describe('cross-post routes', () => {
     ['a direct message', { is_im: true, is_private: true }, 'channel_unavailable'],
     ['a group direct message', { is_mpim: true, is_private: true }, 'channel_unavailable'],
     ['archived', { is_archived: true }, 'channel_unavailable'],
+    ['read-only', { is_read_only: true }, 'channel_unavailable'],
     ['without a privacy flag', { is_private: undefined }, 'channel_unavailable'],
     ['Slack Connect', { is_shared: true, is_ext_shared: true }, 'channel_shared'],
     ['pending shared', { is_pending_ext_shared: true }, 'channel_shared'],
@@ -376,6 +437,22 @@ describe('cross-post routes', () => {
       outcome: 'refused',
       code: 'payload_changed',
     });
+    expect(state.posts).toHaveLength(0);
+  });
+
+  it('posts a card with a nested mention unchanged at Post', async () => {
+    const { prepare, send, state } = await setup();
+    const prepared = await prepare({ text: 'Thanks <@U123|<@U456>> for the fix' });
+    expect(prepared).toMatchObject({ outcome: 'prepared', body: 'Thanks U456 for the fix' });
+    expect((await send({ body: prepared.body })).outcome).toBe('sent');
+    expect(JSON.stringify(state.posts)).not.toMatch(/<@U(123|456)/);
+  });
+
+  it('refuses a destination that turned read-only between card and click', async () => {
+    const { prepare, send, state } = await setup();
+    expect((await prepare()).outcome).toBe('prepared');
+    state.channels[TARGET] = publicChannel({ is_member: false, is_read_only: true });
+    expect(await send()).toEqual({ outcome: 'refused', code: 'channel_unavailable' });
     expect(state.posts).toHaveLength(0);
   });
 

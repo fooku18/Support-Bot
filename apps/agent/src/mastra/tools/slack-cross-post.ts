@@ -8,7 +8,7 @@ import {
   type CrossPostKey,
   type CrossPostRow,
 } from '../../infrastructure/storage/cross-posts.js';
-import { block } from './channel-changes.js';
+import { verbatimFence } from '../../domain/delivery/slack-charts.js';
 import {
   confirmationSchemas,
   requesterConfirmation,
@@ -99,13 +99,17 @@ export function channelReference(value: string): string | undefined {
   return /^\s*<?#?(C[A-Z0-9]{2,})(?:\|[^>]*)?>?\s*$/.exec(value)?.[1];
 }
 
-/** The confirmation card: the destination, the complete frozen text and the attribution. */
+/**
+ * The confirmation card: the destination, the complete frozen text and the
+ * attribution. The text is shown verbatim (a fenced code block in it too),
+ * exactly as it is posted.
+ */
 export function crossPostCard(
   row: Pick<CrossPostRow, 'target_channel' | 'body' | 'footer' | 'requester' | 'permalink'>,
 ) {
   return [
     `**Post this as a new message in <#${row.target_channel}>?** Everyone who can see that public channel can read it.`,
-    block(`${row.body}\n\n${row.footer}`),
+    verbatimFence(`${row.body}\n\n${row.footer}`),
     `Requested by <@${row.requester}>. Source thread: ${row.permalink}`,
     `Press *${POST}* to post it once, or *${CANCEL}*.`,
   ].join('\n');

@@ -4420,6 +4420,12 @@ describe('admin app', () => {
       expect((await set('true', 'wrong')).status).toBe(403);
       expect((await set('yes')).status).toBe(400);
       const fingerprint = (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint;
+      const topics: string[][] = [];
+      const listener = store.onCommitted;
+      store.onCommitted = (changed) => {
+        topics.push(changed);
+        listener?.(changed);
+      };
       const on = await set('true');
       expect(on.headers.get('location')).toBe(`${path}/C0GENERAL/settings#cross-post`);
       expect(await store.listCrossPostChannels()).toEqual([
@@ -4435,10 +4441,16 @@ describe('admin app', () => {
         target: 'T0TEAM1/C0GENERAL',
         detail: { crossPost: true },
       });
+      // Live `/config` subscribers learn of a change; a no-op tells them nothing.
+      expect(topics.flat()).toEqual(expect.arrayContaining(['config', 'audit']));
+      topics.length = 0;
       const version = (await store.currentDocument())!.version;
       await set('true');
       expect((await store.currentDocument())!.version).toBe(version);
+      expect(topics.flat()).not.toContain('config');
       await set('false');
+      expect(topics.flat()).toContain('config');
+      store.onCommitted = listener;
       expect(await store.listCrossPostChannels()).toEqual([]);
       expect(await compiled()).toBe(false);
 

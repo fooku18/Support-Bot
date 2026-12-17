@@ -72,6 +72,14 @@ async function setup(env: Record<string, string> = {}) {
       reactions: { add: vi.fn(), remove: vi.fn() },
     },
   );
+  // The bot is a member of C1 unless a test removes it.
+  const botMember = { value: true };
+  Object.assign(installation.slack.webClient.conversations, {
+    info: vi.fn(async ({ channel }: { channel: string }) => ({
+      ok: true,
+      channel: { id: channel, is_member: botMember.value },
+    })),
+  });
   fixtures.installation = installation;
   fixtures.newThreads = false;
   const calls: Array<{ path: string; body: unknown }> = [];
@@ -163,6 +171,7 @@ async function setup(env: Record<string, string> = {}) {
     update,
     responses,
     installation,
+    botMember,
   };
 }
 
@@ -462,6 +471,25 @@ describe('native startup command routing at the Socket Mode call site', () => {
       ...('thread_ts' in changes ? { thread_ts: changes.thread_ts } : {}),
       text: expect.stringContaining(notice),
     });
+  });
+
+  it('posts no confirmation in a channel the bot was removed from (KAU-391)', async () => {
+    const { send, responses, postMessage, postEphemeral, botMember, installation } = await setup();
+    responses.set('/agents/thread-command', () => Response.json({ outcome: 'muted' }));
+    botMember.value = false;
+    await send('<@UBOT> !mute', { thread_ts: '1792940000.000001', user: 'U2' });
+    expect(installation.slack.webClient.conversations.info).toHaveBeenCalledWith({
+      channel: 'C1',
+    });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(postEphemeral).not.toHaveBeenCalled();
+    // A failed membership read is no membership either.
+    vi.mocked(installation.slack.webClient.conversations.info).mockRejectedValueOnce(
+      new Error('timeout'),
+    );
+    botMember.value = true;
+    await send('<@UBOT> !mute', { thread_ts: '1792940000.000001', user: 'U2' });
+    expect(postMessage).not.toHaveBeenCalled();
   });
 
   it('posts nothing for a restart the agent already recorded', async () => {
@@ -1756,6 +1784,17 @@ describe('native startup command routing at the Socket Mode call site', () => {
       expect(postEphemeral).not.toHaveBeenCalled();
     });
 
+    it('offers nothing publicly in a channel the bot was removed from (KAU-391)', async () => {
+      const { interact, responses, postMessage, postEphemeral, botMember } = await setup();
+      responses.set('/agents/reanswer-offer', () => Response.json({ options: OPTIONS }));
+      botMember.value = false;
+      await interact(submit('incomplete'), vi.fn());
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ user: 'U2', text: 'Thanks, your feedback was saved.' }),
+      );
+    });
+
     it('thanks privately when the answer offers nothing (again)', async () => {
       const { interact, responses, postMessage, postEphemeral } = await setup();
       responses.set('/agents/reanswer-offer', () => Response.json({ options: [] }));
@@ -2127,6 +2166,18 @@ describe('the bot joining a channel', () => {
     await join(t);
     expect(t.ack).toHaveBeenCalledOnce();
     expect(t.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('posts no welcome for a join redelivered after the bot was removed (KAU-391)', async () => {
+    const t = await setup();
+    t.responses.set('/internal/channel-commands/joined', () =>
+      Response.json({ outcome: 'enabled' }),
+    );
+    t.botMember.value = false;
+    await join(t);
+    expect(joins(t)).toHaveLength(1);
+    expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.ack).toHaveBeenCalledOnce();
   });
 
   it('acknowledges the join even when the welcome cannot be posted', async () => {
