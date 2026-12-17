@@ -492,6 +492,30 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
+  it('posts no digest, budget or busy reply after the bot was removed during intake (KAU-391)', async () => {
+    const { send, responses, postMessage, botMember } = await setup();
+    // The bot is removed while the agent admits the message.
+    const removed = (response: Response) => () => {
+      botMember.value = false;
+      return response;
+    };
+    responses.set('/agents/start', removed(Response.json({ reply: 'Comment digests are on.' })));
+    await send('<@UBOT> watch !7', { thread_ts: '1792940000.000001' });
+    botMember.value = true;
+    responses.set(
+      '/agents/start',
+      removed(Response.json({ error: 'channel_budget_exhausted' }, { status: 409 })),
+    );
+    await send('<@UBOT> check the build', { thread_ts: '1792940000.000001' });
+    botMember.value = true;
+    responses.set(
+      '/agents/followup',
+      removed(Response.json({ error: 'task_busy' }, { status: 409 })),
+    );
+    await send('Keep the exit code.', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
   it('posts nothing for a restart the agent already recorded', async () => {
     const { send, responses, postMessage, postEphemeral } = await setup();
     responses.set('/agents/thread-command', () => Response.json({ outcome: 'duplicate' }));
@@ -2001,6 +2025,53 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(resumes()).toHaveLength(3);
     expect(postEphemeral).toHaveBeenCalledTimes(3);
     expect(update).toHaveBeenCalledTimes(3);
+  });
+
+  it("resumes a cross-post card only on the requester's own Post click, never another person's", async () => {
+    const { interact, calls, responses, update, postEphemeral } = await setup();
+    // The agent's thread lookup refuses anyone but the requester.
+    const clicker = () =>
+      (calls.findLast((c) => c.path === '/agents/thread')?.body as { userId?: string }).userId;
+    responses.set('/agents/thread', () =>
+      clicker() === 'U1'
+        ? Response.json({
+            runId: 'synthetic-run',
+            owner: 'owner',
+            autoReplies: false,
+            requester: true,
+            requesterId: 'U1',
+            question: 'call-1',
+          })
+        : Response.json({ error: 'thread_owner_required' }, { status: 409 }),
+    );
+    responses.set('/agents/resume', () => Response.json({ ok: true }));
+    const click = (user: string) =>
+      interact({
+        type: 'block_actions',
+        team: { id: 'T1' },
+        user: { id: user },
+        channel: { id: 'C1' },
+        container: { message_ts: '1792940000.000002', thread_ts: '1792940000.000001' },
+        message: {
+          thread_ts: '1792940000.000001',
+          text: 'Post this summary to #incidents?',
+          blocks: [{ type: 'actions', block_id: 'call-1', elements: [] }],
+        },
+        actions: [{ action_id: `${QUESTION_ACTION}:0`, block_id: 'call-1', value: 'Post' }],
+      });
+    await click('U2');
+    expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+    expect(update).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        user: 'U2',
+        text: 'Only the person who asked can answer this question.',
+      }),
+    );
+    await click('U1');
+    expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
+      expect.objectContaining({ actor: 'U1', toolCallId: 'call-1', answer: 'Post', via: 'button' }),
+    ]);
   });
 
   it.each([

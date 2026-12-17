@@ -131,7 +131,8 @@ The outcomes are `prepared`, `declined`, `refused` (before the card),
 
 Every other posting path (answers, status messages, merge request status,
 files, channel command receipts, thread command confirmations, re-answer
-offers, welcome messages, webhook and schedule posts) requires the bot to be a
+offers, welcome messages, digest, budget and busy replies, webhook and
+schedule posts) requires the bot to be a
 current member of the channel. After the bot is removed from a channel, it posts nothing
 there. Only the cross-post destination waives membership, and only with
 `chat:write.public`.

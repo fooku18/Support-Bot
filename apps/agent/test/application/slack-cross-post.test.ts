@@ -237,7 +237,7 @@ describe('slack_cross_post tool', () => {
     expect(row()!.body).toBe('Builds fail since 10:00 UTC.');
   });
 
-  it('posts nothing on a typed reply, a foreign or stale click, or Cancel', async () => {
+  it('posts nothing on a typed reply, a click on another tool call, or Cancel', async () => {
     for (const clicked of [
       null,
       { toolCallId: 'call-0', answer: 'Post' },

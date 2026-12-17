@@ -2029,6 +2029,27 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return true;
   }
 
+  /**
+   * A public intake reply in the thread, only while the bot is still a member
+   * of the channel: removed while the request was being admitted, it says
+   * nothing there, even with `chat:write.public`.
+   */
+  async function postInThread(
+    installation: Installation,
+    channel: string,
+    rootTs: string,
+    text: string,
+    what: string,
+  ) {
+    if (!(await botInChannel(installation.slack, channel))) {
+      log.warn(`${what} skipped: the bot is not in the channel`);
+      return;
+    }
+    await installation.slack.webClient.chat
+      .postMessage({ channel, thread_ts: rootTs, text })
+      .catch(() => log.warn(`${what} unconfirmed`));
+  }
+
   async function refuse(
     installation: Installation,
     channel: string,
@@ -2405,13 +2426,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           reply?: unknown;
         };
         if (typeof accepted.reply === 'string') {
-          await installation.slack.webClient.chat
-            .postMessage({
-              channel: event.channel,
-              thread_ts: decision.request.rootTs,
-              text: accepted.reply,
-            })
-            .catch(() => log.warn('digest command reply unconfirmed'));
+          await postInThread(
+            installation,
+            event.channel,
+            decision.request.rootTs,
+            accepted.reply,
+            'digest command reply',
+          );
           return;
         }
         if (accepted.steered) {
@@ -2453,9 +2474,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         log.info(
           `request refused reason=${(error as NativeAgentRefusal).code} channel=${event.channel} message_ts=${event.ts} event_id=${eventId}`,
         );
-        await installation.slack.webClient.chat
-          .postMessage({ channel: event.channel, thread_ts: decision.request.rootTs, text: budget })
-          .catch(() => log.warn('budget notice unconfirmed'));
+        await postInThread(
+          installation,
+          event.channel,
+          decision.request.rootTs,
+          budget,
+          'budget notice',
+        );
         return;
       }
       if (
@@ -2485,13 +2510,13 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           ...UNAVAILABLE_NOTICES,
         };
         if (!anyParticipant && feedback[error.code])
-          await installation.slack.webClient.chat
-            .postMessage({
-              channel: event.channel,
-              thread_ts: decision.request.rootTs,
-              text: feedback[error.code]!,
-            })
-            .catch(() => log.warn('busy reply notice unconfirmed'));
+          await postInThread(
+            installation,
+            event.channel,
+            decision.request.rootTs,
+            feedback[error.code]!,
+            'busy reply notice',
+          );
         else if (
           !anyParticipant ||
           ['origin_revoked', 'authorization_revoked'].includes(error.code)
