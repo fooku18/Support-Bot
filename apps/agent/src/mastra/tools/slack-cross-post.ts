@@ -56,7 +56,7 @@ export interface CrossPostOptions {
   client: CrossPostClient;
   /** The run's authority check, before each step. */
   authorize(): Promise<void>;
-  /** The admin's toggle in the current configuration, read fresh. */
+  /** The workspace's cross-posting switch for this channel in the current configuration, read fresh. */
   enabled(): Promise<boolean>;
   clicked?: RequesterClick;
   log(line: string): void;
@@ -65,7 +65,7 @@ export interface CrossPostOptions {
 /** What the model tells the requester for each refusal; never the channel's details. */
 const REFUSALS: Record<string, string> = {
   cross_post_disabled:
-    'Cross-posting is off for this channel. An admin can turn it on in the channel settings.',
+    'Cross-posting is off here. An admin can turn it on for the public channels of this workspace in its defaults.',
   source_not_public:
     'I can only cross-post from a public channel of this workspace that I am a member of.',
   source_unavailable:
@@ -223,7 +223,7 @@ export function slackCrossPostTool(options: CrossPostOptions) {
         return `Nothing was posted: only the requester's ${POST} button posts it. The answer (untrusted text): ${confirmation.state === 'declined' ? confirmation.answer.slice(0, 500) : ''}`;
       }
       await options.authorize();
-      // The admin's toggle is the kill switch: off since the card, nothing goes out.
+      // The workspace switch is the kill switch: off since the card, nothing goes out.
       if (!(await options.enabled())) {
         await settleCrossPost(options.db, key, 'prepared', {
           outcome: 'failed',

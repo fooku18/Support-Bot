@@ -192,7 +192,7 @@ export interface CommandReceiptHelp {
   missing: string[];
   examples: string[];
   settingsUrl?: string;
-  /** An admin turned cross-posting (`slack_cross_post`) on for the channel. */
+  /** An admin turned cross-posting (`slack_cross_post`) on for the channel's workspace. */
   crossPost?: true;
 }
 

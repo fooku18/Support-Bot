@@ -59,6 +59,8 @@ export interface ChannelRow {
   channelId: string;
   enabled: boolean;
   name?: string;
+  /** As registered; a private channel never gets the workspace's cross-posting. */
+  isPrivate?: boolean;
 }
 
 export interface CompiledInstallation {
@@ -162,7 +164,8 @@ export interface CompileRows {
   /** channels that saved "Automatic thread replies" (absent: on). */
   replySettings?: ReplySettingRow[];
   newThreadChannels?: Array<{ teamId: string; channelId: string }>;
-  crossPostChannels?: Array<{ teamId: string; channelId: string }>;
+  /** Workspaces where an admin turned cross-posting on (absent: off everywhere). */
+  crossPostWorkspaces?: string[];
   skills?: SkillRow[];
   channelSkills?: ChannelSkillRow[];
 }
@@ -382,9 +385,7 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
   const newThreads = new Set(
     (rows.newThreadChannels ?? []).map((row) => `${row.teamId}/${row.channelId}`),
   );
-  const crossPosts = new Set(
-    (rows.crossPostChannels ?? []).map((row) => `${row.teamId}/${row.channelId}`),
-  );
+  const crossPostTeams = new Set(rows.crossPostWorkspaces ?? []);
   const assigned = new Map<string, ToolInstanceRow[]>();
   for (const row of rows.channelTools ?? []) {
     const key = `${row.teamId}/${row.channelId}`;
@@ -476,7 +477,9 @@ export function compileDocument(version: number, rows: CompileRows): CompiledDoc
       systemPrompt: prompts.get(key) ?? null,
       autoReplies: replies.get(key) ?? true,
       newThreads: newThreads.has(key),
-      crossPost: crossPosts.has(key),
+      // The workspace's switch, carried to each enabled public channel as the
+      // workspace prompt is; the adapter still checks the source fresh.
+      crossPost: crossPostTeams.has(row.teamId) && row.isPrivate !== true,
       tools,
       ...(planningKey ? { planningModelKey: planningKey } : {}),
       ...(rows.mcpAssignments?.get(key)?.length

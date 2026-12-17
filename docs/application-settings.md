@@ -100,9 +100,8 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    own **Save changes**:
    - **Settings**: **When the assistant answers** (automatic thread replies
      are on, answering new top-level messages is off), **Instructions** and
-     **Model**. Below the form, **Cross-posting** (off; administrators turn
-     it on, see [Cross-post a summary](cross-post.md)), **Mark as test
-     channel** and, for administrators, **Reset channel**.
+     **Model**. Below the form, **Mark as test channel** and, for
+     administrators, **Reset channel**.
    - **Tools**: **What the assistant can use** (tick a connection per kind
      and the MCP servers it needs; a kind with several connections offers a
      list; kinds without a connection are not listed). Connections are
@@ -173,7 +172,14 @@ shows where a name is unknown.
 
 Anyone who can open the settings UI can read the page. Only administrators
 change it; members and guests see the values read-only. The page also holds the
-workspace's [monthly budget](#monthly-budgets).
+workspace's [monthly budget](#monthly-budgets) and its **Cross-posting**
+switch: off by default, and when an administrator turns it on, a requester in
+any enabled public channel of the workspace can have the assistant post an
+approved summary to another public channel. Turning it off stops that in every
+channel at once. With an API token, `GET` and
+`PUT /api/installations/<team>/cross-post` (`{"crossPost": true}`) read and set
+it; the audit log records `workspace.crossPost`. See
+[Cross-post a summary](cross-post.md).
 
 Agent templates and their baseline execution options are defined with Mastra in
 code. Channel instructions and model choices are application-specific overrides.

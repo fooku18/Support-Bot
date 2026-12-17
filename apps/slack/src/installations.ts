@@ -123,7 +123,11 @@ export class InstallationRegistry implements InstallationLookup {
     return this.newThreads.has(`${teamId}/${channelId}`);
   }
 
-  /** Whether an admin turned cross-posting on for this source channel; off while not synced. */
+  /**
+   * Whether cross-posting applies to this source channel: an admin turned it on
+   * for the workspace and the channel is an enabled public channel. Off while
+   * not synced.
+   */
   crossPosts(teamId: string, channelId: string): boolean {
     return this.synced && this.crossPostChannels.has(`${teamId}/${channelId}`);
   }

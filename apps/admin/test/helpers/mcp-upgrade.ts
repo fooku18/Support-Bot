@@ -21,8 +21,10 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0024-channel-schedules',
     '0025-channel-owned-skills',
     '0026-channel-cross-posts',
+    '0027-workspace-cross-posts',
   ];
   await db.transaction(async () => {
+    await db.exec('DROP TABLE workspace_cross_posts');
     await db.exec('DROP TABLE channel_cross_posts');
     await db.exec('DROP TABLE channel_schedules');
     await db.exec('DROP TABLE channel_budgets');
@@ -42,7 +44,7 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     await db.exec('ALTER TABLE admin_users DROP COLUMN admin');
     await db.exec('ALTER TABLE admin_users DROP COLUMN last_login_at');
     await db.query(
-      'DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       name,
       ...later,
     );
@@ -78,6 +80,10 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     { server_id: 'populated', names_json: '["read_example"]' },
   ]);
   expect(await docs()).toEqual(before);
+  // 0027: the workspace's cross-posting switch goes with its installation, also
+  // when an older image deletes it.
+  await db.query("INSERT INTO workspace_cross_posts(team_id,updated_at) VALUES ('TUPGRADE',1)");
   await db.query("DELETE FROM installations WHERE team_id='TUPGRADE'");
   expect((await db.query('SELECT * FROM mcp_reviewed_inventory')).rows).toEqual([]);
+  expect((await db.query('SELECT * FROM workspace_cross_posts')).rows).toEqual([]);
 }

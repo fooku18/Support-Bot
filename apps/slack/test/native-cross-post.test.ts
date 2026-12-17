@@ -270,7 +270,7 @@ describe('cross-post routes', () => {
     });
   });
 
-  it('is refused while the admin toggle is off, before any Slack read of the destination', async () => {
+  it('is refused while the workspace switch is off, before any Slack read of the destination', async () => {
     const { prepare, send, state } = await setup();
     fixtures.crossPosts.clear();
     expect(await prepare()).toEqual({ outcome: 'refused', code: 'cross_post_disabled' });

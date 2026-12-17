@@ -105,14 +105,14 @@ describe('settings migrations', () => {
     await store.close();
     // The store as the first version of 0022 left it, with a budget of a deleted channel.
     const db = new DatabaseSync(target);
-    db.exec(`DROP TABLE channel_cross_posts; DROP TABLE channel_schedules; DROP TABLE channel_budgets; DROP TABLE workspace_budgets;
+    db.exec(`DROP TABLE workspace_cross_posts; DROP TABLE channel_cross_posts; DROP TABLE channel_schedules; DROP TABLE channel_budgets; DROP TABLE workspace_budgets;
       CREATE TABLE cost_budgets (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
         monthly_cents INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (team_id, channel_id));
       INSERT INTO cost_budgets VALUES ('T0123456789', '', 5000, 1), ('T0123456789', 'C0123456789', 29, 1),
         ('T0123456789', 'C0UNSAVED', 7, 1);
       ALTER TABLE skills DROP COLUMN channel_id;
       DELETE FROM schema_migrations WHERE id IN ('0023-split-cost-budgets', '0024-channel-schedules',
-        '0025-channel-owned-skills', '0026-channel-cross-posts');`);
+        '0025-channel-owned-skills', '0026-channel-cross-posts', '0027-workspace-cross-posts');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {
@@ -138,6 +138,60 @@ describe('settings migrations', () => {
     const fresh = file();
     await (await AdminStore.open({ path: fresh }, KEY)).close();
     expect(schema(target)).toEqual(schema(fresh));
+  });
+
+  it('starts the workspace cross-posting switch off and clears the per-channel switches, audited', async () => {
+    const target = file();
+    const store = await AdminStore.open({ path: target }, KEY);
+    for (const teamId of ['T0123456789', 'T0SECOND']) {
+      await store.saveInstallation('fixture', {
+        teamId,
+        teamName: 'Example',
+        botUserId: 'U0BOT000001',
+        botId: 'B0BOT000002',
+        botToken: 'xoxb-cross-post-fixture',
+        scopes: '',
+      });
+      for (const channelId of ['C0123456789', 'C0SECOND'])
+        await store.setChannel('fixture', {
+          teamId,
+          channelId,
+          name: 'alerts',
+          isPrivate: false,
+          botMember: true,
+          enabled: true,
+        });
+    }
+    await store.close();
+    // The store as 0026 left it, with per-channel switches on in one workspace.
+    const db = new DatabaseSync(target);
+    db.exec(`DROP TABLE workspace_cross_posts;
+      INSERT INTO channel_cross_posts VALUES ('T0123456789', 'C0SECOND', 1), ('T0123456789', 'C0123456789', 1);
+      DELETE FROM schema_migrations WHERE id = '0027-workspace-cross-posts';`);
+    db.close();
+    const upgraded = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(await upgraded.listCrossPostWorkspaces()).toEqual([]);
+      expect(await upgraded.workspaceCrossPost('T0123456789')).toBe(false);
+      const audit = (await upgraded.listAudit(20)).filter(
+        (entry) => entry.action === 'channel.crossPost.clear',
+      );
+      expect(audit.map((entry) => [entry.actor, entry.target, entry.detail])).toEqual([
+        [
+          'migration',
+          'T0123456789',
+          { migration: '0027-workspace-cross-posts', channels: ['C0123456789', 'C0SECOND'] },
+        ],
+      ]);
+      const compiled = (await upgraded.currentDocument())!.toolAssignments;
+      expect(compiled).toHaveLength(4);
+      expect(compiled.every((row) => !row.crossPost)).toBe(true);
+    } finally {
+      await upgraded.close();
+    }
+    // The old table stays for an older image, empty, so a rollback starts off too.
+    expect(read(target, 'SELECT * FROM channel_cross_posts')).toEqual([]);
+    expect(read(target, 'SELECT * FROM workspace_cross_posts')).toEqual([]);
   });
 
   it('upgrades a store created before migrations to the schema of a new store', async () => {

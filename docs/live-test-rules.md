@@ -44,8 +44,9 @@ same rules, except where a rule says "stub suite only".
   `E2E_SLACK_CROSS_POST_CHANNEL_ID` in `.env.e2e`. The operator designates
   it: a public channel of `E2E_SLACK_TEAM_ID` that is not shared outside the
   workspace, is not the workspace's general channel, and that the test app
-  has not joined. For this check the test channel's **Cross-posting** toggle
-  may be on; turn it on only through the test settings service. Each post
+  has not joined. For this check the test workspace's **Cross-posting**
+  switch may be on; turn it on only through the test settings service and
+  off again right after the check. Each post
   needs a person's own **Post** click in the test channel (the harness
   sender is a bot and is never offered the tool), and posts one top-level
   message. Never post anywhere else, never join, leave, edit or delete in

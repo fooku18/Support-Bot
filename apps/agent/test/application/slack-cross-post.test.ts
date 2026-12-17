@@ -255,7 +255,7 @@ describe('slack_cross_post tool', () => {
     }
   });
 
-  it('refuses without a card when the toggle is off, the target is no reference or the adapter refuses', async () => {
+  it('refuses without a card when the workspace switch is off, the target is no reference or the adapter refuses', async () => {
     const off = fixture({ enabled: () => false });
     const disabled = await off.run(input);
     expect(disabled.result).toEqual({ error: expect.stringContaining('Cross-posting is off') });
@@ -283,7 +283,7 @@ describe('slack_cross_post tool', () => {
     });
   });
 
-  it('posts nothing when the toggle is turned off between the card and the click', async () => {
+  it('posts nothing when the workspace switch is turned off between the card and the click', async () => {
     let on = true;
     const { run, row, send } = fixture({ enabled: () => on });
     await run(input);
