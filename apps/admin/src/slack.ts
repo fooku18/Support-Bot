@@ -10,6 +10,9 @@ import { createHash } from 'node:crypto';
 export const BOT_SCOPES = [
   'app_mentions:read',
   'chat:write',
+  // Cross-posting to a public channel the bot has not joined. Optional: an
+  // installation without it keeps every other feature (see docs/cross-post.md).
+  'chat:write.public',
   'files:read',
   'files:write',
   'channels:history',

@@ -19,6 +19,7 @@
         "channels:history",
         "groups:history",
         "chat:write",
+        "chat:write.public",
         "files:read",
         "files:write",
         "reactions:write",

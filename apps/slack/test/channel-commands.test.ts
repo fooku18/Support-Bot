@@ -15,7 +15,10 @@ import {
   splitPrompt,
   receiptBlocks,
 } from '../src/channel-commands.js';
-import { classifyChannelCommand } from '../../agent/src/contracts/channel-commands.js';
+import {
+  classifyChannelCommand,
+  CROSS_POST_HELP,
+} from '../../agent/src/contracts/channel-commands.js';
 import type { Installation } from '../src/installations.js';
 import { handleEnvelope } from '../src/receiver.js';
 function setup() {
@@ -28,6 +31,7 @@ function setup() {
     conversations: {
       members: vi.fn(async () => ({ ok: true, members: ['U1'], response_metadata: {} })),
       replies: vi.fn().mockResolvedValue({ messages: [] }),
+      info: vi.fn().mockResolvedValue({ ok: true, channel: { is_member: true } }),
     },
   };
   const installation = {
@@ -711,6 +715,35 @@ describe('receipt reconciliation', () => {
       vi.useRealTimers();
     }
   });
+  it('posts no receipt in a channel the bot was removed from (KAU-391)', async () => {
+    const { handler, request, webClient, installation } = setup();
+    // The membership read goes through the bounded receipt transport too.
+    const unbounded = vi.fn();
+    installation.slack.webClient = {
+      ...webClient,
+      conversations: { ...webClient.conversations, info: unbounded },
+    } as never;
+    request
+      .mockResolvedValueOnce({
+        id: 'op:0',
+        teamId: 'T1',
+        channelId: 'C1',
+        threadTs: '1792940000.123456',
+        body: 'text',
+        reconcile: false,
+        lease: 'lease',
+      })
+      .mockResolvedValue({ ok: true });
+    webClient.conversations.info.mockResolvedValue({ ok: true, channel: { is_member: false } });
+    await handler.deliverOne();
+    expect(webClient.conversations.info).toHaveBeenCalledWith({ channel: 'C1' });
+    expect(unbounded).not.toHaveBeenCalled();
+    expect(webClient.chat.postMessage).not.toHaveBeenCalled();
+    expect(request.mock.calls.map(([route]) => route)).toEqual([
+      'claim-receipt',
+      'authorize-receipt',
+    ]);
+  });
   it('reconciles a possibly posted receipt before any repost', async () => {
     const { handler, request, webClient } = setup();
     request
@@ -804,6 +837,9 @@ it('does not retry an accepted receipt whose HTTP response was lost; reconciles 
       posts++;
       req.resume();
       req.on('end', () => req.socket.destroy());
+    } else if (req.url?.endsWith('conversations.info')) {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, channel: { id: 'C1', is_member: true } }));
     } else {
       res.setHeader('content-type', 'application/json');
       res.end(
@@ -966,6 +1002,14 @@ it('renders the help reply as formatted sections with escaped labels and a setti
     26 * 80,
   );
   expect(empty).not.toContain('Not available here');
+  expect(empty).not.toContain('another public channel');
+  const shared = JSON.stringify(
+    receiptBlocks({
+      body: 'x',
+      help: { tools: [], missing: [], examples: ['Q?'], crossPost: true },
+    }),
+  );
+  expect(shared).toContain(JSON.stringify(CROSS_POST_HELP).slice(1, -1));
 });
 
 it('never sends the admin credentials after a redirect', async () => {

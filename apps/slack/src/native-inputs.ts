@@ -7,7 +7,7 @@ import { isChannelMember } from './membership.js';
 import { fetchRepliesPage } from './slackclient.js';
 import { fileDescriptors } from './file-descriptors.js';
 import { authorizedFileUrl } from './file-authority.js';
-import { assertPrivateWorkspaceChannel, slackFileUrl } from './file-upload.js';
+import { assertJoinedWorkspaceChannel, slackFileUrl } from './file-upload.js';
 import { buildTaskKey } from '../../agent/src/contracts/task-key.js';
 import {
   nativeInputFiles,
@@ -76,7 +76,7 @@ export function nativeInputHandler(options: { token: string; installations: Inst
         signal.throwIfAborted();
         if (!sameInstallation(resolve(identity), installation))
           throw new Error('installation replaced');
-        await assertPrivateWorkspaceChannel(installation.slack, identity.channelId);
+        await assertJoinedWorkspaceChannel(installation.slack, identity.channelId);
         for (const user of new Set([identity.userId, ...receipts.map((r) => r.identity.userId)]))
           if (!(await isChannelMember(installation, identity.channelId, user)))
             throw new Error('requester no longer belongs to channel');

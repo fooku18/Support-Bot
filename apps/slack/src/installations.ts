@@ -68,6 +68,7 @@ interface ConfigDocument {
   hash: string;
   installations: DocumentInstallation[];
   newThreads: Set<string>;
+  crossPosts: Set<string>;
 }
 
 /** No successful sync for this long (at least 60 s, at least 3 poll intervals) fails readiness. */
@@ -81,6 +82,7 @@ export class InstallationRegistry implements InstallationLookup {
   /** Teams of the last applied document. */
   private listed = new Map<string, DocumentInstallation>();
   private newThreads = new Set<string>();
+  private crossPostChannels = new Set<string>();
   /** Verified teams; always a subset of `listed`. */
   private readonly ready = new Map<string, { installation: Installation; key: string }>();
   private readonly failed = new Map<string, { key: string; retryAt: number }>();
@@ -119,6 +121,11 @@ export class InstallationRegistry implements InstallationLookup {
 
   answersNewThreads(teamId: string, channelId: string): boolean {
     return this.newThreads.has(`${teamId}/${channelId}`);
+  }
+
+  /** Whether an admin turned cross-posting on for this source channel; off while not synced. */
+  crossPosts(teamId: string, channelId: string): boolean {
+    return this.synced && this.crossPostChannels.has(`${teamId}/${channelId}`);
   }
 
   /** True when a document was applied and the last successful sync is not stale. */
@@ -230,6 +237,7 @@ export class InstallationRegistry implements InstallationLookup {
     const changed = this.version !== document.version;
     this.listed = new Map(document.installations.map((entry) => [entry.teamId, entry]));
     this.newThreads = document.newThreads;
+    this.crossPostChannels = document.crossPosts;
     this.version = document.version;
     if (changed) {
       this.options.log.info(
@@ -426,6 +434,11 @@ function parseDocument(raw: unknown): ConfigDocument {
     newThreads: new Set(
       document.toolAssignments
         .filter((row) => row.newThreads)
+        .map((row) => `${row.teamId}/${row.channelId}`),
+    ),
+    crossPosts: new Set(
+      document.toolAssignments
+        .filter((row) => row.crossPost)
         .map((row) => `${row.teamId}/${row.channelId}`),
     ),
   };

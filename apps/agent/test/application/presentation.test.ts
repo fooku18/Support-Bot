@@ -23,7 +23,7 @@ function fixture(
     active: boolean;
     storageDir?: string;
     publications?: { project: string; run_id: string; outcome: string; evidence: unknown }[];
-    suspended?: { question: string; toolCallId: string };
+    suspended?: { question: string; toolCallId: string; options?: string[]; tool?: string };
     actions?: { action: string }[];
     /** A mention run's comment (`CODING_MR_MENTIONS=on`). */
     mention?: Record<string, unknown>;
@@ -521,6 +521,28 @@ describe('native presentation', () => {
     expect(changed.log.warn.mock.calls.map(([m]) => m)).toContain(
       `native failure notice run_id=${runId}; question withdrawn reason=execution_policy_changed_start_fresh`,
     );
+  });
+
+  it('posts a cross-post card whole and cuts only other long questions to a preview', async () => {
+    const card = `**Post this in <#C0123456789>?**\n${'A line of the summary.\n'.repeat(200)}Press *Post*.`;
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    const crossPost = fixture({
+      active: false,
+      suspended: {
+        question: card,
+        toolCallId: 'call-1',
+        options: ['Post', 'Cancel'],
+        tool: 'slack_cross_post',
+      },
+    });
+    await crossPost.service.present(runId, 'UOWNER', owner, send);
+    expect(send.mock.calls[0]![0].text).toBe(card);
+    const asked = fixture({
+      active: false,
+      suspended: { question: card, toolCallId: 'call-1', options: ['Post', 'Cancel'] },
+    });
+    await asked.service.present(runId, 'UOWNER', owner, send);
+    expect(send.mock.calls[1]![0].text.length).toBeLessThan(card.length);
   });
 
   it("withdraws a fix run's question once its watch or the watch's GitLab assignment is gone", async () => {

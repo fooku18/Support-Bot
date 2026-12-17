@@ -44,6 +44,7 @@ describe('native migrations', () => {
       '0014-forks',
       '0015-studio-web-access',
       '0016-studio-web-access-stays-private',
+      '0017-cross-posts',
     ]);
     expect([...names].sort()).toEqual(names);
   });

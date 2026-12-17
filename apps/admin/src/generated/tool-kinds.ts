@@ -526,6 +526,12 @@ export interface ChannelToolAssignment {
    */
   autoReplies: boolean;
   newThreads: boolean;
+  /**
+   * Cross-posting from this channel (`slack_cross_post`): off unless an admin
+   * turned it on. The agent offers the tool and the adapter posts only while
+   * it is on.
+   */
+  crossPost: boolean;
   tools: AssignedTool[];
   mcpServers?: AssignedMcpServer[];
   skillIds?: string[];

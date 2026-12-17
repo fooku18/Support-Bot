@@ -50,7 +50,7 @@ export function forkExcerpt(prompt: string): string {
 }
 
 /** A message's permalink, or undefined when Slack gives none. */
-async function permalink(slack: SlackDeps, channel: string, ts: string) {
+export async function permalink(slack: SlackDeps, channel: string, ts: string) {
   try {
     const result = await slack.webClient.chat.getPermalink({ channel, message_ts: ts });
     return typeof result.permalink === 'string' && result.permalink.startsWith('https://')

@@ -4,9 +4,11 @@ import {
   isThreadCommand,
   COMMAND_RECEIPT_TYPE,
   type CommandReceiptHelp,
+  CROSS_POST_HELP,
   type CommandReceiptTable,
 } from '../../agent/src/contracts/channel-commands.js';
 import type { Installation, InstallationLookup } from './installations.js';
+import { botInChannel } from './file-upload.js';
 import type { MentionEvent } from './intake.js';
 import type { EnvelopeArgs, JoinEvent } from './receiver.js';
 import {
@@ -461,6 +463,8 @@ export class ChannelCommandHandler {
     }
     const text = joinMessage(joined, installation.identity.botUserId, event.inviter);
     if (text === null) return;
+    // A redelivered join after the bot was removed again posts no welcome.
+    if (!(await botInChannel(installation.slack, event.channel))) return;
     try {
       await installation.slack.webClient.chat.postMessage({
         channel: event.channel,
@@ -785,6 +789,13 @@ export class ChannelCommandHandler {
         }
       }
       if (!(await authorized())) return;
+      // Only where the bot still is a member: with `chat:write.public` Slack
+      // would accept a post in a public channel it has left. Like a revoked
+      // receipt, the lease then expires.
+      const channel = await receiptSlack.webClient.conversations.info({
+        channel: receipt.channelId,
+      });
+      if (channel.channel?.is_member !== true) return;
       const result = await receiptSlack.webClient.chat.postMessage({
         channel: receipt.channelId,
         thread_ts: receipt.threadTs,
@@ -858,7 +869,10 @@ function helpBlocks(help: CommandReceiptHelp) {
     {
       type: 'section',
       text: mrkdwn(
-        '*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
+        [
+          '*What I can do here*\nMention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
+          ...(help.crossPost ? [CROSS_POST_HELP] : []),
+        ].join('\n'),
       ),
     },
     ...toolSections(help.tools),

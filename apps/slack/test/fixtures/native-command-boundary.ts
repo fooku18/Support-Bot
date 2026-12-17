@@ -159,6 +159,8 @@ try {
         result = { ok: true, url: `ws://127.0.0.1:${wsPort}` };
       else if (method === 'conversations.members')
         result = { ok: true, members: member ? ['U1'] : [], response_metadata: {} };
+      else if (method === 'conversations.info')
+        result = { ok: true, channel: { id: 'C1', is_member: true } };
       else if (method === 'users.info') result = { ok: true, user: { id: 'U1', team_id: 'T1' } };
       else if (method === 'chat.postEphemeral') {
         ephemeral.push(body);

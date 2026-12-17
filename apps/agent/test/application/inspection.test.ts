@@ -8,7 +8,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { testConfig } from '../config-fixture.js';
 import { createNativeAgentService } from '../../src/application/agent-service.js';
 import type { NativeAgentOptions } from '../../src/application/agent-options.js';
-import { nativeAgentOperations, readNativeRun } from '../../src/mastra/runtime/inspection.js';
+import {
+  nativeAgentOperations,
+  readNativeRun,
+  SUSPENDING_TOOLS,
+} from '../../src/mastra/runtime/inspection.js';
 import { createNativeRuntime } from '../../src/mastra/runtime/agent.js';
 
 type StoredRun = NonNullable<Awaited<ReturnType<typeof readNativeRun>>['native']>;
@@ -162,6 +166,24 @@ describe('inert durable inspection', () => {
       question: 'Delete the webhook "Deploys"?',
       options: ['Apply', 'Cancel'],
     });
+    step.suspendPayload.toolName = 'slack_cross_post';
+    step.suspendPayload.toolCallSuspended = {
+      question: '**Post this as a new message in <#C0123456789>?**',
+      options: [{ label: 'Post' }, { label: 'Cancel' }],
+    };
+    expect((await readNativeRun(storage, runId)).suspended).toEqual({
+      toolCallId: question.toolCallId,
+      question: '**Post this as a new message in <#C0123456789>?**',
+      options: ['Post', 'Cancel'],
+      tool: 'slack_cross_post',
+    });
+    expect(SUSPENDING_TOOLS).toEqual([
+      'ask_user',
+      'propose_plan',
+      'channel_webhooks',
+      'channel_schedules',
+      'slack_cross_post',
+    ]);
     // Any other suspended tool is not a question.
     step.suspendPayload.toolName = 'exec';
     expect((await readNativeRun(storage, runId)).suspended).toBeUndefined();

@@ -100,8 +100,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    own **Save changes**:
    - **Settings**: **When the assistant answers** (automatic thread replies
      are on, answering new top-level messages is off), **Instructions** and
-     **Model**. Below the form, **Mark as test channel** and, for
-     administrators, **Reset channel**.
+     **Model**. Below the form, **Cross-posting** (off; administrators turn
+     it on, see [Cross-post a summary](cross-post.md)), **Mark as test
+     channel** and, for administrators, **Reset channel**.
    - **Tools**: **What the assistant can use** (tick a connection per kind
      and the MCP servers it needs; a kind with several connections offers a
      list; kinds without a connection are not listed). Connections are

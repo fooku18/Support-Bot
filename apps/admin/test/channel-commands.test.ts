@@ -6,6 +6,7 @@ import { AdminStore } from '../src/store.js';
 import { ChannelCommands } from '../src/channel-commands.js';
 import {
   CHANNEL_COMMAND_HELP,
+  CROSS_POST_HELP,
   classifyChannelCommand,
   isThreadCommand,
 } from '../src/generated/channel-commands.js';
@@ -439,6 +440,14 @@ describe('channel command grammar', () => {
     expect(second.body).not.toMatch(/not available here: .*Web search/i);
     expect(second.help!.tools).toEqual(['Web search']);
     expect(second.help!.examples[0]).toContain('official docs');
+    expect(second.help!.crossPost).toBeUndefined();
+    expect(second.body).not.toContain(CROSS_POST_HELP);
+    await commands.reportReceipt(second.id, second.lease, 'delivered', '1792940000.123458');
+    await store.setChannelCrossPost('test', 'T1', 'C1', true);
+    await commands.execute(source('help'));
+    const shared = (await commands.claimReceipt())!;
+    expect(shared.help!.crossPost).toBe(true);
+    expect(shared.body).toContain(CROSS_POST_HELP);
     expect(classifyChannelCommand('<@UBOT> help me debug this', 'UBOT')).toBeNull();
   });
   it('lists ready MCP servers by label and leaves out unready ones', async () => {

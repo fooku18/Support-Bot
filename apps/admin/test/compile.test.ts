@@ -321,6 +321,7 @@ describe('compileDocument tool assignments', () => {
       systemPrompt: null,
       autoReplies: true,
       newThreads: false,
+      crossPost: false,
       tools: [],
     });
   });

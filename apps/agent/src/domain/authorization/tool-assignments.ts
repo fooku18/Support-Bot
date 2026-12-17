@@ -207,6 +207,9 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
     if (typeof autoReplies !== 'boolean') fail(`${where}.autoReplies must be a boolean`);
     const newThreads = entry.newThreads ?? false;
     if (typeof newThreads !== 'boolean') fail(`${where}.newThreads must be a boolean`);
+    // Absent (compiled before cross-posting existed): off.
+    const crossPost = entry.crossPost ?? false;
+    if (typeof crossPost !== 'boolean') fail(`${where}.crossPost must be a boolean`);
     const channelName = entry.channelName ?? null;
     if (
       channelName !== null &&
@@ -248,6 +251,7 @@ export function parseToolAssignments(value: unknown): ChannelToolAssignment[] {
       systemPrompt,
       autoReplies,
       newThreads,
+      crossPost,
       tools,
       ...(servers ? { mcpServers: servers } : {}),
       ...(skillIds ? { skillIds: skillIds as string[] } : {}),

@@ -3,7 +3,7 @@ import {
   type AnswerFileReceipt,
   type NativeAnswerFile,
 } from '../../agent/src/domain/delivery/long-answer.js';
-import { assertPrivateWorkspaceChannel, transferSlackFile } from './file-upload.js';
+import { assertJoinedWorkspaceChannel, transferSlackFile } from './file-upload.js';
 import type { SlackDeps } from './slackclient.js';
 
 /** Current authority was refused: nothing more may be sent for this delivery. */
@@ -29,7 +29,7 @@ export async function sendAnswerFile(
 ): Promise<AnswerFileReceipt> {
   const data = answerFileBytes(value.file, value.preview);
   const check = async () => {
-    await assertPrivateWorkspaceChannel(slack, value.channel);
+    await assertJoinedWorkspaceChannel(slack, value.channel);
     try {
       await authorize();
     } catch {

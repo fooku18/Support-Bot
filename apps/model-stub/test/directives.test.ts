@@ -149,6 +149,38 @@ describe('respond', () => {
     expect(replyText(resumed)).toBe('STUB_ASK_RESULT {"answer":"teal-42"}');
   });
 
+  it('calls slack_cross_post with STUB_CROSS_POST and echoes its result', async () => {
+    const crossPost = [
+      ...tools,
+      { name: 'slack_cross_post', input_schema: { type: 'object', required: ['channel', 'text'] } },
+    ];
+    const prompt = user('STUB_CROSS_POST <#C0123456789|incidents> Builds fail since 10:00 UTC.');
+    const call = toolUse(await respond({ messages: [prompt], tools: crossPost }));
+    expect(call).toMatchObject({
+      name: 'slack_cross_post',
+      input: { channel: '<#C0123456789|incidents>', text: 'Builds fail since 10:00 UTC.' },
+    });
+    const resumed = await respond({
+      messages: [
+        prompt,
+        { role: 'assistant', content: [call] },
+        result(call.id, '{"posted":true,\n "channel":"<#C0123456789>"}'),
+      ],
+      tools: crossPost,
+    });
+    expect(replyText(resumed)).toBe(
+      'STUB_CROSS_POST_RESULT {"posted":true, "channel":"<#C0123456789>"}',
+    );
+    expect(
+      replyText(
+        await respond({ messages: [user('STUB_CROSS_POST #incidents x')], tools: crossPost }),
+      ),
+    ).toBe('STUB_CROSS_POST_ERROR');
+    expect(replyText(await respond({ messages: [prompt], tools }))).toBe(
+      'STUB_CROSS_POST_ERROR no slack_cross_post tool',
+    );
+  });
+
   it('answers STUB_SILENT without content, after asking first with STUB_ASK', async () => {
     const silent = await respond({
       messages: [user('STUB_HOLD 2\nSTUB_REPLY ignored\nSTUB_SILENT')],

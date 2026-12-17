@@ -306,6 +306,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** A link a person sent is read; after a private read the answer comes without a web search, and a URL nobody sent is refused with the fixed message. `log` mode logs `web_lookup_taint_would_block` lines without URLs or queries.
 - **Boundaries.** Sandbox command networking and MCP destinations are not covered. Whether real models ask for a link instead of building one needs a live check.
 
+### Share a summary in another public channel
+
+- **Ask.** "Post a short summary of this in #incidents", "Let the team in #platform know about this issue."
+- **Variants.** A destination picked with `#` in the request or named earlier in the thread; a bare channel name (the assistant asks for a `#` reference); a channel the bot joined or, with `chat:write.public`, one it has not; **Post**, **Cancel**, a typed reply or another person's click; a second click; the toggle turned off after the card; a private, archived, restricted, shared or general destination, the source channel itself, a guest requester and an installation without `chat:write.public`.
+- **Entry point.** An administrator turns on **Cross-posting** on the source channel's **Settings** tab. A requester mentions the assistant in a thread of that public channel, and the model calls `slack_cross_post`, which shows a card with **Post** and **Cancel**.
+- **Source of truth.** [Cross-post a summary](cross-post.md).
+- **Prerequisites.** The toggle on for the source channel; the bot a member of the source channel; for an unjoined destination, the `chat:write.public` scope and a reinstall.
+- **Checks.** T1 `npm test --workspace @support-agent/slack -- test/native-cross-post.test.ts` covers the adapter's checks (a read-only destination and nested mentions too), the message format, the missing scope, uncertain sends, a slow link lookup after a confirmed send and the bot-removal refusals of delivery, status and merge request status; `test/channel-commands.test.ts` and `test/native-channel-commands.test.ts` cover receipts, thread command confirmations, re-answer offers, welcomes, and digest, budget and busy replies in a channel the bot left (also when it is removed during intake); `test/native-channel-commands.test.ts` also covers another person's **Post** click, which the agent's thread lookup refuses, so nothing resumes. T1 `npm test --workspace @support-agent/agent -- test/application/slack-cross-post.test.ts` covers the card (shown verbatim, a fenced code block too), one send of the frozen text, duplicate and typed replies, a click on another tool call or a stale card, the toggle after the card and a crash after the claim. T1 `npm test --workspace @support-agent/admin -- test/app.test.ts -t "cross-posting"` covers the toggle, its API, the audit, the live `config` notification and the compiled document; `tests/integration/slack-manifest.test.ts` the scope. T3 `application` applies `0017-cross-posts` and checks the runtime role's grants. [Adapter tests](../apps/slack/test/native-cross-post.test.ts) · [Tool tests](../apps/agent/test/application/slack-cross-post.test.ts) · [Click and intake tests](../apps/slack/test/native-channel-commands.test.ts)
+
+  **Live acceptance.** BLOCKED: a stub or gateway scenario would post outside the registered test channel. It needs a designated second public test channel, an exception in the [live test rules](live-test-rules.md), the toggle on for the test channel and a person's **Post** click (the harness sender is a bot, which is never offered the tool).
+
+- **Observable success.** A new top-level message in the destination with the approved text and the line "Shared at the request of @requester from a thread in #source"; the assistant links it in the source thread. One `cross_post outcome=sent` log line, without the text.
+- **Boundaries.** At most 2,000 characters; mentions notify no one. A send Slack did not confirm is never retried and stays `uncertain`. Whether a real model picks the referenced channel and writes a self-contained summary needs a live check.
+
 ## Application Settings
 
 ### Add the bot to a channel

@@ -21,7 +21,10 @@ for scopes, event subscriptions and interactivity.
    in private instance configuration.
 4. Keep the bot scopes of the manifest. `files:write` and `files:read`
    read attached inputs and attach [long answers](slack-files.md#long-answers)
-   as `answer.md`.
+   as `answer.md`. `chat:write.public` lets an approved
+   [cross-post](cross-post.md) reach a public channel the bot has not
+   joined. It is optional: an installation without it keeps every other
+   feature and cross-posts only to channels the bot was invited to.
 5. Keep Socket Mode and interactivity enabled. Subscribe to `app_mention`,
    `member_joined_channel`, `message.channels` and `message.groups`. The
    join event [turns a channel on](application-settings.md#add-a-channel)

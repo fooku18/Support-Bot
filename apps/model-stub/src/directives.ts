@@ -13,6 +13,10 @@
  *                              the request, or STUB_NONE
  *   STUB_ASK <question>        an ask_user tool call; after the answer,
  *                              STUB_ASK_RESULT <answer text>
+ *   STUB_CROSS_POST <C…> <text> a slack_cross_post tool call to that channel
+ *                              reference with that text; after its result
+ *                              (the card's answer), STUB_CROSS_POST_RESULT
+ *                              <result text>
  *   STUB_STEPS <a|b|…>         an update_steps tool call (2–8 titles); after
  *                              its result, continues with later directives
  *   STUB_HOLD <seconds>        delays the reply (capped)
@@ -126,6 +130,7 @@ type Name =
   | 'REPLY'
   | 'RECALL'
   | 'ASK'
+  | 'CROSS_POST'
   | 'STEPS'
   | 'HOLD'
   | 'LONG'
@@ -213,7 +218,7 @@ function parseDirectives(text: string): Directive[] {
   const found: Directive[] = [];
   for (const line of requestPart(text).split(/\r?\n/)) {
     const match =
-      /\bSTUB_(MCP|REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH)\b[ \t]*(.*)$/.exec(
+      /\bSTUB_(MCP|REPLY|RECALL|ASK|CROSS_POST|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH)\b[ \t]*(.*)$/.exec(
         line,
       );
     if (match) found.push({ name: match[1] as Name, argument: (match[2] ?? '').trim() });
@@ -377,6 +382,21 @@ export async function respond(request: MessagesRequest, signal?: AbortSignal): P
       if (!tools.some((t) => t.name === 'ask_user'))
         return text(['STUB_ASK_ERROR no ask_user tool'], holdSeconds, names);
       return toolCall('ask_user', { question: d.argument.slice(0, MAX_ECHO) });
+    }
+    if (d.name === 'CROSS_POST') {
+      const match = /^(<#C[A-Z0-9]+(?:\|[^>]*)?>|C[A-Z0-9]+) (.+)$/.exec(d.argument);
+      if (!match) return text(['STUB_CROSS_POST_ERROR'], holdSeconds, names);
+      const result = resultOf('slack_cross_post');
+      if (result) {
+        const answer = blockText(result).replace(/\s+/g, ' ').trim().slice(0, MAX_ECHO);
+        if (!append(`STUB_CROSS_POST_RESULT ${answer}`)) return tooLong();
+        continue;
+      }
+      if (calls.some((c) => c.name === 'slack_cross_post'))
+        return text(['STUB_CROSS_POST_ERROR'], holdSeconds, names);
+      if (!tools.some((t) => t.name === 'slack_cross_post'))
+        return text(['STUB_CROSS_POST_ERROR no slack_cross_post tool'], holdSeconds, names);
+      return toolCall('slack_cross_post', { channel: match[1], text: match[2]!.slice(0, 2000) });
     }
     if (d.name === 'REPLY' && !append(d.argument.slice(0, 2000) || 'STUB_EMPTY')) return tooLong();
     if (d.name === 'LONG') {

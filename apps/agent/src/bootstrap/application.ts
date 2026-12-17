@@ -33,6 +33,7 @@ import { nativeCoding } from '../application/bindings/coding.js';
 import { SandboxRuntime } from '../application/bindings/sandbox-runtime.js';
 import { createSandboxProvider } from './sandbox-configuration.js';
 import { setting } from './settings.js';
+import type { CrossPostClient } from '../mastra/tools/slack-cross-post.js';
 
 /** Connection failures before a request is sent: the adapter got nothing. */
 const UNCONNECTED = new Set([
@@ -124,6 +125,22 @@ export function adapterForkRoot(adapter: (route: string, body?: unknown) => Prom
       if ((error as { code?: unknown }).code === 'HTTP_403') fail('fork_root_unconfirmed');
       throw error;
     }
+  };
+}
+
+/** The adapter's cross-post routes: the bot token stays in the adapter. */
+export function adapterCrossPosts(
+  adapter: (route: string, body?: unknown) => Promise<unknown>,
+): CrossPostClient {
+  return {
+    prepare: async (value) =>
+      (await adapter('/native-cross-post/prepare', value)) as Awaited<
+        ReturnType<CrossPostClient['prepare']>
+      >,
+    send: async (value) =>
+      (await adapter('/native-cross-post/send', value)) as Awaited<
+        ReturnType<CrossPostClient['send']>
+      >,
   };
 }
 
@@ -362,6 +379,7 @@ export async function startNativeAnswerProcess(
         ...(settings.followups ? { followups: true as const } : {}),
         reanswerLadder: settings.reanswerLadder,
         channelRuns: channelRunClient({ adminUrl, adminToken, adapter }),
+        crossPosts: adapterCrossPosts(adapter),
         ...(settings.webhooks ? { webhooks: true as const } : {}),
         webLookupTaint: settings.webLookupTaint,
         ...(settings.codeMode

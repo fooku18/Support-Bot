@@ -43,7 +43,22 @@ export async function transferSlackFile(
   if (status !== 200) throw new Error('Slack byte transfer refused');
 }
 
-export async function assertPrivateWorkspaceChannel(slack: SlackDeps, channelId: string) {
+/** The bot is not (or no longer) a member of the channel. */
+export class BotNotMember extends Error {
+  constructor() {
+    super('channel access blocked: the bot is not a member');
+    this.name = 'BotNotMember';
+  }
+}
+
+/**
+ * A channel of this workspace only that the bot is a member of. Every path
+ * that reads or posts in a request's own channel (deliveries, status lines,
+ * merge request status, webhooks, schedules, files) requires the membership
+ * explicitly: with `chat:write.public` Slack would accept a post in a public
+ * channel the bot has left. Only a cross-post's destination waives it.
+ */
+export async function assertJoinedWorkspaceChannel(slack: SlackDeps, channelId: string) {
   const result = await slack.webClient.conversations.info({ channel: channelId });
   const channel = result.channel;
   if (
@@ -53,6 +68,21 @@ export async function assertPrivateWorkspaceChannel(slack: SlackDeps, channelId:
     channel.is_pending_ext_shared !== false ||
     channel.is_org_shared !== false
   )
-    throw new Error('file access blocked: channel sharing status is shared or unknown');
+    throw new Error('channel access blocked: channel sharing status is shared or unknown');
+  if (channel.is_member !== true) throw new BotNotMember();
   return channel;
+}
+
+/**
+ * Whether the bot is a current member of the channel, for a public post
+ * outside a request's checked delivery (a command confirmation, a re-answer
+ * offer, a welcome). A failed read is no membership: the post is skipped.
+ */
+export async function botInChannel(slack: SlackDeps, channelId: string): Promise<boolean> {
+  try {
+    const result = await slack.webClient.conversations.info({ channel: channelId });
+    return result.ok === true && result.channel?.is_member === true;
+  } catch {
+    return false;
+  }
 }

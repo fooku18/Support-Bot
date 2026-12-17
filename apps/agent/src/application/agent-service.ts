@@ -161,6 +161,7 @@ import {
 } from '../domain/sandbox/change.js';
 import { offerChangeTool } from '../mastra/tools/offer-change.js';
 import { channelWebhooksTool } from '../mastra/tools/channel-webhooks.js';
+import { slackCrossPostTool } from '../mastra/tools/slack-cross-post.js';
 import { channelSchedulesTool } from '../mastra/tools/channel-schedules.js';
 import { startChannelRunPoller, stayingSilent } from './channel-runs.js';
 import { workspacePaths } from '../domain/sandbox/workspace-paths.js';
@@ -1219,14 +1220,26 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       !fixRunSlug(r.accepted.eventId);
     const offersChange = requesterTurn && (await changeRefusal(r, cfg)) === null;
     const channelRuns = requesterTurn ? options.channelRuns : undefined;
+    // A click is the requester's own; a `continue` reply can be anyone's.
+    const clicked =
+      'answer' in input && input.via === 'button'
+        ? { clicked: { toolCallId: input.toolCallId, answer: input.answer } }
+        : {};
+    // `slack_cross_post`: a person's own request where an admin turned it on.
+    // A resumed run keeps the tool, whose Post then rechecks the toggle.
+    const crossPosts =
+      requesterTurn &&
+      options.crossPosts &&
+      !r.accepted.readOnly &&
+      /^[UW][A-Z0-9]+$/.test(r.accepted.userId) &&
+      (current.channel.crossPost || 'answer' in input)
+        ? options.crossPosts
+        : undefined;
     const channelChange = (
       manage: (body: Record<string, unknown>) => Promise<Record<string, unknown>>,
     ) => ({
       authorize: () => guard(),
-      // A click is the requester's own; a `continue` reply can be anyone's.
-      ...('answer' in input && input.via === 'button'
-        ? { clicked: { toolCallId: input.toolCallId, answer: input.answer } }
-        : {}),
+      ...clicked,
       manage: (body: Record<string, unknown>) =>
         manage({
           ...body,
@@ -1376,6 +1389,33 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               channel_schedules: channelSchedulesTool(
                 channelChange((body) => channelRuns.manageSchedules(body)),
               ),
+            }
+          : {}),
+        ...(crossPosts
+          ? {
+              slack_cross_post: slackCrossPostTool({
+                runId: r.run_id,
+                identity: {
+                  installationId: r.accepted.installationId,
+                  teamId: r.accepted.teamId,
+                  channelId: r.accepted.channelId,
+                  rootTs: r.accepted.rootTs,
+                  messageTs: r.accepted.messageTs,
+                  userId: r.accepted.userId,
+                  authorBotId: null,
+                },
+                db: options.pool,
+                client: crossPosts,
+                authorize: () => guard(),
+                enabled: async () =>
+                  coordinatorRunConfiguration(
+                    await options.configuration(),
+                    r.accepted.teamId,
+                    r.accepted.channelId,
+                  ).channel.crossPost,
+                ...clicked,
+                log: (line) => options.log.info(line),
+              }),
             }
           : {}),
       },

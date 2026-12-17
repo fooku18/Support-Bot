@@ -78,7 +78,12 @@ const installation = (chat: ReturnType<typeof slackChat>, members: string[]) => 
         members: async () => ({ ok: true, members, response_metadata: {} }),
         info: async () => ({
           ok: true,
-          channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
+          channel: {
+            is_ext_shared: false,
+            is_pending_ext_shared: false,
+            is_org_shared: false,
+            is_member: true,
+          },
         }),
         replies: async () => {
           onRead(++reads);

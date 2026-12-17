@@ -1,5 +1,10 @@
 import { createTool } from '@mastra/core/tools';
-import { z } from 'zod';
+import type { z } from 'zod';
+import {
+  confirmationSchemas,
+  requesterConfirmation,
+  type RequesterClick,
+} from './requester-confirmation.js';
 
 export const APPLY = 'Apply';
 const CANCEL = 'Cancel';
@@ -9,7 +14,7 @@ type Manage = (body: Record<string, unknown>) => Promise<Record<string, unknown>
 export interface ChannelChangeOptions {
   authorize(): Promise<void>;
   manage: Manage;
-  clicked?: { toolCallId: string; answer: string };
+  clicked?: RequesterClick;
 }
 
 export const block = (text: string) => '```\n' + text.replaceAll('```', "'''") + '\n```';
@@ -41,11 +46,7 @@ export function channelChangeTool<
     id: spec.id,
     description: spec.description,
     inputSchema: spec.input,
-    suspendSchema: z.object({
-      question: z.string(),
-      options: z.array(z.object({ label: z.string() })),
-    }),
-    resumeSchema: z.string(),
+    ...confirmationSchemas,
     execute: async (value: Input, context) => {
       const listed = await manage({ action: 'list' });
       if ('error' in listed) return listed;
@@ -56,18 +57,15 @@ export function channelChangeTool<
         return { error: `No ${spec.noun} with ID ${value.id ?? '(none)'} in this channel.` };
       const asked = spec.question(value, current);
       if (typeof asked !== 'string') return asked;
-      const agent = context?.agent;
-      if (agent?.resumeData === undefined) {
-        await agent?.suspend({
-          question: asked,
-          options: [{ label: APPLY }, { label: CANCEL }],
-        });
-        return undefined;
-      }
-      const answer = String(agent.resumeData).trim();
-      const clicked = options.clicked;
-      if (clicked?.answer !== APPLY || clicked.toolCallId !== agent.toolCallId)
-        return `The change was not applied: only the requester's ${APPLY} button applies it. The answer (untrusted text): ${answer.slice(0, 500)}`;
+      const confirmation = await requesterConfirmation(
+        context,
+        asked,
+        { confirm: APPLY, cancel: CANCEL },
+        options.clicked,
+      );
+      if (confirmation.state === 'asked') return undefined;
+      if (confirmation.state === 'declined')
+        return `The change was not applied: only the requester's ${APPLY} button applies it. The answer (untrusted text): ${confirmation.answer.slice(0, 500)}`;
       return manage({ action: value.action, id: value.id, ...spec.body(value) });
     },
   });

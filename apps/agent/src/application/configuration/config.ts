@@ -162,6 +162,7 @@ export interface CoordinatorRunConfiguration {
     systemPrompt: string | null;
     autoReplies: boolean;
     newThreads: boolean;
+    crossPost: boolean;
   };
   maxInferenceInvocations: number;
 }
@@ -191,6 +192,7 @@ export function coordinatorRunConfiguration(
       systemPrompt: channel?.systemPrompt ?? null,
       autoReplies: channel?.autoReplies ?? false,
       newThreads: channel?.newThreads ?? false,
+      crossPost: channel?.crossPost ?? false,
     },
     tools: structuredClone(channel?.tools ?? []),
     skills: structuredClone(skills),
