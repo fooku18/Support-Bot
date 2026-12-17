@@ -21,7 +21,18 @@ import { createRunStatuses, RUN_STATUS_CHARS } from './run-status.js';
 import { parseRunChecklist } from '../../agent/src/contracts/run-status.js';
 import { MR_STATUS_CHARS, showMergeRequestStatus } from './mr-status.js';
 import { SLACK_MARKDOWN_CHARS } from '../../agent/src/domain/delivery/long-answer.js';
-import { assertPrivateWorkspaceChannel } from './file-upload.js';
+import { assertJoinedWorkspaceChannel, BotNotMember } from './file-upload.js';
+import {
+  checkDestination,
+  checkFullMember,
+  checkSource,
+  CrossPostRefused,
+  frozenPayloadValid,
+  prepareCrossPost,
+  sendCrossPost,
+  threadNamesChannel,
+  type CrossPostRefusal,
+} from './cross-post.js';
 import { isChannelMember } from './membership.js';
 import {
   cleanNote,
@@ -379,8 +390,8 @@ type ThreadState = {
   requester: boolean;
   requesterId: string;
   question?: string;
-  /** Set only when the pending question is `propose_plan`'s plan question. */
-  questionTool?: 'propose_plan';
+  /** The pending question's tool, when it names one: a plan or a cross-post card. */
+  questionTool?: 'propose_plan' | 'slack_cross_post';
   /** The message is a comment digest command (`CODING_MR_DIGESTS=on`). */
   digestCommand?: boolean;
 };
@@ -526,11 +537,143 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       return installation;
     };
     const installation = current();
-    const channel = await assertPrivateWorkspaceChannel(installation.slack, channelId);
+    // A webhook or schedule posts only where the bot still is a member: after
+    // it was removed (or the channel archived) the run is refused for good.
+    const channel = await assertJoinedWorkspaceChannel(installation.slack, channelId).catch(
+      (error: unknown) => {
+        throw error instanceof BotNotMember ? new AuthorityDenied() : error;
+      },
+    );
     if (channel.is_archived) throw new AuthorityDenied();
     if (!(await isChannelMember(installation, channelId, userId))) throw new AuthorityDenied();
     if (!sameInstallation(current(), installation)) throw new Error('installation replaced');
     return { installation, channelId, userId };
+  }
+  type CrossPostIdentity = TaskIdentity & {
+    userId: string;
+    messageTs: string;
+    authorBotId: null;
+  };
+  /** A cross-post's request: a person's own message in the source thread. */
+  function crossPostIdentity(value: unknown): CrossPostIdentity {
+    const identity = value as Partial<CrossPostIdentity> | null;
+    if (
+      typeof identity?.userId !== 'string' ||
+      !/^[UW][A-Z0-9]+$/.test(identity.userId) ||
+      typeof identity.messageTs !== 'string' ||
+      !SLACK_TS_PATTERN.test(identity.messageTs) ||
+      (identity.authorBotId ?? null) !== null
+    )
+      throw new CrossPostRefused('requester_not_allowed');
+    buildTaskKey(identity as TaskIdentity);
+    return { ...(identity as CrossPostIdentity), authorBotId: null };
+  }
+  /**
+   * Every check a cross-post repeats before its card and before its post:
+   * the admin's toggle, the requester's own request in a thread of the
+   * source channel, the source (public, workspace-local, the bot in it), the
+   * requester as a full workspace member and the destination. Any failure
+   * is a refusal: nothing has been posted yet.
+   */
+  async function crossPostChecks(identity: CrossPostIdentity, target: string) {
+    if (!installations.crossPosts(identity.teamId, identity.channelId))
+      throw new CrossPostRefused('cross_post_disabled');
+    let installation: Installation;
+    try {
+      ({ installation } = await authority(identity));
+    } catch (error) {
+      // Slack's roster no longer lists the requester in the source channel.
+      throw new CrossPostRefused(
+        error instanceof Error && error.message === 'requester membership revoked'
+          ? 'requester_not_allowed'
+          : 'source_unavailable',
+      );
+    }
+    await checkSource(installation.slack, identity.channelId);
+    await checkFullMember(installation.slack, identity.teamId, identity.userId);
+    return {
+      installation,
+      destination: () => checkDestination(installation.slack, identity.channelId, target),
+    };
+  }
+  const refusal = (error: unknown, fallback?: CrossPostRefusal) => {
+    if (error instanceof CrossPostRefused) return error.code;
+    if (fallback) {
+      log.warn(`native cross-post check failed reason=${safeErrorSummary(error)}`);
+      return fallback;
+    }
+    throw error;
+  };
+  async function crossPostPrepare(body: Record<string, unknown>) {
+    const { target, text } = body;
+    if (typeof target !== 'string' || typeof text !== 'string' || text.length > 20000)
+      throw new Error('cross-post request refused');
+    try {
+      const identity = crossPostIdentity(body.identity);
+      const { installation, destination } = await crossPostChecks(identity, target);
+      // Only a channel the thread names: no channel list is read.
+      if (
+        !(await threadNamesChannel(installation.slack, identity.channelId, identity.rootTs, target))
+      )
+        throw new CrossPostRefused('channel_not_in_thread');
+      await destination();
+      const prepared = await prepareCrossPost(installation.slack, {
+        source: identity.channelId,
+        rootTs: identity.rootTs,
+        requester: identity.userId,
+        text,
+      });
+      if (!sameInstallation(resolve(identity), installation))
+        throw new Error('installation replaced');
+      return { outcome: 'prepared' as const, ...prepared };
+    } catch (error) {
+      return { outcome: 'refused' as const, code: refusal(error) };
+    }
+  }
+  async function crossPostSend(body: Record<string, unknown>) {
+    const { target, operationId } = body;
+    const payload = {
+      body: body.body,
+      footer: body.footer,
+      permalink: body.permalink,
+    };
+    if (
+      typeof target !== 'string' ||
+      typeof operationId !== 'string' ||
+      typeof payload.body !== 'string' ||
+      typeof payload.footer !== 'string' ||
+      typeof payload.permalink !== 'string'
+    )
+      throw new Error('cross-post request refused');
+    let installation: Installation;
+    try {
+      const identity = crossPostIdentity(body.identity);
+      const checked = await crossPostChecks(identity, target);
+      await checked.destination();
+      // Exactly the frozen text of the card, its footer naming this requester.
+      if (
+        !frozenPayloadValid({
+          source: identity.channelId,
+          requester: identity.userId,
+          body: payload.body,
+          footer: payload.footer,
+          permalink: payload.permalink,
+        })
+      )
+        throw new CrossPostRefused('payload_changed');
+      if (!sameInstallation(resolve(identity), checked.installation))
+        throw new Error('installation replaced');
+      installation = checked.installation;
+    } catch (error) {
+      // Nothing was posted: a failed check is a definite refusal.
+      return { outcome: 'refused' as const, code: refusal(error, 'temporarily_unavailable') };
+    }
+    return sendCrossPost(installation.slack, {
+      target,
+      body: payload.body,
+      footer: payload.footer,
+      operationId,
+    });
   }
   const stepMembers = new Map<string, number>();
   async function stepMember(
@@ -558,7 +701,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     strict = false,
   ) {
     const installation = resolve(identity);
-    await assertPrivateWorkspaceChannel(installation.slack, identity.channelId);
+    await assertJoinedWorkspaceChannel(installation.slack, identity.channelId);
     const member = reuseMembership
       ? await stepMember(installation, identity)
       : await isChannelMember(installation, identity.channelId, identity.userId);
@@ -832,7 +975,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           throw new Error('test sender refused');
         await installations.syncOnce();
         const installation = resolve(body);
-        await assertPrivateWorkspaceChannel(installation.slack, body.channelId);
+        await assertJoinedWorkspaceChannel(installation.slack, body.channelId);
         if (!(await isChannelMember(installation, body.channelId, body.userId)))
           throw new Error('test membership revoked');
         if (resolve(body) !== installation) throw new Error('installation replaced');
@@ -859,6 +1002,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           text: body.text,
           deliveryId: body.deliveryId,
         });
+      } else if (req.url === '/native-cross-post/prepare') {
+        result = await crossPostPrepare(body);
+      } else if (req.url === '/native-cross-post/send') {
+        result = await crossPostSend(body);
       } else if (req.url === '/native-authority/fork-root') {
         // The new thread's root a fork transition freezes: this app's live
         // top-level message with the fork's metadata (403 when Slack shows
@@ -2168,7 +2315,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           // The suspended tool decides what answers it, so it is read first.
           const inspected = (await adapter.inspect(who)) as {
             actions?: Array<{ action: string }>;
-            suspended?: { toolCallId: string; tool?: 'propose_plan' };
+            suspended?: { toolCallId: string; tool?: 'propose_plan' | 'slack_cross_post' };
           };
           // A failed or cancelled run can retain its suspended snapshot. A live
           // question still takes precedence while its Slack notice is in flight.

@@ -105,14 +105,14 @@ describe('settings migrations', () => {
     await store.close();
     // The store as the first version of 0022 left it, with a budget of a deleted channel.
     const db = new DatabaseSync(target);
-    db.exec(`DROP TABLE channel_schedules; DROP TABLE channel_budgets; DROP TABLE workspace_budgets;
+    db.exec(`DROP TABLE channel_cross_posts; DROP TABLE channel_schedules; DROP TABLE channel_budgets; DROP TABLE workspace_budgets;
       CREATE TABLE cost_budgets (team_id TEXT NOT NULL, channel_id TEXT NOT NULL,
         monthly_cents INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (team_id, channel_id));
       INSERT INTO cost_budgets VALUES ('T0123456789', '', 5000, 1), ('T0123456789', 'C0123456789', 29, 1),
         ('T0123456789', 'C0UNSAVED', 7, 1);
       ALTER TABLE skills DROP COLUMN channel_id;
       DELETE FROM schema_migrations WHERE id IN ('0023-split-cost-budgets', '0024-channel-schedules',
-        '0025-channel-owned-skills');`);
+        '0025-channel-owned-skills', '0026-channel-cross-posts');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {

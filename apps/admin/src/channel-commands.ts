@@ -16,6 +16,7 @@ import {
   type ChannelMemorySnapshot,
   type MemoryEntry,
   type CommandReceiptHelp,
+  CROSS_POST_HELP,
   type CommandReceiptTable,
 } from './generated/channel-commands.js';
 
@@ -462,12 +463,14 @@ export class ChannelCommands {
           tools,
           missing,
           examples,
+          ...(assignment?.crossPost ? { crossPost: true as const } : {}),
           ...(this.publicUrl
             ? { settingsUrl: channelToolsUrl(this.publicUrl, team, channel) }
             : {}),
         };
         receipt = [
           'Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
+          ...(assignment?.crossPost ? [CROSS_POST_HELP] : []),
           `Tools here: ${tools.length ? tools.join(', ') : 'none yet'}.`,
           ...(missing.length
             ? [

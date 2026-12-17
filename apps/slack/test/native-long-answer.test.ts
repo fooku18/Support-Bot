@@ -68,7 +68,12 @@ async function setup(
         members: async () => ({ ok: true, members: ['U1'], response_metadata: {} }),
         info: async () => ({
           ok: true,
-          channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
+          channel: {
+            is_ext_shared: false,
+            is_pending_ext_shared: false,
+            is_org_shared: false,
+            is_member: true,
+          },
         }),
         replies: async () => ({
           ok: true,

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { installationDownload } from '../src/file-download.js';
 import { authorizedFileUrl } from '../src/file-authority.js';
 import { fileDescriptors } from '../src/file-descriptors.js';
-import { assertPrivateWorkspaceChannel } from '../src/file-upload.js';
+import { assertJoinedWorkspaceChannel } from '../src/file-upload.js';
 import type { SlackDeps } from '../src/slackclient.js';
 afterEach(() => vi.restoreAllMocks());
 
@@ -23,12 +23,17 @@ it.each([true, undefined])('refuses shared or unverifiable channel state (%s)', 
       conversations: {
         info: async () => ({
           ok: true,
-          channel: { is_ext_shared: shared, is_pending_ext_shared: false, is_org_shared: false },
+          channel: {
+            is_ext_shared: shared,
+            is_pending_ext_shared: false,
+            is_org_shared: false,
+            is_member: true,
+          },
         }),
       },
     },
   } as unknown as SlackDeps;
-  await expect(assertPrivateWorkspaceChannel(slack, 'C1')).rejects.toThrow('sharing');
+  await expect(assertJoinedWorkspaceChannel(slack, 'C1')).rejects.toThrow('sharing');
 });
 it.each(['hosted', 'snippet'])(
   'requires current thread presence, pinned revision, and uploading-team provenance for %s files',

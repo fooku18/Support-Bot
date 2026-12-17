@@ -127,6 +127,24 @@ function interruptionNotice(
   );
 }
 
+/**
+ * A question's notice. A cross-post card is posted whole: its text is the
+ * exact message the requester approves (at most 2,000 characters plus the
+ * card's own lines), never a cut preview.
+ */
+function questionText(
+  question: NonNullable<Inspection['suspended']>,
+  choices: ReturnType<typeof buttonChoices>,
+) {
+  const text = [
+    question.question,
+    ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
+  ].join('\n');
+  return question.tool === 'slack_cross_post' && text.length <= SLACK_MARKDOWN_CHARS
+    ? text
+    : answerPreview(text);
+}
+
 function buttonChoices(question: NonNullable<Inspection['suspended']>) {
   const options = question.options ?? [];
   return !question.multiSelect &&
@@ -425,12 +443,7 @@ export function createNativeAgentDelivery(
             : cancelled
               ? CANCEL_NOTICE
               : question
-                ? answerPreview(
-                    [
-                      question.question,
-                      ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
-                    ].join('\n'),
-                  )
+                ? questionText(question, choices)
                 : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
           const action = mention
             ? MENTION_CANCEL_NOTICE

@@ -439,6 +439,7 @@ const peer = http.createServer(async (req, res) => {
           is_ext_shared: shared,
           is_pending_ext_shared: false,
           is_org_shared: false,
+          is_member: true,
         },
       }),
     );
@@ -2597,6 +2598,7 @@ try {
           .sort(),
         [
           'actions',
+          'cross_posts',
           'deliveries',
           'followups',
           'forks',

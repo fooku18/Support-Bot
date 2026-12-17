@@ -825,7 +825,12 @@ describe('a fork root as the source of its requester’s run', () => {
     Object.assign(t.installation.slack.webClient.conversations, {
       info: async () => ({
         ok: true,
-        channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
+        channel: {
+          is_ext_shared: false,
+          is_pending_ext_shared: false,
+          is_org_shared: false,
+          is_member: true,
+        },
       }),
     });
     const response = await realFetch(`http://127.0.0.1:${adapter!.port}/native-authority/check`, {

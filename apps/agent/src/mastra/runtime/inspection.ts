@@ -5,6 +5,23 @@ import type { Pool } from 'pg';
 
 type NativeRunStorage = Pick<MastraCompositeStore, 'getStore'>;
 
+/**
+ * The tools that suspend a run with a question for the thread: `ask_user`,
+ * `propose_plan` (sandbox mode) and the tools that wait for the requester's
+ * own button click. A suspension of any other tool is no question.
+ */
+export const SUSPENDING_TOOLS: readonly string[] = [
+  'ask_user',
+  'propose_plan',
+  'channel_webhooks',
+  'channel_schedules',
+  'slack_cross_post',
+];
+
+/** The suspended tools whose question names them (see `nativeSuspension`). */
+const NAMED_QUESTIONS = ['propose_plan', 'slack_cross_post'] as const;
+type NamedQuestion = (typeof NAMED_QUESTIONS)[number];
+
 /** Inert persisted inspection, including from a cold process. No Agent/runtime,
  * model, tools, subscriptions, recovery or writes are constructed here.
  *
@@ -127,10 +144,7 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
     snapshot?.status === 'suspended' &&
     step?.status === 'suspended' &&
     payload?.type === 'suspension' &&
-    // `propose_plan` (sandbox mode), `channel_webhooks` and `channel_schedules` ask the same way.
-    ['ask_user', 'propose_plan', 'channel_webhooks', 'channel_schedules'].includes(
-      payload.toolName,
-    ) &&
+    SUSPENDING_TOOLS.includes(payload.toolName) &&
     typeof payload.toolCallId === 'string' &&
     typeof payload.toolCallSuspended?.question === 'string'
   ) {
@@ -144,9 +158,12 @@ function nativeSuspension(snapshot: WorkflowRunState | undefined) {
       question: payload.toolCallSuspended.question,
       ...(options.length ? { options } : {}),
       ...(payload.toolCallSuspended.selectionMode === 'multi_select' ? { multiSelect: true } : {}),
-      // Only a plan question names its tool (the adapter's explicit-mention
-      // confirmation answers nothing else), so an `ask_user` projection is unchanged.
-      ...(payload.toolName === 'propose_plan' ? { tool: 'propose_plan' as const } : {}),
+      // Only a plan question (the adapter's explicit-mention confirmation
+      // answers nothing else) and a cross-post card (delivered whole, never
+      // as a preview) name their tool, so an `ask_user` projection is unchanged.
+      ...((NAMED_QUESTIONS as readonly string[]).includes(payload.toolName)
+        ? { tool: payload.toolName as NamedQuestion }
+        : {}),
     };
   }
 }

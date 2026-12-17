@@ -30,6 +30,14 @@ membership, source and policy checks guard provider dispatch, service calls
 and delivery. Changes to authority do not erase existing
 messages or confirmed effects.
 
+The bot posts only in channels it is a current member of. After it is
+removed from a channel, answers, status messages, files, command receipts,
+and webhook and schedule posts there are refused. The one exception is the
+destination of an approved [cross-post](cross-post.md): with the optional
+`chat:write.public` scope, it can be a public channel of the workspace the bot
+has not joined. An administrator turns cross-posting on per source channel,
+and every cross-post waits for the requester's own **Post** click.
+
 The original requester owns the [current thread's controls](agent-progress.md).
 An authorized channel member can start a new request with an explicit
 mention. An ordinary reply continues work only under the

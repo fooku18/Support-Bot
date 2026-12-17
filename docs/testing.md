@@ -915,6 +915,13 @@ the same app. Never substitute missing operator fixtures or print
 credentials. See [live-test-rules.md](live-test-rules.md) for the complete authorization
 boundaries.
 
+Cross-posting ([`slack_cross_post`](cross-post.md)) posts outside the
+registered test channel, so neither the stub nor the gateway suite covers it.
+The model stub's `STUB_CROSS_POST <#C…> <text>` directive calls the tool for a
+future scenario, once an operator designates a second public test channel and
+adds its exception to the live test rules. Until then its live acceptance is
+BLOCKED.
+
 ### Remote MCP instance checks
 
 L1 runs the standalone client once against the reference n8n server. On the dedicated instance run

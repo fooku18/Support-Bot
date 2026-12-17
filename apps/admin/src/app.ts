@@ -532,6 +532,7 @@ export function createApp(deps: AppDeps): AdminApp {
       prompt: await promptView(teamId, settings),
       autoReplies: settings.autoReplies,
       newThreads: settings.newThreads,
+      crossPost: settings.crossPost,
       tools,
       compiled,
     };
@@ -1347,7 +1348,7 @@ export function createApp(deps: AppDeps): AdminApp {
       return true;
     }
     const channel =
-      /^\/api\/installations\/([^/]+)\/channels\/([^/]+)\/(tools|model|prompt|replies)(?:\/([^/]+))?$/.exec(
+      /^\/api\/installations\/([^/]+)\/channels\/([^/]+)\/(tools|model|prompt|replies|cross-post)(?:\/([^/]+))?$/.exec(
         req.path,
       );
     if (channel === null) return false;
@@ -1423,6 +1424,18 @@ export function createApp(deps: AppDeps): AdminApp {
           },
           config.models?.keys ?? null,
         )
+      ).document;
+      json(res, 200, {
+        ...(await channelToolsView(teamId, channelId)),
+        configVersion: document.version,
+      });
+      return true;
+    }
+    if (section === 'cross-post' && kind === undefined && req.method === 'PUT') {
+      if (typeof req.body.crossPost !== 'boolean')
+        throw new HttpError(400, 'set crossPost to true or false');
+      const document = (
+        await store.setChannelCrossPost(actor, teamId, channelId, req.body.crossPost)
       ).document;
       json(res, 200, {
         ...(await channelToolsView(teamId, channelId)),
@@ -2506,6 +2519,19 @@ export function createApp(deps: AppDeps): AdminApp {
             channelId,
             req.body.monthlyUsd,
             `${channelPath}/settings#budget`,
+          );
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'cross-post') {
+          adminOnly('turn cross-posting on or off');
+          if (req.body.crossPost !== 'true' && req.body.crossPost !== 'false')
+            throw new HttpError(400, 'crossPost must be true or false');
+          const crossPost = req.body.crossPost === 'true';
+          await store.setChannelCrossPost(actor, teamId, channelId, crossPost);
+          back(
+            `${channelPath}/settings#cross-post`,
+            'ok',
+            crossPost ? 'Cross-posting turned on.' : 'Cross-posting turned off.',
           );
           return;
         }

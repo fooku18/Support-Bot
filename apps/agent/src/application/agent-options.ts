@@ -130,6 +130,8 @@ export interface NativeAgentOptions {
   followupPassMs?: number;
   /** Channel schedules, and channel webhooks with `webhooks` (`WEBHOOKS=on`). */
   channelRuns?: import('./channel-runs.js').ChannelRunClient;
+  /** The adapter's cross-post routes (`slack_cross_post`, per channel toggle). */
+  crossPosts?: import('../mastra/tools/slack-cross-post.js').CrossPostClient;
   webhooks?: true;
   /**
    * `WEB_LOOKUP_TAINT_MODE` (default `enforce`): the web access policy of

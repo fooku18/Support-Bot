@@ -2460,7 +2460,12 @@ describe('native source authority', () => {
     Object.assign(installation.slack.webClient.conversations, {
       info: async () => ({
         ok: true,
-        channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
+        channel: {
+          is_ext_shared: false,
+          is_pending_ext_shared: false,
+          is_org_shared: false,
+          is_member: true,
+        },
       }),
       replies: async () => ({ ok: true, messages, response_metadata: {} }),
     });
@@ -2508,7 +2513,12 @@ describe('native source authority', () => {
     Object.assign(installation.slack.webClient.conversations, {
       info: async () => ({
         ok: true,
-        channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
+        channel: {
+          is_ext_shared: false,
+          is_pending_ext_shared: false,
+          is_org_shared: false,
+          is_member: true,
+        },
       }),
       replies: async () => ({
         ok: true,

@@ -274,6 +274,22 @@ CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_
     name: '0025-channel-owned-skills',
     up: (db) => db.exec('ALTER TABLE skills ADD COLUMN channel_id TEXT'),
   },
+  {
+    // Cross-posting from a channel (`slack_cross_post`): a row turns it on, so
+    // every channel starts with it off. It belongs to its saved channel, also
+    // when an older image deletes the channel. Admins set it.
+    name: '0026-channel-cross-posts',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      return db.exec(`CREATE TABLE channel_cross_posts (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  updated_at ${integer} NOT NULL,
+  PRIMARY KEY (team_id, channel_id),
+  FOREIGN KEY (team_id, channel_id) REFERENCES channels(team_id, channel_id) ON DELETE CASCADE
+)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

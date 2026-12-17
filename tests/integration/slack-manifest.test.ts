@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error operational JavaScript
 import { slackManifest } from '../../scripts/slack-manifest.mjs';
+import { BOT_SCOPES } from '../../apps/admin/src/slack.js';
 
 const template = JSON.parse(fs.readFileSync('deploy/slack-app-settings.json', 'utf8'));
 
@@ -25,6 +26,10 @@ describe('slack:manifest', () => {
       slackManifest({ ADMIN_PUBLIC_URL: 'https://a.test', SUPPORT_AGENT_INSTANCE: 'x' }, 'bob-test')
         .display_information.name,
     ).toBe('bob-test');
+  });
+  it('requests the scopes the admin service asks for at install, chat:write.public included', () => {
+    expect([...template.oauth_config.scopes.bot].sort()).toEqual([...BOT_SCOPES].sort());
+    expect(template.oauth_config.scopes.bot).toContain('chat:write.public');
   });
   it('refuses a non-HTTPS origin, a path and an invalid name', () => {
     for (const url of ['http://a.test', 'https://a.test/admin', 'https://a.test/?x=1', ''])

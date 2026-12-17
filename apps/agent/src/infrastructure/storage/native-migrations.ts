@@ -320,6 +320,39 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           BEFORE UPDATE ON native_agents.studio_web_access
           FOR EACH ROW EXECUTE FUNCTION native_agents.studio_web_access_stays_private()`),
   },
+  {
+    // `slack_cross_post`: one row per card, keyed by its run and tool call.
+    // It freezes the outgoing text the requester approves (and its hash),
+    // and records the one send: `prepared`, then `claimed` before Slack is
+    // called, then `sent`, `failed` or `uncertain`. Never sent twice. A new
+    // table, so the previous image runs on the migrated store.
+    name: '0017-cross-posts',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.cross_posts (
+          run_id uuid NOT NULL REFERENCES native_agents.requests(run_id),
+          tool_call_id text NOT NULL CHECK (length(tool_call_id) BETWEEN 1 AND 255),
+          operation_id uuid NOT NULL UNIQUE,
+          team_id text NOT NULL,
+          source_channel text NOT NULL,
+          source_root_ts text NOT NULL,
+          target_channel text NOT NULL,
+          requester text NOT NULL,
+          body text NOT NULL,
+          footer text NOT NULL,
+          payload_sha256 text NOT NULL CHECK (payload_sha256 ~ '^[0-9a-f]{64}$'),
+          permalink text NOT NULL,
+          outcome text NOT NULL DEFAULT 'prepared'
+            CHECK (outcome IN ('prepared','claimed','sent','failed','uncertain')),
+          failure text,
+          slack_ts text,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (run_id, tool_call_id),
+          CHECK (length(body) + length(footer) + 2 <= 2000),
+          CHECK ((outcome = 'sent') = (slack_ts IS NOT NULL)),
+          CHECK ((outcome = 'failed') = (failure IS NOT NULL)))`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

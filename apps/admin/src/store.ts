@@ -490,6 +490,7 @@ export class AdminStore {
       promptAssignments: await this.listPromptAssignments(),
       replySettings: await this.listReplySettings(),
       newThreadChannels: await this.listNewThreadChannels(),
+      crossPostChannels: await this.listCrossPostChannels(),
       skills: await this.skills.list(),
       channelSkills: await this.skills.listChannelMappings(),
     };
@@ -664,6 +665,7 @@ export class AdminStore {
         await this.run('DELETE FROM prompt_assignments WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_reply_settings WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_new_threads WHERE team_id = ?', teamId);
+        await this.run('DELETE FROM channel_cross_posts WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_skills WHERE team_id = ?', teamId);
         await this.run('DELETE FROM skills WHERE team_id = ?', teamId);
         await this.run('DELETE FROM channel_budgets WHERE team_id = ?', teamId);
@@ -738,6 +740,7 @@ export class AdminStore {
           'prompt_assignments',
           'channel_reply_settings',
           'channel_new_threads',
+          'channel_cross_posts',
           'channel_memory',
           'channel_memory_state',
           'channel_config_grants',
@@ -1971,6 +1974,8 @@ export class AdminStore {
     prompt: string | null;
     autoReplies: boolean;
     newThreads: boolean;
+    /** Cross-posting from this channel (`slack_cross_post`); admins set it on its own. */
+    crossPost: boolean;
     fingerprint: string;
   }> {
     const row = await this.get(
@@ -1981,8 +1986,9 @@ export class AdminStore {
         (SELECT effort FROM effort_assignments WHERE team_id = ? AND channel_id = ?) AS effort,
         (SELECT text FROM prompt_assignments WHERE team_id = ? AND channel_id = ?) AS prompt,
         (SELECT auto_replies FROM channel_reply_settings WHERE team_id = ? AND channel_id = ?) AS replies,
-        (SELECT COUNT(*) FROM channel_new_threads WHERE team_id = ? AND channel_id = ?) AS threads`,
-      ...Array.from({ length: 7 }, () => [teamId, channelId]).flat(),
+        (SELECT COUNT(*) FROM channel_new_threads WHERE team_id = ? AND channel_id = ?) AS threads,
+        (SELECT COUNT(*) FROM channel_cross_posts WHERE team_id = ? AND channel_id = ?) AS cross_posts`,
+      ...Array.from({ length: 8 }, () => [teamId, channelId]).flat(),
     );
     const model = typeof row?.model === 'string' ? row.model : null;
     const planningModel = typeof row?.planning === 'string' ? row.planning : null;
@@ -1991,6 +1997,7 @@ export class AdminStore {
     const prompt = typeof row?.prompt === 'string' ? row.prompt : null;
     const autoReplies = row?.replies == null ? true : row.replies === 1;
     const newThreads = Number(row?.threads ?? 0) > 0;
+    const crossPost = Number(row?.cross_posts ?? 0) > 0;
     return {
       model,
       planningModel,
@@ -1999,6 +2006,8 @@ export class AdminStore {
       prompt,
       autoReplies,
       newThreads,
+      crossPost,
+      // Cross-posting has its own setter, so it stays out of the editors' fingerprint.
       fingerprint: createHash('sha256')
         .update(
           JSON.stringify([
@@ -2207,6 +2216,56 @@ export class AdminStore {
       channelId: String(row.channel_id),
       autoReplies: Number(row.auto_replies) === 1,
     }));
+  }
+
+  /**
+   * Turns cross-posting from a saved channel on or off (a row means on). Only
+   * this setter changes it: the channel editors and Slack leave it as it is.
+   */
+  async setChannelCrossPost(
+    actor: string,
+    teamId: string,
+    channelId: string,
+    crossPost: boolean,
+  ): Promise<{ document: CompiledDocument; changed: boolean }> {
+    return await this.transaction(async () => {
+      await this.requireInstallation(teamId);
+      if ((await this.channel(teamId, channelId)) === null)
+        throw new StoreError('register the channel before changing settings', 409);
+      const before = (await this.channelSettings(teamId, channelId)).crossPost;
+      if (before === crossPost)
+        return { document: (await this.currentDocument())!, changed: false };
+      if (crossPost)
+        await this.run(
+          'INSERT INTO channel_cross_posts (team_id, channel_id, updated_at) VALUES (?, ?, ?)',
+          teamId,
+          channelId,
+          Date.now(),
+        );
+      else
+        await this.run(
+          'DELETE FROM channel_cross_posts WHERE team_id = ? AND channel_id = ?',
+          teamId,
+          channelId,
+        );
+      const document = await this.recompile(actor);
+      await this.audit(
+        actor,
+        'channel.crossPost',
+        `${teamId}/${channelId}`,
+        { crossPost },
+        document.version,
+      );
+      return { document, changed: true };
+    });
+  }
+
+  async listCrossPostChannels(): Promise<Array<{ teamId: string; channelId: string }>> {
+    return (
+      await this.all(
+        'SELECT team_id, channel_id FROM channel_cross_posts ORDER BY team_id, channel_id',
+      )
+    ).map((row) => ({ teamId: String(row.team_id), channelId: String(row.channel_id) }));
   }
 
   async listNewThreadChannels(): Promise<Array<{ teamId: string; channelId: string }>> {

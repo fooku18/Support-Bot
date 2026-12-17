@@ -193,4 +193,10 @@ export interface CommandReceiptHelp {
   missing: string[];
   examples: string[];
   settingsUrl?: string;
+  /** An admin turned cross-posting (`slack_cross_post`) on for the channel. */
+  crossPost?: true;
 }
+
+/** The help line of a channel with cross-posting on. */
+export const CROSS_POST_HELP =
+  'Ask me to share a summary in another public channel: pick the channel with #, and I post it after you press Post on the preview.';

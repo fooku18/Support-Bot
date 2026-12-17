@@ -37,6 +37,7 @@ async function setup() {
     is_pending_ext_shared: false,
     is_org_shared: false,
     is_archived: false,
+    is_member: true,
   };
   fixtures.installation = testInstallation(
     {
@@ -120,6 +121,32 @@ it('refuses a channel run and its post in an archived channel', async () => {
   };
   expect((await post('/native-webhook-post', body)).status).toBe(403);
   expect(posts).toHaveLength(0);
+});
+
+// With `chat:write.public` Slack would accept these posts in a public channel
+// the bot has left: the adapter refuses them itself (KAU-391).
+it('refuses webhook and schedule runs and their posts once the bot was removed from the channel', async () => {
+  const { posts, channel, identity, post } = await setup();
+  expect((await post('/native-authority/channel', identity)).status).toBe(200);
+  for (const removed of [false, undefined]) {
+    channel.is_member = removed;
+    expect((await post('/native-authority/channel', identity)).status).toBe(403);
+    for (const kind of ['webhook', 'schedule'])
+      expect(
+        (
+          await post('/native-webhook-post', {
+            ...identity,
+            kind,
+            deliveryId: 'delivery_1',
+            name: 'Alerts',
+            text: 'x',
+          })
+        ).status,
+      ).toBe(403);
+  }
+  expect(posts).toHaveLength(0);
+  channel.is_member = true;
+  expect((await post('/native-authority/channel', identity)).status).toBe(200);
 });
 
 it('posts a webhook answer as a new root message with its footer and no channel-wide mentions', async () => {

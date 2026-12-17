@@ -104,6 +104,7 @@ if (phase === 'provision') {
       tables.map((table: { tablename: string }) => table.tablename),
       [
         'actions',
+        'cross_posts',
         'deliveries',
         'followups',
         'forks',
@@ -335,7 +336,12 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/conversations.info') {
     json({
       ok: true,
-      channel: { is_ext_shared: false, is_pending_ext_shared: false, is_org_shared: false },
+      channel: {
+        is_ext_shared: false,
+        is_pending_ext_shared: false,
+        is_org_shared: false,
+        is_member: true,
+      },
     });
     return;
   }
