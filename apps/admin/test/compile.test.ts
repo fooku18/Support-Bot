@@ -628,6 +628,38 @@ describe('compileDocument tool assignments', () => {
     expect(contentHash(after)).not.toBe(contentHash(before));
     expect(after.authorizationPolicy).toEqual(before.authorizationPolicy);
   });
+
+  it("carries the workspace's cross-posting switch to each enabled public channel", () => {
+    const channels = [
+      ...base.channels,
+      { teamId: 'T0TEAM1', channelId: 'C0PRIVATE', enabled: true, isPrivate: true },
+      { teamId: 'T0TEAM1', channelId: 'C0PUBLIC', enabled: true, isPrivate: false },
+    ];
+    const crossPosts = (crossPostWorkspaces?: string[]) =>
+      compileDocument(22, { ...base, channels, crossPostWorkspaces }).toolAssignments.map((row) => [
+        row.channelId,
+        row.crossPost,
+      ]);
+    // Off by default, and another workspace's switch changes nothing here.
+    for (const off of [undefined, [], ['T0OTHER']])
+      expect(crossPosts(off)).toEqual([
+        ['C0CHAN1', false],
+        ['C0CHAN2', false],
+        ['C0PRIVATE', false],
+        ['C0PUBLIC', false],
+      ]);
+    // On: every enabled channel not known to be private; disabled channels are not listed.
+    expect(crossPosts(['T0TEAM1'])).toEqual([
+      ['C0CHAN1', true],
+      ['C0CHAN2', true],
+      ['C0PRIVATE', false],
+      ['C0PUBLIC', true],
+    ]);
+    const before = compileDocument(23, { ...base, channels });
+    const after = compileDocument(23, { ...base, channels, crossPostWorkspaces: ['T0TEAM1'] });
+    expect(contentHash(after)).not.toBe(contentHash(before));
+    expect(after.authorizationPolicy).toEqual(before.authorizationPolicy);
+  });
 });
 
 describe('document sections', () => {

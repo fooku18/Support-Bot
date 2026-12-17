@@ -290,6 +290,41 @@ CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_
 )`);
     },
   },
+  {
+    // Cross-posting is one switch per workspace: a row turns it on for every
+    // enabled public channel of the workspace, so every workspace starts with it
+    // off. It belongs to its installation, also when an older image deletes it.
+    // The per-channel switches of 0026 no longer apply: their rows are audited
+    // and cleared, so a rollback starts with every channel off too. The table
+    // stays, because older images still read it.
+    name: '0027-workspace-cross-posts',
+    up: async (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      await db.exec(`CREATE TABLE workspace_cross_posts (
+  team_id TEXT PRIMARY KEY NOT NULL REFERENCES installations(team_id) ON DELETE CASCADE,
+  updated_at ${integer} NOT NULL
+)`);
+      const cleared = (
+        await db.query(
+          'SELECT team_id, channel_id FROM channel_cross_posts ORDER BY team_id, channel_id',
+        )
+      ).rows;
+      const teams = new Map<string, string[]>();
+      for (const row of cleared) {
+        const team = String(row.team_id);
+        teams.set(team, [...(teams.get(team) ?? []), String(row.channel_id)]);
+      }
+      for (const [team, channels] of teams)
+        await auditMigration(
+          db,
+          '0027-workspace-cross-posts',
+          'channel.crossPost.clear',
+          { channels },
+          team,
+        );
+      await db.exec('DELETE FROM channel_cross_posts');
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

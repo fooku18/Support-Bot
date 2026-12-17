@@ -532,7 +532,6 @@ export function createApp(deps: AppDeps): AdminApp {
       prompt: await promptView(teamId, settings),
       autoReplies: settings.autoReplies,
       newThreads: settings.newThreads,
-      crossPost: settings.crossPost,
       tools,
       compiled,
     };
@@ -1348,7 +1347,7 @@ export function createApp(deps: AppDeps): AdminApp {
       return true;
     }
     const channel =
-      /^\/api\/installations\/([^/]+)\/channels\/([^/]+)\/(tools|model|prompt|replies|cross-post)(?:\/([^/]+))?$/.exec(
+      /^\/api\/installations\/([^/]+)\/channels\/([^/]+)\/(tools|model|prompt|replies)(?:\/([^/]+))?$/.exec(
         req.path,
       );
     if (channel === null) return false;
@@ -1424,18 +1423,6 @@ export function createApp(deps: AppDeps): AdminApp {
           },
           config.models?.keys ?? null,
         )
-      ).document;
-      json(res, 200, {
-        ...(await channelToolsView(teamId, channelId)),
-        configVersion: document.version,
-      });
-      return true;
-    }
-    if (section === 'cross-post' && kind === undefined && req.method === 'PUT') {
-      if (typeof req.body.crossPost !== 'boolean')
-        throw new HttpError(400, 'set crossPost to true or false');
-      const document = (
-        await store.setChannelCrossPost(actor, teamId, channelId, req.body.crossPost)
       ).document;
       json(res, 200, {
         ...(await channelToolsView(teamId, channelId)),
@@ -1573,6 +1560,22 @@ export function createApp(deps: AppDeps): AdminApp {
           await store.setBudget(actor, teamId, channelId, budgetInput(req.body.monthlyUsd));
         }
         json(res, 200, budgetJson(await store.budgetView(teamId, channelId)));
+        return;
+      }
+      case 'GET /installations/:id/cross-post':
+      case 'PUT /installations/:id/cross-post': {
+        const teamId = (await requireTeam(parts[1] as string)).teamId;
+        let configVersion = (await store.currentDocument())?.version;
+        if (req.method === 'PUT') {
+          if (
+            Object.keys(req.body).some((key) => key !== 'crossPost') ||
+            typeof req.body.crossPost !== 'boolean'
+          )
+            throw new HttpError(400, 'set crossPost to true or false');
+          configVersion = (await store.setWorkspaceCrossPost(actor, teamId, req.body.crossPost))
+            .document.version;
+        }
+        json(res, 200, { crossPost: await store.workspaceCrossPost(teamId), configVersion });
         return;
       }
       case 'GET /audit': {
@@ -1792,6 +1795,7 @@ export function createApp(deps: AppDeps): AdminApp {
             await promptView(teamId, null),
             names,
             await store.budgetView(teamId, null),
+            await store.workspaceCrossPost(teamId),
           ),
         );
         return;
@@ -1817,6 +1821,19 @@ export function createApp(deps: AppDeps): AdminApp {
           current.filter((row) => row.botId !== removed[1]),
         );
         back(defaultsPath, 'ok', 'Trusted bot sender removed.');
+        return;
+      }
+      if (req.method === 'POST' && tail === 'cross-post') {
+        adminOnly('turn cross-posting on or off');
+        if (req.body.crossPost !== 'true' && req.body.crossPost !== 'false')
+          throw new HttpError(400, 'crossPost must be true or false');
+        const crossPost = req.body.crossPost === 'true';
+        await store.setWorkspaceCrossPost(actor, teamId, crossPost);
+        back(
+          `${defaultsPath}#cross-post`,
+          'ok',
+          crossPost ? 'Cross-posting turned on.' : 'Cross-posting turned off.',
+        );
         return;
       }
       if (req.method === 'POST' && tail === 'budget') {
@@ -2519,19 +2536,6 @@ export function createApp(deps: AppDeps): AdminApp {
             channelId,
             req.body.monthlyUsd,
             `${channelPath}/settings#budget`,
-          );
-          return;
-        }
-        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'cross-post') {
-          adminOnly('turn cross-posting on or off');
-          if (req.body.crossPost !== 'true' && req.body.crossPost !== 'false')
-            throw new HttpError(400, 'crossPost must be true or false');
-          const crossPost = req.body.crossPost === 'true';
-          await store.setChannelCrossPost(actor, teamId, channelId, crossPost);
-          back(
-            `${channelPath}/settings#cross-post`,
-            'ok',
-            crossPost ? 'Cross-posting turned on.' : 'Cross-posting turned off.',
           );
           return;
         }

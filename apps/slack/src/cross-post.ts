@@ -3,7 +3,7 @@
  * message in another public channel of the workspace. The agent prepares the
  * frozen text here, shows it on a Post / Cancel card and, after the
  * requester's own Post click, sends exactly that text once. Both steps check
- * the admin's toggle, the source channel, the requester and the destination
+ * the workspace's cross-posting switch, the source channel, the requester and the destination
  * fresh. See docs/cross-post.md.
  *
  * Only the destination check waives the bot's own membership: with the

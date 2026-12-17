@@ -1140,7 +1140,35 @@ function budgetCard(
   </section>`;
 }
 
-/** The workspace defaults: instructions, model and trusted bot senders. Only admins change them. */
+/** The admin's one switch for cross-posting in the workspace's public channels. */
+function crossPostCard(context: PageContext, base: string, on: boolean): Raw {
+  return html`<section class="card" id="cross-post">
+    <div class="row">
+      <div class="row-main">
+        <div class="row-title">Cross-posting ${on ? lamp('live', 'On') : lamp('idle', 'Off')}</div>
+        <div class="row-meta">
+          When asked in a thread of an enabled public channel of this workspace, the assistant can
+          post a summary to another public channel of the workspace after the person who asked
+          presses Post. One switch for all channels: turning it off stops cross-posting everywhere
+          at once, also for cards already shown. Off by default. Admins only.
+        </div>
+      </div>
+      ${
+        context.visitor !== true
+          ? postButton(
+              `${base}/cross-post`,
+              on ? 'Turn off' : 'Turn on',
+              context.csrf,
+              { crossPost: on ? 'false' : 'true' },
+              'quiet',
+            )
+          : ''
+      }
+    </div>
+  </section>`;
+}
+
+/** The workspace defaults: instructions, model, trusted bot senders and cross-posting. Only admins change them. */
 export function defaultsPage(
   context: PageContext,
   installation: Installation,
@@ -1148,6 +1176,7 @@ export function defaultsPage(
   prompt: PromptView,
   names: ReadonlyMap<string, string>,
   budget: BudgetView,
+  crossPost: boolean,
 ): string {
   const base = `/workspaces/${installation.teamId}`;
   const admin = context.visitor !== true;
@@ -1213,6 +1242,7 @@ export function defaultsPage(
             : ''
         }
       </section>
+      ${crossPostCard(context, base, crossPost)}
       ${budgetCard(context, `${base}/budget`, budget, 'workspace')}`,
     workspaceOptions(installation, 'defaults', `Defaults of ${teamName(installation)}`),
   );
@@ -1231,8 +1261,6 @@ export interface ChannelToolsView {
   /** "Automatic thread replies" (default on). */
   autoReplies: boolean;
   newThreads: boolean;
-  /** Cross-posting from this channel (default off; admins only). */
-  crossPost: boolean;
   tools: Array<{
     kind: ToolKind;
     instanceId: string;
@@ -1770,33 +1798,6 @@ function channelTabs(base: string, tab: ChannelTab): Raw {
   </nav>`;
 }
 
-/** The admin's switch for cross-posting from this channel to other public channels. */
-function crossPostCard(context: PageContext, base: string, on: boolean): Raw {
-  return html`<section class="card" id="cross-post">
-    <div class="row">
-      <div class="row-main">
-        <div class="row-title">Cross-posting ${on ? lamp('live', 'On') : lamp('idle', 'Off')}</div>
-        <div class="row-meta">
-          When asked in a thread of this public channel, the assistant can post a summary to another
-          public channel of the workspace after the person who asked presses Post. Off by default.
-          Admins only.
-        </div>
-      </div>
-      ${
-        context.visitor !== true
-          ? postButton(
-              `${base}/cross-post`,
-              on ? 'Turn off' : 'Turn on',
-              context.csrf,
-              { crossPost: on ? 'false' : 'true' },
-              'quiet',
-            )
-          : ''
-      }
-    </div>
-  </section>`;
-}
-
 function channelSettingsTab(
   context: PageContext,
   workspacePath: string,
@@ -1863,7 +1864,6 @@ ${prompt}</textarea>
       </div>
     </form>
     ${view.budget === undefined ? '' : budgetCard(context, `${base}/budget`, view.budget, 'channel')}
-    ${crossPostCard(context, base, view.crossPost)}
     <section class="card" id="channel-admin">
       <div class="row">
         <div class="row-main">

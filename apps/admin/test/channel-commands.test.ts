@@ -443,7 +443,7 @@ describe('channel command grammar', () => {
     expect(second.help!.crossPost).toBeUndefined();
     expect(second.body).not.toContain(CROSS_POST_HELP);
     await commands.reportReceipt(second.id, second.lease, 'delivered', '1792940000.123458');
-    await store.setChannelCrossPost('test', 'T1', 'C1', true);
+    await store.setWorkspaceCrossPost('test', 'T1', true);
     await commands.execute(source('help'));
     const shared = (await commands.claimReceipt())!;
     expect(shared.help!.crossPost).toBe(true);

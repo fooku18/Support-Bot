@@ -921,7 +921,9 @@ The live test rules allow one manual check instead: a person's **Post** click
 in the test channel, to the operator-designated
 `E2E_SLACK_CROSS_POST_CHANNEL_ID` only. The model stub's
 `STUB_CROSS_POST <#C…> <text>` directive calls the tool, but no scenario uses
-it. Live acceptance stays BLOCKED until that manual check passes.
+it. For the check, the test workspace's **Cross-posting** switch is on;
+turn it off again afterwards. Live acceptance stays BLOCKED until that manual
+check passes with the workspace switch.
 
 ### Remote MCP instance checks
 

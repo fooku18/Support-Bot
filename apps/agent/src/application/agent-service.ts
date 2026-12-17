@@ -1225,8 +1225,9 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       'answer' in input && input.via === 'button'
         ? { clicked: { toolCallId: input.toolCallId, answer: input.answer } }
         : {};
-    // `slack_cross_post`: a person's own request where an admin turned it on.
-    // A resumed run keeps the tool, whose Post then rechecks the toggle.
+    // `slack_cross_post`: a person's own request where an admin turned it on for
+    // the workspace. A resumed run keeps the tool, whose Post then rechecks the
+    // switch, so turning it off stops every card of the workspace.
     const crossPosts =
       requesterTurn &&
       options.crossPosts &&

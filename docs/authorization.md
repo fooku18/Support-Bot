@@ -35,8 +35,9 @@ removed from a channel, answers, status messages, files, command receipts,
 and webhook and schedule posts there are refused. The one exception is the
 destination of an approved [cross-post](cross-post.md): with the optional
 `chat:write.public` scope, it can be a public channel of the workspace the bot
-has not joined. An administrator turns cross-posting on per source channel,
-and every cross-post waits for the requester's own **Post** click.
+has not joined. An administrator turns cross-posting on for the whole
+workspace, where it applies to every enabled public source channel, and every
+cross-post waits for the requester's own **Post** click.
 
 The original requester owns the [current thread's controls](agent-progress.md).
 An authorized channel member can start a new request with an explicit

@@ -1170,7 +1170,7 @@ describe('admin app', () => {
         [`${team}/channels/C0GENERAL/delete`, {}],
         [`${team}/budget`, { monthlyUsd: '5' }],
         [`${team}/channels/C0GENERAL/budget`, { monthlyUsd: '5' }],
-        [`${team}/channels/C0GENERAL/cross-post`, { crossPost: 'true' }],
+        [`${team}/cross-post`, { crossPost: 'true' }],
       ];
       for (const cookie of [guest, member]) {
         const csrf = await csrfOf(`${team}/channels/C0GENERAL/tools`, cookie);
@@ -1202,8 +1202,6 @@ describe('admin app', () => {
         expect(channelPage).toContain('Only admins can change the budget.');
         expect(channelPage).not.toContain(`action="${team}/channels/C0GENERAL/budget"`);
         expect(channelPage).toContain(`action="${team}/channels/C0GENERAL/test"`);
-        expect(channelPage).not.toContain(`action="${team}/channels/C0GENERAL/cross-post"`);
-        expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).crossPost).toBe(false);
 
         const defaults = await (await request(`${team}/defaults`, cookie)).text();
         expect(defaults).toContain('Only admins can change these.');
@@ -1213,6 +1211,8 @@ describe('admin app', () => {
         expect(defaults).not.toContain(`action="${team}/`);
         expect(defaults).toContain('Only admins can change the budget.');
         expect(await store.budget('T0TEAM1', null)).toBeNull();
+        expect(defaults).toContain('id="cross-post"');
+        expect(await store.workspaceCrossPost('T0TEAM1')).toBe(false);
         expect(await store.budget('T0TEAM1', 'C0GENERAL')).toBeNull();
         expect(await (await request('/workspaces', cookie)).text()).not.toContain(
           `action="${team}/delete"`,
@@ -4403,20 +4403,40 @@ describe('admin app', () => {
       expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.isTest).toBe(false);
     });
 
-    it('turns cross-posting on and off for one channel, admins only, audited and compiled', async () => {
-      const path = '/workspaces/T0TEAM1/channels';
-      const settings = await page(`${path}/C0GENERAL/settings`);
-      expect(settings).toContain('id="cross-post"');
-      expect(settings).toContain(`action="${path}/C0GENERAL/cross-post"`);
-      const csrf = /name="csrf" value="([^"]+)"/.exec(settings)![1]!;
+    it('turns cross-posting on and off for the whole workspace, admins only, audited and compiled', async () => {
+      const workspace = '/workspaces/T0TEAM1';
+      for (const [channelId, isPrivate, enabled] of [
+        ['C0PUBLIC2', false, true],
+        ['C0SECRET', true, true],
+        ['C0OFF', false, false],
+      ] as const)
+        await store.setChannel('test', {
+          teamId: 'T0TEAM1',
+          channelId,
+          name: channelId.toLowerCase(),
+          isPrivate,
+          botMember: true,
+          enabled,
+        });
+      // The channel pages offer no switch of their own any more.
+      const settings = await page(`${workspace}/channels/C0GENERAL/settings`);
+      expect(settings).not.toContain('id="cross-post"');
+      expect(settings).not.toContain('/cross-post"');
+      const defaults = await page(`${workspace}/defaults`);
+      expect(defaults).toContain('id="cross-post"');
+      expect(defaults).toContain(`action="${workspace}/cross-post"`);
+      const csrf = /name="csrf" value="([^"]+)"/.exec(defaults)![1]!;
       const compiled = async () =>
-        ((await (await internalConfig()).json()) as CompiledDocument).toolAssignments.find(
-          (row) => row.channelId === 'C0GENERAL',
-        )?.crossPost;
-      expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).crossPost).toBe(false);
-      expect(await compiled()).toBe(false);
+        Object.fromEntries(
+          ((await (await internalConfig()).json()) as CompiledDocument).toolAssignments.map(
+            (row) => [row.channelId, row.crossPost],
+          ),
+        );
+      // Off by default: no channel of the workspace cross-posts.
+      expect(await store.workspaceCrossPost('T0TEAM1')).toBe(false);
+      expect(await compiled()).toEqual({ C0GENERAL: false, C0PUBLIC2: false, C0SECRET: false });
       const set = (crossPost: string, token = csrf) =>
-        form(`${path}/C0GENERAL/cross-post`, { csrf: token, crossPost }, cookie);
+        form(`${workspace}/cross-post`, { csrf: token, crossPost }, cookie);
       expect((await set('true', 'wrong')).status).toBe(403);
       expect((await set('yes')).status).toBe(400);
       const fingerprint = (await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint;
@@ -4427,18 +4447,17 @@ describe('admin app', () => {
         listener?.(changed);
       };
       const on = await set('true');
-      expect(on.headers.get('location')).toBe(`${path}/C0GENERAL/settings#cross-post`);
-      expect(await store.listCrossPostChannels()).toEqual([
-        { teamId: 'T0TEAM1', channelId: 'C0GENERAL' },
-      ]);
-      expect(await compiled()).toBe(true);
-      // The toggle is no editor field: an open channel draft keeps its fingerprint.
+      expect(on.headers.get('location')).toBe(`${workspace}/defaults#cross-post`);
+      expect(await store.listCrossPostWorkspaces()).toEqual(['T0TEAM1']);
+      // On: every enabled public channel, never a private or a disabled one.
+      expect(await compiled()).toEqual({ C0GENERAL: true, C0PUBLIC2: true, C0SECRET: false });
+      // The switch is no channel editor field: an open channel draft keeps its fingerprint.
       expect((await store.channelSettings('T0TEAM1', 'C0GENERAL')).fingerprint).toBe(fingerprint);
-      expect(await page(`${path}/C0GENERAL/settings`)).toContain('Cross-posting turned on.');
+      expect(await page(`${workspace}/defaults`)).toContain('Cross-posting turned on.');
       expect((await store.listAudit(1))[0]).toMatchObject({
         actor: 'alice',
-        action: 'channel.crossPost',
-        target: 'T0TEAM1/C0GENERAL',
+        action: 'workspace.crossPost',
+        target: 'T0TEAM1',
         detail: { crossPost: true },
       });
       // Live `/config` subscribers learn of a change; a no-op tells them nothing.
@@ -4448,30 +4467,53 @@ describe('admin app', () => {
       await set('true');
       expect((await store.currentDocument())!.version).toBe(version);
       expect(topics.flat()).not.toContain('config');
+      // Off: every channel of the workspace at once.
       await set('false');
       expect(topics.flat()).toContain('config');
       store.onCommitted = listener;
-      expect(await store.listCrossPostChannels()).toEqual([]);
-      expect(await compiled()).toBe(false);
+      expect(await store.listCrossPostWorkspaces()).toEqual([]);
+      expect(await compiled()).toEqual({ C0GENERAL: false, C0PUBLIC2: false, C0SECRET: false });
+      expect((await store.listAudit(1))[0]).toMatchObject({
+        action: 'workspace.crossPost',
+        detail: { crossPost: false },
+      });
 
-      const api = (body: Record<string, unknown>) =>
-        fetch(`${base}/api/installations/T0TEAM1/channels/C0GENERAL/cross-post`, {
-          method: 'PUT',
-          headers: {
-            'x-forwarded-proto': 'https',
-            authorization: `Bearer ${apiToken}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify(body),
-        });
-      expect((await api({ crossPost: 'true' })).status).toBe(400);
-      const saved = await api({ crossPost: true });
+      expect((await api('/installations/T0TEAM1/cross-post')).status).toBe(200);
+      expect(
+        (await api('/installations/T0TEAM1/cross-post', 'PUT', { crossPost: 'true' })).status,
+      ).toBe(400);
+      expect(
+        (await api('/installations/T0TEAM1/cross-post', 'PUT', { crossPost: true, x: 1 })).status,
+      ).toBe(400);
+      const saved = await api('/installations/T0TEAM1/cross-post', 'PUT', { crossPost: true });
       expect(saved.status).toBe(200);
-      expect(((await saved.json()) as { crossPost: boolean }).crossPost).toBe(true);
-      expect(await compiled()).toBe(true);
-      // Forgetting the channel drops its toggle; saving it again starts off.
-      await form(`${path}/C0GENERAL/delete`, { csrf }, cookie);
-      expect(await store.listCrossPostChannels()).toEqual([]);
+      const body = (await saved.json()) as { crossPost: boolean; configVersion: number };
+      expect(body.crossPost).toBe(true);
+      expect(body.configVersion).toBe((await store.currentDocument())!.version);
+      expect(await compiled()).toEqual({ C0GENERAL: true, C0PUBLIC2: true, C0SECRET: false });
+      // A channel enabled later gets the workspace's switch; resetting one leaves the rest.
+      await store.setChannel('test', {
+        teamId: 'T0TEAM1',
+        channelId: 'C0OFF',
+        name: 'c0off',
+        isPrivate: false,
+        botMember: true,
+        enabled: true,
+      });
+      await form(`${workspace}/channels/C0PUBLIC2/delete`, { csrf }, cookie);
+      expect(await compiled()).toEqual({ C0GENERAL: true, C0OFF: true, C0SECRET: false });
+      expect(await store.workspaceCrossPost('T0TEAM1')).toBe(true);
+      // The per-channel route is gone.
+      expect(
+        (
+          await api('/installations/T0TEAM1/channels/C0GENERAL/cross-post', 'PUT', {
+            crossPost: true,
+          })
+        ).status,
+      ).toBe(404);
+      // Removing the workspace drops its switch.
+      await store.deleteInstallation('test', 'T0TEAM1');
+      expect(await store.listCrossPostWorkspaces()).toEqual([]);
     });
 
     it('forgets an archived channel without contacting Slack and offers it unsaved on rediscovery', async () => {

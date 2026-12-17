@@ -570,7 +570,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   }
   /**
    * Every check a cross-post repeats before its card and before its post:
-   * the admin's toggle, the requester's own request in a thread of the
+   * the workspace's cross-posting switch (for this enabled channel), the requester's own request in a thread of the
    * source channel, the source (public, workspace-local, the bot in it), the
    * requester as a full workspace member and the destination. Any failure
    * is a refusal: nothing has been posted yet.

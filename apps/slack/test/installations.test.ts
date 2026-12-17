@@ -485,6 +485,42 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     expect(reg.answersNewThreads('TAAA', 'CON')).toBe(false);
   });
 
+  it("applies the workspace's cross-posting switch to its enabled public channels only", async () => {
+    reset([TEAM_A], 1);
+    const compiled = (version: number, crossPostWorkspaces: string[]) =>
+      compileDocument(version, {
+        installations: [TEAM_A],
+        channels: [
+          { teamId: 'TAAA', channelId: 'CPUB1', enabled: true, isPrivate: false },
+          { teamId: 'TAAA', channelId: 'CPUB2', enabled: true, isPrivate: false },
+          { teamId: 'TAAA', channelId: 'CPRIV', enabled: true, isPrivate: true },
+          { teamId: 'TAAA', channelId: 'COFF', enabled: false, isPrivate: false },
+        ],
+        crossPostWorkspaces,
+      }).toolAssignments;
+    admin.state.toolAssignments = compiled(1, []);
+    const { registry: reg, sync } = registry();
+    expect(reg.crossPosts('TAAA', 'CPUB1')).toBe(false);
+    await sync();
+    // Off by default.
+    for (const channel of ['CPUB1', 'CPUB2', 'CPRIV', 'COFF'])
+      expect(reg.crossPosts('TAAA', channel)).toBe(false);
+    admin.state.version = 2;
+    admin.state.toolAssignments = compiled(2, ['TAAA']);
+    await reg.syncOnce();
+    expect(reg.crossPosts('TAAA', 'CPUB1')).toBe(true);
+    expect(reg.crossPosts('TAAA', 'CPUB2')).toBe(true);
+    expect(reg.crossPosts('TAAA', 'CPRIV')).toBe(false);
+    expect(reg.crossPosts('TAAA', 'COFF')).toBe(false);
+    expect(reg.crossPosts('TBBB', 'CPUB1')).toBe(false);
+    // Turning it off stops every channel of the workspace with the next sync.
+    admin.state.version = 3;
+    admin.state.toolAssignments = compiled(3, []);
+    await reg.syncOnce();
+    for (const channel of ['CPUB1', 'CPUB2', 'CPRIV', 'COFF'])
+      expect(reg.crossPosts('TAAA', channel)).toBe(false);
+  });
+
   it('accepts a document without installations and rejects a malformed one', async () => {
     reset([], 1);
     const { registry: reg, sync } = registry();
