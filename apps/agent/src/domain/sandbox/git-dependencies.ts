@@ -56,7 +56,14 @@ export function readGitDependencies(paths: WorkspacePaths): GitDependencyRecord[
   } catch {
     throw unreadable('not JSON');
   }
-  if (parsed.version !== STATE_VERSION || !Array.isArray(parsed.dependencies))
+  // `null`, an array or a scalar: no record of this kind.
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    parsed.version !== STATE_VERSION ||
+    !Array.isArray(parsed.dependencies)
+  )
     throw unreadable('an unknown format');
   for (const entry of parsed.dependencies as Array<Partial<GitDependencyRecord> | null>)
     if (

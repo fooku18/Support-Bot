@@ -1145,12 +1145,15 @@ describe('a reply in a merge request discussion', () => {
     expect(seen.map((s) => s.method)).toEqual(['GET']);
   });
 
-  it('sends a fixed refusal to any merge request, with only its own text', async () => {
-    const seen = runtime(true, () => Response.json(taskMr({ source_branch: 'feature/x' })));
-    expect(await handleGitlab(reply({ refusal: 'access' }))).toMatchObject({
-      status: 'completed',
-    });
-    expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([`POST ${notesPath}`]);
-    expect(JSON.parse(seen[0]!.body as string)).toEqual({ body: MENTION_REFUSALS.access });
-  });
+  it.each(['access', 'workspace_access'] as const)(
+    'sends a fixed refusal (%s) to any merge request, with only its own text',
+    async (refusal) => {
+      const seen = runtime(true, () => Response.json(taskMr({ source_branch: 'feature/x' })));
+      expect(await handleGitlab(reply({ refusal }))).toMatchObject({
+        status: 'completed',
+      });
+      expect(seen.map((s) => `${s.method} ${s.path}`)).toEqual([`POST ${notesPath}`]);
+      expect(JSON.parse(seen[0]!.body as string)).toEqual({ body: MENTION_REFUSALS[refusal] });
+    },
+  );
 });

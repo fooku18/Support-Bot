@@ -10,10 +10,12 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GitlabMentions,
   MENTION_PASS_MS,
+  MENTION_REFUSAL_UNRECORDED,
+  mentionRefusalMarkers,
   presentMentionRun,
   sendMentionReply,
   type GitlabMentionHooks,
@@ -25,7 +27,10 @@ import type { GitlabMention } from '../../src/domain/publication/mentions.js';
 import type { ValidatedGitlabArgs } from '../../src/integrations/gitlab/gitlab-operations.js';
 import { GitlabAnswerTooLarge } from '../../src/integrations/gitlab/gitlab-rest-adapter.js';
 import { CHECKOUTS_STATE_VERSION } from '../../src/domain/publication/checkouts.js';
-import { createGitDependencyRecords } from '../../src/domain/sandbox/git-dependencies.js';
+import {
+  createGitDependencyRecords,
+  recordGitDependency,
+} from '../../src/domain/sandbox/git-dependencies.js';
 import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { MENTION_REPLY_ATTEMPTS } from '../../src/infrastructure/storage/gitlab-mentions.js';
 import { GitlabNotSentError } from '../../src/domain/publication/publish-project.js';
@@ -55,6 +60,8 @@ interface World {
   authors: Map<number, { id: number; username: string }>;
   /** Access level per user ID; absent: not a member (404). */
   access: Map<number, number>;
+  /** Per project: the author's access level there, or GitLab's failure (default: `access`). */
+  projectAccess?: Map<number, number | 'not_found' | 'forbidden' | 'timeout' | 'rate_limit'>;
   admission: Admission;
   /** The comment's text per note ID (default: it mentions the token's user). */
   bodies?: Map<number, string>;
@@ -66,6 +73,8 @@ interface World {
   discussions?: 'whole' | 'cut' | 'notes_cut' | 'endless';
   /** The membership GitLab answers, beyond its access level (default: the author's, active). */
   member?: { id?: number; state?: string; membership_state?: string };
+  /** Per project: the membership GitLab answers there, beyond `member`. */
+  projectMember?: Map<number, { id?: number; state?: string; membership_state?: string }>;
   /** A To-Do page larger than this passes the runtime's size bound; `fail`: no page is read. */
   todoPages?: number | 'fail';
   /** The `directly_addressed` To-Dos (default: none; `todos` are `mentioned`). */
@@ -109,6 +118,8 @@ function harness(w: World) {
   const discussionReads: string[] = [];
   /** The To-Do pages read, by size. */
   const todoReads: number[] = [];
+  /** The projects whose membership was read, in order. */
+  const memberReads: number[] = [];
   const recorded = new Map<
     number,
     {
@@ -319,7 +330,11 @@ function harness(w: World) {
           username: 'group_bot',
         });
       case 'get_project_member': {
-        const level = w.access.get(operation.user_id);
+        memberReads.push(Number(operation.project));
+        const special = w.projectAccess?.get(Number(operation.project));
+        if (typeof special === 'string')
+          return { ok: false, operation: kind, errorCategory: special, error: special } as never;
+        const level = special ?? w.access.get(operation.user_id);
         return level === undefined
           ? ({ ok: false, operation: kind, errorCategory: 'not_found', error: '404' } as never)
           : ok(kind, {
@@ -327,6 +342,7 @@ function harness(w: World) {
               access_level: level,
               state: 'active',
               ...w.member,
+              ...w.projectMember?.get(Number(operation.project)),
             });
       }
       case 'get_merge_request':
@@ -391,6 +407,7 @@ function harness(w: World) {
     pages,
     discussionReads,
     todoReads,
+    memberReads,
     recorded,
     admitted,
     statuses,
@@ -414,14 +431,20 @@ afterEach(() => {
   for (const dir of stores.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** A coding store whose thread workspace holds checkouts of these projects. */
-function storeWith(projectIds: number[]): string {
+/**
+ * A coding store whose thread workspace holds checkouts of these projects,
+ * and git dependencies of `dependencies` (each of `host`, default `HOST`).
+ */
+function storeWith(
+  projectIds: number[],
+  extra: { dependencies?: number[]; host?: string } = {},
+): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mention-store-'));
   stores.push(dir);
   const paths = workspacePaths(dir, createHash('sha256').update(TASK_KEY).digest('hex'));
   fs.mkdirSync(paths.root, { recursive: true });
   const checkouts = projectIds.map((projectId, i) => ({
-    host: HOST,
+    host: extra.host ?? HOST,
     project: `group/p${projectId}`,
     projectId,
     slug: `p${projectId}`,
@@ -438,6 +461,13 @@ function storeWith(projectIds: number[]): string {
     JSON.stringify({ version: CHECKOUTS_STATE_VERSION, checkouts }),
   );
   createGitDependencyRecords(paths);
+  for (const projectId of extra.dependencies ?? [])
+    recordGitDependency(paths, {
+      host: extra.host ?? HOST,
+      projectId,
+      project: `group/lib${projectId}`,
+      providedAtMs: 0,
+    });
   return dir;
 }
 
@@ -882,23 +912,124 @@ describe('the GitLab mention pass', () => {
     }
   });
 
-  it("refuses a mention, before any run, when the thread's workspace holds another project", async () => {
-    const h = harness(world({ storageDir: storeWith([42, 77]) }));
+  const ADMITTED = [
+    'record:queued',
+    'admit:started',
+    'record:admitted',
+    'status',
+    'present',
+    'done:11',
+  ];
+
+  it("admits a mention in a thread with another project's checkout or git dependency when the author is a Developer on each", async () => {
+    const h = harness(
+      world({
+        storageDir: storeWith([42, 77], { dependencies: [78, 77] }),
+        projectAccess: new Map([
+          [77, 30],
+          [78, 40],
+        ]),
+      }),
+    );
     await h.pass();
-    expect(h.events).toEqual(['record:failed', 'reply:unavailable', 'done:11']);
-    expect(h.admitted).toEqual([]);
-    // Only the merge request's own project: admitted.
-    const own = harness(world({ storageDir: storeWith([42]) }));
+    expect(h.events).toEqual(ADMITTED);
+    // The merge request's project first, then each other project once.
+    expect(h.memberReads).toEqual([42, 77, 78]);
+    // Held only as a git dependency.
+    const dependency = harness(world({ storageDir: storeWith([42], { dependencies: [78] }) }));
+    await dependency.pass();
+    expect(dependency.events).toEqual(ADMITTED);
+    expect(dependency.memberReads).toEqual([42, 78]);
+  });
+
+  it('reads no other membership in a single-project thread', async () => {
+    for (const storageDir of [storeWith([42]), undefined]) {
+      const h = harness(world(storageDir ? { storageDir } : {}));
+      await h.pass();
+      expect(h.events).toEqual(ADMITTED);
+      expect(h.memberReads).toEqual([42]);
+    }
+  });
+
+  it.each<[string, Partial<World>]>([
+    ['below Developer', { projectAccess: new Map([[77, 20]]) }],
+    ['not a member (404)', { projectAccess: new Map([[77, 'not_found']]) }],
+    ['hidden from the token (403)', { projectAccess: new Map([[77, 'forbidden']]) }],
+  ])(
+    'refuses a mention, before any run, when the author is %s on another project of the workspace',
+    async (_, access) => {
+      for (const storageDir of [storeWith([42, 77]), storeWith([42], { dependencies: [77] })]) {
+        const h = harness(world({ storageDir, ...access }));
+        await h.pass();
+        expect(h.events).toEqual(['record:refused_access', 'reply:workspace_access', 'done:11']);
+        expect(h.admitted).toEqual([]);
+      }
+    },
+  );
+
+  it("refuses with the access reply when the merge request's project answers 403, and stays pending on a timeout", async () => {
+    const hidden = harness(world({ projectAccess: new Map([[42, 'forbidden']]) }));
+    await hidden.pass();
+    expect(hidden.events).toEqual(['record:refused_access', 'reply:access', 'done:11']);
+    const slow = harness(world({ projectAccess: new Map([[42, 'timeout']]) }));
+    await slow.pass();
+    expect(slow.events).toEqual([]);
+    expect(slow.recorded.size).toBe(0);
+  });
+
+  it('stops at the first project without the role', async () => {
+    const h = harness(
+      world({
+        storageDir: storeWith([42, 77, 78]),
+        projectAccess: new Map([[77, 10]]),
+      }),
+    );
+    await h.pass();
+    expect(h.events).toEqual(['record:refused_access', 'reply:workspace_access', 'done:11']);
+    expect(h.memberReads).toEqual([42, 77]);
+  });
+
+  it("refuses an inactive, awaiting or someone else's membership on another project", async () => {
+    for (const member of [
+      { state: 'blocked' },
+      { state: 'active', membership_state: 'awaiting' },
+      { id: 8 },
+    ]) {
+      const h = harness(
+        world({ storageDir: storeWith([42, 77]), projectMember: new Map([[77, member]]) }),
+      );
+      await h.pass();
+      expect(h.events, JSON.stringify(member)).toEqual([
+        'record:refused_access',
+        'reply:workspace_access',
+        'done:11',
+      ]);
+    }
+    // On the merge request's own project, the access refusal comes first.
+    const own = harness(
+      world({
+        storageDir: storeWith([42, 77]),
+        projectMember: new Map([[42, { state: 'blocked' }]]),
+      }),
+    );
     await own.pass();
-    expect(own.events).toEqual([
-      'record:queued',
-      'admit:started',
-      'record:admitted',
-      'status',
-      'present',
-      'done:11',
-    ]);
-    // Records that can't be read count as another project: refused, not retried forever.
+    expect(own.events).toEqual(['record:refused_access', 'reply:access', 'done:11']);
+    expect(own.memberReads).toEqual([42]);
+  });
+
+  it('keeps the To-Do pending, recording nothing, when GitLab does not answer a membership read', async () => {
+    for (const failure of ['timeout', 'rate_limit'] as const) {
+      const h = harness(
+        world({ storageDir: storeWith([42, 77]), projectAccess: new Map([[77, failure]]) }),
+      );
+      await h.pass();
+      expect(h.events, failure).toEqual([]);
+      expect(h.recorded.size).toBe(0);
+      expect(h.admitted).toEqual([]);
+    }
+  });
+
+  it('refuses with the unavailable reply, reading no other membership, when the workspace records are unreadable or name another host', async () => {
     const damaged = storeWith([42]);
     fs.writeFileSync(
       path.join(
@@ -907,9 +1038,31 @@ describe('the GitLab mention pass', () => {
       ),
       'not JSON',
     );
-    const unreadable = harness(world({ storageDir: damaged }));
-    await unreadable.pass();
-    expect(unreadable.events).toEqual(['record:failed', 'reply:unavailable', 'done:11']);
+    // A state file that holds only `null`: the checkout or the git dependency records.
+    const nulled = (file: string) => {
+      const store = storeWith([42, 77]);
+      fs.writeFileSync(
+        path.join(
+          workspacePaths(store, createHash('sha256').update(TASK_KEY).digest('hex')).root,
+          file,
+        ),
+        'null',
+      );
+      return store;
+    };
+    for (const storageDir of [
+      damaged,
+      nulled('checkouts.json'),
+      nulled('git-deps.json'),
+      storeWith([42, 77], { host: 'gitlab.other.example' }),
+      storeWith([42], { dependencies: [0] }),
+    ]) {
+      const h = harness(world({ storageDir }));
+      await h.pass();
+      expect(h.events).toEqual(['record:failed', 'reply:unavailable', 'done:11']);
+      expect(h.memberReads).toEqual([42]);
+      expect(h.admitted).toEqual([]);
+    }
   });
 
   it("accepts only the author's own active membership", async () => {
@@ -1250,5 +1403,79 @@ describe("a mention run's reply", () => {
     const kept = reply(refused, new Error('connection reset'));
     await expect(kept.sent).rejects.toBe(refused);
     expect(kept.events).toEqual(['prepare', 'claim', 'send', 'release']);
+  });
+});
+
+describe("a mention run's refusal before its first step", () => {
+  const RUN_ID = '00000000-0000-4000-8000-000000000001';
+  /** The actions table: `failing` inserts fail before PostgreSQL takes them. */
+  function markers(failing: number) {
+    const actions = new Set<string>();
+    const state = { failing };
+    const inserts: string[] = [];
+    const warn = vi.fn();
+    const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.startsWith('INSERT INTO native_agents.actions')) {
+        inserts.push(params[2] === 'U1' ? String(params[1]) : `wrong actor: ${String(params[2])}`);
+        if (state.failing > 0) {
+          state.failing--;
+          throw new Error('connection reset');
+        }
+        actions.add(String(params[1]));
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('SELECT action FROM native_agents.actions')) {
+        const rows = (params[1] as string[])
+          .filter((action) => actions.has(action))
+          .map((action) => ({ action }));
+        return { rows, rowCount: rows.length };
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const refusals = mentionRefusalMarkers({
+      pool: { query } as never,
+      log: { info() {}, warn, error() {} } as never,
+      delayMs: 1,
+    });
+    return { refusals, actions, state, inserts, warn };
+  }
+
+  it('writes its durable marker again after a transient failure', async () => {
+    const m = markers(2);
+    await m.refusals.record(RUN_ID, 'U1', 'workspace_access');
+    expect(m.inserts).toEqual(Array(3).fill('gitlab-mention-workspace-access'));
+    expect(m.actions).toEqual(new Set(['gitlab-mention-workspace-access']));
+    expect(await m.refusals.read(RUN_ID)).toBe('workspace_access');
+    expect(m.warn).not.toHaveBeenCalled();
+  });
+
+  it('ends the run when its marker cannot be written, and keeps nothing in memory', async () => {
+    const m = markers(3);
+    // The run ends before its first step, with no answer (not without its tools).
+    const thrown = await m.refusals.record(RUN_ID, 'U1', 'access').catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(CoordinatorError);
+    expect((thrown as CoordinatorError).code).toBe(MENTION_REFUSAL_UNRECORDED);
+    expect(m.inserts).toEqual(Array(3).fill('gitlab-mention-access'));
+    expect(m.actions.size).toBe(0);
+    expect(m.warn).toHaveBeenCalledWith(expect.stringContaining('refusal=access'));
+    // A restart or a reply's preparation finds no marker, and writes none.
+    expect(await m.refusals.read(RUN_ID)).toBeNull();
+    expect(m.inserts).toHaveLength(3);
+  });
+
+  it('prefers the access refusal of the commented project', async () => {
+    const m = markers(0);
+    await m.refusals.record(RUN_ID, 'U1', 'workspace_access');
+    await m.refusals.record(RUN_ID, 'U1', 'access');
+    expect(await m.refusals.read(RUN_ID)).toBe('access');
+    expect(m.actions).toEqual(
+      new Set(['gitlab-mention-workspace-access', 'gitlab-mention-access']),
+    );
+  });
+
+  it('returns null for a run that recorded no refusal', async () => {
+    const m = markers(0);
+    expect(await m.refusals.read(RUN_ID)).toBeNull();
+    expect(m.inserts).toEqual([]);
   });
 });

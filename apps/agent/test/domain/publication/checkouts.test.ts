@@ -150,6 +150,9 @@ describe('multi-repository checkouts', () => {
     for (const [content, why] of [
       ['{"version":1,"checkouts":[', 'not JSON'],
       ['{"version":999,"checkouts":[]}', 'an unknown format'],
+      ['null', 'an unknown format'],
+      ['[]', 'an unknown format'],
+      ['7', 'an unknown format'],
       ['{"version":1,"checkouts":[{"project":"example-group/test"}]}', 'an incomplete record'],
     ]) {
       fs.writeFileSync(file, content!);

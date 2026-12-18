@@ -347,7 +347,9 @@ unusable, and the write is tried again on a later pass.
 
 With [`CODING_MR_MENTIONS=on`](sandbox.md#gitlab-mentions) the agent reads
 the To-Dos of the token's own user (`list_todos`), the author's role in the
-project (`get_project_member`) and the comment's discussion
+project and in every other project the thread's workspace holds
+(`get_project_member`, at admission and again when the run starts) and the
+comment's discussion
 (`get_merge_request_discussions`). These three are controller reads, never
 model tools. It answers in that discussion (`reply_to_merge_request_discussion`) and closes the To-Do
 (`mark_todo_done`). Mentions reach the agent as To-Dos of the token's user,
@@ -368,6 +370,11 @@ The fixed refusals are:
   to start a task for this change."
 - `access`: "Only project members with the Developer role or higher can ask
   me for a change here."
+- `workspace_access`: "I couldn't confirm that you have the Developer role or
+  higher on every repository this thread works in. Ask in the Slack thread of
+  the request that opened this merge request." The author has the role on
+  the merge request's project, but not on another project the thread's
+  workspace holds as a checkout or a git dependency. It names no repository.
 - `authority`: "I can't take this change on with the access of the request
   that opened this merge request. Ask in its Slack thread."
 - `budget`: "I can't take this change on: the monthly budget for this work
@@ -378,8 +385,9 @@ The fixed refusals are:
   the request that opened this merge request." Any other refused admission,
   for example while a publication in the thread is unconfirmed, or when the
   merge request's checkout holds changes no confirmed publication
-  published, or when the thread's workspace holds another project's
-  repository.
+  published, or when the thread's workspace records can't be checked (they
+  can't be read, or name another GitLab host), or when GitLab didn't answer
+  a membership read at the run's start.
 
 A mention run that pushed to the merge request and then can't present its
 answer sends the authority or unavailable text with its commit link, as a

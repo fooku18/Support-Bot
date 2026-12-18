@@ -5,6 +5,7 @@
  * thread; the run's answer goes back as a reply in the comment's discussion.
  */
 import { createHash } from 'node:crypto';
+import type { GitlabNormalizedResult } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import {
   MAX_REPLY_BODY,
   MENTION_REFUSALS,
@@ -30,6 +31,53 @@ export interface GitlabMention {
 
 /** The lowest GitLab access level that may ask for a change (Developer). */
 export const MENTION_MIN_ACCESS = 30;
+
+/**
+ * The access level of the user `userId` in a project (inherited roles too),
+ * from `get_project_member`'s answer `result`. 0 unless the answer is that
+ * user's own membership of an `active` account (GitLab also answers
+ * `blocked`, `ldap_blocked` and others) and, where GitLab answers a
+ * `membership_state` (EE: `awaiting` until approved), an `active`
+ * membership. A `404` (no member) or `403` (the project hidden from the
+ * token) is 0 as well. Throws on any other failure (a timeout, a rate limit,
+ * a `5xx`): the membership is unknown, never granted.
+ */
+export function mentionAccessLevel(result: GitlabNormalizedResult, userId: number): number {
+  if (!result.ok) {
+    if (result.errorCategory === 'not_found' || result.errorCategory === 'forbidden') return 0;
+    throw new Error(
+      `the membership could not be read: [${result.errorCategory ?? 'upstream'}] ${result.error ?? 'request failed'}`,
+    );
+  }
+  const data = result.data as {
+    id?: unknown;
+    access_level?: unknown;
+    state?: unknown;
+    membership_state?: unknown;
+  } | null;
+  return data?.id === userId &&
+    data.state === 'active' &&
+    (data.membership_state === undefined || data.membership_state === 'active') &&
+    typeof data.access_level === 'number'
+    ? data.access_level
+    : 0;
+}
+
+/**
+ * The first project of `projectIds` (one after another) where the user
+ * `userId` has less than Developer (`mentionAccessLevel`), or null when they
+ * have it on each. `member` reads one project's membership; a failed read
+ * throws.
+ */
+export async function firstProjectWithoutAccess(
+  projectIds: Iterable<number>,
+  userId: number,
+  member: (projectId: number) => Promise<GitlabNormalizedResult>,
+): Promise<number | null> {
+  for (const projectId of new Set(projectIds))
+    if (mentionAccessLevel(await member(projectId), userId) < MENTION_MIN_ACCESS) return projectId;
+  return null;
+}
 
 const EVENT = /^gitlab-note:[0-9a-f]{16}:([1-9][0-9]{0,15})$/;
 

@@ -81,6 +81,7 @@ import { publicationFooter } from '../../../apps/agent/src/integrations/gitlab/m
 import { interruptedPublications } from '../../../apps/agent/src/domain/publication/publication-phases.js';
 import { routeEventId } from '../../../apps/agent/src/domain/sandbox/plan.js';
 import { workspacePaths } from '../../../apps/agent/src/domain/sandbox/workspace-paths.js';
+import { recordGitDependency } from '../../../apps/agent/src/domain/sandbox/git-dependencies.js';
 import {
   createSandboxProvider,
   sandboxConfiguration,
@@ -2792,13 +2793,16 @@ async function client() {
     'a-gitlab-mention-rehydrates-the-checkout-and-publishes-on-the-persons-push',
     async () => {
       // CODING_MR_MENTIONS=on. A comment on the babysit thread's merge
-      // request is refused: that thread's workspace holds another project
-      // too. A thread on the second project only opens a task merge request,
-      // made ready, which gets a person's push and then a Developer's
-      // comment that mentions the token's user. The checkout's last
-      // confirmed publication is its tree, so the run rehydrates the task
-      // branch at the person's commit and publishes on it, keeps the merge
-      // request ready and answers in the comment's discussion.
+      // request, by a Reporter of the first project, is refused: that
+      // thread's workspace holds the first project too, as a git
+      // dependency. A thread on the
+      // second project opens a task merge request, made ready, and holds
+      // the first project as a git dependency. It gets a person's push and
+      // then a comment that mentions the token's user, by a Developer of
+      // both projects. The checkout's last confirmed publication is its
+      // tree, so the run rehydrates the task branch at the person's commit
+      // and publishes on it, keeps the merge request ready and answers in
+      // the comment's discussion.
       const babysit = (await fakeState()).mrs.find(
         (m) => m.projectId === SECOND_PROJECT.id && m.iid === babysitIid,
       )!;
@@ -2967,16 +2971,26 @@ async function client() {
           const outcome = found.rows[0]?.outcome;
           return outcome !== 'queued' && outcome !== 'admitted' && outcome;
         });
-      // The babysit thread's workspace holds the first project too: the
-      // unavailable refusal before any run, the To-Do closed.
+      // The babysit thread's workspace holds the first project too (as a
+      // git dependency; its runs clone only the second), where the author
+      // is a Reporter: the workspace access refusal before any run, the
+      // To-Do closed.
+      recordGitDependency(workspacePaths(storageDir, digest(babysitOpened.rows[0].task_key)), {
+        host: 'gitlab.example.com',
+        projectId: SANDBOX_PROJECT.id,
+        project: SANDBOX_PROJECT.path,
+        providedAtMs: Date.now(),
+      });
+      await control({ developerAccess: { projectId: SANDBOX_PROJECT.id, level: 20 } });
       await mention(900, 800, 'e'.repeat(40), babysitIid);
       await service.close();
       service = mentionService();
       assert.equal(
         await outcomeOf(900),
-        'failed',
+        'refused_access',
         logs.filter((line) => /mention/.test(line)).join('\n'),
       );
+      await control({ developerAccess: { projectId: SANDBOX_PROJECT.id, level: 30 } });
       await until('the refusal in the discussion', async () =>
         (await fakeState()).notes.some((n) => n.discussionId === 'e'.repeat(40) && n.id !== 800),
       );
@@ -2985,7 +2999,7 @@ async function client() {
         refused.notes.filter((n) => n.discussionId === 'e'.repeat(40)).map((n) => n.body),
         [
           `@${GITLAB_USER.username} SANDBOX_T3_MENTION add the mention fact to babysit.txt`,
-          MENTION_REFUSALS.unavailable,
+          MENTION_REFUSALS.workspace_access,
         ],
       );
       assert.deepEqual(refused.todos, [{ id: 900, noteId: 800, state: 'done' }]);
@@ -3001,6 +3015,14 @@ async function client() {
         ).rows[0].n,
         0,
       );
+      // The one-project thread holds the first project as a git dependency
+      // too: the author is a Developer of both, so the run is admitted.
+      recordGitDependency(workspacePaths(storageDir, digest(opened.rows[0].task_key)), {
+        host: 'gitlab.example.com',
+        projectId: SANDBOX_PROJECT.id,
+        project: SANDBOX_PROJECT.path,
+        providedAtMs: Date.now(),
+      });
       const discussionId = 'd'.repeat(40);
       await mention(901, 801, discussionId);
       const from = served().length;
@@ -3056,6 +3078,14 @@ async function client() {
       const writes = entries
         .filter((e) => e.method !== 'GET' && e.operation)
         .map((e) => e.operation);
+      // The author's role on both projects, at admission and again at the run's start.
+      const memberReads = entries
+        .filter((e) => e.operation === 'get_project_member')
+        .map((e) => String(e.path).split('/')[4]);
+      assert.deepEqual(
+        memberReads,
+        [SECOND_PROJECT.id, SANDBOX_PROJECT.id, SECOND_PROJECT.id, SANDBOX_PROJECT.id].map(String),
+      );
       assert(!writes.includes('mark_merge_request_draft'), JSON.stringify(writes));
       assert(!writes.includes('mark_merge_request_ready'), JSON.stringify(writes));
       assert.equal(

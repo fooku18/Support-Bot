@@ -188,13 +188,15 @@ export const MENTION_TODO_ACTIONS = ['mentioned', 'directly_addressed'] as const
 export type MentionTodoAction = (typeof MENTION_TODO_ACTIONS)[number];
 /**
  * The mention pass's fixed refusals: the only text a reply may carry on a
- * merge request that is not an open task merge request. Neither names a
- * person nor holds a line a quick action would read.
+ * merge request that is not an open task merge request. None names a
+ * person or a repository, and none holds a line a quick action would read.
  */
 export const MENTION_REFUSALS = {
   scope:
     'I only change merge requests I opened for a task. Ask in Slack to start a task for this change.',
   access: 'Only project members with the Developer role or higher can ask me for a change here.',
+  workspace_access:
+    "I couldn't confirm that you have the Developer role or higher on every repository this thread works in. Ask in the Slack thread of the request that opened this merge request.",
   authority:
     "I can't take this change on with the access of the request that opened this merge request. Ask in its Slack thread.",
   unavailable:

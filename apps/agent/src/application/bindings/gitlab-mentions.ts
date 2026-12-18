@@ -16,8 +16,11 @@
  *   assignment with the same token user is left to that assignment's pass);
  * - an author below the Developer role, or without an active membership of
  *   their own, gets the fixed access refusal;
- * - a thread whose workspace holds another project's repository gets the
- *   fixed unavailable refusal: the role holds for this project only;
+ * - an author below the Developer role on another project the thread's
+ *   workspace holds (a checkout or a git dependency; the run's sandbox holds
+ *   every repository of the thread) gets the fixed workspace access refusal;
+ *   a workspace whose records can't be read, or name another GitLab host,
+ *   gets the fixed unavailable refusal;
  * - otherwise the mention is queued, then a run is admitted in the merge
  *   request's thread, as its original requester, with the comment as its
  *   run-scoped approval. A busy thread keeps it queued: later passes admit it
@@ -33,7 +36,9 @@
 import type { Pool } from 'pg';
 import { parseTaskKey } from '../../contracts/task-key.js';
 import {
+  firstProjectWithoutAccess,
   MENTION_MIN_ACCESS,
+  mentionAccessLevel,
   mentionPrompt,
   mentionsUser,
   noteIdFromTodoUrl,
@@ -43,10 +48,7 @@ import {
 import type { StageLogger } from '../../infrastructure/logger.js';
 import { readPlanConfirmation } from '../../domain/sandbox/plan.js';
 import { CheckoutError } from '../../domain/publication/checkouts.js';
-import {
-  GitlabNotSentError,
-  holdsOtherProjects,
-} from '../../domain/publication/publish-project.js';
+import { GitlabNotSentError, workspaceProjects } from '../../domain/publication/publish-project.js';
 import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import {
   closeQueuedMention,
@@ -71,9 +73,10 @@ import {
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { AuthorityDenied, CoordinatorError } from '../errors.js';
 import { AnswerNotSent } from '../agent-delivery.js';
+import { recordAction } from '../../infrastructure/storage/agent-storage.js';
 import type { AssignedGitlab } from './task-completion.js';
 import { BUDGET_REFUSALS } from '../budget-check.js';
-import { digest } from '../agent-support.js';
+import { digest, fail } from '../agent-support.js';
 import { message, ok, ownUser, positive, type GitlabUser } from './support.js';
 
 /** The pass reads the To-Dos at most this often. */
@@ -163,6 +166,81 @@ const promptNote = (entry: Note): MentionPromptNote => ({
     ? { line: (entry.position?.new_line ?? entry.position?.old_line)! }
     : {}),
 });
+
+/**
+ * A mention run refused before its first step (`MentionUnavailable`): the
+ * durable marker of its fixed reply, whatever its model says.
+ */
+const MENTION_REFUSAL_MARKERS = {
+  access: 'gitlab-mention-access',
+  workspace_access: 'gitlab-mention-workspace-access',
+  unavailable: 'gitlab-mention-unavailable',
+} as const satisfies Partial<Record<MentionRefusal, string>>;
+export type MentionRunRefusal = keyof typeof MENTION_REFUSAL_MARKERS;
+/**
+ * The refusal a run that recorded several markers (a resumed run) replies
+ * with: the commented project's access refusal first, then the workspace
+ * access refusal, then `unavailable`.
+ */
+const MENTION_REFUSAL_PRIORITY: readonly MentionRunRefusal[] = [
+  'access',
+  'workspace_access',
+  'unavailable',
+];
+
+/**
+ * The code a mention run ends with when its refusal before its first step
+ * could not be made durable (`mentionRefusalMarkers`).
+ */
+export const MENTION_REFUSAL_UNRECORDED = 'mention_refusal_unrecorded';
+
+/**
+ * The fixed refusals of mention runs refused before their first step.
+ * `record` writes the run's durable marker, `attempts` times at most. When
+ * no write succeeds it throws `MENTION_REFUSAL_UNRECORDED`, and the run
+ * ends there, before its first step: it retains no answer, so nothing it
+ * could say is ever sent, and its reply is the fixed interruption notice,
+ * also after a restart. `read` returns the run's refusal by
+ * `MENTION_REFUSAL_PRIORITY`, or null.
+ */
+export function mentionRefusalMarkers(options: {
+  pool: Pick<Pool, 'query'>;
+  log: StageLogger;
+  attempts?: number;
+  delayMs?: number;
+}) {
+  const attempts = options.attempts ?? 3;
+  const delayMs = options.delayMs ?? 250;
+  return {
+    async record(runId: string, actor: string, refusal: MentionRunRefusal): Promise<void> {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await recordAction(options.pool, runId, MENTION_REFUSAL_MARKERS[refusal], actor);
+          return;
+        } catch (error) {
+          if (attempt >= attempts) {
+            options.log.warn(
+              `gitlab mention refusal not recorded run_id=${runId} refusal=${refusal} reason=${message(error)}`,
+            );
+            fail(MENTION_REFUSAL_UNRECORDED);
+          }
+          await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+        }
+      }
+    },
+    async read(runId: string): Promise<MentionRunRefusal | null> {
+      const found = await options.pool.query<{ action: string }>(
+        'SELECT action FROM native_agents.actions WHERE run_id=$1 AND action = ANY($2::text[])',
+        [runId, Object.values(MENTION_REFUSAL_MARKERS)],
+      );
+      const actions = new Set(found.rows.map((row) => row.action));
+      return (
+        MENTION_REFUSAL_PRIORITY.find((refusal) => actions.has(MENTION_REFUSAL_MARKERS[refusal])) ??
+        null
+      );
+    },
+  };
+}
 
 /** The refusal codes a mention answers with the fixed authority refusal. */
 export const MENTION_AUTHORITY_CODE = /revoked|authority|authorization|origin|owner/;
@@ -598,13 +676,13 @@ export class GitlabMentions {
       );
       return;
     }
-    const refuse = async (outcome: MentionOutcome, refusal: MentionRefusal) => {
+    const refuse = async (outcome: MentionOutcome, refusal: MentionRefusal, reason?: string) => {
       // Recorded first: a restart after it marks the To-Do done and replies no more.
       if (!(await record(outcome))) return;
       await this.reply(assignment, todo, discussionId, refusal);
       await this.done(assignment, todo);
       this.options.log.info(
-        `gitlab mention refused todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} outcome=${outcome}`,
+        `gitlab mention refused todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} outcome=${outcome}${reason ? ` reason=${reason}` : ''}`,
       );
     };
     const row = await readMergeRequest(hooks.db, {
@@ -638,11 +716,19 @@ export class GitlabMentions {
     if (mr.state !== 'opened') return refuse('refused_scope', 'scope');
     if ((await this.access(assignment, todo.projectId, note.author.id)) < MENTION_MIN_ACCESS)
       return refuse('refused_access', 'access');
-    // The author's role holds for this project only, and the run's sandbox
-    // holds every repository of the thread: one with another project's is
-    // refused before any run (the run checks again before its first step).
-    if (this.holdsOtherProjects(row.taskKey, todo.projectId))
-      return refuse('failed', 'unavailable');
+    // The run's sandbox holds every repository of the thread: the author
+    // needs the role on each other project it holds too (the run checks
+    // them all again before its first step). Records that can't be read
+    // refuse; a membership read GitLab doesn't answer throws: the To-Do
+    // stays pending.
+    const others = this.otherProjects(row.taskKey, assignment.host, todo.projectId);
+    if (others === null) return refuse('failed', 'unavailable', 'workspace_unreadable');
+    if (
+      (await firstProjectWithoutAccess(others, note.author.id, (projectId) =>
+        this.member(assignment, projectId, note.author.id),
+      )) !== null
+    )
+      return refuse('refused_access', 'workspace_access', 'workspace_access');
     const mention: GitlabMention = {
       host: assignment.host,
       projectId: todo.projectId,
@@ -796,16 +882,25 @@ export class GitlabMentions {
     );
   }
 
-  /** Whether the thread's workspace holds another project's repository; unreadable records do too. */
-  private holdsOtherProjects(taskKey: string, projectId: number): boolean {
+  /**
+   * The projects other than `projectId` the thread's workspace holds a
+   * repository of (`workspaceProjects`), or null when its records can't be
+   * read or name another GitLab host than `host`. Any failure of this local
+   * read counts as unreadable, like the check at the run's start: it is
+   * no transient failure a later pass would get past.
+   */
+  private otherProjects(taskKey: string, host: string, projectId: number): number[] | null {
     try {
-      return holdsOtherProjects(
+      return workspaceProjects(
         workspacePaths(this.options.storageDir, digest(taskKey)),
-        projectId,
-      );
+        host,
+      ).filter((id) => id !== projectId);
     } catch (error) {
-      if (error instanceof CheckoutError) return true;
-      throw error;
+      if (!(error instanceof CheckoutError))
+        this.options.log.warn(
+          `gitlab mention workspace read failed error=${error instanceof Error ? error.name : 'unknown'}`,
+        );
+      return null;
     }
   }
 
@@ -815,30 +910,14 @@ export class GitlabMentions {
     );
   }
 
-  /**
-   * The author's access level in the project (inherited too); 0 unless the
-   * answer is the author's own membership of an `active` account (GitLab also
-   * answers `blocked`, `ldap_blocked` and others) and, where GitLab answers a
-   * `membership_state` (EE: `awaiting` until approved), an `active` membership.
-   */
+  /** The author's membership of the project (`get_project_member`, inherited roles too). */
+  private member(assignment: Assignment, projectId: number, userId: number) {
+    return this.call(assignment, 'get_project_member', { project: projectId, user_id: userId });
+  }
+
+  /** The author's access level in the project (`mentionAccessLevel`). */
   private async access(assignment: Assignment, projectId: number, userId: number) {
-    const result = await this.call(assignment, 'get_project_member', {
-      project: projectId,
-      user_id: userId,
-    });
-    if (!result.ok && result.errorCategory === 'not_found') return 0;
-    const data = ok(result, 'the membership could not be read') as {
-      id?: unknown;
-      access_level?: unknown;
-      state?: unknown;
-      membership_state?: unknown;
-    };
-    return data.id === userId &&
-      data.state === 'active' &&
-      (data.membership_state === undefined || data.membership_state === 'active') &&
-      typeof data.access_level === 'number'
-      ? data.access_level
-      : 0;
+    return mentionAccessLevel(await this.member(assignment, projectId, userId), userId);
   }
 
   private async reply(

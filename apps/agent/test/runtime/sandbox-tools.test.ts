@@ -99,7 +99,7 @@ describe('the sandbox tool list', () => {
   it('gives a mention run no tool that acquires another repository, and no plan question', async () => {
     const t = await toolsFixture();
     t.confirm();
-    await t.nextRun({ mention: { projectId: 42, mrIid: 3, targetBranch: 'main' } });
+    await t.nextRun({ mention: { projectId: 42, mrIid: 3, targetBranch: 'main', userId: 7 } });
     const tools = Object.keys(t.binding().tools);
     expect(tools).toEqual(
       SANDBOX_TOOLS.filter(
@@ -1094,13 +1094,29 @@ describe('the acceptance case', () => {
   it('a refused mention run reads and records no acceptance evidence, and reads no checkout', async () => {
     const t = await ready();
     const before = readAcceptance(t.paths);
-    // The thread cloned project 4242; a comment on project 42's merge request.
+    /** GitLab's answer: the comment's author (7) is a Developer on `developer` only. */
+    const members =
+      (...developer: number[]): typeof t.gitlab =>
+      async (validated) =>
+        validated.kind === 'get_project_member'
+          ? ({
+              ok: true,
+              data: {
+                id: validated.user_id,
+                state: 'active',
+                access_level: developer.includes(Number(validated.project)) ? 30 : 10,
+              },
+            } as never)
+          : t.gitlab(validated);
+    // The thread cloned project 4242; a comment on project 42's merge request,
+    // by a Developer of project 42 only.
     const unavailable = vi.fn(async () => {});
     await t.nextRun({
-      mention: { projectId: 42, mrIid: 3, targetBranch: 'main' },
+      mention: { projectId: 42, mrIid: 3, targetBranch: 'main', userId: 7 },
       mentionUnavailable: unavailable,
+      gitlab: members(42),
     });
-    expect(unavailable).toHaveBeenCalledTimes(1);
+    expect(unavailable.mock.calls).toEqual([['workspace_access']]);
     const refused = /can't be changed for this comment here/;
     for (const args of [
       { phase: 'blocked', reason: 'the fixture database is down' },
@@ -1117,13 +1133,28 @@ describe('the acceptance case', () => {
     // Any other preparation refusal (here: the merge request can't be read) holds the same way.
     const other = vi.fn(async () => {});
     await t.nextRun({
-      mention: { projectId: 4242, mrIid: 3, targetBranch: 'main' },
+      mention: { projectId: 4242, mrIid: 3, targetBranch: 'main', userId: 7 },
       mentionUnavailable: other,
+      gitlab: members(4242),
     });
     expect(other).not.toHaveBeenCalled();
     await expect(
       t.call('acceptance', { phase: 'blocked', reason: 'the fixture database is down' }),
     ).rejects.toThrow(/can't be prepared/);
+    expect(readAcceptance(t.paths)).toEqual(before);
+
+    // A refusal that can't be made durable fails the binding: no run goes on
+    // with tools or without them.
+    const unrecorded = new Error('the refusal marker could not be written');
+    await expect(
+      t.nextRun({
+        mention: { projectId: 42, mrIid: 3, targetBranch: 'main', userId: 7 },
+        mentionUnavailable: vi.fn(async () => {
+          throw unrecorded;
+        }),
+        gitlab: members(42),
+      }),
+    ).rejects.toBe(unrecorded);
     expect(readAcceptance(t.paths)).toEqual(before);
   });
 

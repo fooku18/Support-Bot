@@ -79,6 +79,7 @@ import { checkoutCiJobs, ciEvidence } from './ci-jobs.js';
 import { readGitDependencies } from '../sandbox/git-dependencies.js';
 import { identityFromProject, taskBranchName, validateTargetBranch } from './gitlab-policy.js';
 import { resolveWithin } from './guard.js';
+import { firstProjectWithoutAccess } from './mentions.js';
 import { readPublicationItems, type PublicationItem } from './requirements.js';
 import type { PublishRecord } from './publication-record.js';
 import {
@@ -1255,46 +1256,121 @@ async function publishVerifiedTree(
 }
 
 /**
- * Why a mention run is refused with the fixed `unavailable` reply, before
- * it changes anything:
+ * Why a mention run is refused with a fixed reply, before it changes
+ * anything:
  *
- * - `other_projects`: the thread's workspace holds a checkout or a git
- *   dependency of another project. The comment's author is authorized on
- *   the merge request's project only, and the sandbox holds every
- *   repository of the thread.
+ * - `access`: the comment's author has less than the Developer role on the
+ *   merge request's project now (`MENTION_REFUSALS.access`).
+ * - `workspace_access`: the author has less than the Developer role on
+ *   another project the thread's workspace holds, as a checkout or a git
+ *   dependency (`MENTION_REFUSALS.workspace_access`). The sandbox holds
+ *   every repository of the thread.
+ * - `workspace_unreadable`: the workspace's records can't be read, or one
+ *   names another GitLab host or no valid project, so no one's access to it
+ *   can be checked.
+ * - `access_unconfirmed`: GitLab didn't answer a membership read (a timeout,
+ *   a rate limit, a `5xx`).
  * - `unconfirmed_publication`: the checkout's last publication of this merge
  *   request isn't confirmed (it failed, or its outcome is open), so nothing
  *   proves which tree was published.
  * - `unpublished_changes`: the checkout holds changes its last confirmed
  *   publication didn't publish (a later Slack run left them). They go on in
  *   the Slack thread; the checkout stays as it is.
+ *
+ * All but the first two give the fixed `unavailable` reply.
  */
 export type MentionRefusalReason =
-  'other_projects' | 'unconfirmed_publication' | 'unpublished_changes';
+  | 'access'
+  | 'workspace_access'
+  | 'workspace_unreadable'
+  | 'access_unconfirmed'
+  | 'unconfirmed_publication'
+  | 'unpublished_changes';
 
 export class MentionUnavailable extends CheckoutError {
+  /** The fixed reply the refusal gives. */
+  readonly refusal: 'access' | 'workspace_access' | 'unavailable';
   constructor(
     readonly reason: MentionRefusalReason,
     detail: string,
   ) {
     super(detail);
     this.name = 'MentionUnavailable';
+    this.refusal = reason === 'access' || reason === 'workspace_access' ? reason : 'unavailable';
   }
 }
 
 /**
- * Whether the thread's workspace holds a repository of a project other than
- * `projectId`: a checkout or a git dependency. Throws (`CheckoutError`) when
- * its records can't be read.
+ * The distinct projects the thread's workspace holds a repository of: its
+ * checkouts (`checkouts`, read when not given) and its git dependencies.
+ * Throws (`CheckoutError`) when their records can't be read, or when one
+ * names a GitLab host other than `host` or a project ID that is not
+ * positive: no one's access to such a repository can be checked.
  */
-export function holdsOtherProjects(
+export function workspaceProjects(
   paths: WorkspacePaths,
-  projectId: number,
-  checkouts: ReadonlyArray<{ projectId: number }> = readCheckouts(paths),
-): boolean {
-  return [...checkouts, ...readGitDependencies(paths)].some(
-    (record) => record.projectId !== projectId,
-  );
+  host: string,
+  checkouts: ReadonlyArray<{ host: string; projectId: number }> = readCheckouts(paths),
+): number[] {
+  const expected = host.trim().toLowerCase();
+  const projects = new Set<number>();
+  for (const record of [...checkouts, ...readGitDependencies(paths)]) {
+    if (record.host.trim().toLowerCase() !== expected)
+      throw new CheckoutError("this thread's workspace holds a repository of another GitLab host");
+    if (!Number.isSafeInteger(record.projectId) || record.projectId <= 0)
+      throw new CheckoutError("this thread's workspace holds a record without a valid project");
+    projects.add(record.projectId);
+  }
+  return [...projects];
+}
+
+/**
+ * The workspace's checkouts, once the comment's author has the Developer
+ * role or higher on the merge request's project and on every other project
+ * the workspace holds (`workspaceProjects`), asked of GitLab one after
+ * another, the merge request's project first. Throws `MentionUnavailable`
+ * otherwise, also when the checkout list or the other records can't be
+ * read (`workspace_unreadable`).
+ */
+async function checkMentionAccess(
+  options: Pick<PublishProjectOptions, 'gitlab' | 'gitlabHost' | 'paths' | 'checkouts'>,
+  mr: { projectId: number; userId: number },
+): Promise<CheckoutRecord[]> {
+  let checkouts: CheckoutRecord[];
+  let projects: number[];
+  try {
+    checkouts = options.checkouts.list();
+    projects = workspaceProjects(options.paths, options.gitlabHost, checkouts);
+  } catch (error) {
+    throw new MentionUnavailable(
+      'workspace_unreadable',
+      error instanceof Error
+        ? error.message.slice(0, 300)
+        : "the workspace's records can't be read",
+    );
+  }
+  let denied: number | null;
+  try {
+    denied = await firstProjectWithoutAccess([mr.projectId, ...projects], mr.userId, (projectId) =>
+      read(options.gitlab, 'get_project_member', { project: projectId, user_id: mr.userId }),
+    );
+  } catch (error) {
+    throw new MentionUnavailable(
+      'access_unconfirmed',
+      error instanceof Error ? error.message.slice(0, 300) : 'the membership could not be read',
+    );
+  }
+  if (denied === mr.projectId)
+    throw new MentionUnavailable(
+      'access',
+      "the comment's author has less than the Developer role on the merge request's project",
+    );
+  if (denied !== null)
+    throw new MentionUnavailable(
+      'workspace_access',
+      "the comment's author has less than the Developer role on another project of this thread",
+    );
+  return checkouts;
 }
 
 /** The tree hash a publication records (`testedTreeHash`) of a checkout as it is now. */
@@ -1305,8 +1381,11 @@ async function checkoutTreeHash(dir: string): Promise<string> {
 
 /**
  * `CODING_MR_MENTIONS=on`: the checkout a mention run changes. Refused
- * (`MentionUnavailable`) before anything changes when the workspace holds
- * another project. An existing checkout is trusted only against its last
+ * (`MentionUnavailable`) before anything is read or changed unless the
+ * comment's author `mr.userId` has the Developer role or higher on every
+ * project the workspace holds, the merge request's included (asked again:
+ * a role may have been withdrawn, or a project added, since admission). An
+ * existing checkout is trusted only against its last
  * confirmed publication of this merge request (a `completed` record whose
  * commit is the head it pushed): without one, or with a tree that differs
  * from the one it published, it is refused and kept. A surviving record that
@@ -1333,15 +1412,11 @@ export async function resumeTaskMergeRequest(
     | 'transportUrl'
     | 'paths'
   >,
-  mr: { projectId: number; mrIid: number; targetBranch: string },
+  mr: { projectId: number; mrIid: number; targetBranch: string; userId: number },
 ): Promise<{ slug: string; rehydrated: boolean }> {
-  // Before any read: the comment's author may reach only the merge request's project.
-  const checkouts = options.checkouts.list();
-  if (holdsOtherProjects(options.paths, mr.projectId, checkouts))
-    throw new MentionUnavailable(
-      'other_projects',
-      "this thread's workspace holds another project's repository",
-    );
+  // Before any other read: the sandbox holds every repository of the
+  // thread, so the comment's author needs the Developer role on each.
+  const checkouts = await checkMentionAccess(options, mr);
   const found = requireOk(
     await read(options.gitlab, 'get_merge_request', {
       project: String(mr.projectId),
