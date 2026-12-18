@@ -675,12 +675,25 @@ describe('failures before an answer', () => {
       ...(retryAfter === undefined ? {} : { headers: { 'retry-after': retryAfter } }),
     });
   const answered = () => Response.json({ usage: { input_tokens: 7, output_tokens: 3 } });
+  // A proxy in front of the provider answered itself: no content type, no body.
+  const proxyNotFound = () => new Response(null, { status: 404 });
+  // The provider's own 404, such as an unknown model.
+  const providerNotFound = (type = 'application/json') =>
+    new Response('{"error":{"type":"not_found_error"}}', {
+      status: 404,
+      headers: { 'content-type': type },
+    });
 
-  it.each([429, 502, 503])(
-    'retries a %i, re-authorizes the dispatch and accounts both attempts',
-    async (status) => {
+  it.each([
+    { status: 429, response: () => refused(429) },
+    { status: 502, response: () => refused(502) },
+    { status: 503, response: () => refused(503) },
+    { status: 404, response: proxyNotFound },
+  ])(
+    'retries a $status, re-authorizes the dispatch and accounts both attempts',
+    async ({ status, response }) => {
       const http = setup();
-      http.fetchImpl.mockResolvedValueOnce(refused(status)).mockResolvedValueOnce(answered());
+      http.fetchImpl.mockResolvedValueOnce(response()).mockResolvedValueOnce(answered());
       sleep.mockClear();
       await (await http.send()).json();
       expect(http.fetchImpl).toHaveBeenCalledTimes(2);
@@ -721,9 +734,52 @@ describe('failures before an answer', () => {
     expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([250, 5000, 3000]);
   });
 
+  it('retries a 404 without a JSON body like a 503 and fails it as transient', async () => {
+    const http = setup();
+    http.fetchImpl.mockImplementation(async () => proxyNotFound());
+    sleep.mockClear();
+    await expect(http.send()).rejects.toThrow('Model provider request failed');
+    expect(http.fetchImpl).toHaveBeenCalledTimes(4);
+    expect(http.beforeDispatch).toHaveBeenCalledTimes(4);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([2000, 5000, 15_000]);
+    expect(http.rows()).toMatchObject(Array(4).fill({ status: 404, outcome: 'failed' }));
+    expect(http.warn.mock.calls[0]![0]).toContain('attempt=1 status=404');
+    expect(http.warn.mock.calls[0]![0]).toContain('retry_in_ms=2000');
+    expect(http.warn.mock.calls[3]![0]).toContain('attempt=4 status=404');
+    expect(http.warn.mock.calls[3]![0]).toContain('retry_in_ms=none');
+
+    // A text or HTML page is a proxy's answer too.
+    const page = setup();
+    page.fetchImpl
+      .mockResolvedValueOnce(refused(404))
+      .mockResolvedValueOnce(
+        new Response('<html>not found</html>', {
+          status: 404,
+          headers: { 'content-type': 'text/html' },
+        }),
+      )
+      .mockResolvedValueOnce(answered());
+    await (await page.send()).json();
+    expect(page.fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('fails a 404 with a JSON body at once as an unavailable model', async () => {
+    for (const type of [
+      'application/json',
+      'application/json; charset=utf-8',
+      'application/problem+json',
+    ]) {
+      const http = setup();
+      http.fetchImpl.mockResolvedValueOnce(providerNotFound(type));
+      await expect(http.send()).rejects.toThrow('Configured model is unavailable');
+      expect(http.fetchImpl).toHaveBeenCalledOnce();
+      expect(http.warn.mock.calls[0]![0]).toContain('retry_in_ms=none');
+    }
+  });
+
   it.each([400, 401, 404, 408, 500, 504])('does not retry a %i', async (status) => {
     const http = setup();
-    http.fetchImpl.mockResolvedValueOnce(refused(status));
+    http.fetchImpl.mockResolvedValueOnce(status === 404 ? providerNotFound() : refused(status));
     await expect(http.send()).rejects.toThrow();
     expect(http.fetchImpl).toHaveBeenCalledOnce();
     expect(http.warn.mock.calls[0]![0]).toContain('retry_in_ms=none');
@@ -773,6 +829,19 @@ describe('failures before an answer', () => {
       await expect(http.send()).rejects.toThrow('Model provider request failed');
       // 95 s + 2 s is inside the window, 116 s + 5 s is not.
       expect(http.fetchImpl).toHaveBeenCalledTimes(2);
+
+      // A proxy's 404 past the window fails as transient too.
+      now = 0;
+      const proxied = setup();
+      const slowNotFound = (ms: number) => async () => {
+        now += ms;
+        return proxyNotFound();
+      };
+      proxied.fetchImpl
+        .mockImplementationOnce(slowNotFound(95_000))
+        .mockImplementationOnce(slowNotFound(21_000));
+      await expect(proxied.send()).rejects.toThrow('Model provider request failed');
+      expect(proxied.fetchImpl).toHaveBeenCalledTimes(2);
 
       // The window starts at the first dispatch, after its authority check.
       now = 0;
