@@ -102,6 +102,10 @@ authority again and has its own row in the cost ledger.
 - HTTP 429, 502 and 503 are retried after 2 s, 5 s and 15 s, or later when
   `Retry-After` asks for it. A `Retry-After` above 30 s ends the request, and
   no retry starts later than 2 minutes after the first dispatch.
+- HTTP 404 without a JSON content type is retried the same way. A proxy in
+  front of the provider answered it, not the provider. When no retry is left,
+  it fails as `transient`. A 404 with a JSON content type comes from the provider, an
+  unknown model for example, and fails at once as `model_unavailable`.
 
 Any other status, and a failure after the answer started, ends the run with
 the failure notice. No other model takes over. Each failed dispatch is logged

@@ -36,6 +36,9 @@ const RECONNECT_DELAYS_MS = [250, 1000, 3000];
  * twice. They share the re-authorized dispatches of the connection failures,
  * with delays that can outlast a short limit. Other statuses are final: the
  * provider may have done the work (500, 504), or would refuse it again.
+ *
+ * Model dispatches also retry a 404 without a JSON content type (see
+ * `proxyNotFound`). The web reader shares this set and keeps 404 final.
  */
 export const RETRYABLE_STATUS: ReadonlySet<number> = new Set([429, 502, 503]);
 const STATUS_DELAYS_MS = [2000, 5000, 15_000];
@@ -53,10 +56,33 @@ export function retryAfterMs(header: string | null) {
   return Number.isNaN(at) ? 0 : Math.max(0, at - Date.now());
 }
 
+/**
+ * A 404 that a proxy in front of the provider answered itself, such as a
+ * gateway that briefly lost its route: no JSON content type, usually no body.
+ * The model providers answer their own errors, an unknown model included,
+ * with JSON. Such a 404 is retried like a 503 and, once final, fails as
+ * `transient` instead of `model_unavailable`.
+ *
+ * The model dispatchers keep an idle connection for undici's default 4 s
+ * (no `Keep-Alive` hint from the server), directly or through the CONNECT
+ * tunnel. So the retry after 2 s reuses the pooled connection and reaches the
+ * same proxy instance, and the retries after 5 s and 15 s open a new
+ * connection, which the proxy's load balancer can send to another instance.
+ */
+function proxyNotFound(response: Response) {
+  if (response.status !== 404) return false;
+  const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  return !type || (type !== 'application/json' && !type.endsWith('+json'));
+}
+
 /** The wait before the dispatch after refused `attempt`; undefined when the refusal is final. */
 function statusRetryDelay(response: Response, attempt: number, sinceFirstMs: number) {
   const delay = STATUS_DELAYS_MS[attempt - 1];
-  if (response.redirected || delay === undefined || !RETRYABLE_STATUS.has(response.status))
+  if (
+    response.redirected ||
+    delay === undefined ||
+    !(RETRYABLE_STATUS.has(response.status) || proxyNotFound(response))
+  )
     return undefined;
   const asked = retryAfterMs(response.headers.get('retry-after'));
   const wait = Math.max(delay, asked);
@@ -329,7 +355,9 @@ export function guardedModelFetch(options: {
           if (delay === undefined)
             throw response.redirected
               ? answerFailure('invalid_response')
-              : providerHttpFailure(status);
+              : proxyNotFound(response)
+                ? answerFailure('transient')
+                : providerHttpFailure(status);
           refused = true;
         } else {
           if (!binding.accounting) return response;
