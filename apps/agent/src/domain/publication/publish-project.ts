@@ -1325,22 +1325,29 @@ export function workspaceProjects(
 }
 
 /**
- * Throws `MentionUnavailable` unless the comment's author has the Developer
+ * The workspace's checkouts, once the comment's author has the Developer
  * role or higher on the merge request's project and on every other project
  * the workspace holds (`workspaceProjects`), asked of GitLab one after
- * another, the merge request's project first.
+ * another, the merge request's project first. Throws `MentionUnavailable`
+ * otherwise, also when the checkout list or the other records can't be
+ * read (`workspace_unreadable`).
  */
 async function checkMentionAccess(
-  options: Pick<PublishProjectOptions, 'gitlab' | 'gitlabHost' | 'paths'>,
+  options: Pick<PublishProjectOptions, 'gitlab' | 'gitlabHost' | 'paths' | 'checkouts'>,
   mr: { projectId: number; userId: number },
-  checkouts: ReadonlyArray<{ host: string; projectId: number }>,
-): Promise<void> {
+): Promise<CheckoutRecord[]> {
+  let checkouts: CheckoutRecord[];
   let projects: number[];
   try {
+    checkouts = options.checkouts.list();
     projects = workspaceProjects(options.paths, options.gitlabHost, checkouts);
   } catch (error) {
-    if (!(error instanceof CheckoutError)) throw error;
-    throw new MentionUnavailable('workspace_unreadable', error.message);
+    throw new MentionUnavailable(
+      'workspace_unreadable',
+      error instanceof Error
+        ? error.message.slice(0, 300)
+        : "the workspace's records can't be read",
+    );
   }
   let denied: number | null;
   try {
@@ -1363,6 +1370,7 @@ async function checkMentionAccess(
       'workspace_access',
       "the comment's author has less than the Developer role on another project of this thread",
     );
+  return checkouts;
 }
 
 /** The tree hash a publication records (`testedTreeHash`) of a checkout as it is now. */
@@ -1408,8 +1416,7 @@ export async function resumeTaskMergeRequest(
 ): Promise<{ slug: string; rehydrated: boolean }> {
   // Before any other read: the sandbox holds every repository of the
   // thread, so the comment's author needs the Developer role on each.
-  const checkouts = options.checkouts.list();
-  await checkMentionAccess(options, mr, checkouts);
+  const checkouts = await checkMentionAccess(options, mr);
   const found = requireOk(
     await read(options.gitlab, 'get_merge_request', {
       project: String(mr.projectId),

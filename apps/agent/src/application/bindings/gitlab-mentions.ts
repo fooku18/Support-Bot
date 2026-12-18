@@ -73,6 +73,7 @@ import {
 } from '../../integrations/gitlab/gitlab-rest-adapter.js';
 import { AuthorityDenied, CoordinatorError } from '../errors.js';
 import { AnswerNotSent } from '../agent-delivery.js';
+import { recordAction } from '../../infrastructure/storage/agent-storage.js';
 import type { AssignedGitlab } from './task-completion.js';
 import { BUDGET_REFUSALS } from '../budget-check.js';
 import { digest } from '../agent-support.js';
@@ -165,6 +166,90 @@ const promptNote = (entry: Note): MentionPromptNote => ({
     ? { line: (entry.position?.new_line ?? entry.position?.old_line)! }
     : {}),
 });
+
+/**
+ * A mention run refused before its first step (`MentionUnavailable`): the
+ * durable marker of its fixed reply, whatever its model says.
+ */
+const MENTION_REFUSAL_MARKERS = {
+  access: 'gitlab-mention-access',
+  workspace_access: 'gitlab-mention-workspace-access',
+  unavailable: 'gitlab-mention-unavailable',
+} as const satisfies Partial<Record<MentionRefusal, string>>;
+export type MentionRunRefusal = keyof typeof MENTION_REFUSAL_MARKERS;
+/**
+ * The refusal a run that recorded several markers (a resumed run) replies
+ * with: the commented project's access refusal first, then the workspace
+ * access refusal, then `unavailable`.
+ */
+const MENTION_REFUSAL_PRIORITY: readonly MentionRunRefusal[] = [
+  'access',
+  'workspace_access',
+  'unavailable',
+];
+
+/**
+ * The fixed refusals of mention runs refused before their first step.
+ * `record` writes the run's durable marker, `attempts` times at most, and
+ * never throws: while no write succeeded, the refusal stays in memory, so a
+ * failed write never lets the run's model text through. `read` (in the
+ * reply's preparation, before its claim) first writes a marker that stayed
+ * in memory, and throws when that write fails (the reply is not sent; a
+ * later pass tries again, its last attempt the fixed refusal), then returns
+ * the run's refusal by `MENTION_REFUSAL_PRIORITY`, or null.
+ */
+export function mentionRefusalMarkers(options: {
+  pool: Pick<Pool, 'query'>;
+  log: StageLogger;
+  attempts?: number;
+  delayMs?: number;
+}) {
+  const attempts = options.attempts ?? 3;
+  const delayMs = options.delayMs ?? 250;
+  const unrecorded = new Map<string, Set<MentionRunRefusal>>();
+  const write = (runId: string, actor: string, refusal: MentionRunRefusal) =>
+    recordAction(options.pool, runId, MENTION_REFUSAL_MARKERS[refusal], actor);
+  const recorded = (runId: string, refusal: MentionRunRefusal) => {
+    const kept = unrecorded.get(runId);
+    kept?.delete(refusal);
+    if (kept?.size === 0) unrecorded.delete(runId);
+  };
+  return {
+    async record(runId: string, actor: string, refusal: MentionRunRefusal): Promise<void> {
+      unrecorded.set(runId, (unrecorded.get(runId) ?? new Set()).add(refusal));
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await write(runId, actor, refusal);
+          recorded(runId, refusal);
+          return;
+        } catch (error) {
+          if (attempt >= attempts) {
+            options.log.warn(
+              `gitlab mention refusal kept in memory run_id=${runId} refusal=${refusal} reason=${message(error)}`,
+            );
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+        }
+      }
+    },
+    async read(runId: string, actor: string): Promise<MentionRunRefusal | null> {
+      for (const refusal of [...(unrecorded.get(runId) ?? [])]) {
+        await write(runId, actor, refusal);
+        recorded(runId, refusal);
+      }
+      const found = await options.pool.query<{ action: string }>(
+        'SELECT action FROM native_agents.actions WHERE run_id=$1 AND action = ANY($2::text[])',
+        [runId, Object.values(MENTION_REFUSAL_MARKERS)],
+      );
+      const actions = new Set(found.rows.map((row) => row.action));
+      return (
+        MENTION_REFUSAL_PRIORITY.find((refusal) => actions.has(MENTION_REFUSAL_MARKERS[refusal])) ??
+        null
+      );
+    },
+  };
+}
 
 /** The refusal codes a mention answers with the fixed authority refusal. */
 export const MENTION_AUTHORITY_CODE = /revoked|authority|authorization|origin|owner/;

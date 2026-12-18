@@ -512,11 +512,21 @@ it('sends the fixed access refusal again after a send that never reached GitLab,
   expect(h.replies).toEqual(['refusal:workspace_access']);
 });
 
-it('prefers an access refusal over `unavailable` when a resumed run recorded both', async () => {
-  const h = start('answer');
-  h.actions.add('gitlab-mention-unavailable');
-  h.actions.add('gitlab-mention-access');
-  await h.recover();
-  expect(h.replies).toEqual(['refusal:access']);
-  expect(h.state.mention).toBe('refused_access');
-});
+it.each([
+  [['gitlab-mention-unavailable', 'gitlab-mention-access'], 'access'],
+  [['gitlab-mention-workspace-access', 'gitlab-mention-access'], 'access'],
+  [['gitlab-mention-unavailable', 'gitlab-mention-workspace-access'], 'workspace_access'],
+  [
+    ['gitlab-mention-unavailable', 'gitlab-mention-workspace-access', 'gitlab-mention-access'],
+    'access',
+  ],
+] as const)(
+  'sends one refusal by priority when a resumed run recorded %j: %s',
+  async (markers, refusal) => {
+    const h = start('answer');
+    for (const marker of markers) h.actions.add(marker);
+    await h.recover();
+    expect(h.replies).toEqual([`refusal:${refusal}`]);
+    expect(h.state.mention).toBe('refused_access');
+  },
+);

@@ -10,10 +10,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GitlabMentions,
   MENTION_PASS_MS,
+  mentionRefusalMarkers,
   presentMentionRun,
   sendMentionReply,
   type GitlabMentionHooks,
@@ -1387,5 +1388,85 @@ describe("a mention run's reply", () => {
     const kept = reply(refused, new Error('connection reset'));
     await expect(kept.sent).rejects.toBe(refused);
     expect(kept.events).toEqual(['prepare', 'claim', 'send', 'release']);
+  });
+});
+
+describe("a mention run's refusal before its first step", () => {
+  const RUN_ID = '00000000-0000-4000-8000-000000000001';
+  /** The actions table: `failing` inserts fail before PostgreSQL takes them. */
+  function markers(failing: number) {
+    const actions = new Set<string>();
+    const state = { failing };
+    const inserts: string[] = [];
+    const warn = vi.fn();
+    const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.startsWith('INSERT INTO native_agents.actions')) {
+        inserts.push(params[2] === 'U1' ? String(params[1]) : `wrong actor: ${String(params[2])}`);
+        if (state.failing > 0) {
+          state.failing--;
+          throw new Error('connection reset');
+        }
+        actions.add(String(params[1]));
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('SELECT action FROM native_agents.actions')) {
+        const rows = (params[1] as string[])
+          .filter((action) => actions.has(action))
+          .map((action) => ({ action }));
+        return { rows, rowCount: rows.length };
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const refusals = mentionRefusalMarkers({
+      pool: { query } as never,
+      log: { info() {}, warn, error() {} } as never,
+      delayMs: 1,
+    });
+    return { refusals, actions, state, inserts, warn };
+  }
+
+  it('writes its durable marker again after a transient failure', async () => {
+    const m = markers(2);
+    await m.refusals.record(RUN_ID, 'U1', 'workspace_access');
+    expect(m.inserts).toEqual(Array(3).fill('gitlab-mention-workspace-access'));
+    expect(m.actions).toEqual(new Set(['gitlab-mention-workspace-access']));
+    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('workspace_access');
+    // Durable already: the read writes nothing more.
+    expect(m.inserts).toHaveLength(3);
+    expect(m.warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the refusal when its marker cannot be written, and writes it before the reply', async () => {
+    const m = markers(4);
+    // Never throws: the run goes on with its refusal, not without its tools.
+    await expect(m.refusals.record(RUN_ID, 'U1', 'access')).resolves.toBeUndefined();
+    expect(m.inserts).toHaveLength(3);
+    expect(m.actions.size).toBe(0);
+    expect(m.warn).toHaveBeenCalledWith(expect.stringContaining('refusal=access'));
+    // The reply's preparation: the write fails once more, so nothing is sent.
+    await expect(m.refusals.read(RUN_ID, 'U1')).rejects.toThrow('connection reset');
+    // A later pass: the marker is durable before the reply goes out.
+    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('access');
+    expect(m.actions).toEqual(new Set(['gitlab-mention-access']));
+    expect(m.inserts).toEqual(Array(5).fill('gitlab-mention-access'));
+    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('access');
+    expect(m.inserts).toHaveLength(5);
+  });
+
+  it('prefers the access refusal of the commented project, durable or not', async () => {
+    const m = markers(0);
+    await m.refusals.record(RUN_ID, 'U1', 'workspace_access');
+    m.state.failing = 3;
+    await m.refusals.record(RUN_ID, 'U1', 'access');
+    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('access');
+    expect(m.actions).toEqual(
+      new Set(['gitlab-mention-workspace-access', 'gitlab-mention-access']),
+    );
+  });
+
+  it('returns null for a run that recorded no refusal', async () => {
+    const m = markers(0);
+    expect(await m.refusals.read(RUN_ID, 'U1')).toBeNull();
+    expect(m.inserts).toEqual([]);
   });
 });

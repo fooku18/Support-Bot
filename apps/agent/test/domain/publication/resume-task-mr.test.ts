@@ -30,6 +30,7 @@ import {
   type PublicationIntent,
 } from '../../../src/domain/publication/publisher.js';
 import { workspacePaths } from '../../../src/domain/sandbox/workspace-paths.js';
+import { CheckoutError } from '../../../src/domain/publication/checkouts.js';
 import { trustedRuntimeRead } from '../../integrations/helpers/gitlab.js';
 
 const WORKSPACE = '0123456789abcdef'.repeat(4);
@@ -60,6 +61,8 @@ async function setup(
     runtime?: boolean;
     /** The author's membership per project; an active Developer elsewhere. */
     members?: Record<number, Membership>;
+    /** What the checkout list throws instead of listing. */
+    listError?: Error;
   } = {},
 ) {
   const paths = workspacePaths(storageDir, WORKSPACE);
@@ -137,11 +140,13 @@ async function setup(
         },
         assignment: intent.assignment,
         checkouts: {
-          list: () =>
-            (options.checkouts ?? [{ slug: SLUG, projectId: 42 }]).map((entry) => ({
+          list: () => {
+            if (options.listError) throw options.listError;
+            return (options.checkouts ?? [{ slug: SLUG, projectId: 42 }]).map((entry) => ({
               host: 'gitlab.example.com',
               ...entry,
-            })),
+            }));
+          },
           rehydrate,
         } as never,
         run: { runId: '00000000-0000-4000-8000-000000000002', runSeq: 2 },
@@ -433,4 +438,20 @@ describe("a mention run's checkout", () => {
     await expect(unreadable.resume()).rejects.toEqual(refused('workspace_unreadable'));
     expect(unreadable.members).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['a checkout error', new CheckoutError("this thread's checkout records can't be read")],
+    ['any other error', new Error('EIO: i/o error, read')],
+  ])(
+    'refuses with `unavailable`, reading nothing, when the checkout list throws %s',
+    async (_, error) => {
+      const broken = await setup({}, { listError: error });
+      await expect(broken.resume()).rejects.toEqual(
+        expect.objectContaining({ reason: 'workspace_unreadable', refusal: 'unavailable' }),
+      );
+      expect(broken.members).not.toHaveBeenCalled();
+      expect(broken.reads).not.toHaveBeenCalled();
+      expect(broken.rehydrate).not.toHaveBeenCalled();
+    },
+  );
 });

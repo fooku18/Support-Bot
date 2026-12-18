@@ -2794,7 +2794,8 @@ async function client() {
     async () => {
       // CODING_MR_MENTIONS=on. A comment on the babysit thread's merge
       // request, by a Reporter of the first project, is refused: that
-      // thread's workspace holds the first project too. A thread on the
+      // thread's workspace holds the first project too, as a git
+      // dependency. A thread on the
       // second project opens a task merge request, made ready, and holds
       // the first project as a git dependency. It gets a person's push and
       // then a comment that mentions the token's user, by a Developer of
@@ -2970,9 +2971,16 @@ async function client() {
           const outcome = found.rows[0]?.outcome;
           return outcome !== 'queued' && outcome !== 'admitted' && outcome;
         });
-      // The babysit thread's workspace holds the first project too, where
-      // the author is a Reporter: the workspace access refusal before any
-      // run, the To-Do closed.
+      // The babysit thread's workspace holds the first project too (as a
+      // git dependency; its runs clone only the second), where the author
+      // is a Reporter: the workspace access refusal before any run, the
+      // To-Do closed.
+      recordGitDependency(workspacePaths(storageDir, digest(babysitOpened.rows[0].task_key)), {
+        host: 'gitlab.example.com',
+        projectId: SANDBOX_PROJECT.id,
+        project: SANDBOX_PROJECT.path,
+        providedAtMs: Date.now(),
+      });
       await control({ developerAccess: { projectId: SANDBOX_PROJECT.id, level: 20 } });
       await mention(900, 800, 'e'.repeat(40), babysitIid);
       await service.close();
