@@ -293,6 +293,9 @@ export function readCheckouts(paths: WorkspacePaths): CheckoutRecord[] {
   } catch {
     throw unreadable('not JSON');
   }
+  // `null`, an array or a scalar: no record of this kind.
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    throw unreadable('an unknown format');
   const earlier = parsed.version === 1;
   if (
     (parsed.version !== CHECKOUTS_STATE_VERSION && parsed.version !== 2 && !earlier) ||

@@ -76,7 +76,7 @@ import { AnswerNotSent } from '../agent-delivery.js';
 import { recordAction } from '../../infrastructure/storage/agent-storage.js';
 import type { AssignedGitlab } from './task-completion.js';
 import { BUDGET_REFUSALS } from '../budget-check.js';
-import { digest } from '../agent-support.js';
+import { digest, fail } from '../agent-support.js';
 import { message, ok, ownUser, positive, type GitlabUser } from './support.js';
 
 /** The pass reads the To-Dos at most this often. */
@@ -189,14 +189,19 @@ const MENTION_REFUSAL_PRIORITY: readonly MentionRunRefusal[] = [
 ];
 
 /**
+ * The code a mention run ends with when its refusal before its first step
+ * could not be made durable (`mentionRefusalMarkers`).
+ */
+export const MENTION_REFUSAL_UNRECORDED = 'mention_refusal_unrecorded';
+
+/**
  * The fixed refusals of mention runs refused before their first step.
- * `record` writes the run's durable marker, `attempts` times at most, and
- * never throws: while no write succeeded, the refusal stays in memory, so a
- * failed write never lets the run's model text through. `read` (in the
- * reply's preparation, before its claim) first writes a marker that stayed
- * in memory, and throws when that write fails (the reply is not sent; a
- * later pass tries again, its last attempt the fixed refusal), then returns
- * the run's refusal by `MENTION_REFUSAL_PRIORITY`, or null.
+ * `record` writes the run's durable marker, `attempts` times at most. When
+ * no write succeeds it throws `MENTION_REFUSAL_UNRECORDED`, and the run
+ * ends there, before its first step: it retains no answer, so nothing it
+ * could say is ever sent, and its reply is the fixed interruption notice,
+ * also after a restart. `read` returns the run's refusal by
+ * `MENTION_REFUSAL_PRIORITY`, or null.
  */
 export function mentionRefusalMarkers(options: {
   pool: Pick<Pool, 'query'>;
@@ -206,38 +211,24 @@ export function mentionRefusalMarkers(options: {
 }) {
   const attempts = options.attempts ?? 3;
   const delayMs = options.delayMs ?? 250;
-  const unrecorded = new Map<string, Set<MentionRunRefusal>>();
-  const write = (runId: string, actor: string, refusal: MentionRunRefusal) =>
-    recordAction(options.pool, runId, MENTION_REFUSAL_MARKERS[refusal], actor);
-  const recorded = (runId: string, refusal: MentionRunRefusal) => {
-    const kept = unrecorded.get(runId);
-    kept?.delete(refusal);
-    if (kept?.size === 0) unrecorded.delete(runId);
-  };
   return {
     async record(runId: string, actor: string, refusal: MentionRunRefusal): Promise<void> {
-      unrecorded.set(runId, (unrecorded.get(runId) ?? new Set()).add(refusal));
       for (let attempt = 1; ; attempt++) {
         try {
-          await write(runId, actor, refusal);
-          recorded(runId, refusal);
+          await recordAction(options.pool, runId, MENTION_REFUSAL_MARKERS[refusal], actor);
           return;
         } catch (error) {
           if (attempt >= attempts) {
             options.log.warn(
-              `gitlab mention refusal kept in memory run_id=${runId} refusal=${refusal} reason=${message(error)}`,
+              `gitlab mention refusal not recorded run_id=${runId} refusal=${refusal} reason=${message(error)}`,
             );
-            return;
+            fail(MENTION_REFUSAL_UNRECORDED);
           }
           await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
         }
       }
     },
-    async read(runId: string, actor: string): Promise<MentionRunRefusal | null> {
-      for (const refusal of [...(unrecorded.get(runId) ?? [])]) {
-        await write(runId, actor, refusal);
-        recorded(runId, refusal);
-      }
+    async read(runId: string): Promise<MentionRunRefusal | null> {
       const found = await options.pool.query<{ action: string }>(
         'SELECT action FROM native_agents.actions WHERE run_id=$1 AND action = ANY($2::text[])',
         [runId, Object.values(MENTION_REFUSAL_MARKERS)],
@@ -727,8 +718,9 @@ export class GitlabMentions {
       return refuse('refused_access', 'access');
     // The run's sandbox holds every repository of the thread: the author
     // needs the role on each other project it holds too (the run checks
-    // them all again before its first step). A failed read throws: the
-    // To-Do stays pending.
+    // them all again before its first step). Records that can't be read
+    // refuse; a membership read GitLab doesn't answer throws: the To-Do
+    // stays pending.
     const others = this.otherProjects(row.taskKey, assignment.host, todo.projectId);
     if (others === null) return refuse('failed', 'unavailable', 'workspace_unreadable');
     if (
@@ -893,7 +885,9 @@ export class GitlabMentions {
   /**
    * The projects other than `projectId` the thread's workspace holds a
    * repository of (`workspaceProjects`), or null when its records can't be
-   * read or name another GitLab host than `host`.
+   * read or name another GitLab host than `host`. Any failure of this local
+   * read counts as unreadable, like the check at the run's start: it is
+   * no transient failure a later pass would get past.
    */
   private otherProjects(taskKey: string, host: string, projectId: number): number[] | null {
     try {
@@ -902,8 +896,11 @@ export class GitlabMentions {
         host,
       ).filter((id) => id !== projectId);
     } catch (error) {
-      if (error instanceof CheckoutError) return null;
-      throw error;
+      if (!(error instanceof CheckoutError))
+        this.options.log.warn(
+          `gitlab mention workspace read failed error=${error instanceof Error ? error.name : 'unknown'}`,
+        );
+      return null;
     }
   }
 

@@ -202,6 +202,7 @@ import {
 } from '../domain/publication/mentions.js';
 import {
   MENTION_AUTHORITY_CODE,
+  MENTION_REFUSAL_UNRECORDED,
   mentionRefusalMarkers,
   presentMentionRun,
   sendMentionReply,
@@ -1126,9 +1127,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                     userId: mention.userId,
                   },
                   // Durable before any step: the reply is the fixed refusal.
-                  // Never throws: a write that keeps failing leaves the
-                  // refusal in memory, and the reply writes it before it
-                  // is sent, so no model text is ever sent instead.
+                  // A write that keeps failing ends the run before its
+                  // first step (`MENTION_REFUSAL_UNRECORDED`).
                   mentionUnavailable: (refusal: MentionRunRefusal) =>
                     mentionRefusals.record(r.run_id, r.accepted.userId, refusal),
                 }
@@ -1204,8 +1204,12 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         }
       } catch (error) {
         // An unusable coding store (full, read-only, damaged) costs this run
-        // its coding tools, never its answer. A cancelled run still stops.
+        // its coding tools, never its answer. A cancelled run still stops,
+        // and so does a mention run whose refusal isn't durable: it never
+        // answers, so no model text can replace that refusal.
         signal.signal.throwIfAborted();
+        if (error instanceof CoordinatorError && error.code === MENTION_REFUSAL_UNRECORDED)
+          throw error;
         options.log.warn(
           `native coding tools unavailable run_id=${r.run_id} reason=${reason(error)}`,
         );
@@ -4406,7 +4410,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             true,
           );
         // Refused before its first step: that fixed refusal, whatever the run said.
-        const marked = await mentionRefusals.read(r.run_id, r.accepted.userId);
+        const marked = await mentionRefusals.read(r.run_id);
         if ('text' in reply) {
           body = marked ? { refusal: marked } : { body: gitlabReplyText(reply.text) };
           prepared.refused = marked ?? undefined;

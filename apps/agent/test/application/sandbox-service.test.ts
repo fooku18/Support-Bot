@@ -7,12 +7,14 @@
  */
 import { ConfigUnavailable } from '../../src/contracts/config-unavailable.js';
 import { nativeConfiguration } from '../../src/application/configuration/native-configuration.js';
-import { testSelection } from '../model-fixture.js';
+import { testModel, testSelection } from '../model-fixture.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { digest } from '../../src/application/agent-support.js';
 import type { CodingBinding } from '../../src/application/bindings/coding.js';
 import { buildTaskKey } from '../../src/contracts/protocol.js';
-import type { NativeAgentSender } from '../../src/application/agent-options.js';
+import type { NativeAgentOptions, NativeAgentSender } from '../../src/application/agent-options.js';
+import { CoordinatorError } from '../../src/application/errors.js';
+import { MENTION_REFUSAL_UNRECORDED } from '../../src/application/bindings/gitlab-mentions.js';
 import type { CiWatchHooks } from '../../src/application/bindings/ci-watch.js';
 import type { CiWatch } from '../../src/domain/publication/ci-watch.js';
 import type { MergeRequestStatusHooks } from '../../src/application/bindings/mr-status.js';
@@ -1761,3 +1763,60 @@ it.each([true, false])(
     }
   },
 );
+
+it('a run whose mention refusal could not be made durable ends before its model; other binding failures only cost the tools', async () => {
+  for (const [failure, modelBound] of [
+    [new CoordinatorError(409, MENTION_REFUSAL_UNRECORDED), false],
+    [new Error('ENOSPC: no space left on device'), true],
+  ] as const) {
+    const binding = vi.spyOn(sandboxTools, 'createSandboxBinding').mockRejectedValue(failure);
+    const bindModel = vi.fn((selection: Parameters<NativeAgentOptions['bindModel']>[0]) =>
+      testModel('http://unused', 'synthetic', selection),
+    );
+    const r = setup(
+      { prepare: async () => ({}) as never },
+      {
+        storage: { getStore: async () => undefined },
+        options: { bindModel },
+        query: (sql) =>
+          sql.startsWith('SELECT count(*)::int AS n FROM native_agents.requests')
+            ? { rows: [{ n: 1 }], rowCount: 1 }
+            : sql.startsWith('SELECT owner FROM native_agents.tasks')
+              ? admitted()
+                ? { rows: [{ owner: admitted()![3] }], rowCount: 1 }
+                : { rows: [], rowCount: 0 }
+              : sql.startsWith(
+                    'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+                  ) ||
+                  sql.startsWith(
+                    "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'",
+                  )
+                ? { rows: [], rowCount: 0 }
+                : null,
+      },
+    );
+    // The thread's owner is the admitted run's.
+    const admitted = () =>
+      (r.client.query.mock.calls as unknown as [string, unknown[]?][]).find(([sql]) =>
+        sql.includes('INSERT INTO native_agents.requests'),
+      )?.[1];
+    r.services.mockResolvedValue({
+      unavailable: [],
+      enabled: new Set(),
+      services: {},
+      catalog: {},
+    });
+    try {
+      await r.service.start({ ...request, eventId: 'EvMentionMarker' });
+      await r.service.close();
+      expect(binding, failure.message).toHaveBeenCalledTimes(1);
+      // Without a model, the run retains no answer: nothing it says replaces the refusal.
+      expect(bindModel, failure.message).toHaveBeenCalledTimes(modelBound ? 1 : 0);
+      expect(
+        r.warn.mock.calls.some(([line]) => String(line).includes('coding tools unavailable')),
+      ).toBe(modelBound);
+    } finally {
+      binding.mockRestore();
+    }
+  }
+});

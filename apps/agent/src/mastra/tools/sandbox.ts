@@ -524,7 +524,9 @@ export interface SandboxToolsContext extends CodingContext {
    * A mention run is refused before its first step (`MentionUnavailable`:
    * the author's access, or a checkout holding changes its last publication
    * didn't publish): the run answers with that fixed refusal (durable,
-   * before any step), whatever its model says.
+   * before any step), whatever its model says. One that throws (its
+   * refusal could not be made durable) fails the binding, and the run ends
+   * before its first step.
    */
   mentionUnavailable?(refusal: 'access' | 'workspace_access' | 'unavailable'): Promise<void>;
   /**
@@ -857,6 +859,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       if (error instanceof MentionUnavailable) {
         // Its reply is the fixed refusal, whatever the model says: the
         // thread's other repositories or unpublished work stay out of it.
+        // A refusal that can't be made durable throws: no run goes on.
         await context.mentionUnavailable?.(error.refusal);
         mentionProblem =
           "Refused: the merge request's checkout can't be changed for this comment here. Change nothing and make no more tool calls; answer in one short sentence that the change has to go on in the Slack thread.";

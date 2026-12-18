@@ -1655,7 +1655,8 @@ this helper` to colleagues is no request to the bot. The comment must hold
   first denial ends it), and a denial on any of them gets the fixed
   workspace access refusal (`refused_access`), which names no repository.
   A thread with only the merge request's project costs no further read.
-  Workspace records that can't be read, or that name another GitLab host or
+  Workspace records that can't be read (any failure to read them, a file
+  that holds only `null` included), or that name another GitLab host or
   a project ID that is not positive, get the fixed unavailable refusal
   (`failed`), and no membership is read. A membership read GitLab doesn't
   answer (a timeout, a rate limit, a `5xx`) records nothing: the To-Do
@@ -1720,11 +1721,11 @@ this helper` to colleagues is no request to the bot. The comment must hold
   action of the run (one per kind) before any step, so its reply is that
   fixed text whatever the model says, also after a restart or a reply
   retry, and it is sent at most once. A write of that action that fails
-  is tried three times; after that the refusal stays in memory, and the
-  reply writes it before it is sent (a write that still fails sends
-  nothing, and a later pass tries again). A run that recorded several
-  refusals replies with the access refusal first, then the workspace
-  access refusal, then unavailable.
+  is tried three times; after that the run ends there, before its first
+  step, without its model: it retains no answer, so nothing it could say
+  is ever sent, and its reply is the fixed interruption notice, also after
+  a restart. A run that recorded several refusals replies with the access
+  refusal first, then the workspace access refusal, then unavailable.
 - **Resume or rehydrate.** An existing checkout is trusted only against its
   last confirmed publication of this merge request: a journal entry in the
   `completed` state whose commit is the remote head it pushed. A failed or

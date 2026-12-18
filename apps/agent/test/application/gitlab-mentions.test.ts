@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GitlabMentions,
   MENTION_PASS_MS,
+  MENTION_REFUSAL_UNRECORDED,
   mentionRefusalMarkers,
   presentMentionRun,
   sendMentionReply,
@@ -1037,8 +1038,22 @@ describe('the GitLab mention pass', () => {
       ),
       'not JSON',
     );
+    // A state file that holds only `null`: the checkout or the git dependency records.
+    const nulled = (file: string) => {
+      const store = storeWith([42, 77]);
+      fs.writeFileSync(
+        path.join(
+          workspacePaths(store, createHash('sha256').update(TASK_KEY).digest('hex')).root,
+          file,
+        ),
+        'null',
+      );
+      return store;
+    };
     for (const storageDir of [
       damaged,
+      nulled('checkouts.json'),
+      nulled('git-deps.json'),
       storeWith([42, 77], { host: 'gitlab.other.example' }),
       storeWith([42], { dependencies: [0] }),
     ]) {
@@ -1430,35 +1445,29 @@ describe("a mention run's refusal before its first step", () => {
     await m.refusals.record(RUN_ID, 'U1', 'workspace_access');
     expect(m.inserts).toEqual(Array(3).fill('gitlab-mention-workspace-access'));
     expect(m.actions).toEqual(new Set(['gitlab-mention-workspace-access']));
-    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('workspace_access');
-    // Durable already: the read writes nothing more.
-    expect(m.inserts).toHaveLength(3);
+    expect(await m.refusals.read(RUN_ID)).toBe('workspace_access');
     expect(m.warn).not.toHaveBeenCalled();
   });
 
-  it('keeps the refusal when its marker cannot be written, and writes it before the reply', async () => {
-    const m = markers(4);
-    // Never throws: the run goes on with its refusal, not without its tools.
-    await expect(m.refusals.record(RUN_ID, 'U1', 'access')).resolves.toBeUndefined();
-    expect(m.inserts).toHaveLength(3);
+  it('ends the run when its marker cannot be written, and keeps nothing in memory', async () => {
+    const m = markers(3);
+    // The run ends before its first step, with no answer (not without its tools).
+    const thrown = await m.refusals.record(RUN_ID, 'U1', 'access').catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(CoordinatorError);
+    expect((thrown as CoordinatorError).code).toBe(MENTION_REFUSAL_UNRECORDED);
+    expect(m.inserts).toEqual(Array(3).fill('gitlab-mention-access'));
     expect(m.actions.size).toBe(0);
     expect(m.warn).toHaveBeenCalledWith(expect.stringContaining('refusal=access'));
-    // The reply's preparation: the write fails once more, so nothing is sent.
-    await expect(m.refusals.read(RUN_ID, 'U1')).rejects.toThrow('connection reset');
-    // A later pass: the marker is durable before the reply goes out.
-    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('access');
-    expect(m.actions).toEqual(new Set(['gitlab-mention-access']));
-    expect(m.inserts).toEqual(Array(5).fill('gitlab-mention-access'));
-    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('access');
-    expect(m.inserts).toHaveLength(5);
+    // A restart or a reply's preparation finds no marker, and writes none.
+    expect(await m.refusals.read(RUN_ID)).toBeNull();
+    expect(m.inserts).toHaveLength(3);
   });
 
-  it('prefers the access refusal of the commented project, durable or not', async () => {
+  it('prefers the access refusal of the commented project', async () => {
     const m = markers(0);
     await m.refusals.record(RUN_ID, 'U1', 'workspace_access');
-    m.state.failing = 3;
     await m.refusals.record(RUN_ID, 'U1', 'access');
-    expect(await m.refusals.read(RUN_ID, 'U1')).toBe('access');
+    expect(await m.refusals.read(RUN_ID)).toBe('access');
     expect(m.actions).toEqual(
       new Set(['gitlab-mention-workspace-access', 'gitlab-mention-access']),
     );
@@ -1466,7 +1475,7 @@ describe("a mention run's refusal before its first step", () => {
 
   it('returns null for a run that recorded no refusal', async () => {
     const m = markers(0);
-    expect(await m.refusals.read(RUN_ID, 'U1')).toBeNull();
+    expect(await m.refusals.read(RUN_ID)).toBeNull();
     expect(m.inserts).toEqual([]);
   });
 });

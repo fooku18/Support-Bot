@@ -1142,6 +1142,20 @@ describe('the acceptance case', () => {
       t.call('acceptance', { phase: 'blocked', reason: 'the fixture database is down' }),
     ).rejects.toThrow(/can't be prepared/);
     expect(readAcceptance(t.paths)).toEqual(before);
+
+    // A refusal that can't be made durable fails the binding: no run goes on
+    // with tools or without them.
+    const unrecorded = new Error('the refusal marker could not be written');
+    await expect(
+      t.nextRun({
+        mention: { projectId: 42, mrIid: 3, targetBranch: 'main', userId: 7 },
+        mentionUnavailable: vi.fn(async () => {
+          throw unrecorded;
+        }),
+        gitlab: members(42),
+      }),
+    ).rejects.toBe(unrecorded);
+    expect(readAcceptance(t.paths)).toEqual(before);
   });
 
   it('records a blocked case, and refuses a baseline where the comparison does not apply', async () => {

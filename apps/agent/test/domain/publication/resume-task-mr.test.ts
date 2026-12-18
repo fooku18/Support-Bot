@@ -437,6 +437,12 @@ describe("a mention run's checkout", () => {
     fs.writeFileSync(path.join(unreadable.paths.root, 'git-deps.json'), 'not json');
     await expect(unreadable.resume()).rejects.toEqual(refused('workspace_unreadable'));
     expect(unreadable.members).not.toHaveBeenCalled();
+
+    // A file that holds only `null`.
+    const nulled = await setup();
+    fs.writeFileSync(path.join(nulled.paths.root, 'git-deps.json'), 'null');
+    await expect(nulled.resume()).rejects.toEqual(refused('workspace_unreadable'));
+    expect(nulled.members).not.toHaveBeenCalled();
   });
 
   it.each([

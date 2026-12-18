@@ -530,3 +530,24 @@ it.each([
     expect(h.state.mention).toBe('refused_access');
   },
 );
+
+it('presents a run that ended on an undurable refusal with the fixed interruption notice after a restart, never model text', async () => {
+  // The run ended before its first step (`mention_refusal_unrecorded`): no
+  // answer retained, no refusal marker, no cancellation.
+  const h = start('notice');
+  h.actions.delete('cancel');
+  expect(h.state.delivery).toBeNull();
+  await h.recover();
+  expect(h.replies).toHaveLength(1);
+  expect(h.replies[0]).toMatch(
+    /^This run stopped before it could answer, and it does not restart\. /,
+  );
+  expect(h.replies[0]).not.toContain(ANSWER);
+  expect(h.claimed()).toBe(true);
+  // Settled as any interrupted run's reply.
+  expect(h.state.mention).toBe('done');
+  // A restart and a later pass send nothing more.
+  await h.recover();
+  await h.pass();
+  expect(h.replyToRun).toHaveBeenCalledOnce();
+});
