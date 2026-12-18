@@ -2,10 +2,12 @@
  * `CODING_MR_MENTIONS=on`: the checkout a mention run changes. The thread's
  * checkout goes on only when it is the tree its last confirmed publication
  * published at the merge request's head, and is cloned again after a push by
- * someone else only when it holds nothing else. A workspace with another
- * project's repository, a checkout without a confirmed publication or with
- * unpublished changes, or a merge request retargeted since it was opened, is
- * refused before the checkout or the publication record changes.
+ * someone else only when it holds nothing else. A comment's author below
+ * the Developer role on any project the workspace holds, a workspace whose
+ * records name another host or no valid project, a checkout without a
+ * confirmed publication or with unpublished changes, or a merge request
+ * retargeted since it was opened, is refused before the checkout or the
+ * publication record changes.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -44,13 +46,20 @@ afterEach(() => fs.rmSync(storageDir, { recursive: true, force: true }));
 const refused = (reason: MentionRefusalReason) =>
   expect.objectContaining({ name: 'MentionUnavailable', reason });
 
+const AUTHOR = 7;
+/** `get_project_member`'s answer for the comment's author: an active Developer. */
+const developer = { id: AUTHOR, access_level: 30, state: 'active' };
+type Membership = { ok: true; data: unknown } | { ok: false; errorCategory: string };
+
 async function setup(
   mr: Record<string, unknown> = {},
   options: {
     intent?: Partial<PublicationIntent>;
-    checkouts?: Array<{ slug: string; projectId: number }>;
+    checkouts?: Array<{ slug: string; projectId: number; host?: string }>;
     /** GitLab's answer through the tool runtime's redaction, as the trusted read gets it. */
     runtime?: boolean;
+    /** The author's membership per project; an active Developer elsewhere. */
+    members?: Record<number, Membership>;
   } = {},
 ) {
   const paths = workspacePaths(storageDir, WORKSPACE);
@@ -96,6 +105,7 @@ async function setup(
     };
   });
   const reads = vi.fn();
+  const members = vi.fn();
   const resume = (targetBranch = 'main') =>
     resumeTaskMergeRequest(
       {
@@ -104,6 +114,13 @@ async function setup(
         workspaceId: WORKSPACE,
         gitlabHost: 'gitlab.example.com',
         gitlab: async (validated) => {
+          if (validated.kind === 'get_project_member') {
+            members(Number(validated.project), validated.user_id);
+            return (options.members?.[Number(validated.project)] ?? {
+              ok: true,
+              data: developer,
+            }) as never;
+          }
           reads();
           const data = {
             iid: 3,
@@ -120,19 +137,24 @@ async function setup(
         },
         assignment: intent.assignment,
         checkouts: {
-          list: () => options.checkouts ?? [{ slug: SLUG, projectId: 42 }],
+          list: () =>
+            (options.checkouts ?? [{ slug: SLUG, projectId: 42 }]).map((entry) => ({
+              host: 'gitlab.example.com',
+              ...entry,
+            })),
           rehydrate,
         } as never,
         run: { runId: '00000000-0000-4000-8000-000000000002', runSeq: 2 },
         mirrorLock: (work) => work(),
       },
-      { projectId: 42, mrIid: 3, targetBranch },
+      { projectId: 42, mrIid: 3, targetBranch, userId: AUTHOR },
     );
   return {
     dir,
     paths,
     rehydrate,
     reads,
+    members,
     resume,
     intent: () => readIntent(storageDir, WORKSPACE, SLUG),
   };
@@ -277,8 +299,14 @@ describe("a mention run's checkout", () => {
     expect(retargeted.rehydrate).not.toHaveBeenCalled();
   });
 
-  it("refuses a workspace with another project's checkout or git dependency, before any read", async () => {
-    const other = await setup(
+  it("asks for the author's role on the merge request's project only, in a single-project thread", async () => {
+    const single = await setup();
+    await expect(single.resume()).resolves.toEqual({ slug: SLUG, rehydrated: false });
+    expect(single.members.mock.calls).toEqual([[42, AUTHOR]]);
+  });
+
+  it("goes on when the author is a Developer on another project's checkout and git dependency", async () => {
+    const both = await setup(
       {},
       {
         checkouts: [
@@ -287,19 +315,122 @@ describe("a mention run's checkout", () => {
         ],
       },
     );
-    await expect(other.resume()).rejects.toEqual(refused('other_projects'));
-    expect(other.reads).not.toHaveBeenCalled();
-    expect(other.rehydrate).not.toHaveBeenCalled();
+    createGitDependencyRecords(both.paths);
+    recordGitDependency(both.paths, {
+      host: 'GitLab.example.com',
+      projectId: 78,
+      project: 'group/lib',
+      providedAtMs: 0,
+    });
+    await expect(both.resume()).resolves.toEqual({ slug: SLUG, rehydrated: false });
+    // The merge request's project first, each project once.
+    expect(both.members.mock.calls).toEqual([
+      [42, AUTHOR],
+      [77, AUTHOR],
+      [78, AUTHOR],
+    ]);
+  });
 
-    const dependency = await setup();
-    createGitDependencyRecords(dependency.paths);
-    recordGitDependency(dependency.paths, {
-      host: 'gitlab.example.com',
+  it.each<[string, Membership]>([
+    ['below Developer', { ok: true, data: { ...developer, access_level: 20 } }],
+    ['blocked', { ok: true, data: { ...developer, state: 'blocked' } }],
+    ['awaiting', { ok: true, data: { ...developer, membership_state: 'awaiting' } }],
+    ["another user's membership", { ok: true, data: { ...developer, id: AUTHOR + 1 } }],
+    ['no member (404)', { ok: false, errorCategory: 'not_found' }],
+    ['hidden (403)', { ok: false, errorCategory: 'forbidden' }],
+  ])(
+    'refuses an author %s on another project of the workspace, before any read',
+    async (_, membership) => {
+      const other = await setup(
+        {},
+        {
+          checkouts: [
+            { slug: SLUG, projectId: 42 },
+            { slug: 'other', projectId: 77 },
+          ],
+          members: { 77: membership },
+        },
+      );
+      await expect(other.resume()).rejects.toEqual(
+        expect.objectContaining({ reason: 'workspace_access', refusal: 'workspace_access' }),
+      );
+      expect(other.reads).not.toHaveBeenCalled();
+      expect(other.rehydrate).not.toHaveBeenCalled();
+
+      const dependency = await setup({}, { members: { 77: membership } });
+      createGitDependencyRecords(dependency.paths);
+      recordGitDependency(dependency.paths, {
+        host: 'gitlab.example.com',
+        projectId: 77,
+        project: 'group/lib',
+        providedAtMs: 0,
+      });
+      await expect(dependency.resume()).rejects.toEqual(refused('workspace_access'));
+      expect(dependency.reads).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses an author whose role on the merge request's project was withdrawn, with the access refusal", async () => {
+    const withdrawn = await setup(
+      {},
+      { members: { 42: { ok: false, errorCategory: 'not_found' } } },
+    );
+    await expect(withdrawn.resume()).rejects.toEqual(
+      expect.objectContaining({ reason: 'access', refusal: 'access' }),
+    );
+    expect(withdrawn.reads).not.toHaveBeenCalled();
+    expect(withdrawn.rehydrate).not.toHaveBeenCalled();
+  });
+
+  it('refuses with `unavailable` when GitLab does not answer a membership read', async () => {
+    const transient = await setup(
+      {},
+      {
+        checkouts: [
+          { slug: SLUG, projectId: 42 },
+          { slug: 'other', projectId: 77 },
+        ],
+        members: { 77: { ok: false, errorCategory: 'timeout' } },
+      },
+    );
+    await expect(transient.resume()).rejects.toEqual(
+      expect.objectContaining({ reason: 'access_unconfirmed', refusal: 'unavailable' }),
+    );
+    expect(transient.reads).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Array<{ slug: string; projectId: number; host?: string }>]>([
+    ['another host', [{ slug: 'other', projectId: 77, host: 'gitlab.other.example' }]],
+    ['a project ID of 0', [{ slug: 'other', projectId: 0 }]],
+    ['a negative project ID', [{ slug: 'other', projectId: -5 }]],
+  ])(
+    'refuses with `unavailable`, reading no membership, when a checkout record names %s',
+    async (_, extra) => {
+      const odd = await setup({}, { checkouts: [{ slug: SLUG, projectId: 42 }, ...extra] });
+      await expect(odd.resume()).rejects.toEqual(
+        expect.objectContaining({ reason: 'workspace_unreadable', refusal: 'unavailable' }),
+      );
+      expect(odd.members).not.toHaveBeenCalled();
+      expect(odd.reads).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses with `unavailable`, reading no membership, when the git dependency records are unreadable or name another host', async () => {
+    const foreign = await setup();
+    createGitDependencyRecords(foreign.paths);
+    recordGitDependency(foreign.paths, {
+      host: 'gitlab.other.example',
       projectId: 77,
       project: 'group/lib',
       providedAtMs: 0,
     });
-    await expect(dependency.resume()).rejects.toEqual(refused('other_projects'));
-    expect(dependency.reads).not.toHaveBeenCalled();
+    await expect(foreign.resume()).rejects.toEqual(refused('workspace_unreadable'));
+    expect(foreign.members).not.toHaveBeenCalled();
+
+    // The same workspace, its records unreadable now.
+    const unreadable = await setup();
+    fs.writeFileSync(path.join(unreadable.paths.root, 'git-deps.json'), 'not json');
+    await expect(unreadable.resume()).rejects.toEqual(refused('workspace_unreadable'));
+    expect(unreadable.members).not.toHaveBeenCalled();
   });
 });

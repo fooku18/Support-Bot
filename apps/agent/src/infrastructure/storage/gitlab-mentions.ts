@@ -226,13 +226,14 @@ export async function unsentMentionRuns(
 }
 
 /**
- * An admitted mention's run sent its reply: `done`, or `failed` when the
- * reply was the fixed refusal.
+ * An admitted mention's run sent its reply: `done`, `refused_access` when
+ * the reply was a fixed access refusal (the author's role, checked again
+ * when the run started), or `failed` when it was another fixed refusal.
  */
 export async function settleMention(
   db: Db,
   runId: string,
-  outcome: 'done' | 'failed' = 'done',
+  outcome: 'done' | 'failed' | 'refused_access' = 'done',
 ): Promise<void> {
   await db.query(
     `UPDATE native_agents.gitlab_mentions SET outcome=$2

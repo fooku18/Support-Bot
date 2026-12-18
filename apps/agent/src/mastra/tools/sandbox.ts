@@ -515,15 +515,18 @@ export interface SandboxToolsContext extends CodingContext {
    * (nothing goes to the plan record); `publish` takes only its checkout,
    * which is resumed or cloned again from its branch before the first step.
    * A ready merge request stays ready. `targetBranch` is the branch it was
-   * opened for: a retargeted one is refused.
+   * opened for: a retargeted one is refused. `userId` is the comment's
+   * author: before the first step, they need the Developer role on every
+   * project the thread's workspace holds.
    */
-  mention?: { projectId: number; mrIid: number; targetBranch: string };
+  mention?: { projectId: number; mrIid: number; targetBranch: string; userId: number };
   /**
-   * A mention run's checkout holds changes its last publication didn't
-   * publish: the run answers with the fixed `unavailable` refusal (durable,
+   * A mention run is refused before its first step (`MentionUnavailable`:
+   * the author's access, or a checkout holding changes its last publication
+   * didn't publish): the run answers with that fixed refusal (durable,
    * before any step), whatever its model says.
    */
-  mentionUnavailable?(): Promise<void>;
+  mentionUnavailable?(refusal: 'access' | 'workspace_access' | 'unavailable'): Promise<void>;
   /**
    * A mention run, or a CI fix run continuing a mention's watch: `publish`
    * keeps a ready merge request ready.
@@ -854,7 +857,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
       if (error instanceof MentionUnavailable) {
         // Its reply is the fixed refusal, whatever the model says: the
         // thread's other repositories or unpublished work stay out of it.
-        await context.mentionUnavailable?.();
+        await context.mentionUnavailable?.(error.refusal);
         mentionProblem =
           "Refused: the merge request's checkout can't be changed for this comment here. Change nothing and make no more tool calls; answer in one short sentence that the change has to go on in the Slack thread.";
       } else

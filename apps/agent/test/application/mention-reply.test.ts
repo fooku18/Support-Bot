@@ -184,9 +184,13 @@ function setup(kind: Kind) {
         state.delivery = 'withheld';
       return one({ run_id: RUN, action });
     }
-    if (sql.includes('SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2')) {
+    // The fixed refusal a run recorded before its first step.
+    if (sql.includes('SELECT action FROM native_agents.actions WHERE run_id=$1 AND action = ANY')) {
       fail('marker');
-      return actions.has(params[1] as string) ? one() : none;
+      const rows = (params[1] as string[])
+        .filter((action) => actions.has(action))
+        .map((action) => ({ action }));
+      return { rows, rowCount: rows.length };
     }
     if (sql.includes('SELECT 1 FROM native_agents.deliveries WHERE run_id=$1'))
       return state.delivery ? one() : none;
@@ -374,7 +378,7 @@ it.each(['answer', 'notice', 'refusal'] as const)(
         arrange: (h) => void h.state.failing.add('merge_request'),
       },
       {
-        name: kind === 'refusal' ? 'publication read' : 'unavailable marker read',
+        name: kind === 'refusal' ? 'publication read' : 'refusal marker read',
         arrange: (h) => void h.state.failing.add(kind === 'refusal' ? 'publications' : 'marker'),
       },
       { name: 'runtime not_run', arrange: (h) => void h.state.runtime.push('not_run') },
@@ -468,4 +472,51 @@ it("sends a mention run's answer without reading the Slack footer's markers", as
   expect(h.claimed()).toBe(true);
   expect(h.state.delivery).toBe('delivered');
   expect(h.state.failing.has('footer')).toBe(true);
+});
+
+it.each([
+  ['gitlab-mention-workspace-access', 'workspace_access', 'refused_access'],
+  ['gitlab-mention-access', 'access', 'refused_access'],
+  ['gitlab-mention-unavailable', 'unavailable', 'failed'],
+] as const)(
+  'sends the fixed refusal a run recorded before its first step (%s) in place of its answer, once',
+  async (marker, refusal, outcome) => {
+    for (const kind of ['answer', 'notice'] as const) {
+      const h = start(kind);
+      h.actions.add(marker);
+      await h.recover();
+      expect(h.replies, kind).toEqual([`refusal:${refusal}`]);
+      expect(h.claimed(), kind).toBe(true);
+      expect(h.state.mention, kind).toBe(outcome);
+      // A restart and a later pass send nothing more.
+      await h.recover();
+      await h.pass();
+      expect(h.replyToRun, kind).toHaveBeenCalledOnce();
+      await h.agent.close();
+    }
+  },
+);
+
+it('sends the fixed access refusal again after a send that never reached GitLab, and settles once', async () => {
+  const h = start('answer');
+  h.actions.add('gitlab-mention-workspace-access');
+  h.state.runtime.push('not_run');
+  await h.recover();
+  expect(h.replies).toEqual([]);
+  expect(h.unsent()).toEqual(['gitlab-reply-unsent:1']);
+  expect(h.state.mention).toBe('admitted');
+  await h.pass();
+  expect(h.replies).toEqual(['refusal:workspace_access']);
+  expect(h.state.mention).toBe('refused_access');
+  await h.pass();
+  expect(h.replies).toEqual(['refusal:workspace_access']);
+});
+
+it('prefers an access refusal over `unavailable` when a resumed run recorded both', async () => {
+  const h = start('answer');
+  h.actions.add('gitlab-mention-unavailable');
+  h.actions.add('gitlab-mention-access');
+  await h.recover();
+  expect(h.replies).toEqual(['refusal:access']);
+  expect(h.state.mention).toBe('refused_access');
 });

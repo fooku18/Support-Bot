@@ -16,8 +16,11 @@
  *   assignment with the same token user is left to that assignment's pass);
  * - an author below the Developer role, or without an active membership of
  *   their own, gets the fixed access refusal;
- * - a thread whose workspace holds another project's repository gets the
- *   fixed unavailable refusal: the role holds for this project only;
+ * - an author below the Developer role on another project the thread's
+ *   workspace holds (a checkout or a git dependency; the run's sandbox holds
+ *   every repository of the thread) gets the fixed workspace access refusal;
+ *   a workspace whose records can't be read, or name another GitLab host,
+ *   gets the fixed unavailable refusal;
  * - otherwise the mention is queued, then a run is admitted in the merge
  *   request's thread, as its original requester, with the comment as its
  *   run-scoped approval. A busy thread keeps it queued: later passes admit it
@@ -33,7 +36,9 @@
 import type { Pool } from 'pg';
 import { parseTaskKey } from '../../contracts/task-key.js';
 import {
+  firstProjectWithoutAccess,
   MENTION_MIN_ACCESS,
+  mentionAccessLevel,
   mentionPrompt,
   mentionsUser,
   noteIdFromTodoUrl,
@@ -43,10 +48,7 @@ import {
 import type { StageLogger } from '../../infrastructure/logger.js';
 import { readPlanConfirmation } from '../../domain/sandbox/plan.js';
 import { CheckoutError } from '../../domain/publication/checkouts.js';
-import {
-  GitlabNotSentError,
-  holdsOtherProjects,
-} from '../../domain/publication/publish-project.js';
+import { GitlabNotSentError, workspaceProjects } from '../../domain/publication/publish-project.js';
 import { workspacePaths } from '../../domain/sandbox/workspace-paths.js';
 import {
   closeQueuedMention,
@@ -598,13 +600,13 @@ export class GitlabMentions {
       );
       return;
     }
-    const refuse = async (outcome: MentionOutcome, refusal: MentionRefusal) => {
+    const refuse = async (outcome: MentionOutcome, refusal: MentionRefusal, reason?: string) => {
       // Recorded first: a restart after it marks the To-Do done and replies no more.
       if (!(await record(outcome))) return;
       await this.reply(assignment, todo, discussionId, refusal);
       await this.done(assignment, todo);
       this.options.log.info(
-        `gitlab mention refused todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} outcome=${outcome}`,
+        `gitlab mention refused todo=${todo.id} mr=${todo.projectId}!${todo.mrIid} outcome=${outcome}${reason ? ` reason=${reason}` : ''}`,
       );
     };
     const row = await readMergeRequest(hooks.db, {
@@ -638,11 +640,18 @@ export class GitlabMentions {
     if (mr.state !== 'opened') return refuse('refused_scope', 'scope');
     if ((await this.access(assignment, todo.projectId, note.author.id)) < MENTION_MIN_ACCESS)
       return refuse('refused_access', 'access');
-    // The author's role holds for this project only, and the run's sandbox
-    // holds every repository of the thread: one with another project's is
-    // refused before any run (the run checks again before its first step).
-    if (this.holdsOtherProjects(row.taskKey, todo.projectId))
-      return refuse('failed', 'unavailable');
+    // The run's sandbox holds every repository of the thread: the author
+    // needs the role on each other project it holds too (the run checks
+    // them all again before its first step). A failed read throws: the
+    // To-Do stays pending.
+    const others = this.otherProjects(row.taskKey, assignment.host, todo.projectId);
+    if (others === null) return refuse('failed', 'unavailable', 'workspace_unreadable');
+    if (
+      (await firstProjectWithoutAccess(others, note.author.id, (projectId) =>
+        this.member(assignment, projectId, note.author.id),
+      )) !== null
+    )
+      return refuse('refused_access', 'workspace_access', 'workspace_access');
     const mention: GitlabMention = {
       host: assignment.host,
       projectId: todo.projectId,
@@ -796,15 +805,19 @@ export class GitlabMentions {
     );
   }
 
-  /** Whether the thread's workspace holds another project's repository; unreadable records do too. */
-  private holdsOtherProjects(taskKey: string, projectId: number): boolean {
+  /**
+   * The projects other than `projectId` the thread's workspace holds a
+   * repository of (`workspaceProjects`), or null when its records can't be
+   * read or name another GitLab host than `host`.
+   */
+  private otherProjects(taskKey: string, host: string, projectId: number): number[] | null {
     try {
-      return holdsOtherProjects(
+      return workspaceProjects(
         workspacePaths(this.options.storageDir, digest(taskKey)),
-        projectId,
-      );
+        host,
+      ).filter((id) => id !== projectId);
     } catch (error) {
-      if (error instanceof CheckoutError) return true;
+      if (error instanceof CheckoutError) return null;
       throw error;
     }
   }
@@ -815,30 +828,14 @@ export class GitlabMentions {
     );
   }
 
-  /**
-   * The author's access level in the project (inherited too); 0 unless the
-   * answer is the author's own membership of an `active` account (GitLab also
-   * answers `blocked`, `ldap_blocked` and others) and, where GitLab answers a
-   * `membership_state` (EE: `awaiting` until approved), an `active` membership.
-   */
+  /** The author's membership of the project (`get_project_member`, inherited roles too). */
+  private member(assignment: Assignment, projectId: number, userId: number) {
+    return this.call(assignment, 'get_project_member', { project: projectId, user_id: userId });
+  }
+
+  /** The author's access level in the project (`mentionAccessLevel`). */
   private async access(assignment: Assignment, projectId: number, userId: number) {
-    const result = await this.call(assignment, 'get_project_member', {
-      project: projectId,
-      user_id: userId,
-    });
-    if (!result.ok && result.errorCategory === 'not_found') return 0;
-    const data = ok(result, 'the membership could not be read') as {
-      id?: unknown;
-      access_level?: unknown;
-      state?: unknown;
-      membership_state?: unknown;
-    };
-    return data.id === userId &&
-      data.state === 'active' &&
-      (data.membership_state === undefined || data.membership_state === 'active') &&
-      typeof data.access_level === 'number'
-      ? data.access_level
-      : 0;
+    return mentionAccessLevel(await this.member(assignment, projectId, userId), userId);
   }
 
   private async reply(

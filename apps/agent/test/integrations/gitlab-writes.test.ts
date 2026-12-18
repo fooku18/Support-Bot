@@ -20,6 +20,7 @@ import {
   MAX_REPLY_BODY,
   MENTION_REFUSALS,
   mergeRequestTitle,
+  QUICK_ACTION_LINE,
   validateGitlabOperation,
   withoutDraftPrefix,
 } from '../../src/integrations/gitlab/gitlab-operations.js';
@@ -1165,6 +1166,16 @@ describe('the operations of GitLab mentions (contract v13)', () => {
       endpoint: `projects/4242/merge_requests/3/discussions/${DISCUSSION}/notes`,
       body: { kind: 'json', value: { body: MENTION_REFUSALS.scope } },
     });
+    expect(buildGitlabRequest(reply({ refusal: 'workspace_access' }))).toMatchObject({
+      body: { kind: 'json', value: { body: MENTION_REFUSALS.workspace_access } },
+    });
+  });
+
+  it('keeps every fixed refusal free of names, repositories and quick actions', () => {
+    for (const text of Object.values(MENTION_REFUSALS)) {
+      expect(text).not.toMatch(/@|\/|!\d|https?:/);
+      expect(QUICK_ACTION_LINE.test(text)).toBe(false);
+    }
   });
 
   it("sends a run's reply only with the runtime's check of the merge request", () => {

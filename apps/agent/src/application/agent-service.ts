@@ -273,8 +273,22 @@ const FOLLOWUP_ENDING_REFUSALS = new Set(['origin_revoked', 'authorization_revok
 /** Appended to a watch's report that withdrew its fix run's question. */
 const FIX_QUESTION_WITHDRAWN =
   "The fix run's open question is withdrawn; a new request in this thread starts fresh.";
-/** A mention run's checkout held unpublished changes: its reply is the fixed `unavailable` refusal. */
-const MENTION_UNAVAILABLE = 'gitlab-mention-unavailable';
+/**
+ * A mention run refused before its first step (`MentionUnavailable`): the
+ * durable marker of its fixed reply, whatever its model says. An access
+ * refusal wins over `unavailable` when a resumed run recorded both.
+ */
+const MENTION_REFUSAL_MARKERS = {
+  workspace_access: 'gitlab-mention-workspace-access',
+  access: 'gitlab-mention-access',
+  unavailable: 'gitlab-mention-unavailable',
+} as const satisfies Partial<Record<MentionRefusal, string>>;
+type MentionRunRefusal = keyof typeof MENTION_REFUSAL_MARKERS;
+/** The refusals that settle a mention as `refused_access`. */
+const MENTION_ACCESS_REFUSALS: ReadonlySet<MentionRefusal> = new Set([
+  'access',
+  'workspace_access',
+]);
 const FIX_BUSY = new Set([
   'task_busy',
   'native_capacity',
@@ -1116,13 +1130,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                     projectId: mention.projectId,
                     mrIid: mention.mrIid,
                     targetBranch: mention.targetBranch,
+                    userId: mention.userId,
                   },
                   // Durable before any step: the reply is the fixed refusal.
-                  mentionUnavailable: async () => {
+                  mentionUnavailable: async (refusal: MentionRunRefusal) => {
                     await recordAction(
                       options.pool,
                       r.run_id,
-                      MENTION_UNAVAILABLE,
+                      MENTION_REFUSAL_MARKERS[refusal],
                       r.accepted.userId,
                     );
                   },
@@ -4360,9 +4375,11 @@ export function createNativeAgentService(options: NativeAgentOptions) {
    * run (`gitlab-reply:<note>`), taken after every read and check,
    * immediately before the dispatch. An answer or notice goes only while
    * the merge request is still this thread's open task merge request of the
-   * same assignment (otherwise its fixed refusal follows at once); a checkout
-   * that held unpublished Slack work turns it into the `unavailable`
-   * refusal, whatever the run said. The fixed refusal (`refusal`) names the
+   * same assignment (otherwise its fixed refusal follows at once); a run
+   * refused before its first step (its author's access, or a checkout that
+   * held unpublished Slack work) turns it, and any other refusal, into that
+   * run's fixed refusal (`MENTION_REFUSAL_MARKERS`), whatever the run said;
+   * an access refusal settles the mention as `refused_access`. The fixed refusal (`refusal`) names the
    * run's commit on such a merge request, and its claim withholds a retained
    * answer, so the thread's later mentions don't wait on it. A reply that
    * never reached GitLab gives the claim back: a later pass sends it again,
@@ -4393,35 +4410,26 @@ export function createNativeAgentService(options: NativeAgentOptions) {
             ? tracked
             : undefined;
         let body: { body: string } | { refusal: MentionRefusal };
+        if ('text' in reply && !current)
+          throw new GitlabNotSentError(
+            "the merge request is no longer this thread's open task merge request",
+            true,
+          );
+        // Refused before its first step: that fixed refusal, whatever the run said.
+        const marked = await mentionRunRefusal(r.run_id);
         if ('text' in reply) {
-          if (!current)
-            throw new GitlabNotSentError(
-              "the merge request is no longer this thread's open task merge request",
-              true,
-            );
-          // Its checkout held unpublished Slack work: the fixed refusal.
-          const unavailable = !!(
-            await options.pool.query(
-              'SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action=$2',
-              [r.run_id, MENTION_UNAVAILABLE],
-            )
-          ).rowCount;
-          body = unavailable ? { refusal: 'unavailable' } : { body: gitlabReplyText(reply.text) };
-          prepared.refused = unavailable ? 'unavailable' : undefined;
+          body = marked ? { refusal: marked } : { body: gitlabReplyText(reply.text) };
+          prepared.refused = marked ?? undefined;
         } else {
+          const refused = marked ?? reply.refusal;
           // The run pushed to this merge request already: the refusal names
           // its commit, through the guarded reply of an open task merge
           // request. The run's answer stays withheld.
           const text =
             current &&
-            mentionRefusalReply(
-              reply.refusal,
-              r.run_id,
-              current.mrUrl,
-              await publicationReceipts(r),
-            );
-          body = text ? { body: text } : { refusal: reply.refusal };
-          prepared.refused = reply.refusal;
+            mentionRefusalReply(refused, r.run_id, current.mrUrl, await publicationReceipts(r));
+          body = text ? { body: text } : { refusal: refused };
+          prepared.refused = refused;
         }
         prepared.current = current;
         return () => mentions.replyToRun(r.task_key, mention, body);
@@ -4435,12 +4443,32 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     options.log.info(
       `native mention reply run_id=${r.run_id} note=${noteId}${refused ? ` refusal=${refused}` : ''}`,
     );
-    await settleMention(options.pool, r.run_id, refused ? 'failed' : 'done').catch(
-      (error: unknown) =>
-        options.log.warn(`gitlab mention not settled run_id=${r.run_id} reason=${reason(error)}`),
+    await settleMention(
+      options.pool,
+      r.run_id,
+      refused === undefined
+        ? 'done'
+        : MENTION_ACCESS_REFUSALS.has(refused)
+          ? 'refused_access'
+          : 'failed',
+    ).catch((error: unknown) =>
+      options.log.warn(`gitlab mention not settled run_id=${r.run_id} reason=${reason(error)}`),
     );
     if (current) await mentionReplied(r, mention, current);
     return noteId;
+  }
+  /** The fixed refusal a mention run recorded before its first step (`MENTION_REFUSAL_MARKERS`), or null. */
+  async function mentionRunRefusal(runId: string): Promise<MentionRunRefusal | null> {
+    const found = await options.pool.query<{ action: string }>(
+      'SELECT action FROM native_agents.actions WHERE run_id=$1 AND action = ANY($2::text[])',
+      [runId, Object.values(MENTION_REFUSAL_MARKERS)],
+    );
+    const actions = new Set(found.rows.map((row) => row.action));
+    return (
+      (Object.keys(MENTION_REFUSAL_MARKERS) as MentionRunRefusal[]).find((refusal) =>
+        actions.has(MENTION_REFUSAL_MARKERS[refusal]),
+      ) ?? null
+    );
   }
   /**
    * The merge request's status line once GitLab confirmed a mention run's

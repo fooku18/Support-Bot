@@ -1647,13 +1647,21 @@ this helper` to colleagues is no request to the bot. The comment must hold
   (`refused_access`); so does a membership GitLab doesn't answer as the
   author's own account in the `active` state (`blocked`, `ldap_blocked`
   and the like) or, where GitLab answers a `membership_state` (GitLab EE),
-  one that is not `active` (`awaiting` approval, for example). The author's role holds for the merge request's
-  project only, while a run's sandbox holds every repository of the
-  thread: a thread whose workspace holds a checkout or git dependency of
-  another project (or records that can't be read) gets the fixed
-  unavailable refusal (`failed`) before any run, and the run checks again
-  before its first step. Refusals are fixed texts of the tool runtime,
-  never model output.
+  one that is not `active` (`awaiting` approval, for example), and a
+  membership read GitLab answers `404` or `403`. A run's sandbox holds
+  every repository of the thread, so the author needs the same role on
+  every other project the thread's workspace holds, as a checkout or a git
+  dependency: they are read one after another (each project once, the
+  first denial ends it), and a denial on any of them gets the fixed
+  workspace access refusal (`refused_access`), which names no repository.
+  A thread with only the merge request's project costs no further read.
+  Workspace records that can't be read, or that name another GitLab host or
+  a project ID that is not positive, get the fixed unavailable refusal
+  (`failed`), and no membership is read. A membership read GitLab doesn't
+  answer (a timeout, a rate limit, a `5xx`) records nothing: the To-Do
+  stays pending for the next pass, and access is never granted on it.
+  The run checks again before its first step (see below). Refusals are
+  fixed texts of the tool runtime, never model output.
 - **The run.** Otherwise the mention is recorded `queued`, then the agent
   admits a coding run in the merge request's Slack thread as the request's
   original requester, with that requester's current authority: an authority
@@ -1698,6 +1706,19 @@ this helper` to colleagues is no request to the bot. The comment must hold
 
 <!-- coderabbit-ai-generated-section:v1:3b218bea005e88438307689f73921a642afe4d4218d776af3513c6941d4add85 -->
 
+- **Access at the run's start.** Before it reads the merge request or
+  touches a checkout, the run lists the workspace's projects again and
+  reads the author's membership of each, the merge request's project first
+  (a single-project thread: one read). A role withdrawn, or a project added
+  to the thread, since admission is caught here: the run reads no checkout,
+  no repository rules and no acceptance evidence, publishes nothing, and
+  replies with the fixed access refusal (on the merge request's project) or
+  workspace access refusal (on another project), settled `refused_access`.
+  Workspace records it can't check, or a membership read GitLab doesn't
+  answer, give the fixed unavailable refusal (`failed`). The refusal is
+  recorded as a durable action of the run (one per kind) before any step,
+  so its reply is that fixed text whatever the model says, also after a
+  restart or a reply retry, and it is sent at most once.
 - **Resume or rehydrate.** An existing checkout is trusted only against its
   last confirmed publication of this merge request: a journal entry in the
   `completed` state whose commit is the remote head it pushed. A failed or

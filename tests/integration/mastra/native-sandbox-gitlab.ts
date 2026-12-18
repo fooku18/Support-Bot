@@ -268,6 +268,11 @@ export interface FakeControl {
     body: string;
     author: { id: number; username: string };
   };
+  /**
+   * The commenting developer's access level on one project from now on
+   * (default 30, Developer, on each); 0: not a member (404).
+   */
+  developerAccess?: { projectId: number; level: number };
   /** Adds or changes a merge request's pipeline (CI); `sha` defaults to its current head. */
   pipeline?: {
     projectId: number;
@@ -320,7 +325,11 @@ export interface FakeState {
   todos: Array<{ id: number; noteId: number; state: 'pending' | 'done' }>;
 }
 
-/** Project members of the fake besides the token's user: the commenting developer. */
+/**
+ * Project members of the fake besides the token's user: the commenting
+ * developer, a Developer on each project unless the control route says
+ * otherwise.
+ */
 export const GITLAB_DEVELOPER = { id: 79, username: 't3-developer', name: 'T3 Developer' } as const;
 
 const json = (res: ServerResponse, status: number, body: unknown): void => {
@@ -366,6 +375,8 @@ export function serveGitlab(options: {
   const control: { hang?: string; refuse?: string; release: '19.6' | '19.7' } = {
     release: '19.7',
   };
+  /** The commenting developer's access level per project (default 30). */
+  const developerAccess = new Map<number, number>();
   const projectOf = (segment: string): Project | undefined => {
     const reference = decodeURIComponent(segment);
     return PROJECTS.find((p) => String(p.id) === reference || p.path === reference);
@@ -563,11 +574,13 @@ export function serveGitlab(options: {
     if (method === 'GET' && member) {
       entry.operation = 'get_project_member';
       const user = [GITLAB_USER, GITLAB_DEVELOPER].find((u) => u.id === Number(member[1]));
-      return user
+      const level =
+        user === GITLAB_DEVELOPER ? (developerAccess.get(project.id) ?? 30) : user ? 30 : 0;
+      return user && level > 0
         ? json(res, 200, {
             id: user.id,
             username: user.username,
-            access_level: 30,
+            access_level: level,
             state: 'active',
           })
         : json(res, 404, { message: '404 Not found' });
@@ -902,6 +915,8 @@ export function serveGitlab(options: {
         if (change.hang) control.hang = change.hang;
         if (change.refuse) control.refuse = change.refuse;
         if (change.release) control.release = change.release;
+        if (change.developerAccess)
+          developerAccess.set(change.developerAccess.projectId, change.developerAccess.level);
         if (change.mention) {
           const { projectId, iid, todoId, noteId, discussionId, body, author } = change.mention;
           notes.push({ projectId, iid, discussionId, id: noteId, body, author });

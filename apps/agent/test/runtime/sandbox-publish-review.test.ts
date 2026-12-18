@@ -216,13 +216,16 @@ describe('the independent review (CODING_REVIEW=advise)', () => {
     await t.call('publish', publish);
     const mr = t.gl.mrs[0]!;
     mr.sha = t.head()!;
-    // A GitLab comment's run on it, reviewed before its push.
+    // A GitLab comment's run on it, reviewed before its push; its author is a Developer.
+    t.gl.answers.set('get_project_member', (validated) =>
+      t.gl.mrAnswer(validated, { id: 7, state: 'active', access_level: 30 }),
+    );
     await t.nextRun({
       request:
         'A GitLab comment asks you to change the task merge request.\n\nThe comment you answer:\n```text\nMENTION_REQUEST_SENTINEL export fixed as 1, not true.\n```',
       deadlineAt: Date.now() + 600_000,
       review: { model: () => model.binding, outputTokens: 256 },
-      mention: { projectId: 4242, mrIid: mr.iid, targetBranch: mr.target_branch },
+      mention: { projectId: 4242, mrIid: mr.iid, targetBranch: mr.target_branch, userId: 7 },
     });
     await t.call('mastra_workspace_write_file', {
       path: `${SLUG}/src/util.js`,
