@@ -706,7 +706,8 @@ it('stays ready on a failed renewal while its token is valid', async () =>
     skip(39);
     expect(await call({ query: 'SELECT 1' })).toMatchObject({ status: 'completed' });
     expect(tokenRequests(dummy)).toBe(before + 1);
-    skip(30);
+    // Also past the 40 seconds if the runtime took the first answer only after the skip.
+    skip(45);
     expect(await catalog()).toMatchObject({ ready: true });
     await vi.waitFor(() => expect(tokenRequests(dummy)).toBe(before + 2));
     expect((await detail()).status).toMatchObject({ ready: true, detail: null });

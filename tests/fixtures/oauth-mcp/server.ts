@@ -206,6 +206,8 @@ export function createOauthMcp(
       entry.tool = message.params.name;
       entry.confirmed = Object.hasOwn(message.params.arguments ?? {}, 'confirmed');
     }
+    // Read together with the log entry above: a test changes it once it sees the call.
+    const { callDelayMs } = controls;
     if (!tokens[index] || tokens[index].expiresAt <= Date.now()) {
       await delay(controls.refusalDelayMs);
       const metadata = `${origin}/.well-known/oauth-protected-resource`;
@@ -226,7 +228,7 @@ export function createOauthMcp(
       return { tools: tools() };
     });
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-      await delay(controls.callDelayMs);
+      await delay(callDelayMs);
       const args = params.arguments ?? {};
       const result =
         params.name === 'execute_query'
@@ -249,10 +251,13 @@ export function createOauthMcp(
       const path = new URL(req.url ?? '/', origin).pathname;
       const entry: OauthMcpLogEntry = { method: req.method ?? '', path, status: 0 };
       log.push(entry);
-      res.once('close', () => {
-        entry.status = res.statusCode;
-        onRequest(entry);
-      });
+      // Set before the answer leaves, so a client that has it also finds its status here.
+      const writeHead = res.writeHead.bind(res) as (...args: unknown[]) => ServerResponse;
+      res.writeHead = (status: number, ...rest: unknown[]) => {
+        entry.status = status;
+        return writeHead(status, ...rest);
+      };
+      res.once('close', () => onRequest(entry));
       try {
         if (path === TOKEN_PATH) await issue(req, res, entry);
         else if (path === MCP_PATH) await mcp(req, res, entry);

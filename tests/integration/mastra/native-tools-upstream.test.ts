@@ -31,7 +31,12 @@ const credentials: ToolCredentials = {
 async function upstream() {
   const records: UpstreamRecord[] = [];
   const server = http.createServer(
-    (req, res) => void createUpstreamHandler(credentials, (r) => records.push(r))(req, res),
+    (req, res) =>
+      void createUpstreamHandler(credentials, (r) => {
+        // A check reads the log right after the answer, so the entry must come first.
+        expect(res.headersSent).toBe(false);
+        records.push(r);
+      })(req, res),
   );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;

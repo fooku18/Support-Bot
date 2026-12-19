@@ -195,8 +195,13 @@ await check('parallel calls renew the token once and a call outlives its token',
 });
 
 await check('a revoked token is replaced and its call is not replayed', async () => {
-  // Past half its life this call renews the token; the next renewal waits 15 seconds.
-  await query({ query: 'SELECT 1' });
+  // Past half its life the token is renewed in the background; the next renewal waits 15
+  // seconds. The revocation must not overtake this one, so wait until a call uses it.
+  const { token } = (await tokenRequests()).at(-1)!;
+  await until('a call with the renewed token', 10, async () => {
+    assert.equal((await query({ query: 'SELECT 1' })).ok, true);
+    return (await toolCalls()).at(-1)!.token === token! + 1;
+  });
   const renewed = Date.now();
   const before = (await toolCalls()).length;
   await dummy({ revokeTokens: true });
