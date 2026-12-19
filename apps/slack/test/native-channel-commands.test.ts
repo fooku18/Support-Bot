@@ -2225,7 +2225,7 @@ describe('the bot joining a channel', () => {
     expect(t.ack).toHaveBeenCalledTimes(2);
     expect(t.postMessage).toHaveBeenCalledOnce();
     expect((t.postMessage.mock.calls[0]![0] as { text: string }).text).toContain(
-      'assigned in the channel settings.',
+      'A new channel starts with every tool this workspace has connected. Add or remove tools in the channel settings.',
     );
   });
 

@@ -1761,6 +1761,19 @@ export class AdminStore {
     });
   }
 
+  async assignDefaultTools(actor: string, teamId: string, channelId: string): Promise<void> {
+    const oldestFirst = (await this.listToolInstances(teamId))
+      .filter((instance) => instance.status === 'enabled')
+      .sort((a, b) => a.createdAt - b.createdAt);
+    const change: Partial<Record<ToolKind, string>> = {};
+    for (const instance of oldestFirst) change[instance.kind] ??= instance.id;
+    const servers = (await this.mcp.enabled()) ? await this.mcp.list(teamId) : [];
+    await this.setChannelTools(actor, teamId, channelId, change, {
+      ids: servers.map((server) => server.id),
+      fingerprint: (await this.mcp.assignmentView(teamId, channelId)).fingerprint,
+    });
+  }
+
   async saveChannelForm(
     actor: string,
     teamId: string,
