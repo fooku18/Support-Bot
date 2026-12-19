@@ -86,6 +86,10 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    channel from then on and posts one welcome message that mentions the
    inviter and, with `ADMIN_PUBLIC_URL` set, links to the channel's page. The audit log records
    `channel.enable` by `slack:<team>/<inviter>`.
+
+   A channel that is turned on for the first time, by an invitation or by
+   the switch below, starts with the workspace's [default tools](#default-tools).
+
 2. A channel shared beyond the workspace (Slack Connect or across an
    organization) is never turned on or off by an invitation. If it is off,
    the bot says so in the channel, and an administrator turns it on under
@@ -93,7 +97,8 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    the list is older than the invitation). The same switch turns any
    channel off or back on. Switching a channel off keeps the bot in it, so
    only an invitation after the bot was removed turns a channel that is not
-   shared on again.
+   shared on again. A shared channel gets no default tools: people outside
+   the workspace are in it, so an administrator ticks its tools.
 3. Open the channel. Its page has four tabs under one header with the
    channel's name, **Turn off** or **Turn on**, and a sentence that reads
    back what the channel does. Each tab saves only its own fields with its
@@ -105,8 +110,10 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    - **Tools**: **What the assistant can use** (tick a connection per kind
      and the MCP servers it needs; a kind with several connections offers a
      list; kinds without a connection are not listed). Connections are
-     created on the workspace's **Connections** page. Without tools the bot
-     answers from the thread and its instructions only.
+     created on the workspace's **Connections** page. A new channel has
+     its [default tools](#default-tools) ticked; untick what it should not
+     use. Without tools the bot answers from the thread and its instructions
+     only.
    - **Webhooks**: the channel's webhooks (see
      [Channel webhooks](#channel-webhooks)).
    - **Schedules**: the channel's schedules (see
@@ -117,6 +124,27 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    the other tab does not block a Save. Only the tools you changed are
    written, so a tool someone assigned meanwhile stays.
 5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection.
+
+### Default tools
+
+A channel that has no saved settings yet gets its tools when it is turned on:
+for every tool kind the workspace's oldest enabled connection, and every
+remote MCP server of the workspace while remote MCP servers are switched on
+(the first 16 by slug). GitLab is one of the kinds, so such a channel can also
+ask for code changes. The audit log records `tool.assignments` by whoever
+turned the channel on, right after `channel.enable`.
+
+- The defaults are written once. A channel with saved settings keeps exactly
+  its tools when it is switched off and on or the bot is invited again, so a
+  tool someone removed stays removed. **Reset channel** deletes the saved
+  settings; turning the channel on afterwards assigns the defaults again.
+- A connection or MCP server added later reaches the channels turned on
+  after it. Existing channels get it when someone ticks it on their
+  **Tools** tab.
+- A channel shared beyond the workspace gets no default tools.
+- If the defaults cannot be assigned (for example the MCP servers exceed a
+  channel's schema limit), the channel is turned on without tools and the
+  settings service logs `default tools not assigned`.
 
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that

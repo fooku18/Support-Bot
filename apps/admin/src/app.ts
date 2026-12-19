@@ -337,6 +337,19 @@ export function createApp(deps: AppDeps): AdminApp {
     return url.toString();
   };
 
+  const assignDefaultTools = async (
+    actor: string,
+    teamId: string,
+    channelId: string,
+  ): Promise<void> => {
+    try {
+      await store.assignDefaultTools(actor, teamId, channelId);
+    } catch (error) {
+      if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
+      log(`default tools not assigned channel=${channelId} reason=${error.message}`);
+    }
+  };
+
   /** Enable (verified against Slack) or disable one channel. */
   const setChannel = async (
     actor: string,
@@ -369,6 +382,7 @@ export function createApp(deps: AppDeps): AdminApp {
       botMember: live.botMember,
       enabled: true,
     });
+    if (stored === null && !live.shared) await assignDefaultTools(actor, teamId, channelId);
   };
 
   const channelJoined = async (
@@ -386,19 +400,18 @@ export function createApp(deps: AppDeps): AdminApp {
     if (token === null) return { outcome: 'ignored' };
     const live = await slack.channel(token, channelId);
     if (live === null || !live.botMember) return { outcome: 'ignored' };
-    if (live.shared)
-      return { outcome: (await store.channel(teamId, channelId))?.enabled ? 'ignored' : 'shared' };
-    await store.setChannel(
-      `slack:${teamId}/${inviter === undefined ? 'unknown' : String(inviter)}`,
-      {
-        teamId,
-        channelId,
-        name: live.name,
-        isPrivate: live.isPrivate,
-        botMember: true,
-        enabled: true,
-      },
-    );
+    const stored = await store.channel(teamId, channelId);
+    if (live.shared) return { outcome: stored?.enabled ? 'ignored' : 'shared' };
+    const actor = `slack:${teamId}/${inviter === undefined ? 'unknown' : String(inviter)}`;
+    await store.setChannel(actor, {
+      teamId,
+      channelId,
+      name: live.name,
+      isPrivate: live.isPrivate,
+      botMember: true,
+      enabled: true,
+    });
+    if (stored === null) await assignDefaultTools(actor, teamId, channelId);
     directory.forget(teamId);
     return {
       outcome: 'enabled',

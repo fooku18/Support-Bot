@@ -10,7 +10,7 @@ import type { AdminConfig } from '../src/config.js';
 import type { McpServerConfig } from '../src/generated/mcp-servers.js';
 import { ATLASSIAN_READ_OPERATIONS, TOOL_KINDS } from '../src/generated/tool-kinds.js';
 import { SlackApi } from '../src/slack.js';
-import { AdminStore } from '../src/store.js';
+import { AdminStore, StoreError } from '../src/store.js';
 import { fakeOidc } from './helpers/fake-oidc.js';
 
 const ADAPTER = 'a'.repeat(32);
@@ -4293,6 +4293,56 @@ describe('admin app', () => {
         outcome: 'ignored',
       });
       expect(await store.channel('T0TEAM1', 'C0OTHER')).toBeNull();
+    });
+
+    it('assigns the default tools on a first enable, by invitation or in the settings', async () => {
+      await pair();
+      const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'webSearch',
+        label: 'Web search',
+      });
+      await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+        { kind: 'webSearch', instanceId: instance.id },
+      ]);
+      expect(await store.listAudit(10)).toContainEqual(
+        expect.objectContaining({
+          actor: 'slack:T0TEAM1/U0ALICE',
+          action: 'tool.assignments',
+          target: 'T0TEAM1/C0GENERAL',
+        }),
+      );
+      slack.memberChannels.add('C0OTHER');
+      await api('/installations/T0TEAM1/channels/C0OTHER', 'PUT', { enabled: true });
+      expect(await store.listChannelTools('T0TEAM1', 'C0OTHER')).toMatchObject([
+        { kind: 'webSearch', instanceId: instance.id },
+      ]);
+    });
+
+    it('keeps the tools of a saved channel and gives a shared channel no default tools', async () => {
+      await pair();
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      await store.createToolInstance('test', 'T0TEAM1', { kind: 'webSearch', label: 'Web search' });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+      await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+      await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+      expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toEqual([]);
+      slack.memberChannels.add('C0SHARED');
+      await api('/installations/T0TEAM1/channels/C0SHARED', 'PUT', { enabled: true });
+      expect((await store.channel('T0TEAM1', 'C0SHARED'))?.enabled).toBe(true);
+      expect(await store.listChannelTools('T0TEAM1', 'C0SHARED')).toEqual([]);
+    });
+
+    it('turns the channel on when the default tools cannot be assigned', async () => {
+      await pair();
+      vi.spyOn(store, 'assignDefaultTools').mockRejectedValueOnce(
+        new StoreError('channel exceeds 16 MCP servers', 409),
+      );
+      const response = await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await response.json()).toMatchObject({ outcome: 'enabled' });
+      expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
     });
 
     it('refuses malformed IDs and a missing internal token', async () => {

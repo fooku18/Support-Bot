@@ -41,8 +41,9 @@ container. The command prompts for the password.
 
 In the settings service, open **Workspaces → Add to Slack** and pair the
 workspace, then add each channel as described in
-[Add a channel](application-settings.md#add-a-channel). Assign optional tools
-only to channels that need them. See [authorization](authorization.md).
+[Add a channel](application-settings.md#add-a-channel). A channel starts with
+the workspace's [default tools](application-settings.md#default-tools); remove
+the ones it should not use. See [authorization](authorization.md).
 
 When changing app scopes, reinstall through **Add to Slack** in the
 settings service so it stores the updated installation token. Run one

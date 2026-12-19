@@ -628,6 +628,59 @@ describe('admin store channel form', () => {
       { kind: 'webSearch', instanceId: search },
     ]);
   });
+
+  it('assigns the default tools: the oldest enabled connection of each kind and every MCP server', async () => {
+    const store = await open();
+    const newer = await tool(store, 'webFetch', 'Newer');
+    const older = await tool(store, 'webFetch', 'Older');
+    await store.run('UPDATE tool_instances SET created_at = 1 WHERE id = ?', older);
+    const off = await tool(store, 'webSearch');
+    await store.updateToolInstance('test', off, { status: 'disabled' });
+    const code = await tool(store, 'codeMode');
+    await store.saveInstallation('test', {
+      teamId: 'T0OTHER',
+      teamName: 'Other',
+      botUserId: 'U0BOT',
+      botId: 'B0BOT',
+      botToken: 'xoxb-test',
+      scopes: '',
+    });
+    await store.createToolInstance('test', 'T0OTHER', { kind: 'webSearch', label: 'Other' });
+    const docs = await server(store, 'docs');
+    const wiki = await server(store, 'wiki');
+    const before = await snapshot(store);
+    await store.assignDefaultTools('slack:T0TEAM1/U0ALICE', team, channel);
+    expect(await snapshot(store)).toMatchObject({
+      version: before.version + 1,
+      audit: before.audit + 1,
+      tools: [
+        { kind: 'codeMode', instanceId: code },
+        { kind: 'webFetch', instanceId: older },
+      ],
+      mcp: [docs, wiki].sort(),
+    });
+    expect(newer).not.toBe(older);
+    expect((await store.listAudit(1))[0]).toMatchObject({
+      actor: 'slack:T0TEAM1/U0ALICE',
+      action: 'tool.assignments',
+      target: `${team}/${channel}`,
+    });
+  });
+
+  it('assigns no MCP server as a default tool while remote MCP servers are off, and writes nothing without connections', async () => {
+    const store = await open();
+    await server(store, 'docs');
+    await store.mcp.switch('test', false);
+    const before = await snapshot(store);
+    await store.assignDefaultTools('test', team, channel);
+    expect(await snapshot(store)).toEqual(before);
+    const search = await tool(store, 'webSearch');
+    await store.assignDefaultTools('test', team, channel);
+    expect(await snapshot(store)).toMatchObject({
+      tools: [{ kind: 'webSearch', instanceId: search }],
+      mcp: [],
+    });
+  });
 });
 
 describe('admin store accounts', () => {

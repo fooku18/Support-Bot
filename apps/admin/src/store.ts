@@ -71,6 +71,7 @@ import {
   type ToolKind,
   type ToolSettings,
 } from './generated/tool-kinds.js';
+import { MCP_CHANNEL_LIMIT } from './generated/mcp-servers.js';
 
 /**
  * The shared contract accepts `host:port` for GitLab, but the egress proxy
@@ -1758,6 +1759,21 @@ export class AdminStore {
         },
       );
       return { document, changed: true };
+    });
+  }
+
+  async assignDefaultTools(actor: string, teamId: string, channelId: string): Promise<void> {
+    await this.transaction(async () => {
+      const oldestFirst = (await this.listToolInstances(teamId))
+        .filter((instance) => instance.status === 'enabled')
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+      const change: Partial<Record<ToolKind, string>> = {};
+      for (const instance of oldestFirst) change[instance.kind] ??= instance.id;
+      const servers = (await this.mcp.enabled()) ? await this.mcp.list(teamId) : [];
+      await this.setChannelTools(actor, teamId, channelId, change, {
+        ids: servers.slice(0, MCP_CHANNEL_LIMIT).map((server) => server.id),
+        fingerprint: (await this.mcp.assignmentView(teamId, channelId)).fingerprint,
+      });
     });
   }
 
