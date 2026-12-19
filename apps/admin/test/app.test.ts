@@ -10,7 +10,7 @@ import type { AdminConfig } from '../src/config.js';
 import type { McpServerConfig } from '../src/generated/mcp-servers.js';
 import { ATLASSIAN_READ_OPERATIONS, TOOL_KINDS } from '../src/generated/tool-kinds.js';
 import { SlackApi } from '../src/slack.js';
-import { AdminStore, StoreError } from '../src/store.js';
+import { AdminStore } from '../src/store.js';
 import { fakeOidc } from './helpers/fake-oidc.js';
 
 const ADAPTER = 'a'.repeat(32);
@@ -4337,9 +4337,7 @@ describe('admin app', () => {
 
     it('turns the channel on when the default tools cannot be assigned', async () => {
       await pair();
-      vi.spyOn(store, 'assignDefaultTools').mockRejectedValueOnce(
-        new StoreError('channel exceeds 16 MCP servers', 409),
-      );
+      vi.spyOn(store, 'assignDefaultTools').mockRejectedValueOnce(new Error('store unavailable'));
       const response = await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
       expect(await response.json()).toMatchObject({ outcome: 'enabled' });
       expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);

@@ -345,8 +345,9 @@ export function createApp(deps: AppDeps): AdminApp {
     try {
       await store.assignDefaultTools(actor, teamId, channelId);
     } catch (error) {
-      if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
-      log(`default tools not assigned channel=${channelId} reason=${error.message}`);
+      log(
+        `default tools not assigned channel=${channelId} reason=${error instanceof Error ? error.message : 'error'}`,
+      );
     }
   };
 
