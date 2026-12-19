@@ -34,7 +34,7 @@ single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
 channels on and off and change channel tools, channel skills, channel settings and webhooks.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
-tool connections, MCP servers and which channels use them, the workspace skill library, the workspace defaults, trusted bot senders,
+tool connections, MCP servers, the assignment of MCP servers to channels, the workspace skill library, the workspace defaults, trusted bot senders,
 removing a workspace and resetting a saved channel stay with administrators; the
 settings service refuses those changes from members and guests with `403`.
 Bearer API tokens (which only administrators can create) act with administrator authority across all `/api/*` routes, including workspace skills.
