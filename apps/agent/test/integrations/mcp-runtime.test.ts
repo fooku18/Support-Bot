@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import contract from '../../../../tests/fixtures/mcp/n8n-org-chart/contract.json' with { type: 'json' };
 import { mcpDestinationPolicy } from '../../../egress/src/mcp-destination.js';
+import { confirmationRequired } from '../../../tool-runtime/src/mcp-confirmation.js';
 import { McpRuntime, partitionDiscovery } from '../../../tool-runtime/src/mcp-runtime.js';
 import { verifyMcpServer } from '../../src/application/bindings/mcp.js';
 import { mcpCatalogHash } from '../../src/integrations/mcp/mcp-client.js';
@@ -25,7 +26,11 @@ const base: McpServerConfig = {
   allowed: [],
   denied: [],
 };
-function fixture(onReport?: () => void) {
+const TODAY = { day: '2026-12-30', resetsAt: '2026-12-31T00:00:00Z' };
+function fixture(
+  onReport?: () => void,
+  answer?: (name: string, args: Record<string, unknown>) => unknown,
+) {
   let config: McpServerConfig = { ...base },
     enabled = false,
     ready = false,
@@ -38,9 +43,15 @@ function fixture(onReport?: () => void) {
       inputSchema: { type: 'object' },
     },
   ];
-  const peer = fakeDatadog({ tools: upstream, pageSize: 10 });
+  const peer = fakeDatadog({ tools: upstream, pageSize: 10, ...(answer && { call: answer }) });
   const reports: McpServerStatus[] = [];
   let releases = 0;
+  /** What the settings service answers to a reservation, and every request about one. */
+  const counts = {
+    reserve: async (): Promise<unknown> => ({ refused: null, ...TODAY }),
+    release: async (): Promise<unknown> => ({ ok: true }),
+    seen: [] as { path: string; body: unknown }[],
+  };
   const admin = async <T>(path: string, body?: unknown): Promise<T> => {
     if (path === '/internal/mcp-servers') return { enabled, servers: enabled ? [config] : [] } as T;
     if (path === '/internal/config')
@@ -71,6 +82,11 @@ function fixture(onReport?: () => void) {
           },
         ],
       } as T;
+    const call = /^\/internal\/mcp-servers\/a{24}\/(reserve|release)-call$/.exec(path)?.[1];
+    if (call) {
+      counts.seen.push({ path: call, body });
+      return (await counts[call as 'reserve' | 'release']()) as T;
+    }
     if (path.endsWith('/status')) onReport?.();
     if (!enabled || (body as McpServerStatus).configRevision !== config.configRevision)
       throw Error('stale status');
@@ -90,6 +106,7 @@ function fixture(onReport?: () => void) {
   const runtime = new McpRuntime(admin, factory);
   return {
     runtime,
+    counts,
     peer,
     reports,
     factory,
@@ -393,6 +410,167 @@ it('never sends the reserved argument and keeps query tools out of Code Mode', a
   expect(calls()).toBe(4);
 });
 
+const CONFIRM = JSON.stringify({ error: 'confirmation_required', estimated_bytes: 40 });
+const text = (value: string) => ({ content: [{ type: 'text', text: value }] });
+
+it('recognizes only a normal answer that asks for a confirmation', () => {
+  const completed = (output: string) => confirmationRequired({ status: 'completed', output });
+  for (const output of [CONFIRM, JSON.stringify({ result: CONFIRM })])
+    expect(completed(output)).toEqual({ error: 'confirmation_required', estimated_bytes: 40 });
+  for (const output of [
+    '',
+    'confirmation_required',
+    'Please confirm: ' + CONFIRM,
+    'null',
+    '[' + CONFIRM + ']',
+    JSON.stringify(CONFIRM),
+    JSON.stringify({ error: 'daily_quota_exceeded' }),
+    JSON.stringify({ error: { code: 'confirmation_required' } }),
+    JSON.stringify({ rows: [{ error: 'confirmation_required' }] }),
+    JSON.stringify({ result: { error: 'confirmation_required' } }),
+    JSON.stringify({ result: JSON.stringify({ result: CONFIRM }) }),
+    JSON.stringify({ error: 'rate_limited', result: CONFIRM }),
+  ])
+    expect(completed(output), output).toBeNull();
+  for (const status of ['failed', 'timed_out', 'not_run'] as const)
+    expect(confirmationRequired({ status, output: CONFIRM })).toBeNull();
+});
+
+/** A server with a query tool, one of the same kind without `confirmed`, and a plain one. */
+async function limitedFixture(answer: (name: string) => unknown, config = approving) {
+  const f = fixture(undefined, answer);
+  const unsure = { type: ['boolean', 'null'] };
+  f.upstream.splice(
+    0,
+    1,
+    { ...QUERY, name: 'query', annotations: { readOnlyHint: true } },
+    {
+      name: 'loose',
+      annotations: { readOnlyHint: true },
+      inputSchema: { type: 'object', properties: { sql: SQL, confirmed: unsure } },
+    },
+    {
+      name: 'plain',
+      annotations: { readOnlyHint: true },
+      inputSchema: { type: 'object', properties: { sql: SQL } },
+    },
+  );
+  f.configure(config(f.upstream));
+  f.setEnabled(true);
+  const pin = await f.runtime.catalog('T1', 'C1', base.id);
+  return {
+    ...f,
+    sent: () =>
+      f.peer.seen.filter((r) => (r.body as { method?: string })?.method === 'tools/call').length,
+    call: (name: string, more: object = {}) =>
+      f.runtime.call(
+        {
+          ...pin,
+          teamId: 'T1',
+          channelId: 'C1',
+          serverId: base.id,
+          name,
+          arguments: { sql: 'SELECT 1' },
+          ...more,
+        },
+        new AbortController().signal,
+      ),
+  };
+}
+
+it('reserves every call before it is sent and nothing for a call it refuses itself', async () => {
+  const f = await limitedFixture(() => text('42'));
+  for (const more of [
+    { arguments: { sql: 1 } },
+    { arguments: { sql: 'SELECT 1', confirmed: true } },
+    { name: 'query', codeMode: true },
+    { name: 'other' },
+    { grantGeneration: 99 },
+  ])
+    expect(await f.call('plain', more)).toMatchObject({ status: 'not_run' });
+  expect(f.counts.seen).toEqual([]);
+
+  f.counts.reserve = async () => {
+    expect(f.sent()).toBe(0);
+    return { refused: null, ...TODAY };
+  };
+  // A direct call and one of a script count alike.
+  expect(await f.call('plain')).toMatchObject({ status: 'completed', output: '42' });
+  f.counts.reserve = async () => ({ refused: null, ...TODAY });
+  expect(await f.call('plain', { codeMode: true })).toMatchObject({ status: 'completed' });
+  const reserved = {
+    path: 'reserve',
+    body: { teamId: 'T1', channelId: 'C1', tool: 'plain' },
+  };
+  expect(f.counts.seen).toEqual([reserved, reserved]);
+  expect(f.sent()).toBe(2);
+
+  // Without an answer of the settings service the call does not run.
+  f.counts.reserve = async () => {
+    throw new Error('timeout');
+  };
+  expect(await f.call('plain')).toMatchObject({ status: 'not_run', refused: 'limits' });
+  expect(f.sent()).toBe(2);
+});
+
+it.each([
+  ['limit_channel', 5, 'limit for this channel of 5 calls', 'resets at 2026-12-31T00:00:00Z'],
+  ['limit_workspace', 7, 'limit for the workspace of 7 calls', 'resets at 2026-12-31T00:00:00Z'],
+  ['limit_workspace', 0, 'blocked this tool for the workspace', 'A new day does not change that'],
+] as const)('refuses a call over %s (%i) and says so', async (refused, dailyCalls, ...parts) => {
+  const f = await limitedFixture(() => text('42'));
+  f.counts.reserve = async () => ({ refused, dailyCalls, ...TODAY });
+  const result = await f.call('query');
+  expect(result).toMatchObject({ status: 'not_run', refused, resetsAt: TODAY.resetsAt });
+  for (const part of parts) expect(result.output).toContain(part);
+  expect(f.sent()).toBe(0);
+  expect(f.counts.seen).toHaveLength(1);
+});
+
+it('gives back only the reservation of a call that asked for a confirmation', async () => {
+  let reply: () => unknown = () => text(CONFIRM);
+  const f = await limitedFixture(() => reply());
+  const given = () => f.counts.seen.filter((entry) => entry.path === 'release');
+  const released = {
+    path: 'release',
+    body: { teamId: 'T1', channelId: 'C1', tool: 'query', day: TODAY.day },
+  };
+  expect(await f.call('query')).toMatchObject({ status: 'completed', output: CONFIRM });
+  expect(given()).toEqual([released]);
+  reply = () => ({ content: [], structuredContent: { result: CONFIRM } });
+  await f.call('query');
+  expect(given()).toEqual([released, released]);
+  // A failed give-back loses nothing but the count.
+  f.counts.release = async () => {
+    throw new Error('timeout');
+  };
+  expect(await f.call('query')).toMatchObject({ status: 'completed' });
+  expect(given()).toHaveLength(3);
+
+  // The tool must have a boolean `confirmed`.
+  for (const name of ['plain', 'loose'])
+    expect(await f.call(name)).toMatchObject({ status: 'completed' });
+  for (reply of [
+    () => text('42'),
+    () => text(JSON.stringify({ error: 'daily_quota_exceeded' })),
+    () => ({ ...text(CONFIRM), isError: true }),
+    () => 503,
+    () => 401,
+  ])
+    await f.call('query');
+  expect(given()).toHaveLength(3);
+  expect(f.counts.seen).toHaveLength(13);
+});
+
+it('gives nothing back for a tool that Auto offers', async () => {
+  const f = await limitedFixture(
+    () => text(CONFIRM),
+    () => base,
+  );
+  expect(await f.call('query')).toMatchObject({ status: 'completed', output: CONFIRM });
+  expect(f.counts.seen.map((entry) => entry.path)).toEqual(['reserve']);
+});
+
 it('keeps the session of a token source through failed refreshes until its configuration changes', async () => {
   let release = () => {};
   const held = new Promise<void>((ok) => (release = ok));
@@ -430,6 +608,7 @@ it('keeps the session of a token source through failed refreshes until its confi
           },
         ],
       } as T;
+    if (path.endsWith('/reserve-call')) return { refused: null, ...TODAY } as T;
     if (path.endsWith('/access-token'))
       return {
         ...config,

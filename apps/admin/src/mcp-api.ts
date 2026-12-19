@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import { safeEqual } from './auth.js';
 import type { AdminConfig } from './config.js';
 import { MCP_SERVER_ID } from './generated/mcp-servers.js';
+import { parseCallLimit } from './mcp-limits.js';
 import { StoreError, type AdminStore } from './store.js';
 
 interface McpRequest {
@@ -11,6 +12,13 @@ interface McpRequest {
   headers: IncomingHttpHeaders;
 }
 type Reply = (code: number, body: unknown) => void;
+/** What the CLI runtime may ask of one server, and the audit action when someone else asks. */
+const RUNTIME_ROUTES = {
+  'access-token': 'mcp.token.refused',
+  status: 'mcp.status.refused',
+  'reserve-call': 'mcp.call.refused',
+  'release-call': 'mcp.call.refused',
+};
 
 /** Called after the ordinary internal service authentication and direct-network check. */
 export async function internalMcp(req: McpRequest, db: AdminStore, cfg: AdminConfig, reply: Reply) {
@@ -24,26 +32,27 @@ export async function internalMcp(req: McpRequest, db: AdminStore, cfg: AdminCon
     );
     return;
   }
-  const route = /^\/internal\/mcp-servers\/([^/]+)\/(access-token|status)$/.exec(req.path);
+  const route =
+    /^\/internal\/mcp-servers\/([^/]+)\/(access-token|status|reserve-call|release-call)$/.exec(
+      req.path,
+    );
   if (!route || req.method !== 'POST' || !MCP_SERVER_ID.test(route[1]!))
     throw new StoreError('not found', 404);
-  const id = route[1]!;
+  const id = route[1]!,
+    request = route[2] as keyof typeof RUNTIME_ROUTES;
   if (
     req.headers['x-support-agent-caller'] !== 'cli-runtime' ||
     !cfg.secretToken ||
     !safeEqual(String(req.headers['x-support-agent-secret-token'] ?? ''), cfg.secretToken)
   ) {
-    await db.audit(
-      'internal',
-      route[2] === 'access-token' ? 'mcp.token.refused' : 'mcp.status.refused',
-      id,
-    );
+    await db.audit('internal', RUNTIME_ROUTES[request], id);
     throw new StoreError('forbidden', 403);
   }
-  if (route[2] === 'access-token')
-    reply(200, await db.mcp.accessToken(id, req.body.configRevision));
+  if (request === 'access-token') reply(200, await db.mcp.accessToken(id, req.body.configRevision));
+  else if (request === 'reserve-call') reply(200, await db.mcpLimits.reserve(id, req.body));
   else {
-    await db.mcp.report(id, req.body);
+    if (request === 'release-call') await db.mcpLimits.release(id, req.body);
+    else await db.mcp.report(id, req.body);
     reply(200, { ok: true });
   }
 }
@@ -74,6 +83,22 @@ export async function mcpApi(req: McpRequest, db: AdminStore, actor: string, rep
       );
       reply(200, { configVersion: doc.version });
     } else throw new StoreError('method not allowed', 405);
+    return true;
+  }
+  const limits =
+    /^\/api\/installations\/(T[A-Z0-9]+)(?:\/channels\/([CG][A-Z0-9]+))?\/mcp-servers\/([^/]+)\/limits$/.exec(
+      req.path,
+    );
+  if (limits) {
+    const teamId = limits[1]!,
+      channelId = limits[2] ?? null,
+      id = limits[3]!;
+    if (req.method === 'PUT') {
+      const { tool, dailyCalls, ...rest } = req.body;
+      if (Object.keys(rest).length) throw new StoreError('only tool and dailyCalls can be set');
+      await db.mcpLimits.set(actor, teamId, id, channelId, tool, parseCallLimit(dailyCalls));
+    } else if (req.method !== 'GET') throw new StoreError('method not allowed', 405);
+    reply(200, await db.mcpLimits.view(teamId, id, channelId));
     return true;
   }
   const route = /^\/api\/installations\/(T[A-Z0-9]+)\/mcp-servers(?:\/([^/]+))?$/.exec(req.path);

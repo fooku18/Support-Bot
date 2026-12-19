@@ -5,9 +5,19 @@ import {
   type McpServerConfig,
 } from '../generated/mcp-servers.js';
 import { readinessMessage } from '../mcp-readiness.js';
+import type { McpLimitView } from '../mcp-limits.js';
 import type { McpServerStore } from '../mcp-store.js';
 import type { Channel } from '../store.js';
-import { csrfField, html, icon, lamp, page, type PageContext, type PageOptions } from './html.js';
+import {
+  csrfField,
+  html,
+  icon,
+  lamp,
+  page,
+  type PageContext,
+  type PageOptions,
+  type Raw,
+} from './html.js';
 
 export type McpDetail = Awaited<ReturnType<McpServerStore['detail']>>;
 export function currentStatus({ server, status }: McpDetail) {
@@ -61,6 +71,83 @@ export function enabledMcpTools({ server, status }: McpDetail): string[] {
         : tool.classification === 'read_only' && !server.denied.includes(tool.name),
     )
     .map((tool) => tool.name);
+}
+/**
+ * The daily call limits of a workspace or a channel: admins edit them, everyone
+ * else reads them. Each limit is a form of its own, apart from the permissions
+ * and the channel's tools.
+ */
+export function mcpLimitsCard(
+  context: PageContext,
+  scope: 'workspace' | 'channel',
+  action: string,
+  servers: { detail: McpDetail; limits: McpLimitView }[],
+): Raw {
+  const rows = servers.flatMap(({ detail, limits }) => {
+    const stored = new Map(limits.tools.map((row) => [row.tool, row]));
+    // A limit of a tool that is gone stays here, so that it can be removed.
+    const limited = limits.tools.filter((row) => row.dailyCalls !== null).map((row) => row.tool);
+    return [...new Set([...enabledMcpTools(detail), ...limited])].map((tool) => {
+      const { dailyCalls = null, calls = 0 } = stored.get(tool) ?? {};
+      return html`<div class="row">
+        <span class="row-main">
+          <span class="row-title"
+            >${scope === 'channel' ? `${detail.server.label} ` : ''}<span class="id">${tool}</span
+            >${
+              dailyCalls === null || calls < dailyCalls
+                ? ''
+                : html` <span class="badge">${dailyCalls === 0 ? 'Blocked' : 'Used up'}</span>`
+            }</span
+          >
+          <span class="row-meta"
+            >${
+              dailyCalls === null
+                ? `${calls} calls today, no limit`
+                : `${calls} of ${dailyCalls} calls today`
+            }</span
+          >
+        </span>
+        ${
+          context.visitor === true
+            ? ''
+            : html`<form class="inline" method="post" action="${action}">
+                ${csrfField(context.csrf)}
+                <input type="hidden" name="serverId" value="${detail.server.id}" />
+                <input type="hidden" name="tool" value="${tool}" />
+                <input
+                  name="dailyCalls"
+                  inputmode="numeric"
+                  aria-label="Calls per day for ${tool}"
+                  placeholder="No limit"
+                  value="${dailyCalls ?? ''}"
+                />
+                <button type="submit">Save</button>
+              </form>`
+        }
+      </div>`;
+    });
+  });
+  if (rows.length === 0) return html``;
+  return html`<section class="card" id="limits">
+    <div class="card-h">
+      <h2>${icon('analytics')}Daily call limits</h2>
+      <p>
+        How often
+        ${scope === 'workspace' ? 'the workspace, all its channels together,' : 'this channel'} may
+        call each tool per day (UTC). A call must be under the limit of its channel and of the
+        workspace.
+      </p>
+    </div>
+    <div class="list">${rows}</div>
+    <p class="card-b muted small">
+      ${
+        context.visitor === true
+          ? 'Only admins can change the limits.'
+          : 'Leave empty for no limit. 0 blocks the tool at once.'
+      }
+      Resets at 00:00 UTC.
+    </p>
+  </section>`;
 }
 const checkNames = {
   dns: 'DNS',
@@ -146,6 +233,7 @@ export function mcpDetailPage(
   context: PageContext,
   d: McpDetail,
   channels: Channel[],
+  limits: McpLimitView,
   options: PageOptions,
 ) {
   const { server: s } = d,
@@ -252,6 +340,7 @@ export function mcpDetailPage(
                 </div>
               </form>`
         }
+        ${mcpLimitsCard(context, 'workspace', `${url}/limit`, [{ detail: d, limits }])}
       </div>
       <div>
         <section class="card">

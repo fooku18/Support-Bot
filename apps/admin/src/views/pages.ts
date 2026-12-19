@@ -5,6 +5,7 @@ import { toolReadiness, type CompiledDocument } from '../compile.js';
 import { utcDay, type CostAggregate, type CostsView } from '../costs.js';
 import { readinessMessage } from '../mcp-readiness.js';
 import { centsText, type BudgetView } from '../budgets.js';
+import type { McpLimitView } from '../mcp-limits.js';
 import type { ChannelSkillsView } from '../skills-store.js';
 import type { Listing, SlackChannel } from '../slack.js';
 import type {
@@ -56,6 +57,7 @@ import {
   currentStatus,
   enabledMcpTools,
   mcpCreateFields,
+  mcpLimitsCard,
   mcpProblem,
   problemLamp,
   type McpDetail,
@@ -1253,6 +1255,8 @@ export interface ChannelToolsView {
     fingerprint: string;
     serverIds: string[];
     servers: McpDetail[];
+    /** The daily call limits of the assigned servers, by server ID; the Tools tab shows them. */
+    limits: Map<string, McpLimitView>;
   };
   skills?: ChannelSkillsView & { canAssign?: boolean };
   fingerprint: string;
@@ -1917,6 +1921,15 @@ ${prompt}</textarea>
     </section>`;
 }
 
+/** Apart from the tools form, which members may save. */
+function channelMcpLimits(context: PageContext, base: string, mcp: ChannelToolsView['mcp']): Raw {
+  const servers = (mcp?.servers ?? []).flatMap((detail) => {
+    const limits = mcp!.limits.get(detail.server.id);
+    return limits === undefined ? [] : [{ detail, limits }];
+  });
+  return mcpLimitsCard(context, 'channel', `${base}/mcp-limit`, servers);
+}
+
 function channelToolsTab(
   context: PageContext,
   workspacePath: string,
@@ -2099,7 +2112,8 @@ export function channelPage(
     tab === 'settings'
       ? channelSettingsTab(context, workspacePath, base, channel, view)
       : tab === 'tools'
-        ? channelToolsTab(context, workspacePath, base, channel.channelId, instances, view)
+        ? html`${channelToolsTab(context, workspacePath, base, channel.channelId, instances, view)}
+          ${channelMcpLimits(context, base, view.mcp)}`
         : tab === 'webhooks'
           ? webhooksCard(context, base, view.webhooks ?? { rows: [], createdUrl: null })
           : schedulesCard(context, base, view.schedules ?? []);

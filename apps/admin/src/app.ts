@@ -1,5 +1,6 @@
-import { saveMcpForm } from './mcp-forms.js';
+import { saveMcpForm, saveMcpLimitForm } from './mcp-forms.js';
 import { internalMcp, mcpApi } from './mcp-api.js';
+import type { McpLimitView } from './mcp-limits.js';
 import { skillApi } from './skills-api.js';
 import { MCP_STATUS_BYTES } from './generated/mcp-servers.js';
 import { SKILL_WRITE_BODY_BYTES, SkillError } from './generated/skills.js';
@@ -1637,6 +1638,15 @@ export function createApp(deps: AppDeps): AdminApp {
 
   // -- UI ------------------------------------------------------------------------
 
+  const channelMcpView = async (teamId: string, channelId: string, tab: string) => {
+    const view = await store.mcp.assignmentView(teamId, channelId);
+    const limits = new Map<string, McpLimitView>();
+    if (tab === 'tools')
+      for (const id of view.serverIds)
+        limits.set(id, await store.mcpLimits.view(teamId, id, channelId));
+    return { ...view, servers: await store.mcp.listDetails(teamId), limits };
+  };
+
   /** The Overview: the last 7 days of the ledger and what needs attention. */
   const overview = async (): Promise<OverviewView> => {
     const now = Date.now();
@@ -2141,6 +2151,7 @@ export function createApp(deps: AppDeps): AdminApp {
               await pageContext(session),
               await store.mcp.detail(teamId, id!),
               await store.listChannels(teamId),
+              await store.mcpLimits.view(teamId, id!, null),
               connectionsOptions(installation, 'MCP servers'),
             ),
           );
@@ -2150,16 +2161,17 @@ export function createApp(deps: AppDeps): AdminApp {
           req.method === 'POST' &&
           (parts.length === 3 ||
             (parts.length === 5 &&
-              ['permissions', 'connection', 'new-channels', 'delete'].includes(parts[4]!)))
+              ['permissions', 'limit', 'connection', 'new-channels', 'delete'].includes(parts[4]!)))
         ) {
-          const action = parts[4];
+          const action = parts[4],
+            page = action === 'limit' ? `${url}#limits` : url;
           try {
             const message = await saveMcpForm(store, actor, teamId, id, action, req.body);
-            back(id === undefined || action === 'delete' ? toolsPath : url, 'ok', message);
+            back(id === undefined || action === 'delete' ? toolsPath : page, 'ok', message);
           } catch (error) {
             if (!(error instanceof StoreError || error instanceof CompileError)) throw error;
             if (error instanceof StoreError && error.status >= 500) throw error;
-            back(id === undefined ? `${toolsPath}/new?kind=mcp` : url, 'err', error.message);
+            back(id === undefined ? `${toolsPath}/new?kind=mcp` : page, 'err', error.message);
           }
           return;
         }
@@ -2314,10 +2326,7 @@ export function createApp(deps: AppDeps): AdminApp {
               {
                 ...(await channelToolsView(teamId, channelId)),
                 ...((await store.mcp.enabled()) && {
-                  mcp: {
-                    ...(await store.mcp.assignmentView(teamId, channelId)),
-                    servers: await store.mcp.listDetails(teamId),
-                  },
+                  mcp: await channelMcpView(teamId, channelId, tab),
                 }),
                 skills: {
                   ...(await store.skills.assignmentView(teamId, channelId)),
@@ -2555,6 +2564,15 @@ export function createApp(deps: AppDeps): AdminApp {
             channelId,
             req.body.monthlyUsd,
             `${channelPath}/settings#budget`,
+          );
+          return;
+        }
+        if (req.method === 'POST' && parts.length === 5 && parts[4] === 'mcp-limit') {
+          adminOnly('change MCP call limits');
+          if (!(await store.mcp.enabled())) throw new HttpError(404, 'not found');
+          const { serverId } = req.body;
+          await toolForm(`${channelPath}/tools#limits`, () =>
+            saveMcpLimitForm(store, actor, teamId, String(serverId), channelId, req.body),
           );
           return;
         }

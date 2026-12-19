@@ -1358,6 +1358,226 @@ describe('admin app', () => {
     }
   });
 
+  it('lets only admins limit the daily calls of an MCP tool, in forms of their own', async () => {
+    await pair();
+    await store.setChannel('test', {
+      teamId: 'T0TEAM1',
+      channelId: 'C0GENERAL',
+      name: 'general',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
+    await store.mcp.switch('test', true);
+    const { id } = await store.mcp.create('test', 'T0TEAM1', {
+      slug: 'warehouse',
+      label: 'Warehouse',
+      endpoint: 'https://example.invalid/mcp',
+      token: 'synthetic-fixture-token',
+    });
+    const tool = {
+      name: 'execute_query',
+      classification: 'name_blocked',
+      schemaHash: 'a'.repeat(64),
+      inputSchemaBytes: 32,
+    };
+    const report = (configRevision: number) =>
+      store.mcp.report(id, {
+        configRevision,
+        ready: true,
+        detail: null,
+        checks: {},
+        inventory: [tool, { ...tool, name: 'delete_table' }],
+      });
+    await report(1);
+    await store.mcp.update('test', 'T0TEAM1', id, {
+      expectedConfigRevision: 1,
+      expectedEndpointRevision: 1,
+      mode: 'custom',
+      allowed: [{ name: tool.name, schemaHash: tool.schemaHash }],
+    });
+    await report(2);
+    const { fingerprint } = await store.mcp.assignmentView('T0TEAM1', 'C0GENERAL');
+    await store.mcp.assign('test', 'T0TEAM1', 'C0GENERAL', [id], fingerprint);
+    const call = { teamId: 'T0TEAM1', channelId: 'C0GENERAL', tool: tool.name };
+    for (let i = 0; i < 3; i += 1) await store.mcpLimits.reserve(id, call);
+    const state = async () => ({
+      document: await store.currentDocument(),
+      detail: await store.mcp.detail('T0TEAM1', id),
+    });
+    const before = await state();
+    const limit = async (channelId: string | null) =>
+      (await store.mcpLimits.view('T0TEAM1', id, channelId)).tools[0]?.dailyCalls;
+
+    await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+    const { idp, started, request } = await startSso();
+    const text = async (path: string, cookie: string) =>
+      (await (await request(path, cookie)).text()).replace(/\s+/g, ' ');
+    const csrfOf = (html: string) => /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const serverPage = `/workspaces/T0TEAM1/mcp-servers/${id}`;
+    const channel = '/workspaces/T0TEAM1/channels/C0GENERAL';
+    const fields = { serverId: id, tool: tool.name };
+    try {
+      const start = await request('/login/oidc', '');
+      const location = start.headers.get('location')!;
+      const done = await request(
+        `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
+        cookieOf(start, '__Host-support_agent_oidc'),
+      );
+      const member = cookieOf(done, '__Host-support_agent_session');
+      config.uiLoginRequired = false;
+      const guest = cookieOf(await request('/workspaces', ''), '__Host-support_agent_visitor');
+      for (const cookie of [guest, member]) {
+        const tools = await text(`${channel}/tools`, cookie);
+        for (const page of [tools, await text(serverPage, cookie)]) {
+          expect(page).toContain('3 calls today, no limit');
+          expect(page).toContain('Only admins can change the limits.');
+          expect(page).not.toContain('name="dailyCalls"');
+        }
+        const body = { csrf: csrfOf(tools), ...fields, dailyCalls: '5' };
+        const refused = await request(`${channel}/mcp-limit`, cookie, body);
+        expect(refused.status).toBe(403);
+        expect(await refused.text()).toContain('Only admins can change MCP call limits');
+        expect((await request(`${serverPage}/limit`, cookie, body)).status).toBe(401);
+        // The Tools form, which members may save, has no limits.
+        await request(`${channel}/tools`, cookie, body);
+        expect([await limit(null), await limit('C0GENERAL')]).toEqual([null, null]);
+      }
+
+      const login = await request('/login', '', {
+        name: 'alice',
+        password: 'correct horse battery',
+      });
+      const admin = cookieOf(login, '__Host-support_agent_session');
+      const csrf = csrfOf(await text(serverPage, admin));
+      const post = async (path: string, body: Record<string, string>) => {
+        const saved = await request(path, admin, { csrf, ...fields, ...body });
+        expect(saved.status).toBe(303);
+        return saved.headers.get('location');
+      };
+      const page = await text(serverPage, admin);
+      expect(page).toContain(`action="${serverPage}/limit"`);
+      // Only selected tools can be limited here.
+      expect(page).toContain('aria-label="Calls per day for execute_query"');
+      expect(page).not.toContain('aria-label="Calls per day for delete_table"');
+      expect(await post(`${serverPage}/limit`, { dailyCalls: '3' })).toBe(`${serverPage}#limits`);
+      const limited = await text(serverPage, admin);
+      expect(limited).toContain('Daily limit of execute_query set to 3.');
+      expect(limited).toContain('3 of 3 calls today');
+      expect(limited).toContain('<span class="badge">Used up</span>');
+      expect(await text(`${channel}/tools`, admin)).toContain('3 calls today, no limit');
+      expect(await post(`${channel}/mcp-limit`, { dailyCalls: '0' })).toBe(
+        `${channel}/tools#limits`,
+      );
+      const blocked = await text(`${channel}/tools`, admin);
+      expect(blocked).toContain('3 of 0 calls today');
+      expect(blocked).toContain('<span class="badge">Blocked</span>');
+      expect(await text(`${channel}/settings`, admin)).not.toContain('Daily call limits');
+
+      // A mistake or a missing field changes nothing.
+      const withoutTool = { serverId: fields.serverId, dailyCalls: '1' };
+      for (const body of [fields, { ...fields, dailyCalls: 'ten' }, withoutTool])
+        for (const path of [`${serverPage}/limit`, `${channel}/mcp-limit`])
+          expect((await request(path, admin, { csrf, ...body })).status).toBe(303);
+      expect(await text(serverPage, admin)).toContain('class="notice err"');
+      expect([await limit(null), await limit('C0GENERAL')]).toEqual([3, 0]);
+      expect(await state()).toEqual(before);
+
+      // The limit of a tool that is no longer selected can still be removed.
+      await store.mcp.update('test', 'T0TEAM1', id, {
+        expectedConfigRevision: 2,
+        expectedEndpointRevision: 1,
+        mode: 'custom',
+        allowed: [],
+      });
+      expect(await text(serverPage, admin)).toContain('3 of 3 calls today');
+      await post(`${serverPage}/limit`, { dailyCalls: '' });
+      await post(`${channel}/mcp-limit`, { dailyCalls: '' });
+      expect([await limit(null), await limit('C0GENERAL')]).toEqual([null, null]);
+      expect(await text(serverPage, admin)).not.toContain('id="limits"');
+    } finally {
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close();
+    }
+  });
+
+  it('serves MCP limits to the API and reservations to the runtime identity only', async () => {
+    await pair();
+    await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+    await store.mcp.switch('test', true);
+    const { id } = await store.mcp.create('test', 'T0TEAM1', {
+      slug: 'warehouse',
+      label: 'Warehouse',
+      endpoint: 'https://example.invalid/mcp',
+      token: 'synthetic-fixture-token',
+    });
+    const tool = 'list_tables';
+    await store.mcp.report(id, {
+      configRevision: 1,
+      ready: true,
+      detail: null,
+      checks: {},
+      inventory: [
+        {
+          name: tool,
+          classification: 'read_only',
+          schemaHash: 'a'.repeat(64),
+          inputSchemaBytes: 32,
+        },
+      ],
+    });
+    const workspace = `/installations/T0TEAM1/mcp-servers/${id}/limits`;
+    const channel = `/installations/T0TEAM1/channels/C0GENERAL/mcp-servers/${id}/limits`;
+    expect(await (await api(workspace)).json()).toMatchObject({ tools: [] });
+    for (const dailyCalls of [2, '2'])
+      expect(await (await api(workspace, 'PUT', { tool, dailyCalls })).json()).toMatchObject({
+        resetsAt: expect.stringMatching(/T00:00:00Z$/),
+        tools: [{ tool, dailyCalls: 2, calls: 0 }],
+      });
+    expect(await (await api(channel, 'PUT', { tool, dailyCalls: 1 })).json()).toMatchObject({
+      tools: [{ tool, dailyCalls: 1, calls: 0 }],
+    });
+    for (const body of [{}, { tool }, { dailyCalls: 1 }, { tool, dailyCalls: 1.5 }])
+      expect((await api(workspace, 'PUT', body)).status, JSON.stringify(body)).toBe(400);
+    expect((await api(workspace, 'PUT', { tool, dailyCalls: 1, note: 'x' })).status).toBe(400);
+    expect((await api(workspace, 'PUT', { tool: 'other', dailyCalls: 1 })).status).toBe(404);
+    expect((await api(workspace, 'DELETE')).status).toBe(405);
+    expect((await api(channel.replace('C0GENERAL', 'C0UNSAVED'))).status).toBe(404);
+    expect((await api(workspace.replace(id, 'f'.repeat(24)))).status).toBe(404);
+    expect((await call(`/api${workspace}`)).status).toBe(401);
+
+    config.secretToken = 'synthetic-secret';
+    const internal = (route: string, body: object, caller = 'cli-runtime', secret = true) =>
+      fetch(`${base}/internal/mcp-servers/${id}/${route}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${INTERNAL}`,
+          'x-support-agent-caller': caller,
+          'x-support-agent-secret-token': secret ? config.secretToken! : 'wrong',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+    const counted = { teamId: 'T0TEAM1', channelId: 'C0GENERAL', tool };
+    for (const route of ['reserve-call', 'release-call']) {
+      expect((await internal(route, counted, 'runner')).status).toBe(403);
+      expect((await internal(route, counted, 'cli-runtime', false)).status).toBe(403);
+      expect((await internal(route, {})).status).toBe(400);
+    }
+    expect((await store.listAudit(4)).map((entry) => entry.action)).toEqual(
+      Array(4).fill('mcp.call.refused'),
+    );
+    const reserved = (await (await internal('reserve-call', counted)).json()) as { day: string };
+    expect(reserved).toMatchObject({ refused: null });
+    expect(await (await internal('reserve-call', counted)).json()).toMatchObject({
+      refused: 'limit_channel',
+      dailyCalls: 1,
+    });
+    await internal('release-call', { ...counted, day: reserved.day });
+    expect(await (await internal('reserve-call', counted)).json()).toMatchObject({ refused: null });
+    expect(await (await api(workspace)).json()).toMatchObject({ tools: [{ calls: 1 }] });
+  });
+
   it('lets only admins change workspace defaults, remove workspaces and reset channels', async () => {
     await pair();
     await store.setChannel('test', {

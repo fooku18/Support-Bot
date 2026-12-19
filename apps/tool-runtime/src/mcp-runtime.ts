@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type {
   McpInventoryTool,
+  McpReservation,
   McpServerConfig,
   McpServerStatus,
   AssignedMcpServer,
@@ -24,6 +25,7 @@ import {
   validateMcpArguments,
 } from '../../agent/src/integrations/mcp/mcp-schema.js';
 import { clientCredentialsTokens, type McpClientCredentials } from './mcp-client-credentials.js';
+import { confirmationRequired } from './mcp-confirmation.js';
 import { mcpTransport } from './mcp-transport.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -34,6 +36,7 @@ type Discovery = {
   catalog: McpCatalog;
   hash: string;
   directOnly: ReadonlySet<string>;
+  confirmable: ReadonlySet<string>;
 };
 interface Entry {
   config: McpServerConfig;
@@ -115,6 +118,8 @@ export function partitionDiscovery(
   }));
   // Query tools: a script must not run them, whatever an admin selected.
   const directOnly = new Set<string>();
+  // Custom tools with a boolean `confirmed`: one may answer that it ran nothing yet.
+  const confirmable = new Set<string>();
   const tools = eligible.tools.flatMap((tool) => {
     const { name, inputSchema, outputSchema } = tool;
     // The pin covers the server's own schema, so a change to a reserved argument needs a review.
@@ -133,11 +138,16 @@ export function partitionDiscovery(
     const served = withoutReservedArgument(inputSchema);
     if (!admitted || !served) return [];
     if (nameBlocked || served !== inputSchema) directOnly.add(name);
+    const reserved = (inputSchema.properties as Record<string, { type?: unknown }> | undefined)?.[
+      RESERVED_MCP_ARGUMENT
+    ];
+    if (config.mode === 'custom' && reserved?.type === 'boolean') confirmable.add(name);
     return [served === inputSchema ? tool : { ...tool, inputSchema: served }];
   });
   return {
     inventory,
     directOnly,
+    confirmable,
     catalog: { tools, excludedTools: eligible.excludedTools, blockedTools: eligible.blockedTools },
   };
 }
@@ -290,10 +300,11 @@ export class McpRuntime {
       const session = (e.session ??= await this.connect(e));
       if (!current()) throw new Error('stale MCP configuration');
       let directOnly: ReadonlySet<string> = new Set();
+      let confirmable: ReadonlySet<string> = new Set();
       const catalog = await session.listCatalog(20000, (tools, redact) => {
         const discovered = partitionDiscovery(tools, c, redact);
         status.inventory = discovered.inventory;
-        directOnly = discovered.directOnly;
+        ({ directOnly, confirmable } = discovered);
         return discovered.catalog;
       });
       status.checks = {
@@ -305,7 +316,7 @@ export class McpRuntime {
         toolsList: 'passed',
       };
       status.ready = true;
-      live = { session, catalog, hash: mcpCatalogHash(catalog), directOnly };
+      live = { session, catalog, hash: mcpCatalogHash(catalog), directOnly, confirmable };
     } catch (err) {
       const reason = err instanceof Error ? err.message : '';
       const category = classifyMcpError(err);
@@ -441,10 +452,37 @@ export class McpRuntime {
     } catch {
       return { ...refused, refused: 'arguments', output: 'Invalid MCP arguments' };
     }
-    return value.live.session.callTool(tool.name, args, {
+    // Every call that is sent counts, whatever comes of it, so it is counted before.
+    const path = '/internal/mcp-servers/' + value.binding.id;
+    const counted = { teamId: b.teamId, channelId: b.channelId, tool: tool.name };
+    let reservation: McpReservation;
+    try {
+      reservation = await this.admin<McpReservation>(path + '/reserve-call', counted);
+    } catch {
+      return { ...refused, refused: 'limits', output: 'MCP call limits unavailable' };
+    }
+    if (reservation.refused) {
+      const scope = reservation.refused === 'limit_channel' ? 'this channel' : 'the workspace';
+      return {
+        ...refused,
+        refused: reservation.refused,
+        resetsAt: reservation.resetsAt,
+        output:
+          reservation.dailyCalls === 0
+            ? `An administrator blocked this tool for ${scope} with a daily limit of 0 calls. A new day does not change that; do not retry`
+            : `The daily limit for ${scope} of ${reservation.dailyCalls} calls of this tool is reached. It resets at ${reservation.resetsAt}; do not retry before then`,
+      };
+    }
+    const result = await value.live.session.callTool(tool.name, args, {
       timeoutMs: 20000,
       maxOutputBytes: 48000,
       signal,
     });
+    // Nothing ran, so the call is given back. If that fails, one call too many is counted.
+    if (value.live.confirmable.has(tool.name) && confirmationRequired(result))
+      await this.admin(path + '/release-call', { ...counted, day: reservation.day }).catch(
+        () => {},
+      );
+    return result;
   }
 }

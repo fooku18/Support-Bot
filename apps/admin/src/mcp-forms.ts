@@ -1,4 +1,5 @@
 import { MCP_SELECTION_LIMIT } from './mcp-data.js';
+import { parseCallLimit } from './mcp-limits.js';
 import type { McpAuth } from './mcp-store.js';
 import { StoreError, type AdminStore } from './store.js';
 import { inventoryFingerprint, inventoryNames, hasInventory } from './mcp-reviewed.js';
@@ -9,6 +10,23 @@ function credentialFields(kind: McpAuth['kind'], body: Record<string, unknown>) 
   return kind === 'bearer'
     ? { token: body.token }
     : { tokenUrl: body.tokenUrl, clientId: body.clientId, clientSecret: body.clientSecret };
+}
+
+/** One limit of the server page (`channelId` null) or of a channel's Tools tab. */
+export async function saveMcpLimitForm(
+  store: AdminStore,
+  actor: string,
+  teamId: string,
+  serverId: string,
+  channelId: string | null,
+  body: Record<string, unknown>,
+) {
+  // A form without the field is a mistake, never a request to remove the limit.
+  const dailyCalls = parseCallLimit(body.dailyCalls);
+  await store.mcpLimits.set(actor, teamId, serverId, channelId, body.tool, dailyCalls);
+  return dailyCalls === null
+    ? `Daily limit of ${String(body.tool)} removed.`
+    : `Daily limit of ${String(body.tool)} set to ${dailyCalls}.`;
 }
 
 export async function saveMcpForm(
@@ -36,6 +54,7 @@ export async function saveMcpForm(
       });
       return 'MCP server added.';
     }
+    if (action === 'limit') return saveMcpLimitForm(store, actor, teamId, id, null, body);
     const revisions = {
       expectedConfigRevision: Number(body.expectedConfigRevision),
       expectedEndpointRevision: Number(body.expectedEndpointRevision),

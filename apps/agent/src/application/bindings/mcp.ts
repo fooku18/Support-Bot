@@ -100,6 +100,14 @@ function modelSchema(value: unknown): unknown {
   return Object.fromEntries(result);
 }
 
+/** Refusals whose fixed text the model needs: what to do instead, or which limit is reached. */
+const EXPLAINED_REFUSALS = new Set<unknown>([
+  'reserved_argument',
+  'code_mode',
+  'limit_channel',
+  'limit_workspace',
+]);
+
 function unavailable(): never {
   throw new Error('MCP server unavailable for this run');
 }
@@ -305,10 +313,7 @@ export function nativeMcpBinding(
             ...(codeMode ? { codeMode } : {}),
           });
           checked(pin, await current(true));
-          if (
-            object(value) &&
-            (value.refused === 'reserved_argument' || value.refused === 'code_mode')
-          )
+          if (object(value) && EXPLAINED_REFUSALS.has(value.refused))
             throw new Error(String(value.output));
           if (!object(value) || value.status === 'not_run' || typeof value.output !== 'string')
             return unavailable();

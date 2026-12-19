@@ -1,4 +1,5 @@
 import { verifyReviewedInventoryUpgrade } from './helpers/mcp-upgrade.js';
+import { verifyMcpLimits } from './helpers/mcp-limits.js';
 import { verifyMcpRelations } from './helpers/mcp-relations.js';
 import pg from 'pg';
 import { expect, it } from 'vitest';
@@ -435,6 +436,7 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
       expect(await peer.budgetRows(exact)).toEqual([]);
 
       await verifyMcpRelations(store);
+      await verifyMcpLimits(store, peer);
       const finalDocument = await store.currentDocument();
       expect(JSON.stringify(finalDocument)).not.toContain('glpat-fixture');
       const reopened = await open();

@@ -1,4 +1,5 @@
 import { toUSVString } from 'node:util';
+import { McpLimitStore } from './mcp-limits.js';
 import { McpServerStore } from './mcp-store.js';
 import { SkillStore } from './skills-store.js';
 import type { FeedbackReason } from './generated/answer-feedback.js';
@@ -317,6 +318,7 @@ export class AdminStore {
   }
 
   readonly mcp: McpServerStore;
+  readonly mcpLimits = new McpLimitStore(this);
   readonly skills: SkillStore;
 
   private constructor(
