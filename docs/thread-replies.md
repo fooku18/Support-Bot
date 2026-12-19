@@ -108,6 +108,8 @@ message of the requester starts the follow-up anyway, so an outage of the
 model never swallows the requester's instructions; a message of anyone else
 stays silent, and a mention still starts a run. The adapter logs
 `thread reply decider unavailable; requester reply accepted|automatic reply skipped`.
+With `THREAD_REPLY_MODEL` set, a failed decision leaves the requester's
+message unanswered too ([below](#a-chat-model-for-thread-replies)).
 
 The decider is any model that serves a classification API (`POST /v1/classify`),
 such as a self-hosted classifier. Configure it on the
@@ -178,8 +180,7 @@ the model that the thread is data.
 
 A failed decision leaves the message unanswered for everyone, the requester
 too: the thread could not be read, both calls failed or the answer held no
-verdict. The connection that decides is the one that answers, so the run
-would fail as well; a mention still starts one. The adapter logs
+verdict. A mention still starts a run. The adapter logs
 `thread reply decider unavailable; automatic reply skipped` with
 `failure=history|agent`, and the agent logs
 `reply decision failed reason=…`. If only the adapter has the variable,
