@@ -86,7 +86,13 @@ import {
   isThreadCommand,
   type ThreadCommand,
 } from '../../agent/src/contracts/channel-commands.js';
-import { createNewThreadDecider, createReplyDecider, type ThreadMessage } from './reply-decider.js';
+import {
+  addressedElsewhere,
+  createModelReplyDecider,
+  createNewThreadDecider,
+  createReplyDecider,
+  type ThreadMessage,
+} from './reply-decider.js';
 import {
   botUserMention,
   flattenMessageContent,
@@ -339,9 +345,9 @@ function watchControl(
 
 function verdictDetail(
   verdict: { reason: string; failure?: string; probability?: number },
-  event: { channel: string; ts?: string },
+  event: { channel: string; ts?: string; thread_ts?: string },
 ) {
-  return `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts}`;
+  return `reason=${verdict.reason}${verdict.failure ? ` failure=${verdict.failure}` : ''}${verdict.probability === undefined ? '' : ` p=${verdict.probability.toFixed(3)}`} channel=${event.channel} message_ts=${event.ts} thread_ts=${event.thread_ts ?? event.ts}`;
 }
 
 /** A reply as controls and ordinary questions read it: display text, attribution removed. */
@@ -507,6 +513,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
     return response.json();
   };
+  const decideReplyByModel = createModelReplyDecider(env, (thread) =>
+    transport('/agents/decide-reply', { thread }),
+  );
+  const decidesReplies = Boolean(decideReply || decideReplyByModel);
   function resolve(identity: TaskIdentity) {
     buildTaskKey(identity);
     const installation = installations.get(identity.teamId);
@@ -1306,6 +1316,15 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               );
               const root = answersNewThreads ? nativeNewThread(event, installation.identity) : null;
               if (root) {
+                if (
+                  !root.bot_id &&
+                  addressedElsewhere(root.text ?? '', installation.identity.botUserId, true)
+                ) {
+                  log.info(
+                    `new thread skipped ${verdictDetail({ reason: 'addressed_elsewhere' }, event)}`,
+                  );
+                  return;
+                }
                 if (decideNewThread) {
                   const verdict = await decideNewThread(
                     flattenMessageContent(root),
@@ -1375,8 +1394,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
               try {
                 current = (await transport('/agents/thread', {
                   ...decision.request,
-                  anyParticipant: Boolean(decideReply) || bareContinue || cancel,
-                  ...(!decideReply && cancel ? { control: 'task.cancel' } : {}),
+                  anyParticipant: decidesReplies || bareContinue || cancel,
+                  ...(!decidesReplies && cancel ? { control: 'task.cancel' } : {}),
                 })) as ThreadState;
               } catch (error) {
                 if (
@@ -1388,12 +1407,24 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                   return;
                 throw error;
               }
-              if (cancel && !decideReply && !current.requester && !current.stoppedRunId) return;
-              if (bareContinue && !decideReply && !current.requester && current.question) return;
+              if (cancel && !decidesReplies && !current.requester && !current.stoppedRunId) return;
+              if (bareContinue && !decidesReplies && !current.requester && current.question) return;
               const control = REQUEST_CONTROL.test(typed);
               // `!mute`: only the requester's controls go on (the agent rechecks).
               if (current.muted && !control) return;
               const plan = current.questionTool === 'propose_plan';
+              if (
+                current.requester &&
+                current.question &&
+                current.questionTool &&
+                !control &&
+                addressedElsewhere(decision.request.text, installation.identity.botUserId)
+              ) {
+                log.info(
+                  `question reply skipped ${verdictDetail({ reason: 'addressed_elsewhere' }, event)}`,
+                );
+                return;
+              }
               if (
                 current.requester &&
                 current.question &&
@@ -1420,19 +1451,32 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                       'reply',
                       true,
                     )));
-              if (decideReply && current.autoReplies && !current.question && !control) {
-                const verdict = await decideReply(
-                  decision.request.canonicalText,
-                  Boolean(event.files?.length),
-                  current.requester,
-                  await recentThreadMessages(
-                    installation,
-                    decision.request.channelId,
-                    decision.request.rootTs,
-                    decision.request.messageTs,
-                    current.requesterId,
-                  ),
-                );
+              if (decidesReplies && current.autoReplies && !current.question && !control) {
+                const hasFiles = Boolean(event.files?.length);
+                const verdict = decideReplyByModel
+                  ? await decideReplyByModel(
+                      {
+                        text: decision.request.canonicalText,
+                        hasFiles,
+                        requester: current.requester,
+                        writerId: decision.request.userId,
+                        botUserId: installation.identity.botUserId,
+                      },
+                      async () =>
+                        (await readThreadContext(installation, decision.request, null)).messages,
+                    )
+                  : await decideReply!(
+                      decision.request.canonicalText,
+                      hasFiles,
+                      current.requester,
+                      await recentThreadMessages(
+                        installation,
+                        decision.request.channelId,
+                        decision.request.rootTs,
+                        decision.request.messageTs,
+                        current.requesterId,
+                      ),
+                    );
                 const detail = verdictDetail(verdict, event);
                 if (verdict.reason === 'decider_unavailable')
                   log.warn(

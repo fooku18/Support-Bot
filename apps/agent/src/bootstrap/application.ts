@@ -21,6 +21,7 @@ import {
 } from '../integrations/slack/channel-memory.js';
 import { createNativeInputClient } from '../integrations/slack/input-client.js';
 import { describeVideo } from '../integrations/web/gemini-reader.js';
+import { decideThreadReply } from '../integrations/providers/reply-decider.js';
 import { createNativeMessageClient } from '../integrations/slack/message-client.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
 import { createStageLogger, type StageLogger } from '../infrastructure/logger.js';
@@ -170,7 +171,7 @@ export async function startNativeAnswerProcess(
   // Exactly the rules `admin-cli config-check --role agent` runs, before anything connects.
   const settings = agentStartupSettings(env);
   const { cli, coding, token, adminUrl, adminToken, adapterUrl } = settings;
-  const { providers, webReader, instance } = settings;
+  const { providers, webReader, replyDecider, instance } = settings;
   const admission = { global: 8, perThread: 1 };
   const pool = new Pool({
     ...settings.postgres,
@@ -420,6 +421,9 @@ export async function startNativeAnswerProcess(
         token,
         readiness,
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
+        ...(replyDecider
+          ? { decideReply: (thread: string) => decideThreadReply(replyDecider, thread) }
+          : {}),
       },
     });
     return { ...application, close };

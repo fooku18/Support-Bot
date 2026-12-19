@@ -18,7 +18,12 @@ stays silent. The requester gets a thread reply while the current run is
 still working (`task_busy`, naming the mention that adds to the run and
 `stop`), for a reply with files while a posted question is open
 (`thread_requires_explicit_control`; a text reply answers the question), at
-capacity and during an update or shutdown. While a read-only run outside
+capacity and during an update or shutdown. While a plan or a cross-post card
+awaits the requester, a reply that @-mentions another user or a user group and
+not the bot is left alone: it is not taken as the answer and gets no notice
+(`question reply skipped reason=addressed_elsewhere`). Quoted lines do not
+count, and an ordinary question still takes such a reply as its answer, which
+can be a person. While a read-only run outside
 planning and coding works, the requester's unmentioned reply corrects it
 instead ([request progress](agent-progress.md)).
 Mentions, request controls and service outages still get a private
@@ -61,6 +66,10 @@ senders leave no line.
 
 Edits, joins, other bots, thread replies, unmentioned `!` commands and
 messages that mention the bot (they take the mention path) start nothing.
+Neither does a person's message whose first line starts with a mention of
+another user or a user group (`new thread skipped
+reason=addressed_elsewhere`); a trusted bot's message is not checked, because
+alerts mention teams.
 `cancel`, `status` and `continue …` at top level count as questions. The
 adapter passes top-level messages on only for channels with the setting on
 in its configuration; the agent checks the setting again at admission. A
@@ -144,5 +153,34 @@ appear as readable text (`@name`, `@someone`, `@here`), and the "Sent using
 @app" attribution of a Slack app posting for a person is removed. It reads them with one `conversations.replies`
 call; if that fails, the model sees the message alone. The adapter logs
 the decision, its probability and a failure code (`http_<status>`,
-`timeout`, `network`, `malformed`) without any text. In Compose, the egress
+`timeout`, `network`, `malformed`) without any text; every verdict line
+ends with `channel=… message_ts=… thread_ts=…`. In Compose, the egress
 proxy admits the decider's host on port 443 from the frontend network; recreate both `adapter` and `egress` after a change.
+
+### A chat model for thread replies
+
+A classifier with one question cannot tell a request to the bot from the
+next turn of a conversation between people. Set `THREAD_REPLY_MODEL` on the
+agent and on the adapter to the key of a catalogue model on the `anthropic`
+route, and that model decides unmentioned thread replies instead. New
+threads keep the classification API, and without the variable nothing
+changes.
+
+The adapter reads the thread as the answering run reads it and sends the
+agent the last 8 messages before the new one (500 characters each) and the
+new message (2,000 characters). Authors appear as `Assistant`, `Writer`
+(who wrote the new message), `Colleague A`, `Colleague B` and `App`;
+mentions appear as those labels or `@someone-else`. The agent asks the
+model over its Anthropic connection (one Messages call at low effort with a
+JSON verdict, `reply` or `silent`), with 5 seconds a call and one more call
+after a timeout, a network failure, a 429 or a 5xx. Fixed instructions tell
+the model that the thread is data.
+
+A failed decision leaves the message unanswered for everyone, the requester
+too: the thread could not be read, both calls failed or the answer held no
+verdict. The connection that decides is the one that answers, so the run
+would fail as well; a mention still starts one. The adapter logs
+`thread reply decider unavailable; automatic reply skipped` with
+`failure=history|agent`, and the agent logs
+`reply decision failed reason=…`. If only the adapter has the variable,
+every decision fails this way.

@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flattenMessageContent } from '../../agent/src/contracts/slack-message-content.js';
-import { createNewThreadDecider, createReplyDecider } from '../src/reply-decider.js';
+import {
+  addressedElsewhere,
+  createModelReplyDecider,
+  createNewThreadDecider,
+  createReplyDecider,
+  describeThread,
+} from '../src/reply-decider.js';
 
 const env = {
   THREAD_REPLY_DECIDER_URL: 'https://decider.example/v1/classify',
@@ -332,5 +338,139 @@ describe('choice criteria sent to the decider', () => {
     expect(questions.reply.criteria.reply).toContain(
       'An alert status update stays silent even when it repeats a problem.',
     );
+  });
+});
+
+describe('addressed to someone else', () => {
+  it.each([
+    ['<@U2> can you check?', true],
+    ['can you check <@U2|ana>?', true],
+    ['<!subteam^S1|@team> please look', true],
+    ['can you check?', false],
+    ['<@UBOT> and <@U2> please look', false],
+    ['&gt; <@U2> wrote this\nwhat does it mean?', false],
+    ['fix it *Sent using* <@UAPP|App>', false],
+    ['mail me at &lt;@U2&gt;', false],
+  ])('reads %j as %s', (text, expected) => {
+    expect(addressedElsewhere(text, 'UBOT')).toBe(expected);
+  });
+
+  it.each([
+    ['<@U2> is this fine?', true],
+    ['  <!subteam^S1> deploy is done', true],
+    ['checkout is down, cc <@U2>', false],
+    ['checkout is down\n<@U2> please look', false],
+    ['<@UBOT> checkout is down', false],
+  ])('reads the start of %j as %s', (text, expected) => {
+    expect(addressedElsewhere(text, 'UBOT', true)).toBe(expected);
+  });
+});
+
+describe('model reply decider', () => {
+  const message = (text: string, changes = {}) => ({
+    text,
+    hasFiles: false,
+    requester: true,
+    writerId: 'U1',
+    botUserId: 'UBOT',
+    ...changes,
+  });
+  const said = (userId: string | null, text: string, changes = {}) => ({
+    ts: '1',
+    date: '2030-01-01T00:00:00.000Z',
+    userId,
+    botName: null,
+    text,
+    ...changes,
+  });
+
+  it('is off without THREAD_REPLY_MODEL', () => {
+    expect(createModelReplyDecider({}, async () => ({}))).toBeNull();
+  });
+
+  it('tells the writer, colleagues, the assistant and apps apart and names who is mentioned', () => {
+    const thread = describeThread('<@U2> can you add it? cc <@U7>', 'U1', 'UBOT', [
+      said('U1', '<@UBOT> error rate today?'),
+      said('UBOT', 'It is 0.4%.', { botName: 'assistant', own: true as const }),
+      said('U2', 'I saw the same, <@U1|ana>'),
+      said('U3', 'see <https://example.com/board|the board> <!subteam^S1|@oncall>'),
+      said('UAPP', 'Alert closed', { botName: 'Alerts' }),
+    ]);
+    expect(thread).toBe(
+      [
+        'Thread, oldest first (the last 5 messages before the newest):',
+        '[Writer] @Assistant error rate today?',
+        '[Assistant] It is 0.4%.',
+        '[Colleague A] I saw the same, @Writer',
+        '[Colleague B] see the board @oncall',
+        '[App] Alert closed',
+        '',
+        'Newest message, from Writer:',
+        '@Colleague A can you add it? cc @someone-else',
+      ].join('\n'),
+    );
+  });
+
+  it('shows the last eight messages, bounded, and says when there are none', () => {
+    const earlier = Array.from({ length: 10 }, (_, i) => said('U2', `m${i} ${'x'.repeat(600)}`));
+    const thread = describeThread('y'.repeat(3000), 'U1', 'UBOT', earlier);
+    expect(thread).toContain('the last 8 messages');
+    expect(thread).not.toContain('m1 ');
+    expect(thread).toContain(`[Colleague A] m2 ${'x'.repeat(497)}\n`);
+    expect(thread.endsWith(`:\n${'y'.repeat(2000)}`)).toBe(true);
+    expect(describeThread('hello', 'U1', 'UBOT', [])).toBe(
+      'The thread has no earlier messages to show.\n\nNewest message, from Writer:\nhello',
+    );
+  });
+
+  it('answers what the agent decides for the described thread', async () => {
+    const asked: string[] = [];
+    let verdict = 'reply';
+    const decide = createModelReplyDecider({ THREAD_REPLY_MODEL: 'sonnet' }, async (thread) => {
+      asked.push(thread);
+      return { verdict };
+    })!;
+    const earlier = async () => [
+      said('UBOT', 'Done.', { botName: 'assistant', own: true as const }),
+    ];
+    expect(await decide(message('create MR'), earlier)).toEqual({ reply: true, reason: 'decider' });
+    verdict = 'silent';
+    expect(await decide(message('thanks'), earlier)).toEqual({ reply: false, reason: 'decider' });
+    expect(asked[0]).toContain('[Assistant] Done.\n\nNewest message, from Writer:\ncreate MR');
+  });
+
+  it('stays silent for everyone when the history or the agent fails', async () => {
+    const history = createModelReplyDecider({ THREAD_REPLY_MODEL: 'sonnet' }, async () => ({
+      verdict: 'reply',
+    }))!;
+    expect(
+      await history(message('create MR'), async () => {
+        throw new Error('slack down');
+      }),
+    ).toEqual({ reply: false, reason: 'decider_unavailable', failure: 'history' });
+    const agent = createModelReplyDecider({ THREAD_REPLY_MODEL: 'sonnet' }, async () => {
+      throw new Error('native transport refused (503)');
+    })!;
+    expect(await agent(message('create MR'), async () => [])).toEqual({
+      reply: false,
+      reason: 'decider_unavailable',
+      failure: 'agent',
+    });
+  });
+
+  it('keeps the rule for messages without text and asks nobody', async () => {
+    const ask = vi.fn(async () => ({ verdict: 'silent' }));
+    const decide = createModelReplyDecider({ THREAD_REPLY_MODEL: 'sonnet' }, ask)!;
+    const earlier = vi.fn(async () => []);
+    expect(await decide(message('', { hasFiles: true }), earlier)).toEqual({
+      reply: true,
+      reason: 'files_only',
+    });
+    expect(await decide(message('', { hasFiles: true, requester: false }), earlier)).toEqual({
+      reply: false,
+      reason: 'empty',
+    });
+    expect(ask).not.toHaveBeenCalled();
+    expect(earlier).not.toHaveBeenCalled();
   });
 });

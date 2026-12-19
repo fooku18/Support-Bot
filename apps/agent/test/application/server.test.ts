@@ -1,6 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { startNativeAgentServer } from '../../src/application/server.js';
 import type { NativeAgentService } from '../../src/application/agent-service.js';
+import { ReplyDecisionError } from '../../src/integrations/providers/reply-decider.js';
 
 const servers: Array<{ close(): Promise<void> }> = [];
 afterEach(async () => {
@@ -367,4 +368,66 @@ it('cuts preemptable runs before it waits for an open presentation', async () =>
   await app.close();
   expect(await (await presented).json()).toEqual({ preempted: true });
   expect(order).toEqual(['preempt', 'close']);
+});
+
+async function serveDecider(decideReply?: (thread: string) => Promise<'reply' | 'silent'>) {
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const app = startNativeAgentServer({
+    agents: {
+      preempt: async () => undefined,
+      close: async () => undefined,
+    } as unknown as NativeAgentService,
+    host: '127.0.0.1',
+    port: 0,
+    token: 'synthetic',
+    send: async () => ({}),
+    ...(decideReply ? { decideReply } : {}),
+    log: {
+      info: () => undefined,
+      warn: (m) => warnings.push(m),
+      error: (m) => errors.push(m),
+    },
+  });
+  servers.push(app);
+  await app.ready;
+  const post = (body: unknown) =>
+    fetch(`http://127.0.0.1:${app.port}/agents/decide-reply`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer synthetic', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  return { post, warnings, errors };
+}
+
+it('answers a reply decision with the verdict for the given thread', async () => {
+  const threads: string[] = [];
+  const { post } = await serveDecider(async (thread) => {
+    threads.push(thread);
+    return 'silent';
+  });
+  const response = await post({ thread: '[Writer] thanks' });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ verdict: 'silent' });
+  expect(threads).toEqual(['[Writer] thanks']);
+  expect((await post({ thread: '' })).status).toBe(400);
+  expect((await post({ thread: 'x', model: 'other' })).status).toBe(400);
+});
+
+it('refuses a reply decision without a decider', async () => {
+  const { post } = await serveDecider();
+  const response = await post({ thread: '[Writer] thanks' });
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ error: 'reply_decider_off' });
+});
+
+it('answers a failed reply decision with 503 and logs only its reason', async () => {
+  const { post, warnings, errors } = await serveDecider(async () => {
+    throw new ReplyDecisionError('http_503');
+  });
+  const response = await post({ thread: '[Writer] thanks' });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: 'reply_decider_unavailable' });
+  expect(warnings).toEqual(['reply decision failed reason=http_503']);
+  expect(errors).toEqual([]);
 });
