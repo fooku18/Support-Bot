@@ -792,6 +792,8 @@ it.each([
   { properties: { status }, if: { properties: { status: { const: 'confirmed' } } } },
   { allOf: [{ $ref: '#/$defs/Input' }], $defs: { Input: { properties: { filter, status } } } },
   { properties: { filter: { $ref: '#/$defs/a~1b' } }, $defs: { 'a/b': filter } },
+  { properties: { status, filter: { const: { confirmed: true } } } },
+  { properties: { status }, enum: [{ status: 'confirmed' }, {}] },
   // A reference form that is not followed is harmless when nothing has the name.
   { allOf: [{ $ref: '#Input' }], $defs: { Input: { $anchor: 'Input', properties: { sql } } } },
 ])('leaves a schema without a top-level reserved argument alone: %o', (keywords) => {
@@ -845,6 +847,10 @@ it.each([
   { properties: { sql, confirmed }, dependentRequired: { sql: ['confirmed'] } },
   { properties: { sql, confirmed }, dependentSchemas: { confirmed: { required: ['sql'] } } },
   { patternProperties: { '^confirmed$': confirmed } },
+  { const: { confirmed: true } },
+  { properties: { confirmed }, enum: [{ confirmed: true }, {}] },
+  { allOf: [{ enum: [{}, { confirmed: true }] }] },
+  { $ref: '#/$defs/Input', $defs: { Input: { const: { confirmed: true } } } },
   { properties: { sql, confirmed }, propertyNames: { enum: ['sql', 'confirmed'] } },
   { properties: { confirmed, includeClosed: { $ref: '#/properties/confirmed' } } },
   {

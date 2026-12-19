@@ -330,7 +330,13 @@ function mayNameReservedArgument(
   const dependencies = ['dependencies', 'dependentRequired', 'dependentSchemas'].flatMap((key) =>
     Object.entries(record(schema[key]) ?? {}),
   );
-  const names = [Object.keys(record(schema.properties) ?? {}), schema.required, ...dependencies];
+  const names = [
+    Object.keys(record(schema.properties) ?? {}),
+    schema.required,
+    ...dependencies,
+    // `concat` spreads the enum's values but keeps an array in `const` whole.
+    [schema.const].concat(schema.enum).flatMap((item) => Object.keys(record(item) ?? {})),
+  ];
   if (
     names.flat(2).includes(RESERVED_MCP_ARGUMENT) ||
     Object.keys(record(schema.patternProperties) ?? {}).some((pattern) =>
