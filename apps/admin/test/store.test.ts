@@ -377,7 +377,7 @@ describe('admin store channel form', () => {
   };
   const tool = async (store: AdminStore, kind: string, label = kind) =>
     (await store.createToolInstance('test', team, { kind, label })).instance.id;
-  const server = async (store: AdminStore, slug: string) => {
+  const server = async (store: AdminStore, slug: string, giveToNewChannels?: boolean) => {
     await store.mcp.switch('test', true);
     return (
       await store.mcp.create('test', team, {
@@ -385,6 +385,7 @@ describe('admin store channel form', () => {
         label: slug,
         endpoint: 'https://example.invalid/mcp',
         token: 'synthetic-fixture-token',
+        ...(giveToNewChannels !== undefined && { giveToNewChannels }),
       })
     ).id;
   };
@@ -629,7 +630,7 @@ describe('admin store channel form', () => {
     ]);
   });
 
-  it('assigns the default tools: the oldest enabled connection of each kind and every MCP server', async () => {
+  it('assigns the default tools: the oldest enabled connection of each kind and the MCP servers given to new channels', async () => {
     const store = await open();
     await tool(store, 'webFetch', 'Newer');
     const older = await tool(store, 'webFetch', 'Older');
@@ -646,8 +647,10 @@ describe('admin store channel form', () => {
       scopes: '',
     });
     await store.createToolInstance('test', 'T0OTHER', { kind: 'webSearch', label: 'Other' });
-    const docs = await server(store, 'docs');
-    const wiki = await server(store, 'wiki');
+    const docs = await server(store, 'docs', true);
+    const wiki = await server(store, 'wiki', true);
+    await server(store, 'off', false);
+    await server(store, 'omitted');
     const before = await snapshot(store);
     await store.assignDefaultTools('slack:T0TEAM1/U0ALICE', team, channel);
     expect(await snapshot(store)).toMatchObject({
@@ -668,7 +671,7 @@ describe('admin store channel form', () => {
 
   it('assigns no MCP server with the default tools while remote MCP servers are off, and writes nothing without connections', async () => {
     const store = await open();
-    await server(store, 'docs');
+    await server(store, 'docs', true);
     await store.mcp.switch('test', false);
     const before = await snapshot(store);
     await store.assignDefaultTools('test', team, channel);

@@ -871,6 +871,7 @@ describe('admin app', () => {
       root,
       detail + '/connection',
       detail + '/permissions',
+      detail + '/new-channels',
       detail + '/delete',
       switchPath,
     ])
@@ -878,8 +879,14 @@ describe('admin app', () => {
     expect(await (await call(root, { headers })).text()).not.toContain('Add MCP server');
     const readOnly = await (await call(detail, { headers })).text();
     expect(readOnly).toContain('Tool permissions');
-    for (const control of ['Save permissions', 'Edit connection', 'Delete server'])
+    for (const control of [
+      'Save permissions',
+      'Edit connection',
+      'Delete server',
+      'name="giveToNewChannels"',
+    ])
       expect(readOnly).not.toContain(control);
+    expect(readOnly).toContain('New channels do not get this server.');
     const tool = {
       name: 'get_fixture',
       classification: 'read_only',
@@ -1139,6 +1146,123 @@ describe('admin app', () => {
       ).toBe(403);
     } finally {
       config.passwordLogin = true;
+      await new Promise<void>((resolve) => started.server.close(() => resolve()));
+      await idp.close();
+    }
+  });
+
+  it('lets only admins add or remove MCP servers on a channel and saves the rest of a member form', async () => {
+    await pair();
+    await store.setChannel('test', {
+      teamId: 'T0TEAM1',
+      channelId: 'C0GENERAL',
+      name: 'general',
+      isPrivate: false,
+      botMember: true,
+      enabled: true,
+    });
+    await store.mcp.switch('test', true);
+    const add = async (slug: string) =>
+      (
+        await store.mcp.create('test', 'T0TEAM1', {
+          slug,
+          label: slug,
+          endpoint: 'https://example.invalid/mcp',
+          token: 'synthetic-fixture-token',
+        })
+      ).id;
+    const assigned = await add('assigned'),
+      other = await add('other');
+    const view = () => store.mcp.assignmentView('T0TEAM1', 'C0GENERAL');
+    await store.mcp.assign('test', 'T0TEAM1', 'C0GENERAL', [assigned], (await view()).fingerprint);
+    const path = '/workspaces/T0TEAM1/channels/C0GENERAL/tools';
+    await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+    const { idp, started, request } = await startSso();
+    const page = async (cookie: string) => (await request(path, cookie)).text();
+    const csrfOf = (html: string) => /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    try {
+      const start = await request('/login/oidc', '');
+      const location = start.headers.get('location')!;
+      const member = cookieOf(
+        await request(
+          `/login/oidc/callback?code=${idp.authorize(location)}&state=${new URL(location).searchParams.get('state')}`,
+          cookieOf(start, '__Host-support_agent_oidc'),
+        ),
+        '__Host-support_agent_session',
+      );
+      config.uiLoginRequired = false;
+      const guest = cookieOf(await request('/workspaces', ''), '__Host-support_agent_visitor');
+      const admin = cookieOf(
+        await request('/login', '', { name: 'alice', password: 'correct horse battery' }),
+        '__Host-support_agent_session',
+      );
+
+      // With only MCP servers to choose from, a member has nothing to save.
+      const bare = await page(guest);
+      expect(bare).toContain('Only admins can add or remove MCP servers.');
+      expect(bare).not.toContain('Save changes');
+      const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
+        kind: 'webSearch',
+        label: 'Web search',
+      });
+      const { skill } = await store.skills.create('test', 'T0TEAM1', {
+        slug: 'runbook',
+        description: 'Runbook',
+        instructions: 'Steps',
+      });
+      const tools = async () =>
+        (await store.listChannelTools('T0TEAM1', 'C0GENERAL')).map((row) => row.instanceId);
+
+      for (const cookie of [guest, member]) {
+        const html = await page(cookie);
+        expect(html).not.toContain('name="mcpFingerprint"');
+        expect(html).toMatch(
+          new RegExp(`name="mcp_${assigned}"\\s+value="on"\\s+checked\\s+disabled`),
+        );
+        expect(html).toMatch(new RegExp(`name="mcp_${other}"\\s+value="on"\\s+disabled`));
+        const csrf = csrfOf(html);
+        // What the form sends, then hand-made requests that add and remove servers.
+        const attempts: Array<Record<string, string>> = [
+          {},
+          { mcpFingerprint: (await view()).fingerprint },
+          { [`mcp_${other}`]: 'on' },
+          {
+            mcpFingerprint: (await view()).fingerprint,
+            [`mcp_${assigned}`]: 'on',
+            [`mcp_${other}`]: 'on',
+          },
+        ];
+        for (const [i, attempt] of attempts.entries()) {
+          const wanted = i % 2 === 0 ? instance.id : 'none';
+          const saved = await request(path, cookie, { csrf, kind_webSearch: wanted, ...attempt });
+          expect(saved.status).toBe(303);
+          expect(await tools()).toEqual(i % 2 === 0 ? [instance.id] : []);
+          expect((await view()).serverIds).toEqual([assigned]);
+        }
+      }
+      const skills = await store.skills.assignmentView('T0TEAM1', 'C0GENERAL');
+      await request(path, member, {
+        csrf: csrfOf(await page(member)),
+        skillsFingerprint: skills.fingerprint,
+        [`skill_${skill.id}`]: 'on',
+        mcpFingerprint: (await view()).fingerprint,
+      });
+      expect((await store.skills.assignmentView('T0TEAM1', 'C0GENERAL')).skillIds).toEqual([
+        skill.id,
+      ]);
+      expect((await view()).serverIds).toEqual([assigned]);
+
+      const html = await page(admin);
+      expect(html).not.toContain('Only admins can add or remove MCP servers.');
+      expect(html).toContain(`name="mcpFingerprint" value="${(await view()).fingerprint}"`);
+      const swapped = await request(path, admin, {
+        csrf: csrfOf(html),
+        mcpFingerprint: (await view()).fingerprint,
+        [`mcp_${other}`]: 'on',
+      });
+      expect(swapped.status).toBe(303);
+      expect((await view()).serverIds).toEqual([other]);
+    } finally {
       await new Promise<void>((resolve) => started.server.close(() => resolve()));
       await idp.close();
     }
@@ -2219,10 +2343,11 @@ describe('admin app', () => {
         { gitlab: gitlab.id },
         { ids: initial, fingerprint: (await store.mcp.assignmentView(team, channel)).fingerprint },
       );
-      config.uiLoginRequired = false;
+      await store.createAdmin('cli', 'alice', await hashPassword('correct horse battery'));
+      const login = await form('/login', { name: 'alice', password: 'correct horse battery' }, '');
+      const cookie = login.headers.get('set-cookie')!.split(';')[0]!;
       const path = '/workspaces/' + team + '/channels/' + channel + '/tools';
-      const page = await call(path),
-        cookie = page.headers.get('set-cookie')!.split(';')[0]!;
+      const page = await call(path, { headers: { cookie } });
       const csrf = /name="csrf" value="([^"]+)"/.exec(await page.text())![1]!;
       const fingerprint = (await store.mcp.assignmentView(team, channel)).fingerprint;
       const settings = (await store.channelSettings(team, channel)).fingerprint;
@@ -4337,6 +4462,54 @@ describe('admin app', () => {
       ]);
     });
 
+    it('gives a new channel exactly the MCP servers with Give to new channels on', async () => {
+      await pair();
+      await store.mcp.switch('test', true);
+      const add = async (slug: string, extra: Record<string, unknown>) => {
+        const response = await api('/installations/T0TEAM1/mcp-servers', 'POST', {
+          slug,
+          label: slug,
+          endpoint: 'https://example.invalid/mcp',
+          token: 'synthetic-fixture-token',
+          ...extra,
+        });
+        expect(response.status).toBe(201);
+        return ((await response.json()) as { server: { id: string; giveToNewChannels: boolean } })
+          .server;
+      };
+      const given = await add('given', { giveToNewChannels: true });
+      const omitted = await add('omitted', {});
+      expect([given.giveToNewChannels, omitted.giveToNewChannels]).toEqual([true, false]);
+      const enable = (channelId: string) =>
+        api(`/installations/T0TEAM1/channels/${channelId}`, 'PUT', { enabled: true });
+
+      await joined({ channelId: 'C0GENERAL', inviter: 'U0ALICE' });
+      expect(await store.mcp.assignments('T0TEAM1', 'C0GENERAL')).toEqual([given.id]);
+      slack.memberChannels.add('C0OTHER');
+      await enable('C0OTHER');
+      expect(await store.mcp.assignments('T0TEAM1', 'C0OTHER')).toEqual([given.id]);
+
+      for (const [id, giveToNewChannels] of [
+        [given.id, false],
+        [omitted.id, true],
+      ] as const)
+        expect(
+          (
+            await api(`/installations/T0TEAM1/mcp-servers/${id}`, 'PATCH', {
+              expectedConfigRevision: 1,
+              giveToNewChannels,
+            })
+          ).status,
+        ).toBe(200);
+      expect(await store.mcp.assignments('T0TEAM1', 'C0GENERAL')).toEqual([given.id]);
+      await store.deleteChannel('test', 'T0TEAM1', 'C0GENERAL');
+      await enable('C0GENERAL');
+      expect(await store.mcp.assignments('T0TEAM1', 'C0GENERAL')).toEqual([omitted.id]);
+      await store.deleteChannel('test', 'T0TEAM1', 'C0OTHER');
+      await joined({ channelId: 'C0OTHER', inviter: 'U0ALICE' });
+      expect(await store.mcp.assignments('T0TEAM1', 'C0OTHER')).toEqual([omitted.id]);
+    });
+
     it('keeps the tools of a saved channel and gives a shared channel no default tools', async () => {
       await pair();
       await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
@@ -4859,6 +5032,7 @@ describe('admin app', () => {
       const mcp = await page(`${team}/tools/new?kind=mcp`);
       expect(mcp).toContain(`action="${team}/mcp-servers"`);
       expect(mcp).toContain('name="slug"');
+      expect(mcp).toMatch(/<input type="checkbox" name="giveToNewChannels"\s*\/>/);
       const csrf = csrfOf(mcp);
       const refused = await form(
         `${team}/mcp-servers`,
@@ -4885,6 +5059,41 @@ describe('admin app', () => {
         cookie,
       );
       expect(added.headers.get('location')).toBe(`${team}/tools`);
+      const [handbook] = await store.mcp.list('T0TEAM1');
+      expect(handbook!.giveToNewChannels).toBe(false);
+      await form(
+        `${team}/mcp-servers`,
+        {
+          csrf,
+          label: 'Wiki',
+          slug: 'wiki',
+          endpoint: 'https://example.invalid/mcp',
+          token: 'x'.repeat(16),
+          giveToNewChannels: 'on',
+        },
+        cookie,
+      );
+      expect((await store.mcp.list('T0TEAM1'))[1]).toMatchObject({
+        slug: 'wiki',
+        giveToNewChannels: true,
+      });
+      const server = `${team}/mcp-servers/${handbook!.id}`;
+      const revisions = { csrf, expectedConfigRevision: '1', expectedEndpointRevision: '1' };
+      for (const on of [true, false]) {
+        const saved = await form(
+          `${server}/new-channels`,
+          { ...revisions, ...(on && { giveToNewChannels: 'on' }) },
+          cookie,
+        );
+        expect(saved.headers.get('location')).toBe(server);
+        const html = await page(server);
+        expect(html).toContain('New channels setting saved.');
+        expect(/name="giveToNewChannels"\s+checked/.test(html)).toBe(on);
+        expect((await store.mcp.list('T0TEAM1'))[0]).toEqual({
+          ...handbook,
+          giveToNewChannels: on,
+        });
+      }
       const created = await form(
         `${team}/tools`,
         { csrf, kind: 'webFetch', label: 'Fetch' },

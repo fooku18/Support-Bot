@@ -20,6 +20,7 @@ export async function saveMcpForm(
         slug: body.slug,
         endpoint: body.endpoint,
         token: body.token,
+        giveToNewChannels: body.giveToNewChannels === 'on',
       });
       return 'MCP server added.';
     }
@@ -39,6 +40,13 @@ export async function saveMcpForm(
         ...(body.token ? { token: body.token } : {}),
       });
       return 'Connection saved.';
+    }
+    if (action === 'new-channels') {
+      await store.mcp.update(actor, teamId, id, {
+        ...revisions,
+        giveToNewChannels: body.giveToNewChannels === 'on',
+      });
+      return 'New channels setting saved.';
     }
     if (action !== 'permissions') throw new StoreError('Unknown form.', 404);
     const detail = await store.mcp.detail(teamId, id);
