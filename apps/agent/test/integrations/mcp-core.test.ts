@@ -782,13 +782,78 @@ it('removes only an optional top-level reserved argument', () => {
     additionalProperties: false,
   });
 });
+const sql = { type: 'string' };
+const draft07 = 'http://json-schema.org/draft-07/schema#';
+const filter = { type: 'object', properties: { confirmed }, required: ['confirmed'] };
+const status = { type: 'string', enum: ['open', 'confirmed'] };
+it.each([
+  { description: 'Lists confirmed orders', properties: { sql, confirmed_at: sql } },
+  { properties: { status }, dependentRequired: { status: ['sql'] } },
+  { properties: { status }, if: { properties: { status: { const: 'confirmed' } } } },
+  { allOf: [{ $ref: '#/$defs/Input' }], $defs: { Input: { properties: { filter, status } } } },
+  { properties: { filter: { $ref: '#/$defs/a~1b' } }, $defs: { 'a/b': filter } },
+  // A reference form that is not followed is harmless when nothing has the name.
+  { allOf: [{ $ref: '#Input' }], $defs: { Input: { $anchor: 'Input', properties: { sql } } } },
+])('leaves a schema without a top-level reserved argument alone: %o', (keywords) => {
+  const inputSchema = { type: 'object', ...keywords };
+  expect(withoutReservedArgument(inputSchema)).toBe(inputSchema);
+  const { tools } = partitionMcpCatalog([{ name: 'read', inputSchema }], {
+    mode: 'custom',
+    allowed: ['read'],
+    denied: [],
+  });
+  expect(tools[0]?.inputSchema).toBe(inputSchema);
+  // The same schema with a plain optional argument is offered without it.
+  expect(
+    withoutReservedArgument({
+      ...inputSchema,
+      properties: { ...keywords.properties, confirmed },
+    }),
+  ).toEqual({ ...inputSchema, properties: { ...keywords.properties } });
+});
 it.each([
   { properties: { confirmed }, required: ['confirmed'] },
   { required: ['confirmed'] },
   { allOf: [{ properties: { confirmed } }] },
   { anyOf: [{ required: ['sql'] }, { required: ['confirmed'] }] },
   { allOf: [{ $ref: '#/$defs/Input' }], $defs: { Input: { properties: { confirmed } } } },
-])('does not offer a tool that still names the reserved argument: %o', (keywords) => {
+  { $ref: '#/$defs/In~1put', $defs: { 'In/put': { properties: { confirmed } } } },
+  { $ref: '#/$defs/In%70ut', $defs: { Input: { properties: { confirmed } } } },
+  { $ref: '#Input', $defs: { Input: { $anchor: 'Input', properties: { confirmed } } } },
+  { $dynamicRef: '#Input', $defs: { I: { $dynamicAnchor: 'Input', properties: { confirmed } } } },
+  {
+    $ref: '#/$defs/Input',
+    $defs: {
+      Input: {
+        $id: 'https://example.com/input',
+        allOf: [{ $ref: '#/$defs/Args' }],
+        $defs: { Args: { properties: { confirmed } } },
+      },
+      Args: {},
+    },
+  },
+  {
+    $ref: 'https://example.com/input',
+    $defs: { Input: { $id: 'https://example.com/input', properties: { confirmed } } },
+  },
+  { $schema: draft07, properties: { sql, confirmed }, dependencies: { sql: ['confirmed'] } },
+  {
+    $schema: draft07,
+    properties: { sql, confirmed },
+    dependencies: { sql: { required: ['confirmed'] } },
+  },
+  { properties: { sql, confirmed }, dependentRequired: { sql: ['confirmed'] } },
+  { properties: { sql, confirmed }, dependentSchemas: { confirmed: { required: ['sql'] } } },
+  { patternProperties: { '^confirmed$': confirmed } },
+  { properties: { sql, confirmed }, propertyNames: { enum: ['sql', 'confirmed'] } },
+  { properties: { confirmed, includeClosed: { $ref: '#/properties/confirmed' } } },
+  {
+    properties: {
+      confirmed: { $anchor: 'Flag', type: 'boolean' },
+      filter: { type: 'object', properties: { closed: { $ref: '#Flag' } } },
+    },
+  },
+])('does not offer a tool that may still need the reserved argument: %o', (keywords) => {
   const inputSchema = { type: 'object', ...keywords };
   const catalog = partitionMcpCatalog([{ name: 'read', inputSchema }], {
     mode: 'custom',

@@ -23,7 +23,7 @@ In **Custom** an administrator can still tick such a tool. Do so only if the ser
 
 Some servers protect an expensive call with a plain argument: the first call answers that confirmation is required, and a repeat with `confirmed: true` runs it. Only a person may give that answer, so a top-level input property named `confirmed` is reserved on every remote MCP server. There is no setting for it.
 
-- The assistant does not see the property. A tool that cannot do without it is blocked as `requires_confirmed`.
+- The assistant does not see the property. A tool is blocked as `requires_confirmed` if it needs the property, or if another part of its schema uses it or may use it, for example through a reference.
 - The runtime refuses every call that contains the argument, also when the tool's schema does not list it: in direct calls, [Code Mode](code-mode.md), Studio, and webhook and scheduled runs.
 - The reviewed schema includes the property, so a Custom tool whose `confirmed` property changes needs a new review.
 

@@ -314,43 +314,63 @@ export function mutatingToolName(name: string): boolean {
  */
 export const RESERVED_MCP_ARGUMENT = 'confirmed';
 
-/** Whether a schema, or one it applies to the same value, names the reserved argument. */
-function namesReservedArgument(value: unknown, root: unknown, seen = new Set<unknown>()): boolean {
+/**
+ * Whether a schema, or one it applies to the same value, can name the reserved
+ * argument. Only a plain reference to a definition is followed. Any other form
+ * counts as naming it if the name is left anywhere in the root schema.
+ */
+function mayNameReservedArgument(
+  value: unknown,
+  root: Record<string, unknown>,
+  seen = new Set<unknown>(),
+): boolean {
   const schema = record(value);
   if (!schema || seen.has(schema)) return false;
   seen.add(schema);
+  const dependencies = ['dependencies', 'dependentRequired', 'dependentSchemas'].flatMap((key) =>
+    Object.entries(record(schema[key]) ?? {}),
+  );
+  const names = [Object.keys(record(schema.properties) ?? {}), schema.required, ...dependencies];
   if (
-    Object.hasOwn(record(schema.properties) ?? {}, RESERVED_MCP_ARGUMENT) ||
-    (Array.isArray(schema.required) && schema.required.includes(RESERVED_MCP_ARGUMENT))
+    names.flat(2).includes(RESERVED_MCP_ARGUMENT) ||
+    Object.keys(record(schema.patternProperties) ?? {}).some((pattern) =>
+      pattern.includes(RESERVED_MCP_ARGUMENT),
+    )
   )
     return true;
-  const target =
-    typeof schema.$ref === 'string' && schema.$ref.startsWith('#')
-      ? schema.$ref
-          .split('/')
-          .slice(1)
-          .reduce<unknown>((node, key) => record(node)?.[key], root)
-      : undefined;
+  const [, keyword, name] =
+    /^#\/(\$defs|definitions)\/([^/~%]+)$/.exec(
+      typeof schema.$ref === 'string' ? schema.$ref : '',
+    ) ?? [];
+  const target = keyword && name ? record(record(root[keyword])?.[name]) : null;
+  const undecided =
+    ('$ref' in schema && !target) ||
+    '$dynamicRef' in schema ||
+    'propertyNames' in schema ||
+    // A nested `$id` changes what the references below it point to.
+    (schema !== root && '$id' in schema);
+  if (undecided && JSON.stringify(root).includes(`"${RESERVED_MCP_ARGUMENT}"`)) return true;
   return [
     target,
-    ...['allOf', 'anyOf', 'oneOf'].flatMap((key) => schema[key]),
-    ...['not', 'if', 'then', 'else'].map((key) => schema[key]),
-    ...Object.values(record(schema.dependentSchemas) ?? {}),
-  ].some((item) => namesReservedArgument(item, root, seen));
+    ...['allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else'].flatMap((key) => schema[key]),
+    ...dependencies.map(([, dependency]) => dependency),
+  ].some((item) => mayNameReservedArgument(item, root, seen));
 }
 
 /**
- * The input schema without an optional top-level reserved argument: the same
- * object when it has none, null when the tool cannot do without it.
+ * The input schema without a plain optional top-level reserved argument: the
+ * same object when it has none, null when the rest of the schema may still name
+ * the argument or does not compile without it.
  */
 export function withoutReservedArgument(
   schema: Record<string, unknown>,
 ): Record<string, unknown> | null {
-  if (!namesReservedArgument(schema, schema)) return schema;
   const properties = { ...record(schema.properties) };
+  const declared = Object.hasOwn(properties, RESERVED_MCP_ARGUMENT);
   delete properties[RESERVED_MCP_ARGUMENT];
-  const stripped = { ...schema, properties };
-  return namesReservedArgument(stripped, stripped) ? null : stripped;
+  const rest = declared ? { ...schema, properties } : schema;
+  if (mayNameReservedArgument(rest, rest)) return null;
+  return !declared || canValidateMcpSchema(rest) ? rest : null;
 }
 
 type McpPermissionPolicy = {
