@@ -69,6 +69,7 @@ services:
       MODEL_DEFAULT_KEY: ${MODEL_DEFAULT_KEY:?trusted default model required}
       NATIVE_MODEL_STUB: ${NATIVE_MODEL_STUB:-}
       NATIVE_ANTHROPIC_BASE_URL: ${NATIVE_ANTHROPIC_BASE_URL:-}
+      THREAD_REPLY_MODEL: ${THREAD_REPLY_MODEL:-}
       SUPPORT_AGENT_INSTANCE: ${SUPPORT_AGENT_INSTANCE:?instance required}
       # Off unless test:stack:up --coding-mode asks for it; the store is ignored while off.
       CODING_MODE: ${NATIVE_TEST_CODING_MODE:-off}
@@ -127,6 +128,7 @@ services:
       THREAD_REPLY_DECIDER_URL: ${THREAD_REPLY_DECIDER_URL:-}
       THREAD_REPLY_DECIDER_MODEL: ${THREAD_REPLY_DECIDER_MODEL:-}
       THREAD_REPLY_DECIDER_CLIENT_ID: ${THREAD_REPLY_DECIDER_CLIENT_ID:-}
+      THREAD_REPLY_MODEL: ${THREAD_REPLY_MODEL:-}
     mem_limit: 128m
     pids_limit: 64
     stop_grace_period: 660s

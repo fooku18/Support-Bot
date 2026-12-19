@@ -4,7 +4,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { createVertex } from '@ai-sdk/google-vertex';
 import { createVertexAnthropic } from '@ai-sdk/google-vertex/anthropic';
 import { modelConnection } from '../../contracts/model-catalog.js';
-import type { ModelBinding } from '../../integrations/providers/access.js';
+import { anthropicBaseURL, type ModelBinding } from '../../integrations/providers/access.js';
 import { guardedModelFetch } from '../../integrations/providers/transport.js';
 import { renderInlineCitations } from './citations.js';
 import { answerFailure } from '../../integrations/providers/failure.js';
@@ -82,7 +82,7 @@ function providerModel(binding: ModelBinding, options: FetchOptions) {
       urls.includes(url.href);
   if (access.connection === 'anthropic') {
     if (!access.apiKey.trim()) throw answerFailure('config');
-    const baseURL = access.baseURL ?? `${access.origin ?? 'https://api.anthropic.com'}/v1`;
+    const baseURL = anthropicBaseURL(access);
     return createAnthropic({
       baseURL,
       ...(access.bearer ? { authToken: access.apiKey } : { apiKey: access.apiKey }),

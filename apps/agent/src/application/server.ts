@@ -6,10 +6,12 @@ import { reason } from './agent-support.js';
 import type { StageLogger } from '../infrastructure/logger.js';
 import type { NativeAgentService } from './agent-service.js';
 import type { NativeAgentInput } from './agent-options.js';
+import { ReplyDecisionError } from '../integrations/providers/reply-decider.js';
 
 const ownerRequest = z.strictObject({ owner: z.string().regex(/\S/) });
 const renewalRequest = ownerRequest.extend({ epoch: z.string().min(1) });
 const releaseRequest = z.union([ownerRequest, z.strictObject({ force: z.literal(true) })]);
+const replyDecisionRequest = z.strictObject({ thread: z.string().min(1).max(20_000) });
 
 function parseRequest<T>(schema: z.ZodType<T>, body: unknown) {
   const request = schema.safeParse(body);
@@ -27,6 +29,7 @@ export function startNativeAgentServer(options: {
   port: number;
   readiness?: () => Promise<void>;
   send: Parameters<NativeAgentService['deliver']>[3];
+  decideReply?: (thread: string) => Promise<'reply' | 'silent'>;
   log: StageLogger;
 }) {
   if (!options.token) throw new Error('native answer ingress requires authentication');
@@ -102,6 +105,19 @@ export function startNativeAgentServer(options: {
         case '/agents/model':
           result = await options.agents.selectedModel(b.teamId, b.channelId);
           break;
+        case '/agents/decide-reply': {
+          if (!options.decideReply) throw new CoordinatorError(404, 'reply_decider_off');
+          const { thread } = parseRequest(replyDecisionRequest, b);
+          try {
+            result = { verdict: await options.decideReply(thread) };
+          } catch (error) {
+            options.log.warn(
+              `reply decision failed reason=${error instanceof ReplyDecisionError ? error.message : reason(error)}`,
+            );
+            throw new CoordinatorError(503, 'reply_decider_unavailable');
+          }
+          break;
+        }
         case '/agents/thread':
           result = await options.agents.thread(
             b as NativeAgentInput,

@@ -1,4 +1,8 @@
-import { withoutAttribution } from '../../agent/src/contracts/slack-message-content.js';
+import {
+  botUserMention,
+  withoutAttribution,
+} from '../../agent/src/contracts/slack-message-content.js';
+import type { SlackThreadMessage } from '../../agent/src/contracts/slack-messages.js';
 
 export type ReplyDecision =
   | { reply: true; reason: 'decider' | 'files_only'; probability?: number; failure?: undefined }
@@ -22,8 +26,20 @@ export type ReplyDecider = (
   recent?: ThreadMessage[],
 ) => Promise<ReplyDecision>;
 
+export type ModelReplyDecider = (
+  message: {
+    text: string;
+    hasFiles: boolean;
+    requester: boolean;
+    writerId: string;
+    botUserId: string;
+  },
+  earlier: () => Promise<SlackThreadMessage[]>,
+) => Promise<ReplyDecision>;
+
 const MAX_TEXT = 2000;
 const MAX_RECENT = 3;
+const MAX_THREAD = 8;
 const MAX_RECENT_TEXT = 500;
 const AUTHOR = {
   assistant: 'the assistant',
@@ -71,6 +87,55 @@ function describe(message: string, requester: boolean, recent: ThreadMessage[]) 
   if (!history.length)
     return `${INTRO} ${who} wrote this new message${requester ? ' in the thread' : ''}, without mentioning the assistant:\n${text}`;
   return `${INTRO} Recent messages, oldest first:\n${history.join('\n')}\n\n${who} now wrote this new message, without mentioning the assistant:\n${text}`;
+}
+
+const USER_MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
+const GROUP_MENTION = /<!subteam\^[A-Z0-9]+(?:\|([^>]+))?>/g;
+const LEADING_MENTION = new RegExp(`^\\s*(?:${USER_MENTION.source}|${GROUP_MENTION.source})`);
+
+export function addressedElsewhere(text: string, botUserId: string, leading = false) {
+  const lines = withoutAttribution(text).split('\n');
+  const scope = leading
+    ? (LEADING_MENTION.exec(lines[0] ?? '')?.[0] ?? '')
+    : lines.filter((line) => !/^\s*&gt;/.test(line)).join('\n');
+  const users = [...scope.matchAll(USER_MENTION)].map((mention) => mention[1]);
+  return !users.includes(botUserId) && (users.length > 0 || scope.search(GROUP_MENTION) >= 0);
+}
+
+export function describeThread(
+  message: string,
+  writerId: string,
+  botUserId: string,
+  earlier: SlackThreadMessage[],
+) {
+  const names = new Map([[writerId, 'Writer']]);
+  const shown = earlier.slice(-MAX_THREAD).map((m) => {
+    if (m.own) return { who: 'Assistant', text: m.text };
+    if (m.botName !== null || !m.userId) return { who: 'App', text: m.text };
+    if (!names.has(m.userId))
+      names.set(m.userId, `Colleague ${String.fromCharCode(64 + names.size)}`);
+    return { who: names.get(m.userId)!, text: m.text };
+  });
+  const text = (raw: string, max: number) =>
+    head(
+      linkLabels(
+        withoutAttribution(raw)
+          .replace(botUserMention(botUserId), '@Assistant')
+          .replace(USER_MENTION, (_, id: string) => `@${names.get(id) ?? 'someone-else'}`)
+          .replace(GROUP_MENTION, (_, name?: string) => name ?? '@a-team')
+          .replace(/<!(channel|here|everyone)(\|[^>]*)?>/g, '@$1')
+          .trim(),
+      ),
+      max,
+    );
+  const lines = shown
+    .map((m) => ({ who: m.who, text: text(m.text, MAX_RECENT_TEXT) }))
+    .filter((m) => m.text)
+    .map((m) => `[${m.who}] ${m.text}`);
+  const history = lines.length
+    ? `Thread, oldest first (the last ${lines.length} messages before the newest):\n${lines.join('\n')}`
+    : 'The thread has no earlier messages to show.';
+  return `${history}\n\nNewest message, from Writer:\n${text(message, MAX_TEXT)}`;
 }
 
 const TIMEOUT_MS = 5000;
@@ -171,19 +236,47 @@ function createDeciderClient(env: NodeJS.ProcessEnv) {
   };
 }
 
+function withoutText(hasFiles: boolean, requester: boolean): ReplyDecision {
+  return hasFiles && requester
+    ? { reply: true, reason: 'files_only' }
+    : { reply: false, reason: 'empty' };
+}
+
 export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null {
   const ask = createDeciderClient(env);
   if (!ask) return null;
   return async (text, hasFiles, requester, recent = []) => {
     const message = linkLabels(readable(text));
-    if (!message)
-      return hasFiles && requester
-        ? { reply: true, reason: 'files_only' }
-        : { reply: false, reason: 'empty' };
+    if (!message) return withoutText(hasFiles, requester);
     const answer = await ask(describe(message, requester, recent), QUESTION, TIMEOUT_MS);
     if (answer.failure !== undefined)
       return { reply: requester, reason: 'decider_unavailable', failure: answer.failure };
     return { reply: answer.choice === 'reply', reason: 'decider', probability: answer.probability };
+  };
+}
+
+export function createModelReplyDecider(
+  env: NodeJS.ProcessEnv,
+  ask: (thread: string) => Promise<unknown>,
+): ModelReplyDecider | null {
+  if (!env.THREAD_REPLY_MODEL?.trim()) return null;
+  return async (message, earlier) => {
+    if (!linkLabels(readable(message.text)))
+      return withoutText(message.hasFiles, message.requester);
+    let failure = 'history';
+    try {
+      const thread = describeThread(
+        message.text,
+        message.writerId,
+        message.botUserId,
+        await earlier(),
+      );
+      failure = 'agent';
+      const answer = (await ask(thread)) as { verdict?: unknown } | null;
+      return { reply: answer?.verdict === 'reply', reason: 'decider' };
+    } catch {
+      return { reply: false, reason: 'decider_unavailable', failure };
+    }
   };
 }
 

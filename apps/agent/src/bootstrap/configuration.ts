@@ -19,6 +19,7 @@ import { postgresTransport } from '../infrastructure/storage/postgres-connection
 import { telemetryPoolConfig } from '../infrastructure/storage/telemetry-store.js';
 import { loadModelProviders } from '../integrations/providers/access.js';
 import { webReaderFromEnv } from '../integrations/web/gemini-reader.js';
+import { replyDeciderFromEnv } from '../integrations/providers/reply-decider.js';
 import {
   DEFAULT_WEB_LOOKUP_TAINT_MODE,
   WEB_LOOKUP_TAINT_MODES,
@@ -256,6 +257,7 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     throw new RuntimeConfigurationError((error as Error).message);
   }
   const webReader = webReaderFromEnv(env, modelFetch);
+  const replyDecider = replyDeciderFromEnv(env, providers);
   const instance = required(env, 'SUPPORT_AGENT_INSTANCE');
   const pgHost = required(env, 'NATIVE_PG_HOST');
   const postgres = {
@@ -278,6 +280,7 @@ export function agentStartupSettings(env: NodeJS.ProcessEnv, options: { offline?
     adapterUrl,
     providers,
     webReader,
+    replyDecider,
     instance,
     postgres,
     telemetry,

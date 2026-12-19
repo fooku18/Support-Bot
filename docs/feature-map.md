@@ -166,7 +166,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Answer the bot's follow-up question
 
 - **Ask.** The bot asked me a question. Resume a paused request or find out why my reply was ignored.
-- **Variants.** A plain reply from the requester, an offered answer button, and the explicit `continue <answer>` command.
+- **Variants.** A plain reply from the requester, an offered answer button, and the explicit `continue <answer>` command. A plain reply to a pending plan or cross-post card that @-mentions someone else and not the bot, outside a quoted line, is left alone ([thread replies](thread-replies.md)).
 - **Entry point.** Reply in the original thread while the question is open. The requester can reply without a mention or click an offered answer. Use `@Support Agent continue <answer>` for the explicit control.
 - **Source of truth.** [Question and continuation behavior](agent-progress.md).
 - **Prerequisites.** The original thread has a pending question. Plain replies and buttons use the original requester. The explicit control checks the sender's current authorization. T4 uses the [stub suite prerequisites](testing.md#t4).

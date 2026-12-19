@@ -2324,6 +2324,28 @@ describe('plan confirmation from the Slack reply to the resume', () => {
 
   const thread = { thread_ts: '1792940000.000001' };
 
+  it('does not take a reply to a colleague as the answer to a pending plan', async () => {
+    const t = await planPending();
+    await t.post('<@U2> I am not sure I want to confirm this, what do you think?');
+    await t.post('<!subteam^S1|@team> please check the plan');
+    await t.post('<@UOTHER> Confirm plan');
+    expect(t.resumes()).toEqual([]);
+    expect(t.started()).toEqual([]);
+    expect(t.postMessage).not.toHaveBeenCalled();
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    await t.post('&gt; <@U2> should review\nConfirm plan');
+    expect(t.resumes()).toHaveLength(1);
+  });
+
+  it('still takes a reply that names a colleague as the answer to an ordinary question', async () => {
+    const t = await setup();
+    pendingQuestion(t, { requester: true });
+    await t.send('<@U2> should review it', { type: 'message', ...thread });
+    expect(t.calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
+      expect.objectContaining({ toolCallId: 'tool-ask', answer: '<@U2> should review it' }),
+    ]);
+  });
+
   it('resumes an outstanding stop on attributed continue only when no question is pending', async () => {
     const t = await setup();
     await t.send('<@UBOT|assistant> continue\n*Sent using* <@U0SENDER|Claude>', thread);
@@ -2457,19 +2479,22 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
   });
 
-  it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {
-    const { post, resumes, started, calls } = await planPending();
-    await post(text);
-    // A plain reply, an explicit mention and a `continue` control alike
-    // answer the plan, confirming or not, and start nothing; the agent decides.
-    expect(resumes()).toHaveLength(1);
-    expect(started()).toHaveLength(0);
-    // Only the `continue` route inspects the suspended tool.
-    expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
-    // Exactly Slack's text: not decoded, trimmed or cut.
-    expect(resumes()[0]!.answer).toBe(text);
-    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
-  });
+  it.each(planCases.filter(({ text }) => text !== '<@UOTHER> Confirm plan'))(
+    'agrees with the agent on the shared case %j',
+    async ({ text, confirms }) => {
+      const { post, resumes, started, calls } = await planPending();
+      await post(text);
+      // A plain reply, an explicit mention and a `continue` control alike
+      // answer the plan, confirming or not, and start nothing; the agent decides.
+      expect(resumes()).toHaveLength(1);
+      expect(started()).toHaveLength(0);
+      // Only the `continue` route inspects the suspended tool.
+      expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
+      // Exactly Slack's text: not decoded, trimmed or cut.
+      expect(resumes()[0]!.answer).toBe(text);
+      expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
+    },
+  );
 
   /** Two characters past the 16 KiB display cap, well inside the resume's 10,000 characters. */
   const wide = '\u3000'.repeat(5500);
@@ -2974,5 +2999,138 @@ describe('presentation of a resumed segment', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(t.presented()).toHaveLength(1);
     t.releaseOld();
+  });
+});
+
+describe('thread replies decided by the agent model', () => {
+  const env = {
+    THREAD_REPLY_MODEL: 'sonnet',
+    THREAD_REPLY_DECIDER_URL: 'https://decider/v1/classify',
+    THREAD_REPLY_DECIDER_MODEL: 'decider-model',
+  };
+  const history = (installation: Installation, replies: () => Promise<unknown>) =>
+    Object.assign(installation.slack.webClient.conversations, { replies });
+  const earlier = async () => ({
+    ok: true,
+    messages: [
+      { ts: '1792940000.000001', user: 'U1', text: '<@UBOT> error rate today?' },
+      { ts: '1792940000.000002', bot_id: 'B1', text: 'It is 0.4%.' },
+      { ts: '1792940000.000003', user: 'U2', text: 'I can add the dashboard' },
+      { ts: '1792940000.200000', user: 'U3', text: 'later message' },
+    ],
+    response_metadata: {},
+  });
+  const reply = (send: Awaited<ReturnType<typeof setup>>['send'], text: string) =>
+    send(text, { type: 'message', thread_ts: '1792940000.000001' });
+
+  it('asks the agent with the thread as the answering run reads it and follows the verdict', async () => {
+    const { send, calls, responses, installation } = await setup(env);
+    history(installation, earlier);
+    let verdict = 'silent';
+    responses.set('/agents/decide-reply', () => Response.json({ verdict }));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) =>
+      lines.push(args.map(String).join(' ')),
+    );
+    await reply(send, 'thanks <@U2>, please do');
+    expect(calls.filter((c) => c.path === '/agents/followup')).toEqual([]);
+    expect(lines).toEqual([
+      expect.stringContaining(
+        'automatic reply skipped reason=decider channel=C1 message_ts=1792940000.123456 thread_ts=1792940000.000001',
+      ),
+    ]);
+    verdict = 'reply';
+    await reply(send, 'and for yesterday?');
+    expect(calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/agents/decide-reply').map((c) => c.body)).toEqual([
+      {
+        thread: [
+          'Thread, oldest first (the last 3 messages before the newest):',
+          '[Writer] @Assistant error rate today?',
+          '[Assistant] It is 0.4%.',
+          '[Colleague A] I can add the dashboard',
+          '',
+          'Newest message, from Writer:',
+          'thanks @Colleague A, please do',
+        ].join('\n'),
+      },
+      { thread: expect.stringMatching(/\nand for yesterday\?$/) },
+    ]);
+    expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
+    expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      anyParticipant: true,
+    });
+  });
+
+  it('judges another participant without a classifier configured', async () => {
+    const { send, calls, responses, installation } = await setup({ THREAD_REPLY_MODEL: 'sonnet' });
+    history(installation, earlier);
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: true,
+        requester: false,
+        requesterId: 'U9',
+      }),
+    );
+    responses.set('/agents/decide-reply', () => Response.json({ verdict: 'reply' }));
+    await send('and for yesterday?', {
+      type: 'message',
+      user: 'U2',
+      thread_ts: '1792940000.000001',
+    });
+    expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      userId: 'U2',
+      anyParticipant: true,
+    });
+    expect(calls.find((c) => c.path === '/agents/decide-reply')?.body).toEqual({
+      thread: expect.stringContaining('[Writer] I can add the dashboard'),
+    });
+    expect(calls.find((c) => c.path === '/agents/followup')?.body).toMatchObject({
+      userId: 'U2',
+      anyParticipant: true,
+    });
+  });
+
+  it('stays silent for the requester too when the decision or the history fails', async () => {
+    const { send, calls, responses, installation } = await setup(env);
+    history(installation, earlier);
+    responses.set('/agents/decide-reply', () =>
+      Response.json({ error: 'reply_decider_unavailable' }, { status: 503 }),
+    );
+    await reply(send, 'create MR');
+    expect(calls.filter((c) => c.path === '/agents/decide-reply')).toHaveLength(1);
+    history(installation, async () => {
+      throw new Error('slack unavailable');
+    });
+    await reply(send, 'create MR');
+    expect(calls.filter((c) => c.path === '/agents/decide-reply')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/agents/followup')).toEqual([]);
+  });
+
+  it('leaves a new top-level message that starts with a mention of someone else alone', async () => {
+    const { send, calls, responses } = await setup(env);
+    fixtures.newThreads = true;
+    responses.set('/v1/classify', () =>
+      Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } }),
+    );
+    await send('<@U2> is this fine?', { type: 'message' });
+    await send('<!subteam^S1|@team> deploy is done', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
+    expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
+    await send('checkout is down, cc <@U2>', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    (fixtures.installation as Installation).identity.trustedBotSenders.push({
+      teamId: 'T1',
+      botId: 'BINCIDENT',
+      channelIds: ['C1'],
+    });
+    await send('<!subteam^S1|@oncall> checkout is down', {
+      type: 'message',
+      bot_id: 'BINCIDENT',
+      subtype: 'bot_message',
+    });
+    expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
   });
 });
