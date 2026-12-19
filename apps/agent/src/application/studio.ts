@@ -416,21 +416,22 @@ export async function createNativeStudio(options: {
   const releaseWebAccess = (chat: WebAccessIdentity) => {
     if (chat.threadId && chat.runId) runs.delete(runKey(chat));
   };
-  const reads = {
-    ...service.mcp?.tools(initial, identity, mcpPins, stop.signal, guard),
-    ...createReadServiceTools({
-      ...binding,
-      catalog: { ...binding.catalog, slackMessages: false },
-      authorize: guard,
-      webAccess: {
-        mode: webLookupTaint,
-        check: (chat) => (url) => webAccess(chat).checkFetch(url),
-      },
-    }),
-  };
+  const serviceReads = createReadServiceTools({
+    ...binding,
+    catalog: { ...binding.catalog, slackMessages: false },
+    authorize: guard,
+    webAccess: {
+      mode: webLookupTaint,
+      check: (chat) => (url) => webAccess(chat).checkFetch(url),
+    },
+  });
+  const assignedReads = (codeMode: boolean) => ({
+    ...service.mcp?.tools(initial, identity, mcpPins, stop.signal, guard, codeMode),
+    ...serviceReads,
+  });
   // Code Mode never gets `web_fetch`; without another read it is not offered.
   const codeMode = channelToolGranted(initial, identity, 'codeMode')
-    ? nativeCodeModeTools(reads, () => guard('codeMode'), service.codeMode)
+    ? nativeCodeModeTools(assignedReads(true), () => guard('codeMode'), service.codeMode)
     : undefined;
   const modelBinding = service.bindModel(model, identity);
   const outputTokens = outputBudget(service.limits, 'answer', modelBinding.selection).outputTokens;
@@ -443,7 +444,7 @@ export async function createNativeStudio(options: {
     ...(providerSearchEnabled(initial, identity)
       ? { webSearch: { authorize: () => guard('webSearch') } }
       : {}),
-    tools: reads,
+    tools: assignedReads(false),
     codeMode,
     webAccess,
     releaseWebAccess,

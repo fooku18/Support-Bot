@@ -60,6 +60,7 @@ export function mcpPeer(url: string, bytes: string) {
   const b = JSON.parse(bytes);
   const server = servers.find((s) => s.id === b.serverId);
   assert(server && mcpFixture.assigned.includes(server));
+  assert.equal(b.codeMode, mcpFixture.mode === 'code' ? true : undefined);
   if (mcpFixture.mode === 'l2') {
     assert.equal(b.name, 'get_org_chart');
     assert.deepEqual(b.arguments, { max_depth: 1 });

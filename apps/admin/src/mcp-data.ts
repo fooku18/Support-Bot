@@ -107,25 +107,21 @@ const BLOCKED_REASONS = new Set([
   'requires_task_execution',
   'destructive',
   'mutating',
+  'requires_confirmed',
   'not_allowed',
 ]);
+const CLASSIFICATIONS = ['read_only', 'unannotated', 'name_blocked', 'blocked'] as const;
 function inventoryTool(raw: unknown, credential?: string): McpInventoryTool {
   const t = object(raw);
   const name = mcpText(scrub(t.name, credential), 'inventory name', 128);
   const size = t.inputSchemaBytes;
-  if (
-    typeof size !== 'number' ||
-    !Number.isSafeInteger(size) ||
-    size < 0 ||
-    (t.classification !== 'read_only' &&
-      t.classification !== 'unannotated' &&
-      t.classification !== 'blocked')
-  )
+  const classification = CLASSIFICATIONS.find((value) => value === t.classification);
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0 || !classification)
     throw new StoreError('invalid tool inventory');
   const echo =
     credential &&
     [t.name, t.reason, t.schemaHash].some((v) => typeof v === 'string' && v.includes(credential));
-  if (echo || t.classification === 'blocked')
+  if (echo || classification === 'blocked')
     return {
       name,
       classification: 'blocked',
@@ -147,7 +143,7 @@ function inventoryTool(raw: unknown, credential?: string): McpInventoryTool {
     throw new StoreError('invalid selectable tool or input schema exceeds 16384 bytes');
   return {
     name,
-    classification: t.classification === 'read_only' ? 'read_only' : 'unannotated',
+    classification,
     reason: null,
     schemaHash: t.schemaHash,
     inputSchemaBytes: size,

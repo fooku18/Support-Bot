@@ -11,6 +11,7 @@ import type { NativeAgentOptions } from '../../src/application/agent-options.js'
 import { testConfig } from '../config-fixture.js';
 import * as runtime from '../../src/mastra/agents/coding.js';
 import { startCodeModeWorker } from '../../../code-mode/src/worker.js';
+import { expectOwnMcpInstance, scriptMarkingMcp } from '../mcp-fixture.js';
 import {
   WEB_FETCH_DESCRIPTION,
   WEB_FETCH_PROVENANCE_DESCRIPTION,
@@ -198,6 +199,7 @@ describe('fixed test Studio ingress', () => {
         }),
         limits: { contextTokens: 2000, outputTokens: 64, maxSteps: 3, timeoutMs: 1000 },
         ...(worker ? { codeMode: { url: `http://127.0.0.1:${worker.port}` } } : {}),
+        ...(gitlab ? { mcp: scriptMarkingMcp() } : {}),
       } as unknown as NativeAgentOptions,
     });
     try {
@@ -212,6 +214,7 @@ describe('fixed test Studio ingress', () => {
       ).execute_typescript!;
       const code = `return (await external_get_project({ project: 'g/p' })).data;`;
       expect(await tool.execute({ code }, {})).toMatchObject({ success: true, result: 'FACT' });
+      await expectOwnMcpInstance(options, tool);
       authority.mockRejectedValueOnce(new Error('membership revoked'));
       await expect(tool.execute({ code }, {})).rejects.toThrow('membership revoked');
     } finally {

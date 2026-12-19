@@ -377,17 +377,18 @@ export async function runChannel(
     if (!model) throw new Error('channel run model unavailable');
     const binding = await options.services(identity, stop.signal);
     const pins = (await options.mcp?.accept(initial, identity, stop.signal)) ?? [];
-    const reads = {
-      ...options.mcp?.tools(initial, identity, pins, stop.signal, () => guard()),
-      ...createReadServiceTools({
-        ...binding,
-        enabled: new Set([...binding.enabled].filter((name) => name !== 'webFetch')),
-        catalog: { ...binding.catalog, slackMessages: false, slackSearch: false },
-        authorize: guard,
-      }),
-    };
+    const serviceReads = createReadServiceTools({
+      ...binding,
+      enabled: new Set([...binding.enabled].filter((name) => name !== 'webFetch')),
+      catalog: { ...binding.catalog, slackMessages: false, slackSearch: false },
+      authorize: guard,
+    });
+    const assignedReads = (codeMode: boolean) => ({
+      ...options.mcp?.tools(initial, identity, pins, stop.signal, () => guard(), codeMode),
+      ...serviceReads,
+    });
     const codeMode = channelToolGranted(initial, identity, 'codeMode')
-      ? nativeCodeModeTools(reads, () => guard('codeMode'), options.codeMode)
+      ? nativeCodeModeTools(assignedReads(true), () => guard('codeMode'), options.codeMode)
       : undefined;
     const runId = randomUUID();
     const modelBinding = options.bindModel(model, identity, { runId, runSeq: 1 });
@@ -401,7 +402,7 @@ export async function runChannel(
       model: modelBinding,
       beforeDispatch: () => guard(),
       questions: false,
-      tools: reads,
+      tools: assignedReads(false),
       codeMode,
       direct: {
         stay_silent: stayingSilent(() => (silent = true)),

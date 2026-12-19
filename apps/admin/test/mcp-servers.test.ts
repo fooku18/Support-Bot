@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { parseCoordinatorAdminDocument } from '../../agent/src/contracts/admin-document.js';
 import { AdminStore, sanitizeDetail } from '../src/store.js';
+import { enabledMcpTools, toolChanges } from '../src/views/mcp.js';
 import { verifyMcpRelations } from './helpers/mcp-relations.js';
 
 const team = 'T1',
@@ -521,3 +522,61 @@ it.each([false, true])(
     expect(parseCoordinatorAdminDocument(failed).document).toEqual(failed);
   },
 );
+
+it('lets Custom select a tool blocked only by its name, records it and drops it on a change', async () => {
+  const s = await create();
+  await db.mcp.switch(actor, true);
+  await assign(channel, [s.id]);
+  const named = { ...inventory('execute_query'), classification: 'name_blocked' };
+  const hard = {
+    ...inventory('!execute_job'),
+    classification: 'blocked',
+    reason: 'mutating',
+    schemaHash: null,
+  };
+  const send = (configRevision: number, tools: object[]) =>
+    db.mcp.report(s.id, report(configRevision, tools as ReturnType<typeof inventory>[]));
+  const select = (configRevision: number, patch: object) =>
+    db.mcp.update(actor, team, s.id, {
+      expectedConfigRevision: configRevision,
+      expectedEndpointRevision: 1,
+      ...patch,
+    });
+  await send(1, [named, inventory('lookup_person'), hard]);
+  expect((await db.mcp.detail(team, s.id)).status?.inventory[0]).toEqual({
+    ...named,
+    reason: null,
+  });
+  const pin = { name: 'execute_query', schemaHash: named.schemaHash };
+  await expect(select(1, { mode: 'auto', allowed: [pin] })).rejects.toThrow('does not match mode');
+  for (const name of ['!execute_job', 'execute_job'])
+    await expect(
+      select(1, { mode: 'custom', allowed: [{ name, schemaHash: 'a'.repeat(64) }] }),
+    ).rejects.toThrow('review permissions again');
+  const other = { name: 'lookup_person', schemaHash: named.schemaHash };
+  expect((await select(1, { mode: 'custom', allowed: [pin, other] })).allowed).toEqual([
+    pin,
+    other,
+  ]);
+  const details = async () =>
+    (await db.listAudit(50)).filter((a) => a.action === 'mcp.update').map((a) => a.detail);
+  expect((await details())[0]).toMatchObject({ nameBlockedAllowed: ['execute_query'] });
+
+  await send(2, [named, inventory('lookup_person')]);
+  expect(enabledMcpTools(await db.mcp.detail(team, s.id))).toEqual([
+    'execute_query',
+    'lookup_person',
+  ]);
+  await send(2, [{ ...named, schemaHash: 'b'.repeat(64) }, inventory('lookup_person')]);
+  const drifted = await db.mcp.detail(team, s.id);
+  expect(enabledMcpTools(drifted)).toEqual(['lookup_person']);
+  expect(toolChanges(drifted)).toEqual(['execute_query changed, review before use']);
+
+  expect((await select(2, { mode: 'custom', allowed: [other] })).allowed).toEqual([other]);
+  expect((await details())[0]).not.toHaveProperty('nameBlockedAllowed');
+  await send(3, [named]);
+  expect((await select(3, { mode: 'custom', allowed: [pin] })).allowed).toEqual([pin]);
+  expect((await select(4, { mode: 'auto' })).allowed).toEqual([]);
+  await send(5, [named]);
+  expect(enabledMcpTools(await db.mcp.detail(team, s.id))).toEqual([]);
+});
