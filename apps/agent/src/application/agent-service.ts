@@ -935,19 +935,21 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           await publicationReceipts({ ...r, run_id: stop.runId }),
         )
       : [];
-    const assignedReads = (services: NonNullable<typeof binding>) => ({
+    const assignedReads = (services: NonNullable<typeof binding>, codeMode: boolean) => ({
       ...createReadServiceTools({
         ...services,
         authorize: guard,
         webAccess: { mode: webAccess.mode, check: () => (url) => webAccess.checkFetch(url) },
       }),
-      ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard),
+      ...options.mcp?.tools(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard, codeMode),
     });
-    const reads: ReturnType<typeof assignedReads> =
-      !binding || mention ? ({} as ReturnType<typeof assignedReads>) : assignedReads(binding);
+    const reads = (codeMode: boolean): ReturnType<typeof assignedReads> =>
+      !binding || mention
+        ? ({} as ReturnType<typeof assignedReads>)
+        : assignedReads(binding, codeMode);
     // Code Mode never gets `web_fetch`; without another read it is not offered.
     const codeMode = channelToolGranted(cfg, r.accepted, 'codeMode')
-      ? nativeCodeModeTools(reads, () => guard('codeMode'), options.codeMode)
+      ? nativeCodeModeTools(reads(true), () => guard('codeMode'), options.codeMode)
       : undefined;
     /**
      * A run hands its thread to the channel's model for a later phase when
@@ -1336,7 +1338,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               ? { webSearch: { authorize: () => guard('gitlab') } }
               : {}),
       instructions,
-      tools: reads,
+      tools: reads(false),
       webAccess: () => webAccess,
       unavailableTools: mention ? [] : (binding?.unavailable ?? []).map((u) => u.tool),
       direct: {

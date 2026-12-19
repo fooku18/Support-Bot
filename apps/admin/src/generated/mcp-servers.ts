@@ -42,7 +42,8 @@ export interface McpServerConfig {
 
 export interface McpInventoryTool {
   name: string;
-  classification: 'read_only' | 'unannotated' | 'blocked';
+  /** `name_blocked`: only the name looks mutating; Custom may select it, Auto never admits it. */
+  classification: 'read_only' | 'unannotated' | 'name_blocked' | 'blocked';
   reason: string | null;
   schemaHash: string | null;
   inputSchemaBytes: number;

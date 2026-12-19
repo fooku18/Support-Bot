@@ -185,6 +185,14 @@ channel whose only read is `web_fetch` gets no `execute_typescript`.
 `execute_typescript` itself counts as a private tool: calling it latches the
 conversation.
 
+Code Mode never runs a query tool of a [remote MCP server](mcp.md#the-reserved-argument-confirmed):
+a tool with a reserved `confirmed` argument, or one that an administrator
+selected although its name is blocked. Scripts get their own `mcp_call`, which
+marks each request with `codeMode: true`; the script cannot set or clear the
+mark. The CLI runtime refuses a marked request for such a tool and the script
+gets an error that says to call it directly. A server's other tools work in
+scripts.
+
 Clarification (`ask_user`) stays an explicit tool outside the nested read-tool
 catalog. See [runtime ownership](native-answer.md#runtime-ownership) and
 [development](development.md#agent-boundaries).

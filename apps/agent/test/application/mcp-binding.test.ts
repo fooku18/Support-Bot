@@ -111,3 +111,52 @@ it('checks per-server grants for describe and call, hides prose and validates be
     peer.close();
   }
 });
+
+it('marks only the calls of its Code Mode instance and passes a fixed refusal on', async () => {
+  const bodies: Record<string, unknown>[] = [];
+  let reply: object = { status: 'completed', output: '42' };
+  const peer = http
+    .createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      if (req.method === 'POST') bodies.push(JSON.parse(Buffer.concat(chunks).toString()));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(req.method === 'GET' ? wire : reply));
+    })
+    .listen(0, '127.0.0.1');
+  try {
+    await once(peer, 'listening');
+    const address = peer.address();
+    if (!address || typeof address === 'string') throw Error('missing test port');
+    const current = config();
+    const binding = nativeMcpBinding(
+      { url: 'http://127.0.0.1:' + address.port, token: 'synthetic-runtime' },
+      async () => current,
+    );
+    const { signal } = new AbortController();
+    const pins = await binding.accept(current, channel, signal);
+    const call = (codeMode: boolean, more: object = {}) =>
+      binding.tools(current, channel, pins, signal, async () => {}, codeMode).mcp_call!.execute!(
+        { server: 'directory', tool: 'get_chart', arguments: { description: 'ok' }, ...more },
+        {} as never,
+      );
+    await call(false);
+    await call(true);
+    expect(bodies.map((body) => body.codeMode)).toEqual([undefined, true]);
+    const { codeMode, ...script } = bodies[1]!;
+    expect(codeMode).toBe(true);
+    expect(script).toEqual(bodies[0]);
+    // The model cannot set or clear the marker: the input is strict.
+    expect(await call(true, { codeMode: false })).toMatchObject({ error: true });
+    expect(bodies).toHaveLength(2);
+    for (const refused of ['code_mode', 'reserved_argument']) {
+      reply = { status: 'not_run', refused, output: 'Fixed reason ' + refused };
+      await expect(call(true)).rejects.toThrow('Fixed reason ' + refused);
+    }
+    reply = { status: 'not_run', refused: 'arguments', output: 'other' };
+    await expect(call(true)).rejects.toThrow('unavailable');
+  } finally {
+    peer.closeAllConnections();
+    peer.close();
+  }
+});

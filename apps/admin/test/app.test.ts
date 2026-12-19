@@ -542,6 +542,7 @@ describe('admin app', () => {
           classification: 'unannotated',
           description: markup + 'description',
         },
+        { ...tools[0], name: 'execute_query', classification: 'name_blocked' },
         {
           ...tools[0],
           name: '!<blocked>',
@@ -574,10 +575,19 @@ describe('admin app', () => {
           /\bdisabled\b/,
         );
     }
-    expect(controls.find((i) => i.includes('name="auto_plain_read"'))).toMatch(/\bdisabled\b/);
-    expect(controls.find((i) => i.includes('name="custom_plain_read"'))).not.toMatch(
-      /\bdisabled\b/,
+    for (const name of ['plain_read', 'execute_query']) {
+      expect(controls.find((i) => i.includes(`name="auto_${name}"`))).toMatch(/\bdisabled\b/);
+      expect(controls.find((i) => i.includes(`name="custom_${name}"`))).not.toMatch(
+        /\bdisabled\b|\bchecked\b/,
+      );
+    }
+    const label = (mode: string) =>
+      page.split(`name="${mode}_execute_query"`)[1]!.split('</label')[0]!.replace(/\s+/g, ' ');
+    expect(label('custom')).toContain(
+      'Blocked by name · allow only if this server itself refuses writes for this tool. The assistant cannot check this',
     );
+    expect(label('auto')).toContain('Blocked by name');
+    expect(label('auto')).not.toContain('allow only if');
     const hiddenValue = (name: string) =>
       controls
         .find((input) => input.includes('name="' + name + '"'))!
@@ -590,6 +600,8 @@ describe('admin app', () => {
       ['custom', '!<blocked>'],
       ['custom', '!large'],
       ['auto', 'plain_read'],
+      ['auto', 'execute_query'],
+      ['custom', 'execute_query'],
     ] as const) {
       await form(
         url + '/permissions',
@@ -604,7 +616,13 @@ describe('admin app', () => {
         },
         cookie,
       );
-      expect((await store.mcp.detail('T0TEAM1', server.id)).server.configRevision).toBe(3);
+      const saved = (await store.mcp.detail('T0TEAM1', server.id)).server;
+      if (mode === 'custom' && name === 'execute_query')
+        expect(saved).toMatchObject({
+          configRevision: 4,
+          allowed: [{ name, schemaHash: 'a'.repeat(64) }],
+        });
+      else expect(saved.configRevision).toBe(3);
     }
   });
 

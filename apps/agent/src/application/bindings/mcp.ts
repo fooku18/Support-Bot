@@ -204,6 +204,8 @@ export function nativeMcpBinding(
     accepted: readonly McpRunPin[],
     signal: AbortSignal,
     guard: () => Promise<void>,
+    /** Marks the calls of a script, so the runtime refuses query tools. */
+    codeMode = false,
   ) {
     if (!accepted.length) return {};
     const servers = authorized(cfg, channel);
@@ -299,8 +301,14 @@ export function nativeMcpBinding(
             toolCatalogHash: pin.toolCatalogHash,
             name: tool,
             arguments: validated,
+            ...(codeMode ? { codeMode } : {}),
           });
           checked(pin, await current());
+          if (
+            object(value) &&
+            (value.refused === 'reserved_argument' || value.refused === 'code_mode')
+          )
+            throw new Error(String(value.output));
           if (!object(value) || value.status === 'not_run' || typeof value.output !== 'string')
             return unavailable();
           return { result: { ok: value.status === 'completed', output: value.output } };

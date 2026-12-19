@@ -200,77 +200,77 @@ export class McpServerStore {
       'allowed',
       'denied',
     ]);
+    const detail: Record<string, unknown> = { teamId, fields: Object.keys(body) };
     return (
-      await this.db.mutate(
-        actor,
-        'mcp.update',
-        id,
-        { teamId, fields: Object.keys(body) },
-        async () => {
-          const current = await this.server(teamId, id);
-          if (body.expectedConfigRevision !== current.configRevision)
-            throw new StoreError('stale or missing expected configuration revision', 409);
-          const token = body.token === undefined ? undefined : bearerValue(body.token);
-          const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
-          if (
-            (token !== undefined || permissions) &&
-            body.expectedEndpointRevision !== current.endpointRevision
-          )
-            throw new StoreError('stale or missing expected endpoint revision', 409);
-          const endpoint =
-            body.endpoint === undefined ? current.endpoint : endpointUrl(body.endpoint);
-          const moved = endpoint !== current.endpoint;
-          const label = body.label === undefined ? current.label : mcpText(body.label, 'label', 80);
-          if (moved && body.token === undefined)
-            throw new StoreError('re-enter the Bearer token for the new endpoint');
-          let { mode, allowed, denied } = current;
-          if (moved) {
-            mode = 'custom';
-            allowed = [];
-            denied = [];
-          } else if (permissions) {
-            if (body.mode !== 'auto' && body.mode !== 'custom')
-              throw new StoreError('permissions require a mode');
-            mode = body.mode;
-            const inventory = (await this.detail(teamId, id)).status?.inventory ?? [];
-            allowed = approvedTools(body.allowed ?? [], inventory);
-            denied = exactNames(body.denied ?? []);
-            if ((mode === 'auto' && allowed.length) || (mode === 'custom' && denied.length))
-              throw new StoreError('tool selection does not match mode');
-          }
-          const changedGrant =
-            moved ||
-            body.token !== undefined ||
-            current.mode !== mode ||
-            JSON.stringify(current.allowed) !== JSON.stringify(allowed) ||
-            JSON.stringify(current.denied) !== JSON.stringify(denied);
-          if (token !== undefined) await this.saveToken(current, token);
-          await this.db.run(
-            `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,
+      await this.db.mutate(actor, 'mcp.update', id, detail, async () => {
+        const current = await this.server(teamId, id);
+        if (body.expectedConfigRevision !== current.configRevision)
+          throw new StoreError('stale or missing expected configuration revision', 409);
+        const token = body.token === undefined ? undefined : bearerValue(body.token);
+        const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
+        if (
+          (token !== undefined || permissions) &&
+          body.expectedEndpointRevision !== current.endpointRevision
+        )
+          throw new StoreError('stale or missing expected endpoint revision', 409);
+        const endpoint =
+          body.endpoint === undefined ? current.endpoint : endpointUrl(body.endpoint);
+        const moved = endpoint !== current.endpoint;
+        const label = body.label === undefined ? current.label : mcpText(body.label, 'label', 80);
+        if (moved && body.token === undefined)
+          throw new StoreError('re-enter the Bearer token for the new endpoint');
+        let { mode, allowed, denied } = current;
+        if (moved) {
+          mode = 'custom';
+          allowed = [];
+          denied = [];
+        } else if (permissions) {
+          if (body.mode !== 'auto' && body.mode !== 'custom')
+            throw new StoreError('permissions require a mode');
+          mode = body.mode;
+          const inventory = (await this.detail(teamId, id)).status?.inventory ?? [];
+          allowed = approvedTools(body.allowed ?? [], inventory);
+          denied = exactNames(body.denied ?? []);
+          if ((mode === 'auto' && allowed.length) || (mode === 'custom' && denied.length))
+            throw new StoreError('tool selection does not match mode');
+          const names = new Set(allowed.map((tool) => tool.name));
+          const nameBlocked = inventory
+            .filter((tool) => tool.classification === 'name_blocked' && names.has(tool.name))
+            .map((tool) => tool.name);
+          if (nameBlocked.length) detail.nameBlockedAllowed = nameBlocked.sort();
+        }
+        const changedGrant =
+          moved ||
+          body.token !== undefined ||
+          current.mode !== mode ||
+          JSON.stringify(current.allowed) !== JSON.stringify(allowed) ||
+          JSON.stringify(current.denied) !== JSON.stringify(denied);
+        if (token !== undefined) await this.saveToken(current, token);
+        await this.db.run(
+          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,
         endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+1,updated_at=?,updated_by=? WHERE id=?`,
-            label,
-            endpoint,
-            mode,
-            JSON.stringify(allowed),
-            JSON.stringify(denied),
-            Number(moved),
-            Number(changedGrant),
-            Date.now(),
-            actor,
-            id,
-          );
-          // The old inventory is still useful for reviewing permissions at the same endpoint.
-          // Its revision fences readiness until discovery confirms the new configuration.
-          if (moved || body.token !== undefined)
-            await this.db.run('DELETE FROM mcp_server_status WHERE server_id = ?', id);
-          if (moved) await this.db.run('DELETE FROM mcp_reviewed_inventory WHERE server_id=?', id);
-          else if (permissions && displayedNames)
-            await this.setReviewedNames(id, current.endpointRevision, displayedNames, true);
-          if (changedGrant) await this.refreshBlockedOnServerChannels(id);
-          await this.checkPolicy();
-          return this.server(teamId, id);
-        },
-      )
+          label,
+          endpoint,
+          mode,
+          JSON.stringify(allowed),
+          JSON.stringify(denied),
+          Number(moved),
+          Number(changedGrant),
+          Date.now(),
+          actor,
+          id,
+        );
+        // The old inventory is still useful for reviewing permissions at the same endpoint.
+        // Its revision fences readiness until discovery confirms the new configuration.
+        if (moved || body.token !== undefined)
+          await this.db.run('DELETE FROM mcp_server_status WHERE server_id = ?', id);
+        if (moved) await this.db.run('DELETE FROM mcp_reviewed_inventory WHERE server_id=?', id);
+        else if (permissions && displayedNames)
+          await this.setReviewedNames(id, current.endpointRevision, displayedNames, true);
+        if (changedGrant) await this.refreshBlockedOnServerChannels(id);
+        await this.checkPolicy();
+        return this.server(teamId, id);
+      })
     ).result;
   }
 

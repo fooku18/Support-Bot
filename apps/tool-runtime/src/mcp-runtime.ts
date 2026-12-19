@@ -9,9 +9,12 @@ import { MCP_STATUS_BYTES } from '../../agent/src/contracts/mcp-servers.js';
 import {
   MCP_PROFILE,
   McpSession,
+  RESERVED_MCP_ARGUMENT,
   classifyMcpError,
   mcpCatalogHash,
+  mutatingToolName,
   partitionMcpCatalog,
+  withoutReservedArgument,
   type McpCatalog,
 } from '../../agent/src/integrations/mcp/mcp-client.js';
 import {
@@ -27,6 +30,7 @@ type Discovery = {
   session: McpSession;
   catalog: McpCatalog;
   hash: string;
+  directOnly: ReadonlySet<string>;
 };
 interface Entry {
   config: McpServerConfig;
@@ -102,23 +106,31 @@ export function partitionDiscovery(
     inputSchemaBytes: 0,
     schemaHash: null,
   }));
-  const tools = eligible.tools.filter((tool) => {
+  // Query tools: a script must not run them, whatever an admin selected.
+  const directOnly = new Set<string>();
+  const tools = eligible.tools.flatMap((tool) => {
     const { name, inputSchema, outputSchema } = tool;
+    // The pin covers the server's own schema, so a change to a reserved argument needs a review.
     const schemaHash = digest(JSON.stringify(canonicalJson({ inputSchema, outputSchema })));
-    const readOnly = hints.get(name) === true;
+    const nameBlocked = mutatingToolName(name);
+    const readOnly = !nameBlocked && hints.get(name) === true;
     inventory.push({
       name,
-      classification: readOnly ? 'read_only' : 'unannotated',
+      classification: nameBlocked ? 'name_blocked' : readOnly ? 'read_only' : 'unannotated',
       reason: null,
       schemaHash,
       inputSchemaBytes: Buffer.byteLength(JSON.stringify(inputSchema)),
     });
-    return config.mode === 'auto'
-      ? readOnly && !denied.has(name)
-      : approved.get(name) === schemaHash;
+    const admitted =
+      config.mode === 'auto' ? readOnly && !denied.has(name) : approved.get(name) === schemaHash;
+    const served = withoutReservedArgument(inputSchema);
+    if (!admitted || !served) return [];
+    if (nameBlocked || served !== inputSchema) directOnly.add(name);
+    return [served === inputSchema ? tool : { ...tool, inputSchema: served }];
   });
   return {
     inventory,
+    directOnly,
     catalog: { tools, excludedTools: eligible.excludedTools, blockedTools: eligible.blockedTools },
   };
 }
@@ -254,9 +266,11 @@ export class McpRuntime {
     try {
       const session = (e.session ??= await this.connect(e));
       if (!current()) throw new Error('stale MCP configuration');
+      let directOnly: ReadonlySet<string> = new Set();
       const catalog = await session.listCatalog(20000, (tools, redact) => {
         const discovered = partitionDiscovery(tools, c, redact);
         status.inventory = discovered.inventory;
+        directOnly = discovered.directOnly;
         return discovered.catalog;
       });
       status.checks = {
@@ -268,7 +282,7 @@ export class McpRuntime {
         toolsList: 'passed',
       };
       status.ready = true;
-      live = { session, catalog, hash: mcpCatalogHash(catalog) };
+      live = { session, catalog, hash: mcpCatalogHash(catalog), directOnly };
     } catch (err) {
       const reason = err instanceof Error ? err.message : '';
       const category = classifyMcpError(err);
@@ -374,6 +388,23 @@ export class McpRuntime {
       return refused;
     const tool = value.live.catalog.tools.find((t) => t.name === b.name);
     if (!tool) return refused;
+    // Refused here whatever the schema says: a server may accept an argument it does not list.
+    if (
+      b.arguments &&
+      typeof b.arguments === 'object' &&
+      Object.hasOwn(b.arguments, RESERVED_MCP_ARGUMENT)
+    )
+      return {
+        ...refused,
+        refused: 'reserved_argument',
+        output: `The argument "${RESERVED_MCP_ARGUMENT}" is reserved: the assistant cannot confirm a call itself`,
+      };
+    if (b.codeMode && value.live.directOnly.has(tool.name))
+      return {
+        ...refused,
+        refused: 'code_mode',
+        output: 'This tool cannot run in Code Mode; call it directly with mcp_call',
+      };
     let args;
     try {
       args = validateMcpArguments(tool.inputSchema, b.arguments);

@@ -296,6 +296,63 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** A listed verb anywhere in the name counts, including real reads such as get_run_status. */
+export function mutatingToolName(name: string): boolean {
+  const normalizedName = name
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+  return /(?:^|[._-])(?:un)?(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|notify|subscribe|unsubscribe|ban|unblock|register|unregister|install|uninstall|invoke|run|email|schedule|call|message|block|book|comment|reply|unpause|unsuspend|unassign|unpublish|shut[._-]?down|power[._-]?(?:off|on))(?:[._-]|$)/.test(
+    normalizedName,
+  );
+}
+
+/**
+ * Some servers run an expensive call only when it is repeated with
+ * `confirmed: true`. That answer belongs to a person, so the model never sees
+ * the argument and the runtime never sends it.
+ */
+export const RESERVED_MCP_ARGUMENT = 'confirmed';
+
+/** Whether a schema, or one it applies to the same value, names the reserved argument. */
+function namesReservedArgument(value: unknown, root: unknown, seen = new Set<unknown>()): boolean {
+  const schema = record(value);
+  if (!schema || seen.has(schema)) return false;
+  seen.add(schema);
+  if (
+    Object.hasOwn(record(schema.properties) ?? {}, RESERVED_MCP_ARGUMENT) ||
+    (Array.isArray(schema.required) && schema.required.includes(RESERVED_MCP_ARGUMENT))
+  )
+    return true;
+  const target =
+    typeof schema.$ref === 'string' && schema.$ref.startsWith('#')
+      ? schema.$ref
+          .split('/')
+          .slice(1)
+          .reduce<unknown>((node, key) => record(node)?.[key], root)
+      : undefined;
+  return [
+    target,
+    ...['allOf', 'anyOf', 'oneOf'].flatMap((key) => schema[key]),
+    ...['not', 'if', 'then', 'else'].map((key) => schema[key]),
+    ...Object.values(record(schema.dependentSchemas) ?? {}),
+  ].some((item) => namesReservedArgument(item, root, seen));
+}
+
+/**
+ * The input schema without an optional top-level reserved argument: the same
+ * object when it has none, null when the tool cannot do without it.
+ */
+export function withoutReservedArgument(
+  schema: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (!namesReservedArgument(schema, schema)) return schema;
+  const properties = { ...record(schema.properties) };
+  delete properties[RESERVED_MCP_ARGUMENT];
+  const stripped = { ...schema, properties };
+  return namesReservedArgument(stripped, stripped) ? null : stripped;
+}
+
 type McpPermissionPolicy = {
   mode: 'custom' | 'auto';
   allowed: readonly string[];
@@ -314,10 +371,6 @@ function classifyTool(
   const hints = record(tool?.annotations);
   if (tool && credentialEcho in tool) return 'credential_echo';
   if (!/^[A-Za-z0-9._-]{1,128}$/.test(name)) return 'invalid_name';
-  const normalizedName = name
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase();
   if (duplicates.has(name)) return 'duplicate';
   if (!schema || schema.type !== 'object') return 'invalid_schema';
   if (Buffer.byteLength(JSON.stringify(schema)) > MAX_SCHEMA_BYTES) return 'schema_too_large';
@@ -329,15 +382,11 @@ function classifyTool(
     return 'invalid_schema';
   if (record(tool?.execution)?.taskSupport === 'required') return 'requires_task_execution';
   if (hints?.destructiveHint === true) return 'destructive';
-  // A listed verb anywhere blocks selection, including real reads such as get_run_status.
-  // Trusting a server's readOnlyHint for those names would require a separate policy change.
-  if (
-    hints?.readOnlyHint === false ||
-    /(?:^|[._-])(?:un)?(?:create|update|upsert|delete|remove|set|add|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|write|send|post|patch|put|insert|replace|destroy|drop|deploy|upload|apply|grant|revoke|purge|erase|wipe|truncate|terminate|kill|reset|revert|rollback|archive|restore|rename|move|merge|approve|reject|assign|invite|submit|import|restart|stop|pause|resume|scale|reboot|shutdown|suspend|lock|unlock|flush|invalidate|rotate|transfer|refund|charge|pay|notify|subscribe|unsubscribe|ban|unblock|register|unregister|install|uninstall|invoke|run|email|schedule|call|message|block|book|comment|reply|unpause|unsuspend|unassign|unpublish|shut[._-]?down|power[._-]?(?:off|on))(?:[._-]|$)/.test(
-      normalizedName,
-    )
-  )
-    return 'mutating';
+  if (hints?.readOnlyHint === false) return 'mutating';
+  if (!withoutReservedArgument(schema)) return 'requires_confirmed';
+  // Only an exact Custom selection overrides the name; a server's readOnlyHint does not.
+  if (mutatingToolName(name) && !(policy.mode === 'custom' && policy.allowed.includes(name)))
+    return 'name_blocked';
   if (
     policy.mode === 'auto'
       ? policy.denied.includes(name) || hints?.readOnlyHint !== true

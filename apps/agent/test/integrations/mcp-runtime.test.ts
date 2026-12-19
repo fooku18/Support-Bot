@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import contract from '../../../../tests/fixtures/mcp/n8n-org-chart/contract.json' with { type: 'json' };
 import { mcpDestinationPolicy } from '../../../egress/src/mcp-destination.js';
 import { McpRuntime, partitionDiscovery } from '../../../tool-runtime/src/mcp-runtime.js';
-import type { McpServerConfig, McpServerStatus } from '../../src/contracts/mcp-servers.js';
-import { fakeDatadog } from './helpers/datadog-mcp.js';
+import { verifyMcpServer } from '../../src/application/bindings/mcp.js';
+import { mcpCatalogHash } from '../../src/integrations/mcp/mcp-client.js';
+import type {
+  AssignedMcpServer,
+  McpServerConfig,
+  McpServerStatus,
+} from '../../src/contracts/mcp-servers.js';
+import { fakeDatadog, type FakeTool } from './helpers/datadog-mcp.js';
 
 const base: McpServerConfig = {
   id: 'a'.repeat(24),
@@ -19,17 +26,19 @@ const base: McpServerConfig = {
   denied: [],
 };
 function fixture(onReport?: () => void) {
-  let config = { ...base },
+  let config: McpServerConfig = { ...base },
     enabled = false,
     ready = false,
     assigned = true;
   const token = () => 'fixture-token-for-' + config.endpointRevision;
-  const tool = {
-    name: 'read_info',
-    annotations: { readOnlyHint: true },
-    inputSchema: { type: 'object' },
-  };
-  const peer = fakeDatadog({ tools: [tool] });
+  const upstream: FakeTool[] = [
+    {
+      name: 'read_info',
+      annotations: { readOnlyHint: true },
+      inputSchema: { type: 'object' },
+    },
+  ];
+  const peer = fakeDatadog({ tools: upstream, pageSize: 10 });
   const reports: McpServerStatus[] = [];
   let releases = 0;
   const admin = async <T>(path: string, body?: unknown): Promise<T> => {
@@ -86,6 +95,16 @@ function fixture(onReport?: () => void) {
     factory,
     setEnabled: (v: boolean) => {
       enabled = v;
+    },
+    upstream,
+    configure: (patch: Partial<McpServerConfig>) => {
+      config = {
+        ...config,
+        ...patch,
+        configRevision: config.configRevision + 1,
+        grantGeneration: config.grantGeneration + 1,
+      };
+      ready = false;
     },
     unassign: () => {
       assigned = false;
@@ -218,3 +237,158 @@ it.each(['mesh_routed', 'publicAddress'] as const)(
     expect(f.peer.seen).toHaveLength(0);
   },
 );
+
+const SQL = { type: 'string' };
+const QUERY: FakeTool = {
+  name: 'execute_query',
+  inputSchema: {
+    type: 'object',
+    properties: { sql: SQL, confirmed: { type: 'boolean' } },
+    required: ['sql'],
+  },
+};
+const discover = (tools: FakeTool[], config: McpServerConfig) =>
+  partitionDiscovery(tools, config, (text) => text);
+/** Custom with every selectable tool of `tools` approved at its current schema. */
+function approving(tools: FakeTool[]): McpServerConfig {
+  const custom = { ...base, mode: 'custom' as const };
+  return {
+    ...custom,
+    allowed: discover(tools, custom).inventory.flatMap(({ name, schemaHash }) =>
+      schemaHash ? [{ name, schemaHash }] : [],
+    ),
+  };
+}
+
+it('reports a tool blocked only by its name and admits it through a matching Custom pin', () => {
+  const config = approving([QUERY]);
+  expect(discover([QUERY], { ...config, allowed: [] })).toMatchObject({
+    inventory: [
+      {
+        name: 'execute_query',
+        classification: 'name_blocked',
+        reason: null,
+        schemaHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+    ],
+    catalog: { tools: [] },
+  });
+  expect(discover([QUERY], config).catalog.tools.map((t) => t.name)).toEqual(['execute_query']);
+  const hinted = { ...QUERY, annotations: { readOnlyHint: true } };
+  const auto = discover([hinted], base);
+  expect(auto.catalog.tools).toEqual([]);
+  expect(auto.inventory[0]?.classification).toBe('name_blocked');
+  const refused = discover([{ ...QUERY, annotations: { readOnlyHint: false } }], config);
+  expect(refused.catalog.tools).toEqual([]);
+  expect(refused.inventory).toMatchObject([
+    { name: '!execute_query', classification: 'blocked', reason: 'mutating', schemaHash: null },
+  ]);
+});
+
+it('pins the original schema while the catalog hides the reserved argument', () => {
+  const config = approving([QUERY]);
+  const { catalog } = discover([QUERY], config);
+  expect(catalog.tools[0]?.inputSchema).toEqual({
+    type: 'object',
+    properties: { sql: SQL },
+    required: ['sql'],
+  });
+  const without = { ...QUERY, inputSchema: catalog.tools[0]!.inputSchema };
+  for (const changed of [
+    without,
+    {
+      ...QUERY,
+      inputSchema: {
+        ...QUERY.inputSchema,
+        properties: { sql: SQL, confirmed: { type: 'boolean', default: false } },
+      },
+    },
+  ]) {
+    const drifted = discover([changed], config);
+    expect(drifted.catalog.tools).toEqual([]);
+    expect(drifted.inventory[0]?.schemaHash).not.toBe(config.allowed[0]?.schemaHash);
+  }
+});
+
+it('leaves the inventory, pins and catalog of a server without such tools unchanged', () => {
+  const tools = contract['tools/list'].result.tools as FakeTool[];
+  const sha256 = (value: unknown) =>
+    createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const { inventory, catalog, directOnly } = discover(tools, approving(tools));
+  // Recorded before name-blocked tools and the reserved argument existed.
+  expect(sha256(inventory)).toBe(
+    'f94dd36d7b93791d3bd6863d2e565ccaaeb95066ae8887290d36ed878d8022dc',
+  );
+  expect(sha256(catalog.tools)).toBe(
+    '1706e07b8582317be58679e9f624b867e816f7c6af233135cf6353b44a5da4b0',
+  );
+  expect(mcpCatalogHash(catalog)).toBe('8fe1ff2d15c48c04ee7b985730830ace');
+  expect(directOnly.size).toBe(0);
+});
+
+it('never sends the reserved argument and keeps query tools out of Code Mode', async () => {
+  const f = fixture();
+  const reports: FakeTool = {
+    name: 'list_reports',
+    inputSchema: { type: 'object', properties: { confirmed: { type: 'boolean' } } },
+  };
+  const plain: FakeTool = { name: 'list_tables', inputSchema: { type: 'object' } };
+  f.upstream.splice(0, 1, QUERY, reports, plain);
+  f.configure(approving(f.upstream));
+  f.setEnabled(true);
+  const catalog = async () => (await f.runtime.catalog('T1', 'C1', base.id))!;
+  const calls = () =>
+    f.peer.seen.filter((r) => (r.body as { method?: string })?.method === 'tools/call').length;
+  const call = async (name: string, args: unknown, more: object = {}) =>
+    f.runtime.call(
+      {
+        ...(await catalog()),
+        teamId: 'T1',
+        channelId: 'C1',
+        serverId: base.id,
+        name,
+        arguments: args,
+        ...more,
+      },
+      new AbortController().signal,
+    );
+  const wire = await catalog();
+  expect(JSON.stringify(wire.tools)).not.toContain('confirmed');
+  expect(verifyMcpServer(wire as unknown as AssignedMcpServer, wire).pin.toolCatalogHash).toBe(
+    wire.toolCatalogHash,
+  );
+
+  for (const name of ['execute_query', 'list_reports', 'list_tables'])
+    for (const value of [true, false, null])
+      for (const more of [{}, { codeMode: true }])
+        expect(await call(name, { sql: 'SELECT 1', confirmed: value }, more)).toMatchObject({
+          status: 'not_run',
+          refused: 'reserved_argument',
+        });
+  for (const [name, args] of [
+    ['execute_query', { sql: 'SELECT 1' }],
+    ['list_reports', {}],
+  ] as const)
+    expect(await call(name, args, { codeMode: true })).toMatchObject({
+      status: 'not_run',
+      refused: 'code_mode',
+    });
+  expect(calls()).toBe(0);
+
+  expect(await call('execute_query', { sql: 'SELECT 1' })).toMatchObject({ status: 'completed' });
+  expect(await call('list_reports', {})).toMatchObject({ status: 'completed' });
+  expect(await call('list_tables', {}, { codeMode: true })).toMatchObject({ status: 'completed' });
+  expect(calls()).toBe(3);
+
+  // The server drops the argument and an admin approves the new schema.
+  f.upstream.splice(0, 1, {
+    name: 'execute_query',
+    inputSchema: { type: 'object', properties: { sql: SQL } },
+  });
+  f.configure(approving(f.upstream));
+  expect(await call('execute_query', { sql: 'SELECT 1' }, { codeMode: true })).toMatchObject({
+    refused: 'code_mode',
+  });
+  expect(await call('execute_query', { sql: 'SELECT 1' })).toMatchObject({ status: 'completed' });
+  expect(calls()).toBe(4);
+});

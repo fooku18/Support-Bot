@@ -17,7 +17,11 @@ import { compareProbeTools } from '../../../../scripts/mcp-probe-diff.js';
 
 import { expect, it, vi } from 'vitest';
 import { replayOrgChart } from '../../../../tests/integration/mastra/n8n-contract.js';
-import { mcpCatalogHash, partitionMcpCatalog } from '../../src/integrations/mcp/mcp-client.js';
+import {
+  mcpCatalogHash,
+  partitionMcpCatalog,
+  withoutReservedArgument,
+} from '../../src/integrations/mcp/mcp-client.js';
 
 it('refuses timed-out input and output validation and can validate the same schema again', () => {
   const schema = {
@@ -173,7 +177,7 @@ it('admits only explicit read hints in Auto and honors exact denials', () => {
   ].map((tool) => ({ ...tool, inputSchema: { type: 'object' } }));
   const result = partitionMcpCatalog(tools, { mode: 'auto', allowed: [], denied: ['get.two'] });
   expect(result.tools.map((t) => t.name)).toEqual(['get.one']);
-  expect(result.blockedTools).toContainEqual({ name: 'DELETE_item', reason: 'mutating' });
+  expect(result.blockedTools).toContainEqual({ name: 'DELETE_item', reason: 'name_blocked' });
   expect(result.blockedTools).toContainEqual({ name: 'destroy', reason: 'destructive' });
   expect(result.blockedTools).toContainEqual({ name: 'read', reason: 'mutating' });
 });
@@ -624,7 +628,7 @@ it.each([
 });
 
 it.each(['auto', 'custom'] as const)(
-  'blocks mutating verbs in any position or segment despite read-only annotations in %s',
+  'blocks mutating verbs in any position or segment despite read-only annotations in %s, unless Custom names the tool',
   (mode) => {
     const reads = [
       'find_record',
@@ -677,12 +681,17 @@ it.each(['auto', 'custom'] as const)(
         inputSchema: { type: 'object' },
         annotations: { readOnlyHint: true },
       })),
-      { mode, allowed, denied: [] },
+      { mode, allowed: mode === 'custom' ? reads : allowed, denied: [] },
     );
     expect(catalog.tools.map((tool) => tool.name)).toEqual(reads);
     expect(catalog.blockedTools).toEqual(
-      [...blocked].sort().map((name) => ({ name, reason: 'mutating' })),
+      [...blocked].sort().map((name) => ({ name, reason: 'name_blocked' })),
     );
+    const selected = partitionMcpCatalog(
+      allowed.map((name) => ({ name, inputSchema: { type: 'object' } })),
+      { mode: 'custom', allowed, denied: [] },
+    );
+    expect(selected.tools.map((tool) => tool.name)).toEqual([...allowed].sort());
     const taskOnly = partitionMcpCatalog(
       [
         {
@@ -721,4 +730,71 @@ it('removes a credential that is contained in the default replacement marker', a
   } finally {
     await session.close();
   }
+});
+
+it('keeps hard blocks on a name-matched tool that Custom selects', () => {
+  const tool = (name: string, more: object) => ({ name, inputSchema: { type: 'object' }, ...more });
+  const tools = [
+    tool('execute_a', { annotations: { readOnlyHint: false } }),
+    tool('execute_b', { annotations: { readOnlyHint: true, destructiveHint: true } }),
+    tool('execute_c', { execution: { taskSupport: 'required' } }),
+    tool('execute_d', { inputSchema: { type: 'string' } }),
+    tool('execute_e', { inputSchema: { type: 'object', description: 'a'.repeat(17000) } }),
+    tool('execute_f', {}),
+    tool('execute_f', {}),
+  ];
+  const catalog = partitionMcpCatalog(tools, {
+    mode: 'custom',
+    allowed: tools.map((t) => t.name),
+    denied: [],
+  });
+  expect(catalog.tools).toEqual([]);
+  expect(catalog.blockedTools?.map((t) => t.reason)).toEqual([
+    'mutating',
+    'destructive',
+    'requires_task_execution',
+    'invalid_schema',
+    'schema_too_large',
+    'duplicate',
+    'duplicate',
+  ]);
+});
+
+const confirmed = { type: 'boolean' };
+it('removes only an optional top-level reserved argument', () => {
+  const plain = {
+    type: 'object',
+    properties: { filter: { type: 'object', properties: { confirmed }, required: ['confirmed'] } },
+    $defs: { Order: { type: 'object', properties: { confirmed } } },
+  };
+  expect(withoutReservedArgument(plain)).toBe(plain);
+  expect(
+    withoutReservedArgument({
+      type: 'object',
+      properties: { sql: { type: 'string' }, confirmed },
+      required: ['sql'],
+      additionalProperties: false,
+    }),
+  ).toEqual({
+    type: 'object',
+    properties: { sql: { type: 'string' } },
+    required: ['sql'],
+    additionalProperties: false,
+  });
+});
+it.each([
+  { properties: { confirmed }, required: ['confirmed'] },
+  { required: ['confirmed'] },
+  { allOf: [{ properties: { confirmed } }] },
+  { anyOf: [{ required: ['sql'] }, { required: ['confirmed'] }] },
+  { allOf: [{ $ref: '#/$defs/Input' }], $defs: { Input: { properties: { confirmed } } } },
+])('does not offer a tool that still names the reserved argument: %o', (keywords) => {
+  const inputSchema = { type: 'object', ...keywords };
+  const catalog = partitionMcpCatalog([{ name: 'read', inputSchema }], {
+    mode: 'custom',
+    allowed: ['read'],
+    denied: [],
+  });
+  expect(catalog.tools).toEqual([]);
+  expect(catalog.blockedTools).toEqual([{ name: 'read', reason: 'requires_confirmed' }]);
 });

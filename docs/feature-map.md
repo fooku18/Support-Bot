@@ -425,6 +425,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** Each channel row reads what the channel changes or **Uses the defaults**; Connections lists what does not work first with the reason, and a row opens the page where it is fixed.
 - **Boundaries.** The tests check markup and status codes, not the layout in a browser. The list shows whether a channel has tools, not which; the channel page shows them.
 
+### Choose which tools an MCP server may offer
+
+- **Ask.** Let channels use a remote MCP server's read tools, including a query tool that is blocked only by its name, without letting the assistant confirm an expensive call itself.
+- **Variants.** **Custom** and **Auto**; a tool that is read-only, unannotated, blocked by name or blocked for good; a selected tool whose schema changed; a tool with an optional or a required `confirmed` argument; a direct call, a Code Mode script, Studio, and webhook and scheduled runs.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Connections**, open the MCP server, choose the tools and press **Save permissions**.
+- **Source of truth.** [Remote MCP servers](mcp.md) · [Code Mode](code-mode.md).
+- **Prerequisites.** Remote MCP servers switched on, a server whose discovery succeeded, and an administrator.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/integrations/mcp-core.test.ts test/integrations/mcp-runtime.test.ts test/application/mcp-binding.test.ts test/application/studio.test.ts test/application/channel-runs.test.ts` covers the hard blocks, the Custom pin of a name-blocked tool, Auto refusing it, the hidden `confirmed` argument with the original schema pinned, the refusals before the server is called, and the separate Code Mode tools of Studio and channel runs. T1 `npm test --workspace @support-agent/admin -- test/mcp-servers.test.ts test/app.test.ts` covers the rows and their labels, the audit entry, a changed schema and the switch to Auto. T2 `npx vitest run tests/integration/mcp-enabled.test.ts` covers the path from the settings service through the CLI runtime to a synthetic server. T3 `application` (`mcp-code-mode-two-scoped-servers-share-a-name`) checks that only a script's calls in a Slack run carry the Code Mode mark.
+
+  **Live acceptance.** No gateway scenario covers a query tool. The gateway suite covers the tools that existed before.
+
+- **Observable success.** A ticked query tool answers a direct question in an assigned channel; a script that calls it gets an error, and the server never receives `confirmed`.
+- **Boundaries.** The app cannot tell whether a server really refuses writes. The assistant does not ask the requester to confirm an expensive call yet.
+
 ### See how much the bot is used and what it costs
 
 - **Ask.** How many requests did the bot handle last week, which channels use it, and what did the models cost? Why does a trial channel show up in the numbers? What written feedback came in?

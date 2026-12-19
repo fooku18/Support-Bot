@@ -109,6 +109,7 @@ const discoveryModes = [
   'direct-retire-sibling',
   'direct-retire-collision',
   'direct-forbidden',
+  'direct-query-tool',
   'connect-forbidden',
   'credential-collision',
 ] as const;
@@ -131,6 +132,14 @@ it.each(discoveryModes)(
         : [certs.key, certs.cert];
     const tool = { name, inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } };
     const taskTool = { ...tool, name: 'read_job', execution: { taskSupport: 'required' } };
+    const queryTool = {
+      name: 'execute_query',
+      inputSchema: {
+        type: 'object',
+        properties: { sql: { type: 'string' }, confirmed: { type: 'boolean' } },
+        required: ['sql'],
+      },
+    };
     const duringCall = mode.startsWith('direct-retire-');
     const siblingBearer = 'second-synthetic-credential';
     const callEvents = new EventEmitter();
@@ -150,6 +159,7 @@ it.each(discoveryModes)(
         : {}),
       tools: [
         ...(collision ? [taskTool] : []),
+        ...(mode === 'direct-query-tool' ? [queryTool] : []),
         { ...tool, name: name + 'x' },
         { ...tool, name: name + 'y' },
         tool,
@@ -394,6 +404,52 @@ it.each(discoveryModes)(
       } else if (mode === 'connect-dns-failure') {
         expect(status).toMatchObject({ ready: false, checks: { dns: 'failed' } });
         expect(fake.seen).toHaveLength(0);
+      } else if (mode === 'direct-query-tool') {
+        const served = (value: Record<string, unknown>) => value.tools as { name: string }[];
+        expect(served(pin).map((t) => t.name)).toEqual([name]);
+        const selectable = status!.inventory.filter((t) => t.classification !== 'blocked');
+        expect(selectable).toMatchObject([
+          { name: 'execute_query', classification: 'name_blocked' },
+          { name, classification: 'read_only' },
+        ]);
+        await db.mcp.update(actor, teamId, config.id, {
+          expectedConfigRevision: config.configRevision + 1,
+          expectedEndpointRevision: config.endpointRevision,
+          mode: 'custom',
+          allowed: selectable.map((t) => ({ name: t.name, schemaHash: t.schemaHash })),
+        });
+        const selected = (await (await catalog()).json()) as Record<string, unknown>;
+        expect(served(selected).map((t) => t.name)).toEqual(['execute_query', name]);
+        expect(JSON.stringify(selected.tools)).not.toContain('confirmed');
+        const query = async (args: object, more: object = {}) =>
+          (
+            await fetch(base + '/mcp', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                ...selected,
+                ...binding,
+                name: 'execute_query',
+                arguments: { sql: 'SELECT 1', ...args },
+                ...more,
+              }),
+            })
+          ).json();
+        expect(await query({ confirmed: true })).toMatchObject({ refused: 'reserved_argument' });
+        expect(await query({}, { codeMode: true })).toMatchObject({ refused: 'code_mode' });
+        expect(await query({})).toMatchObject({ status: 'completed' });
+        expect(await query({}, { codeMode: true, name, arguments: {} })).toMatchObject({
+          status: 'completed',
+        });
+        expect(
+          fake.seen
+            .map((r) => r.body as { method: string; params?: object })
+            .filter((b) => b.method === 'tools/call')
+            .map((b) => b.params),
+        ).toEqual([
+          { name: 'execute_query', arguments: { sql: 'SELECT 1' } },
+          { name, arguments: {} },
+        ]);
       } else {
         expect(pin).toMatchObject({ ready: true, tools: [{ name }] });
         expect(status?.inventory).toHaveLength(3);
