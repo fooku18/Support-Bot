@@ -1769,7 +1769,7 @@ export class AdminStore {
     for (const instance of oldestFirst) change[instance.kind] ??= instance.id;
     const servers = (await this.mcp.enabled()) ? await this.mcp.list(teamId) : [];
     await this.setChannelTools(actor, teamId, channelId, change, {
-      ids: servers.map((server) => server.id),
+      ids: servers.filter((server) => server.giveToNewChannels).map((server) => server.id),
       fingerprint: (await this.mcp.assignmentView(teamId, channelId)).fingerprint,
     });
   }

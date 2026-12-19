@@ -2149,7 +2149,8 @@ export function createApp(deps: AppDeps): AdminApp {
         if (
           req.method === 'POST' &&
           (parts.length === 3 ||
-            (parts.length === 5 && ['permissions', 'connection', 'delete'].includes(parts[4]!)))
+            (parts.length === 5 &&
+              ['permissions', 'connection', 'new-channels', 'delete'].includes(parts[4]!)))
         ) {
           const action = parts[4];
           try {
@@ -2492,9 +2493,11 @@ export function createApp(deps: AppDeps): AdminApp {
                   newThreads: parseToggle(body.newThreads),
                 },
                 kinds,
-                ...((body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
-                  mcp: { ids: mcpIds, fingerprint: body.mcpFingerprint },
-                }),
+                // Only admins assign MCP servers; a member's Save leaves them as they are.
+                ...(session.admin !== null &&
+                  (body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
+                    mcp: { ids: mcpIds, fingerprint: body.mcpFingerprint },
+                  }),
                 ...((body.skillsFingerprint !== undefined || skillIds.length > 0) && {
                   skills: { ids: skillIds, fingerprint: body.skillsFingerprint },
                 }),

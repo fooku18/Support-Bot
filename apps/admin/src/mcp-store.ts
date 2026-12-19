@@ -21,7 +21,12 @@ import {
 } from './generated/mcp-servers.js';
 import { StoreError, type AdminStore } from './store.js';
 
-function config(row: Row): McpServerConfig {
+/** A server with the settings only this service uses. */
+export interface McpServer extends McpServerConfig {
+  giveToNewChannels: boolean;
+}
+
+function config(row: Row): McpServer {
   return {
     id: String(row.id),
     teamId: String(row.team_id),
@@ -34,7 +39,13 @@ function config(row: Row): McpServerConfig {
     endpointRevision: Number(row.endpoint_revision),
     grantGeneration: Number(row.grant_generation),
     configRevision: Number(row.config_revision),
+    giveToNewChannels: Number(row.give_to_new_channels) === 1,
   };
+}
+
+function newChannels(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new StoreError('giveToNewChannels must be a boolean');
+  return value;
 }
 
 function status(row: Row): McpServerStatus | null {
@@ -124,13 +135,16 @@ export class McpServerStore {
   }
 
   async create(actor: string, teamId: string, body: Record<string, unknown>) {
-    fields(body, ['slug', 'label', 'endpoint', 'token']);
+    fields(body, ['slug', 'label', 'endpoint', 'token', 'giveToNewChannels']);
     if (typeof body.slug !== 'string' || !MCP_SLUG.test(body.slug))
       throw new StoreError('invalid server slug');
     const slug = body.slug,
       label = mcpText(body.label, 'label', 80),
       endpoint = endpointUrl(body.endpoint),
-      token = bearerValue(body.token);
+      token = bearerValue(body.token),
+      giveToNewChannels = newChannels(
+        body.giveToNewChannels === undefined ? false : body.giveToNewChannels,
+      );
     const id = randomBytes(12).toString('hex');
     return (
       await this.db.mutate(actor, 'mcp.create', id, { teamId, slug }, async () => {
@@ -147,13 +161,15 @@ export class McpServerStore {
         const now = Date.now();
         await this.db.run(
           `INSERT INTO mcp_servers (id,team_id,slug,label,endpoint,mode,allowed_json,denied_json,
-        endpoint_revision,grant_generation,config_revision,created_at,updated_at,created_by,updated_by)
-        VALUES (?,?,?,?,?,'custom','[]','[]',1,1,1,?,?,?,?)`,
+        endpoint_revision,grant_generation,config_revision,give_to_new_channels,
+        created_at,updated_at,created_by,updated_by)
+        VALUES (?,?,?,?,?,'custom','[]','[]',1,1,1,?,?,?,?,?)`,
           id,
           teamId,
           slug,
           label,
           endpoint,
+          Number(giveToNewChannels),
           now,
           now,
           actor,
@@ -199,6 +215,7 @@ export class McpServerStore {
       'mode',
       'allowed',
       'denied',
+      'giveToNewChannels',
     ]);
     const detail: Record<string, unknown> = { teamId, fields: Object.keys(body) };
     return (
@@ -217,6 +234,15 @@ export class McpServerStore {
           body.endpoint === undefined ? current.endpoint : endpointUrl(body.endpoint);
         const moved = endpoint !== current.endpoint;
         const label = body.label === undefined ? current.label : mcpText(body.label, 'label', 80);
+        const giveToNewChannels =
+          body.giveToNewChannels === undefined
+            ? current.giveToNewChannels
+            : newChannels(body.giveToNewChannels);
+        // The runtime has no use for this switch, so a change of it alone keeps the
+        // revision and with it the last check.
+        const switchOnly =
+          body.giveToNewChannels !== undefined &&
+          Object.keys(body).every((k) => k === 'giveToNewChannels' || k.startsWith('expected'));
         if (moved && body.token === undefined)
           throw new StoreError('re-enter the Bearer token for the new endpoint');
         let { mode, allowed, denied } = current;
@@ -247,15 +273,17 @@ export class McpServerStore {
           JSON.stringify(current.denied) !== JSON.stringify(denied);
         if (token !== undefined) await this.saveToken(current, token);
         await this.db.run(
-          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,
-        endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+1,updated_at=?,updated_by=? WHERE id=?`,
+          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,give_to_new_channels=?,
+        endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+?,updated_at=?,updated_by=? WHERE id=?`,
           label,
           endpoint,
           mode,
           JSON.stringify(allowed),
           JSON.stringify(denied),
+          Number(giveToNewChannels),
           Number(moved),
           Number(changedGrant),
+          Number(!switchOnly),
           Date.now(),
           actor,
           id,

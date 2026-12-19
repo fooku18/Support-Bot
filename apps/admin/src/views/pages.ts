@@ -1670,12 +1670,20 @@ function mcpChoice(
   server: McpDetail,
   assigned: boolean,
   binding: { ready: boolean; detail: string | null } | undefined,
+  canAssign: boolean,
 ): Raw {
   const status = currentStatus(server);
   const tools = enabledMcpTools(server);
   const name = `mcp_${server.server.id}`;
   return html`<div class="choice">
-    <input type="checkbox" id="${name}" name="${name}" value="on" ${assigned ? 'checked' : ''} />
+    <input
+      type="checkbox"
+      id="${name}"
+      name="${name}"
+      value="on"
+      ${assigned ? 'checked' : ''}
+      ${canAssign ? '' : 'disabled'}
+    />
     <label class="choice-main" for="${name}">
       <span class="choice-title"
         >${server.server.label} <span class="id muted">${server.server.slug}</span>
@@ -1920,6 +1928,7 @@ function channelToolsTab(
   const current = new Map(view.tools.map((row) => [row.kind, row]));
   const kinds = TOOL_KINDS.flatMap((kind) => kindChoice(kind, instances, current.get(kind)) ?? []);
   const mcp = view.mcp;
+  const canAssignMcp = context.visitor !== true;
   const servers =
     mcp === undefined
       ? []
@@ -1928,6 +1937,7 @@ function channelToolsTab(
             server,
             mcp.serverIds.includes(server.server.id),
             view.compiled?.mcpServers?.find((row) => row.id === server.server.id),
+            canAssignMcp,
           ),
         );
   const choices = [...kinds, ...servers];
@@ -1967,10 +1977,13 @@ function channelToolsTab(
             </label>
           </div>`;
         });
-  const canSave = choices.length > 0 || (canAssignSkills && skillChoices.length > 0);
+  const canSave =
+    kinds.length > 0 ||
+    (canAssignMcp && servers.length > 0) ||
+    (canAssignSkills && skillChoices.length > 0);
   return html`<form method="post" action="${base}/tools" id="channel">
     ${csrfField(context.csrf)}
-    ${mcp === undefined ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
+    ${mcp === undefined || !canAssignMcp ? '' : html`<input type="hidden" name="mcpFingerprint" value="${mcp.fingerprint}" />`}
     ${skills === undefined || !canAssignSkills ? '' : html`<input type="hidden" name="skillsFingerprint" value="${skills.fingerprint}" />`}
     <section class="card" id="tools">
       <div class="card-h">
@@ -1981,6 +1994,7 @@ function channelToolsTab(
         </p>
       </div>
       ${choices.length === 0 ? '' : html`<div class="choices">${choices}</div>`}
+      ${canAssignMcp || servers.length === 0 ? '' : html`<p class="card-b muted small">Only admins can add or remove MCP servers.</p>`}
       <p class="card-b muted small">
         More tools can be added under <a href="${workspacePath}/tools">Connections</a>.
       </p>

@@ -34,7 +34,7 @@ single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
 channels on and off and change channel tools, channel skills, channel settings and webhooks.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
-tool connections, MCP servers, the workspace skill library, the workspace defaults, trusted bot senders,
+tool connections, MCP servers, the assignment of MCP servers to channels, the workspace skill library, the workspace defaults, trusted bot senders,
 removing a workspace and resetting a saved channel stay with administrators; the
 settings service refuses those changes from members and guests with `403`.
 Bearer API tokens (which only administrators can create) act with administrator authority across all `/api/*` routes, including workspace skills.
@@ -109,7 +109,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
      administrators, **Reset channel**.
    - **Tools**: **What the assistant can use** (tick a connection per kind
      and the MCP servers it needs; a kind with several connections offers a
-     list; kinds without a connection are not listed). Connections are
+     list; kinds without a connection are not listed). Only administrators
+     add or remove MCP servers; a member sees them read-only, and a member's
+     Save leaves them as they are. Connections are
      created on the workspace's **Connections** page. A new channel has
      its [default tools](#default-tools) ticked; untick what it should not
      use. Without tools the bot answers from the thread and its instructions
@@ -123,13 +125,16 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
    instructions you edited are kept. Check it and save again. A change on
    the other tab does not block a Save. Only the tools you changed are
    written, so a tool someone assigned meanwhile stays.
-5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection.
+5. Mention the bot in the channel. `@Support Agent help` (or `!help`) lists available and missing tools and links the channel’s **Tools** tab, where a signed-in member can assign a ready connection. A remote MCP server is assigned by an administrator.
 
 ### Default tools
 
 A channel that has no saved settings yet gets its tools when it is turned on:
-for every tool kind the workspace's oldest enabled connection, and every
-remote MCP server of the workspace while remote MCP servers are switched on.
+for every tool kind the workspace's oldest enabled connection, and the
+workspace's remote MCP servers that have **Give to new channels** on, while
+remote MCP servers are switched on. An administrator sets that switch when
+adding the server or later on its page; it starts off. Servers that existed
+before the switch was introduced have it on.
 GitLab is one of the kinds, so such a channel can also ask for code changes. The audit log records `tool.assignments` (`mcp.assign`
 when only MCP servers are assigned) by whoever turned the channel on, right
 after `channel.enable`.
@@ -139,12 +144,13 @@ after `channel.enable`.
   tool someone removed stays removed. **Reset channel** deletes the saved
   settings; turning the channel on afterwards assigns the defaults again.
 - The first enabled connection of a kind is part of the defaults from the
-  moment it is enabled, and an MCP server from the moment it is added:
-  channels turned on after that get it. Existing channels get it when someone
+  moment it is enabled, and an MCP server from the moment **Give to new
+  channels** is on: channels turned on after that get it. Existing channels
+  get a connection when someone, and an MCP server when an administrator,
   ticks it on their **Tools** tab.
 - A channel shared beyond the workspace gets no default tools.
 - If the defaults cannot be assigned (for example the workspace has more MCP
-  servers than a channel can use), the channel is turned on without tools and
+  servers with the switch on than a channel can use), the channel is turned on without tools and
   the settings service logs `default tools not assigned`.
 
 The workspace itself must be paired first, and the Slack app must subscribe to

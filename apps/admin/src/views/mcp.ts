@@ -83,7 +83,18 @@ export function mcpCreateFields() {
         name="token"
         autocomplete="new-password"
         minlength="16"
-    /></label>`;
+    /></label>
+    ${newChannelsField(false)}`;
+}
+function newChannelsField(on: boolean) {
+  return html`<label
+      ><input type="checkbox" name="giveToNewChannels" ${on ? 'checked' : ''} /> Give to new
+      channels</label
+    >
+    <p class="muted small">
+      A channel turned on for the first time gets this server without an administrator. Channels
+      that already exist stay as they are.
+    </p>`;
 }
 function classificationLabel(tool: McpInventoryTool, mode: McpServerConfig['mode']) {
   if (tool.classification === 'blocked') return `Blocked · ${tool.reason ?? 'unavailable'}`;
@@ -271,6 +282,16 @@ export function mcpDetailPage(
           <div class="card-h"><h2>${icon('channels')}Used by</h2></div>
           <div class="card-b stack">
             ${d.channels.length ? d.channels.map((id) => html`<a href="/workspaces/${s.teamId}/channels/${id}/tools">#${channels.find((c) => c.channelId === id)?.name || id}</a>`) : 'No channels use this server.'}
+            ${
+              context.visitor
+                ? html`<p>
+                    ${s.giveToNewChannels ? 'New channels get this server.' : 'New channels do not get this server.'}
+                  </p>`
+                : html`<form method="post" class="stack" action="${url}/new-channels">
+                    ${revision} ${newChannelsField(s.giveToNewChannels)}
+                    <button>${icon('save')}Save</button>
+                  </form>`
+            }
           </div>
         </section>
         ${

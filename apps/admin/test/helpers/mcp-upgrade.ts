@@ -22,8 +22,10 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0025-channel-owned-skills',
     '0026-channel-cross-posts',
     '0027-workspace-cross-posts',
+    '0028-mcp-new-channels',
   ];
   await db.transaction(async () => {
+    await db.exec('ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels');
     await db.exec('DROP TABLE workspace_cross_posts');
     await db.exec('DROP TABLE channel_cross_posts');
     await db.exec('DROP TABLE channel_schedules');
@@ -44,7 +46,7 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     await db.exec('ALTER TABLE admin_users DROP COLUMN admin');
     await db.exec('ALTER TABLE admin_users DROP COLUMN last_login_at');
     await db.query(
-      'DELETE FROM schema_migrations WHERE id IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      `DELETE FROM schema_migrations WHERE id IN (${[name, ...later].map(() => '?').join(',')})`,
       name,
       ...later,
     );
@@ -80,6 +82,39 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     { server_id: 'populated', names_json: '["read_example"]' },
   ]);
   expect(await docs()).toEqual(before);
+  // 0028: every server that existed is still given to new channels. One that an
+  // older image adds, which does not know the column, is not.
+  await db.query(
+    `INSERT INTO mcp_servers(id,team_id,slug,label,endpoint,mode,allowed_json,
+    denied_json,endpoint_revision,grant_generation,config_revision,created_at,updated_at,created_by,updated_by)
+    VALUES ('added','TUPGRADE','added','Example','https://example.invalid','custom','[]','[]',1,1,1,1,1,'test','test')`,
+  );
+  expect(
+    (
+      await db.query(
+        "SELECT id,give_to_new_channels FROM mcp_servers WHERE team_id='TUPGRADE' ORDER BY id",
+      )
+    ).rows,
+  ).toEqual([
+    { id: 'added', give_to_new_channels: 0 },
+    { id: 'empty', give_to_new_channels: 1 },
+    { id: 'failed', give_to_new_channels: 1 },
+    { id: 'pending', give_to_new_channels: 1 },
+    { id: 'populated', give_to_new_channels: 1 },
+  ]);
+  expect(
+    (
+      await db.query(
+        "SELECT actor,target,detail_json FROM audit WHERE action='mcp.newChannels.keep'",
+      )
+    ).rows.map((row) => ({ ...row, detail_json: JSON.parse(String(row.detail_json)) })),
+  ).toEqual([
+    {
+      actor: 'migration',
+      target: 'mcp',
+      detail_json: { migration: '0028-mcp-new-channels', servers: 4 },
+    },
+  ]);
   // 0027: the workspace's cross-posting switch goes with its installation, also
   // when an older image deletes it.
   await db.query("INSERT INTO workspace_cross_posts(team_id,updated_at) VALUES ('TUPGRADE',1)");

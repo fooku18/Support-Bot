@@ -325,6 +325,20 @@ CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_
       await db.exec('DELETE FROM channel_cross_posts');
     },
   },
+  {
+    // "Give to new channels" of a remote MCP server. Servers that exist now keep
+    // being given to new channels; one added later is not, also when an older
+    // image adds it.
+    name: '0028-mcp-new-channels',
+    up: async (db) => {
+      await db.exec(`ALTER TABLE mcp_servers ADD COLUMN give_to_new_channels INTEGER NOT NULL DEFAULT 0
+  CHECK (give_to_new_channels IN (0,1))`);
+      const servers = (await db.query('SELECT id FROM mcp_servers')).rows.length;
+      if (servers === 0) return;
+      await db.exec('UPDATE mcp_servers SET give_to_new_channels = 1');
+      await auditMigration(db, '0028-mcp-new-channels', 'mcp.newChannels.keep', { servers }, 'mcp');
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

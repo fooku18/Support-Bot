@@ -17,8 +17,11 @@ permissions.
    application policy.
 3. A channel starts with the workspace's
    [default tools](application-settings.md#default-tools): every kind with an
-   enabled connection and every remote MCP server. Remove the ones a channel
-   should not use on its **Tools** tab.
+   enabled connection and the remote MCP servers with **Give to new channels**
+   on. Remove the ones a channel should not use on its **Tools** tab; only
+   administrators remove or add MCP servers there. A channel shared beyond the
+   workspace gets no default tools; an administrator assigns its MCP servers by
+   hand.
 
 Both U- and W-prefixed Slack IDs can appear in Slack's membership roster.
 The installation and actual channel membership determine access. Incomplete
@@ -112,7 +115,7 @@ use retained evidence to distinguish a verified effect from an attempted one.
 
 Each saved channel assignment grants a per-server role `mcp-<server ID>`. The permission is `mcp.use`, the resource type is `mcp`, and the resource ID is the bare server ID. The agent and Studio check this grant for both description and invocation, including the equivalent Code Mode functions. Runs pin the server binding and catalog hash and recheck them at execution and on resume. Revocation or schema drift can refuse a read during an active run.
 
-Configure permissions in the workspace. A channel turned on for the first time gets every server of its workspace ([default tools](application-settings.md#default-tools)); every other assignment is made on the **Tools** tab of the channel page. See [Remote MCP servers](mcp.md).
+Configure permissions in the workspace. Only administrators assign servers to channels, on the **Tools** tab of the channel page or with an API token. The settings service ignores the MCP servers in a Save from a member or guest and saves the rest. A channel turned on for the first time, by anyone, gets the servers of its workspace that have **Give to new channels** on ([default tools](application-settings.md#default-tools)); the switch is off for a new server until an administrator turns it on. A channel shared beyond the workspace gets no default tools, so an administrator assigns its servers by hand. See [Remote MCP servers](mcp.md).
 
 ## Agent skills
 
