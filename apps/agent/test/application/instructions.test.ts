@@ -25,6 +25,19 @@ describe('built-in instructions', () => {
     },
   );
 
+  it.each(MODES)(
+    'attribute a bottom line taken from the thread and expect tools to change within it (%o)',
+    (mode) => {
+      const instructions = nativeInstructions(staging, mode);
+      expect(instructions).toContain(
+        'When the bottom line repeats a message from the thread, open by saying whose message it is.',
+      );
+      expect(instructions).toContain(
+        'Your tools can change between messages in a thread: when one that was missing is there now, say what you can read now.',
+      );
+    },
+  );
+
   it('leave the chart format to the chart tool', () => {
     expect(text).not.toContain('"categories"');
   });
