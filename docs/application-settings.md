@@ -138,9 +138,11 @@ turned the channel on, right after `channel.enable`.
   its tools when it is switched off and on or the bot is invited again, so a
   tool someone removed stays removed. **Reset channel** deletes the saved
   settings; turning the channel on afterwards assigns the defaults again.
-- A connection or MCP server added later reaches the channels turned on
-  after it. Existing channels get it when someone ticks it on their
-  **Tools** tab.
+- A connection is part of the defaults from the moment it is enabled, and an
+  MCP server from the moment it is added: channels turned on after that get
+  it. Existing channels get it when someone ticks it on their **Tools** tab.
+- A channel that was switched off before it was ever on has saved settings,
+  so it gets no defaults when it is turned on.
 - A channel shared beyond the workspace gets no default tools.
 - If the defaults cannot be assigned (for example the MCP servers exceed a
   channel's schema limit), the channel is turned on without tools and the
