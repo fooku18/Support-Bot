@@ -129,9 +129,8 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 
 A channel that has no saved settings yet gets its tools when it is turned on:
 for every tool kind the workspace's oldest enabled connection, and every
-remote MCP server of the workspace while remote MCP servers are switched on
-(the first 16 by slug). GitLab is one of the kinds, so such a channel can also
-ask for code changes. The audit log records `tool.assignments` (`mcp.assign`
+remote MCP server of the workspace while remote MCP servers are switched on.
+GitLab is one of the kinds, so such a channel can also ask for code changes. The audit log records `tool.assignments` (`mcp.assign`
 when only MCP servers are assigned) by whoever turned the channel on, right
 after `channel.enable`.
 
@@ -140,16 +139,13 @@ after `channel.enable`.
   tool someone removed stays removed. **Reset channel** deletes the saved
   settings; turning the channel on afterwards assigns the defaults again.
 - The first enabled connection of a kind is part of the defaults from the
-  moment it is enabled, and an MCP server from the moment it is added (within
-  the first 16, while remote MCP servers are switched on): channels turned on
-  after that get it. Existing channels get it when someone ticks it on their
-  **Tools** tab.
-- A channel that was switched off before it was ever on has saved settings,
-  so it gets no defaults when it is turned on.
+  moment it is enabled, and an MCP server from the moment it is added:
+  channels turned on after that get it. Existing channels get it when someone
+  ticks it on their **Tools** tab.
 - A channel shared beyond the workspace gets no default tools.
-- If the defaults cannot be assigned (for example the MCP servers exceed a
-  channel's schema limit), the channel is turned on without tools and the
-  settings service logs `default tools not assigned`.
+- If the defaults cannot be assigned (for example the workspace has more MCP
+  servers than a channel can use), the channel is turned on without tools and
+  the settings service logs `default tools not assigned`.
 
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that

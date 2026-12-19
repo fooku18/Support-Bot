@@ -666,7 +666,7 @@ describe('admin store channel form', () => {
     });
   });
 
-  it('assigns no MCP server with the default tools while remote MCP servers are off, at most 16 while on, and writes nothing without connections', async () => {
+  it('assigns no MCP server with the default tools while remote MCP servers are off, and writes nothing without connections', async () => {
     const store = await open();
     await server(store, 'docs');
     await store.mcp.switch('test', false);
@@ -679,9 +679,6 @@ describe('admin store channel form', () => {
       tools: [{ kind: 'webSearch', instanceId: search }],
       mcp: [],
     });
-    for (let n = 1; n <= 16; n += 1) await server(store, `more-${n}`);
-    await store.assignDefaultTools('test', team, channel);
-    expect(await store.mcp.assignments(team, channel)).toHaveLength(16);
   });
 });
 
