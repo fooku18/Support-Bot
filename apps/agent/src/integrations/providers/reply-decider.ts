@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RuntimeConfigurationError } from '../../infrastructure/configuration-error.js';
 import { readCapped } from '../tools/adapter-support.js';
-import type { loadModelProviders } from './access.js';
+import { anthropicBaseURL, type loadModelProviders } from './access.js';
 
 const TIMEOUT_MS = 5000;
 const RETRY_WAIT_MS = 250;
@@ -48,9 +48,6 @@ export interface ReplyDeciderModel {
 
 export class ReplyDecisionError extends Error {
   override name = 'ReplyDecisionError';
-  constructor(readonly reason: string) {
-    super(reason);
-  }
 }
 
 export function replyDeciderFromEnv(
@@ -67,9 +64,8 @@ export function replyDeciderFromEnv(
   const { access, fetchImpl } = providers.bind(selection);
   if (access.connection !== 'anthropic')
     throw new RuntimeConfigurationError('THREAD_REPLY_MODEL has no anthropic connection');
-  const base = access.baseURL ?? `${access.origin ?? 'https://api.anthropic.com'}/v1`;
   return {
-    url: `${base}/messages`,
+    url: `${anthropicBaseURL(access)}/messages`,
     model: selection.model,
     headers: {
       'content-type': 'application/json',

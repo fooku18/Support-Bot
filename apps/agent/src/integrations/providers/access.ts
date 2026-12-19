@@ -39,6 +39,10 @@ export type ProviderAccess =
     }
   | { connection: 'vertex'; project: string; location: string; host: string; authClient: JWT };
 
+export function anthropicBaseURL(access: Extract<ProviderAccess, { connection: 'anthropic' }>) {
+  return access.baseURL ?? `${access.origin ?? 'https://api.anthropic.com'}/v1`;
+}
+
 export interface ModelBinding {
   selection: ResolvedModel;
   access: ProviderAccess;

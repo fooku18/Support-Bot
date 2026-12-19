@@ -92,34 +92,20 @@ it.each([
   expect(fetchImpl).toHaveBeenCalledTimes(2);
 });
 
-it('fails after the second failed call, naming the last failure', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => new Response('busy', { status: 503 }));
-  await expect(decideThreadReply(decider(fetchImpl), 'thread')).rejects.toMatchObject({
-    reason: 'http_503',
-  });
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
-});
-
-it('does not repeat a request the model refused', async () => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => new Response('bad', { status: 400 }));
-  await expect(decideThreadReply(decider(fetchImpl), 'thread')).rejects.toMatchObject({
-    reason: 'http_400',
-  });
-  expect(fetchImpl).toHaveBeenCalledOnce();
-});
-
 it.each([
+  ['a second 503', () => new Response('busy', { status: 503 }), 'http_503', 2],
+  ['a 400, without asking again', () => new Response('bad', { status: 400 }), 'http_400', 1],
   [
     'a sentence',
-    Response.json({ content: [{ type: 'text', text: 'The writer asks a colleague.' }] }),
+    () => Response.json({ content: [{ type: 'text', text: 'The writer asks a colleague.' }] }),
+    'malformed',
+    1,
   ],
-  ['another verdict', answer('maybe')],
-  ['no content', Response.json({})],
-  ['no JSON', new Response('<html>')],
-])('reads %s as no verdict', async (_name, response) => {
-  const fetchImpl = vi.fn<typeof fetch>(async () => response);
-  await expect(decideThreadReply(decider(fetchImpl), 'thread')).rejects.toMatchObject({
-    reason: 'malformed',
-  });
-  expect(fetchImpl).toHaveBeenCalledOnce();
+  ['another verdict', () => answer('maybe'), 'malformed', 1],
+  ['no content', () => Response.json({}), 'malformed', 1],
+  ['no JSON', () => new Response('<html>'), 'malformed', 1],
+])('fails on %s', async (_name, respond, message, calls) => {
+  const fetchImpl = vi.fn<typeof fetch>(async () => respond());
+  await expect(decideThreadReply(decider(fetchImpl), 'thread')).rejects.toMatchObject({ message });
+  expect(fetchImpl).toHaveBeenCalledTimes(calls);
 });

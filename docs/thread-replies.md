@@ -183,4 +183,5 @@ would fail as well; a mention still starts one. The adapter logs
 `thread reply decider unavailable; automatic reply skipped` with
 `failure=history|agent`, and the agent logs
 `reply decision failed reason=…`. If only the adapter has the variable,
-every decision fails this way.
+every decision fails this way. The test stack's stub mode turns the
+variable off, because the scripted model gives no verdict.

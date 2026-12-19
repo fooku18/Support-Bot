@@ -421,9 +421,7 @@ export async function startNativeAnswerProcess(
         token,
         readiness,
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
-        ...(replyDecider
-          ? { decideReply: (thread: string) => decideThreadReply(replyDecider, thread) }
-          : {}),
+        decideReply: replyDecider && ((thread: string) => decideThreadReply(replyDecider, thread)),
       },
     });
     return { ...application, close };

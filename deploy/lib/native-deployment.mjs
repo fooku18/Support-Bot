@@ -288,7 +288,7 @@ export function deployment(file, { modelMode = 'gateway', codingMode = 'off' } =
     catalog,
     connections,
     overrides: {
-      ...(modelMode === 'stub' ? { NATIVE_MODEL_STUB: '1' } : {}),
+      ...(modelMode === 'stub' ? { NATIVE_MODEL_STUB: '1', THREAD_REPLY_MODEL: '' } : {}),
       // The test stack's coding mode comes from the command, never the env file.
       ...(codingMode === 'publish' || codingMode === 'babysit' || codingMode === 'review'
         ? { NATIVE_TEST_CODING_MODE: 'sandbox', NATIVE_TEST_CODING_PUBLISH: 'on' }

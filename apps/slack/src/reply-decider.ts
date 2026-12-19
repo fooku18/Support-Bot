@@ -91,13 +91,12 @@ function describe(message: string, requester: boolean, recent: ThreadMessage[]) 
 
 const USER_MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
 const GROUP_MENTION = /<!subteam\^[A-Z0-9]+(?:\|([^>]+))?>/g;
+const LEADING_MENTION = new RegExp(`^\\s*(?:${USER_MENTION.source}|${GROUP_MENTION.source})`);
 
 export function addressedElsewhere(text: string, botUserId: string, leading = false) {
   const lines = withoutAttribution(text).split('\n');
   const scope = leading
-    ? (/^\s*(?:<@[UW][A-Z0-9]+(?:\|[^>]*)?>|<!subteam\^[A-Z0-9]+(?:\|[^>]*)?>)/.exec(
-        lines[0] ?? '',
-      )?.[0] ?? '')
+    ? (LEADING_MENTION.exec(lines[0] ?? '')?.[0] ?? '')
     : lines.filter((line) => !/^\s*&gt;/.test(line)).join('\n');
   const users = [...scope.matchAll(USER_MENTION)].map((mention) => mention[1]);
   return !users.includes(botUserId) && (users.length > 0 || scope.search(GROUP_MENTION) >= 0);
@@ -237,15 +236,18 @@ function createDeciderClient(env: NodeJS.ProcessEnv) {
   };
 }
 
+function withoutText(hasFiles: boolean, requester: boolean): ReplyDecision {
+  return hasFiles && requester
+    ? { reply: true, reason: 'files_only' }
+    : { reply: false, reason: 'empty' };
+}
+
 export function createReplyDecider(env: NodeJS.ProcessEnv): ReplyDecider | null {
   const ask = createDeciderClient(env);
   if (!ask) return null;
   return async (text, hasFiles, requester, recent = []) => {
     const message = linkLabels(readable(text));
-    if (!message)
-      return hasFiles && requester
-        ? { reply: true, reason: 'files_only' }
-        : { reply: false, reason: 'empty' };
+    if (!message) return withoutText(hasFiles, requester);
     const answer = await ask(describe(message, requester, recent), QUESTION, TIMEOUT_MS);
     if (answer.failure !== undefined)
       return { reply: requester, reason: 'decider_unavailable', failure: answer.failure };
@@ -258,27 +260,22 @@ export function createModelReplyDecider(
   ask: (thread: string) => Promise<unknown>,
 ): ModelReplyDecider | null {
   if (!env.THREAD_REPLY_MODEL?.trim()) return null;
-  const unavailable = (failure: string): ReplyDecision => ({
-    reply: false,
-    reason: 'decider_unavailable',
-    failure,
-  });
   return async (message, earlier) => {
     if (!linkLabels(readable(message.text)))
-      return message.hasFiles && message.requester
-        ? { reply: true, reason: 'files_only' }
-        : { reply: false, reason: 'empty' };
-    let thread: string;
+      return withoutText(message.hasFiles, message.requester);
+    let failure = 'history';
     try {
-      thread = describeThread(message.text, message.writerId, message.botUserId, await earlier());
-    } catch {
-      return unavailable('history');
-    }
-    try {
+      const thread = describeThread(
+        message.text,
+        message.writerId,
+        message.botUserId,
+        await earlier(),
+      );
+      failure = 'agent';
       const answer = (await ask(thread)) as { verdict?: unknown } | null;
       return { reply: answer?.verdict === 'reply', reason: 'decider' };
     } catch {
-      return unavailable('agent');
+      return { reply: false, reason: 'decider_unavailable', failure };
     }
   };
 }

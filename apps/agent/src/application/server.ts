@@ -112,7 +112,7 @@ export function startNativeAgentServer(options: {
             result = { verdict: await options.decideReply(thread) };
           } catch (error) {
             options.log.warn(
-              `reply decision failed reason=${error instanceof ReplyDecisionError ? error.reason : reason(error)}`,
+              `reply decision failed reason=${error instanceof ReplyDecisionError ? error.message : reason(error)}`,
             );
             throw new CoordinatorError(503, 'reply_decider_unavailable');
           }

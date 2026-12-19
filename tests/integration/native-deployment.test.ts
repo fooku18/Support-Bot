@@ -77,7 +77,7 @@ function fixture() {
   fs.writeFileSync(
     path.join(dir, 'docker.cjs'),
     `const fs=require('fs'),root=__dirname,a=process.argv.slice(2);
-fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT,status:process.env.NATIVE_TEST_CODING_MR_STATUS,review:process.env.NATIVE_TEST_CODING_REVIEW})+String.fromCharCode(10));
+fs.appendFileSync(root+'/calls.jsonl',JSON.stringify({args:a,env:Object.keys(process.env),stub:process.env.NATIVE_MODEL_STUB,replyModel:process.env.THREAD_REPLY_MODEL,coding:process.env.NATIVE_TEST_CODING_MODE,publish:process.env.NATIVE_TEST_CODING_PUBLISH,ciFix:process.env.NATIVE_TEST_CI_FIX_MAX_ATTEMPTS,draft:process.env.NATIVE_TEST_CODING_MR_DRAFT,status:process.env.NATIVE_TEST_CODING_MR_STATUS,review:process.env.NATIVE_TEST_CODING_REVIEW})+String.fromCharCode(10));
 if(a[0]==='ps') console.log('owned');
 else if(a[0]==='inspect') console.log(fs.readFileSync(root+'/services.json','utf8'));
 else if(a.includes('exec')) {
@@ -117,6 +117,7 @@ if(a.includes('up')&&fs.existsSync(root+'/up-stderr.txt')){process.stderr.write(
     args: string[];
     env: string[];
     stub?: string;
+    replyModel?: string;
     coding?: string;
     publish?: string;
     ciFix?: string;
@@ -795,6 +796,7 @@ describe('native deployment conversion', () => {
   it('starts the model stub by flag, records the mode and leaves the env file unchanged', () => {
     const f = fixture();
     const envFile = path.join(f.dir, '.env.testing');
+    fs.appendFileSync(envFile, 'THREAD_REPLY_MODEL=sonnet\n');
     const original = fs.readFileSync(envFile, 'utf8');
     fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
     const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--model-mode', 'stub']);
@@ -805,6 +807,7 @@ describe('native deployment conversion', () => {
     expect(compose.every((c) => c.args.join(' ').includes('--profile stub'))).toBe(true);
     // The overrides reach Compose interpolation only, for this command only.
     expect(compose.every((c) => c.stub === '1')).toBe(true);
+    expect(compose.every((c) => c.replyModel === '')).toBe(true);
     expect(compose.every((c) => !c.args.some((arg) => /compose\.model-/.test(arg)))).toBe(true);
     const steps = compose.map((c) => c.args);
     const start = steps.find((a) => a.includes('up'))!;

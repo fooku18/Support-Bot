@@ -2328,6 +2328,7 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     const t = await planPending();
     await t.post('<@U2> I am not sure I want to confirm this, what do you think?');
     await t.post('<!subteam^S1|@team> please check the plan');
+    await t.post('<@UOTHER> Confirm plan');
     expect(t.resumes()).toEqual([]);
     expect(t.started()).toEqual([]);
     expect(t.postMessage).not.toHaveBeenCalled();
@@ -2478,25 +2479,22 @@ describe('plan confirmation from the Slack reply to the resume', () => {
     expect(t.calls.filter((c) => /^\/agents\/(start|followup)$/.test(c.path))).toEqual([]);
   });
 
-  it.each(planCases)('agrees with the agent on the shared case %j', async ({ text, confirms }) => {
-    const { post, resumes, started, calls } = await planPending();
-    await post(text);
-    if (text === '<@UOTHER> Confirm plan') {
-      // Addressed to a colleague, not to the bot: the adapter leaves it alone.
-      expect(resumes()).toEqual([]);
+  it.each(planCases.filter(({ text }) => text !== '<@UOTHER> Confirm plan'))(
+    'agrees with the agent on the shared case %j',
+    async ({ text, confirms }) => {
+      const { post, resumes, started, calls } = await planPending();
+      await post(text);
+      // A plain reply, an explicit mention and a `continue` control alike
+      // answer the plan, confirming or not, and start nothing; the agent decides.
+      expect(resumes()).toHaveLength(1);
       expect(started()).toHaveLength(0);
-      return;
-    }
-    // A plain reply, an explicit mention and a `continue` control alike
-    // answer the plan, confirming or not, and start nothing; the agent decides.
-    expect(resumes()).toHaveLength(1);
-    expect(started()).toHaveLength(0);
-    // Only the `continue` route inspects the suspended tool.
-    expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
-    // Exactly Slack's text: not decoded, trimmed or cut.
-    expect(resumes()[0]!.answer).toBe(text);
-    expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
-  });
+      // Only the `continue` route inspects the suspended tool.
+      expect(calls.some((c) => c.path === '/agents/inspect')).toBe(/continue/i.test(text));
+      // Exactly Slack's text: not decoded, trimmed or cut.
+      expect(resumes()[0]!.answer).toBe(text);
+      expect(isPlanConfirmation(resumes()[0]!.answer)).toBe(confirms);
+    },
+  );
 
   /** Two characters past the 16 KiB display cap, well inside the resume's 10,000 characters. */
   const wide = '\u3000'.repeat(5500);
@@ -3060,6 +3058,37 @@ describe('thread replies decided by the agent model', () => {
     ]);
     expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
     expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      anyParticipant: true,
+    });
+  });
+
+  it('judges another participant without a classifier configured', async () => {
+    const { send, calls, responses, installation } = await setup({ THREAD_REPLY_MODEL: 'sonnet' });
+    history(installation, earlier);
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: 'synthetic-run',
+        owner: 'owner',
+        autoReplies: true,
+        requester: false,
+        requesterId: 'U9',
+      }),
+    );
+    responses.set('/agents/decide-reply', () => Response.json({ verdict: 'reply' }));
+    await send('and for yesterday?', {
+      type: 'message',
+      user: 'U2',
+      thread_ts: '1792940000.000001',
+    });
+    expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
+      userId: 'U2',
+      anyParticipant: true,
+    });
+    expect(calls.find((c) => c.path === '/agents/decide-reply')?.body).toEqual({
+      thread: expect.stringContaining('[Writer] I can add the dashboard'),
+    });
+    expect(calls.find((c) => c.path === '/agents/followup')?.body).toMatchObject({
+      userId: 'U2',
       anyParticipant: true,
     });
   });
