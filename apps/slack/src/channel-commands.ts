@@ -845,7 +845,7 @@ function joinMessage(
     `• Mention <@${bot}> with a question. By default I also answer clear follow-ups in threads where I was mentioned.`,
     `• <@${bot}> \`!help\` lists the tools this channel has and the ones it is missing.`,
     `• <@${bot}> \`!config\` shows this channel's settings and changes when I answer, the model, effort and the channel instructions.`,
-    `• Tools are assigned in the ${settings}.`,
+    `• A new channel starts with every tool this workspace has connected. Add or remove tools in the ${settings}.`,
   ].join('\n');
 }
 
