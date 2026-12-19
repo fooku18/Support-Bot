@@ -796,7 +796,8 @@ describe('native deployment conversion', () => {
   it('starts the model stub by flag, records the mode and leaves the env file unchanged', () => {
     const f = fixture();
     const envFile = path.join(f.dir, '.env.testing');
-    fs.appendFileSync(envFile, 'THREAD_REPLY_MODEL=sonnet\n');
+    f.env.THREAD_REPLY_MODEL = 'sonnet';
+    f.save();
     const original = fs.readFileSync(envFile, 'utf8');
     fs.writeFileSync(path.join(f.dir, 'services.json'), '[]');
     const up = f.run('test-stack.mjs', ['up', '--instance-dir', f.dir, '--model-mode', 'stub']);
