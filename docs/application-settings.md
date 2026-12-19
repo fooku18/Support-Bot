@@ -131,16 +131,19 @@ A channel that has no saved settings yet gets its tools when it is turned on:
 for every tool kind the workspace's oldest enabled connection, and every
 remote MCP server of the workspace while remote MCP servers are switched on
 (the first 16 by slug). GitLab is one of the kinds, so such a channel can also
-ask for code changes. The audit log records `tool.assignments` by whoever
-turned the channel on, right after `channel.enable`.
+ask for code changes. The audit log records `tool.assignments` (`mcp.assign`
+when only MCP servers are assigned) by whoever turned the channel on, right
+after `channel.enable`.
 
 - The defaults are written once. A channel with saved settings keeps exactly
   its tools when it is switched off and on or the bot is invited again, so a
   tool someone removed stays removed. **Reset channel** deletes the saved
   settings; turning the channel on afterwards assigns the defaults again.
-- A connection is part of the defaults from the moment it is enabled, and an
-  MCP server from the moment it is added: channels turned on after that get
-  it. Existing channels get it when someone ticks it on their **Tools** tab.
+- The first enabled connection of a kind is part of the defaults from the
+  moment it is enabled, and an MCP server from the moment it is added (within
+  the first 16, while remote MCP servers are switched on): channels turned on
+  after that get it. Existing channels get it when someone ticks it on their
+  **Tools** tab.
 - A channel that was switched off before it was ever on has saved settings,
   so it gets no defaults when it is turned on.
 - A channel shared beyond the workspace gets no default tools.

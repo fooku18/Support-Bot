@@ -631,7 +631,7 @@ describe('admin store channel form', () => {
 
   it('assigns the default tools: the oldest enabled connection of each kind and every MCP server', async () => {
     const store = await open();
-    const newer = await tool(store, 'webFetch', 'Newer');
+    await tool(store, 'webFetch', 'Newer');
     const older = await tool(store, 'webFetch', 'Older');
     await store.run('UPDATE tool_instances SET created_at = 1 WHERE id = ?', older);
     const off = await tool(store, 'webSearch');
@@ -659,7 +659,6 @@ describe('admin store channel form', () => {
       ],
       mcp: [docs, wiki].sort(),
     });
-    expect(newer).not.toBe(older);
     expect((await store.listAudit(1))[0]).toMatchObject({
       actor: 'slack:T0TEAM1/U0ALICE',
       action: 'tool.assignments',
@@ -667,7 +666,7 @@ describe('admin store channel form', () => {
     });
   });
 
-  it('assigns no MCP server as a default tool while remote MCP servers are off, and writes nothing without connections', async () => {
+  it('assigns no MCP server with the default tools while remote MCP servers are off, at most 16 while on, and writes nothing without connections', async () => {
     const store = await open();
     await server(store, 'docs');
     await store.mcp.switch('test', false);
@@ -680,6 +679,9 @@ describe('admin store channel form', () => {
       tools: [{ kind: 'webSearch', instanceId: search }],
       mcp: [],
     });
+    for (let n = 1; n <= 16; n += 1) await server(store, `more-${n}`);
+    await store.assignDefaultTools('test', team, channel);
+    expect(await store.mcp.assignments(team, channel)).toHaveLength(16);
   });
 });
 

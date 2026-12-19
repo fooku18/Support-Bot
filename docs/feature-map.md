@@ -333,7 +333,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 
   **Live acceptance.** No gateway scenario invites the bot: record a manual removal and invitation in a public and a private test channel.
 
-- **Observable success.** The channel is enabled, the audit log names `slack:<team>/<inviter>`, the channel has the workspace's default tools (`tool.assignments` by the same actor), it gets one welcome message with a link to its **Tools** page, and a following mention gets an answer that can use them.
+- **Observable success.** The channel is enabled, the audit log names `slack:<team>/<inviter>`, the channel has the workspace's default tools (`tool.assignments`, or `mcp.assign` when only MCP servers are assigned, by the same actor), it gets one welcome message with a link to its **Tools** page, and a following mention gets an answer that can use them.
 - **Boundaries.** A lost welcome is not retried; the channel stays on. A channel shared beyond the workspace keeps its current state; when it is off, it gets a note without the settings link. Default tools are assigned only when the channel has no saved settings; a saved channel keeps its tools, and a failed assignment leaves the channel on without them. [Default tools](application-settings.md#default-tools)
 
 ### Set up a channel on its page
