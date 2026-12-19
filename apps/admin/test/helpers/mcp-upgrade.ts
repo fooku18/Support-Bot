@@ -23,8 +23,11 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0026-channel-cross-posts',
     '0027-workspace-cross-posts',
     '0028-mcp-new-channels',
+    '0029-mcp-client-credentials',
   ];
   await db.transaction(async () => {
+    for (const column of ['auth_kind', 'token_url', 'client_id'])
+      await db.exec(`ALTER TABLE mcp_server_credentials DROP COLUMN ${column}`);
     await db.exec('ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels');
     await db.exec('DROP TABLE workspace_cross_posts');
     await db.exec('DROP TABLE channel_cross_posts');
@@ -70,6 +73,9 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
           }),
         );
     }
+    await db.query(
+      "INSERT INTO mcp_server_credentials(server_id,bearer_enc) VALUES ('populated','sealed')",
+    );
   });
   const docs = () => db.query('SELECT * FROM config_versions ORDER BY version');
   const before = await docs();
@@ -113,6 +119,16 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
       actor: 'migration',
       target: 'mcp',
       detail_json: { migration: '0028-mcp-new-channels', servers: 4 },
+    },
+  ]);
+  // 0029: a server from before keeps its Bearer as it was sealed.
+  expect((await db.query('SELECT * FROM mcp_server_credentials')).rows).toEqual([
+    {
+      server_id: 'populated',
+      bearer_enc: 'sealed',
+      auth_kind: 'bearer',
+      token_url: null,
+      client_id: null,
     },
   ]);
   // 0027: the workspace's cross-posting switch goes with its installation, also

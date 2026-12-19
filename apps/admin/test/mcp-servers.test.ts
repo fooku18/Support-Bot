@@ -218,6 +218,112 @@ it('binds ciphertext to its owner and fences tokens, selection and readiness on 
   ).not.toContain('rotated-fixture-token');
 });
 
+const access = {
+  tokenUrl: 'https://mcp.example.org/oauth/token',
+  clientId: 'example-reader',
+  clientSecret: 'synthetic-client-secret',
+};
+const createClient = (patch: Record<string, unknown> = {}) =>
+  db.mcp.create(actor, team, {
+    slug: 'client',
+    label: 'Example',
+    endpoint: 'https://mcp.example.org/mcp',
+    authKind: 'client_credentials',
+    ...access,
+    ...patch,
+  });
+
+it('releases client credentials to the runtime only and keeps the secret out of every view', async () => {
+  const s = await createClient();
+  await db.mcp.switch(actor, true);
+  expect((await db.mcp.detail(team, s.id)).auth).toEqual({
+    kind: 'client_credentials',
+    tokenUrl: access.tokenUrl,
+    clientId: access.clientId,
+  });
+  expect(await db.mcp.accessToken(s.id, 1)).toEqual({
+    id: s.id,
+    endpoint: s.endpoint,
+    configRevision: 1,
+    clientCredentials: access,
+  });
+  await db.mcp.report(s.id, {
+    ...report(1, []),
+    ready: false,
+    detail: 'token_unavailable',
+    checks: { auth: 'failed' },
+  });
+  expect((await db.mcp.detail(team, s.id)).status).toMatchObject({ detail: 'token_unavailable' });
+  expect(
+    JSON.stringify([
+      await db.listAudit(50),
+      await db.mcp.list(),
+      await db.mcp.detail(team, s.id),
+      await db.currentDocument(),
+      await db.all('SELECT * FROM mcp_server_credentials'),
+    ]),
+  ).not.toContain(access.clientSecret);
+  // The secret is sealed for its kind: relabelled as a Bearer it does not open.
+  await db.run("UPDATE mcp_server_credentials SET auth_kind='bearer' WHERE server_id=?", s.id);
+  await expect(db.mcp.accessToken(s.id, 1)).rejects.toThrow();
+});
+
+it.each([
+  ['a token URL on another origin', { tokenUrl: 'https://login.example.org/oauth/token' }],
+  ['a token URL without TLS', { tokenUrl: 'http://mcp.example.org/oauth/token' }],
+  ['a token URL with credentials', { tokenUrl: 'https://a:b@mcp.example.org/oauth/token' }],
+  ['no token URL', { tokenUrl: '' }],
+  ['a client ID with a space', { clientId: 'example reader' }],
+  ['a short secret', { clientSecret: 'short' }],
+  ['a Bearer token as well', { token }],
+  ['an unknown kind', { authKind: 'basic' }],
+])('refuses a client-credentials server with %s', async (_name, patch) => {
+  await expect(createClient(patch)).rejects.toMatchObject({ status: 400 });
+  expect(await db.mcp.list()).toEqual([]);
+});
+
+it('needs the client secret again for a new endpoint, token URL or client ID', async () => {
+  let s = await createClient();
+  await db.mcp.switch(actor, true);
+  const update = async (patch: Record<string, unknown>) =>
+    (s = await db.mcp.update(actor, team, s.id, {
+      expectedConfigRevision: s.configRevision,
+      expectedEndpointRevision: s.endpointRevision,
+      ...patch,
+    }));
+  const tokenUrl = 'https://mcp.example.org/oauth2/token';
+  const moved = {
+    endpoint: 'https://other.example.org/mcp',
+    tokenUrl: 'https://other.example.org/oauth/token',
+  };
+  for (const patch of [{ tokenUrl }, { clientId: 'second-reader' }, moved])
+    await expect(update(patch)).rejects.toThrow('re-enter the client secret');
+  const clientSecret = 'rotated-client-secret';
+  // The stored token URL is checked against the new endpoint too.
+  await expect(update({ endpoint: moved.endpoint, clientSecret })).rejects.toThrow('token URL');
+  await expect(update({ token })).rejects.toThrow('client credentials');
+  await update({ label: 'Renamed', tokenUrl: access.tokenUrl, clientId: access.clientId });
+  expect(s).toMatchObject({ label: 'Renamed', grantGeneration: 1 });
+  let grant = 1;
+  for (const patch of [{}, { tokenUrl }, { clientId: 'second-reader' }, moved]) {
+    await db.mcp.report(s.id, report(s.configRevision, []));
+    const { configRevision } = s;
+    await update({ ...patch, clientSecret });
+    expect(s.configRevision).toBe(configRevision + 1);
+    expect(s.grantGeneration).toBe(++grant);
+    expect((await db.mcp.detail(team, s.id)).status).toBeNull();
+  }
+  expect((await db.mcp.accessToken(s.id, s.configRevision)).clientCredentials).toEqual({
+    tokenUrl: moved.tokenUrl,
+    clientId: 'second-reader',
+    clientSecret,
+  });
+  const bearer = await create('bearer');
+  await expect(
+    db.mcp.update(actor, team, bearer.id, { expectedConfigRevision: 1, ...access }),
+  ).rejects.toThrow('a Bearer token');
+});
+
 it('preserves a newer Auto denial when an older editor saves the same endpoint', async () => {
   const server = await create();
   const previous = {

@@ -425,6 +425,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** Each channel row reads what the channel changes or **Uses the defaults**; Connections lists what does not work first with the reason, and a row opens the page where it is fixed.
 - **Boundaries.** The tests check markup and status codes, not the layout in a browser. The list shows whether a channel has tools, not which; the channel page shows them.
 
+### Connect an MCP server whose tokens expire
+
+- **Ask.** Add a remote MCP server that gives out short-lived access tokens, and keep it working without entering a new token.
+- **Variants.** A Bearer token or client credentials; a token renewed in the background, revoked or refused; a token endpoint that refuses the client, is rate limited or is down; a failed refresh during a running call; a rotated secret; a changed endpoint, token URL or client ID.
+- **Entry point.** In Application Settings, open **Workspaces → workspace → Connections → Add connection → MCP server** and pick **Client credentials (OAuth 2.0)**.
+- **Source of truth.** [Client credentials](mcp.md#client-credentials).
+- **Prerequisites.** Remote MCP servers switched on, a server with a token URL on its own origin, and an administrator.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/integrations/mcp-client-credentials.test.ts test/integrations/mcp-runtime.test.ts test/application/mcp-binding.test.ts` covers the token source on a moved clock, the session that survives failed refreshes, and a finished result delivered or withheld. T1 `npm test --workspace @support-agent/admin -- test/mcp-servers.test.ts test/migrations.test.ts test/app.test.ts` covers the stored secret, the refused fields, entering the secret again, the form, and an existing Bearer server after the migration. T2 `npx vitest run tests/integration/mcp-enabled.test.ts` runs admin, CLI runtime, MCP proxy and the [OAuth and MCP test server](../tests/fixtures/oauth-mcp/server.ts) in one process. T3 `tools` runs the built images with tokens of 32 seconds.
+
+  **Live acceptance.** No gateway scenario covers client credentials.
+
+- **Observable success.** The server page shows the server as working beyond the token's lifetime, and calls in an assigned channel keep answering.
+- **Boundaries.** No token URL on another origin, no OAuth metadata discovery, no sign-in by a person, and no scope setting.
+
 ### Choose which tools an MCP server may offer
 
 - **Ask.** Let channels use a remote MCP server's read tools, including a query tool that is blocked only by its name, without letting the assistant confirm an expensive call itself.

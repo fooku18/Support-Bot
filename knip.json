@@ -9,9 +9,11 @@
   "ignoreBinaries": ["ffmpeg", "ffprobe", "jq", "mkfifo", "openssl"],
   "workspaces": {
     ".": {
+      "ignoreDependencies": ["@modelcontextprotocol/sdk"],
       "entry": [
         ".agents/hooks/linear-reminder.mjs",
         "scripts/*.mjs",
+        "tests/fixtures/oauth-mcp/main.ts",
         "tests/integration/mastra/*-vertical.ts",
         "tests/integration/mastra/mcp-network-fixture.mjs",
         "tests/integration/sandbox-image/contract.ts"

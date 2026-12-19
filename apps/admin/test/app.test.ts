@@ -300,6 +300,80 @@ describe('admin app', () => {
     expect(proxied.status).toBe(404);
   });
 
+  it('adds and edits an MCP server with client credentials in the form', async () => {
+    await pair();
+    await store.createAdmin('cli', 'alice', await hashPassword('fixture password for alice'));
+    const login = await form(
+      '/login',
+      { name: 'alice', password: 'fixture password for alice' },
+      '',
+    );
+    const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+    const page = async (path: string) => (await call(path, { headers: { cookie } })).text();
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await page('/config'))![1]!;
+    await store.mcp.switch('fixture', true);
+    const root = '/workspaces/T0TEAM1/mcp-servers';
+    const clientSecret = 'synthetic-client-secret';
+    const fields = {
+      csrf,
+      label: 'Example',
+      endpoint: 'https://example.invalid/mcp',
+      tokenUrl: 'https://example.invalid/oauth/token',
+      clientId: 'example-reader',
+    };
+    // A browser also sends the fields of the kind that is not chosen.
+    await form(
+      root,
+      { ...fields, slug: 'example', authKind: 'client_credentials', token: '', clientSecret },
+      cookie,
+    );
+    const [server] = await store.mcp.list('T0TEAM1');
+    const url = root + '/' + server!.id;
+    const detail = await page(url);
+    expect(detail).toContain('Client credentials');
+    expect(detail).toContain('value="https://example.invalid/oauth/token"');
+    expect(detail).toContain('value="example-reader"');
+    expect(detail).not.toContain('name="token"');
+    expect(detail).not.toContain(clientSecret);
+    const save = async (patch: Record<string, string>) => {
+      const { configRevision, endpointRevision } = (await store.mcp.list('T0TEAM1'))[0]!;
+      const answer = await form(
+        url + '/connection',
+        {
+          ...fields,
+          clientSecret: '',
+          expectedConfigRevision: String(configRevision),
+          expectedEndpointRevision: String(endpointRevision),
+          ...patch,
+        },
+        cookie,
+      );
+      return decodeURIComponent(answer.headers.get('location') ?? '');
+    };
+    await save({ label: 'Renamed' });
+    expect((await store.mcp.list('T0TEAM1'))[0]).toMatchObject({
+      label: 'Renamed',
+      grantGeneration: 1,
+    });
+    await save({ clientId: 'second-reader' });
+    expect((await store.mcp.detail('T0TEAM1', server!.id)).auth).toMatchObject({
+      clientId: 'example-reader',
+    });
+    await save({ clientId: 'second-reader', clientSecret });
+    expect(await store.mcp.detail('T0TEAM1', server!.id)).toMatchObject({
+      auth: { clientId: 'second-reader' },
+      server: { grantGeneration: 2 },
+    });
+    await store.mcp.report(server!.id, {
+      configRevision: 3,
+      ready: false,
+      detail: 'token_unavailable',
+      checks: { auth: 'failed' },
+      inventory: [],
+    });
+    expect(await page(url)).toContain('Token endpoint unavailable');
+  });
+
   it('saves reviewed MCP permissions, escapes server text and hides workspace forms while off', async () => {
     await pair();
     await store.createAdmin('cli', 'alice', await hashPassword('fixture password for alice'));

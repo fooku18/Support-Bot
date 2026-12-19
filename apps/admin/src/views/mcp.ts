@@ -76,14 +76,20 @@ export function mcpCreateFields() {
     <label
       >Endpoint<input required type="url" name="endpoint" placeholder="https://example.org/mcp"
     /></label>
-    <label
-      >Bearer token<input
-        required
-        type="password"
-        name="token"
-        autocomplete="new-password"
-        minlength="16"
-    /></label>
+    <fieldset class="mcp-mode">
+      <legend>Authentication</legend>
+      <label class="check"
+        ><input type="radio" name="authKind" value="bearer" checked /> Bearer token</label
+      >
+      <label class="check"
+        ><input type="radio" name="authKind" value="client_credentials" /> Client credentials (OAuth
+        2.0)</label
+      >
+    </fieldset>
+    <div class="mcp-bearer stack">${secretField('Bearer token', 'token')}</div>
+    <div class="mcp-client stack">
+      ${clientFields()} ${secretField('Client secret', 'clientSecret')}
+    </div>
     ${newChannelsField(false)}`;
 }
 function newChannelsField(on: boolean) {
@@ -95,6 +101,23 @@ function newChannelsField(on: boolean) {
       A channel turned on for the first time gets this server without an administrator. Channels
       that already exist stay as they are.
     </p>`;
+}
+// Not `required`: a browser refuses to send a form whose hidden field is.
+function secretField(label: string, name: 'token' | 'clientSecret') {
+  return html`<label
+    >${label}<input type="password" name="${name}" autocomplete="new-password" minlength="16"
+  /></label>`;
+}
+function clientFields(stored?: { tokenUrl: string; clientId: string }) {
+  return html`<label
+      >Token URL<input
+        type="url"
+        name="tokenUrl"
+        value="${stored?.tokenUrl ?? ''}"
+        placeholder="https://example.org/oauth/token" /></label
+    ><label
+      >Client ID<input name="clientId" maxlength="512" value="${stored?.clientId ?? ''}"
+    /></label>`;
 }
 function classificationLabel(tool: McpInventoryTool, mode: McpServerConfig['mode']) {
   if (tool.classification === 'blocked') return `Blocked · ${tool.reason ?? 'unavailable'}`;
@@ -245,6 +268,8 @@ export function mcpDetailPage(
               <dd class="id">${s.endpoint}</dd>
               <dt>Slug</dt>
               <dd><span class="id">${s.slug}</span> · fixed when added</dd>
+              <dt>Access</dt>
+              <dd>${d.auth.kind === 'bearer' ? 'Bearer token' : 'Client credentials'}</dd>
               ${MCP_CHECKS.filter((key) => status?.checks[key] === 'failed').map(
                 (key) =>
                   html`<dt>${checkNames[key]}</dt>
@@ -264,14 +289,20 @@ export function mcpDetailPage(
                       <label
                         >Endpoint<input name="endpoint" required type="url" value="${s.endpoint}"
                       /></label>
-                      <label
-                        >Replace Bearer token<input
-                          name="token"
-                          type="password"
-                          autocomplete="new-password"
-                          minlength="16"
-                      /></label>
-                      <p>Changing the endpoint requires a new token and clears tool permissions.</p>
+                      ${
+                        d.auth.kind === 'bearer'
+                          ? html`${secretField('Replace Bearer token', 'token')}
+                              <p>
+                                Changing the endpoint requires a new token and clears tool
+                                permissions.
+                              </p>`
+                          : html`${clientFields(d.auth)}
+                              ${secretField('Replace client secret', 'clientSecret')}
+                              <p>
+                                Changing the endpoint, the token URL or the client ID requires the
+                                client secret again. A new endpoint also clears tool permissions.
+                              </p>`
+                      }
                       <button>Save connection</button>
                     </form>
                   </details>`

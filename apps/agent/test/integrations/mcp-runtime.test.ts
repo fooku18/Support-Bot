@@ -392,3 +392,118 @@ it('never sends the reserved argument and keeps query tools out of Code Mode', a
   expect(await call('execute_query', { sql: 'SELECT 1' })).toMatchObject({ status: 'completed' });
   expect(calls()).toBe(4);
 });
+
+it('keeps the session of a token source through failed refreshes until its configuration changes', async () => {
+  let release = () => {};
+  const held = new Promise<void>((ok) => (release = ok));
+  const peer = fakeDatadog({
+    tools: [
+      { name: 'read_info', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } },
+    ],
+    call: async () => {
+      await held;
+      return { content: [{ type: 'text', text: 'late result' }] };
+    },
+  });
+  let config: McpServerConfig = { ...base };
+  let tokenUrl = 'https://first.example/oauth/token';
+  let ready = false;
+  let listFails = false;
+  let tokenRequests = 0;
+  const closed: string[] = [];
+  const reports: McpServerStatus[] = [];
+  const admin = async <T>(path: string, body?: unknown): Promise<T> => {
+    if (path === '/internal/mcp-servers') return { enabled: true, servers: [config] } as T;
+    if (path === '/internal/config')
+      return {
+        toolAssignments: [
+          {
+            teamId: 'T1',
+            channelId: 'C1',
+            mcpServers: [
+              {
+                ...config,
+                endpointDigest: createHash('sha256').update(config.endpoint).digest('hex'),
+                ready,
+              },
+            ],
+          },
+        ],
+      } as T;
+    if (path.endsWith('/access-token'))
+      return {
+        ...config,
+        clientCredentials: {
+          tokenUrl,
+          clientId: 'example-reader',
+          clientSecret: 'synthetic-client-secret',
+        },
+      } as T;
+    reports.push(body as McpServerStatus);
+    ready = reports.at(-1)!.ready;
+    return {} as T;
+  };
+  const runtime = new McpRuntime(
+    admin,
+    async (url) => ({
+      fetchImpl: async (input, init) => {
+        if (input.pathname === '/oauth/token') {
+          tokenRequests++;
+          return Response.json({
+            access_token: 'synthetic-access-token-' + tokenRequests,
+            token_type: 'bearer',
+            expires_in: 3600,
+          });
+        }
+        if (listFails && String(init.body).includes('"tools/list"'))
+          return new Response(null, { status: 503 });
+        return peer.fetchImpl(input, init);
+      },
+      close: async () => void closed.push(url.pathname),
+    }),
+    0,
+  );
+  await runtime.tick();
+  expect(reports.at(-1)).toMatchObject({ ready: true, checks: { auth: 'passed' } });
+  const { assignment, hash } = await runtime.catalog('T1', 'C1', base.id).then((value) => ({
+    assignment: value!,
+    hash: value!.toolCatalogHash,
+  }));
+  const call = () =>
+    runtime.call(
+      {
+        ...assignment,
+        teamId: 'T1',
+        channelId: 'C1',
+        serverId: base.id,
+        name: 'read_info',
+        arguments: {},
+        toolCatalogHash: hash,
+      },
+      new AbortController().signal,
+    );
+  const running = call();
+  await vi.waitFor(() =>
+    expect(peer.seen.some((r) => JSON.stringify(r.body).includes('tools/call'))).toBe(true),
+  );
+  listFails = true;
+  await runtime.tick();
+  expect(reports.at(-1)).toMatchObject({ ready: false, detail: 'toolsList' });
+  expect(await call()).toMatchObject({ refused: 'binding' });
+  expect(closed).toEqual([]);
+  release();
+  expect(await running).toMatchObject({ status: 'completed', output: 'late result' });
+  listFails = false;
+  await runtime.tick();
+  expect(reports.at(-1)).toMatchObject({ ready: true });
+  expect(tokenRequests).toBe(1);
+
+  // A stored token URL elsewhere never gets the secret.
+  tokenUrl = 'https://second.example/oauth/token';
+  config = { ...config, configRevision: 2, grantGeneration: 2 };
+  await runtime.tick();
+  expect(closed.slice(0, 2).sort()).toEqual(['/mcp', '/oauth/token']);
+  expect(reports.at(-1)).toMatchObject({ ready: false, configRevision: 2 });
+  expect(tokenRequests).toBe(1);
+  runtime.stop();
+});

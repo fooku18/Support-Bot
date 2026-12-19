@@ -1,7 +1,15 @@
 import { MCP_SELECTION_LIMIT } from './mcp-data.js';
+import type { McpAuth } from './mcp-store.js';
 import { StoreError, type AdminStore } from './store.js';
 import { inventoryFingerprint, inventoryNames, hasInventory } from './mcp-reviewed.js';
 import { currentStatus } from './views/mcp.js';
+
+/** The fields of the server's own authentication; the form also sends the hidden ones. */
+function credentialFields(kind: McpAuth['kind'], body: Record<string, unknown>) {
+  return kind === 'bearer'
+    ? { token: body.token }
+    : { tokenUrl: body.tokenUrl, clientId: body.clientId, clientSecret: body.clientSecret };
+}
 
 export async function saveMcpForm(
   store: AdminStore,
@@ -19,7 +27,11 @@ export async function saveMcpForm(
         label: body.label,
         slug: body.slug,
         endpoint: body.endpoint,
-        token: body.token,
+        authKind: body.authKind,
+        ...credentialFields(
+          body.authKind === 'client_credentials' ? 'client_credentials' : 'bearer',
+          body,
+        ),
         giveToNewChannels: body.giveToNewChannels === 'on',
       });
       return 'MCP server added.';
@@ -33,11 +45,15 @@ export async function saveMcpForm(
       return 'MCP server deleted.';
     }
     if (action === 'connection') {
+      const { auth } = await store.mcp.detail(teamId, id);
       await store.mcp.update(actor, teamId, id, {
         ...revisions,
         label: body.label,
         endpoint: body.endpoint,
-        ...(body.token ? { token: body.token } : {}),
+        // An empty field keeps what is stored.
+        ...Object.fromEntries(
+          Object.entries(credentialFields(auth.kind, body)).filter(([, value]) => value),
+        ),
       });
       return 'Connection saved.';
     }

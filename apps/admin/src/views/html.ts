@@ -163,7 +163,7 @@ input::placeholder,textarea::placeholder{color:var(--text-3)}
 input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:0;
 border-color:transparent;border-radius:8px}
 textarea{min-height:140px;resize:vertical;font-family:var(--mono);font-size:13px;line-height:1.55}
-input[type=checkbox],.mcp-permissions input[type=radio]{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent);vertical-align:-.2em}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent);vertical-align:-.2em}
 input[type=hidden]{display:none}
 .field{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--text);min-width:0}
 .field input,.field select,.field textarea{font-weight:400}
@@ -254,6 +254,7 @@ text-decoration:none;font-size:13px;font-weight:500;border-radius:6px}
 background:var(--bg);border-top:1px solid var(--border)}
 .tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto;scrollbar-width:none}
 .mcp-mode{display:flex;gap:14px;align-items:center;margin:0;border:1px solid var(--border);border-radius:8px;padding:8px 12px}.mcp-mode legend{font-size:13px;color:var(--text-2)}.mcp-permissions .row-main{display:grid;justify-items:start;gap:4px}
+form:has(input[value="bearer"]:checked) .mcp-client,form:has(input[value="client_credentials"]:checked) .mcp-bearer{display:none}
 .mcp-permissions:has(input[value="auto"]:checked) .mcp-custom,.mcp-permissions:has(input[value="custom"]:checked) .mcp-auto{display:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;margin-bottom:-1px;

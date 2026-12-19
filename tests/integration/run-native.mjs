@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
+import { OAUTH_MCP_HOST, mcpDummySecret, startMcpDummy } from './native-mcp-dummy.mjs';
 import { verifyMcpIsolation } from './native-mcp-network.mjs';
 import { credentialHits } from './native-tools-evidence.mjs';
 
@@ -1331,16 +1332,32 @@ async function toolsSuite() {
   };
   const credentialFile = path.join(privateDir, 'credentials.json');
   fs.writeFileSync(credentialFile, JSON.stringify(toolCredentials), { mode: 0o600 });
+  // The OAuth client of the MCP dummy is no tool credential: only the evidence scan knows it.
+  const mcpCredentialFile = path.join(privateDir, 'mcp-client.json');
+  toolCredentials.mcpClient = random();
+  fs.writeFileSync(
+    mcpCredentialFile,
+    JSON.stringify({ clientId: 'example-reader', clientSecret: toolCredentials.mcpClient }),
+    { mode: 0o600 },
+  );
   const runtimeToken = random();
   const adminToken = random();
 
   // A per-run CA and a leaf certificate for every upstream host name.
-  const { ca, key, cert } = issueTls(privateDir, TOOLS_UPSTREAM_HOSTS, 'tools suite');
+  const { ca, key, cert } = issueTls(
+    privateDir,
+    [...TOOLS_UPSTREAM_HOSTS, OAUTH_MCP_HOST],
+    'tools suite',
+  );
 
   mkdir(path.join(root, 'fixture'), 0o755);
   linkExternals(
     await bundle(
-      { vertical: 'tests/integration/mastra/native-tools-vertical.ts' },
+      {
+        vertical: 'tests/integration/mastra/native-tools-vertical.ts',
+        'mcp-vertical': 'tests/integration/mastra/native-mcp-vertical.ts',
+        'oauth-mcp': 'tests/fixtures/oauth-mcp/main.ts',
+      },
       path.join(root, 'fixture'),
       true,
     ),
@@ -1478,11 +1495,31 @@ async function toolsSuite() {
   marks.push(['client', Date.now()]);
   docker('start', client);
   for (const [name] of runtimes) docker('start', name);
+  const mcpClient = startMcpDummy({
+    root,
+    prefix,
+    label,
+    tag,
+    user,
+    mounts,
+    tls: { ca, key, cert },
+    credentialFile: mcpCredentialFile,
+    docker,
+    toolsContainer,
+    networks,
+    random,
+  });
 
-  const wait = spawnSync('docker', ['wait', client], { encoding: 'utf8', timeout: 120000 });
-  const code = Number(wait.stdout?.trim());
-  fs.writeFileSync(path.join(root, 'client.out'), run('docker', ['logs', client]));
-  if (code !== 0) throw new Error(`tools client exited ${wait.stdout?.trim() || wait.error}`);
+  const finished = (name, log) => {
+    const wait = spawnSync('docker', ['wait', name], { encoding: 'utf8', timeout: 180000 });
+    fs.writeFileSync(path.join(root, log), run('docker', ['logs', name]));
+    if (Number(wait.stdout?.trim()) !== 0)
+      throw new Error(`${name} exited ${wait.stdout?.trim() || wait.error}`);
+  };
+  finished(client, 'client.out');
+  marks.push(['client-credentials', Date.now()]);
+  finished(mcpClient, 'mcp-client.out');
+  toolCredentials.mcpClientRotated = mcpDummySecret(mcpCredentialFile);
 
   // The proxy's own record of its decisions.
   const logOf = (container) =>

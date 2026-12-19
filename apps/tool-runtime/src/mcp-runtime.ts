@@ -16,11 +16,14 @@ import {
   partitionMcpCatalog,
   withoutReservedArgument,
   type McpCatalog,
+  type McpFetch,
+  type McpTokenSource,
 } from '../../agent/src/integrations/mcp/mcp-client.js';
 import {
   canonicalJson,
   validateMcpArguments,
 } from '../../agent/src/integrations/mcp/mcp-schema.js';
+import { clientCredentialsTokens, type McpClientCredentials } from './mcp-client-credentials.js';
 import { mcpTransport } from './mcp-transport.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -34,7 +37,8 @@ type Discovery = {
 };
 interface Entry {
   config: McpServerConfig;
-  credential?: string;
+  /** A static Bearer, or the source of short-lived ones. */
+  token?: string | McpTokenSource;
   checked: number;
   pending?: Promise<void>;
   live?: Discovery;
@@ -79,6 +83,9 @@ const tlsVerificationCodes = new Set([
   'INVALID_NON_CA',
   'KEYUSAGE_NO_CERTSIGN',
 ]);
+function credentials({ token }: Entry): readonly string[] {
+  return typeof token === 'string' ? [token] : (token?.secrets() ?? []);
+}
 function sessionStage(e: Entry) {
   return e.session?.info.protocolVersion ? 'toolsList' : 'initialize';
 }
@@ -143,18 +150,18 @@ export class McpRuntime {
     private readonly admin: Admin,
     private readonly transport: Transport,
     private readonly refreshMs = 60_000,
+    private readonly tokenOptions: { retryMs?: number } = {},
   ) {}
   private safeBody(body: unknown, retained?: ReadonlySet<string>) {
     const json = JSON.stringify(body);
-    if (retained) for (const credential of retained) if (json.includes(credential)) return false;
-    for (const entry of this.entries.values())
-      if (entry.credential && json.includes(entry.credential)) return false;
-    return true;
+    return ![...(retained ?? []), ...[...this.entries.values()].flatMap(credentials)].some(
+      (credential) => json.includes(credential),
+    );
   }
-  responseGuard(credentials = new Set<string>()) {
+  responseGuard(retained = new Set<string>()) {
     for (const entry of this.entries.values())
-      if (entry.credential) credentials.add(entry.credential);
-    return (body: unknown) => this.safeBody(body, credentials);
+      for (const credential of credentials(entry)) retained.add(credential);
+    return (body: unknown) => this.safeBody(body, retained);
   }
   private enabled = false;
   async isEnabled() {
@@ -212,27 +219,25 @@ export class McpRuntime {
       id: string;
       endpoint: string;
       configRevision: number;
-      accessToken: string;
+      accessToken?: string;
+      clientCredentials?: McpClientCredentials;
     }>('/internal/mcp-servers/' + c.id + '/access-token', release);
     if (
       !current() ||
       secret.id !== c.id ||
       secret.endpoint !== c.endpoint ||
       secret.configRevision !== c.configRevision ||
-      !secret.accessToken
+      !(secret.accessToken || secret.clientCredentials)
     )
       throw new Error('stale');
-    e.credential = secret.accessToken;
-    const session = new McpSession({
-      requestUrl: new URL(c.endpoint),
-      endpoint: c.endpoint,
-      token: secret.accessToken,
-      profile: MCP_PROFILE,
-      fetchImpl: async (url, init) => {
+    // A credential only leaves for a destination that is still configured.
+    const guarded =
+      (send: McpFetch): McpFetch =>
+      async (url, init) => {
         await this.reconcile();
         if (!current()) throw new Error('stale');
         try {
-          return await t.fetchImpl(url, init);
+          return await send(url, init);
         } catch (err) {
           const cause = (err as { cause?: Error & { code?: string } })?.cause;
           if (cause?.message === 'Endpoint resolves to a denied network')
@@ -241,10 +246,28 @@ export class McpRuntime {
           else if (['ENOTFOUND', 'EAI_AGAIN'].includes(cause?.code ?? '')) e.networkFailure = 'dns';
           throw err;
         }
-      },
+      };
+    const transports = [t];
+    if (secret.clientCredentials) {
+      const tokenUrl = new URL(secret.clientCredentials.tokenUrl);
+      if (tokenUrl.origin !== new URL(c.endpoint).origin) throw new Error('Invalid token URL');
+      const tokens = await this.transport(tokenUrl);
+      transports.push(tokens);
+      e.token = clientCredentialsTokens(
+        secret.clientCredentials,
+        guarded(tokens.fetchImpl),
+        this.tokenOptions,
+      );
+    } else e.token = secret.accessToken!;
+    const session = new McpSession({
+      requestUrl: new URL(c.endpoint),
+      endpoint: c.endpoint,
+      token: e.token,
+      profile: MCP_PROFILE,
+      fetchImpl: guarded(t.fetchImpl),
     });
     e.dispose = async () => {
-      await t.close();
+      await Promise.all(transports.map((transport) => transport.close()));
       await session.reset();
     };
     return session;
@@ -286,7 +309,10 @@ export class McpRuntime {
     } catch (err) {
       const reason = err instanceof Error ? err.message : '';
       const category = classifyMcpError(err);
-      const authFailure = category === 'invalid_auth' || category === 'forbidden_scope';
+      const authFailure =
+        category === 'invalid_auth' ||
+        category === 'forbidden_scope' ||
+        category === 'token_unavailable';
       const detail =
         e.networkFailure ??
         (reason === 'Endpoint routed by the cluster mesh'
@@ -302,7 +328,9 @@ export class McpRuntime {
       status.checks[
         detail === 'mesh_routed'
           ? 'publicAddress'
-          : detail === 'invalid_auth' || detail === 'forbidden_scope'
+          : detail === 'invalid_auth' ||
+              detail === 'forbidden_scope' ||
+              detail === 'token_unavailable'
             ? 'auth'
             : detail
       ] = 'failed';
@@ -331,7 +359,9 @@ export class McpRuntime {
       await this.admin(path + '/status', status);
       if (current()) e.live = live;
     } finally {
-      if (!e.live) {
+      // With a token source a failed refresh only stops new calls: running ones finish, and the
+      // source keeps its token and its backoff for the next refresh.
+      if (!e.live && !(e.session && typeof e.token === 'object')) {
         await e.dispose?.();
         e.dispose = undefined;
         e.session = undefined;
@@ -343,7 +373,7 @@ export class McpRuntime {
     const e = typeof id === 'string' ? this.entries.get(id) : undefined;
     if (!e || e.config.teamId !== teamId) return;
     await this.refresh(e);
-    if (e.credential) retained?.add(e.credential);
+    for (const credential of credentials(e)) retained?.add(credential);
     const doc = await this.admin<{
       toolAssignments: { teamId: string; channelId: string; mcpServers?: AssignedMcpServer[] }[];
     }>('/internal/config');

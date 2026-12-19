@@ -4,7 +4,7 @@ Use remote MCP servers to give a channel access to selected read tools over HTTP
 
 ## Connect a server
 
-1. Open the workspace's **Connections** page, pick **MCP server** next to **Add connection** and press it. Enter a label, a stable slug for model calls, the public HTTPS endpoint on port 443, and a read-only Bearer token of at least 16 characters without whitespace. Tick **Give to new channels** only if every channel turned on from now on may use the server, including one that any member turns on by inviting the bot. A channel shared beyond the workspace never gets it this way.
+1. Open the workspace's **Connections** page, pick **MCP server** next to **Add connection** and press it. Enter a label, a stable slug for model calls, the public HTTPS endpoint on port 443, and how the runtime authenticates: a read-only **Bearer token** of at least 16 characters without whitespace, or [client credentials](#client-credentials). The choice is fixed when the server is added. Tick **Give to new channels** only if every channel turned on from now on may use the server, including one that any member turns on by inviting the bot. A channel shared beyond the workspace never gets it this way.
 2. Open the server from **Connections** to see whether it works. Its page names a failed check: DNS, public address, TLS, authentication, initialization or tool listing. The slug is fixed when the server is added. The runtime refreshes discovery periodically. A failed server offers no tools. The channel can still answer using its other resources.
 3. Choose permissions and press **Save permissions**. **Custom** starts empty and lets you select exact tools, including unannotated tools and tools [blocked only by their name](#tools-blocked-by-name). **Auto** includes current and future tools marked read-only, except those you uncheck. Auto trusts the server’s annotations. Use a token scoped to reads.
 4. With **Give to new channels** on, a channel turned on for the first time uses the server from the start, while remote MCP servers are switched on ([default tools](application-settings.md#default-tools)). A channel shared beyond the workspace gets no default tools. For it and every other channel without the server, an administrator opens the channel’s **Tools** tab, ticks the server (marked **MCP**) under **What the assistant can use**, and presses **Save changes**. Members see the servers there but cannot add or remove them. A channel can use up to 16 servers. **Used by** on the server page shows which channels have saved that assignment. If someone else changed the channel meanwhile, the page comes back with the current selection; tick the server again and save.
@@ -12,6 +12,25 @@ Use remote MCP servers to give a channel access to selected read tools over HTTP
 Tools with unsafe annotations (`destructiveHint: true` or `readOnlyHint: false`), required task execution, duplicate names, or invalid or oversized schemas are blocked in both modes. **Overview** and the server page show new tools, changed selected schemas and missing selected tools. The first discovery that lists tools establishes the baseline for a new or repointed endpoint. A successful empty list counts. A failed discovery with no inventory leaves the baseline pending. On upgrade, the current stored inventory becomes the baseline if one exists.
 
 Later additions are marked **new** in both permission modes, including tools that Auto admits immediately. **Save permissions** acknowledges the tool names displayed when you opened the page. A tool discovered before you press Save but after opening the page keeps its new notice. A changed or missing entry from the displayed inventory requires you to reload before saving.
+
+## Client credentials
+
+Pick **Client credentials (OAuth 2.0)** for a server whose access tokens expire. Enter the token URL, the client ID and the client secret of at least 16 characters. The runtime then obtains, caches and renews the access token itself ([RFC 6749, section 4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4)). Use a client that can only read.
+
+What the server must offer:
+
+- A token URL with the same origin as the MCP endpoint: HTTPS on port 443, without a query. The runtime sends the secret only there. It never reads the server's OAuth metadata and follows no redirect.
+- Client authentication by HTTP Basic (`client_secret_basic`). The runtime sends no scope, so the server's default scope applies.
+- A `200` JSON answer of at most 16 KB with `access_token`, `token_type` `Bearer` and `expires_in`, within ten seconds. An answer without `expires_in` is refused. Refresh tokens are ignored.
+
+How the token is used:
+
+- The token stays in the runtime's memory. Once half of its lifetime has passed, the next request renews it in the background. Shortly before it expires (a tenth of its lifetime, at most 30 seconds), requests wait for the new one.
+- The runtime asks for a token at most once in 15 seconds, or later if the server sends `Retry-After` (at most an hour). Tokens that live less than about 30 seconds therefore leave gaps.
+- A failed renewal changes nothing while the current token is valid. A call that is already running is not aborted and still delivers its result, also if the server stops being ready meanwhile.
+- If the MCP endpoint refuses a token with `401`, the call fails and is not repeated. Later calls use a new token as soon as the 15 seconds allow one.
+
+The server page shows **Authentication failed** when the token URL answers `400` or `401`, and **Token endpoint unavailable** for any other failure: `429`, a server error, a timeout or an unusable answer. Both count as a failed authentication check. The runtime tries again at the next discovery, about every 60 seconds.
 
 ## Tools blocked by name
 
@@ -37,8 +56,10 @@ Auto keeps a tool’s denial if the tool disappears, so it stays denied if it re
 
 ## Change or remove access
 
-The connection form never displays a saved token. Leave the replacement token blank to keep it. Changing the endpoint requires a new token and clears the old selection. **Give to new channels** is on the server page under **Used by**. Changing it affects only channels turned on afterwards; permissions, the last check and existing channels stay as they are. Unassign a server from every channel before deleting it. To suspend all remote MCP access, switch it off in **Application settings** and save. Admin retains the saved configuration and publishes the legacy document.
+The connection form never displays a saved token or client secret. Leave the replacement blank to keep it. Changing the endpoint requires the token or secret again and clears the old selection. Changing the token URL or the client ID requires the client secret again. To rotate a client secret, enter the new one and press **Save connection**; the runtime drops the old token and connects again. To change between a Bearer token and client credentials, add the server again. **Give to new channels** is on the server page under **Used by**. Changing it affects only channels turned on afterwards; permissions, the last check and existing channels stay as they are. Unassign a server from every channel before deleting it. To suspend all remote MCP access, switch it off in **Application settings** and save. Admin retains the saved configuration and publishes the legacy document.
 
 For API clients, GET the channel’s `/api/installations/:teamId/channels/:channelId/mcp-servers` resource, then PUT the desired `serverIds` with the returned `fingerprint`. Missing or stale fingerprints return 409 without applying the edit. The switch is the boolean `giveToNewChannels` on `POST /api/installations/:teamId/mcp-servers` (off when omitted) and, with `expectedConfigRevision`, on `PATCH …/mcp-servers/:id`. A PATCH of the switch alone does not advance `configRevision`.
+
+To add a server, POST `slug`, `label`, `endpoint` and `token` to `/api/installations/:teamId/mcp-servers`. For client credentials, send `authKind: "client_credentials"` with `tokenUrl`, `clientId` and `clientSecret` instead of `token`. A PATCH of the server takes the same fields except `slug` and `authKind`. No response contains the token or the secret.
 
 See [authorization](authorization.md), [Kubernetes networking](kubernetes-runtime.md) and [instance verification](testing.md#remote-mcp-instance-checks).

@@ -3,6 +3,7 @@ import type { McpServerStatus } from './generated/mcp-servers.js';
 const FAILURE_MESSAGES = new Map([
   ['forbidden_scope', 'Insufficient MCP permission scope'],
   ['invalid_auth', 'Authentication failed'],
+  ['token_unavailable', 'Token endpoint unavailable'],
   ['dns', 'DNS lookup failed'],
   ['publicAddress', 'Endpoint resolves to a denied network'],
   ['mesh_routed', 'Endpoint routed by the cluster mesh'],

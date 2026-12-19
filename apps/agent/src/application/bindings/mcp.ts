@@ -17,7 +17,8 @@ export type McpRunPin = Pick<
   'id' | 'slug' | 'endpointDigest' | 'endpointRevision' | 'grantGeneration'
 > & { toolCatalogHash: string };
 
-function authorized(config: CoordinatorConfig, channel: Channel) {
+/** `finished`: for the result of a call that already ran, whether or not the server is ready now. */
+function authorized(config: CoordinatorConfig, channel: Channel, finished = false) {
   const { document, policySource } = coordinatorAdminSnapshot(config);
   const servers = document.toolAssignments.find(
     (c) => c.teamId === channel.teamId && c.channelId === channel.channelId,
@@ -26,7 +27,7 @@ function authorized(config: CoordinatorConfig, channel: Channel) {
   const policy = parseAuthorizationPolicy(policySource);
   return servers.filter(
     (s) =>
-      s.ready &&
+      (s.ready || finished) &&
       evaluateAuthorization(policy, {
         workspace: channel.teamId,
         channel: channel.channelId,
@@ -213,9 +214,9 @@ export function nativeMcpBinding(
     if (!pins.length) return {};
     // One authority check per boundary, even when describing every assigned
     // server. The runtime also checks the assignment on each catalog and call.
-    async function current() {
+    async function current(finished = false) {
       await guard();
-      return authorized(await configuration(), channel);
+      return authorized(await configuration(), channel, finished);
     }
     function checked(pin: McpRunPin, allowed: AssignedMcpServer[]) {
       return allowed.find((s) => matches(s, pin)) ?? unavailable();
@@ -303,7 +304,7 @@ export function nativeMcpBinding(
             arguments: validated,
             ...(codeMode ? { codeMode } : {}),
           });
-          checked(pin, await current());
+          checked(pin, await current(true));
           if (
             object(value) &&
             (value.refused === 'reserved_argument' || value.refused === 'code_mode')

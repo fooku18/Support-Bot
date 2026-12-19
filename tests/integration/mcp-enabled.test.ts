@@ -8,9 +8,6 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
-import { createApp } from '../../apps/admin/src/app.js';
-import { AdminStore } from '../../apps/admin/src/store.js';
-import { SlackApi } from '../../apps/admin/src/slack.js';
 import { fakeDatadog } from '../../apps/agent/test/integrations/helpers/datadog-mcp.js';
 import { mcpConnectServer } from '../../apps/egress/src/mcp-connect.js';
 import { McpHosts } from '../../apps/egress/src/mcp-hosts.js';
@@ -20,6 +17,14 @@ import { mcpEgressConfiguration } from '../../apps/egress/src/mcp-egress.js';
 import * as startup from '../../apps/tool-runtime/src/startup-config.js';
 import { McpRuntime } from '../../apps/tool-runtime/src/mcp-runtime.js';
 import { startCliRuntimeServer } from '../../apps/tool-runtime/src/main.js';
+import {
+  createOauthMcp,
+  oauthMcpCredentials,
+  MCP_PATH,
+  TOKEN_PATH,
+  type OauthMcp,
+} from '../fixtures/oauth-mcp/server.js';
+import { ACTOR, CHANNEL, TEAM, mcpAdmin } from './mcp-admin.js';
 
 const close = (server: http.Server) => new Promise<void>((ok) => server.close(() => ok()));
 const port = (server: http.Server) => (server.address() as AddressInfo).port;
@@ -116,9 +121,9 @@ const discoveryModes = [
 it.each(discoveryModes)(
   'enabled %s path crosses real admin, cli-runtime and upstream HTTP boundaries',
   async (mode) => {
-    const teamId = 'T1',
-      channelId = 'C1',
-      actor = 'fixture',
+    const teamId = TEAM,
+      channelId = CHANNEL,
+      actor = ACTOR,
       name = 'r'.repeat(128);
     const collision = mode === 'credential-collision';
     const direct = mode.startsWith('direct');
@@ -189,33 +194,7 @@ it.each(discoveryModes)(
         res.writeHead(reply.status, Object.fromEntries(reply.headers)).end(await reply.text());
       },
     );
-    const db = await AdminStore.open({ path: ':memory:' }, Buffer.alloc(32, 7));
-    const app = createApp({
-      store: db,
-      slack: new SlackApi({ apiUrl: 'http://unused.invalid' }),
-      log: () => {},
-      config: {
-        publicUrl: 'https://admin.example',
-        uiLoginRequired: true,
-        passwordLogin: true,
-        oidc: null,
-        internalToken,
-        adapterToken: 'a'.repeat(32),
-        secretToken,
-        storeKey: Buffer.alloc(32, 7),
-        sessionKey: Buffer.alloc(32, 2),
-        slackClientId: 'fixture',
-        slackClientSecret: 'fixture',
-        slackApiUrl: 'http://unused.invalid',
-        egressProxyUrl: undefined,
-        port: 0,
-        host: '127.0.0.1',
-        database: { path: ':memory:' },
-        models: { keys: ['model'], defaultKey: 'model' },
-        studioUrl: null,
-        costRetentionDays: 400,
-      },
-    });
+    const { db, app, assign } = await mcpAdmin({ internalToken, secretToken });
     const admin = http.createServer(app);
     let releases = 0;
     const outboundStatuses: string[] = [];
@@ -231,22 +210,6 @@ it.each(discoveryModes)(
     await listen(peer);
     let runtime: http.Server | undefined, proxy: http.Server | undefined;
     try {
-      await db.saveInstallation(actor, {
-        teamId,
-        teamName: 'Team',
-        botId: 'B1',
-        botUserId: 'U1',
-        scopes: '',
-        botToken: 'fixture',
-      });
-      await db.setChannel(actor, {
-        teamId,
-        channelId,
-        name: 'test',
-        enabled: true,
-        isPrivate: false,
-        botMember: true,
-      });
       const config = await db.mcp.create(actor, teamId, {
         slug: 'test',
         label: collision ? bearer : 'Test',
@@ -266,13 +229,7 @@ it.each(discoveryModes)(
             token: siblingBearer,
           })
         : undefined;
-      await db.mcp.assign(
-        actor,
-        teamId,
-        channelId,
-        [config.id],
-        (await db.mcp.assignmentView(teamId, channelId)).fingerprint,
-      );
+      await assign(config.id);
       vi.stubEnv('ADMIN_URL', adminUrl);
       vi.stubEnv('ADMIN_INTERNAL_TOKEN', internalToken);
       vi.stubEnv('ADMIN_SECRET_TOKEN', secretToken);
@@ -501,6 +458,299 @@ it.each(discoveryModes)(
     }
   },
 );
+
+const ORIGIN = 'https://fixture.example';
+const internalToken = 'synthetic-admin-internal-token-for-test';
+const secretToken = 'synthetic-release-secret';
+
+/**
+ * Admin, cli-runtime, the MCP CONNECT listener and the OAuth + MCP dummy, all
+ * real and in this process. `skip` moves the clock of the runtime and the dummy.
+ */
+async function oauthStack(
+  expiresIn: number,
+  run: (stack: {
+    db: Awaited<ReturnType<typeof mcpAdmin>>['db'];
+    dummy: OauthMcp;
+    skip: (seconds: number) => void;
+    catalog: () => Promise<Record<string, unknown>>;
+    call: (args: object, more?: object) => Promise<Record<string, unknown>>;
+    detail: () => ReturnType<Awaited<ReturnType<typeof mcpAdmin>>['db']['mcp']['detail']>;
+    update: (patch: object) => Promise<unknown>;
+    sent: string[];
+  }) => Promise<void>,
+) {
+  const now = Date.now;
+  let skipped = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + skipped * 1000);
+  const credentials = oauthMcpCredentials();
+  const dummy = createOauthMcp(ORIGIN, credentials);
+  dummy.controls.expiresIn = expiresIn;
+  const sent: string[] = [];
+  const peer = https.createServer(
+    { key: readFileSync(certs.key), cert: readFileSync(certs.cert) },
+    (req, res) => {
+      sent.push(req.headers.authorization ?? '');
+      void dummy.handler(req, res);
+    },
+  );
+  const { db, app, assign } = await mcpAdmin({ internalToken, secretToken });
+  const admin = http.createServer(app);
+  const adminUrl = await listen(admin);
+  await listen(peer);
+  vi.stubEnv('ADMIN_URL', adminUrl);
+  vi.stubEnv('ADMIN_INTERNAL_TOKEN', internalToken);
+  vi.stubEnv('ADMIN_SECRET_TOKEN', secretToken);
+  vi.stubEnv('CLI_RUNTIME_TOKEN', 'fixture-runtime');
+  const real = startup.cliRuntimeConfiguration();
+  // The listener keeps the real clock, so a skip does not close its tunnels.
+  const hosts = new McpHosts(
+    { url: new URL('/internal/mcp-servers', adminUrl), token: internalToken },
+    fetch,
+    now,
+    () => {},
+  );
+  const polling = setInterval(() => void hosts.refresh(), 3000);
+  const proxy = mcpConnectServer(
+    parseCidr('127.0.0.0/8')!,
+    hosts,
+    { ...real.mcpPolicy, resolve: async () => [{ address: '127.0.0.1', family: 4 }] },
+    () => {},
+    (ip, _port, timeout) => defaultDialer(ip, port(peer), timeout),
+  ).server;
+  const proxyUrl = await listen(proxy);
+  const connect = tls.connect.bind(tls);
+  vi.spyOn(tls, 'connect').mockImplementation(((opts: tls.ConnectionOptions) =>
+    connect({ ...opts, ca: readFileSync(certs.cert) })) as typeof tls.connect);
+  vi.spyOn(startup, 'cliRuntimeConfiguration').mockReturnValue({
+    ...real,
+    port: 0,
+    mcpProxyUrl: proxyUrl,
+  });
+  const runtime = await startCliRuntimeServer();
+  if (!runtime.listening) await once(runtime, 'listening');
+  try {
+    const { id } = await db.mcp.create(ACTOR, TEAM, {
+      slug: 'warehouse',
+      label: 'Warehouse',
+      endpoint: ORIGIN + MCP_PATH,
+      authKind: 'client_credentials',
+      tokenUrl: ORIGIN + TOKEN_PATH,
+      ...credentials,
+    });
+    await assign(id);
+    await db.mcp.switch(ACTOR, true);
+    await hosts.refresh();
+    const base = 'http://127.0.0.1:' + port(runtime);
+    const headers = { authorization: 'Bearer fixture-runtime', 'content-type': 'application/json' };
+    const binding = { teamId: TEAM, channelId: CHANNEL, serverId: id };
+    const detail = () => db.mcp.detail(TEAM, id);
+    const answers: string[] = [];
+    const read = async (response: Response) => {
+      answers.push(await response.text());
+      expect(response.status).toBe(200);
+      return JSON.parse(answers.at(-1)!) as Record<string, unknown>;
+    };
+    const catalog = async () =>
+      read(await fetch(base + '/mcp/catalog?' + new URLSearchParams(binding), { headers }));
+    const update = async (patch: object) => {
+      const { server } = await detail();
+      return db.mcp.update(ACTOR, TEAM, id, {
+        expectedConfigRevision: server.configRevision,
+        expectedEndpointRevision: server.endpointRevision,
+        ...patch,
+      });
+    };
+    await catalog();
+    const { status } = await detail();
+    expect(status).toMatchObject({ ready: true, detail: null, checks: { auth: 'passed' } });
+    await update({
+      mode: 'custom',
+      allowed: status!.inventory.map(({ name, schemaHash }) => ({ name, schemaHash })),
+    });
+    const pin = await catalog();
+    expect(pin).toMatchObject({ ready: true, tools: [{ name: 'execute_query' }, {}] });
+    await run({
+      db,
+      dummy,
+      skip: (seconds) => void (skipped += seconds),
+      catalog,
+      call: async (args, more = {}) =>
+        read(
+          await fetch(base + '/mcp', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              ...pin,
+              ...binding,
+              name: 'execute_query',
+              arguments: args,
+              ...more,
+            }),
+          }),
+        ),
+      detail,
+      update,
+      sent,
+    });
+    // Nothing but the two configured URLs: the metadata names another token endpoint.
+    expect(new Set(dummy.log.map((entry) => entry.path))).toEqual(new Set([TOKEN_PATH, MCP_PATH]));
+    const visible = JSON.stringify([answers, await db.listAudit(200), await detail(), dummy.log]);
+    const secrets = [credentials.clientSecret, dummy.clientSecret()];
+    for (const secret of [...secrets, ...sent.map((value) => value.split(' ')[1]!)])
+      expect(visible.includes(secret)).toBe(false);
+  } finally {
+    clearInterval(polling);
+    await close(runtime);
+    await close(proxy);
+    await close(peer);
+    await close(admin);
+    await db.close();
+  }
+}
+const tokenRequests = (dummy: OauthMcp) => dummy.log.filter((e) => e.path === TOKEN_PATH).length;
+const toolCalls = (dummy: OauthMcp) => dummy.log.filter((e) => e.rpc === 'tools/call');
+
+it('renews a token of seconds once for parallel calls and lets a call outlive its token', async () =>
+  oauthStack(60, async ({ dummy, skip, call }) => {
+    const parallel = async () => {
+      const results = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => call({ query: `SELECT ${i}` })),
+      );
+      for (const result of results) expect(result).toMatchObject({ status: 'completed' });
+    };
+    const before = tokenRequests(dummy);
+    await parallel();
+    expect(tokenRequests(dummy)).toBe(before);
+    dummy.controls.callDelayMs = 600;
+    const long = call({ query: 'SELECT slow' });
+    await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(7));
+    dummy.controls.callDelayMs = 0;
+    // The running call's token expires, and the next calls wait for one renewal.
+    skip(61);
+    dummy.controls.tokenDelayMs = 100;
+    await parallel();
+    expect(tokenRequests(dummy)).toBe(before + 1);
+    expect(await long).toMatchObject({ status: 'completed' });
+    expect(toolCalls(dummy).map((entry) => entry.status)).toEqual(Array(13).fill(200));
+    expect(new Set(toolCalls(dummy).map((entry) => entry.token)).size).toBe(2);
+  }));
+
+it.each([
+  ['token_unavailable', { failTokens: { count: 1, status: 503 as const } }],
+  ['invalid_auth', { clientAllowed: false }],
+  ['toolsList', { failToolsList: true }],
+])('delivers a running call although the refresh fails with %s', async (reason, controls) =>
+  oauthStack(50, async ({ dummy, skip, call, catalog, detail }) => {
+    const usual = structuredClone(dummy.controls);
+    dummy.controls.callDelayMs = 800;
+    const running = call({ query: 'SELECT slow' });
+    await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(1));
+    Object.assign(dummy.controls, usual, controls);
+    skip(61);
+    expect(await catalog()).toMatchObject({ ready: false });
+    expect((await detail()).status).toMatchObject({ ready: false, detail: reason });
+    expect(await call({ query: 'SELECT 1' })).toMatchObject({ refused: 'binding' });
+    const result = await running;
+    expect(result).toMatchObject({ status: 'completed' });
+    expect(result.output).toContain('SELECT slow');
+    // The next refresh finds the server well again.
+    Object.assign(dummy.controls, usual);
+    skip(61);
+    expect(await catalog()).toMatchObject({ ready: true });
+    expect(await call({ query: 'SELECT 1' })).toMatchObject({ status: 'completed' });
+  }),
+);
+
+it('replaces a refused token without replaying the call or disturbing others', async () =>
+  oauthStack(100, async ({ dummy, skip, call, detail }) => {
+    const statuses = () => toolCalls(dummy).map((entry) => entry.status);
+    skip(16);
+    dummy.controls.callDelayMs = 600;
+    const running = call({ query: 'SELECT slow' });
+    await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(1));
+    dummy.controls.callDelayMs = 0;
+    dummy.revokeTokens();
+    expect(await call({ query: 'SELECT 1' })).toMatchObject({
+      status: 'failed',
+      errorCategory: 'invalid_auth',
+    });
+    expect(toolCalls(dummy)).toHaveLength(2);
+    const before = tokenRequests(dummy);
+    expect(await call({ query: 'SELECT 2' })).toMatchObject({ status: 'completed' });
+    expect(tokenRequests(dummy)).toBe(before + 1);
+    expect(await running).toMatchObject({ status: 'completed' });
+    expect(statuses()).toEqual([200, 401, 200]);
+
+    // A late refusal of an older token leaves the newer one alone.
+    skip(16);
+    dummy.revokeTokens();
+    dummy.controls.refusalDelayMs = 600;
+    const late = call({ query: 'SELECT 3' });
+    await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(4));
+    skip(80);
+    expect(await call({ query: 'SELECT 4' })).toMatchObject({ status: 'completed' });
+    expect(await late).toMatchObject({ errorCategory: 'invalid_auth' });
+    expect(await call({ query: 'SELECT 5' })).toMatchObject({ status: 'completed' });
+    expect(tokenRequests(dummy)).toBe(before + 2);
+    expect((await detail()).status).toMatchObject({ ready: true });
+  }));
+
+it('stays ready on a failed renewal while its token is valid', async () =>
+  oauthStack(300, async ({ dummy, skip, call, catalog, detail }) => {
+    const before = tokenRequests(dummy);
+    dummy.controls.failTokens = { count: 2, status: 429, retryAfter: 40 };
+    skip(151);
+    expect(await catalog()).toMatchObject({ ready: true });
+    await vi.waitFor(() => expect(tokenRequests(dummy)).toBe(before + 1));
+    skip(39);
+    expect(await call({ query: 'SELECT 1' })).toMatchObject({ status: 'completed' });
+    expect(tokenRequests(dummy)).toBe(before + 1);
+    skip(30);
+    expect(await catalog()).toMatchObject({ ready: true });
+    await vi.waitFor(() => expect(tokenRequests(dummy)).toBe(before + 2));
+    expect((await detail()).status).toMatchObject({ ready: true, detail: null });
+  }));
+
+it('needs the new secret after a rotation and then works again', async () =>
+  oauthStack(50, async ({ dummy, skip, call, catalog, detail, update }) => {
+    const clientSecret = dummy.rotateSecret();
+    skip(61);
+    expect(await catalog()).toMatchObject({ ready: false });
+    const { status, server } = await detail();
+    expect(status).toMatchObject({ detail: 'invalid_auth', checks: { auth: 'failed' } });
+    // Refused credentials are not tried twice in one discovery.
+    expect(dummy.log.filter((entry) => entry.error === 'invalid_client')).toHaveLength(1);
+    await update({ clientSecret });
+    const pin = await catalog();
+    expect(pin).toMatchObject({ ready: true, grantGeneration: server.grantGeneration + 1 });
+    expect(await call({ query: 'SELECT 1' })).toMatchObject({ refused: 'binding' });
+    expect(await call({ query: 'SELECT 1' }, pin)).toMatchObject({ status: 'completed' });
+  }));
+
+it('redacts the secret and the tokens, keeps `confirmed` back and passes refusals on', async () =>
+  oauthStack(3600, async ({ dummy, skip, call, catalog, sent }) => {
+    const basic = sent.find((value) => value.startsWith('Basic '))!.split(' ')[1]!;
+    const token = sent.at(-1)!.split(' ')[1]!;
+    const { output } = await call({ query: [dummy.clientSecret(), basic, token].join(' ') });
+    expect(output).toContain('"query":"[redacted] [redacted] [redacted]"');
+    expect(await call({ query: 'SELECT 1', confirmed: true })).toMatchObject({
+      refused: 'reserved_argument',
+    });
+    for (const [query, answer] of [
+      ['SELECT * FROM large_table', 'confirmation_required'],
+      ['SELECT over_quota', 'daily_quota_exceeded'],
+      ['SELECT too_often', 'rate_limited'],
+    ])
+      expect(await call({ query })).toMatchObject({
+        status: 'completed',
+        output: expect.stringContaining(answer!),
+      });
+    expect(toolCalls(dummy).map((entry) => entry.confirmed)).toEqual(Array(4).fill(false));
+    dummy.controls.changedSchema = true;
+    skip(61);
+    expect(await catalog()).toMatchObject({ ready: true, tools: [{ name: 'get_table' }] });
+  }));
 
 it('both production configuration entry points reject loopback regardless of extra environment keys', async () => {
   const env = {
