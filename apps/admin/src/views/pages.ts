@@ -665,7 +665,7 @@ export function newConnectionPage(
     html`<p class="lead">
         ${
           kind === 'mcp'
-            ? 'Read tools of a remote MCP server over HTTPS. Use a read-only token.'
+            ? 'Read tools of a remote MCP server over HTTPS. Use a token or client that can only read.'
             : KIND_SUMMARIES[kind]
         }
       </p>

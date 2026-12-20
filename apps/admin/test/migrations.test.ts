@@ -112,9 +112,12 @@ describe('settings migrations', () => {
       INSERT INTO cost_budgets VALUES ('T0123456789', '', 5000, 1), ('T0123456789', 'C0123456789', 29, 1),
         ('T0123456789', 'C0UNSAVED', 7, 1);
       ALTER TABLE skills DROP COLUMN channel_id;
+      ALTER TABLE mcp_server_credentials DROP COLUMN auth_kind;
+      ALTER TABLE mcp_server_credentials DROP COLUMN token_url;
+      ALTER TABLE mcp_server_credentials DROP COLUMN client_id;
       DELETE FROM schema_migrations WHERE id IN ('0023-split-cost-budgets', '0024-channel-schedules',
         '0025-channel-owned-skills', '0026-channel-cross-posts', '0027-workspace-cross-posts',
-        '0028-mcp-new-channels');`);
+        '0028-mcp-new-channels', '0029-mcp-client-credentials');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {
@@ -170,7 +173,10 @@ describe('settings migrations', () => {
     db.exec(`ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels;
       DROP TABLE workspace_cross_posts;
       INSERT INTO channel_cross_posts VALUES ('T0123456789', 'C0SECOND', 1), ('T0123456789', 'C0123456789', 1);
-      DELETE FROM schema_migrations WHERE id IN ('0027-workspace-cross-posts', '0028-mcp-new-channels');`);
+      ALTER TABLE mcp_server_credentials DROP COLUMN auth_kind;
+      ALTER TABLE mcp_server_credentials DROP COLUMN token_url;
+      ALTER TABLE mcp_server_credentials DROP COLUMN client_id;
+      DELETE FROM schema_migrations WHERE id IN ('0027-workspace-cross-posts', '0028-mcp-new-channels', '0029-mcp-client-credentials');`);
     db.close();
     const upgraded = await AdminStore.open({ path: target }, KEY);
     try {
@@ -195,6 +201,45 @@ describe('settings migrations', () => {
     // The old table stays for an older image, empty, so a rollback starts off too.
     expect(read(target, 'SELECT * FROM channel_cross_posts')).toEqual([]);
     expect(read(target, 'SELECT * FROM workspace_cross_posts')).toEqual([]);
+  });
+
+  it('keeps the Bearer token of an MCP server added before client credentials existed', async () => {
+    const target = file();
+    const store = await AdminStore.open({ path: target }, KEY);
+    await store.saveInstallation('fixture', {
+      teamId: 'T0123456789',
+      teamName: 'Example',
+      botUserId: 'U0BOT000001',
+      botId: 'B0BOT000002',
+      botToken: 'xoxb-mcp-fixture',
+      scopes: '',
+    });
+    const server = await store.mcp.create('fixture', 'T0123456789', {
+      slug: 'example',
+      label: 'Example',
+      endpoint: 'https://mcp.example.org/mcp',
+      token: 'synthetic-bearer-value',
+    });
+    await store.mcp.switch('fixture', true);
+    await store.close();
+    const db = new DatabaseSync(target);
+    db.exec(`ALTER TABLE mcp_server_credentials DROP COLUMN auth_kind;
+      ALTER TABLE mcp_server_credentials DROP COLUMN token_url;
+      ALTER TABLE mcp_server_credentials DROP COLUMN client_id;
+      DELETE FROM schema_migrations WHERE id = '0029-mcp-client-credentials';`);
+    db.close();
+    const upgraded = await AdminStore.open({ path: target }, KEY);
+    try {
+      expect(await upgraded.mcp.detail('T0123456789', server.id)).toMatchObject({
+        server,
+        auth: { kind: 'bearer' },
+      });
+      expect(await upgraded.mcp.accessToken(server.id, server.configRevision)).toMatchObject({
+        accessToken: 'synthetic-bearer-value',
+      });
+    } finally {
+      await upgraded.close();
+    }
   });
 
   it('upgrades a store created before migrations to the schema of a new store', async () => {

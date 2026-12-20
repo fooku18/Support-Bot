@@ -27,7 +27,7 @@ const inputSchema = {
 };
 const tools = [{ name: 'get_chart', description: 'Untrusted top-level prose', inputSchema }];
 const wire = { ...assigned, tools, toolCatalogHash: mcpCatalogHash({ tools, excludedTools: [] }) };
-function config(granted = true) {
+function config(granted = true, server = assigned) {
   let document = compileDocument(1, {
     installations: [
       {
@@ -39,7 +39,7 @@ function config(granted = true) {
       },
     ],
     channels: [{ ...channel, enabled: true }],
-    mcpAssignments: new Map([['TTEAM/CTEST', [assigned]]]),
+    mcpAssignments: new Map([['TTEAM/CTEST', [server]]]),
   });
   if (!granted) {
     const bindings = document.authorizationPolicy.bindings as { roles: string[] }[];
@@ -155,6 +155,49 @@ it('marks only the calls of its Code Mode instance and passes a fixed refusal on
     }
     reply = { status: 'not_run', refused: 'arguments', output: 'other' };
     await expect(call(true)).rejects.toThrow('unavailable');
+  } finally {
+    peer.closeAllConnections();
+    peer.close();
+  }
+});
+
+it.each([
+  ['delivers', 'the server is no longer ready', { ...assigned, ready: false }, true],
+  ['withholds', 'the grant changed', { ...assigned, grantGeneration: 4 }, true],
+  ['withholds', 'the endpoint changed', { ...assigned, endpointRevision: 3 }, true],
+  ['withholds', 'the policy no longer grants it', assigned, false],
+  ['withholds', 'another server is assigned', { ...assigned, id: '2'.repeat(24) }, true],
+] as const)('%s a finished result when %s', async (outcome, _reason, server, granted) => {
+  let current = config();
+  const peer = http
+    .createServer((req, res) => {
+      // The change happens while the call runs.
+      if (req.method === 'POST') current = config(granted, server);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify(req.method === 'GET' ? wire : { status: 'completed', output: '42' }));
+    })
+    .listen(0, '127.0.0.1');
+  try {
+    await once(peer, 'listening');
+    const address = peer.address();
+    if (!address || typeof address === 'string') throw Error('missing test port');
+    const binding = nativeMcpBinding(
+      { url: 'http://127.0.0.1:' + address.port, token: 'synthetic-runtime' },
+      async () => current,
+    );
+    const { signal } = new AbortController();
+    const pins = await binding.accept(current, channel, signal);
+    const bound = binding.tools(current, channel, pins, signal, async () => {});
+    const call = () =>
+      bound.mcp_call!.execute!(
+        { server: 'directory', tool: 'get_chart', arguments: { description: 'ok' } },
+        {} as never,
+      );
+    if (outcome === 'delivers') {
+      await expect(call()).resolves.toMatchObject({ result: { output: '42' } });
+      // Only the finished call is spared: the next one does not start.
+      await expect(call()).rejects.toThrow('unavailable');
+    } else await expect(call()).rejects.toThrow('unavailable');
   } finally {
     peer.closeAllConnections();
     peer.close();

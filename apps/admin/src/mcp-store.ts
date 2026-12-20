@@ -5,10 +5,13 @@ import type { Row } from './database.js';
 import {
   approvedTools,
   bearerValue,
+  clientIdValue,
+  clientSecretValue,
   endpointUrl,
   exactNames,
   mcpText,
   parseMcpStatus,
+  tokenUrl,
 } from './mcp-data.js';
 import {
   MCP_CHANNEL_LIMIT,
@@ -20,6 +23,26 @@ import {
   type McpServerStatus,
 } from './generated/mcp-servers.js';
 import { StoreError, type AdminStore } from './store.js';
+
+/** How the runtime authenticates; the secret part is never read back. */
+export type McpAuth =
+  { kind: 'bearer' } | { kind: 'client_credentials'; tokenUrl: string; clientId: string };
+type AuthKind = McpAuth['kind'];
+const AUTH_FIELDS: Record<AuthKind, string[]> = {
+  bearer: ['token'],
+  client_credentials: ['tokenUrl', 'clientId', 'clientSecret'],
+};
+
+function auth(row: Row): McpAuth {
+  return row.auth_kind === 'client_credentials'
+    ? { kind: row.auth_kind, tokenUrl: String(row.token_url), clientId: String(row.client_id) }
+    : { kind: 'bearer' };
+}
+
+/** A client secret has its own AAD, so it never decrypts as a Bearer. */
+function credentialAad(kind: AuthKind, teamId: string, id: string) {
+  return `mcp:${kind === 'bearer' ? 'bearer' : 'client-secret'}:${teamId}:${id}`;
+}
 
 /** A server with the settings only this service uses. */
 export interface McpServer extends McpServerConfig {
@@ -101,6 +124,7 @@ export class McpServerStore {
   async detail(teamId: string, id: string) {
     return this.db.transaction(async () => ({
       server: await this.server(teamId, id),
+      auth: await this.auth(id),
       reviewedNames: JSON.parse(
         String(
           (
@@ -125,23 +149,59 @@ export class McpServerStore {
     }));
   }
 
-  private async saveToken(server: Pick<McpServerConfig, 'id' | 'teamId'>, token: string) {
-    const sealed = this.encrypt(`mcp:bearer:${server.teamId}:${server.id}`, token);
+  private async auth(id: string) {
+    return auth(
+      (await this.db.get(
+        'SELECT auth_kind,token_url,client_id FROM mcp_server_credentials WHERE server_id = ?',
+        id,
+      )) ?? {},
+    );
+  }
+
+  private async saveCredential(
+    server: Pick<McpServerConfig, 'id' | 'teamId'>,
+    access: McpAuth,
+    secret: string,
+  ) {
+    const client = access.kind === 'client_credentials' ? access : null;
     await this.db.run(
-      'INSERT INTO mcp_server_credentials (server_id,bearer_enc) VALUES (?,?) ON CONFLICT(server_id) DO UPDATE SET bearer_enc = excluded.bearer_enc',
+      `INSERT INTO mcp_server_credentials (server_id,bearer_enc,auth_kind,token_url,client_id) VALUES (?,?,?,?,?)
+       ON CONFLICT(server_id) DO UPDATE SET bearer_enc=excluded.bearer_enc,auth_kind=excluded.auth_kind,
+       token_url=excluded.token_url,client_id=excluded.client_id`,
       server.id,
-      sealed,
+      this.encrypt(credentialAad(access.kind, server.teamId, server.id), secret),
+      access.kind,
+      client?.tokenUrl ?? null,
+      client?.clientId ?? null,
     );
   }
 
   async create(actor: string, teamId: string, body: Record<string, unknown>) {
-    fields(body, ['slug', 'label', 'endpoint', 'token', 'giveToNewChannels']);
+    const kind = body.authKind ?? 'bearer';
+    if (kind !== 'bearer' && kind !== 'client_credentials')
+      throw new StoreError('authKind must be bearer or client_credentials');
+    fields(body, [
+      'slug',
+      'label',
+      'endpoint',
+      'giveToNewChannels',
+      'authKind',
+      ...AUTH_FIELDS[kind],
+    ]);
     if (typeof body.slug !== 'string' || !MCP_SLUG.test(body.slug))
       throw new StoreError('invalid server slug');
     const slug = body.slug,
       label = mcpText(body.label, 'label', 80),
       endpoint = endpointUrl(body.endpoint),
-      token = bearerValue(body.token),
+      access: McpAuth =
+        kind === 'bearer'
+          ? { kind }
+          : {
+              kind,
+              tokenUrl: tokenUrl(body.tokenUrl, endpoint),
+              clientId: clientIdValue(body.clientId),
+            },
+      secret = kind === 'bearer' ? bearerValue(body.token) : clientSecretValue(body.clientSecret),
       giveToNewChannels = newChannels(
         body.giveToNewChannels === undefined ? false : body.giveToNewChannels,
       );
@@ -175,7 +235,7 @@ export class McpServerStore {
           actor,
           actor,
         );
-        await this.saveToken({ id, teamId }, token);
+        await this.saveCredential({ id, teamId }, access, secret);
         return this.server(teamId, id);
       })
     ).result;
@@ -209,7 +269,7 @@ export class McpServerStore {
     fields(body, [
       'label',
       'endpoint',
-      'token',
+      ...Object.values(AUTH_FIELDS).flat(),
       'expectedConfigRevision',
       'expectedEndpointRevision',
       'mode',
@@ -223,10 +283,26 @@ export class McpServerStore {
         const current = await this.server(teamId, id);
         if (body.expectedConfigRevision !== current.configRevision)
           throw new StoreError('stale or missing expected configuration revision', 409);
-        const token = body.token === undefined ? undefined : bearerValue(body.token);
+        const access = await this.auth(id);
+        if (
+          Object.entries(AUTH_FIELDS).some(
+            ([kind, names]) =>
+              kind !== access.kind && names.some((name) => body[name] !== undefined),
+          )
+        )
+          throw new StoreError(
+            `this server authenticates with ${access.kind === 'bearer' ? 'a Bearer token' : 'client credentials'}`,
+          );
+        const given = access.kind === 'bearer' ? body.token : body.clientSecret;
+        const secret =
+          given === undefined
+            ? undefined
+            : access.kind === 'bearer'
+              ? bearerValue(given)
+              : clientSecretValue(given);
         const permissions = ['mode', 'allowed', 'denied'].some((k) => Object.hasOwn(body, k));
         if (
-          (token !== undefined || permissions) &&
+          (secret !== undefined || permissions) &&
           body.expectedEndpointRevision !== current.endpointRevision
         )
           throw new StoreError('stale or missing expected endpoint revision', 409);
@@ -243,8 +319,21 @@ export class McpServerStore {
         const switchOnly =
           body.giveToNewChannels !== undefined &&
           Object.keys(body).every((k) => k === 'giveToNewChannels' || k.startsWith('expected'));
-        if (moved && body.token === undefined)
-          throw new StoreError('re-enter the Bearer token for the new endpoint');
+        const next: McpAuth =
+          access.kind === 'bearer'
+            ? access
+            : {
+                kind: access.kind,
+                tokenUrl: tokenUrl(body.tokenUrl ?? access.tokenUrl, endpoint),
+                clientId: clientIdValue(body.clientId ?? access.clientId),
+              };
+        // A stored secret never goes to a new destination or with another identity.
+        if (secret === undefined && (moved || JSON.stringify(next) !== JSON.stringify(access)))
+          throw new StoreError(
+            access.kind === 'bearer'
+              ? 're-enter the Bearer token for the new endpoint'
+              : 're-enter the client secret for a new endpoint, token URL or client ID',
+          );
         let { mode, allowed, denied } = current;
         if (moved) {
           mode = 'custom';
@@ -267,11 +356,11 @@ export class McpServerStore {
         }
         const changedGrant =
           moved ||
-          body.token !== undefined ||
+          secret !== undefined ||
           current.mode !== mode ||
           JSON.stringify(current.allowed) !== JSON.stringify(allowed) ||
           JSON.stringify(current.denied) !== JSON.stringify(denied);
-        if (token !== undefined) await this.saveToken(current, token);
+        if (secret !== undefined) await this.saveCredential(current, next, secret);
         await this.db.run(
           `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,give_to_new_channels=?,
         endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+?,updated_at=?,updated_by=? WHERE id=?`,
@@ -290,7 +379,7 @@ export class McpServerStore {
         );
         // The old inventory is still useful for reviewing permissions at the same endpoint.
         // Its revision fences readiness until discovery confirms the new configuration.
-        if (moved || body.token !== undefined)
+        if (moved || secret !== undefined)
           await this.db.run('DELETE FROM mcp_server_status WHERE server_id = ?', id);
         if (moved) await this.db.run('DELETE FROM mcp_reviewed_inventory WHERE server_id=?', id);
         else if (permissions && displayedNames)
@@ -417,13 +506,13 @@ export class McpServerStore {
     await this.db.mutate('cli-runtime', 'mcp.status', id, {}, async () => {
       if (!(await this.enabled())) throw new StoreError('MCP is switched off', 403);
       const row = await this.db.get(
-        `SELECT s.team_id,s.config_revision,s.endpoint_revision,c.bearer_enc FROM mcp_servers s
+        `SELECT s.team_id,s.config_revision,s.endpoint_revision,c.bearer_enc,c.auth_kind FROM mcp_servers s
         JOIN mcp_server_credentials c ON c.server_id=s.id WHERE s.id=?`,
         id,
       );
       if (!row) throw new StoreError('MCP server not found', 404);
       const credential = this.decrypt(
-        `mcp:bearer:${String(row.team_id)}:${id}`,
+        credentialAad(row.auth_kind as AuthKind, String(row.team_id), id),
         String(row.bearer_enc),
       );
       const report = parseMcpStatus(body, credential);
@@ -489,11 +578,21 @@ export class McpServerStore {
       );
   }
 
-  async accessToken(id: string, configRevision: unknown) {
+  /** Releases the credential of one server to the runtime. */
+  async accessToken(
+    id: string,
+    configRevision: unknown,
+  ): Promise<{
+    id: string;
+    endpoint: string;
+    configRevision: unknown;
+    accessToken?: string;
+    clientCredentials?: { tokenUrl: string; clientId: string; clientSecret: string };
+  }> {
     return this.db.transaction(async () => {
       if (!(await this.enabled())) throw new StoreError('MCP is switched off', 403);
       const row = await this.db.get(
-        `SELECT s.team_id,s.endpoint,s.config_revision,c.bearer_enc FROM mcp_servers s
+        `SELECT s.team_id,s.endpoint,s.config_revision,c.* FROM mcp_servers s
         JOIN mcp_server_credentials c ON c.server_id=s.id WHERE s.id=?`,
         id,
       );
@@ -501,14 +600,24 @@ export class McpServerStore {
       if (row.config_revision !== configRevision)
         throw new StoreError('stale MCP configuration revision', 409);
       await this.db.audit('cli-runtime', 'mcp.token.read', id);
+      const access = auth(row);
+      const secret = this.decrypt(
+        credentialAad(access.kind, String(row.team_id), id),
+        String(row.bearer_enc),
+      );
       return {
         id,
         endpoint: String(row.endpoint),
         configRevision,
-        accessToken: this.decrypt(
-          `mcp:bearer:${String(row.team_id)}:${id}`,
-          String(row.bearer_enc),
-        ),
+        ...(access.kind === 'bearer'
+          ? { accessToken: secret }
+          : {
+              clientCredentials: {
+                tokenUrl: access.tokenUrl,
+                clientId: access.clientId,
+                clientSecret: secret,
+              },
+            }),
       };
     });
   }

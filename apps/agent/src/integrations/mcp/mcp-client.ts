@@ -24,6 +24,7 @@ export const MCP_CLIENT_INFO = { name: 'support-agent-cli-runtime', version: '1.
 
 export type McpErrorCategory =
   | 'invalid_auth'
+  | 'token_unavailable'
   | 'forbidden_scope'
   | 'rate_limit'
   | 'timeout'
@@ -89,7 +90,18 @@ function errorText(err: unknown): string {
 
 export type McpFetch = (input: URL, init: RequestInit) => Promise<Response>;
 
-const MCP_RESPONSE_MAX_MS = 60_000;
+/** Access tokens a runtime obtains itself, asked for before each request. */
+export interface McpTokenSource {
+  /** Rejects with a classified {@link McpTransportError} when no valid token can be had. */
+  get(): Promise<string>;
+  /** The endpoint answered 401 to a request that carried `token`. */
+  refused(token: string): void;
+  /** What must never appear in a result: the client secret and every token valid or in use. */
+  secrets(): readonly string[];
+}
+
+/** The longest a request may take, and so a token may stay in use after it was handed out. */
+export const MCP_RESPONSE_MAX_MS = 60_000;
 const requestSignal = new AsyncLocalStorage<AbortSignal>();
 
 class BoundedMcpClient extends Client {
@@ -112,7 +124,7 @@ class BoundedMcpClient extends Client {
   }
 }
 
-function capBody(
+export function capBody(
   body: ReadableStream<Uint8Array>,
   maxBytes: number,
   signal: AbortSignal,
@@ -168,13 +180,14 @@ function capBody(
 
 /**
  * The only fetch the MCP transport may use: the endpoint's exact origin and
- * path, the bearer token attached here and nowhere else, no redirects, no
+ * path, the bearer token attached here and nowhere else (a token source is
+ * asked per request, so a running request keeps its token), no redirects, no
  * standing GET stream (answered locally with 405, which the transport
  * treats as "no server stream"), and size and time limits on all responses.
  */
 export function guardedMcpFetch(
   endpoint: string,
-  token: string,
+  tokens: string | McpTokenSource,
   options: { label: string; allowQuery?: boolean; maxBytes?: number; fetchImpl?: McpFetch },
 ): (input: string | URL, init?: RequestInit) => Promise<Response> {
   const pinned = new URL(endpoint);
@@ -209,6 +222,7 @@ export function guardedMcpFetch(
     if (method === 'GET') return new Response(null, { status: 405 });
     if (method !== 'POST' && method !== 'DELETE')
       throw new Error(`${options.label} request method outside the MCP transport`);
+    const token = typeof tokens === 'string' ? tokens : await tokens.get();
     const headers = new Headers(init.headers);
     headers.set('authorization', `Bearer ${token}`);
     const signals = [AbortSignal.timeout(MCP_RESPONSE_MAX_MS)];
@@ -218,6 +232,7 @@ export function guardedMcpFetch(
     const signal = AbortSignal.any(signals);
     let response: Response;
     try {
+      signal.throwIfAborted(); // The caller may have given up while a token was fetched.
       response = await doFetch(url, { ...init, headers, signal, redirect: 'manual' });
     } catch (err) {
       if (err instanceof McpTransportError) throw err;
@@ -232,6 +247,7 @@ export function guardedMcpFetch(
       return new Response(null, { status: 405 });
     }
     if (category !== null) {
+      if (response.status === 401 && typeof tokens !== 'string') tokens.refused(token);
       await response.body?.cancel().catch(() => {});
       throw new McpTransportError(category, response.status);
     }
@@ -244,13 +260,19 @@ export function guardedMcpFetch(
   };
 }
 
-/** Maps anything the MCP client throws to a category (never its message). */
-export function classifyMcpError(err: unknown, signal?: AbortSignal): McpErrorCategory {
+function transportError(err: unknown): McpTransportError | null {
   let cause: unknown = err;
   for (let depth = 0; depth < 4 && cause instanceof Error; depth += 1) {
-    if (cause instanceof McpTransportError) return cause.category;
+    if (cause instanceof McpTransportError) return cause;
     cause = (cause as { cause?: unknown }).cause;
   }
+  return null;
+}
+
+/** Maps anything the MCP client throws to a category (never its message). */
+export function classifyMcpError(err: unknown, signal?: AbortSignal): McpErrorCategory {
+  const transport = transportError(err);
+  if (transport) return transport.category;
   if (err instanceof McpError) {
     if (err.code === ErrorCode.RequestTimeout) return 'timeout';
     if (err.code === ErrorCode.InvalidParams || err.code === ErrorCode.InvalidRequest)
@@ -535,7 +557,7 @@ export function renderMcpContent(result: unknown): string | null {
 export interface McpSessionOptions {
   requestUrl: URL;
   endpoint: string;
-  token: string;
+  token: string | McpTokenSource;
   profile: McpProfile;
   retryLostCall?: boolean;
   discoveryPages?: number;
@@ -548,6 +570,10 @@ export interface McpSessionOptions {
  * One long-lived MCP session per runtime process. Re-initialised lazily
  * after session loss, 401/403, or a transport failure; a lost session is
  * retried once for discovery and only for profiles that opt into call replay.
+ *
+ * With a token source, calls outlive each other's failures: a 401 or a missing
+ * token keeps the client, and a client dropped for another reason closes after
+ * the last request running on it. Discovery gets one more attempt after a 401.
  */
 export class McpSession {
   private client: Client | null = null;
@@ -556,36 +582,38 @@ export class McpSession {
 
   private outputPins = new Map<string, ReturnType<typeof mcpOutputValidator.getValidator> | null>();
 
-  private readonly marker: string;
-  private readonly numericToken: number | null;
+  private readonly source: McpTokenSource | null;
+  private readonly staticSecrets: readonly string[];
+  /** Requests running on each client. */
+  private readonly running = new Map<Client, number>();
 
   constructor(private readonly options: McpSessionOptions) {
-    this.marker =
-      options.token && ('[redacted]'.includes(options.token) || /[[\]]/.test(options.token))
-        ? '\u25a0'
-        : '[redacted]';
-    // JSON numbers may already have lost precision or leading zeroes on the wire.
-    this.numericToken = /^\d+$/.test(options.token) ? Number(options.token) : null;
+    const { token } = options;
+    this.source = typeof token === 'string' ? null : token;
+    this.staticSecrets = typeof token === 'string' && token ? [token] : [];
   }
 
   /** Inspect JSON strings and keys before deriving display text, errors or bounded fields. */
   redact(value: string): string;
   redact(value: unknown, echo?: () => void): unknown;
   redact(value: unknown, echo?: () => void): unknown {
-    if (typeof value === 'number' && value === this.numericToken) {
+    if (value === null || ['number', 'boolean', 'string'].includes(typeof value)) {
+      const secrets = this.source?.secrets() ?? this.staticSecrets;
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      const echoes = secrets.filter(
+        (secret) =>
+          text.includes(secret) ||
+          // JSON numbers may already have lost precision or leading zeroes on the wire.
+          (typeof value === 'number' && /^\d+$/.test(secret) && Number(secret) === value),
+      );
+      if (!echoes.length) return value;
       echo?.();
-      return this.marker;
-    }
-    if (
-      value === null ||
-      typeof value === 'number' ||
-      typeof value === 'boolean' ||
-      typeof value === 'string'
-    ) {
-      const rendered = typeof value === 'string' ? value : JSON.stringify(value);
-      if (!this.options.token || !rendered.includes(this.options.token)) return value;
-      echo?.();
-      return rendered.replaceAll(this.options.token, this.marker);
+      const marker = secrets.some((secret) => '[redacted]'.includes(secret) || /[[\]]/.test(secret))
+        ? '\u25a0'
+        : '[redacted]';
+      return typeof value === 'number'
+        ? marker
+        : echoes.reduce((clean, secret) => clean.replaceAll(secret, marker), text);
     }
     if (Array.isArray(value)) return value.map((item) => this.redact(item, echo));
     if (value && typeof value === 'object')
@@ -660,6 +688,8 @@ export class McpSession {
   }
 
   private async connect(timeoutMs: number): Promise<Client> {
+    // This session outlives its clients: a failed initialize must not look like a later failure.
+    if (this.source) this.info = { protocolVersion: null, serverName: null, serverVersion: null };
     const transport = new StreamableHTTPClientTransport(this.options.requestUrl, {
       fetch: guardedMcpFetch(this.options.endpoint, this.options.token, {
         label: this.options.profile.label,
@@ -723,6 +753,35 @@ export class McpSession {
     await client?.close().catch(() => {});
   }
 
+  /**
+   * Runs requests on the shared client. With a token source, a failure takes the
+   * client out of use unless `keeps` says otherwise or it was about the token,
+   * and the last one running on it closes it.
+   */
+  private async use<T>(
+    timeoutMs: number,
+    run: (client: Client) => Promise<T>,
+    keeps: (err: unknown) => boolean = () => false,
+  ): Promise<T> {
+    const client = await this.session(timeoutMs);
+    this.running.set(client, (this.running.get(client) ?? 0) + 1);
+    try {
+      return await run(client);
+    } catch (err) {
+      const category = transportError(err)?.category;
+      const aboutToken = category === 'invalid_auth' || category === 'token_unavailable';
+      if (this.source && this.client === client && !aboutToken && !keeps(err)) this.client = null;
+      throw err;
+    } finally {
+      const others = this.running.get(client)! - 1;
+      if (others) this.running.set(client, others);
+      else {
+        this.running.delete(client);
+        if (this.source && this.client !== client) await client.close().catch(() => {});
+      }
+    }
+  }
+
   /** `initialize` (when needed) plus the paginated `tools/list`. */
   async listTools(timeoutMs: number, allowed: readonly string[] = []): Promise<unknown[]> {
     const tools = await this.discover(timeoutMs);
@@ -737,8 +796,7 @@ export class McpSession {
   }
 
   private async discover(timeoutMs: number): Promise<unknown[]> {
-    const run = async (): Promise<unknown[]> => {
-      const client = await this.session(timeoutMs);
+    const list = async (client: Client): Promise<unknown[]> => {
       const tools: unknown[] = [];
       let cursor: string | undefined;
       for (
@@ -772,12 +830,16 @@ export class McpSession {
       }
       throw new McpTransportError('invalid_shape');
     };
+    const run = () => this.use(timeoutMs, list);
     try {
       return await run();
     } catch (err) {
-      await this.reset();
-      if (this.options.retryDiscovery === false || classifyMcpError(err) !== 'session_lost')
-        throw new McpTransportError(classifyMcpError(err));
+      if (!this.source) await this.reset();
+      const lost =
+        this.options.retryDiscovery !== false && classifyMcpError(err) === 'session_lost';
+      // The server refused the token, so the source obtains another one.
+      const refused = this.source !== null && transportError(err)?.httpStatus === 401;
+      if (!lost && !refused) throw new McpTransportError(classifyMcpError(err));
       try {
         return await run();
       } catch (retryError) {
@@ -820,13 +882,25 @@ export class McpSession {
     if (!profile.legacyOutputValidator && validateOutput === undefined)
       return { status: 'not_run', output: 'tool not in the pinned catalog', refused: 'catalog' };
     const hint = (text: string) => this.redact(profile.permissionHint?.(this.redact(text)) ?? '');
-    const attempt = async (): Promise<unknown> => {
-      const client = await this.session(bounds.timeoutMs);
-      return client.callTool({ name, arguments: args }, undefined, {
-        timeout: bounds.timeoutMs,
-        signal,
-      });
+    const keeps = (err: unknown) => {
+      const category = classifyMcpError(err, signal);
+      return (
+        category === 'rate_limit' ||
+        category === 'timeout' ||
+        // A JSON-RPC refusal (e.g. a missing permission) keeps the session.
+        (err instanceof McpError && category !== 'session_lost')
+      );
     };
+    const attempt = (): Promise<unknown> =>
+      this.use(
+        bounds.timeoutMs,
+        (client) =>
+          client.callTool({ name, arguments: args }, undefined, {
+            timeout: bounds.timeoutMs,
+            signal,
+          }),
+        keeps,
+      );
     let result: unknown;
     try {
       try {
@@ -839,13 +913,7 @@ export class McpSession {
       }
     } catch (err) {
       const category = classifyMcpError(err, signal);
-      if (
-        category !== 'rate_limit' &&
-        category !== 'timeout' &&
-        // A JSON-RPC refusal (e.g. a missing permission) keeps the session.
-        !(err instanceof McpError && category !== 'session_lost')
-      )
-        await this.reset();
+      if (!this.source && !keeps(err)) await this.reset();
       if (category === 'tool_error')
         return this.toolError(name, bounds.maxOutputBytes, errorText(err));
       return this.failure(name, category, hint(errorText(err)));
@@ -906,6 +974,7 @@ export class McpSession {
 }
 const MCP_ERROR_TEXT: Record<McpErrorCategory, string> = {
   invalid_auth: 'The MCP server rejected the bot token (wrong, expired or revoked).',
+  token_unavailable: 'The MCP server issued no access token; try again later.',
   forbidden_scope: 'The MCP server refused the call.',
   rate_limit: 'The MCP server rate limit was reached; do not retry now.',
   timeout: 'The MCP server request timed out; narrow the query.',

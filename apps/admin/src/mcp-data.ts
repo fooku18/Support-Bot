@@ -52,6 +52,31 @@ export function bearerValue(value: unknown): string {
   return value;
 }
 
+/** The token request may only go where the MCP requests go. */
+export function tokenUrl(value: unknown, endpoint: string): string {
+  let url;
+  try {
+    url = endpointUrl(value);
+  } catch {
+    throw new StoreError('token URL must be an HTTPS URL with no credentials, query or fragment');
+  }
+  if (new URL(url).origin !== new URL(endpoint).origin)
+    throw new StoreError('token URL must have the same host as the endpoint');
+  return url;
+}
+
+export function clientIdValue(value: unknown): string {
+  if (typeof value !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(value))
+    throw new StoreError('client ID must contain 1 to 512 characters and no whitespace');
+  return value;
+}
+
+export function clientSecretValue(value: unknown): string {
+  if (typeof value !== 'string' || !/^[\x21-\x7e]{16,1024}$/.test(value))
+    throw new StoreError('client secret must contain 16 to 1024 characters and no whitespace');
+  return value;
+}
+
 export const MCP_SELECTION_LIMIT = 1000;
 
 export function exactNames(value: unknown): string[] {

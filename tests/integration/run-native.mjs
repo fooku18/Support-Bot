@@ -12,8 +12,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import { parseArgs } from 'node:util';
+import { OAUTH_MCP_HOST, startMcpDummy } from './native-mcp-dummy.mjs';
 import { verifyMcpIsolation } from './native-mcp-network.mjs';
-import { credentialHits } from './native-tools-evidence.mjs';
+import { credentialHits, oauthClientCredentials } from './native-tools-evidence.mjs';
 
 const suites = ['application', 'backup', 'telemetry', 'tools', 'sandbox', 'settings'];
 const imageSuites = ['backup', 'telemetry', 'tools', 'sandbox'];
@@ -1331,16 +1332,29 @@ async function toolsSuite() {
   };
   const credentialFile = path.join(privateDir, 'credentials.json');
   fs.writeFileSync(credentialFile, JSON.stringify(toolCredentials), { mode: 0o600 });
+  // The OAuth client of the MCP dummy is no tool credential: only the evidence scan knows it.
+  const mcpCredentialFile = path.join(privateDir, 'mcp-client.json');
+  const mcpClientCredentials = { clientId: 'example-reader', clientSecret: random() };
+  Object.assign(toolCredentials, oauthClientCredentials('mcpClient', mcpClientCredentials));
+  fs.writeFileSync(mcpCredentialFile, JSON.stringify(mcpClientCredentials), { mode: 0o600 });
   const runtimeToken = random();
   const adminToken = random();
 
   // A per-run CA and a leaf certificate for every upstream host name.
-  const { ca, key, cert } = issueTls(privateDir, TOOLS_UPSTREAM_HOSTS, 'tools suite');
+  const { ca, key, cert } = issueTls(
+    privateDir,
+    [...TOOLS_UPSTREAM_HOSTS, OAUTH_MCP_HOST],
+    'tools suite',
+  );
 
   mkdir(path.join(root, 'fixture'), 0o755);
   linkExternals(
     await bundle(
-      { vertical: 'tests/integration/mastra/native-tools-vertical.ts' },
+      {
+        vertical: 'tests/integration/mastra/native-tools-vertical.ts',
+        'mcp-vertical': 'tests/integration/mastra/native-mcp-vertical.ts',
+        'oauth-mcp': 'tests/fixtures/oauth-mcp/main.ts',
+      },
       path.join(root, 'fixture'),
       true,
     ),
@@ -1478,11 +1492,30 @@ async function toolsSuite() {
   marks.push(['client', Date.now()]);
   docker('start', client);
   for (const [name] of runtimes) docker('start', name);
+  const mcpClient = await startMcpDummy({
+    root,
+    prefix,
+    label,
+    tag,
+    user,
+    mounts,
+    tls: { ca, key, cert },
+    credentialFile: mcpCredentialFile,
+    docker,
+    toolsContainer,
+    networks,
+    random,
+  });
 
-  const wait = spawnSync('docker', ['wait', client], { encoding: 'utf8', timeout: 120000 });
-  const code = Number(wait.stdout?.trim());
-  fs.writeFileSync(path.join(root, 'client.out'), run('docker', ['logs', client]));
-  if (code !== 0) throw new Error(`tools client exited ${wait.stdout?.trim() || wait.error}`);
+  const finished = (name, log) => {
+    const wait = spawnSync('docker', ['wait', name], { encoding: 'utf8', timeout: 180000 });
+    fs.writeFileSync(path.join(root, log), run('docker', ['logs', name]));
+    if (wait.status !== 0 || wait.stdout.trim() !== '0')
+      throw new Error(`${name} exited ${wait.stdout?.trim() || wait.error || wait.stderr}`);
+  };
+  finished(client, 'client.out');
+  marks.push(['client-credentials', Date.now()]);
+  finished(mcpClient, 'mcp-client.out');
 
   // The proxy's own record of its decisions.
   const logOf = (container) =>
@@ -2032,6 +2065,16 @@ try {
   // credentials, the CA key and the upstream key are deleted.
   if (toolCredentials !== null) {
     const privateDir = path.join(root, 'private');
+    // The MCP dummy writes the secret that its client rotates; read it also after a failure.
+    const mcpClientFile = path.join(privateDir, 'mcp-client.json');
+    if (fs.existsSync(mcpClientFile))
+      try {
+        const rotated = JSON.parse(fs.readFileSync(mcpClientFile, 'utf8'));
+        Object.assign(toolCredentials, oauthClientCredentials('mcpClientRotated', rotated));
+      } catch {
+        failed = true;
+        fs.appendFileSync(path.join(root, 'retention-failure.txt'), 'mcp-client.json unreadable\n');
+      }
     const scan = credentialHits(root, toolCredentials, [privateDir]);
     const pass = scan.hits.length === 0;
     fs.writeFileSync(

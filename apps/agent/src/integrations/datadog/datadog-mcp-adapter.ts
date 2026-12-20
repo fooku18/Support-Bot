@@ -58,6 +58,7 @@ export function datadogRequestUrl(site: string, toolsets: string): URL {
 /** Fixed model-facing sentences; raw upstream HTTP bodies are never returned. */
 export const DATADOG_ERROR_TEXT: Record<McpErrorCategory, string> = {
   invalid_auth: 'Datadog rejected the bot token (wrong, expired or revoked).',
+  token_unavailable: 'Datadog issued no access token.',
   forbidden_scope:
     'Datadog refused the call: the bot token is read-only (scope mcp_read) or its owner lacks the permission.',
   rate_limit: 'Datadog rate limit reached; do not retry now.',

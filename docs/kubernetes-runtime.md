@@ -373,10 +373,10 @@ With `EGRESS_PROXY_URL` set, the agent's and the CLI runtime's `fetch` goes thro
 | agent       | Tracing                                                                                                                     | none in the application; the mesh sidecar reports to the node | direct         |
 | cli-runtime | GitLab, Atlassian, Datadog (`mcp.<site>`), Cloudflare, Slack, Optimizely and Opsgenie tool calls and their readiness probes | `toolFetch`                                                   | `egress-tools` |
 | cli-runtime | The Git broker's smart HTTP requests to GitLab                                                                              | `toolFetch`                                                   | `egress-tools` |
-| cli-runtime | Remote MCP servers                                                                                                          | a per-endpoint `ProxyAgent` (`MCP_EGRESS_PROXY_URL`)          | `mcp-egress`   |
+| cli-runtime | Remote MCP servers and their token URLs                                                                                     | a per-endpoint `ProxyAgent` (`MCP_EGRESS_PROXY_URL`)          | `mcp-egress`   |
 | cli-runtime | The settings service (tool instances, credentials, MCP configuration)                                                       | `fetch` to a Service name; a direct dispatcher for MCP        | direct         |
 
-The CLI runtime makes no OAuth call today; OAuth for remote MCP servers, when it comes, goes through `mcp-egress`.
+The CLI runtime's OAuth token requests for [remote MCP servers with client credentials](mcp.md#client-credentials) go through `mcp-egress` too. The token URL has the MCP endpoint's host, so the host list needs no other entry.
 
 ## Configuration check
 

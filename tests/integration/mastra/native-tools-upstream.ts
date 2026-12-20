@@ -122,11 +122,13 @@ export interface UpstreamRecord {
   rpc?: string;
 }
 
-function send(res: ServerResponse, status: number, body: unknown, headers = {}): number {
+function send(res: ServerResponse, status: number, body: unknown, headers = {}): void {
   const text = body === undefined ? '' : JSON.stringify(body);
+  res.statusCode = status;
+  // The request is recorded here: a check reads the log as soon as it has the answer.
+  res.emit('answering');
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(text);
-  return status;
 }
 
 async function rawBodyOf(req: IncomingMessage): Promise<Buffer> {
@@ -163,7 +165,7 @@ function mergeRequest(fields: { title: unknown; description: unknown }, credenti
  * GitLab's project upload: a multipart form whose only part is `file`, a PNG
  * or an MP4 by its first bytes. Answers its Markdown, URL and full path.
  */
-async function projectUpload(req: IncomingMessage, res: ServerResponse): Promise<number> {
+async function projectUpload(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const type = String(req.headers['content-type'] ?? '');
   if (!type.startsWith('multipart/form-data; boundary='))
     return send(res, 400, { error: 'file is missing' });
@@ -198,7 +200,7 @@ async function answer(
   url: URL,
   credentials: ToolCredentials,
   note: (rpc: string) => void,
-): Promise<number> {
+): Promise<void> {
   const path = decodeURIComponent(url.pathname);
   const method = req.method ?? 'GET';
   if (host === GITLAB_HOST || host === GITLAB_UNAPPROVED_HOST) {
@@ -599,21 +601,22 @@ export function createUpstreamHandler(
       .map(([name, value]) => `${name}: ${Array.isArray(value) ? value.join(', ') : value}`)
       .join('\n');
     const notes: string[] = [];
-    let status: number;
+    res.once('answering', () =>
+      record({
+        host,
+        method: req.method ?? 'GET',
+        path: url.pathname,
+        query: url.search,
+        credentials: credentialsIn(headerText, credentials),
+        status: res.statusCode,
+        ...(notes.length > 0 ? { rpc: notes.join(' ') } : {}),
+      }),
+    );
     try {
-      status = await answer(req, res, host, url, credentials, (rpc) => notes.push(rpc));
+      await answer(req, res, host, url, credentials, (rpc) => notes.push(rpc));
     } catch {
-      status = send(res, 400, { error: 'bad request' });
+      send(res, 400, { error: 'bad request' });
     }
-    record({
-      host,
-      method: req.method ?? 'GET',
-      path: url.pathname,
-      query: url.search,
-      credentials: credentialsIn(headerText, credentials),
-      status,
-      ...(notes.length > 0 ? { rpc: notes.join(' ') } : {}),
-    });
   };
 }
 

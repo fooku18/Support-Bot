@@ -1,0 +1,276 @@
+/**
+ * The client-credentials part of the `tools` suite (T3), in its own container.
+ * It serves the real admin application, and calls the agent's real MCP tools
+ * against the real CLI runtime, which reaches the OAuth + MCP dummy
+ * (tests/fixtures/oauth-mcp) only through the real MCP CONNECT proxy. The
+ * dummy's tokens live for 32 seconds, so this takes a little over a minute.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { nativeMcpBinding } from '../../../apps/agent/src/application/bindings/mcp.js';
+import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
+import { testSelection } from '../../../apps/agent/test/model-fixture.js';
+import {
+  MCP_PATH,
+  TOKEN_PATH,
+  type OauthMcpControls,
+  type OauthMcpLogEntry,
+} from '../../fixtures/oauth-mcp/server.js';
+import { ACTOR, CHANNEL, TEAM, mcpAdmin } from '../mcp-admin.js';
+
+const origin = `https://${process.env.OAUTH_MCP_HOST}`;
+const credentials = () =>
+  JSON.parse(fs.readFileSync(process.env.OAUTH_MCP_CREDENTIALS!, 'utf8')) as {
+    clientId: string;
+    clientSecret: string;
+  };
+
+/** Sets the dummy's switches and reads its request log. */
+function dummy(
+  body: { set?: Partial<OauthMcpControls>; rotateSecret?: true; revokeTokens?: true } = {},
+): Promise<OauthMcpLogEntry[]> {
+  return new Promise((resolve, reject) => {
+    http
+      .request({ socketPath: process.env.OAUTH_MCP_CONTROL, method: 'POST' }, async (res) => {
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of res) chunks.push(chunk as Buffer);
+          resolve(JSON.parse(Buffer.concat(chunks).toString()));
+        } catch (err) {
+          reject(err);
+        }
+      })
+      .once('error', reject)
+      .end(JSON.stringify(body));
+  });
+}
+const toolCalls = async () => (await dummy()).filter((entry) => entry.rpc === 'tools/call');
+const tokenRequests = async () => (await dummy()).filter((entry) => entry.path === TOKEN_PATH);
+
+async function until(what: string, seconds: number, done: () => Promise<boolean>) {
+  const end = Date.now() + seconds * 1000;
+  while (!(await done())) {
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await sleep(250);
+  }
+}
+
+const { db, app, assign } = await mcpAdmin({
+  internalToken: process.env.NATIVE_TEST_ADMIN_TOKEN!,
+  secretToken: process.env.NATIVE_TEST_SECRET_TOKEN!,
+});
+http.createServer(app).listen(9883);
+
+const tests: { name: string; status: 'pass' | 'fail'; ms: number; detail: unknown }[] = [];
+async function check(name: string, run: () => Promise<unknown>) {
+  const started = Date.now();
+  let result: Pick<(typeof tests)[number], 'status' | 'detail'>;
+  try {
+    result = { status: 'pass', detail: await run() };
+  } catch (err) {
+    result = { status: 'fail', detail: String((err as Error)?.stack ?? err) };
+  }
+  tests.push({ name, ms: Date.now() - started, ...result });
+}
+
+const channel = { teamId: TEAM, channelId: CHANNEL };
+const configuration = async () =>
+  deriveCoordinatorConfig((await db.currentDocument())!, {
+    modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
+    admission: { global: 1, perThread: 1 },
+    execution: { maxInferenceInvocations: 4 },
+  });
+const binding = nativeMcpBinding(
+  { url: 'http://cli-runtime:9877', token: process.env.NATIVE_TEST_RUNTIME_TOKEN! },
+  configuration,
+);
+/** Binds the assigned server as a new agent run does; null while it is not ready. */
+async function bind() {
+  const { signal } = new AbortController();
+  const config = await configuration();
+  const pins = await binding.accept(config, channel, signal);
+  const tool = binding.tools(config, channel, pins, signal, async () => {}).mcp_call;
+  if (!tool) return null;
+  return async (args: Record<string, unknown>) => {
+    const answer = (await tool.execute!(
+      { server: 'warehouse', tool: 'execute_query', arguments: args },
+      {} as never,
+    )) as { result: { ok: boolean; output: string } };
+    return answer.result;
+  };
+}
+type Query = NonNullable<Awaited<ReturnType<typeof bind>>>;
+let query: Query;
+async function bound(): Promise<Query> {
+  let found: Query | null = null;
+  await until('the server is ready for a run', 10, async () => (found = await bind()) !== null);
+  return found!;
+}
+/** Starts a call and notes when it ends. */
+function start(args: Record<string, unknown>) {
+  const call = { result: query(args), endedAt: null as number | null };
+  const end = () => (call.endedAt = Date.now());
+  call.result.then(end, end);
+  return call;
+}
+
+let id: string;
+const detail = () => db.mcp.detail(TEAM, id);
+async function update(patch: object) {
+  const { server } = await detail();
+  await db.mcp.update(ACTOR, TEAM, id, {
+    expectedConfigRevision: server.configRevision,
+    expectedEndpointRevision: server.endpointRevision,
+    ...patch,
+  });
+}
+/** Discovery runs when the catalog is read: at once for a changed server, else after 60 seconds. */
+async function discover() {
+  const server = { teamId: TEAM, channelId: CHANNEL, serverId: id };
+  const response = await fetch(
+    'http://cli-runtime:9877/mcp/catalog?' + new URLSearchParams(server),
+    { headers: { authorization: `Bearer ${process.env.NATIVE_TEST_RUNTIME_TOKEN}` } },
+  );
+  await response.body?.cancel();
+  return (await detail()).status;
+}
+/** When the token that the last steps used was requested. */
+let issuedAt = 0;
+const at = (seconds: number) => sleep(Math.max(0, issuedAt + seconds * 1000 - Date.now()));
+
+await check('a server with client credentials becomes ready through the MCP proxy', async () => {
+  await dummy({ set: { expiresIn: 32 } });
+  ({ id } = await db.mcp.create(ACTOR, TEAM, {
+    slug: 'warehouse',
+    label: 'Warehouse',
+    endpoint: origin + MCP_PATH,
+    authKind: 'client_credentials',
+    tokenUrl: origin + TOKEN_PATH,
+    ...credentials(),
+  }));
+  await assign(id);
+  await db.mcp.switch(ACTOR, true);
+  // The proxy polls the host list every three seconds. A saved change lets the runtime try again.
+  await until('the first discovery', 30, async () => {
+    await sleep(1000);
+    await update({ label: 'Warehouse' });
+    return (await discover())?.ready === true;
+  });
+  const { inventory } = (await detail()).status!;
+  issuedAt = Date.now();
+  await update({
+    mode: 'custom',
+    allowed: inventory.map(({ name, schemaHash }) => ({ name, schemaHash })),
+  });
+  await discover();
+  query = await bound();
+  return { tools: inventory.map((tool) => tool.name) };
+});
+
+await check('results and refusals come back, the secret and `confirmed` do not', async () => {
+  const { clientSecret } = credentials();
+  const echo = await query({ query: `SELECT '${clientSecret}'` });
+  assert(echo.ok && echo.output.includes('[redacted]') && !echo.output.includes(clientSecret));
+  for (const [text, answer] of [
+    ['SELECT * FROM large_table', 'confirmation_required'],
+    ['SELECT over_quota', 'daily_quota_exceeded'],
+    ['SELECT too_often', 'rate_limited'],
+  ]) {
+    const result = await query({ query: text });
+    assert(result.ok && result.output.includes(answer!), answer);
+  }
+  await assert.rejects(query({ query: 'SELECT 1', confirmed: true }), /reserved/);
+  assert((await toolCalls()).every((entry) => entry.confirmed === false));
+});
+
+await check('parallel calls renew the token once and a call outlives its token', async () => {
+  const issued = await tokenRequests();
+  const calls = (await toolCalls()).length;
+  await at(17);
+  await dummy({ set: { callDelayMs: 17_000 } });
+  const long = start({ query: 'SELECT slow' });
+  await until('the long call', 5, async () => (await toolCalls()).length === calls + 1);
+  await dummy({ set: { callDelayMs: 0 } });
+  const results = await Promise.all(
+    Array.from({ length: 6 }, (_, i) => query({ query: `SELECT ${i}` })),
+  );
+  assert(results.every((result) => result.ok));
+  assert.equal((await tokenRequests()).length, issued.length + 1);
+  const result = await long.result;
+  assert(result.ok && result.output.includes('SELECT slow'));
+  const { token, expiresAt } = issued.at(-1)!;
+  assert.equal((await toolCalls())[calls]!.token, token, 'the call used the renewed token');
+  assert(long.endedAt! > expiresAt!, 'the call ended before its token expired');
+  return { seconds: Math.round((Date.now() - issuedAt) / 1000) };
+});
+
+await check('a revoked token is replaced and its call is not replayed', async () => {
+  // Past half its life the token is renewed in the background; the next renewal waits 15
+  // seconds. The revocation must not overtake this one, so wait until a call uses it.
+  const { token } = (await tokenRequests()).at(-1)!;
+  await until('a call with the renewed token', 10, async () => {
+    assert.equal((await query({ query: 'SELECT 1' })).ok, true);
+    return (await toolCalls()).at(-1)!.token === token! + 1;
+  });
+  const renewed = Date.now();
+  const before = (await toolCalls()).length;
+  await dummy({ revokeTokens: true });
+  const refused = await query({ query: 'SELECT revoked' });
+  assert.equal(refused.ok, false);
+  const added = (await toolCalls()).slice(before);
+  assert.deepEqual(
+    added.map((entry) => entry.status),
+    [401],
+  );
+  await sleep(Math.max(0, renewed + 16_000 - Date.now()));
+  assert.equal((await query({ query: 'SELECT 2' })).ok, true);
+  assert.equal((await detail()).status?.ready, true);
+});
+
+await check('a failed refresh takes the server offline but delivers the running call', async () => {
+  const calls = (await toolCalls()).length;
+  await at(51);
+  await dummy({ set: { callDelayMs: 17_000 } });
+  const long = start({ query: 'SELECT slower' });
+  await until('the long call', 5, async () => (await toolCalls()).length === calls + 1);
+  await dummy({
+    set: { callDelayMs: 0, failToolsList: true, failTokens: { count: 100, status: 503 } },
+  });
+  await until('the refresh after 60 seconds', 15, async () => (await discover())?.ready === false);
+  const { status } = await detail();
+  assert.equal(await bind(), null);
+  assert.equal(long.endedAt, null, 'the call ended before the server was seen offline');
+  const result = await long.result;
+  assert(result.ok && result.output.includes('SELECT slower'));
+  return { detail: status?.detail };
+});
+
+await check('a rotated secret works again once an admin saves it', async () => {
+  await dummy({
+    rotateSecret: true,
+    set: { failToolsList: false, failTokens: { count: 0, status: 503 } },
+  });
+  await update({ label: 'Renamed' });
+  assert.equal((await discover())?.detail, 'invalid_auth');
+  await update({ clientSecret: credentials().clientSecret });
+  await discover();
+  query = await bound();
+  assert.equal((await query({ query: 'SELECT 3' })).ok, true);
+});
+
+await check('only the two configured URLs were requested', async () => {
+  const paths = [...new Set((await dummy()).map((entry) => entry.path))].sort();
+  assert.deepEqual(paths, [MCP_PATH, TOKEN_PATH].sort());
+  const audit = JSON.stringify([await db.listAudit(500), await detail()]);
+  assert(!audit.includes(credentials().clientSecret));
+});
+
+fs.writeFileSync(
+  path.join(process.env.NATIVE_TEST_ROOT!, 'mcp-client-credentials-report.json'),
+  JSON.stringify({ suite: 'tools', tests }, null, 2),
+);
+for (const test of tests) console.log(`${test.status} ${test.name} ${test.ms} ms`);
+process.exit(tests.every((test) => test.status === 'pass') ? 0 : 1);

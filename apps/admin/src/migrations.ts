@@ -339,6 +339,16 @@ CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_
       await auditMigration(db, '0028-mcp-new-channels', 'mcp.newChannels.keep', { servers }, 'mcp');
     },
   },
+  {
+    // How a remote MCP server authenticates. Existing servers keep their Bearer, and so does
+    // one an older image adds.
+    name: '0029-mcp-client-credentials',
+    up: (db) =>
+      db.exec(`ALTER TABLE mcp_server_credentials ADD COLUMN auth_kind TEXT NOT NULL DEFAULT 'bearer'
+  CHECK (auth_kind IN ('bearer','client_credentials'));
+ALTER TABLE mcp_server_credentials ADD COLUMN token_url TEXT;
+ALTER TABLE mcp_server_credentials ADD COLUMN client_id TEXT`),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {
