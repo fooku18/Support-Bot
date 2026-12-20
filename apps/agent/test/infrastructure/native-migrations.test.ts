@@ -45,6 +45,7 @@ describe('native migrations', () => {
       '0015-studio-web-access',
       '0016-studio-web-access-stays-private',
       '0017-cross-posts',
+      '0018-mcp-approvals',
     ]);
     expect([...names].sort()).toEqual(names);
   });

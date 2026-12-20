@@ -50,6 +50,9 @@ vi.mock('../src/installations.js', async (original) => ({
 }));
 import { startNativeAdapter } from '../src/native-application.js';
 
+/** A run whose question is open; its buttons carry the ID. */
+const QUESTION_RUN = '0a1b2c3d-0000-4000-8000-000000000001';
+
 const realFetch = globalThis.fetch;
 let adapter: Awaited<ReturnType<typeof startNativeAdapter>> | undefined;
 afterEach(async () => {
@@ -1926,7 +1929,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     const thread = (requester: boolean, question?: string) =>
       responses.set('/agents/thread', () =>
         Response.json({
-          runId: 'synthetic-run',
+          runId: QUESTION_RUN,
           owner: 'owner',
           autoReplies: false,
           requester,
@@ -1957,7 +1960,12 @@ describe('native startup command routing at the Socket Mode call site', () => {
             ],
           },
           actions: [
-            { type: 'button', action_id: `${QUESTION_ACTION}:1`, block_id: blockId, value: 'PL' },
+            {
+              type: 'button',
+              action_id: `${QUESTION_ACTION}:1`,
+              block_id: blockId,
+              value: `${QUESTION_RUN}:PL`,
+            },
           ],
         },
         ack,
@@ -1981,7 +1989,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     });
     expect(resumes().map((c) => c.body)).toEqual([
       {
-        runId: 'synthetic-run',
+        runId: QUESTION_RUN,
         owner: 'owner',
         actor: 'U1',
         toolCallId: 'tool-1',
@@ -2035,7 +2043,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     responses.set('/agents/thread', () =>
       clicker() === 'U1'
         ? Response.json({
-            runId: 'synthetic-run',
+            runId: QUESTION_RUN,
             owner: 'owner',
             autoReplies: false,
             requester: true,
@@ -2057,7 +2065,9 @@ describe('native startup command routing at the Socket Mode call site', () => {
           text: 'Post this summary to #incidents?',
           blocks: [{ type: 'actions', block_id: 'call-1', elements: [] }],
         },
-        actions: [{ action_id: `${QUESTION_ACTION}:0`, block_id: 'call-1', value: 'Post' }],
+        actions: [
+          { action_id: `${QUESTION_ACTION}:0`, block_id: 'call-1', value: `${QUESTION_RUN}:Post` },
+        ],
       });
     await click('U2');
     expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
@@ -2071,6 +2081,49 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await click('U1');
     expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
       expect.objectContaining({ actor: 'U1', toolCallId: 'call-1', answer: 'Post', via: 'button' }),
+    ]);
+  });
+
+  it('answers no question of another run, even with the same tool-call ID', async () => {
+    const { interact, calls, responses, update, postEphemeral } = await setup();
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: QUESTION_RUN,
+        owner: 'owner',
+        autoReplies: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'call-1',
+      }),
+    );
+    responses.set('/agents/resume', () => Response.json({ ok: true }));
+    const click = (value: string) =>
+      interact({
+        type: 'block_actions',
+        team: { id: 'T1' },
+        user: { id: 'U1' },
+        channel: { id: 'C1' },
+        container: { message_ts: '1792940000.000002', thread_ts: '1792940000.000001' },
+        message: {
+          thread_ts: '1792940000.000001',
+          text: 'Run this call?',
+          blocks: [{ type: 'actions', block_id: 'call-1', elements: [] }],
+        },
+        actions: [{ action_id: `${QUESTION_ACTION}:0`, block_id: 'call-1', value }],
+      });
+    // The card of an earlier run, one from before the buttons carried their run, and a cut one.
+    const earlier = QUESTION_RUN.replace(/1$/, '2');
+    for (const value of [`${earlier}:Run`, 'Run', `${QUESTION_RUN}:`]) await click(value);
+    expect(calls.filter((c) => c.path === '/agents/resume')).toEqual([]);
+    expect(update).not.toHaveBeenCalled();
+    expect(postEphemeral).toHaveBeenCalledTimes(3);
+    expect(postEphemeral).toHaveBeenLastCalledWith(
+      expect.objectContaining({ user: 'U1', text: expect.stringMatching(/no longer work/) }),
+    );
+    // The open question is still answered by its own card.
+    await click(`${QUESTION_RUN}:Run`);
+    expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
+      expect.objectContaining({ runId: QUESTION_RUN, toolCallId: 'call-1', answer: 'Run' }),
     ]);
   });
 
@@ -2925,12 +2978,16 @@ describe('presentation of a resumed segment', () => {
     });
     const presented = () => t.calls.filter((c) => c.path === '/agents/present');
     // The first segment: a mention, presented up to its held cleanup.
+    for (const path of ['/agents/start', '/agents/followup'])
+      t.responses.set(path, () =>
+        Response.json({ runId: QUESTION_RUN, owner: 'U1', autoReplies: true, requester: true }),
+      );
     await t.send('<@UBOT> hello', { thread_ts: root });
     await vi.waitFor(() => expect(remove).toHaveBeenCalled());
     expect(presented()).toHaveLength(1);
     t.responses.set('/agents/thread', () =>
       Response.json({
-        runId: 'synthetic-run',
+        runId: QUESTION_RUN,
         owner: 'U1',
         autoReplies: false,
         requester: true,
@@ -2976,7 +3033,12 @@ describe('presentation of a resumed segment', () => {
         ],
       },
       actions: [
-        { type: 'button', action_id: `${QUESTION_ACTION}:1`, block_id: 'tool-1', value: 'PL' },
+        {
+          type: 'button',
+          action_id: `${QUESTION_ACTION}:1`,
+          block_id: 'tool-1',
+          value: `${QUESTION_RUN}:PL`,
+        },
       ],
     });
     expect(t.calls.filter((c) => c.path === '/agents/resume')).toHaveLength(1);

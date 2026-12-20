@@ -503,7 +503,7 @@ describe('native presentation', () => {
     expect(send.mock.calls[0]![0]).toMatchObject({
       runId,
       text: 'Which?',
-      choices: { toolCallId: 'call-1', options: ['DE', 'All markets'] },
+      choices: { runId, toolCallId: 'call-1', options: ['DE', 'All markets'] },
     });
     // Changed settings: a continue would be refused, so the user never waits
     // on the question; the failure notice asks for a fresh request.
@@ -522,6 +522,26 @@ describe('native presentation', () => {
       `native failure notice run_id=${runId}; question withdrawn reason=execution_policy_changed_start_fresh`,
     );
   });
+
+  it.each(['slack_cross_post', 'mcp_call'])(
+    'posts the approval card of %s whole, and without buttons if Slack would cut it',
+    async (tool) => {
+      const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+      for (const length of [SLACK_MARKDOWN_CHARS, SLACK_MARKDOWN_CHARS + 1]) {
+        const question = 'x'.repeat(length);
+        const f = fixture({
+          active: false,
+          suspended: { question, toolCallId: 'call-1', options: ['Run', 'Cancel'], tool },
+        });
+        await f.service.present(runId, 'UOWNER', owner, send);
+      }
+      const [whole, cut] = send.mock.calls.map(([sent]) => sent);
+      expect(whole!.text).toHaveLength(SLACK_MARKDOWN_CHARS);
+      expect(whole!.choices).toEqual({ runId, toolCallId: 'call-1', options: ['Run', 'Cancel'] });
+      expect(cut!.text.length).toBeLessThan(SLACK_MARKDOWN_CHARS);
+      expect(cut!.choices).toBeUndefined();
+    },
+  );
 
   it('posts a cross-post card whole and cuts only other long questions to a preview', async () => {
     const card = `**Post this in <#C0123456789>?**\n${'A line of the summary.\n'.repeat(200)}Press *Post*.`;

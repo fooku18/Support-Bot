@@ -1247,6 +1247,15 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       (current.channel.crossPost || 'answer' in input)
         ? options.crossPosts
         : undefined;
+    // `mcp_call` where an expensive call can be approved: a person's own
+    // request. Every other run keeps the plain refusal. It suspends, so it is a
+    // direct tool; the searchable one gives way to it.
+    const approvableMcp =
+      requesterTurn && /^[UW][A-Z0-9]+$/.test(r.accepted.userId) && (binding || 'answer' in input)
+        ? options.mcp
+        : undefined;
+    const searchable = reads(false);
+    if (approvableMcp) delete (searchable as Record<string, unknown>).mcp_call;
     const channelChange = (
       manage: (body: Record<string, unknown>) => Promise<Record<string, unknown>>,
     ) => ({
@@ -1338,7 +1347,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               ? { webSearch: { authorize: () => guard('gitlab') } }
               : {}),
       instructions,
-      tools: reads(false),
+      tools: searchable,
       webAccess: () => webAccess,
       unavailableTools: mention ? [] : (binding?.unavailable ?? []).map((u) => u.tool),
       direct: {
@@ -1430,6 +1439,14 @@ export function createNativeAgentService(options: NativeAgentOptions) {
               }),
             }
           : {}),
+        ...approvableMcp?.approvable(cfg, r.accepted, r.mcp_pins ?? [], signal.signal, guard, {
+          resuming: question?.tool === 'mcp_call',
+          runId: r.run_id,
+          requester: r.accepted.userId,
+          db: options.pool,
+          ...clicked,
+          log: (line) => options.log.info(line),
+        }),
       },
       codeMode,
       coding,

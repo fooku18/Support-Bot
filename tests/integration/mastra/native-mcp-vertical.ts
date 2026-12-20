@@ -12,6 +12,7 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { nativeMcpBinding } from '../../../apps/agent/src/application/bindings/mcp.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
+import { fakeApprovalDb } from '../../../apps/agent/test/mcp-approval-db.js';
 import { testSelection } from '../../../apps/agent/test/model-fixture.js';
 import {
   MCP_PATH,
@@ -303,6 +304,71 @@ await check('daily limits count every call and refuse the ones above them', asyn
   // The limits left the server's revision alone, so `query` kept working.
   assert.equal((await detail()).server.configRevision, server.configRevision);
 });
+
+await check(
+  'an approved expensive call runs once, counts, and may take over 20 seconds',
+  async () => {
+    const tool = 'execute_query';
+    const { rows, db: approvals } = fakeApprovalDb();
+    const { signal } = new AbortController();
+    const config = await configuration();
+    const pins = await binding.accept(config, channel, signal);
+    /** One execution of the tool by the agent: the model's call, or the click that resumes it. */
+    async function execute(toolCallId: string, answer?: string) {
+      const questions: string[] = [];
+      const { mcp_call } = binding.approvable(config, channel, pins, signal, async () => {}, {
+        resuming: answer !== undefined,
+        runId: 'run',
+        requester: ACTOR,
+        db: approvals,
+        ...(answer ? { clicked: { toolCallId, answer } } : {}),
+        log: () => {},
+      });
+      const result = (await mcp_call!.execute!(
+        { server: 'warehouse', tool, arguments: { query: 'SELECT * FROM large_table' } },
+        {
+          agent: {
+            toolCallId,
+            resumeData: answer,
+            suspend: async (payload: { question: string }) => void questions.push(payload.question),
+          },
+        } as never,
+      )) as { result?: { ok: boolean; output: string }; error?: string } | undefined;
+      return { result, questions };
+    }
+    const counted = async () =>
+      (await db.mcpLimits.view(TEAM, id, CHANNEL)).tools.find((t) => t.tool === tool)?.calls ?? 0;
+    const left = 86_400_000 - (Date.now() % 86_400_000);
+    if (left < 45_000) await sleep(left);
+    const before = await counted();
+    const sent = (await toolCalls()).length;
+
+    const asked = await execute('call-1');
+    assert.equal(asked.questions.length, 1);
+    assert.match(asked.questions[0]!, /SELECT \* FROM large_table[^]*\*Run\*/);
+    assert.equal(await counted(), before, 'the question was given back');
+    await dummy({ set: { callDelayMs: 25_000 } });
+    const started = Date.now();
+    const { result } = await execute('call-1', 'Run');
+    await dummy({ set: { callDelayMs: 0 } });
+    assert(result?.result?.ok, JSON.stringify(result));
+    assert(Date.now() - started >= 25_000);
+    assert.match((await execute('call-1', 'Run')).result!.error!, /already ran once/);
+    assert.deepEqual(
+      (await toolCalls()).slice(sent).map((entry) => entry.confirmed),
+      [false, true],
+    );
+    assert.equal(await counted(), before + 1);
+
+    // A limit that is reached between the card and the click.
+    await execute('call-2');
+    await db.mcpLimits.set(ACTOR, TEAM, id, CHANNEL, tool, before + 1);
+    assert.match((await execute('call-2', 'Run')).result!.error!, /not run: The daily limit/);
+    await db.mcpLimits.set(ACTOR, TEAM, id, CHANNEL, tool, null);
+    assert.equal(rows.get('run/call-2')!.failure, 'limit_channel');
+    assert.equal((await toolCalls()).length, sent + 3);
+  },
+);
 
 await check('only the two configured URLs were requested', async () => {
   const paths = [...new Set((await dummy()).map((entry) => entry.path))].sort();

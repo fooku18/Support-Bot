@@ -47,9 +47,40 @@ Some servers protect an expensive call with a plain argument: the first call ans
 - The runtime refuses every call that contains the argument, also when the tool's schema does not list it: in direct calls, [Code Mode](code-mode.md), Studio, and webhook and scheduled runs.
 - The reviewed schema includes the property, so a Custom tool whose `confirmed` property changes needs a new review.
 
-The assistant cannot ask for the confirmation yet, so a call that needs it does not run.
+In a person's own request in Slack, the assistant then [asks that person](#approve-an-expensive-call). Everywhere else the call does not run.
 
 Code Mode never runs a query tool: one with a `confirmed` property, or one that Custom offers although its name is blocked. The assistant calls these directly. A server's other tools work in Code Mode.
+
+## Approve an expensive call
+
+When a tool answers `{"error": "confirmation_required"}`, it ran nothing. The assistant posts a card in the thread with the server, the tool, what the server said about the cost, and every argument, and the buttons **Run** and **Cancel**. There is no setting and no threshold: the server decides which calls are expensive.
+
+- **When the card appears.** Only for a tool selected in **Custom** whose `confirmed` property is a boolean, and only in a person's own request. In Auto, Code Mode, Studio, webhook, scheduled and follow-up runs, and for a request by another bot, the assistant only sees the server's answer, and the call does not run.
+- **Who decides.** Only the requester, with the **Run** button of this card. A typed reply, also `Run` or `continue Run`, declines the call, as **Cancel** does. Another person's click, a second click and a click on the card of an earlier request run nothing. Each button carries the ID of its run, because two requests in a thread can use the same ID for their calls.
+- **What the card shows.** Preformatted text, so Markdown, mentions and backticks in a query appear as they are. A query is shown as text, all other arguments as JSON; an argument with invisible or reordering characters is shown as JSON with those characters escaped. The server's figures are marked as an estimate. A card holds about 8,000 characters. A longer call is refused, never cut, and the assistant is told to write a shorter query.
+- **What runs.** Exactly the stored call, once, with `confirmed: true` added by the runtime. Before it is sent, the request's authorization, the channel's assignment, the server's connection and permissions, and its tools are checked again. If any of them changed since the card, nothing is sent and the assistant says so. The requester can ask again.
+- **Limits.** The approved call counts toward the [daily call limits](#daily-call-limits) like any other. If a limit is reached by then, the call is not sent and not retried.
+- **Time.** An approved call may take 50 seconds, any other 20. The agent waits 90 seconds for it, or 60 for another one, because the runtime may need up to 35 seconds for its checks around the call.
+
+The agent stores each card in `native_agents.mcp_approvals`, keyed by its run and tool call, before it asks. The stored call never changes, and the runtime never deletes a row. The row also holds the arguments, so treat a copy of the database accordingly.
+
+| Outcome     | Meaning                                                                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepared`  | The card waits for the requester.                                                                                                         |
+| `claimed`   | The call was about to be sent. A crash here is never retried: the server may or may not have run it.                                      |
+| `completed` | The server answered, with a result or with an error of the tool.                                                                          |
+| `failed`    | The call did not run. `failure` says why, such as `declined`, `server_unassigned`, `server_changed` or `limit_channel`.                   |
+| `uncertain` | The call was sent, but no usable answer came back. The assistant says that the outcome is unknown. The call is never repeated on its own. |
+
+Each step writes one line without arguments or results:
+
+```text
+mcp_approval outcome=completed run_id=… tool_call_id=… server=warehouse tool=execute_query requester=U0123456789
+```
+
+The outcomes are `refused` (too long for a card), `prepared`, `declined`, `failed`, `completed`, `uncertain`, and `unsettled` if the call ran but its outcome could not be stored; the row then stays `claimed`. A `reason` follows where one applies.
+
+After a rollback to an image without this feature, the table stays and nothing reads it. A card that still waits does nothing when pressed, and the thread takes new requests. Buttons posted by the newer image carry the run ID, which the older image reads as part of the answer: **Post** on a cross-post card then declines, and an answer to an ordinary question arrives with the ID in front of it. After an upgrade, buttons posted by the older image no longer work; the person who presses one is told so and can answer an ordinary question by typing.
 
 ## Daily call limits
 

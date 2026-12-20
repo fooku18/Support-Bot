@@ -18,7 +18,8 @@ stays silent. The requester gets a thread reply while the current run is
 still working (`task_busy`, naming the mention that adds to the run and
 `stop`), for a reply with files while a posted question is open
 (`thread_requires_explicit_control`; a text reply answers the question), at
-capacity and during an update or shutdown. While a plan or a cross-post card
+capacity and during an update or shutdown. While a plan, a cross-post card or the
+[card of an expensive MCP call](mcp.md#approve-an-expensive-call)
 awaits the requester, a reply that @-mentions another user or a user group and
 not the bot is left alone: it is not taken as the answer and gets no notice
 (`question reply skipped reason=addressed_elsewhere`). Quoted lines do not

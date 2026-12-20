@@ -61,7 +61,8 @@ an unjoined channel without the scope is refused with these instructions.
 3. The requester presses **Post**. The message goes out once, as a new
    top-level message in the destination, and the assistant replies in the
    thread with a link to it. **Cancel**, a typed reply (also `continue Post`)
-   or another person's click posts nothing.
+   or another person's click posts nothing, and neither does the card of an
+   earlier request in the thread: each button carries the ID of its run.
 
 `@Support Agent help` names the feature in a channel where it is on.
 

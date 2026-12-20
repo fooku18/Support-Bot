@@ -157,6 +157,9 @@ export function partitionDiscovery(
  * which has no bound of its own. The agent's deadline for a call counts on it.
  */
 const CALL_LOOKUP_MS = 20_000;
+const CALL_MS = 20_000;
+/** An expensive call that a person approved. Below the 60 s of a response and of an idle tunnel. */
+const CONFIRMED_CALL_MS = 50_000;
 
 /** State is owned by an immutable admin revision. Invalidation destroys its transport locally. */
 export class McpRuntime {
@@ -448,6 +451,10 @@ export class McpRuntime {
         refused: 'reserved_argument',
         output: `The argument "${RESERVED_MCP_ARGUMENT}" is reserved: the assistant cannot confirm a call itself`,
       };
+    // The requester's approval travels apart from the arguments, and only to a tool that can ask for it.
+    const confirmed = b.confirmed !== undefined;
+    if (confirmed && (b.confirmed !== true || b.codeMode || !value.live.confirmable.has(tool.name)))
+      return { ...refused, refused: 'confirmation', output: 'This MCP call cannot be confirmed' };
     if (b.codeMode && value.live.directOnly.has(tool.name))
       return {
         ...refused,
@@ -491,13 +498,15 @@ export class McpRuntime {
       await release();
       return abandoned;
     }
-    const result = await value.live.session.callTool(tool.name, args, {
-      timeoutMs: 20000,
-      maxOutputBytes: 48000,
-      signal,
-    });
+    const result = await value.live.session.callTool(
+      tool.name,
+      confirmed ? { ...args, [RESERVED_MCP_ARGUMENT]: true } : args,
+      { timeoutMs: confirmed ? CONFIRMED_CALL_MS : CALL_MS, maxOutputBytes: 48000, signal },
+    );
+    const confirmation = value.live.confirmable.has(tool.name) && confirmationRequired(result);
+    if (!confirmation) return result;
     // Awaited, so that a confirmed repeat finds the call given back.
-    if (value.live.confirmable.has(tool.name) && confirmationRequired(result)) await release();
-    return result;
+    await release();
+    return { ...result, confirmation };
   }
 }

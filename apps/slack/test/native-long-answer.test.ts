@@ -207,6 +207,22 @@ describe('long answer delivery in the Slack adapter', () => {
     });
   });
 
+  it('posts question buttons only for the run that asks', async () => {
+    const { deliver, postMessage } = await setup();
+    const runId = '0b6f4c1e-8d2a-4c39-9b8e-2f7d1a5c3e90';
+    const question = (run?: string) =>
+      deliver({
+        runId,
+        answerFile: undefined,
+        choices: { ...(run && { runId: run }), toolCallId: 'call-1', options: ['Run'] },
+      });
+    for (const other of [undefined, 'not-a-run', runId.replace(/0$/, '1')])
+      expect((await question(other)).status).toBe(503);
+    expect(postMessage).not.toHaveBeenCalled();
+    expect((await question(runId)).status).toBe(200);
+    expect(JSON.stringify(postMessage.mock.calls[0])).toContain(`${runId}:Run`);
+  });
+
   it('leaves Create MR out when the requester got only the preview', async () => {
     const { deliver, postMessage } = await setup({
       complete: async () => {

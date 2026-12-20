@@ -166,7 +166,7 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 ### Answer the bot's follow-up question
 
 - **Ask.** The bot asked me a question. Resume a paused request or find out why my reply was ignored.
-- **Variants.** A plain reply from the requester, an offered answer button, and the explicit `continue <answer>` command. A plain reply to a pending plan or cross-post card that @-mentions someone else and not the bot, outside a quoted line, is left alone ([thread replies](thread-replies.md)).
+- **Variants.** A plain reply from the requester, an offered answer button, and the explicit `continue <answer>` command. A plain reply to a pending plan, cross-post card or [MCP approval card](mcp.md#approve-an-expensive-call) that @-mentions someone else and not the bot, outside a quoted line, is left alone ([thread replies](thread-replies.md)).
 - **Entry point.** Reply in the original thread while the question is open. The requester can reply without a mention or click an offered answer. Use `@Support Agent continue <answer>` for the explicit control.
 - **Source of truth.** [Question and continuation behavior](agent-progress.md).
 - **Prerequisites.** The original thread has a pending question. Plain replies and buttons use the original requester. The explicit control checks the sender's current authorization. T4 uses the [stub suite prerequisites](testing.md#t4).
@@ -451,7 +451,21 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
   **Live acceptance.** No gateway scenario covers a query tool. The gateway suite covers the tools that existed before.
 
 - **Observable success.** A ticked query tool answers a direct question in an assigned channel; a script that calls it gets an error, and the server never receives `confirmed`.
-- **Boundaries.** The app cannot tell whether a server really refuses writes. The assistant does not ask the requester to confirm an expensive call yet.
+- **Boundaries.** The app cannot tell whether a server really refuses writes.
+
+### Approve an expensive MCP call
+
+- **Ask.** Ask a question whose query the MCP server calls expensive, see what it would cost, and decide whether it runs.
+- **Variants.** **Run**, **Cancel**, a typed reply, another person's click, a second click, a click on an earlier request's card; two expensive calls in one answer; a query with backticks, Markdown, mentions or invisible characters; a query too long for the card; a server removed or changed, or a daily limit reached, between the card and the click; a call that is interrupted or answers too late; Auto, Code Mode, Studio, webhook, scheduled and follow-up runs, which never ask.
+- **Entry point.** Mention the assistant in a channel with the MCP server. The card appears when the tool answers `confirmation_required`.
+- **Source of truth.** [Approve an expensive call](mcp.md#approve-an-expensive-call).
+- **Prerequisites.** Remote MCP servers switched on, and a server whose query tool has a boolean `confirmed` argument, is selected in **Custom** and is assigned to the channel.
+- **Checks.** T1 `npm test --workspace @support-agent/agent -- test/application/mcp-approval.test.ts test/integrations/mcp-runtime.test.ts` covers the card's text, every outcome of a click, the changes between card and click, the plain refusal of the other runs, and that the runtime takes the confirmation only apart from the arguments and only for such a tool. T1 `npm test --workspace @support-agent/slack -- test/native-channel-commands.test.ts test/slackclient.test.ts` covers the run ID on every question button, an earlier run's card with the same tool-call ID, and another person's click. T3 `application` (`mcp-approval-*`) suspends and resumes real runs on PostgreSQL, also in a new process, with two runs in one thread and two calls in one step. T3 `tools` runs an approved call of 25 seconds through the built runtime image and the MCP proxy.
+
+  **Live acceptance.** No stub or gateway scenario presses the card's buttons yet.
+
+- **Observable success.** After **Run**, the server receives the query once with `confirmed`, and the assistant answers with its result; `native_agents.mcp_approvals` has the outcome `completed`.
+- **Boundaries.** The figures are the server's estimate. The app sets no cost limit of its own and cannot stop a query that the server has started. [Rules](mcp.md#approve-an-expensive-call)
 
 ### Limit how often an MCP tool is called per day
 

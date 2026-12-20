@@ -61,6 +61,7 @@ import {
   postEphemeral,
   addReaction,
   markQuestionAnswered,
+  questionButton,
   QUESTION_ACTION,
   FEEDBACK_ACTION,
   CREATE_CHANGE_ACTION,
@@ -383,6 +384,8 @@ class PlanReplyRefusal extends Error {
 }
 
 const RUN_ID = /^[a-f0-9-]{36}$/;
+const OLD_QUESTION =
+  'These buttons no longer work. If a question is still open, answer it in this thread, or ask again.';
 
 type AcceptedRequest = Extract<ReturnType<typeof decideMention>, { kind: 'accept' }>['request'];
 
@@ -396,8 +399,8 @@ type ThreadState = {
   requester: boolean;
   requesterId: string;
   question?: string;
-  /** The pending question's tool, when it names one: a plan or a cross-post card. */
-  questionTool?: 'propose_plan' | 'slack_cross_post';
+  /** The pending question's tool, when it names one: a plan or an approval card. */
+  questionTool?: 'propose_plan' | 'slack_cross_post' | 'mcp_call';
   /** The message is a comment digest command (`CODING_MR_DIGESTS=on`). */
   digestCommand?: boolean;
 };
@@ -1179,7 +1182,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
             (!RUN_ID.test(String(body.createChangeRunId)) ||
               body.runId !== body.createChangeRunId)) ||
           (body.feedbackRunId !== undefined && !RUN_ID.test(String(body.feedbackRunId))) ||
-          (body.runId !== undefined && !RUN_ID.test(String(body.runId)))
+          (body.runId !== undefined && !RUN_ID.test(String(body.runId))) ||
+          // A question's buttons answer only the run that asks it.
+          (body.choices !== undefined &&
+            (!RUN_ID.test(String(body.choices.runId)) || body.runId !== body.choices.runId))
         )
           throw new Error('delivery identity refused');
         const { installation } = await authority({ ...identity, userId: body.requesterUserId });
@@ -2013,17 +2019,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const ts = b.container?.message_ts;
     const rootTs = b.container?.thread_ts ?? b.message?.thread_ts;
     const user = b.user?.id;
-    const answer = action.value;
+    const value = action.value;
     if (
       b.team?.id !== installation.identity.teamId ||
       !channel ||
       !ts ||
       !rootTs ||
       !user ||
-      !answer ||
+      !value ||
       !action.block_id
     )
       return true;
+    const button = questionButton(value);
+    const answer = button?.answer ?? value;
     const event: MentionEvent = {
       type: 'app_mention',
       user,
@@ -2049,9 +2057,21 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
         }).catch(() => log.warn('question owner notice unconfirmed'));
       return true;
     }
-    const key = `${current.runId}:${action.block_id}`;
-    if (!current.requester || current.question !== action.block_id || answering.has(key))
+    if (!current.requester) return true;
+    // The card of another run answers nothing here, even with the same tool-call
+    // ID, and neither does a card from before the buttons carried their run.
+    if (button?.runId !== current.runId) {
+      log.info(`question click ignored reason=other_run message_ts=${ts}`);
+      await postEphemeral(installation.slack, {
+        channel,
+        user,
+        thread_ts: rootTs,
+        text: OLD_QUESTION,
+      }).catch(() => log.warn('old question notice unconfirmed'));
       return true;
+    }
+    const key = `${current.runId}:${action.block_id}`;
+    if (current.question !== action.block_id || answering.has(key)) return true;
     answering.add(key);
     void markQuestionAnswered(installation.slack, {
       channel,
@@ -2385,7 +2405,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           // The suspended tool decides what answers it, so it is read first.
           const inspected = (await adapter.inspect(who)) as {
             actions?: Array<{ action: string }>;
-            suspended?: { toolCallId: string; tool?: 'propose_plan' | 'slack_cross_post' };
+            suspended?: { toolCallId: string; tool?: ThreadState['questionTool'] };
           };
           // A failed or cancelled run can retain its suspended snapshot. A live
           // question still takes precedence while its Slack notice is in flight.

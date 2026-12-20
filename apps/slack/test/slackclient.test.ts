@@ -147,6 +147,7 @@ describe('answer footer', () => {
   });
 
   it('posts question choices as buttons below the question, outside text and context', async () => {
+    const RUN = '0a1b2c3d-0000-4000-8000-000000000001';
     const post = vi.fn(async () => ({ ok: true, message: { ts: '1.000004' } }));
     const webClient = { chat: { postMessage: post } } as unknown as WebClient;
     await postMessage(
@@ -155,7 +156,7 @@ describe('answer footer', () => {
         channel: 'CTEST',
         thread_ts: '1.000004',
         text: 'Which market?',
-        choices: { toolCallId: 'call-1', options: ['DE', 'All markets'] },
+        choices: { runId: RUN, toolCallId: 'call-1', options: ['DE', 'All markets'] },
         delivery: { operationId: 'out-1-question', revision: 1, answer: true },
       },
     );
@@ -171,13 +172,13 @@ describe('answer footer', () => {
             type: 'button',
             action_id: `${QUESTION_ACTION}:0`,
             text: { type: 'plain_text', text: 'DE' },
-            value: 'DE',
+            value: `${RUN}:DE`,
           },
           {
             type: 'button',
             action_id: `${QUESTION_ACTION}:1`,
             text: { type: 'plain_text', text: 'All markets' },
-            value: 'All markets',
+            value: `${RUN}:All markets`,
           },
         ],
       },

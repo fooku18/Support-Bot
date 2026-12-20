@@ -109,6 +109,7 @@ if (phase === 'provision') {
         'followups',
         'forks',
         'gitlab_mentions',
+        'mcp_approvals',
         'merge_requests',
         'publications',
         'requests',

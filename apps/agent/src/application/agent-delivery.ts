@@ -127,10 +127,13 @@ function interruptionNotice(
   );
 }
 
+/** The cards that show exactly what the requester approves with a button. */
+const APPROVAL_CARDS: readonly unknown[] = ['slack_cross_post', 'mcp_call'];
+
 /**
- * A question's notice. A cross-post card is posted whole: its text is the
- * exact message the requester approves (at most 2,000 characters plus the
- * card's own lines), never a cut preview.
+ * A question's notice. An approval card is posted whole, never as a cut
+ * preview: the tools keep theirs below Slack's limit (a cross-post message has
+ * at most 2,000 characters, an MCP call's card 8,000).
  */
 function questionText(
   question: NonNullable<Inspection['suspended']>,
@@ -140,19 +143,22 @@ function questionText(
     question.question,
     ...(choices ? [] : (question.options ?? []).map((o) => `• ${o}`)),
   ].join('\n');
-  return question.tool === 'slack_cross_post' && text.length <= SLACK_MARKDOWN_CHARS
+  return APPROVAL_CARDS.includes(question.tool) && text.length <= SLACK_MARKDOWN_CHARS
     ? text
     : answerPreview(text);
 }
 
-function buttonChoices(question: NonNullable<Inspection['suspended']>) {
+/** The question's buttons, bound to its run. An approval card that would be cut gets none. */
+function buttonChoices(runId: string, question: NonNullable<Inspection['suspended']>) {
+  if (APPROVAL_CARDS.includes(question.tool) && question.question.length > SLACK_MARKDOWN_CHARS)
+    return undefined;
   const options = question.options ?? [];
   return !question.multiSelect &&
     question.toolCallId.length <= 255 &&
     options.length > 0 &&
     options.length <= 25 &&
     options.every((o) => o.length <= 75)
-    ? { toolCallId: question.toolCallId, options }
+    ? { runId, toolCallId: question.toolCallId, options }
     : undefined;
 }
 
@@ -429,7 +435,7 @@ export function createNativeAgentDelivery(
           const asked = cancelled || withdrawn || cut ? undefined : inspected.suspended;
           const current = asked ? await policyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
-          const choices = question && buttonChoices(question);
+          const choices = question && buttonChoices(runId, question);
           // A stopped mention run replies once on GitLab, naming each
           // publication of the run with a confirmed one's commit link.
           const mention = cancelled && !!r.accepted.mention;
