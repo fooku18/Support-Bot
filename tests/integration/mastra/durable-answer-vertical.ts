@@ -216,7 +216,9 @@ function configuration() {
         teamName: 'Synthetic',
         botUserId: 'UBOT',
         botId: 'BBOT',
-        trustedBotSenders: [],
+        trustedBotSenders: phase.startsWith('mcp')
+          ? [{ botId: 'BALERTS', channelIds: ['CDURABLE'] }]
+          : [],
       },
       {
         teamId: 'TOTHER',
@@ -377,12 +379,13 @@ const peer = http.createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
     res.setHeader('content-type', 'application/json');
     const reply = mcpPeer(req.url, bytes);
+    if (req.url === '/mcp' && JSON.parse(bytes).confirmed) await mcpFixture.held;
     if (req.url === '/mcp') {
       await fs.appendFile(
         root + '/mcp-peer-posts.jsonl',
         JSON.stringify({ name: JSON.parse(bytes).name }) + '\n',
       );
-      if (mcpFixture.mode === 'lost') {
+      if (mcpFixture.mode === 'lost' || (mcpFixture.lose && JSON.parse(bytes).confirmed)) {
         res.destroy();
         return;
       }
@@ -1530,6 +1533,7 @@ try {
       startAndWait,
       adapter,
       slackBytes,
+      send: nativeAgentSender(slack),
     });
   } else if (phase.startsWith('discovery')) {
     await discoveryScenario({
@@ -2603,6 +2607,7 @@ try {
           'followups',
           'forks',
           'gitlab_mentions',
+          'mcp_approvals',
           'merge_requests',
           'publications',
           'requests',

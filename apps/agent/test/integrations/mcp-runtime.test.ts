@@ -592,6 +592,67 @@ it('gives back only the reservation of a call that asked for a confirmation', as
   expect(f.counts.seen).toHaveLength(13);
 });
 
+it('confirms a call only by the field of its own, and only for a tool that can ask for it', async () => {
+  const f = await limitedFixture(() => text('42'));
+  const sent = () =>
+    f.peer.seen.flatMap((r) => {
+      const body = r.body as { method?: string; params?: { arguments?: unknown } } | undefined;
+      return body?.method === 'tools/call' ? [body.params?.arguments] : [];
+    });
+  for (const [name, more] of [
+    ['plain', { confirmed: true }],
+    ['loose', { confirmed: true }],
+    ['query', { confirmed: 'true' }],
+    ['query', { confirmed: false }],
+    ['query', { confirmed: true, codeMode: true }],
+  ] as const)
+    expect(await f.call(name, more)).toMatchObject({ status: 'not_run', refused: 'confirmation' });
+  // The argument stays reserved, also next to the field.
+  expect(
+    await f.call('query', { confirmed: true, arguments: { sql: 'SELECT 1', confirmed: true } }),
+  ).toMatchObject({ status: 'not_run', refused: 'reserved_argument' });
+  expect(f.counts.seen).toEqual([]);
+
+  expect(await f.call('query', { confirmed: true })).toMatchObject({ output: '42' });
+  expect(await f.call('query')).toMatchObject({ output: '42' });
+  expect(sent()).toEqual([{ sql: 'SELECT 1', confirmed: true }, { sql: 'SELECT 1' }]);
+  // It counts like any other call, and a reached limit refuses it.
+  expect(f.counts.seen.map((entry) => entry.path)).toEqual(['reserve', 'reserve']);
+  f.counts.reserve = async () => ({ refused: 'limit_channel', dailyCalls: 2, ...TODAY });
+  expect(await f.call('query', { confirmed: true })).toMatchObject({
+    status: 'not_run',
+    refused: 'limit_channel',
+  });
+  expect(sent()).toHaveLength(2);
+});
+
+it('hands the question of a tool on only where it counts as one', async () => {
+  const f = await limitedFixture(() => text(CONFIRM));
+  expect(await f.call('query')).toMatchObject({ confirmation: JSON.parse(CONFIRM) });
+  for (const name of ['plain', 'loose'])
+    expect(await f.call(name)).not.toHaveProperty('confirmation');
+});
+
+it('gives an approved call 50 seconds, and any other 20', async () => {
+  const f = await limitedFixture(() => text('42'));
+  const timers = vi.spyOn(globalThis, 'setTimeout');
+  const delays = async (more: object) => {
+    timers.mockClear();
+    await f.call('query', more);
+    return timers.mock.calls.map(([, ms]) => ms);
+  };
+  try {
+    const approved = await delays({ confirmed: true });
+    expect(approved).toContain(50_000);
+    expect(approved).not.toContain(20_000);
+    const other = await delays({});
+    expect(other).toContain(20_000);
+    expect(other).not.toContain(50_000);
+  } finally {
+    timers.mockRestore();
+  }
+});
+
 it('gives nothing back for a tool that Auto offers', async () => {
   const f = await limitedFixture(
     () => text(CONFIRM),

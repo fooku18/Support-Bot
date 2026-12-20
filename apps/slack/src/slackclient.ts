@@ -185,6 +185,8 @@ const BLOCK_REJECTIONS = new Set([
 export const QUESTION_ACTION = 'ask_user_answer';
 
 export interface QuestionChoices {
+  /** The asking run. Tool-call IDs can repeat between the runs of a thread. */
+  runId: string;
   toolCallId: string;
   options: string[];
 }
@@ -197,9 +199,15 @@ function choiceBlock(choices: QuestionChoices) {
       type: 'button',
       action_id: `${QUESTION_ACTION}:${i}`,
       text: { type: 'plain_text', text: option },
-      value: option,
+      value: `${choices.runId}:${option}`,
     })),
   };
+}
+
+/** The run and the answer of a clicked question button; undefined for a button without a run. */
+export function questionButton(value: string) {
+  const [, runId, answer] = /^([a-f0-9-]{36}):(.+)$/s.exec(value) ?? [];
+  return runId && answer ? { runId, answer } : undefined;
 }
 
 export const RESUME_STOP_ACTION = 'resume_stopped_request';

@@ -353,6 +353,30 @@ export const NATIVE_MIGRATIONS: readonly NativeMigration[] = [
           CHECK ((outcome = 'sent') = (slack_ts IS NOT NULL)),
           CHECK ((outcome = 'failed') = (failure IS NOT NULL)))`),
   },
+  {
+    // An expensive MCP call that waits for its requester's approval: one row
+    // per card, keyed by its run and tool call. Arguments are the exact JSON
+    // text that is sent; jsonb would change it. A new table, so the previous
+    // image runs on the migrated store.
+    name: '0018-mcp-approvals',
+    up: (client) =>
+      client.query(`
+        CREATE TABLE native_agents.mcp_approvals (
+          run_id uuid NOT NULL REFERENCES native_agents.requests(run_id),
+          tool_call_id text NOT NULL CHECK (length(tool_call_id) BETWEEN 1 AND 255),
+          requester text NOT NULL,
+          pin jsonb NOT NULL,
+          tool text NOT NULL,
+          arguments text NOT NULL,
+          estimate text NOT NULL,
+          outcome text NOT NULL DEFAULT 'prepared'
+            CHECK (outcome IN ('prepared','claimed','completed','failed','uncertain')),
+          failure text,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (run_id, tool_call_id),
+          CHECK ((outcome = 'failed') = (failure IS NOT NULL)))`),
+  },
 ];
 
 const KNOWN = NATIVE_MIGRATIONS.map((migration) => migration.name);

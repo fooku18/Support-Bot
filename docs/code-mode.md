@@ -190,8 +190,9 @@ a tool with a reserved `confirmed` argument, or one that an administrator
 selected although its name is blocked. Scripts get their own `mcp_call`, which
 marks each request with `codeMode: true`; the script cannot set or clear the
 mark. The CLI runtime refuses a marked request for such a tool and the script
-gets an error that says to call it directly. A server's other tools work in
-scripts.
+gets an error that says to call it directly. Only a direct call can ask the
+requester to [approve an expensive one](mcp.md#approve-an-expensive-call). A
+server's other tools work in scripts.
 
 Clarification (`ask_user`) stays an explicit tool outside the nested read-tool
 catalog. See [runtime ownership](native-answer.md#runtime-ownership) and

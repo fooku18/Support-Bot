@@ -177,12 +177,15 @@ describe('inert durable inspection', () => {
       options: ['Post', 'Cancel'],
       tool: 'slack_cross_post',
     });
+    step.suspendPayload.toolName = 'mcp_call';
+    expect((await readNativeRun(storage, runId)).suspended).toMatchObject({ tool: 'mcp_call' });
     expect(SUSPENDING_TOOLS).toEqual([
       'ask_user',
       'propose_plan',
       'channel_webhooks',
       'channel_schedules',
       'slack_cross_post',
+      'mcp_call',
     ]);
     // Any other suspended tool is not a question.
     step.suspendPayload.toolName = 'exec';
