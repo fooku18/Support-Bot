@@ -349,6 +349,13 @@ export function nativeMcpBinding(
     channel: Channel,
     signal: AbortSignal,
   ): McpRunCalls {
+    /** The server as it is assigned now, or why it is not the one of the pin any more. */
+    async function assigned(pin: McpRunPin) {
+      const server = (await current(true)).find((s) => s.id === pin.id);
+      if (!server) return 'server_unassigned';
+      if (!matches(server, pin)) return 'server_changed';
+      return server.ready ? server : 'server_unavailable';
+    }
     return {
       description: CALL_DESCRIPTION,
       inputSchema: CALL_INPUT,
@@ -357,11 +364,12 @@ export function nativeMcpBinding(
         return { ...sent, confirmation: answer.confirmation, answer: () => modelAnswer(answer) };
       },
       async recheck(pin) {
-        const server = (await current(true)).find((s) => s.id === pin.id);
-        if (!server) return 'server_unassigned';
-        if (!matches(server, pin)) return 'server_changed';
-        if (!server.ready) return 'server_unavailable';
+        const server = await assigned(pin);
+        if (typeof server === 'string') return server;
         const live = await catalog(server, channel, signal).catch(() => null);
+        // Access can end while the catalog is read, so it is checked again after it.
+        const now = await assigned(pin);
+        if (typeof now === 'string') return now;
         if (!live) return 'server_unavailable';
         return live.pin.toolCatalogHash === pin.toolCatalogHash ? null : 'server_changed';
       },

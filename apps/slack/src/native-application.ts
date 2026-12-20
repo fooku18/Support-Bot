@@ -2073,23 +2073,23 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     const key = `${current.runId}:${action.block_id}`;
     if (current.question !== action.block_id || answering.has(key)) return true;
     answering.add(key);
-    void markQuestionAnswered(installation.slack, {
-      channel,
-      ts,
-      message: b.message ?? {},
+    const accepted = await answerQuestion(
+      { ...current, question: action.block_id },
       answer,
-    }).catch(() => log.warn(`question buttons not removed message_ts=${ts}`));
-    if (
-      !(await answerQuestion(
-        { ...current, question: action.block_id },
+      rootTs,
+      event,
+      installation,
+      'button',
+    );
+    // A refused answer changes nothing: the buttons stay and take another click.
+    if (!accepted) answering.delete(key);
+    else
+      void markQuestionAnswered(installation.slack, {
+        channel,
+        ts,
+        message: b.message ?? {},
         answer,
-        rootTs,
-        event,
-        installation,
-        'button',
-      ))
-    )
-      answering.delete(key);
+      }).catch(() => log.warn(`question buttons not removed message_ts=${ts}`));
     return true;
   }
 

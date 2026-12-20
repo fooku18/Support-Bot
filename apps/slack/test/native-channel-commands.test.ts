@@ -1972,14 +1972,14 @@ describe('native startup command routing at the Socket Mode call site', () => {
       );
     const resumes = () => calls.filter((c) => c.path === '/agents/resume');
     thread(true, 'tool-1');
-    let markedBeforeResume = false;
+    let marksAtResume: number | undefined;
     responses.set('/agents/resume', () => {
-      markedBeforeResume = update.mock.calls.length === 1;
+      marksAtResume = update.mock.calls.length;
       return Response.json({ ok: true });
     });
     const ack = vi.fn();
     await click('tool-1', ack);
-    expect(markedBeforeResume).toBe(true);
+    expect(marksAtResume).toBe(0);
     expect(ack).toHaveBeenCalledOnce();
     expect(calls.find((c) => c.path === '/agents/thread')?.body).toMatchObject({
       teamId: 'T1',
@@ -2032,7 +2032,7 @@ describe('native startup command routing at the Socket Mode call site', () => {
     await click('tool-2');
     expect(resumes()).toHaveLength(3);
     expect(postEphemeral).toHaveBeenCalledTimes(3);
-    expect(update).toHaveBeenCalledTimes(3);
+    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it("resumes a cross-post card only on the requester's own Post click, never another person's", async () => {
@@ -2082,6 +2082,68 @@ describe('native startup command routing at the Socket Mode call site', () => {
     expect(calls.filter((c) => c.path === '/agents/resume').map((c) => c.body)).toEqual([
       expect.objectContaining({ actor: 'U1', toolCallId: 'call-1', answer: 'Post', via: 'button' }),
     ]);
+  });
+
+  it('keeps the buttons until an answer is accepted, and takes one click at a time', async () => {
+    const { interact, calls, responses, update, postEphemeral } = await setup();
+    responses.set('/agents/thread', () =>
+      Response.json({
+        runId: QUESTION_RUN,
+        owner: 'owner',
+        autoReplies: false,
+        requester: true,
+        requesterId: 'U1',
+        question: 'call-1',
+      }),
+    );
+    const click = () =>
+      interact({
+        type: 'block_actions',
+        team: { id: 'T1' },
+        user: { id: 'U1' },
+        channel: { id: 'C1' },
+        container: { message_ts: '1792940000.000002', thread_ts: '1792940000.000001' },
+        message: {
+          thread_ts: '1792940000.000001',
+          text: 'Run this call?',
+          blocks: [{ type: 'actions', block_id: 'call-1', elements: [] }],
+        },
+        actions: [
+          {
+            action_id: `${QUESTION_ACTION}:0`,
+            block_id: 'call-1',
+            value: `${QUESTION_RUN}:Run`,
+          },
+        ],
+      });
+    const resumes = () => calls.filter((c) => c.path === '/agents/resume').length;
+    responses.set('/agents/resume', () =>
+      Response.json({ error: 'native_capacity' }, { status: 503 }),
+    );
+    await click();
+    expect(resumes()).toBe(1);
+    expect(postEphemeral).toHaveBeenCalledOnce();
+    expect(update).not.toHaveBeenCalled();
+
+    // The next click works. Another one while its answer is open does nothing.
+    let accept!: () => void;
+    const held = new Promise<void>((resolve) => (accept = resolve));
+    responses.set('/agents/resume', async () => {
+      await held;
+      return Response.json({ ok: true });
+    });
+    const first = click();
+    await vi.waitFor(() => expect(resumes()).toBe(2));
+    await click();
+    expect(resumes()).toBe(2);
+    expect(update).not.toHaveBeenCalled();
+    accept();
+    await first;
+    await click();
+    expect(resumes()).toBe(2);
+    expect(postEphemeral).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledOnce();
+    expect(JSON.stringify(update.mock.calls[0])).toContain('✓ Run');
   });
 
   it('answers no question of another run, even with the same tool-call ID', async () => {

@@ -3,6 +3,7 @@ import contract from '../../fixtures/mcp/n8n-org-chart/contract.json' with { typ
 import { respond } from '../../../apps/model-stub/src/directives.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { setTimeout } from 'node:timers/promises';
 import { mcpCatalogHash } from '../../../apps/agent/src/integrations/mcp/mcp-client.js';
 
 const servers = ['alpha', 'bravo', 'charlie'].map((slug, i) => ({
@@ -37,6 +38,8 @@ export const mcpFixture = {
   confirmed: [] as number[],
   /** Drops the connection of a confirmed call once it arrived. */
   lose: false,
+  /** A confirmed call is answered once this settles. */
+  held: undefined as Promise<void> | undefined,
 };
 const CONFIRMATION = { error: 'confirmation_required', estimated_bytes: 41_000_000_000 };
 export function mcpPeer(url: string, bytes: string) {
@@ -311,7 +314,19 @@ export async function mcpScenario(c: any) {
         assert(card.includes(text), text);
       assert.deepEqual(await records(h.runId), [['prepared', null, '{"limit":7}']]);
       assert.deepEqual(mcpFixture.confirmed, []);
-      const result = await click(h);
+      // The click is answered once the run goes on, not when the call is done: the adapter
+      // removes the buttons then.
+      let release!: () => void;
+      mcpFixture.held = new Promise((resolve) => (release = resolve));
+      const late = setTimeout(10_000, 'late', { ref: false });
+      const resumed = service
+        .resume(h.runId, 'UOWNER', h.owner, h.suspended.toolCallId, 'Run', 'button')
+        .then(() => 'resumed');
+      const first = await Promise.race([resumed, late]);
+      release();
+      mcpFixture.held = undefined;
+      assert.equal(first, 'resumed');
+      const result = await service.result(h.runId, 'UOWNER', h.owner);
       assert.match(result.text, /^Results: .*FACT_7/);
       assert.deepEqual(mcpFixture.confirmed, [7]);
       assert.deepEqual(await records(h.runId), [['completed', null, '{"limit":7}']]);

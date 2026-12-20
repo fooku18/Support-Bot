@@ -11,6 +11,7 @@ import {
   MCP_CARD_CHARS,
   mcpApprovalCard,
 } from '../../src/mastra/tools/mcp-approval.js';
+import { rehash } from '../config-fixture.js';
 import { fakeApprovalDb } from '../mcp-approval-db.js';
 import { testSelection } from '../model-fixture.js';
 
@@ -42,8 +43,8 @@ const CONFIRM = {
 const SQL =
   'SELECT `a`, "*b*", \'<@U0123456789>\'\nFROM `p.d.t` -- ```\n```\nWHERE x < 1 & y > 2 _z_ ~q~ [l](https://example.com)';
 
-function config(servers: Server[]) {
-  const document = compileDocument(1, {
+function config(servers: Server[], granted = true) {
+  let document = compileDocument(1, {
     installations: [
       {
         teamId: 'TTEAM',
@@ -56,6 +57,11 @@ function config(servers: Server[]) {
     channels: [{ ...channel, enabled: true }],
     mcpAssignments: new Map([['TTEAM/CTEST', servers]]),
   });
+  if (!granted) {
+    const [binding] = document.authorizationPolicy.bindings as { roles: string[] }[];
+    binding!.roles = binding!.roles.filter((role) => !role.startsWith('mcp-'));
+    document = rehash(document);
+  }
   return deriveCoordinatorConfig(document, {
     modelPolicy: { defaultKey: 'test', models: [testSelection('test', 'synthetic')] },
     admission: { global: 1, perThread: 1 },
@@ -72,6 +78,9 @@ afterEach(() => {
 async function fixture() {
   const state = {
     servers: [assigned] as Server[],
+    granted: true,
+    /** Runs once while a catalog request is being answered. */
+    duringCatalog: undefined as (() => void) | undefined,
     tools: served(),
     /** Answers one POST; `destroy` drops its connection after the call was received. */
     reply: ((body) => (body.confirmed ? { status: 'completed', output: '42' } : CONFIRM)) as (
@@ -88,7 +97,10 @@ async function fixture() {
       if (req.method === 'GET') {
         const { tools } = state;
         const toolCatalogHash = mcpCatalogHash({ tools, excludedTools: [] });
-        res.end(JSON.stringify({ ...state.servers[0], tools, toolCatalogHash }));
+        const answer = JSON.stringify({ ...state.servers[0], tools, toolCatalogHash });
+        state.duringCatalog?.();
+        state.duringCatalog = undefined;
+        res.end(answer);
         return;
       }
       const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
@@ -106,7 +118,7 @@ async function fixture() {
   const { port } = peer.address() as { port: number };
   const binding = nativeMcpBinding(
     { url: 'http://127.0.0.1:' + port, token: 'synthetic-runtime' },
-    async () => config(state.servers),
+    async () => config(state.servers, state.granted),
   );
   const { signal } = new AbortController();
   const pins = await binding.accept(config(state.servers), channel, signal);
@@ -317,6 +329,42 @@ describe('an expensive MCP call', () => {
       expect(f.confirmed()).toEqual([]);
       expect(f.lines.at(-1)).toContain(`outcome=failed`);
       expect(f.lines.at(-1)).toContain(`reason=${failure}`);
+    },
+  );
+
+  it.each([
+    ['the server is unassigned', 'server_unassigned', (s) => (s.servers = [])],
+    ['`mcp.use` is revoked', 'server_unassigned', (s) => (s.granted = false)],
+    [
+      'the grant changes',
+      'server_changed',
+      (s) => (s.servers = [{ ...assigned, grantGeneration: 4 }]),
+    ],
+    [
+      'the server goes offline',
+      'server_unavailable',
+      (s) => (s.servers = [{ ...assigned, ready: false, detail: 'x' }]),
+    ],
+    [
+      'the run loses its authority',
+      'revoked',
+      (s) =>
+        (s.guard = async () => {
+          throw new Error('authorization_revoked');
+        }),
+    ],
+  ] as [string, string, (state: Awaited<ReturnType<typeof fixture>>['state']) => void][])(
+    'sends nothing if %s while the catalog is checked after the click',
+    async (_name, failure, change) => {
+      const f = await fixture();
+      await f.run();
+      const changed = vi.fn(() => change(f.state));
+      f.state.duringCatalog = changed;
+      if (failure === 'revoked') await expect(f.click()).rejects.toThrow('authorization_revoked');
+      else expect((await f.click()).result!.error).toMatch(/^The call was not run/);
+      expect(changed).toHaveBeenCalledOnce();
+      expect(f.confirmed()).toEqual([]);
+      expect(f.row()).toMatchObject({ outcome: 'failed', failure });
     },
   );
 

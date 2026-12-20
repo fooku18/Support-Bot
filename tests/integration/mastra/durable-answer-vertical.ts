@@ -379,6 +379,7 @@ const peer = http.createServer(async (req, res) => {
     assert.equal(req.headers.authorization, 'Bearer synthetic-runtime');
     res.setHeader('content-type', 'application/json');
     const reply = mcpPeer(req.url, bytes);
+    if (req.url === '/mcp' && JSON.parse(bytes).confirmed) await mcpFixture.held;
     if (req.url === '/mcp') {
       await fs.appendFile(
         root + '/mcp-peer-posts.jsonl',
