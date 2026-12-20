@@ -643,14 +643,18 @@ it.each([
 ])('delivers a running call although the refresh fails with %s', async (reason, controls) =>
   oauthStack(50, async ({ dummy, skip, call, catalog, detail }) => {
     const usual = structuredClone(dummy.controls);
-    dummy.controls.callDelayMs = 800;
+    const release = dummy.holdNextCall();
     const running = call({ query: 'SELECT slow' });
-    await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(1));
-    Object.assign(dummy.controls, usual, controls);
-    skip(61);
-    expect(await catalog()).toMatchObject({ ready: false });
-    expect((await detail()).status).toMatchObject({ ready: false, detail: reason });
-    expect(await call({ query: 'SELECT 1' })).toMatchObject({ refused: 'binding' });
+    try {
+      await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(1));
+      Object.assign(dummy.controls, controls);
+      skip(61);
+      expect(await catalog()).toMatchObject({ ready: false });
+      expect((await detail()).status).toMatchObject({ ready: false, detail: reason });
+      expect(await call({ query: 'SELECT 1' })).toMatchObject({ refused: 'binding' });
+    } finally {
+      release();
+    }
     const result = await running;
     expect(result).toMatchObject({ status: 'completed' });
     expect(result.output).toContain('SELECT slow');
@@ -700,16 +704,27 @@ it('stays ready on a failed renewal while its token is valid', async () =>
   oauthStack(300, async ({ dummy, skip, call, catalog, detail }) => {
     const before = tokenRequests(dummy);
     dummy.controls.failTokens = { count: 2, status: 429, retryAfter: 40 };
+    // The runtime sets its deadline in the same step in which it reads this header.
+    const processed: number[] = [];
+    const get = Headers.prototype.get;
+    vi.spyOn(Headers.prototype, 'get').mockImplementation(function (this: Headers, name) {
+      const value = get.call(this, name);
+      if (name === 'retry-after' && value) processed.push(Date.now());
+      return value;
+    });
     skip(151);
     expect(await catalog()).toMatchObject({ ready: true });
-    await vi.waitFor(() => expect(tokenRequests(dummy)).toBe(before + 1));
-    skip(39);
+    await vi.waitFor(() => expect(processed).toHaveLength(1));
+    skip(38);
     expect(await call({ query: 'SELECT 1' })).toMatchObject({ status: 'completed' });
     expect(tokenRequests(dummy)).toBe(before + 1);
-    // Also past the 40 seconds if the runtime took the first answer only after the skip.
-    skip(45);
+    skip(3);
+    expect(await call({ query: 'SELECT 2' })).toMatchObject({ status: 'completed' });
+    await vi.waitFor(() => expect(processed).toHaveLength(2));
+    expect(processed[1]! - processed[0]!).toBeGreaterThanOrEqual(40_000);
+    expect(tokenRequests(dummy)).toBe(before + 2);
+    skip(20);
     expect(await catalog()).toMatchObject({ ready: true });
-    await vi.waitFor(() => expect(tokenRequests(dummy)).toBe(before + 2));
     expect((await detail()).status).toMatchObject({ ready: true, detail: null });
   }));
 
@@ -734,7 +749,9 @@ it('redacts the secret and the tokens, keeps `confirmed` back and passes refusal
     const basic = sent.find((value) => value.startsWith('Basic '))!.split(' ')[1]!;
     const token = sent.at(-1)!.split(' ')[1]!;
     const { output } = await call({ query: [dummy.clientSecret(), basic, token].join(' ') });
-    expect(output).toContain('"query":"[redacted] [redacted] [redacted]"');
+    // Not `toContain`: its failure would print the credentials.
+    const redacted = String(output).includes('"query":"[redacted] [redacted] [redacted]"');
+    expect(redacted, 'the secret, its Basic value and the token are redacted').toBe(true);
     expect(await call({ query: 'SELECT 1', confirmed: true })).toMatchObject({
       refused: 'reserved_argument',
     });

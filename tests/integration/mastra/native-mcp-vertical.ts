@@ -35,9 +35,13 @@ function dummy(
   return new Promise((resolve, reject) => {
     http
       .request({ socketPath: process.env.OAUTH_MCP_CONTROL, method: 'POST' }, async (res) => {
-        const chunks: Buffer[] = [];
-        for await (const chunk of res) chunks.push(chunk as Buffer);
-        resolve(JSON.parse(Buffer.concat(chunks).toString()));
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of res) chunks.push(chunk as Buffer);
+          resolve(JSON.parse(Buffer.concat(chunks).toString()));
+        } catch (err) {
+          reject(err);
+        }
       })
       .once('error', reject)
       .end(JSON.stringify(body));
@@ -104,6 +108,13 @@ async function bound(): Promise<Query> {
   let found: Query | null = null;
   await until('the server is ready for a run', 10, async () => (found = await bind()) !== null);
   return found!;
+}
+/** Starts a call and notes when it ends. */
+function start(args: Record<string, unknown>) {
+  const call = { result: query(args), endedAt: null as number | null };
+  const end = () => (call.endedAt = Date.now());
+  call.result.then(end, end);
+  return call;
 }
 
 let id: string;
@@ -176,21 +187,23 @@ await check('results and refusals come back, the secret and `confirmed` do not',
 });
 
 await check('parallel calls renew the token once and a call outlives its token', async () => {
-  const before = (await tokenRequests()).length;
+  const issued = await tokenRequests();
   const calls = (await toolCalls()).length;
   await at(17);
   await dummy({ set: { callDelayMs: 17_000 } });
-  const long = query({ query: 'SELECT slow' });
+  const long = start({ query: 'SELECT slow' });
   await until('the long call', 5, async () => (await toolCalls()).length === calls + 1);
   await dummy({ set: { callDelayMs: 0 } });
   const results = await Promise.all(
     Array.from({ length: 6 }, (_, i) => query({ query: `SELECT ${i}` })),
   );
   assert(results.every((result) => result.ok));
-  assert.equal((await tokenRequests()).length, before + 1);
-  const result = await long;
+  assert.equal((await tokenRequests()).length, issued.length + 1);
+  const result = await long.result;
   assert(result.ok && result.output.includes('SELECT slow'));
-  assert(Date.now() > issuedAt + 32_000, 'the call ended before its token expired');
+  const { token, expiresAt } = issued.at(-1)!;
+  assert.equal((await toolCalls())[calls]!.token, token, 'the call used the renewed token');
+  assert(long.endedAt! > expiresAt!, 'the call ended before its token expired');
   return { seconds: Math.round((Date.now() - issuedAt) / 1000) };
 });
 
@@ -221,7 +234,7 @@ await check('a failed refresh takes the server offline but delivers the running 
   const calls = (await toolCalls()).length;
   await at(51);
   await dummy({ set: { callDelayMs: 17_000 } });
-  const long = query({ query: 'SELECT slower' });
+  const long = start({ query: 'SELECT slower' });
   await until('the long call', 5, async () => (await toolCalls()).length === calls + 1);
   await dummy({
     set: { callDelayMs: 0, failToolsList: true, failTokens: { count: 100, status: 503 } },
@@ -229,7 +242,8 @@ await check('a failed refresh takes the server offline but delivers the running 
   await until('the refresh after 60 seconds', 15, async () => (await discover())?.ready === false);
   const { status } = await detail();
   assert.equal(await bind(), null);
-  const result = await long;
+  assert.equal(long.endedAt, null, 'the call ended before the server was seen offline');
+  const result = await long.result;
   assert(result.ok && result.output.includes('SELECT slower'));
   return { detail: status?.detail };
 });

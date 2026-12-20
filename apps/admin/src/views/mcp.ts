@@ -102,16 +102,17 @@ function newChannelsField(on: boolean) {
       that already exist stay as they are.
     </p>`;
 }
-// Not `required`: a browser refuses to send a form whose hidden field is.
+// The kind that is not chosen hides its fields, and a browser does not send a form with an
+// invalid hidden field. So these have no `required`, `minlength` or `type="url"`: the server checks.
 function secretField(label: string, name: 'token' | 'clientSecret') {
   return html`<label
-    >${label}<input type="password" name="${name}" autocomplete="new-password" minlength="16"
+    >${label}<input type="password" name="${name}" autocomplete="new-password"
   /></label>`;
 }
 function clientFields(stored?: { tokenUrl: string; clientId: string }) {
   return html`<label
       >Token URL<input
-        type="url"
+        inputmode="url"
         name="tokenUrl"
         value="${stored?.tokenUrl ?? ''}"
         placeholder="https://example.org/oauth/token" /></label

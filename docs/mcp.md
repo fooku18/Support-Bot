@@ -22,6 +22,7 @@ What the server must offer:
 - A token URL with the same origin as the MCP endpoint: HTTPS on port 443, without a query. The runtime sends the secret only there. It never reads the server's OAuth metadata and follows no redirect.
 - Client authentication by HTTP Basic (`client_secret_basic`). The runtime sends no scope, so the server's default scope applies.
 - A `200` JSON answer of at most 16 KB with `access_token`, `token_type` `Bearer` and `expires_in`, within ten seconds. An answer without `expires_in` is refused. Refresh tokens are ignored.
+- An access token of at least 16 characters. The runtime removes the token from results by its value, and a shorter one could match ordinary text. It refuses an answer with a shorter token.
 
 How the token is used:
 
@@ -60,6 +61,6 @@ The connection form never displays a saved token or client secret. Leave the rep
 
 For API clients, GET the channel’s `/api/installations/:teamId/channels/:channelId/mcp-servers` resource, then PUT the desired `serverIds` with the returned `fingerprint`. Missing or stale fingerprints return 409 without applying the edit. The switch is the boolean `giveToNewChannels` on `POST /api/installations/:teamId/mcp-servers` (off when omitted) and, with `expectedConfigRevision`, on `PATCH …/mcp-servers/:id`. A PATCH of the switch alone does not advance `configRevision`.
 
-To add a server, POST `slug`, `label`, `endpoint` and `token` to `/api/installations/:teamId/mcp-servers`. For client credentials, send `authKind: "client_credentials"` with `tokenUrl`, `clientId` and `clientSecret` instead of `token`. A PATCH of the server takes the same fields except `slug` and `authKind`. No response contains the token or the secret.
+To add a server, POST `slug`, `label`, `endpoint` and `token` to `/api/installations/:teamId/mcp-servers`. For client credentials, send `authKind: "client_credentials"` with `tokenUrl`, `clientId` and `clientSecret` instead of `token`. A PATCH of the server takes the same fields except `slug` and `authKind`, and always needs `expectedConfigRevision`. A new `token` or `clientSecret` also needs `expectedEndpointRevision`, and so do `mode`, `allowed` and `denied`. Read both from GET `/api/installations/:teamId/mcp-servers/:id`, as `configRevision` and `endpointRevision` under `server`. A missing or stale revision returns 409 without applying the edit. No response contains the token or the secret.
 
 See [authorization](authorization.md), [Kubernetes networking](kubernetes-runtime.md) and [instance verification](testing.md#remote-mcp-instance-checks).

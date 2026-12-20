@@ -1,5 +1,6 @@
-import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 export const OAUTH_MCP_HOST = 'mcp-dummy.test';
 /**
@@ -10,12 +11,31 @@ export const OAUTH_MCP_HOST = 'mcp-dummy.test';
  */
 const DUMMY_SUBNET = '192.31.196.0/24';
 
+/** The client sets the dummy's switches first, so it must not start before the socket answers. */
+async function controlAnswers(socketPath) {
+  const end = Date.now() + 30_000;
+  const answers = () =>
+    new Promise((resolve) => {
+      http
+        .get({ socketPath, timeout: 1000 }, (res) => {
+          res.resume();
+          resolve(res.statusCode === 200);
+        })
+        .once('timeout', () => resolve(false))
+        .once('error', () => resolve(false));
+    });
+  while (!(await answers())) {
+    if (Date.now() > end) throw new Error('the OAuth + MCP dummy did not answer in 30 seconds');
+    await sleep(250);
+  }
+}
+
 /**
  * Starts the OAuth + MCP dummy with its own CLI runtime, MCP proxy and client
  * (mastra/native-mcp-vertical.ts). Only the proxy shares a network with the
  * dummy. Returns the client's name; its exit code is the result.
  */
-export function startMcpDummy({
+export async function startMcpDummy({
   root,
   prefix,
   label,
@@ -123,11 +143,8 @@ export function startMcpDummy({
     ],
   });
   docker('network', 'connect', '--alias', 'cli-runtime', name('admin'), name('cli-runtime'));
-  for (const role of ['dummy', 'client', 'mcp-egress', 'cli-runtime']) docker('start', name(role));
+  docker('start', name('dummy'));
+  await controlAnswers(control);
+  for (const role of ['client', 'mcp-egress', 'cli-runtime']) docker('start', name(role));
   return name('client');
-}
-
-/** The client's secret now; the run rotates it once. */
-export function mcpDummySecret(credentialFile) {
-  return JSON.parse(fs.readFileSync(credentialFile, 'utf8')).clientSecret;
 }

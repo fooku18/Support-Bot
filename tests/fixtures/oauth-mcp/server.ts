@@ -44,6 +44,8 @@ export interface OauthMcpLogEntry {
   clientAuth?: 'basic' | 'form';
   /** The number of the token issued, or sent to the MCP endpoint. */
   token?: number;
+  /** When the token issued expires. */
+  expiresAt?: number;
   rpc?: string;
   tool?: string;
   /** The call carried the argument `confirmed`. */
@@ -112,6 +114,7 @@ export function createOauthMcp(
   };
   const log: OauthMcpLogEntry[] = [];
   const tokens: { value: string; expiresAt: number }[] = [];
+  let nextCallHeld: Promise<void> | undefined;
 
   function send(
     res: ServerResponse,
@@ -156,7 +159,8 @@ export function createOauthMcp(
     if (form.has('scope') && form.get('scope') !== SCOPE) return refuse(400, 'invalid_scope');
     const value = secret();
     const { expiresIn } = controls;
-    entry.token = tokens.push({ value, expiresAt: Date.now() + expiresIn * 1000 });
+    entry.expiresAt = Date.now() + expiresIn * 1000;
+    entry.token = tokens.push({ value, expiresAt: entry.expiresAt });
     send(res, 200, {
       access_token: value,
       token_type: 'Bearer',
@@ -202,7 +206,9 @@ export function createOauthMcp(
     const body = await readBody(req);
     const message = body ? JSON.parse(body) : null;
     if (typeof message?.method === 'string') entry.rpc = message.method;
+    let held: Promise<void> | undefined;
     if (message?.method === 'tools/call') {
+      [held, nextCallHeld] = [nextCallHeld, undefined];
       entry.tool = message.params.name;
       entry.confirmed = Object.hasOwn(message.params.arguments ?? {}, 'confirmed');
     }
@@ -228,6 +234,7 @@ export function createOauthMcp(
       return { tools: tools() };
     });
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      await held;
       await delay(callDelayMs);
       const args = params.arguments ?? {};
       const result =
@@ -275,6 +282,12 @@ export function createOauthMcp(
         if (res.headersSent) res.destroy();
         else send(res, 400, { error: 'invalid_request' });
       }
+    },
+    /** Holds the next tool call until the returned function is called. */
+    holdNextCall() {
+      let release = () => {};
+      nextCallHeld = new Promise((resolve) => (release = resolve));
+      return () => release();
     },
     clientSecret: () => clientSecret,
     rotateSecret() {

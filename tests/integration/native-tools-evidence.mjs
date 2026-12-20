@@ -14,6 +14,12 @@ export function credentialForms(value, email = TOOLS_SUITE_EMAIL) {
   ];
 }
 
+/** An OAuth client's secret, and the Basic value its token requests carry. */
+export function oauthClientCredentials(name, { clientId, clientSecret }) {
+  const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+  return { [name]: clientSecret, [`${name}Basic`]: basic };
+}
+
 /**
  * Files under `dir` that contain any form of a credential. Directories and
  * files in `skip` are not read; symbolic links are never followed.

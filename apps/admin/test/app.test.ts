@@ -321,6 +321,22 @@ describe('admin app', () => {
       tokenUrl: 'https://example.invalid/oauth/token',
       clientId: 'example-reader',
     };
+    // Nothing the browser checks, because a hidden invalid field blocks the form silently.
+    const addForm = '/workspaces/T0TEAM1/tools/new?kind=mcp';
+    const [, groups] = /<div class="mcp-bearer([^]*?)name="giveToNewChannels"/.exec(
+      await page(addForm),
+    )!;
+    expect(groups).toContain('name="clientSecret"');
+    expect(groups).not.toMatch(/type="url"|minlength|required|pattern=/);
+    const refusals: [Record<string, string>, string][] = [
+      [{ authKind: 'bearer', token: 'short' }, 'Bearer token must contain at least 16'],
+      [{ authKind: 'client_credentials', clientSecret: 'short' }, 'client secret must contain 16'],
+      [{ authKind: 'client_credentials', clientSecret, tokenUrl: 'x' }, 'token URL must be'],
+    ];
+    for (const [bad, message] of refusals) {
+      await form(root, { ...fields, slug: 'example', ...bad }, cookie);
+      expect(await page(addForm)).toContain(message);
+    }
     // A browser also sends the fields of the kind that is not chosen.
     await form(
       root,

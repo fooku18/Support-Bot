@@ -12,8 +12,13 @@ import {
   type ToolCredentials,
   type UpstreamRecord,
 } from './native-tools-upstream.js';
-// @ts-expect-error operational module is JavaScript
-import { credentialForms, credentialHits, TOOLS_SUITE_EMAIL } from '../native-tools-evidence.mjs';
+import {
+  credentialForms,
+  credentialHits,
+  oauthClientCredentials,
+  TOOLS_SUITE_EMAIL,
+  // @ts-expect-error operational module is JavaScript
+} from '../native-tools-evidence.mjs';
 
 const credentials: ToolCredentials = {
   gitlab: 'gitlab-synthetic-0001',
@@ -118,13 +123,21 @@ describe('native tools suite harness', () => {
       fs.writeFileSync(path.join(dir, 'b.json'), `{"h":"${base64}"}`);
       fs.writeFileSync(path.join(dir, 'c.txt'), `Basic ${basic}`);
       fs.symlinkSync(path.join(dir, 'private/credentials.json'), path.join(dir, 'link.json'));
-      const scan = credentialHits(dir, credentials, [path.join(dir, 'private')]);
-      expect(scan.files).toBe(4);
+      const client = { clientId: 'reader', clientSecret: 'synthetic-client-secret' };
+      const clientBasic = Buffer.from('reader:synthetic-client-secret').toString('base64');
+      fs.writeFileSync(path.join(dir, 'd.log'), `authorization: Basic ${clientBasic}`);
+      const scan = credentialHits(
+        dir,
+        { ...credentials, ...oauthClientCredentials('mcpClient', client) },
+        [path.join(dir, 'private')],
+      );
+      expect(scan.files).toBe(5);
       expect(
         scan.hits.sort((a: { file: string }, b: { file: string }) => a.file.localeCompare(b.file)),
       ).toEqual([
         { file: 'b.json', credential: 'jira' },
         { file: 'c.txt', credential: 'jira' },
+        { file: 'd.log', credential: 'mcpClientBasic' },
         { file: path.join('logs', 'a.log'), credential: 'jira' },
       ]);
     } finally {
