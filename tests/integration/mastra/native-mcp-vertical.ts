@@ -88,15 +88,15 @@ const binding = nativeMcpBinding(
   configuration,
 );
 /** Binds the assigned server as a new agent run does; null while it is not ready. */
-async function bind() {
+async function bind(name = 'execute_query', codeMode = false) {
   const { signal } = new AbortController();
   const config = await configuration();
   const pins = await binding.accept(config, channel, signal);
-  const tool = binding.tools(config, channel, pins, signal, async () => {}).mcp_call;
+  const tool = binding.tools(config, channel, pins, signal, async () => {}, codeMode).mcp_call;
   if (!tool) return null;
   return async (args: Record<string, unknown>) => {
     const answer = (await tool.execute!(
-      { server: 'warehouse', tool: 'execute_query', arguments: args },
+      { server: 'warehouse', tool: name, arguments: args },
       {} as never,
     )) as { result: { ok: boolean; output: string } };
     return answer.result;
@@ -259,6 +259,49 @@ await check('a rotated secret works again once an admin saves it', async () => {
   await discover();
   query = await bound();
   assert.equal((await query({ query: 'SELECT 3' })).ok, true);
+});
+
+await check('daily limits count every call and refuse the ones above them', async () => {
+  const tool = 'execute_query';
+  const limit = (channelId: string | null, calls: number | null) =>
+    db.mcpLimits.set(ACTOR, TEAM, id, channelId, tool, calls);
+  const counted = async (name = tool) =>
+    (await db.mcpLimits.view(TEAM, id, CHANNEL)).tools.find((t) => t.tool === name)?.calls ?? 0;
+  const { server } = await detail();
+  // The counts below are today's, so they must not cross midnight (UTC).
+  const left = 86_400_000 - (Date.now() % 86_400_000);
+  if (left < 15_000) await sleep(left);
+  // Every call of the checks above was sent once and counted, but for the one to be confirmed.
+  // They may have started on the previous day, so this sums all days.
+  const usage = await db.get('SELECT SUM(calls) AS calls FROM mcp_usage WHERE tool = ?', tool);
+  assert.equal(Number(usage!.calls), (await toolCalls()).length - 1);
+  const before = await counted();
+  assert.match(
+    (await query({ query: 'SELECT * FROM large_table' })).output,
+    /confirmation_required/,
+  );
+  assert.equal(await counted(), before);
+  await limit(CHANNEL, before + 1);
+  const sent = (await toolCalls()).length;
+  const results = await Promise.allSettled([1, 2, 3].map((i) => query({ query: `SELECT ${i}` })));
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  for (const result of results)
+    if (result.status === 'rejected')
+      assert.match(String(result.reason), /limit for this channel .* resets at .*T00:00:00Z/);
+  await limit(CHANNEL, null);
+  await limit(null, 0);
+  await assert.rejects(query({ query: 'SELECT 4' }), /blocked this tool for the workspace/);
+  await limit(null, null);
+  assert.equal((await query({ query: 'SELECT 5' })).ok, true);
+  assert.equal((await toolCalls()).length, sent + 2);
+  // A script's calls count like direct ones.
+  for (const codeMode of [false, true]) {
+    const table = (await bind('get_table', codeMode))!;
+    assert.equal((await table({ table: 'a' })).ok, true);
+  }
+  assert.equal(await counted('get_table'), 2);
+  // The limits left the server's revision alone, so `query` kept working.
+  assert.equal((await detail()).server.configRevision, server.configRevision);
 });
 
 await check('only the two configured URLs were requested', async () => {

@@ -149,12 +149,14 @@ it('marks only the calls of its Code Mode instance and passes a fixed refusal on
     // The model cannot set or clear the marker: the input is strict.
     expect(await call(true, { codeMode: false })).toMatchObject({ error: true });
     expect(bodies).toHaveLength(2);
-    for (const refused of ['code_mode', 'reserved_argument']) {
+    for (const refused of ['code_mode', 'reserved_argument', 'limit_channel', 'limit_workspace']) {
       reply = { status: 'not_run', refused, output: 'Fixed reason ' + refused };
       await expect(call(true)).rejects.toThrow('Fixed reason ' + refused);
     }
-    reply = { status: 'not_run', refused: 'arguments', output: 'other' };
-    await expect(call(true)).rejects.toThrow('unavailable');
+    for (const refused of ['arguments', 'limits']) {
+      reply = { status: 'not_run', refused, output: 'other' };
+      await expect(call(true)).rejects.toThrow('unavailable');
+    }
   } finally {
     peer.closeAllConnections();
     peer.close();

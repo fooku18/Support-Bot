@@ -100,6 +100,14 @@ function modelSchema(value: unknown): unknown {
   return Object.fromEntries(result);
 }
 
+/** Refusals whose fixed text the model needs: what to do instead, or which limit is reached. */
+const EXPLAINED_REFUSALS = new Set<unknown>([
+  'reserved_argument',
+  'code_mode',
+  'limit_channel',
+  'limit_workspace',
+]);
+
 function unavailable(): never {
   throw new Error('MCP server unavailable for this run');
 }
@@ -158,6 +166,13 @@ export function verifyMcpServer(server: AssignedMcpServer, wire: unknown) {
   };
 }
 
+/**
+ * Above the runtime's own bounds for one call, so that no finished answer is
+ * lost: server list 5 s, checks before the call 20 s, reservation 5 s, the call
+ * 20 s and giving it back 5 s.
+ */
+const CALL_TIMEOUT_MS = 60_000;
+
 export function nativeMcpBinding(
   cli: { url: string; token: string },
   configuration: () => Promise<CoordinatorConfig>,
@@ -168,7 +183,10 @@ export function nativeMcpBinding(
       headers: { authorization: 'Bearer ' + cli.token, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       idempotent: false,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(body === undefined ? 2500 : 25000)]),
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(body === undefined ? 2500 : CALL_TIMEOUT_MS),
+      ]),
     });
     try {
       if (response.statusCode !== 200) return unavailable();
@@ -305,10 +323,7 @@ export function nativeMcpBinding(
             ...(codeMode ? { codeMode } : {}),
           });
           checked(pin, await current(true));
-          if (
-            object(value) &&
-            (value.refused === 'reserved_argument' || value.refused === 'code_mode')
-          )
+          if (object(value) && EXPLAINED_REFUSALS.has(value.refused))
             throw new Error(String(value.output));
           if (!object(value) || value.status === 'not_run' || typeof value.output !== 'string')
             return unavailable();

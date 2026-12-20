@@ -24,8 +24,11 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0027-workspace-cross-posts',
     '0028-mcp-new-channels',
     '0029-mcp-client-credentials',
+    '0030-mcp-daily-limits',
   ];
   await db.transaction(async () => {
+    for (const table of ['mcp_usage', 'channel_mcp_limits', 'workspace_mcp_limits'])
+      await db.exec(`DROP TABLE ${table}`);
     for (const column of ['auth_kind', 'token_url', 'client_id'])
       await db.exec(`ALTER TABLE mcp_server_credentials DROP COLUMN ${column}`);
     await db.exec('ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels');
@@ -131,6 +134,9 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
       client_id: null,
     },
   ]);
+  // 0030: no server starts with a limit.
+  for (const table of ['mcp_usage', 'channel_mcp_limits', 'workspace_mcp_limits'])
+    expect((await db.query(`SELECT * FROM ${table}`)).rows).toEqual([]);
   // 0027: the workspace's cross-posting switch goes with its installation, also
   // when an older image deletes it.
   await db.query("INSERT INTO workspace_cross_posts(team_id,updated_at) VALUES ('TUPGRADE',1)");

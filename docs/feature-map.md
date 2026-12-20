@@ -453,6 +453,20 @@ Start with the user's action or symptom. Each entry gives the route, the expecte
 - **Observable success.** A ticked query tool answers a direct question in an assigned channel; a script that calls it gets an error, and the server never receives `confirmed`.
 - **Boundaries.** The app cannot tell whether a server really refuses writes. The assistant does not ask the requester to confirm an expensive call yet.
 
+### Limit how often an MCP tool is called per day
+
+- **Ask.** Let this channel run at most 20 warehouse queries a day, and the whole workspace at most 100. Why does the assistant say the limit is reached? When does it reset?
+- **Variants.** No limit, a workspace limit, a channel limit, both, `0`, a limit set or changed during the day, parallel calls on the last free call, a new UTC day; a direct call, a Code Mode script, Studio, and webhook and scheduled runs; a call that only asks for a confirmation.
+- **Entry point.** In Application Settings, **Workspaces → workspace → Connections → MCP server → Daily call limits** or the channel's **Tools → Daily call limits**; with an API token, `PUT /api/installations/<team>/mcp-servers/<id>/limits` or `/channels/<channel>/mcp-servers/<id>/limits`.
+- **Source of truth.** [Daily call limits](mcp.md#daily-call-limits).
+- **Prerequisites.** Remote MCP servers switched on, a server whose discovery succeeded, and an administrator; for a channel limit, the server assigned to the channel.
+- **Checks.** T1 `npm test --workspace @support-agent/admin -- test/mcp-limits.test.ts` covers parsing, the count, both limits, parallel calls, a call given back, the audit, a reset channel, a deleted server and the 30 days; `test/app.test.ts -t "MCP"` covers the forms, the API, the refusals for members and guests and the runtime's endpoints. T1 `npm test --workspace @support-agent/agent -- test/integrations/mcp-runtime.test.ts test/application/mcp-binding.test.ts test/application/studio.test.ts test/application/channel-runs.test.ts` covers the request before every call, the refusals and their messages, an unavailable settings service, which answers give a call back, and that Studio and channel runs call through the same binding. T2 `npx vitest run tests/integration/mcp-enabled.test.ts` counts real calls to a synthetic server, also across midnight, and checks that a limit keeps the server's revision, catalog and token. T3 `settings` checks the count on PostgreSQL with two settings services; T3 `tools` runs the limits through the built runtime image.
+
+  **Live acceptance.** No gateway scenario covers the limits yet.
+
+- **Observable success.** The call after the last free one is not sent, and the assistant names the channel's or the workspace's limit and its reset time; the settings page shows today's calls.
+- **Boundaries.** It limits calls, not cost or bytes, and only tools of remote MCP servers. The bot posts nothing to Slack when a limit is reached or changed. [Rules](mcp.md#daily-call-limits)
+
 ### See how much the bot is used and what it costs
 
 - **Ask.** How many requests did the bot handle last week, which channels use it, and what did the models cost? Why does a trial channel show up in the numbers? What written feedback came in?

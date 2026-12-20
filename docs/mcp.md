@@ -51,6 +51,20 @@ The assistant cannot ask for the confirmation yet, so a call that needs it does 
 
 Code Mode never runs a query tool: one with a `confirmed` property, or one that Custom offers although its name is blocked. The assistant calls these directly. A server's other tools work in Code Mode.
 
+## Daily call limits
+
+An administrator can limit how often a tool is called per UTC day: for the workspace, all its channels together, under **Daily call limits** on the server's page, and for one channel under **Daily call limits** on the channel's **Tools** tab, once the server is assigned there. Both are optional and independent, and a call must be under both. Empty means no limit, which is the default, and `0` blocks the tool. Members see the limits and today's calls read-only.
+
+- **What counts.** Every call the runtime sends to the server, also without a limit and also if it fails or times out: direct calls, Code Mode, Studio, and webhook and scheduled runs. A call that the runtime refuses itself, or whose run ends before it is sent, does not count. A limit set during the day includes the calls before it.
+- **The exception.** A call that only answers `{"error": "confirmation_required"}` ran nothing and does not count. This holds for tools selected in **Custom** whose `confirmed` property is a boolean. Any other answer counts, such as an exhausted quota of the server. If the runtime cannot give the call back, one call too many is counted. The same happens if the settings service counts a call but its answer gets lost: the call is not sent.
+- **When a limit is reached.** The call is not sent. The assistant is told which limit it was, the channel's or the workspace's, and that it resets at the next 00:00 UTC, so it can say so. If both are reached, it names the channel's.
+- **When the settings service does not answer.** The call is not sent, with or without a limit.
+- **Changing a limit.** It applies from the next call. It does not change the server's permissions, session or revision, so running conversations go on.
+
+The settings service checks and counts a call in one step, so parallel calls cannot exceed a limit. Counts are kept for 30 days. Resetting a channel removes its limits, but its calls of the day still count for the workspace. Removing a server from a channel keeps the channel's limits for when it is added again. Deleting the server removes its limits and counts.
+
+Each change is written to the audit log as `workspace.mcpLimit` or `channel.mcpLimit` with the server, the tool and the old and new limit.
+
 ## Known phase 1 limitation
 
 Auto keeps a tool’s denial if the tool disappears, so it stays denied if it returns. These entries count toward the limit of 1,000 denied tools per server. The UI cannot remove an individual denial while the tool is absent. If you reach the limit, switch to **Custom**, select the tools you want to allow, and press **Save permissions**. This clears the Auto denial list.
@@ -62,5 +76,7 @@ The connection form never displays a saved token or client secret. Leave the rep
 For API clients, GET the channel’s `/api/installations/:teamId/channels/:channelId/mcp-servers` resource, then PUT the desired `serverIds` with the returned `fingerprint`. Missing or stale fingerprints return 409 without applying the edit. The switch is the boolean `giveToNewChannels` on `POST /api/installations/:teamId/mcp-servers` (off when omitted) and, with `expectedConfigRevision`, on `PATCH …/mcp-servers/:id`. A PATCH of the switch alone does not advance `configRevision`.
 
 To add a server, POST `slug`, `label`, `endpoint` and `token` to `/api/installations/:teamId/mcp-servers`. For client credentials, send `authKind: "client_credentials"` with `tokenUrl`, `clientId` and `clientSecret` instead of `token`. A PATCH of the server takes the same fields except `slug` and `authKind`, and always needs `expectedConfigRevision`. A new `token` or `clientSecret` also needs `expectedEndpointRevision`, and so do `mode`, `allowed` and `denied`. Read both from GET `/api/installations/:teamId/mcp-servers/:id`, as `configRevision` and `endpointRevision` under `server`. A missing or stale revision returns 409 without applying the edit. No response contains the token or the secret.
+
+`GET` and `PUT /api/installations/:teamId/mcp-servers/:id/limits` and `/api/installations/:teamId/channels/:channelId/mcp-servers/:id/limits` read and set [daily call limits](#daily-call-limits). `PUT` takes one tool, `{"tool": "execute_query", "dailyCalls": 50}`, with a whole number from 0 to 1,000,000, or `null` or `""` to remove the limit. Both return the UTC day, the reset time, and the limit and today's calls of every tool that has either.
 
 See [authorization](authorization.md), [Kubernetes networking](kubernetes-runtime.md) and [instance verification](testing.md#remote-mcp-instance-checks).

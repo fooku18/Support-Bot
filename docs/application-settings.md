@@ -34,7 +34,8 @@ single sign-on**. The first sign-in of a verified email in one of the allowed
 domains creates a member account; each sign-in lasts 12 hours. Members turn
 channels on and off and change channel tools, channel skills, channel settings and webhooks.
 Their changes appear in the audit log as `sso:<email>`. Accounts, API tokens,
-tool connections, MCP servers, the assignment of MCP servers to channels, the workspace skill library, the workspace defaults, trusted bot senders,
+tool connections, MCP servers, the assignment of MCP servers to channels, the
+daily call limits of MCP tools, the workspace skill library, the workspace defaults, trusted bot senders,
 removing a workspace and resetting a saved channel stay with administrators; the
 settings service refuses those changes from members and guests with `403`.
 Bearer API tokens (which only administrators can create) act with administrator authority across all `/api/*` routes, including workspace skills.
@@ -111,7 +112,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
      and the MCP servers it needs; a kind with several connections offers a
      list; kinds without a connection are not listed). Only administrators
      add or remove MCP servers; a member sees them read-only, and a member's
-     Save leaves them as they are. Connections are
+     Save leaves them as they are. Below the form, administrators set
+     [daily call limits](mcp.md#daily-call-limits) for the tools of the
+     channel's MCP servers. Connections are
      created on the workspace's **Connections** page. A new channel has
      its [default tools](#default-tools) ticked; untick what it should not
      use. Without tools the bot answers from the thread and its instructions
@@ -438,6 +441,10 @@ With an API token, `GET` and `PUT /api/installations/<team>/budget` and
 `PUT` takes `{"monthlyUsd": "50.00"}`, at most two decimals and at most
 1,000,000, or `null` or `""` to remove it. Both return the budget, this month's
 spend in USD, the priced coverage and whether the budget is used up.
+
+A budget caps the cost of the assistant's own model steps. To cap how often a
+remote MCP server's tool is called, use
+[daily call limits](mcp.md#daily-call-limits).
 
 ## Workspace skills
 

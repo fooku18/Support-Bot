@@ -349,6 +349,47 @@ CREATE INDEX channel_schedules_by_channel ON channel_schedules(team_id, channel_
 ALTER TABLE mcp_server_credentials ADD COLUMN token_url TEXT;
 ALTER TABLE mcp_server_credentials ADD COLUMN client_id TEXT`),
   },
+  {
+    // Daily call limits of remote MCP tools and the calls of each UTC day. No
+    // row, no limit. A channel's limits go with the channel, its calls stay
+    // until the server is deleted or they are pruned: they count for the workspace.
+    name: '0030-mcp-daily-limits',
+    up: (db) => {
+      const integer = db.backend === 'postgres' ? 'BIGINT' : 'INTEGER';
+      const limit = `daily_calls ${integer} NOT NULL CHECK (daily_calls >= 0 AND daily_calls <= 1000000),
+  updated_at ${integer} NOT NULL`;
+      const server =
+        'FOREIGN KEY (team_id, server_id) REFERENCES mcp_servers(team_id, id) ON DELETE CASCADE';
+      return db.exec(`CREATE TABLE workspace_mcp_limits (
+  team_id TEXT NOT NULL,
+  server_id TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  ${limit},
+  PRIMARY KEY (team_id, server_id, tool),
+  ${server}
+);
+CREATE TABLE channel_mcp_limits (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  server_id TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  ${limit},
+  PRIMARY KEY (team_id, channel_id, server_id, tool),
+  FOREIGN KEY (team_id, channel_id) REFERENCES channels(team_id, channel_id) ON DELETE CASCADE,
+  ${server}
+);
+CREATE TABLE mcp_usage (
+  team_id TEXT NOT NULL,
+  channel_id TEXT NOT NULL,
+  server_id TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  day TEXT NOT NULL,
+  calls ${integer} NOT NULL CHECK (calls >= 0),
+  PRIMARY KEY (team_id, server_id, tool, day, channel_id),
+  ${server}
+)`);
+    },
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

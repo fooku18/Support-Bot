@@ -47,7 +47,7 @@ async function main(): Promise<void> {
       `admin service listening port=${config.port} cost_retention_days=${config.costRetentionDays}`,
     );
   });
-  // Cost ledger retention and expired feedback grants: at startup and hourly;
+  // Cost ledger retention, expired feedback grants and old MCP call counts: at startup and hourly;
   // a pass that deletes ledger rows is audited by the store.
   const prune = async (): Promise<void> => {
     try {
@@ -63,6 +63,11 @@ async function main(): Promise<void> {
       await store.pruneFeedbackGrants();
     } catch (err) {
       console.error(`feedback grant prune failed: ${err instanceof Error ? err.name : 'error'}`);
+    }
+    try {
+      await store.mcpLimits.prune();
+    } catch (err) {
+      console.error(`MCP call count prune failed: ${err instanceof Error ? err.name : 'error'}`);
     }
   };
   void prune();

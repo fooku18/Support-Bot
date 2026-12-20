@@ -88,3 +88,10 @@ export function validAssignedMcpServer(value: unknown): value is AssignedMcpServ
     (r.detail === null || (typeof r.detail === 'string' && r.detail.length <= 500))
   );
 }
+
+/** The settings service's answer to a reservation of one call; a refused one counted nothing. */
+export type McpReservation = {
+  /** The UTC day the call counts for. */
+  day: string;
+  resetsAt: string;
+} & ({ refused: null } | { refused: 'limit_channel' | 'limit_workspace'; dailyCalls: number });

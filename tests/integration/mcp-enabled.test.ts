@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import type { AdminStore } from '../../apps/admin/src/store.js';
 import { fakeDatadog } from '../../apps/agent/test/integrations/helpers/datadog-mcp.js';
 import { mcpConnectServer } from '../../apps/egress/src/mcp-connect.js';
 import { McpHosts } from '../../apps/egress/src/mcp-hosts.js';
@@ -474,7 +475,9 @@ async function oauthStack(
     dummy: OauthMcp;
     skip: (seconds: number) => void;
     catalog: () => Promise<Record<string, unknown>>;
-    call: (args: object, more?: object) => Promise<Record<string, unknown>>;
+    call: (args: object, more?: object, signal?: AbortSignal) => Promise<Record<string, unknown>>;
+    /** Requests whose caller left before the runtime answered. */
+    abandoned: () => number;
     detail: () => ReturnType<Awaited<ReturnType<typeof mcpAdmin>>['db']['mcp']['detail']>;
     update: (patch: object) => Promise<unknown>;
     sent: string[];
@@ -529,6 +532,10 @@ async function oauthStack(
   });
   const runtime = await startCliRuntimeServer();
   if (!runtime.listening) await once(runtime, 'listening');
+  let abandoned = 0;
+  runtime.on('request', (_req: http.IncomingMessage, res: http.ServerResponse) =>
+    res.once('close', () => void (abandoned += res.writableFinished ? 0 : 1)),
+  );
   try {
     const { id } = await db.mcp.create(ACTOR, TEAM, {
       slug: 'warehouse',
@@ -575,7 +582,8 @@ async function oauthStack(
       dummy,
       skip: (seconds) => void (skipped += seconds),
       catalog,
-      call: async (args, more = {}) =>
+      abandoned: () => abandoned,
+      call: async (args, more = {}, signal) =>
         read(
           await fetch(base + '/mcp', {
             method: 'POST',
@@ -587,6 +595,7 @@ async function oauthStack(
               arguments: args,
               ...more,
             }),
+            signal,
           }),
         ),
       detail,
@@ -768,6 +777,147 @@ it('redacts the secret and the tokens, keeps `confirmed` back and passes refusal
     dummy.controls.changedSchema = true;
     skip(61);
     expect(await catalog()).toMatchObject({ ready: true, tools: [{ name: 'get_table' }] });
+  }));
+
+/** Today's counted calls of the query tool in the workspace and in the channel. */
+async function counted(db: AdminStore, id: string) {
+  const calls = async (channelId: string | null) =>
+    (await db.mcpLimits.view(TEAM, id, channelId)).tools.find((t) => t.tool === 'execute_query')
+      ?.calls ?? 0;
+  return [await calls(null), await calls(CHANNEL)];
+}
+
+it('counts every call and holds both daily limits without touching the server', async () =>
+  oauthStack(3600, async ({ db, dummy, skip, call, catalog, detail }) => {
+    const { id } = (await detail()).server;
+    const limit = (channelId: string | null, calls: number | null) =>
+      db.mcpLimits.set(ACTOR, TEAM, id, channelId, 'execute_query', calls);
+    const query = (more = {}) => call({ query: 'SELECT 1' }, more);
+    skip(16); // A token can be replaced once it is that old.
+    const pin = await catalog();
+    const version = (await db.currentDocument())?.version;
+    const renewals = tokenRequests(dummy);
+
+    // Without a limit a call counts too, also one that fails at the server.
+    expect(await query()).toMatchObject({ status: 'completed' });
+    dummy.revokeTokens();
+    expect(await query()).toMatchObject({ status: 'failed' });
+    expect(await counted(db, id)).toEqual([2, 2]);
+
+    // A limit set during the day includes the calls before it; parallel calls share one free call.
+    await limit(CHANNEL, 3);
+    const results = await Promise.all(Array.from({ length: 5 }, () => query()));
+    expect(results.filter((result) => result.status === 'completed')).toHaveLength(1);
+    expect(results.filter((result) => result.refused === 'limit_channel')).toHaveLength(4);
+    expect(await counted(db, id)).toEqual([3, 3]);
+    expect(toolCalls(dummy)).toHaveLength(3);
+
+    // Both apply, each on its own.
+    await limit(null, 4);
+    expect(await query()).toMatchObject({ refused: 'limit_channel' });
+    await limit(CHANNEL, null);
+    expect(await query()).toMatchObject({ status: 'completed' });
+    expect(await query()).toMatchObject({
+      status: 'not_run',
+      refused: 'limit_workspace',
+      resetsAt: expect.stringMatching(/T00:00:00Z$/),
+    });
+    expect(await call({ table: 'a' }, { name: 'get_table' })).toMatchObject({
+      status: 'completed',
+    });
+    await limit(null, null);
+    await limit(CHANNEL, 0);
+    expect(await query()).toMatchObject({ refused: 'limit_channel' });
+    expect(toolCalls(dummy)).toHaveLength(5);
+
+    // The same revisions, catalog and token: only the revoked one was replaced.
+    expect(await catalog()).toEqual(pin);
+    expect((await db.currentDocument())?.version).toBe(version);
+    expect(tokenRequests(dummy)).toBe(renewals + 1);
+
+    // A new day starts at 0, and the limits stay.
+    await limit(CHANNEL, 1);
+    skip(86_400);
+    await catalog();
+    expect(await counted(db, id)).toEqual([0, 0]);
+    expect(await query()).toMatchObject({ status: 'completed' });
+    expect(await query()).toMatchObject({ refused: 'limit_channel' });
+  }));
+
+it('does not count a call that only asked for a confirmation, on the day it was made', async () =>
+  oauthStack(3600, async ({ db, dummy, skip, call, catalog, detail }) => {
+    const { id } = (await detail()).server;
+    // Shortly before midnight.
+    skip(86_400 - (Math.floor(Date.now() / 1000) % 86_400) - 30);
+    await catalog();
+    const expensive = () => call({ query: 'SELECT * FROM large_table' });
+    await call({ query: 'SELECT 1' });
+    expect((await expensive()).output).toContain('confirmation_required');
+    expect(await counted(db, id)).toEqual([1, 1]);
+    for (const query of ['SELECT over_quota', 'SELECT too_often']) await call({ query });
+    expect(await counted(db, id)).toEqual([3, 3]);
+
+    // The answer arrives on the next day, which keeps its own count.
+    const release = dummy.holdNextCall();
+    const late = expensive();
+    try {
+      await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(5));
+      expect(await counted(db, id)).toEqual([4, 4]);
+      skip(40);
+      await call({ query: 'SELECT 1' });
+    } finally {
+      release();
+    }
+    expect((await late).output).toContain('confirmation_required');
+    expect(await counted(db, id)).toEqual([1, 1]);
+    skip(-40);
+    expect(await counted(db, id)).toEqual([3, 3]);
+  }));
+
+it('gives a call back if its caller left before it was sent, and only then', async () =>
+  oauthStack(3600, async ({ db, dummy, call, detail, abandoned }) => {
+    const { id } = (await detail()).server;
+    const table = (signal?: AbortSignal) =>
+      call({ table: 'a' }, { name: 'get_table' }, signal).catch((err: Error) => err.name);
+    const calls = async () => (await db.mcpLimits.view(TEAM, id, CHANNEL)).tools[0]!.calls;
+    await db.mcpLimits.set(ACTOR, TEAM, id, CHANNEL, 'get_table', 1);
+
+    // The caller leaves after the call was counted and before the runtime knows it.
+    const reserve = db.mcpLimits.reserve.bind(db.mcpLimits);
+    let answer = () => {};
+    const held = new Promise<void>((ok) => (answer = ok));
+    vi.spyOn(db.mcpLimits, 'reserve').mockImplementationOnce(async (...args) => {
+      const reservation = await reserve(...args);
+      await held;
+      return reservation;
+    });
+    const leaving = new AbortController();
+    const left = table(leaving.signal);
+    try {
+      await vi.waitFor(async () => expect(await calls()).toBe(1));
+      leaving.abort();
+      expect(await left).toBe('AbortError');
+      await vi.waitFor(() => expect(abandoned()).toBe(1));
+    } finally {
+      answer();
+    }
+    await vi.waitFor(async () => expect(await calls()).toBe(0));
+    expect(toolCalls(dummy)).toHaveLength(0);
+
+    // Once it was sent, it counts, whoever still waits for it.
+    const release = dummy.holdNextCall();
+    const sent = new AbortController();
+    const running = table(sent.signal);
+    try {
+      await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(1));
+      sent.abort();
+      expect(await running).toBe('AbortError');
+      await vi.waitFor(() => expect(abandoned()).toBe(2));
+      expect(await table()).toMatchObject({ refused: 'limit_channel' });
+    } finally {
+      release();
+    }
+    expect(await calls()).toBe(1);
   }));
 
 it('both production configuration entry points reject loopback regardless of extra environment keys', async () => {
