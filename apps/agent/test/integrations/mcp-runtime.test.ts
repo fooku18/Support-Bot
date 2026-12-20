@@ -462,7 +462,7 @@ async function limitedFixture(answer: (name: string) => unknown, config = approv
     ...f,
     sent: () =>
       f.peer.seen.filter((r) => (r.body as { method?: string })?.method === 'tools/call').length,
-    call: (name: string, more: object = {}) =>
+    call: (name: string, more: object = {}, signal = new AbortController().signal) =>
       f.runtime.call(
         {
           ...pin,
@@ -473,7 +473,7 @@ async function limitedFixture(answer: (name: string) => unknown, config = approv
           arguments: { sql: 'SELECT 1' },
           ...more,
         },
-        new AbortController().signal,
+        signal,
       ),
   };
 }
@@ -525,6 +525,36 @@ it.each([
   for (const part of parts) expect(result.output).toContain(part);
   expect(f.sent()).toBe(0);
   expect(f.counts.seen).toHaveLength(1);
+});
+
+it('neither counts nor sends a call whose caller left or whose checks took too long', async () => {
+  const f = await limitedFixture(() => text('42'));
+  expect(await f.call('plain', {}, AbortSignal.abort())).toMatchObject({ refused: 'aborted' });
+  expect(f.counts.seen).toEqual([]);
+
+  // Any tool, on the day of the reservation, and also if the give-back fails.
+  f.counts.release = async () => {
+    throw new Error('timeout');
+  };
+  const leaving = new AbortController();
+  f.counts.reserve = async () => {
+    leaving.abort();
+    return { refused: null, ...TODAY };
+  };
+  expect(await f.call('plain', {}, leaving.signal)).toMatchObject({ refused: 'aborted' });
+  const body = { teamId: 'T1', channelId: 'C1', tool: 'plain' };
+  expect(f.counts.seen).toEqual([
+    { path: 'reserve', body },
+    { path: 'release', body: { ...body, day: TODAY.day } },
+  ]);
+
+  // The agent's deadline allows 20 seconds before the reservation.
+  const clock = vi.spyOn(performance, 'now');
+  clock.mockReturnValueOnce(0).mockReturnValueOnce(20_001);
+  expect(await f.call('plain')).toMatchObject({ refused: 'binding' });
+  clock.mockRestore();
+  expect(f.counts.seen).toHaveLength(2);
+  expect(f.sent()).toBe(0);
 });
 
 it('gives back only the reservation of a call that asked for a confirmation', async () => {

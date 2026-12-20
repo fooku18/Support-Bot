@@ -475,7 +475,9 @@ async function oauthStack(
     dummy: OauthMcp;
     skip: (seconds: number) => void;
     catalog: () => Promise<Record<string, unknown>>;
-    call: (args: object, more?: object) => Promise<Record<string, unknown>>;
+    call: (args: object, more?: object, signal?: AbortSignal) => Promise<Record<string, unknown>>;
+    /** Requests whose caller left before the runtime answered. */
+    abandoned: () => number;
     detail: () => ReturnType<Awaited<ReturnType<typeof mcpAdmin>>['db']['mcp']['detail']>;
     update: (patch: object) => Promise<unknown>;
     sent: string[];
@@ -530,6 +532,10 @@ async function oauthStack(
   });
   const runtime = await startCliRuntimeServer();
   if (!runtime.listening) await once(runtime, 'listening');
+  let abandoned = 0;
+  runtime.on('request', (_req: http.IncomingMessage, res: http.ServerResponse) =>
+    res.once('close', () => void (abandoned += res.writableFinished ? 0 : 1)),
+  );
   try {
     const { id } = await db.mcp.create(ACTOR, TEAM, {
       slug: 'warehouse',
@@ -576,7 +582,8 @@ async function oauthStack(
       dummy,
       skip: (seconds) => void (skipped += seconds),
       catalog,
-      call: async (args, more = {}) =>
+      abandoned: () => abandoned,
+      call: async (args, more = {}, signal) =>
         read(
           await fetch(base + '/mcp', {
             method: 'POST',
@@ -588,6 +595,7 @@ async function oauthStack(
               arguments: args,
               ...more,
             }),
+            signal,
           }),
         ),
       detail,
@@ -850,17 +858,66 @@ it('does not count a call that only asked for a confirmation, on the day it was 
     expect(await counted(db, id)).toEqual([3, 3]);
 
     // The answer arrives on the next day, which keeps its own count.
-    dummy.controls.callDelayMs = 600;
+    const release = dummy.holdNextCall();
     const late = expensive();
-    await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(5));
-    expect(await counted(db, id)).toEqual([4, 4]);
-    dummy.controls.callDelayMs = 0;
-    skip(40);
-    await call({ query: 'SELECT 1' });
+    try {
+      await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(5));
+      expect(await counted(db, id)).toEqual([4, 4]);
+      skip(40);
+      await call({ query: 'SELECT 1' });
+    } finally {
+      release();
+    }
     expect((await late).output).toContain('confirmation_required');
     expect(await counted(db, id)).toEqual([1, 1]);
     skip(-40);
     expect(await counted(db, id)).toEqual([3, 3]);
+  }));
+
+it('gives a call back if its caller left before it was sent, and only then', async () =>
+  oauthStack(3600, async ({ db, dummy, call, detail, abandoned }) => {
+    const { id } = (await detail()).server;
+    const table = (signal?: AbortSignal) =>
+      call({ table: 'a' }, { name: 'get_table' }, signal).catch((err: Error) => err.name);
+    const calls = async () => (await db.mcpLimits.view(TEAM, id, CHANNEL)).tools[0]!.calls;
+    await db.mcpLimits.set(ACTOR, TEAM, id, CHANNEL, 'get_table', 1);
+
+    // The caller leaves after the call was counted and before the runtime knows it.
+    const reserve = db.mcpLimits.reserve.bind(db.mcpLimits);
+    let answer = () => {};
+    const held = new Promise<void>((ok) => (answer = ok));
+    vi.spyOn(db.mcpLimits, 'reserve').mockImplementationOnce(async (...args) => {
+      const reservation = await reserve(...args);
+      await held;
+      return reservation;
+    });
+    const leaving = new AbortController();
+    const left = table(leaving.signal);
+    try {
+      await vi.waitFor(async () => expect(await calls()).toBe(1));
+      leaving.abort();
+      expect(await left).toBe('AbortError');
+      await vi.waitFor(() => expect(abandoned()).toBe(1));
+    } finally {
+      answer();
+    }
+    await vi.waitFor(async () => expect(await calls()).toBe(0));
+    expect(toolCalls(dummy)).toHaveLength(0);
+
+    // Once it was sent, it counts, whoever still waits for it.
+    const release = dummy.holdNextCall();
+    const sent = new AbortController();
+    const running = table(sent.signal);
+    try {
+      await vi.waitFor(() => expect(toolCalls(dummy)).toHaveLength(1));
+      sent.abort();
+      expect(await running).toBe('AbortError');
+      await vi.waitFor(() => expect(abandoned()).toBe(2));
+      expect(await table()).toMatchObject({ refused: 'limit_channel' });
+    } finally {
+      release();
+    }
+    expect(await calls()).toBe(1);
   }));
 
 it('both production configuration entry points reject loopback regardless of extra environment keys', async () => {

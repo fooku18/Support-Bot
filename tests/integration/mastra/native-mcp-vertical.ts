@@ -268,9 +268,14 @@ await check('daily limits count every call and refuse the ones above them', asyn
   const counted = async (name = tool) =>
     (await db.mcpLimits.view(TEAM, id, CHANNEL)).tools.find((t) => t.tool === name)?.calls ?? 0;
   const { server } = await detail();
-  const before = await counted();
+  // The counts below are today's, so they must not cross midnight (UTC).
+  const left = 86_400_000 - (Date.now() % 86_400_000);
+  if (left < 15_000) await sleep(left);
   // Every call of the checks above was sent once and counted, but for the one to be confirmed.
-  assert.equal(before, (await toolCalls()).length - 1);
+  // They may have started on the previous day, so this sums all days.
+  const usage = await db.get('SELECT SUM(calls) AS calls FROM mcp_usage WHERE tool = ?', tool);
+  assert.equal(Number(usage!.calls), (await toolCalls()).length - 1);
+  const before = await counted();
   assert.match(
     (await query({ query: 'SELECT * FROM large_table' })).output,
     /confirmation_required/,

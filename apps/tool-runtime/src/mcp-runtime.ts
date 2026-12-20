@@ -152,6 +152,12 @@ export function partitionDiscovery(
   };
 }
 
+/**
+ * The longest the checks before a call may take. They can include a discovery,
+ * which has no bound of its own. The agent's deadline for a call counts on it.
+ */
+const CALL_LOOKUP_MS = 20_000;
+
 /** State is owned by an immutable admin revision. Invalidation destroys its transport locally. */
 export class McpRuntime {
   private entries = new Map<string, Entry>();
@@ -418,9 +424,11 @@ export class McpRuntime {
     const refused = { status: 'not_run', refused: 'binding', output: 'MCP binding unavailable' };
     if (!raw || typeof raw !== 'object') return refused;
     const b = raw as Record<string, unknown>;
+    const started = performance.now();
     const value = await this.binding(b.teamId, b.channelId, b.serverId, retained);
     if (
       !value?.live ||
+      performance.now() - started > CALL_LOOKUP_MS ||
       b.endpointRevision !== value.binding.endpointRevision ||
       b.endpointDigest !== value.binding.endpointDigest ||
       b.grantGeneration !== value.binding.grantGeneration ||
@@ -455,6 +463,8 @@ export class McpRuntime {
     // Every call that is sent counts, whatever comes of it, so it is counted before.
     const path = '/internal/mcp-servers/' + value.binding.id;
     const counted = { teamId: b.teamId, channelId: b.channelId, tool: tool.name };
+    const abandoned = { ...refused, refused: 'aborted', output: 'MCP call aborted' };
+    if (signal.aborted) return abandoned;
     let reservation: McpReservation;
     try {
       reservation = await this.admin<McpReservation>(path + '/reserve-call', counted);
@@ -473,16 +483,21 @@ export class McpRuntime {
             : `The daily limit for ${scope} of ${reservation.dailyCalls} calls of this tool is reached. It resets at ${reservation.resetsAt}; do not retry before then`,
       };
     }
+    // Nothing ran, so the call is given back. If that fails, one call too many is counted.
+    const release = () =>
+      this.admin(path + '/release-call', { ...counted, day: reservation.day }).catch(() => {});
+    // Only here is it certain that nothing was sent: an abort from now on still counts.
+    if (signal.aborted) {
+      await release();
+      return abandoned;
+    }
     const result = await value.live.session.callTool(tool.name, args, {
       timeoutMs: 20000,
       maxOutputBytes: 48000,
       signal,
     });
-    // Nothing ran, so the call is given back. If that fails, one call too many is counted.
-    if (value.live.confirmable.has(tool.name) && confirmationRequired(result))
-      await this.admin(path + '/release-call', { ...counted, day: reservation.day }).catch(
-        () => {},
-      );
+    // Awaited, so that a confirmed repeat finds the call given back.
+    if (value.live.confirmable.has(tool.name) && confirmationRequired(result)) await release();
     return result;
   }
 }

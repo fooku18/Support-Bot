@@ -166,6 +166,13 @@ export function verifyMcpServer(server: AssignedMcpServer, wire: unknown) {
   };
 }
 
+/**
+ * Above the runtime's own bounds for one call, so that no finished answer is
+ * lost: server list 5 s, checks before the call 20 s, reservation 5 s, the call
+ * 20 s and giving it back 5 s.
+ */
+const CALL_TIMEOUT_MS = 60_000;
+
 export function nativeMcpBinding(
   cli: { url: string; token: string },
   configuration: () => Promise<CoordinatorConfig>,
@@ -176,7 +183,10 @@ export function nativeMcpBinding(
       headers: { authorization: 'Bearer ' + cli.token, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       idempotent: false,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(body === undefined ? 2500 : 25000)]),
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(body === undefined ? 2500 : CALL_TIMEOUT_MS),
+      ]),
     });
     try {
       if (response.statusCode !== 200) return unavailable();
