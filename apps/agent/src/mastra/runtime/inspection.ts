@@ -26,7 +26,7 @@ type NamedQuestion = (typeof NAMED_QUESTIONS)[number];
 /** Inert persisted inspection, including from a cold process. No Agent/runtime,
  * model, tools, subscriptions, recovery or writes are constructed here.
  *
- * core@1.86.0 has no public DurableAgent.getRun(). getWorkflow().getWorkflowRunById()
+ * Mastra has no public DurableAgent.getRun(). getWorkflow().getWorkflowRunById()
  * returns processed WorkflowState rather than the raw WorkflowRun exposed by
  * this service. listSuspendedRuns() only returns suspended runs; absence cannot
  * distinguish unknown, running or terminal state. observe() subscribes to the
@@ -132,7 +132,7 @@ export async function nativeAgentOperations({
   };
 }
 
-/** Compatibility decoder for core@1.86.0's persisted top-level suspension.
+/** Compatibility decoder for Mastra's persisted top-level suspension.
  * listSuspendedRuns() offers a public tool-call projection but no by-ID raw
  * snapshot projection. Preserve this service's single-record read and existing
  * question contract without constructing an execution agent just to inspect it.

@@ -78,7 +78,8 @@ const askUserAtCurrentTime = createTool({
   suspendSchema: askUserTool.suspendSchema,
   resumeSchema: askUserTool.resumeSchema,
   async execute(input, context) {
-    const result = await askUserTool.execute!(input, context);
+    const result = (await askUserTool.execute!(input, context)) as
+      { content: string; isError?: boolean } | undefined;
     if (context?.agent?.resumeData === undefined || !result || result.isError) return result;
     return { ...result, content: `${result.content}\n${currentTime(new Date())}` };
   },
@@ -203,8 +204,7 @@ export function nativeAgentConfiguration(options: NativeAgentConfiguration) {
         )
       )
         abort('Remote Studio attachments are not supported');
-      // Mastra 1.86's durable processor bridge omits its runId argument.
-      // Its execution claim is server-owned, refreshed on resume and never
+      // Mastra's execution claim is server-owned, refreshed on resume and never
       // serialized into the durable request context.
       const id = frameworkRunId(requestContext, runId);
       if (!id) abort('Studio inference has no framework run identity');
