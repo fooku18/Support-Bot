@@ -3,7 +3,6 @@ import { Cron } from 'croner';
 const FOLLOWUP_MIN_MS = 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const FOLLOWUP_MAX_MS = 7 * DAY_MS;
-const HOUR_MS = 60 * 60_000;
 const RECURRING_INTERVAL_MIN_MS = 10 * 60_000;
 const RECURRING_LIFETIME_MAX_MS = 30 * DAY_MS;
 export const RECURRING_RUNS_MAX = 50;
@@ -75,13 +74,8 @@ export function followupTime(at: string, now: Date): Date | string {
   return time;
 }
 
-function runAfter(job: Cron, time: Date): Date | null {
-  const next = job.nextRun(time);
-  return next && next <= time ? job.nextRun(new Date(time.getTime() + HOUR_MS)) : next;
-}
-
 export function nextOccurrence(cron: string, timezone: string, after: Date): Date | null {
-  return runAfter(new Cron(cron, { timezone, mode: '5-part' }), after);
+  return new Cron(cron, { timezone, mode: '5-part' }).nextRun(after);
 }
 
 export interface FollowupRequest {
@@ -118,13 +112,13 @@ export function followupSchedule(
   try {
     job = new Cron(cron!, { timezone, mode: '5-part' });
     if (job.getOnce()) return fields;
-    dueAt = runAfter(job, now);
+    dueAt = job.nextRun(now);
   } catch {
     return fields;
   }
   if (!dueAt || dueAt >= expiresAt) return 'The schedule has no run before it ends.';
   let runs = 1;
-  for (let prev = dueAt, next = runAfter(job, dueAt); next && next < expiresAt;) {
+  for (let prev = dueAt, next = job.nextRun(dueAt); next && next < expiresAt;) {
     if (++runs > RECURRING_RUNS_MAX) {
       expiresAt = next;
       break;
@@ -132,7 +126,7 @@ export function followupSchedule(
     if (next.getTime() - prev.getTime() < RECURRING_INTERVAL_MIN_MS)
       return 'Runs must be at least 10 minutes apart.';
     prev = next;
-    next = runAfter(job, next);
+    next = job.nextRun(next);
   }
   return { dueAt, recurrence: { cron: cron!, timezone, expiresAt } };
 }

@@ -27,9 +27,8 @@ describe('schedule checks', () => {
     expect(scheduleCheck('0 9 31 2 *', 'UTC', now)).toBe('The schedule never runs.');
   });
 
-  it('never returns a time at or before the given one across a DST fall-back', () => {
+  it('runs in the repeated hour across a DST fall-back', () => {
     const after = new Date('2026-10-25T01:05:00Z');
-    const next = nextRun('30 * * * *', 'Europe/Berlin', after)!;
-    expect(next.getTime()).toBeGreaterThan(after.getTime());
+    expect(nextRun('30 * * * *', 'Europe/Berlin', after)).toEqual(new Date('2026-10-25T01:30:00Z'));
   });
 });
