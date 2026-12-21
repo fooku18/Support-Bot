@@ -342,13 +342,14 @@ export function createApp(deps: AppDeps): AdminApp {
    * Turns a channel on that the caller verified against Slack. A channel
    * without saved settings gets the default tools in the same transaction, so
    * no reader of the configuration sees it on without them. When they cannot
-   * be assigned, the channel is turned on alone.
+   * be assigned, the channel is turned on alone, unless someone saved settings
+   * for it meanwhile. Resolves to whether the channel is on.
    */
   const enableChannel = async (
     actor: string,
     channel: Omit<Parameters<AdminStore['setChannel']>[1], 'enabled'>,
     shared: boolean,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     const { teamId, channelId } = channel;
     let unassigned: { error: unknown } | undefined;
     try {
@@ -364,6 +365,7 @@ export function createApp(deps: AppDeps): AdminApp {
           throw error;
         }
       });
+      return true;
     } catch (failure) {
       if (!unassigned) throw failure;
       const { error } = unassigned;
@@ -372,7 +374,12 @@ export function createApp(deps: AppDeps): AdminApp {
           ? error.message
           : failureReason(error);
       log(`default tools not assigned channel=${channelId} reason=${reason}`);
-      await store.setChannel(actor, { ...channel, enabled: true });
+      return store.transaction(async () => {
+        const stored = await store.channel(teamId, channelId);
+        if (stored !== null) return stored.enabled;
+        await store.setChannel(actor, { ...channel, enabled: true });
+        return true;
+      });
     }
   };
 
@@ -400,7 +407,7 @@ export function createApp(deps: AppDeps): AdminApp {
     const live = await slack.channel(token, channelId);
     if (live === null || !live.botMember)
       throw new StoreError('the channel is not visible to the bot', 409);
-    await enableChannel(
+    const on = await enableChannel(
       actor,
       {
         teamId,
@@ -411,6 +418,11 @@ export function createApp(deps: AppDeps): AdminApp {
       },
       live.shared,
     );
+    if (!on)
+      throw new StoreError(
+        'the channel was changed while it was being turned on; check it and try again',
+        409,
+      );
   };
 
   const channelJoined = async (
@@ -433,12 +445,13 @@ export function createApp(deps: AppDeps): AdminApp {
       return { outcome: stored?.enabled ? 'ignored' : 'shared' };
     }
     const actor = `slack:${teamId}/${inviter === undefined ? 'unknown' : String(inviter)}`;
-    await enableChannel(
+    const on = await enableChannel(
       actor,
       { teamId, channelId, name: live.name, isPrivate: live.isPrivate, botMember: true },
       false,
     );
     directory.forget(teamId);
+    if (!on) return { outcome: 'ignored' };
     return {
       outcome: 'enabled',
       ...(config.publicUrl

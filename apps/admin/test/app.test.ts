@@ -4950,6 +4950,44 @@ describe('admin app', () => {
       },
     );
 
+    it.each([
+      ['invitation', 200, { outcome: 'ignored' }],
+      [
+        'switch',
+        409,
+        { error: 'the channel was changed while it was being turned on; check it and try again' },
+      ],
+    ] as const)(
+      'keeps a channel off that is turned off while its %s falls back to no tools',
+      async (by, status, body) => {
+        await pair();
+        let rolledBack = false;
+        vi.spyOn(store, 'assignDefaultTools').mockImplementationOnce(async () => {
+          rolledBack = true;
+          throw new Error('unavailable');
+        });
+        const transaction = store.transaction.bind(store);
+        vi.spyOn(store, 'transaction').mockImplementation(async (change) => {
+          // The first transaction after the rollback is the fallback's.
+          if (rolledBack) {
+            rolledBack = false;
+            const off = { enabled: false };
+            expect((await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', off)).ok).toBe(
+              true,
+            );
+          }
+          return transaction(change);
+        });
+        const response = await turnOn(by);
+        expect(response.status).toBe(status);
+        expect(await response.json()).toEqual(body);
+        expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(false);
+        const changes = (await store.listAudit(20)).map((row) => row.action);
+        expect(changes).toContain('channel.disable');
+        expect(changes).not.toContain('channel.enable');
+      },
+    );
+
     it('stores nothing and tries nothing again when turning the channel on fails', async () => {
       await pair();
       const before = await store.currentDocument();

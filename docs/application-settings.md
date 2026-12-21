@@ -159,7 +159,8 @@ after `channel.enable`.
 - A channel shared beyond the workspace gets no default tools.
 - If the defaults cannot be assigned (for example the workspace has more MCP
   servers with the switch on than a channel can use), nothing of them is kept, the channel is turned on without tools and
-  the settings service logs `default tools not assigned`.
+  the settings service logs `default tools not assigned`. If someone turned
+  the channel off in that moment, it stays off.
 
 The workspace itself must be paired first, and the Slack app must subscribe to
 `member_joined_channel` ([Slack app setup](slack-app-setup.md)); without that

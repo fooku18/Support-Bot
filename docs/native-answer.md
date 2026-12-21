@@ -433,9 +433,12 @@ settings it was accepted with. Authorization changes apply immediately.
   another reason keeps "Something went wrong and I couldn’t finish this." The
   agent never starts a refused run again by itself.
 - **A mention that adds the bot to a channel** causes two Slack events, the
-  join and the mention, in no fixed order. The join turns the channel on and
-  assigns its [default tools](application-settings.md#default-tools) in one
-  transaction. When the agent refuses a mention with
+  join and the mention, in no fixed order. The join turns the channel on,
+  unless it is shared beyond the workspace. The first time, the channel gets
+  its default tools in the same transaction; a channel with saved settings
+  keeps its tools, and one whose defaults can't be assigned is turned on
+  without them ([Default tools](application-settings.md#default-tools)).
+  When the agent refuses a mention with
   `authorization_revoked`, the adapter waits up to 3 s for a join of the same
   workspace and channel to arrive, or uses one that finished in the last 10 s,
   then waits for its settings request (at most 10 s). If the join turned the
