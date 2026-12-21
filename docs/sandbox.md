@@ -134,7 +134,7 @@ build argument `REVISION`; `unknown` for a local build).
 | Compose v2 plugin, buildx plugin              | 5.8.1, 0.39.1                                                 |
 | go-task                                       | 3.54.0, release archive verified by SHA-256                   |
 | Node and npm                                  | Node 26.14.0, copied from the runtime's pinned Node base      |
-| Playwright Chromium (headless shell), ffmpeg  | the build `playwright-core` pins (1.65.2: Chromium 159)       |
+| Playwright Chromium (headless shell), ffmpeg  | the build `playwright-core` pins (1.66.1: Chromium 161)       |
 | git, jq, iproute2, util-linux, procps, ffmpeg | Ubuntu's packages of the pinned base; ffmpeg with libx264     |
 | tini                                          | Ubuntu's 0.19.0, PID 1                                        |
 
