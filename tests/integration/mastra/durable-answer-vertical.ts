@@ -5699,7 +5699,7 @@ try {
         const refusedPost = new URLSearchParams(slackBytes.at(-1));
         assert.match(
           refusedPost.get('text')!,
-          /^Something went wrong and I couldn’t finish this\. Press Try again/,
+          /^The settings of this channel changed before I could start\. Press Try again/,
         );
         assert.match(refusedPost.get('blocks')!, /resume_stopped_request/);
         const inspection = await service.inspect(h.runId, 'UOWNER', h.owner);
@@ -5709,6 +5709,7 @@ try {
           'ack:notice:failure',
           'notice:failure',
           'outstanding:no_answer',
+          'refused:settings-changed',
         ]);
         const lines = warnings.slice(logged);
         assert(
@@ -5736,6 +5737,52 @@ try {
       } finally {
         afterAdmission = undefined;
         channelModel = null;
+        channelPrompt = null;
+      }
+    });
+    await check('settings-change-while-a-question-waits-withdraws-it', async () => {
+      const input = makeInput('ASK_TARGET', '1794740077.100077', 'settings-question');
+      const h = await service.start(input);
+      const paused = (await service.result(h.runId, 'UOWNER', h.owner)) as any;
+      assert(paused.suspended?.toolCallId, JSON.stringify(paused));
+      const calls = gatewayCalls;
+      channelPrompt = 'CHANNEL_PROMPT_QUESTION_416.';
+      try {
+        assert.deepEqual(
+          await service.present(h.runId, 'UOWNER', h.owner, nativeAgentSender(slack)),
+          { notice: 'notice:failure', outcome: 'delivered' },
+        );
+        const post = new URLSearchParams(slackBytes.at(-1));
+        assert.match(
+          post.get('text')!,
+          /^The settings of this channel changed, so this question can’t be answered any more\. Press Try again/,
+        );
+        assert.match(post.get('blocks')!, /resume_stopped_request/);
+        assert.equal(gatewayCalls, calls);
+        // The run had started: only the requester's Try again starts a new one.
+        const { actions } = await service.inspect(h.runId, 'UOWNER', h.owner);
+        assert(!actions.some((a: any) => a.action === 'refused:settings-changed'));
+        originalRequests.set(
+          JSON.stringify([buildTaskKey(input), input.userId, input.messageTs]),
+          input.canonicalText,
+        );
+        const fresh = await service.resumeStop(
+          {
+            ...input,
+            eventId: input.eventId + '-try-again',
+            messageTs: (Date.now() / 1000).toFixed(6),
+          },
+          h.runId,
+        );
+        assert.notEqual(fresh.runId, h.runId);
+        const asked = (await service.result(fresh.runId, 'UOWNER', fresh.owner)) as any;
+        assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+        assert.match(
+          JSON.stringify((recorded.at(-1) as any).system),
+          /CHANNEL_PROMPT_QUESTION_416/,
+        );
+        return { runId: h.runId, retried: fresh.runId };
+      } finally {
         channelPrompt = null;
       }
     });
@@ -6926,6 +6973,9 @@ try {
         /execution_policy_changed_start_fresh/,
       );
       assert.equal(gatewayCalls, calls);
+      // A refused `continue` is no new request.
+      const { actions } = await service.inspect(h.runId, 'UOWNER', h.owner);
+      assert(!actions.some((a: any) => a.action === 'refused:settings-changed'));
       return { runId: h.runId, policyChangeDenied: true };
     });
   } else if (phase === 'skills') {

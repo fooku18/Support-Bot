@@ -2475,13 +2475,22 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       ) {
         return;
       } else {
-        const accepted = (await adapter.mention(
-          event,
-          eventId,
-          expectedOwner,
-          anyParticipant,
-          newThread,
-        )) as {
+        const start = () =>
+          adapter.mention(event, eventId, expectedOwner, anyParticipant, newThread);
+        const accepted = (await start().catch(async (error: unknown) => {
+          // Slack may deliver the mention that adds the bot to a channel
+          // before the join that turns the channel on. The refused request
+          // stored nothing, so it is sent once more after that join.
+          if (
+            newThread ||
+            expectedOwner ||
+            !(error instanceof NativeAgentRefusal && error.code === 'authorization_revoked') ||
+            !(await commands.joins.turnedOn(installation.identity.teamId, event.channel))
+          )
+            throw error;
+          log.info(`mention sent again after the join event_id=${eventId}`);
+          return start();
+        })) as {
           runId: string;
           owner: string;
           duplicate?: boolean;

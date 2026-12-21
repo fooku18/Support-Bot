@@ -90,6 +90,9 @@ it cannot be combined with `ADMIN_UI_LOGIN_REQUIRED=false`.
 
    A channel that is turned on for the first time, by an invitation or by
    the switch below, starts with the workspace's [default tools](#default-tools).
+   A message that mentions the bot and thereby invites it is answered too:
+   the bot waits for the invitation to turn the channel on
+   ([details](native-answer.md#settings-and-authorization-changes)).
 
 2. A channel shared beyond the workspace (Slack Connect or across an
    organization) is never turned on or off by an invitation. If it is off,
@@ -142,6 +145,8 @@ GitLab is one of the kinds, so such a channel can also ask for code changes. The
 when only MCP servers are assigned) by whoever turned the channel on, right
 after `channel.enable`.
 
+- The channel is turned on and gets its defaults in one transaction, so the
+  agent never sees it on without them.
 - The defaults are written once. A channel with saved settings keeps exactly
   its tools when it is switched off and on or the bot is invited again, so a
   tool someone removed stays removed. **Reset channel** deletes the saved
@@ -153,7 +158,7 @@ after `channel.enable`.
   ticks it on their **Tools** tab.
 - A channel shared beyond the workspace gets no default tools.
 - If the defaults cannot be assigned (for example the workspace has more MCP
-  servers with the switch on than a channel can use), the channel is turned on without tools and
+  servers with the switch on than a channel can use), nothing of them is kept, the channel is turned on without tools and
   the settings service logs `default tools not assigned`.
 
 The workspace itself must be paired first, and the Slack app must subscribe to

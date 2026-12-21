@@ -149,6 +149,15 @@ async function fakeSlack(): Promise<Fake> {
   return fake;
 }
 
+/** A promise and its resolver. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe('admin app', () => {
   let slack: Fake;
   let store: AdminStore;
@@ -4843,6 +4852,136 @@ describe('admin app', () => {
       expect(await response.json()).toMatchObject({ outcome: 'enabled' });
       expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
     });
+
+    /** Turns `C0GENERAL` on by an invitation or by the settings switch. */
+    const turnOn = (by: 'invitation' | 'switch', url = base) =>
+      by === 'invitation'
+        ? fetch(`${url}/internal/channel-commands/joined`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${INTERNAL}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ teamId: 'T0TEAM1', channelId: 'C0GENERAL', inviter: 'U0ALICE' }),
+          })
+        : api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: true });
+
+    it.each(['invitation', 'switch'] as const)(
+      'shows no reader a new channel turned on by %s without its default tools',
+      async (by) => {
+        await pair();
+        const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
+          kind: 'webSearch',
+          label: 'Web search',
+        });
+        const assign = store.assignDefaultTools.bind(store);
+        const assigning = deferred<void>();
+        const release = deferred<void>();
+        vi.spyOn(store, 'assignDefaultTools').mockImplementationOnce(async (...args) => {
+          assigning.resolve();
+          await release.promise;
+          await assign(...args);
+        });
+        const turned = turnOn(by);
+        await assigning.promise;
+        // A read that starts while the tools are being assigned: it ends at
+        // once with what is committed, or waits for the commit.
+        const read = internalConfig().then((r) => r.json() as Promise<CompiledDocument>);
+        await Promise.race([read, new Promise((resolve) => setTimeout(resolve, 100))]);
+        release.resolve();
+        expect((await turned).ok).toBe(true);
+        for (const document of [
+          await read,
+          (await (await internalConfig()).json()) as CompiledDocument,
+        ]) {
+          expect(JSON.stringify(document.authorizationPolicy)).toContain('C0GENERAL');
+          expect(document.toolAssignments).toMatchObject([
+            { channelId: 'C0GENERAL', tools: [{ instanceId: instance.id }] },
+          ]);
+        }
+      },
+    );
+
+    it.each(['invitation', 'switch'] as const)(
+      'turns the channel on alone by %s, and logs it, when assigning fails halfway',
+      async (by) => {
+        await pair();
+        await store.createToolInstance('test', 'T0TEAM1', {
+          kind: 'webSearch',
+          label: 'Web search',
+        });
+        const before = (await store.currentDocument())!.version;
+        const assign = store.assignDefaultTools.bind(store);
+        vi.spyOn(store, 'assignDefaultTools').mockImplementationOnce(async (...args) => {
+          await assign(...args);
+          throw new Error('secret detail');
+        });
+        const logs: string[] = [];
+        const started = await listen(
+          createApp({
+            config,
+            store,
+            slack: new SlackApi({ apiUrl: slack.url }),
+            log: (line: string) => logs.push(line),
+          }),
+        );
+        try {
+          const response =
+            by === 'invitation'
+              ? await turnOn(by, started.url)
+              : await fetch(`${started.url}/api/installations/T0TEAM1/channels/C0GENERAL`, {
+                  method: 'PUT',
+                  headers: {
+                    'x-forwarded-proto': 'https',
+                    authorization: `Bearer ${apiToken}`,
+                    'content-type': 'application/json',
+                  },
+                  body: JSON.stringify({ enabled: true }),
+                });
+          expect(response.ok).toBe(true);
+        } finally {
+          await new Promise<void>((resolve) => started.server.close(() => resolve()));
+        }
+        expect(logs).toEqual(['default tools not assigned channel=C0GENERAL reason=Error']);
+        expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toEqual([]);
+        expect((await store.currentDocument())!.version).toBe(before + 1);
+        const enabled = (await store.listAudit(20)).filter((row) =>
+          ['channel.enable', 'tool.assignments'].includes(row.action),
+        );
+        expect(enabled.map((row) => row.action)).toEqual(['channel.enable']);
+      },
+    );
+
+    it('stores nothing and tries nothing again when turning the channel on fails', async () => {
+      await pair();
+      const before = await store.currentDocument();
+      const enable = vi
+        .spyOn(store, 'setChannel')
+        .mockRejectedValueOnce(new Error('store unavailable'));
+      const assign = vi.spyOn(store, 'assignDefaultTools');
+      expect((await turnOn('invitation')).status).toBe(500);
+      expect(enable).toHaveBeenCalledOnce();
+      expect(assign).not.toHaveBeenCalled();
+      expect(await store.channel('T0TEAM1', 'C0GENERAL')).toBeNull();
+      expect(await store.currentDocument()).toEqual(before);
+    });
+
+    it.each(['invitation', 'switch'] as const)(
+      'keeps the chosen tools of a channel turned on again by %s',
+      async (by) => {
+        await pair();
+        const search = (label: string) =>
+          store.createToolInstance('test', 'T0TEAM1', { kind: 'webSearch', label });
+        await search('Default');
+        const { instance: chosen } = await search('Chosen');
+        await turnOn('switch');
+        await store.setChannelTools('test', 'T0TEAM1', 'C0GENERAL', { webSearch: chosen.id });
+        await api('/installations/T0TEAM1/channels/C0GENERAL', 'PUT', { enabled: false });
+        expect((await turnOn(by)).ok).toBe(true);
+        expect((await store.channel('T0TEAM1', 'C0GENERAL'))?.enabled).toBe(true);
+        expect(await store.listChannelTools('T0TEAM1', 'C0GENERAL')).toMatchObject([
+          { kind: 'webSearch', instanceId: chosen.id },
+        ]);
+      },
+    );
 
     it('refuses malformed IDs and a missing internal token', async () => {
       expect((await joined({ channelId: 'D0DIRECT' })).status).toBe(400);

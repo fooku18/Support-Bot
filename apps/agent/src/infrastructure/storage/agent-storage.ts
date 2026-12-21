@@ -22,6 +22,9 @@ import {
 
 const ignoreHeldConnectionError = () => undefined;
 
+/** The action of a new request refused because its channel's settings changed before it started. */
+export const SETTINGS_CHANGED = 'refused:settings-changed';
+
 export async function recordAction(
   db: Pick<PoolClient, 'query'>,
   runId: string,

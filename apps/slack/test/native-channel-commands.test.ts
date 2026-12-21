@@ -62,6 +62,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+/** A promise and its resolver. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 async function setup(env: Record<string, string> = {}) {
   const postMessage = vi.fn().mockResolvedValue({ ok: true });
   const postEphemeral = vi.fn().mockResolvedValue({ ok: true });
@@ -2374,6 +2383,138 @@ describe('the bot joining a channel', () => {
     t.postMessage.mockRejectedValueOnce(new Error('channel_not_found'));
     await join(t);
     expect(t.ack).toHaveBeenCalledOnce();
+  });
+});
+
+/**
+ * Slack delivers the mention that adds the bot and the join it causes in no
+ * fixed order. The agent refuses a mention until the join turned the channel on.
+ */
+describe('a mention that adds the bot to a channel', () => {
+  const REFUSED = 'I can’t take this request right now.';
+  type Test = Awaited<ReturnType<typeof setup>>;
+  const starts = (t: Test) => t.calls.filter((c) => c.path === '/agents/start');
+  const join = (t: Test, eventId?: string) =>
+    t.send(
+      '',
+      { type: 'member_joined_channel', user: 'UBOT', inviter: 'U1' } as Partial<MentionEvent>,
+      eventId,
+    );
+  /** The channel is off until a join turns it on; `outcome` is what the join gets. */
+  async function off(outcome: () => Response | Promise<Response>) {
+    const t = await setup();
+    const channel = { on: false };
+    t.responses.set('/internal/channel-commands/joined', async () => {
+      const response = await outcome();
+      channel.on = ((await response.clone().json()) as { outcome?: string }).outcome === 'enabled';
+      return response;
+    });
+    t.responses.set('/agents/start', () =>
+      channel.on
+        ? Response.json({ runId: 'synthetic-run', owner: 'U1' })
+        : Response.json({ error: 'authorization_revoked' }, { status: 409 }),
+    );
+    return { ...t, channel };
+  }
+  const enabled = () => Response.json({ outcome: 'enabled' });
+  const presented = (t: Test) => t.calls.filter((c) => c.path === '/agents/present');
+
+  it('starts once when the join is handled first', async () => {
+    const t = await off(enabled);
+    await join(t);
+    await t.send('<@UBOT> hello');
+    expect(starts(t)).toHaveLength(1);
+    expect(presented(t)).toHaveLength(1);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('is sent once more, after the settings request, when it is handled first', async () => {
+    const settings = deferred<void>();
+    const t = await off(async () => {
+      await settings.promise;
+      return enabled();
+    });
+    // The welcome message is not waited for.
+    const welcome = deferred<{ ok: true }>();
+    t.postMessage.mockReturnValueOnce(welcome.promise);
+    const mention = t.send('<@UBOT> hello', {}, 'EvMention');
+    await vi.waitFor(() => expect(starts(t)).toHaveLength(1));
+    const joined = join(t);
+    // Slack's redelivery of the unacknowledged mention joins its handling.
+    const redelivered = t.send('<@UBOT> hello', {}, 'EvMention');
+    expect(t.ack).not.toHaveBeenCalled();
+    settings.resolve();
+    await Promise.all([mention, redelivered]);
+    expect(starts(t)).toHaveLength(2);
+    expect(starts(t)[1]!.body).toEqual(starts(t)[0]!.body);
+    expect(presented(t)).toHaveLength(1);
+    expect(t.postEphemeral).not.toHaveBeenCalled();
+    welcome.resolve({ ok: true });
+    await joined;
+    expect(t.ack).toHaveBeenCalledTimes(3);
+  });
+
+  it('gets the private notice once when the second try is refused too', async () => {
+    const t = await off(enabled);
+    await join(t);
+    t.channel.on = false;
+    await t.send('<@UBOT> hello');
+    expect(starts(t)).toHaveLength(2);
+    expect(t.postEphemeral).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['fails', () => Response.json({ error: 'unavailable' }, { status: 503 })],
+    ['leaves a shared channel off', () => Response.json({ outcome: 'shared' })],
+  ])('gets the private notice at once when the join %s', async (_name, outcome) => {
+    const t = await off(outcome);
+    await join(t);
+    const began = Date.now();
+    await t.send('<@UBOT> hello');
+    expect(Date.now() - began).toBeLessThan(2_000);
+    expect(starts(t)).toHaveLength(1);
+    expect(t.postEphemeral).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'C1', user: 'U1', text: REFUSED }),
+    );
+  });
+
+  it('gets the private notice after about 3 s without a join of its own workspace', async () => {
+    const t = await off(enabled);
+    const began = Date.now();
+    const mention = t.send('<@UBOT> hello');
+    await vi.waitFor(() => expect(starts(t)).toHaveLength(1));
+    // The same channel ID in another workspace turns nothing on here.
+    const { identity } = t.installation;
+    fixtures.installation = { ...t.installation, identity: { ...identity, teamId: 'T2' } };
+    await join(t);
+    fixtures.installation = t.installation;
+    expect(t.calls.find((c) => c.path.endsWith('/joined'))?.body).toMatchObject({ teamId: 'T2' });
+    await mention;
+    const took = Date.now() - began;
+    expect(took).toBeGreaterThanOrEqual(2_900);
+    expect(took).toBeLessThan(4_500);
+    expect(starts(t)).toHaveLength(1);
+    expect(t.postEphemeral).toHaveBeenCalledWith(expect.objectContaining({ text: REFUSED }));
+    expect(t.ack).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not wait for another refusal, a follow-up or an unmentioned new thread', async () => {
+    const t = await off(enabled);
+    await join(t);
+    t.channel.on = false;
+    t.responses.set('/agents/followup', () =>
+      Response.json({ error: 'authorization_revoked' }, { status: 409 }),
+    );
+    await t.send('and yesterday?', { type: 'message', thread_ts: '1792940000.000001' });
+    expect(t.calls.filter((c) => c.path === '/agents/followup')).toHaveLength(1);
+    fixtures.newThreads = true;
+    await t.send('An alert', { type: 'message' });
+    expect(starts(t)).toHaveLength(1);
+    t.responses.set('/agents/start', () =>
+      Response.json({ error: 'origin_revoked' }, { status: 409 }),
+    );
+    await t.send('<@UBOT> hello');
+    expect(starts(t)).toHaveLength(2);
   });
 });
 

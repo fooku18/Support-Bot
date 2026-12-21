@@ -18,6 +18,7 @@ import {
   postEphemeral,
   SlackPostError,
 } from './slackclient.js';
+import { ChannelJoins } from './channel-joins.js';
 
 export const CONFIGURE_ACTION = 'support_agent_configure_channel';
 export const CONFIGURE_CALLBACK = 'support_agent_channel_settings';
@@ -364,6 +365,8 @@ export function feedbackModal(draft: FeedbackDraft): unknown {
   };
 }
 export class ChannelCommandHandler {
+  /** The joins a mention refused in a channel that is still off waits for. */
+  readonly joins = new ChannelJoins();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = true;
   private pendingReceipt: Promise<void> | undefined;
@@ -445,17 +448,27 @@ export class ChannelCommandHandler {
     return true;
   }
   async joined(event: JoinEvent, installation: Installation): Promise<void> {
+    const { teamId } = installation.identity;
+    const request = this.client.request<{ outcome: string; settingsUrl?: string }>(
+      'joined',
+      {
+        teamId,
+        channelId: event.channel,
+        ...(event.inviter ? { inviter: event.inviter } : {}),
+      },
+      10_000,
+    );
+    this.joins.add(
+      teamId,
+      event.channel,
+      request.then(
+        ({ outcome }) => outcome === 'enabled',
+        () => false,
+      ),
+    );
     let joined: { outcome: string; settingsUrl?: string };
     try {
-      joined = await this.client.request(
-        'joined',
-        {
-          teamId: installation.identity.teamId,
-          channelId: event.channel,
-          ...(event.inviter ? { inviter: event.inviter } : {}),
-        },
-        10_000,
-      );
+      joined = await request;
     } catch (error) {
       if (!(error instanceof CommandError) || error.status >= 500) throw error;
       this.warn(`Channel join refused: ${error.message.slice(0, 120)}`);

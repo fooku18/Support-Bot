@@ -5,6 +5,7 @@ import { CoordinatorError } from './errors.js';
 import {
   claimAction,
   recordAction,
+  SETTINGS_CHANGED,
   type createNativeAgentStorage,
 } from '../infrastructure/storage/agent-storage.js';
 import type { createNativeAgentAuthority } from './agent-authority.js';
@@ -95,10 +96,17 @@ const MENTION_CANCELLED =
  */
 const MENTION_CANCEL_NOTICE = 'notice:mention-cancel';
 
+/** How a run's failure notice opens. */
+const INTERRUPTED = 'Something went wrong and I couldn’t finish this.';
+const SETTINGS_CHANGED_BEFORE_START = 'The settings of this channel changed before I could start.';
+const SETTINGS_CHANGED_QUESTION =
+  'The settings of this channel changed, so this question can’t be answered any more.';
+
 function interruptionNotice(
   storageDir: string | undefined,
   run: IdentityRow,
   receipts: Inspection['publications'],
+  opening: string,
   retry = false,
 ) {
   // A mention run's notice is its GitLab reply: it names each publication of
@@ -110,7 +118,7 @@ function interruptionNotice(
     );
   const root = storageDir ? workspacePaths(storageDir, digest(run.task_key)).root : undefined;
   const projects = interruptedPublications(root, run.run_id, receipts ?? []);
-  let notice = 'Something went wrong and I couldn’t finish this.';
+  let notice = opening;
   if (receipts?.some((receipt) => receipt.outcome === 'uncertain'))
     notice +=
       ' I can’t tell whether a merge request from this thread was published, so check GitLab before asking again. An admin has to clear this before I can publish in this thread again.';
@@ -436,6 +444,11 @@ export function createNativeAgentDelivery(
           const current = asked ? await policyCurrent(r, cfg) : true;
           const question = asked && current && (await answerable(r, cfg)) ? asked : undefined;
           const choices = question && buttonChoices(runId, question);
+          const opening = !current
+            ? SETTINGS_CHANGED_QUESTION
+            : inspected.actions.some((a) => a.action === SETTINGS_CHANGED)
+              ? SETTINGS_CHANGED_BEFORE_START
+              : INTERRUPTED;
           // A stopped mention run replies once on GitLab, naming each
           // publication of the run with a confirmed one's commit link.
           const mention = cancelled && !!r.accepted.mention;
@@ -450,7 +463,12 @@ export function createNativeAgentDelivery(
               ? CANCEL_NOTICE
               : question
                 ? questionText(question, choices)
-                : interruptionNotice(options.coding?.storageDir, r, inspected.publications);
+                : interruptionNotice(
+                    options.coding?.storageDir,
+                    r,
+                    inspected.publications,
+                    opening,
+                  );
           const action = mention
             ? MENTION_CANCEL_NOTICE
             : cancelled
@@ -466,6 +484,7 @@ export function createNativeAgentDelivery(
                       options.coding?.storageDir,
                       r,
                       inspected.publications,
+                      opening,
                       retry,
                     ),
                   )
