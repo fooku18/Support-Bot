@@ -425,9 +425,27 @@ settings it was accepted with. Authorization changes apply immediately.
   publication receipts, and its footer reads `⚠️ Stopped · Claude Opus 5.5 High`
   (the run's `stopped:no-answer` action).
 - **Before execution starts**, a changed hash refuses the run. The admitted
-  request still returns its handle, presentation posts the failure notice, and
-  the agent logs `native run refused run_id=… reason=execution_policy_changed_start_fresh`.
-  The user retries and gets the new settings.
+  request still returns its handle, the agent records the action
+  `refused:settings-changed` and logs
+  `native run refused run_id=… reason=execution_policy_changed_start_fresh`, and
+  the failure notice opens with "The settings of this channel changed before I
+  could start." The user retries and gets the new settings. A run refused for
+  another reason keeps "Something went wrong and I couldn’t finish this." The
+  agent never starts a refused run again by itself.
+- **A mention that adds the bot to a channel** causes two Slack events, the
+  join and the mention, in no fixed order. The join turns the channel on,
+  unless it is shared beyond the workspace. The first time, the channel gets
+  its default tools in the same transaction; a channel with saved settings
+  keeps its tools, and one whose defaults can't be assigned is turned on
+  without them ([Default tools](application-settings.md#default-tools)).
+  When the agent refuses a mention with
+  `authorization_revoked`, the adapter waits up to 3 s for a join of the same
+  workspace and channel to arrive, or uses one that finished in the last 10 s,
+  then waits for its settings request (at most 10 s). If the join turned the
+  channel on, the adapter sends the mention once more and logs
+  `mention sent again after the join event_id=…`; the refused admission stored
+  nothing. Otherwise the requester gets the private refusal notice. Follow-ups
+  and new-thread messages without a mention don't wait.
 - **During and after execution**, a change does not stop the run. Its answer
   and long-answer file (`answer.md`) are delivered under the accepted
   settings. The agent logs
@@ -447,7 +465,8 @@ settings it was accepted with. Authorization changes apply immediately.
   from the settings and refused at every call.
 - **Questions**: a `continue` runs only under the accepted settings and is
   refused after a change. Presentation therefore posts the failure notice
-  instead of a question the user could not answer
+  instead of a question the user could not answer. It opens with "The settings
+  of this channel changed, so this question can’t be answered any more."
   (`native failure notice run_id=…; question withdrawn reason=execution_policy_changed_start_fresh`).
 - **Authorization** is the paired installation, the channel being enabled,
   the authorization policy, the thread's current

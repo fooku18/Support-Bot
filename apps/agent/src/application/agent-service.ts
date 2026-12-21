@@ -99,6 +99,7 @@ import {
   planCancelled,
   recordAction,
   retryableFix,
+  SETTINGS_CHANGED,
 } from '../infrastructure/storage/agent-storage.js';
 import { createNativeAgentAuthority } from './agent-authority.js';
 import { createNativeAgentFork, type ForkOperation } from './agent-fork.js';
@@ -728,7 +729,8 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     };
     /** Ends the run's hold on its sandbox; the run's last step. */
     let closeCoding: (() => void) | undefined;
-    let configRefused = false;
+    /** Why the run was refused, for what ends it later: its notice or its watch. */
+    const refusals = new Set<string>();
     try {
       const run = () =>
         executeRun(r, input, handle, started, signal, lock, (close) => {
@@ -736,15 +738,25 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         });
       if (!fixRunSlug(r.accepted.eventId)) return await run();
       return await fixConfigRefusal.run(() => {
-        configRefused = true;
+        refusals.add('fix-config-refusal');
       }, run);
+    } catch (error) {
+      // Only a segment that isn't admitted yet is refused with this code.
+      if (
+        'prompt' in input &&
+        error instanceof CoordinatorError &&
+        error.code === 'execution_policy_changed_start_fresh'
+      )
+        refusals.add(SETTINGS_CHANGED);
+      throw error;
     } finally {
       closeCoding?.();
-      if (configRefused) {
+      if (refusals.size) {
         try {
           await lock.query('BEGIN');
           await lock.query("SET LOCAL statement_timeout = '2s'");
-          await recordAction(lock, r.run_id, 'fix-config-refusal', r.accepted.userId);
+          for (const refusal of refusals)
+            await recordAction(lock, r.run_id, refusal, r.accepted.userId);
           await lock.query('COMMIT');
         } catch (error) {
           await lock.query('ROLLBACK').catch(() => {});

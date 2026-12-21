@@ -5,6 +5,7 @@ import { digest } from '../../src/application/agent-support.js';
 import { PublicationPhases } from '../../src/domain/publication/publication-phases.js';
 import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
+import { RETRY_HINT } from '../../src/domain/delivery/replies.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AnswerNotSent,
@@ -512,15 +513,36 @@ describe('native presentation', () => {
       notice: 'notice:failure',
       outcome: 'delivered',
     });
-    expect(send.mock.calls[1]![0].text).toMatch(
-      /^Something went wrong and I couldn’t finish this\./,
+    expect(send.mock.calls[1]![0].text).toBe(
+      'The settings of this channel changed, so this question can’t be answered any more.',
     );
-    expect(send.mock.calls[1]![0].text).not.toContain('Which?');
     expect(send.mock.calls[1]![0].choices).toBeUndefined();
     expect(changed.actions.map((a) => a[1])).toEqual(['notice:failure']);
     expect(changed.log.warn.mock.calls.map(([m]) => m)).toContain(
       `native failure notice run_id=${runId}; question withdrawn reason=execution_policy_changed_start_fresh`,
     );
+  });
+
+  it('says that changed settings refused a run before it started, and offers Try again', async () => {
+    const actions = [{ action: 'refused:settings-changed' }];
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    for (const retry of [true, false]) {
+      const f = fixture({ active: false, actions }, undefined, undefined, async (_r, _a, text) => ({
+        admitted: true,
+        text: text(retry),
+        retry,
+      }));
+      await f.service.present(runId, 'UOWNER', owner, send);
+    }
+    const before = 'The settings of this channel changed before I could start.';
+    expect(send.mock.calls.map(([sent]) => [sent.text, sent.resumeStopRunId])).toEqual([
+      [`${before} ${RETRY_HINT}`, runId],
+      [before, undefined],
+    ]);
+    // A mention run's GitLab reply keeps its own text.
+    const mention = fixture({ active: false, actions, mention: {} });
+    await mention.service.present(runId, 'UOWNER', owner, send);
+    expect(send.mock.calls[2]![0].text).toMatch(/^This run stopped before it could answer/);
   });
 
   it.each(['slack_cross_post', 'mcp_call'])(

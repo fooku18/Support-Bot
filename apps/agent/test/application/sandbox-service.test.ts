@@ -1641,6 +1641,50 @@ it('propagates a permanent settings error before fix admission', async () => {
   await s.service.close();
 });
 
+it.each([
+  ['changed settings', true],
+  ['a revoked authorization', false],
+])('records that a new request was refused before its start for %s', async (_name, changed) => {
+  let admitted = false;
+  const recorded: unknown[] = [];
+  const s = setup(
+    {},
+    {
+      clientQuery: (sql, values) => {
+        if (sql.includes('INSERT INTO native_agents.requests')) admitted = true;
+        if (sql.startsWith('INSERT INTO native_agents.actions')) recorded.push(values[1]);
+        return null;
+      },
+      query: (sql) => {
+        if (sql.startsWith('SELECT owner FROM native_agents.tasks')) {
+          const insert = s.client.query.mock.calls.find(([q]) =>
+            q.includes('INSERT INTO native_agents.requests'),
+          );
+          return { rows: insert ? [{ owner: insert[1]?.[3] }] : [], rowCount: insert ? 1 : 0 };
+        }
+        return sql.startsWith('SELECT * FROM native_agents.requests WHERE task_key') ||
+          sql.endsWith("action='cancel'")
+          ? { rows: [], rowCount: 0 }
+          : null;
+      },
+      options: {
+        channelInstructions: async () => (admitted && changed ? 'Changed' : ''),
+        authority: async () => {
+          if (admitted && !changed) throw new CoordinatorError(409, 'authorization_revoked');
+        },
+      },
+    },
+  );
+  await s.service.start(request);
+  expect(s.warn).toHaveBeenCalledWith(
+    expect.stringContaining(
+      `reason=${changed ? 'execution_policy_changed_start_fresh' : 'authorization_revoked'}`,
+    ),
+  );
+  expect(recorded).toEqual(changed ? ['refused:settings-changed'] : []);
+  await s.service.close();
+});
+
 it.each([true, false])(
   'handles a fix tool refusal when marker persistence succeeds: %s',
   async (persisted) => {
