@@ -33,6 +33,10 @@ import {
   gitlabViaRuntime,
   readViaRuntime,
 } from '../../../apps/agent/src/integrations/tools/runtime-client.js';
+import {
+  createNativeMessageClient,
+  type NativeMessageClient,
+} from '../../../apps/agent/src/integrations/slack/message-client.js';
 import { validateGitlabOperation } from '../../../apps/agent/src/integrations/gitlab/gitlab-operations.js';
 import { normalizeGitlabOutput } from '../../../apps/agent/src/integrations/gitlab/gitlab-rest-adapter.js';
 import {
@@ -267,10 +271,11 @@ async function client(): Promise<void> {
     });
   };
   /** The agent's binding for one run of the channel with the given assignment. */
-  const bind = async (assigned: readonly string[]) => {
+  const bind = async (assigned: readonly string[], messages?: NativeMessageClient) => {
     const binding = await nativeReadServices({
       configuration: async () => configuration(assigned),
       cli: { url: runtimeUrl, token: runtimeToken },
+      messages,
     })({ teamId: TEAM_ID, channelId: CHANNEL_ID } as never, new AbortController().signal);
     const tools = createReadServiceTools({ ...binding, authorize: async () => {} }) as Record<
       string,
@@ -777,6 +782,57 @@ async function client(): Promise<void> {
     assert.match(result.modelText, /\[redacted\]/, 'the echoed credential must be redacted');
     assert.deepEqual(leaks(result), []);
     return { ok: result.ok, redacted: true };
+  });
+
+  await check('slack-message-reads-return-the-names-of-people', async () => {
+    const link = 'https://example.slack.com/archives/C0123456789/p1792930000100001';
+    const names = { U0FIRST: 'Alex Example' };
+    const message = {
+      ts: '1792930000.100001',
+      date: '2026-10-25T12:06:40.100Z',
+      userId: 'U0FIRST',
+      botName: null,
+      text: 'Looking into it',
+    };
+    const bounds = { omitted: 0, truncated: false, names };
+    const replies: Record<string, object> = {
+      '/native-messages/linked': {
+        channelId: 'C0123456789',
+        threadTs: message.ts,
+        messages: [{ ...message, linked: true }],
+        ...bounds,
+      },
+      '/native-messages/channel': {
+        threads: [{ root: { ...message, link }, replyCount: 0, replies: [] }],
+        omitted: 0,
+        next: null,
+        names,
+      },
+    };
+    const adapter = http.createServer((req, res) => res.end(JSON.stringify(replies[req.url!])));
+    await new Promise<void>((resolve) => adapter.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = adapter.address() as net.AddressInfo;
+      const messages = createNativeMessageClient({
+        baseUrl: `http://127.0.0.1:${port}`,
+        token: 'synthetic-messages',
+      });
+      const { tools } = await bind([ids.slack], messages);
+      for (const [name, args] of [
+        ['slack_read_message', { permalink: link }],
+        ['slack_channel_threads', {}],
+      ] as const) {
+        assert.match(tools[name].description, /`names`/);
+        const result = await call(tools, name, args);
+        assert.equal(result.ok, true, JSON.stringify(result).slice(0, 400));
+        assert.match(result.modelText, /Alex Example/);
+        assert.deepEqual(result.data.names, names);
+      }
+      return { reads: 2 };
+    } finally {
+      adapter.closeAllConnections();
+      await new Promise((resolve) => adapter.close(resolve));
+    }
   });
 
   await check('each-credential-reaches-only-its-own-service', async () => {

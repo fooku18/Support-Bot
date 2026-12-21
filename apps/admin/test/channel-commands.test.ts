@@ -183,9 +183,10 @@ describe('!config summary, effort and coding model', () => {
       codingModel: 'opus',
       prompt: 'Secret runbook.',
     });
-    const receipt = (await commands.claimReceipt())!.body;
-    expect(receipt).toBe(
-      "U1 changed this channel's settings.\nCoding model: default → opus\nEffort: default → high\nInstructions: set (15 characters)",
+    const receipt = (await commands.claimReceipt())!;
+    expect(receipt.actor).toBe('U1');
+    expect(receipt.body).toBe(
+      "changed this channel's settings.\nCoding model: default → opus\nEffort: default → high\nInstructions: set (15 characters)",
     );
     await expect(
       commands.save(
@@ -863,6 +864,51 @@ it('rechecks access on invocation, open and save, and invalidates editors across
   expect((await commands.execute(src)).grant).toBe(grant);
 });
 
+it('names the person of a changed note and nobody in a refusal', async () => {
+  const { commands, source, store } = await setup();
+  const receipt = async (text: string, parts = 1) => {
+    await commands.execute(source(text));
+    const claimed = [];
+    for (let part = 0; part < parts; part++) {
+      const { id, lease, body, actor } = (await commands.claimReceipt())!;
+      await commands.reportReceipt(id, lease, 'delivered', '1792940000.123456');
+      claimed.push(actor === undefined ? [body] : [body, actor]);
+    }
+    return claimed;
+  };
+  expect(await receipt('!memory remember <@U2> owns it')).toEqual([
+    ['saved note #1 (revision 1).\n<@U2> owns it', 'U1'],
+  ]);
+  expect(await receipt('!memory replace #1 <@U3> owns it')).toEqual([
+    ['replaced note #1 (revision 2).\n<@U3> owns it', 'U1'],
+  ]);
+  expect(await receipt('!memory replace #1 <@U3> owns it')).toEqual([
+    ['Note #1 unchanged (revision 2).'],
+  ]);
+  expect(await receipt('!memory delete #7')).toEqual([['No active note #7.']]);
+  expect(await receipt(`!memory remember ${'x'.repeat(1001)}`)).toEqual([
+    [expect.stringContaining('A note must contain')],
+  ]);
+  expect(await receipt('!memory delete #1')).toEqual([
+    [expect.stringMatching(/^deleted note #1 /), 'U1'],
+  ]);
+  expect((await store.get('SELECT count(*) AS n FROM channel_command_receipt_tables'))?.n).toBe(0);
+});
+
+it('keeps an editor that is no Slack user as plain text in the list', async () => {
+  const { commands, source, store } = await setup();
+  await commands.execute(source('!memory remember note'));
+  const { id, lease } = (await commands.claimReceipt())!;
+  await commands.reportReceipt(id, lease, 'delivered', '1792940000.123456');
+  await store.run(
+    `UPDATE channel_memory SET entry_json=REPLACE(entry_json,'"editor":"U1"','"editor":"operator"')`,
+  );
+  await commands.execute(source('!memory list'));
+  expect((await commands.claimReceipt())!.table!.rows).toEqual([
+    ['#1', 'note', expect.stringMatching(/ UTC\noperator$/)],
+  ]);
+});
+
 it('lists literal notes in bounded durable tables, reuses snapshot parts and scrubs delivered cells', async () => {
   const { commands, source, store, tick } = await setup();
   const finish = async () => {
@@ -879,7 +925,8 @@ it('lists literal notes in bounded durable tables, reuses snapshot parts and scr
   expect(first.table!.rows[0]).toEqual([
     '#1',
     '<!channel>\n'.padEnd(1000, 'x'),
-    expect.stringContaining('UTC\nU1'),
+    expect.stringMatching(/ UTC$/),
+    'U1',
   ]);
   expect(first.body).toContain('part 1/2');
   expect(first.table!.rows.flat().join('').length).toBeLessThan(9000);

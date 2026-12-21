@@ -20,6 +20,7 @@ import type { Dispatcher } from 'undici';
 import type { BotIdentity } from './intake.js';
 import type { StageLogger } from './logger.js';
 import { createSlackClient, type SlackDeps } from './slackclient.js';
+import { createUserNames, NAME_TIMEOUT_MS } from './user-names.js';
 import type { TrustedBotSender } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 import {
   parseCoordinatorAdminDocument,
@@ -330,8 +331,15 @@ export class InstallationRegistry implements InstallationLookup {
               receiptWebClient: createSlackClient(token, {
                 slackApiUrl: this.options.slackApiUrl,
                 dispatcher: this.options.dispatcher,
-                receiptTransport: true,
+                timeoutMs: 5_000,
               }),
+              userNames: createUserNames(
+                createSlackClient(token, {
+                  slackApiUrl: this.options.slackApiUrl,
+                  dispatcher: this.options.dispatcher,
+                  timeoutMs: NAME_TIMEOUT_MS,
+                }),
+              ),
             },
           },
           key,

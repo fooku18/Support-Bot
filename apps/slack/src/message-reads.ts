@@ -1,6 +1,7 @@
 import type { Installation } from './installations.js';
 import { fileDescriptors } from './file-descriptors.js';
 import { isChannelMember } from './membership.js';
+import { USER_MENTION } from './reply-decider.js';
 import {
   fetchHistoryPage,
   fetchRepliesPage,
@@ -21,7 +22,9 @@ import {
   SLACK_READ_MESSAGE_BYTES,
   SLACK_READ_MESSAGES,
   SLACK_READ_PAGES,
+  SLACK_NAMES_MAX,
   SLACK_READ_TS,
+  SLACK_USER_ID,
   formatSlackMessageLink,
   type SlackChannelThread,
   type SlackChannelThreads,
@@ -31,6 +34,7 @@ import {
   type SlackMessageRefusal,
   type SlackThreadContext,
   type SlackThreadMessage,
+  type SlackUserNames,
 } from '../../agent/src/contracts/slack-messages.js';
 
 /**
@@ -82,6 +86,25 @@ async function refusal(
   return null;
 }
 
+/**
+ * A read with the names of its human authors and the users its messages
+ * mention, in message order. Never fails: an unavailable name is left out.
+ */
+export async function withNames<T extends object>(
+  installation: Installation,
+  read: T,
+  messages: SlackThreadMessage[],
+): Promise<T & { names?: SlackUserNames }> {
+  const ids = new Set(
+    messages.flatMap(({ userId, botName, text }) => [
+      ...(userId && botName === null && SLACK_USER_ID.test(userId) ? [userId] : []),
+      ...[...text.matchAll(USER_MENTION)].map((mention) => mention[1]!),
+    ]),
+  );
+  const names = await installation.slack.userNames?.([...ids].slice(0, SLACK_NAMES_MAX));
+  return names && Object.keys(names).length ? { ...read, names } : read;
+}
+
 const CONTEXT_PAGES = 20;
 
 async function readPages(
@@ -130,14 +153,21 @@ export async function readLinkedMessage(
   const readable = thread.filter((message) => message.subtype !== 'tombstone');
   if (!readable.some((message) => message.ts === link.messageTs))
     return { refused: 'message_not_found' };
+  const bounded = bound(readable, link.messageTs, !complete);
+  const read = await withNames(
+    installation,
+    { channelId: link.channelId, threadTs, ...bounded },
+    bounded.messages,
+  );
   // Access may have been withdrawn while the thread was read.
   const withdrawn = await refusal(installation, origin, link.channelId);
   if (withdrawn) return { refused: withdrawn };
-  return { channelId: link.channelId, threadTs, ...bound(readable, link.messageTs, !complete) };
+  return read;
 }
 
 /** The origin thread before the request, or before `through` (a scheduled
- * follow-up's firing time); after a seen point, only others' later messages. */
+ * follow-up's firing time); after a seen point, only others' later messages.
+ * Without names: the reply decider reads it too and must not wait for them. */
 export async function readThreadContext(
   installation: Installation,
   origin: { channelId: string; rootTs: string; messageTs: string },
@@ -374,11 +404,12 @@ export async function readChannelThreads(
     bytes += size;
     kept.add(thread);
   }
-  return {
-    threads: threads.filter(({ thread }) => kept.has(thread)).map(({ thread }) => thread),
-    omitted,
-    next: cutoff ?? next,
-  };
+  const shown = threads.filter(({ thread }) => kept.has(thread)).map(({ thread }) => thread);
+  return withNames(
+    installation,
+    { threads: shown, omitted, next: cutoff ?? next },
+    shown.flatMap(({ root, replies }) => [root, ...replies]),
+  );
 }
 
 async function listedReplies(installation: Installation, channel: string, rootTs: string) {

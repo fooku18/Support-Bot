@@ -54,6 +54,7 @@ import {
   readLinkedMessage,
   readThreadContext,
   threadMissing,
+  withNames,
 } from './message-reads.js';
 import {
   fetchRepliesPage,
@@ -1066,7 +1067,12 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           ? await readLinkedMessage(installation, identity, body.link)
           : req.url.endsWith('/channel')
             ? await readChannelThreads(installation, identity, body.input ?? {})
-            : await readThreadContext(installation, identity, body.after ?? null, body.through);
+            : await readThreadContext(
+                installation,
+                identity,
+                body.after ?? null,
+                body.through,
+              ).then((read) => withNames(installation, read, read.messages));
         if (!sameInstallation(resolve(identity), installation))
           throw new Error('installation replaced');
       } else if (req.url === '/native-status') {

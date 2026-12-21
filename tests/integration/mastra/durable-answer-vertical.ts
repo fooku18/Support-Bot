@@ -85,6 +85,9 @@ import {
   nativeAgentSender,
 } from '../../../apps/slack/src/native-agents.js';
 import { createSlackClient } from '../../../apps/slack/src/slackclient.js';
+import { readThreadContext, withNames } from '../../../apps/slack/src/message-reads.js';
+import { createUserNames } from '../../../apps/slack/src/user-names.js';
+import { createNativeMessageClient } from '../../../apps/agent/src/integrations/slack/message-client.js';
 import { handleEnvelope, type ReceiverDeps } from '../../../apps/slack/src/receiver.js';
 import { deriveCoordinatorConfig } from '../../../apps/agent/src/application/configuration/config.js';
 import { compileDocument } from '../../../apps/admin/src/compile.js';
@@ -5642,6 +5645,77 @@ try {
       await service.result(resumed.runId, 'UOWNER', resumed.owner);
       assert(lastInput().includes(`${RESUMED}${wide}`));
       return { contextRun: h.runId, typed: typed.runId, resumed: resumed.runId };
+    });
+    await check('names-from-the-adapter-reach-the-prompt-of-a-thread-and-a-fork', async () => {
+      const { ts, fork, prepared, turn } = await forkThread('100600');
+      const users: Record<string, string> = { U0FIRST: 'Alex Example', U0SECOND: 'Robin Example' };
+      const threads = new Map<string, object[]>();
+      const slackApi = {
+        conversations: {
+          replies: async (args: { ts: string }) => ({ ok: true, messages: threads.get(args.ts) }),
+        },
+        users: {
+          info: async ({ user }: { user: string }) => {
+            if (!users[user]) throw new Error('user_not_found');
+            return { ok: true, user: { profile: { display_name: users[user] } } };
+          },
+        },
+      } as any;
+      const installation = {
+        identity: { botUserId: 'UBOT', botId: 'BBOT' },
+        slack: { webClient: slackApi, userNames: createUserNames(slackApi) },
+      } as any;
+      // The adapter's own read behind its private route, and the agent's own client.
+      const reads = http.createServer(async (req, res) => {
+        const parts: Buffer[] = [];
+        for await (const part of req) parts.push(Buffer.from(part));
+        const body = JSON.parse(Buffer.concat(parts).toString());
+        const read = await readThreadContext(installation, body.identity, body.after, body.through);
+        res.end(JSON.stringify(await withNames(installation, read, read.messages)));
+      });
+      await new Promise<void>((resolve) => reads.listen(0, '127.0.0.1', resolve));
+      const messages = serviceOptions.messages;
+      serviceOptions.messages = createNativeMessageClient({
+        baseUrl: `http://127.0.0.1:${(reads.address() as any).port}`,
+        token: 'synthetic-messages',
+      });
+      /** The JSON contexts in the model's last request. */
+      const contexts = () => {
+        const { content } = (recorded.at(-1) as any).messages.at(-1);
+        const text: string =
+          typeof content === 'string' ? content : content.map((part: any) => part.text).join('\n');
+        assert(text.includes('Refer to a person by that name or as <@ID>'), text);
+        return text
+          .split('\n')
+          .filter((line) => line.startsWith('{"messages":'))
+          .map((line) => JSON.parse(line));
+      };
+      try {
+        threads.set(ts('100600'), [
+          { ts: ts('100600'), user: 'U0FIRST', text: 'NAMES_SOURCE <@U0UNKNOWN>' },
+        ]);
+        const forked = await prepared('100602', '100604');
+        const h = await fork(forked.identity, 'admit');
+        await service.result(h.runId, 'UOWNER', h.owner);
+        const [source, ...none] = contexts();
+        assert.deepEqual(none, []);
+        assert.match(source.messages[0].text, /NAMES_SOURCE/);
+        assert.deepEqual(source.names, { U0FIRST: 'Alex Example' });
+
+        threads.set(forked.rootTs, [
+          { ts: forked.rootTs, user: 'UBOT', bot_id: 'BBOT', text: 'Forked' },
+          { ts: ts('100605'), user: 'U0SECOND', text: 'NAMES_REPLY to <@U0FIRST>' },
+        ]);
+        const next = await startAndWait(turn(forked.rootTs, '100606', 'Who said what?'));
+        const [thread] = contexts();
+        assert.match(thread.messages.at(-1).text, /NAMES_REPLY/);
+        assert.deepEqual(thread.names, { U0SECOND: 'Robin Example', U0FIRST: 'Alex Example' });
+        return { fork: h.runId, thread: (next as any).runId };
+      } finally {
+        serviceOptions.messages = messages;
+        reads.closeAllConnections();
+        await new Promise((resolve) => reads.close(resolve));
+      }
     });
     await check('model-change-notice-survives-clarification', async () => {
       const first = makeInput('Prior conversation', '1794740067.100067', 'model-then-ask');

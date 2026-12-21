@@ -189,6 +189,8 @@ function fakeSlackApi() {
         case 'auth.test':
           send({ ok: true, team: 'fake', ...identity });
           return;
+        case 'users.info':
+          return; // Never answered.
         case 'chat.postEphemeral':
           send({ ok: true, message_ts: '1716235000.000002' });
           return;
@@ -324,6 +326,23 @@ describe('installation registry (fake admin service, fake Slack API)', () => {
     expect(admin.state.tokenRequests).toHaveLength(2);
     expect(slack.calls.filter((c) => c.method === 'auth.test')).toHaveLength(2);
     expect(log.lines.filter((line) => line.includes('admin config synced'))).toHaveLength(1);
+  });
+
+  it('looks names up on a client of their own, so slow lookups delay no other call', async () => {
+    reset([TEAM_A]);
+    const { registry: reg, sync } = registry();
+    await sync();
+    const { webClient, receiptWebClient, userNames } = reg.get('TAAA')!.slack;
+    let settled = false;
+    const names = userNames!(['U1', 'U2', 'U3', 'U4', 'U5']).finally(() => (settled = true));
+    await vi.waitFor(() =>
+      expect(slack.calls.filter((c) => c.method === 'users.info')).toHaveLength(3),
+    );
+    await webClient.conversations.members({ channel: 'C1' });
+    await receiptWebClient!.conversations.members({ channel: 'C1' });
+    expect(settled).toBe(false);
+    expect(await names).toEqual({});
+    expect(slack.calls.filter((c) => c.method === 'users.info')).toHaveLength(3);
   });
 
   it('never sends the admin credential after a redirect', async () => {

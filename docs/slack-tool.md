@@ -115,6 +115,23 @@ says so when it matters.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
+### Names of people
+
+Thread context, a fork's earlier thread, a linked message and a channel listing
+carry `names`: the names of up to 30 people by user ID, the human authors and
+the users their messages mention, in message order. A name is the person's
+display name, or their real name without one. The model is told to refer to
+people only by these names or by a mention, never by a bare ID. Names are
+untrusted data, like the messages.
+
+The adapter looks them up with `users.info` on a Slack client of their own, so
+a lookup never holds up another Slack call. A name is kept for an hour. A
+person whose lookup fails, is rate limited or takes over two seconds is left
+out, and the read goes on without that name. Lookups delay a read by at most
+about four seconds. After a rate limit the adapter starts no lookup until
+Slack's waiting time is over, because file checks and cross-posts read people
+with the same method and share its limit.
+
 ## Message search
 
 `slack_search_messages` runs Slack's Real-time Search over the workspace's

@@ -74,13 +74,14 @@ async function setup(
     historyMore?: boolean;
     historyPages?: Array<Array<Record<string, unknown>>>;
     threads?: Record<string, Array<Record<string, unknown>> | 'missing'>;
+    userNames?: (ids: string[]) => Promise<Record<string, string>>;
   } = {},
 ) {
   const reads: string[] = [];
   const originReads: object[] = [];
   const channelReads: string[] = [];
   const historyReads: object[] = [];
-  fixtures.installation = testInstallation(
+  const installation = testInstallation(
     {
       teamId: 'T1',
       installationId: 'UBOT',
@@ -157,6 +158,8 @@ async function setup(
       },
     },
   );
+  if (options.userNames) installation.slack.userNames = options.userNames;
+  fixtures.installation = installation;
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json({ ok: true })),
@@ -947,5 +950,96 @@ describe('channel thread listings', () => {
       originChannel: { ...open, is_ext_shared: true },
     });
     expect((await shared.channel()).status).toBe(503);
+  });
+});
+
+describe('names of the people in a read', () => {
+  const nameAll = () =>
+    vi.fn(async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, `Name ${id}`])));
+
+  it('names the human authors and the mentioned users of a thread, in message order', async () => {
+    const userNames = nameAll();
+    const { thread } = await setup({
+      userNames,
+      origin: [
+        { ...alert, ts: rootTs, user: 'UAPP' },
+        { ts: '1792940000.200001', user: 'U3', text: 'ask <@W7|robin> and <@U2>' },
+        { ts: '1792940000.300001', user: 'U2', text: 'on it, <@U3>' },
+        { ts: '1792940000.400001', user: 'UBOT', bot_id: 'B1', text: 'cc <@U8>' },
+        { ts: '1792940000.500001', user: 'U9', text: '' },
+        { ts: mentionTs, user: 'U1', text: '<@UBOT> who?' },
+      ],
+    });
+    const body = (await (await thread()).json()) as { names: object };
+    expect(userNames.mock.calls).toEqual([[['U3', 'W7', 'U2', 'U8']]]);
+    expect(body.names).toEqual({ U3: 'Name U3', W7: 'Name W7', U2: 'Name U2', U8: 'Name U8' });
+  });
+
+  it('asks for at most 30 users', async () => {
+    const userNames = nameAll();
+    const { thread } = await setup({
+      userNames,
+      origin: [
+        ...Array.from({ length: 40 }, (_, i) => ({
+          ts: i ? `1792940000.${200001 + i}` : rootTs,
+          user: `U${100 + i}`,
+          text: 'x',
+        })),
+        { ts: mentionTs, user: 'U1' },
+      ],
+    });
+    await thread();
+    expect(userNames.mock.calls[0]![0]).toEqual(
+      Array.from({ length: 30 }, (_, i) => `U${100 + i}`),
+    );
+  });
+
+  it('leaves the read as it is without a name', async () => {
+    const origin = [{ ts: rootTs, user: 'U2', text: 'hello' }];
+    const { thread } = await setup({ origin });
+    const without = await (await thread()).json();
+    await adapter!.close();
+    const { thread: unnamed } = await setup({ origin, userNames: async () => ({}) });
+    expect(await (await unnamed()).json()).toEqual(without);
+    expect(without).not.toHaveProperty('names');
+  });
+
+  it('names people in a linked thread and still checks access last', async () => {
+    let target = open;
+    const { linked } = await setup({
+      thread: [alert, { ts: replyTs, user: 'U2', text: 'Looking, <@U3>' }],
+      target: () => target,
+      userNames: async (ids) => {
+        if (target !== open) throw new Error('read after the refusal');
+        return Object.fromEntries(ids.map((id) => [id, id.toLowerCase()]));
+      },
+    });
+    expect(await (await linked()).json()).toMatchObject({ names: { U2: 'u2', U3: 'u3' } });
+    await adapter!.close();
+    const withdrawn = await setup({
+      target: () => target,
+      userNames: async () => {
+        target = { ...open, is_private: true };
+        return { U2: 'late' };
+      },
+    });
+    expect(await (await withdrawn.linked()).json()).toEqual({ refused: 'channel_unavailable' });
+  });
+
+  it('names people in a channel listing', async () => {
+    const userNames = nameAll();
+    const root = '1792939000.100001';
+    const { channel } = await setup({
+      userNames,
+      history: [{ ts: root, thread_ts: root, reply_count: 1, user: 'U2', text: 'help <@U4>' }],
+      threads: {
+        [root]: [
+          { ts: root, user: 'U2', text: 'help <@U4>' },
+          { ts: '1792939001.100001', user: 'U3', text: 'fixed' },
+        ],
+      },
+    });
+    const body = (await (await channel({ hours: 8_760 })).json()) as { names: object };
+    expect(body.names).toEqual({ U2: 'Name U2', U4: 'Name U4', U3: 'Name U3' });
   });
 });

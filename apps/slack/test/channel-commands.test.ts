@@ -865,7 +865,7 @@ it('does not retry an accepted receipt whose HTTP response was lost; reconciles 
     const { handler, request, installation } = setup();
     installation.slack.receiptWebClient = createSlackClient('synthetic', {
       slackApiUrl: `http://127.0.0.1:${address.port}/`,
-      receiptTransport: true,
+      timeoutMs: 5_000,
     });
     let reconcile = false;
     request.mockImplementation(async (route) =>
@@ -960,6 +960,44 @@ it('renders memory lists as wrapped native tables with literal cells', () => {
     ],
   });
   expect(receiptBlocks({ body: 'No saved notes.', table: { rows: [] } })).toHaveLength(1);
+});
+
+it('shows who made a change as the only mention, and the rest literally', () => {
+  const note = 'saved note #1 (revision 1).\n<!channel> <@U2> *literal* :tada:';
+  expect(receiptBlocks({ body: note, actor: 'U1' })).toEqual([
+    {
+      type: 'rich_text',
+      elements: [
+        {
+          type: 'rich_text_section',
+          elements: [
+            { type: 'user', user_id: 'U1' },
+            { type: 'text', text: ` ${note}` },
+          ],
+        },
+      ],
+    },
+  ]);
+  const listed = receiptBlocks({
+    body: 'Channel memory',
+    table: { rows: [['#1', '<@U2>', '2026-10-25 20:58 UTC', 'U1']] },
+  });
+  expect((listed[1] as { rows: unknown[] }).rows[1]).toEqual([
+    { type: 'raw_text', text: '#1' },
+    { type: 'raw_text', text: '<@U2>' },
+    {
+      type: 'rich_text',
+      elements: [
+        {
+          type: 'rich_text_section',
+          elements: [
+            { type: 'text', text: '2026-10-25 20:58 UTC\n' },
+            { type: 'user', user_id: 'U1' },
+          ],
+        },
+      ],
+    },
+  ]);
 });
 
 it('renders the help reply as formatted sections with escaped labels and a settings link', () => {
