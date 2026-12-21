@@ -15,17 +15,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@slack/socket-mode": "3.2.0",
-    "@slack/web-api": "8.6.0",
+    "@slack/socket-mode": "3.2.1",
+    "@slack/web-api": "8.10.0",
     "undici": "8.14.1"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "esbuild": "0.28.2",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
     "vitest": "5.1.2",
-    "ws": "8.23.1"
+    "ws": "8.23.4"
   }
 }
