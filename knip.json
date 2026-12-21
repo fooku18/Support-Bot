@@ -6,7 +6,7 @@
     "deploy/lib/model-catalog.mjs",
     "tests/fixtures/repository/**"
   ],
-  "ignoreBinaries": ["ffmpeg", "ffprobe", "jq", "mkfifo", "openssl"],
+  "ignoreBinaries": ["ffmpeg", "ffprobe", "jq", "openssl"],
   "workspaces": {
     ".": {
       "ignoreDependencies": ["@modelcontextprotocol/sdk"],
