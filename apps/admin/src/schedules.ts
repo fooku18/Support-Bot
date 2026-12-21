@@ -11,13 +11,8 @@ function job(cron: string, timezone: string): Cron {
   return new Cron(cron, { timezone, mode: '5-part' });
 }
 
-function runAfter(job: Cron, time: Date): Date | null {
-  const next = job.nextRun(time);
-  return next && next <= time ? job.nextRun(new Date(time.getTime() + HOUR_MS)) : next;
-}
-
 export function nextRun(cron: string, timezone: string, after: Date): Date | null {
-  return runAfter(job(cron, timezone), after);
+  return job(cron, timezone).nextRun(after);
 }
 
 function validZone(timezone: string): boolean {
@@ -39,14 +34,14 @@ export function scheduleCheck(cron: string, timezone: string, now: Date): Date |
   try {
     schedule = job(cron, timezone);
     if (schedule.getOnce()) return fields;
-    first = runAfter(schedule, now);
+    first = schedule.nextRun(now);
   } catch {
     return fields;
   }
   if (!first) return 'The schedule never runs.';
   let previous = first;
   for (let i = 1; i < CHECKED_RUNS; i++) {
-    const next = runAfter(schedule, previous);
+    const next = schedule.nextRun(previous);
     if (!next) break;
     if (next.getTime() - previous.getTime() < HOUR_MS)
       return 'Runs must be at least one hour apart.';

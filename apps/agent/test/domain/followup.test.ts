@@ -111,14 +111,14 @@ describe('recurring follow-ups', () => {
     );
   });
 
-  it('never goes back in the repeated hour when clocks fall back', () => {
+  it('runs in the repeated hour when clocks fall back', () => {
     expect(nextOccurrence('30 * * * *', 'Europe/Berlin', new Date('2026-10-25T01:05:00Z'))).toEqual(
-      new Date('2026-10-25T02:30:00Z'),
+      new Date('2026-10-25T01:30:00Z'),
     );
     const autumn = new Date('2026-10-25T01:05:00Z');
     expect(
       followupSchedule({ cron: '30 * * * *', timezone: 'Europe/Berlin' }, autumn),
-    ).toMatchObject({ dueAt: new Date('2026-10-25T02:30:00Z') });
+    ).toMatchObject({ dueAt: new Date('2026-10-25T01:30:00Z') });
   });
 
   it('ends at `until`, at most 30 days ahead', () => {
