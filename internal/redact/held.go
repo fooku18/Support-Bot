@@ -54,7 +54,9 @@ func withoutHeld(text string) string {
 
 func writtenAs(secret string) []string {
 	quoted, _ := json.Marshal(secret)
-	forms := []string{secret, url.QueryEscape(secret), url.PathEscape(secret), string(quoted[1 : len(quoted)-1])}
+	inJSON := string(quoted[1 : len(quoted)-1])
+	plainer := strings.NewReplacer(`\u0026`, "&", `\u003c`, "<", `\u003e`, ">").Replace(inJSON)
+	forms := []string{secret, url.QueryEscape(secret), url.PathEscape(secret), inJSON, plainer, strings.ReplaceAll(plainer, "/", `\/`)}
 	for shift := range 3 {
 		shifted := append(bytes.Repeat([]byte{0}, shift), secret...)
 		from, to := (shift*8+5)/6, len(shifted)*8/6

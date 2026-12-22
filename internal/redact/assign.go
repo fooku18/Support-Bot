@@ -8,15 +8,25 @@ import (
 
 const (
 	escapedContent = `(?:[^"\\\n]|\\[^"\\\n]|\\\\(?:\\[^\n]|[^"\\\n]))*`
-	secretWords    = `(?:secret|password|passwd|token|api_?key|access_?key|secret_?key)`
+	plainSecret    = `password|passwd|passphrase|(?:api|app|application|access|secret|private|encryption|signing)[_-]?key`
+	secretWord     = `(?:secret|token|` + plainSecret + `)`
+	secretName     = `(?:[a-z0-9_-]*[a-z0-9][_-]*` + secretWord + `|(?-i:[A-Z0-9_]*_(?:PASS|PWD)))`
+	headerName     = `(?:(?:private|job|deploy)-token|(?:proxy-)?authorization)`
+	quote          = `\\{0,7}["']`
+	schemes        = `(?:basic|bearer|token|digest|negotiate|apikey|geniekey)`
+	farthest       = 300
+	path           = `[A-Za-z_$][A-Za-z0-9_$]*(?:(?:\??\.|::|->)[A-Za-z_$][A-Za-z0-9_$]*)`
 )
 
 var (
-	head = regexp.MustCompile(`(?i)\b(?:([a-z0-9_]*[a-z0-9]_+` + secretWords + `)|(` + secretWords + `)|((?:private|job|deploy)-token|(?:proxy-)?authorization))(\\?["'])?([ \t]*:?=[ \t]*|:[ \t]*)`)
+	head = regexp.MustCompile(`(?i)(?:^|[^a-z0-9]|\\[nrt]|%[0-9a-f]{2})(?:` +
+		`(?:(` + headerName + `)|(` + secretName + `)|(` + secretWord + `))(` + quote + `)?(?:\][ \t]*)?([ \t]*:[ \t]*[a-z_][a-z0-9_.<>|\[\]]*[ \t]+=[ \t]+|[ \t]*[:?+]?=>?[ \t]*|:[ \t]*|%3d)|` +
+		`(?:name|key|variable)(?:` + quote + `)?[ \t]*[:=][ \t]*(?:` + quote + `)?(?:` + secretName + `|` + secretWord + `)(?:` + quote + `)?,?\s*(?:` + quote + `)?value(?:` + quote + `)?[ \t]*[:=][ \t]*)`)
 
-	pageToken     = regexp.MustCompile(`(?i)(?:page|next|cursor|sync|continuation)_+token$`)
-	placeholder   = regexp.MustCompile(`^(?:\$(?:\{[A-Za-z0-9_.]+\}|\{\{[^{}]*\}\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)|<[^<>]*>|(?i:\[(?:redacted|masked)\]))$`)
-	schemeWord    = regexp.MustCompile(`(?i)^(?:basic|bearer|token|digest|negotiate|apikey|geniekey)[ \t]+`)
+	pageToken     = regexp.MustCompile(`(?i)(?:page|next|cursor|sync|continuation)[_-]*token$`)
+	placeholder   = regexp.MustCompile(`^(?:\$(?:\{[A-Za-z0-9_.]+(?::?\?[^{}]*|:?-)?\}|\{\{[^{}]*\}\}|\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*|[0-9@*])|<[^<>]*>|\{\{[^{}]*\}\}|\{[A-Za-z_][A-Za-z0-9_.]*\}|%[A-Za-z_][A-Za-z0-9_]*%|\*+|[xX]{3,}|\.{3}|(?i:\[(?:redacted|masked)\]|true|false|null|nil|none|undefined|str|string|required|optional))$`)
+	schemeWord    = regexp.MustCompile(`(?i)^` + schemes + `(?:[ \t]+|$)`)
+	schemeOfName  = regexp.MustCompile("^(?:f?[\"'`])?(?i:" + schemes + "[ \t]+)?(?:\\$\\{(?:[^:}]|:[^-=])*\\}|\\$[A-Za-z_(]|<[^<>\n]*>)|^f[\"'](?i:" + schemes + "[ \t]+)?\\{")
 	escapedQuoted = regexp.MustCompile(`^\\"` + escapedContent + `\\"`)
 	escapedRun    = regexp.MustCompile(`^` + escapedContent)
 	quotedForms   = []struct {
@@ -27,20 +37,38 @@ var (
 		{regexp.MustCompile(`^\\"` + escapedContent + `\\"$`), `\"`, `\"`},
 		{regexp.MustCompile(`^\$'(?s:[^'\\]|\\.)*'$`), `$'`, `'`},
 		{regexp.MustCompile(`^'(?:[^']|'')*'$`), `'`, `'`},
+		{regexp.MustCompile("^`[^`]*`$"), "`", "`"},
 	}
+
+	expression = regexp.MustCompile(`^(?:(?:await|new|async|function|lambda|not|typeof)[ \t]|[({]|<-|\\[sSwWdDb]|[0-9][0-9_.]{0,5}(?:[;,)}\]\s]|$)|` + path + `*[(\[]|[&*]?` + path + `+!?(?:[;,)}\]\s]|$)|` +
+		`[A-Za-z_$]+(?:[;,)}\]]|[ \t]+(?:\}|[=!]==?|\?\?|\?[ \t]|\|\||&&))|/\^)`)
+	tight     = regexp.MustCompile(`^(?:` + path + `*[(\[]|` + path + `+[),])`)
+	deepQuote = regexp.MustCompile(`^\\{2,}["']`)
+	firstWord = regexp.MustCompile(`^[A-Za-z0-9_$.]*`)
+	literal   = regexp.MustCompile("[\"'`]([^\"'`\\s]{12,})[\"'`]")
+	wordStop  = regexp.MustCompile("^(?:[;&|<>),}]+(?:[\\s\"'`;,.)}\\]\\\\]|$)|&[A-Za-z0-9_.-]+=|&&|\\|\\||</?[A-Za-z][^<>\\s]*>)")
+	envName   = regexp.MustCompile(`^[A-Z0-9_]+$`)
+	lineRest  = regexp.MustCompile(`^[ \t]*(?:#|\r?\n|$)`)
 )
+
+func unquote(value string) (open, inner, end string) {
+	if deep := deepQuote.FindString(value); deep != "" && len(value) >= 2*len(deep) && strings.HasSuffix(value, deep) {
+		return deep, value[len(deep) : len(value)-len(deep)], deep
+	}
+	for _, form := range quotedForms {
+		if form.whole.MatchString(value) {
+			return form.open, value[len(form.open) : len(value)-len(form.close)], form.close
+		}
+	}
+	return "", value, ""
+}
 
 func names(value string) bool { return value == "" || placeholder.MatchString(value) }
 
 func hide(value string) string {
-	open, inner, end := "", value, ""
-	for _, form := range quotedForms {
-		if form.whole.MatchString(value) {
-			open, inner, end = form.open, value[len(form.open):len(value)-len(form.close)], form.close
-			break
-		}
-	}
-	if names(strings.TrimSpace(inner)) || names(schemeWord.ReplaceAllLiteralString(strings.TrimSpace(inner), "")) {
+	open, inner, end := unquote(value)
+	plain := strings.TrimSpace(inner)
+	if names(plain) || names(schemeWord.ReplaceAllLiteralString(plain, "")) || open == "`" && strings.ContainsAny(plain, " ${") {
 		return value
 	}
 	return open + Mark + end
@@ -52,8 +80,13 @@ type assignment struct {
 	authorization bool
 	header        bool
 	equals        bool
+	pair          bool
+	expansion     bool
+	empty         bool
 	enclosing     string
 	query         bool
+	shell         bool
+	tight         bool
 }
 
 func assignments(text string) string {
@@ -71,17 +104,26 @@ func assignments(text string) string {
 			}
 			return text[from+m[2*n] : from+m[2*n+1]]
 		}
-		at, start := from+m[0], from+m[1]
+		start, separator := from+m[1], group(5)
 		a := assignment{
 			name:          group(1) + group(2) + group(3),
-			bare:          group(2) != "",
-			header:        group(3) != "",
-			authorization: strings.HasSuffix(strings.ToLower(group(3)), "authorization"),
-			equals:        strings.Contains(group(5), "="),
-			query:         at > 0 && (text[at-1] == '?' || text[at-1] == '&' && (at < 2 || text[at-2] != '&')),
+			bare:          group(3) != "",
+			header:        group(1) != "",
+			authorization: strings.HasSuffix(strings.ToLower(group(1)), "authorization"),
+			equals:        strings.Contains(separator, "=") && !strings.Contains(separator, "=>") || strings.EqualFold(separator, "%3d"),
+			pair:          separator == "",
+			query:         strings.EqualFold(separator, "%3d"),
 		}
-		if group(4) == "" {
-			a.enclosing = enclosing(text[:at])
+		a.tight = separator == "="
+		a.shell = a.tight && envName.MatchString(a.name)
+		if !a.pair {
+			at := from + max(m[2], m[4], m[6])
+			a.query = a.query || at > 0 && (text[at-1] == '?' || text[at-1] == '&' && (at < 2 || text[at-2] != '&'))
+			a.expansion = strings.HasSuffix(text[:at], "${")
+			a.empty = strings.HasSuffix(text[:at], "`") && strings.HasPrefix(text[start:], "`")
+			if group(4) == "" {
+				a.enclosing = enclosing(text[:at])
+			}
 		}
 		end := a.end(text, start)
 		if end < 0 {
@@ -105,47 +147,110 @@ func enclosing(before string) string {
 
 func (a assignment) end(text string, start int) int {
 	rest := text[start:]
-	quoted := strings.HasPrefix(rest, `"`) || strings.HasPrefix(rest, `\"`) || strings.HasPrefix(rest, `'`)
+	quoted := rest != "" && strings.ContainsRune("\"'`", rune(rest[0])) || strings.HasPrefix(rest, `\"`) || deepQuote.MatchString(rest)
+	refers := refers(text, start, a.tight)
 	switch {
-	case pageToken.MatchString(a.name), a.equals && strings.HasPrefix(rest, "="):
-		return -1
-	case a.enclosing != "" && (a.equals || a.header):
-		return enclosedEnd(text, start, a.enclosing)
-	case a.authorization:
+	case a.pair:
 		if quoted {
-			end := quotedEnd(text, start)
-			after := strings.TrimLeft(text[end:], " \t")
-			if after == "" || strings.ContainsRune(",;)}]\r\n", rune(after[0])) {
-				return end
-			}
+			return quotedEnd(text, start)
 		}
-		end := lineEnd(text, start)
-		if prose(text[start:end]) {
+		end := wordEnd(text, start)
+		if refers && !lineRest.MatchString(text[end:]) {
 			return -1
 		}
 		return end
-	case a.equals && a.query && !quoted:
-		if i := strings.IndexAny(rest, "& \t\r\n\"'#"); i >= 0 {
+	case a.expansion:
+		if value, _, closed := strings.Cut(ahead(text, start), "}"); closed && value != "" && looksRandom(value[1:]) {
+			return start + len(value)
+		}
+		return -1
+	case a.empty, pageToken.MatchString(a.name), a.equals && strings.HasPrefix(rest, "="):
+		return -1
+	case a.enclosing != "":
+		end := enclosedEnd(text, start, a.enclosing)
+		if a.equals || a.header || looksRandom(text[start:end]) {
+			return end
+		}
+		return -1
+	case a.authorization:
+		return authorizationEnd(text, start, quoted)
+	case a.query && !quoted:
+		if i := strings.IndexAny(strings.ReplaceAll(rest, "%26", "&&&"), "& \t\r\n\"'#`<>"); i >= 0 {
 			return start + i
 		}
 		return len(text)
 	case a.equals:
+		if !quoted && !a.shell && refers {
+			return literalEnd(text, start)
+		}
 		return wordEnd(text, start)
-	case a.bare:
-		return -1
 	case quoted:
-		return quotedEnd(text, start)
-	case a.header:
-		return wordEnd(text, start)
+		end := quotedEnd(text, start)
+		_, inner, _ := unquote(text[start:end])
+		if a.bare && !looksRandom(inner) && (len(inner) < 6 || strings.ContainsAny(inner, " \t") || !digit.MatchString(inner)) {
+			return -1
+		}
+		return end
+	case refers:
+		return literalEnd(text, start)
 	}
-	if end := wordEnd(text, start); looksRandom(text[start:end]) {
+	end := wordEnd(text, start)
+	guessed := strings.HasPrefix(strings.ToLower(a.name), "passw") && end-start >= 6 && digit.MatchString(text[start:end])
+	if a.header || looksRandom(text[start:end]) || (guessed || envName.MatchString(a.name)) && lineRest.MatchString(text[end:]) {
 		return end
 	}
 	return -1
 }
 
+func authorizationEnd(text string, start int, quoted bool) int {
+	if schemeOfName.MatchString(ahead(text, start)) {
+		return -1
+	}
+	end := lineEnd(text, start)
+	if quoted {
+		part := quotedEnd(text, start)
+		after := strings.TrimLeft(text[part:], " \t")
+		_, inner, _ := unquote(text[start:part])
+		added, _, _ := strings.Cut(strings.NewReplacer("}", ",", ")", ",").Replace(text[part:end]), ",")
+		joined := after != "" && strings.ContainsRune("+.", rune(after[0])) && !strings.ContainsAny(added, "\"'`")
+		if after == "" || strings.ContainsRune(",;)}]\r\n", rune(after[0])) || joined && schemeWord.ReplaceAllLiteralString(inner, "") == "" {
+			return part
+		}
+	}
+	if i := strings.IndexByte(text[start:end], '`'); i >= 0 && !quoted {
+		end = start + i
+	}
+	if end-start <= farthest && prose(text[start:end]) || refers(text, start, false) {
+		return literalEnd(text, start)
+	}
+	return end
+}
+
 func prose(value string) bool {
 	return len(strings.Fields(value)) > 2 && !schemeWord.MatchString(value) && !slices.ContainsFunc(strings.Fields(value), looksRandom)
+}
+
+func ahead(text string, start int) string {
+	near := text[start:min(len(text), start+farthest)]
+	return near[:lineEnd(near, 0)]
+}
+
+func refers(text string, start int, unspaced bool) bool {
+	line := ahead(text, start)
+	first := firstWord.FindString(line)
+	if unspaced && !tight.MatchString(line) {
+		return false
+	}
+	return expression.MatchString(line) && !(len(first) >= 8 && digit.MatchString(first))
+}
+
+func literalEnd(text string, start int) int {
+	for _, m := range literal.FindAllStringSubmatch(ahead(text, start), -1) {
+		if looksRandom(m[1]) {
+			return lineEnd(text, start)
+		}
+	}
+	return -1
 }
 
 func lineEnd(text string, from int) int {
@@ -173,8 +278,11 @@ func closing(text string, from int, quote byte, escapes bool) int {
 
 func wordEnd(text string, start int) int {
 	i := start
-	for i < len(text) && !strings.ContainsRune(" \t\r\n;&|<>)", rune(text[i])) {
+	for i < len(text) && !strings.ContainsRune(" \t\r\n`", rune(text[i])) {
 		rest := text[i:]
+		if strings.ContainsRune(";&|<>),}]", rune(rest[0])) && wordStop.MatchString(rest) {
+			return i
+		}
 		end := -1
 		switch {
 		case strings.HasPrefix(rest, `\"`):
@@ -182,6 +290,10 @@ func wordEnd(text string, start int) int {
 		case rest[0] == '\\':
 			i = min(i+2, len(text))
 			continue
+		case rest[0] == '<' && i == start && closing(text, i, '>', false) > 0:
+			end = closing(text, i, '>', false)
+		case strings.HasPrefix(rest, "{{") && i == start && strings.Contains(ahead(text, i), "}}"):
+			end = i + strings.Index(rest, "}}") + 1
 		case rest[0] == '\'':
 			end = closing(text, i+1, '\'', false)
 		case rest[0] == '"':
@@ -208,6 +320,11 @@ func wordEnd(text string, start int) int {
 
 func quotedEnd(text string, start int) int {
 	switch rest := text[start:]; {
+	case deepQuote.MatchString(rest):
+		open := deepQuote.FindString(rest)
+		if i := strings.Index(rest[len(open):], open); i >= 0 {
+			return start + i + 2*len(open)
+		}
 	case strings.HasPrefix(rest, `\"`):
 		if whole := escapedQuoted.FindString(rest); whole != "" {
 			return start + len(whole)
@@ -217,7 +334,7 @@ func quotedEnd(text string, start int) int {
 			return end + 1
 		}
 	default:
-		if end := enclosedEnd(text, start+1, "'"); end < len(text) && text[end] == '\'' {
+		if end := enclosedEnd(text, start+1, rest[:1]); end < len(text) && text[end] == rest[0] {
 			return end + 1
 		}
 	}
