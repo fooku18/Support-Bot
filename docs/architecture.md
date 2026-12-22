@@ -36,7 +36,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `slackapi`, `llm` | database, stored settings, Slack and model clients |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `llm` | database, stored settings, usage records and prices, Slack and model clients |
 | 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, ... | helpers without state |
 
 ## The four gates
@@ -73,6 +73,25 @@ types and package boundaries leave no way around it.
 which. A shutdown stops after the current write. At the start every unfinished
 run continues from its last stored step: reads run again, a write that was
 started is reported to the model as uncertain. There is no drain and no fence.
+
+## A model request
+
+A conversation is a list of messages in neutral blocks (`llm.Block`). What a
+provider wrote is kept beside them in its own form. `llm.Catalog.Send` does the
+same for every route:
+
+1. Leave out what another route wrote for itself, and searches the request no
+   longer allows.
+2. Shorten the conversation to the model's budget, and give every tool call a
+   result. The outcome depends on the conversation alone, so the next step begins
+   with the same content and is read from the cache.
+3. Let the route encode it, send it and read the stream. Nothing is shown or run
+   before the reply is complete, so a broken one is simply asked for again.
+4. Hand each attempt to `usage`, which stores one row with its tokens and price.
+
+`llm.Catalog.Ask` is the same for one short JSON answer. A caller names itself in
+`Request.For`; that is what a row is counted for. Changing `System`, `Tools` or
+`Searches` within a conversation costs the cache and Claude's earlier thinking.
 
 ## Coding
 

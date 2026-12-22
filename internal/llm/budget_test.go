@@ -64,6 +64,23 @@ func TestLongConversationsAreShortened(t *testing.T) {
 	}
 }
 
+func TestResultWithoutItsCallIsLeftOut(t *testing.T) {
+	spec.Covers(t, "MDL-14")
+	b := newBench(t, small)
+	step := result("2", "a", 200)
+	question := said("3", "current question")
+	question.Blocks = append(step[1].Blocks, question.Blocks...)
+	messages := func(earlier int) []llm.Message {
+		return []llm.Message{said("1", "opening question"), said("2", "second question "+strings.Repeat("abc", earlier)), step[0], question}
+	}
+	if text := b.seen(llm.Request{Messages: messages(10), Tools: tools("lookup")}); !strings.Contains(text, "found-a") {
+		t.Fatalf("the late result is missing: %s", text)
+	}
+	if text := b.seen(llm.Request{Messages: messages(9_000), Tools: tools("lookup")}); strings.Contains(text, "found-a") || !strings.Contains(text, "current question") {
+		t.Fatalf("a result without its call: %.300s", text)
+	}
+}
+
 func TestCurrentRequestStaysWhole(t *testing.T) {
 	spec.Covers(t, "MDL-15")
 	b := newBench(t, small)

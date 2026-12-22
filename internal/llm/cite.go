@@ -26,9 +26,9 @@ func citeAfter(text, page string) string {
 }
 
 type span struct {
-	Type  string
-	URL   string
-	Title string
+	Type string
+	URL  string
+
 	Start int `json:"start_index"`
 	End   int `json:"end_index"`
 }
