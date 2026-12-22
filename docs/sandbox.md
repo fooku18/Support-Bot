@@ -575,12 +575,17 @@ could confirm its plan any more. So once the user answered a plan of a run, also
 after an `ask_user` in between, `propose_plan` needs a `reply` of at most 800
 characters: the answer to the user's last message and what changed in the plan
 because of it. A call without it is refused. The first plan of a run needs none,
-also after a cancel. The Slack message opens with the reply. If the plan's hash,
-its gaps and its full Slack message are those shown last, the goal and "The plan
-is unchanged." follow; otherwise the full plan does. Both have the two buttons.
-`plan-run.json` records each proposed plan's hash, the hash of its full message,
-its searches and its gaps before its question is asked. The message is compared
-because it also shows what the plan and its gaps don't: the caller summary, the
+also after a cancel. The Slack message opens with the reply. If the plan's full
+Slack message, its files and its gaps are those shown last, the plan is not
+posted again: the goal and "The plan is unchanged." follow, or, when the plan's
+hash differs, "The plan you saw still applies. Only internal details for the
+implementation changed." Those details are what the message never shows, such as
+notes, a caller's reason or a symbol's name. The files are compared because the
+message shows them only by directory. Otherwise the full plan follows. All have
+the two buttons, and a confirmation always takes the newest plan, with its
+changed details. `plan-run.json` records each proposed plan's hash, the hash of
+its full message and files, its searches and its gaps before its question is
+asked. The message also shows what the plan doesn't: the caller summary, the
 searches too broad to check and the target branches. The plan counts as shown
 only once that question was answered by a button press, or by a reply when Slack
 confirmed the question's post (the run's `ack:notice:question:…` action). A

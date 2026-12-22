@@ -2062,13 +2062,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             checked.gaps,
             readCheckouts(paths),
           );
-          const cardHash = planSha256(card);
+          const cardHash = planSha256([card, ...plannedFiles(plan).sort()].join('\n'));
           // Only a plan known to have been shown is left out: in doubt it is posted in full.
-          // The card leaves out callers, notes and the gaps' text; the plan and its gaps
-          // leave out the card's search results and target branches.
-          const unchanged =
+          // The plan's own hash doesn't decide it: a full card wouldn't show reworded
+          // notes, callers or symbols either. The card leaves out the gaps' text.
+          const repeated =
             last?.shown === true &&
-            last.planSha256 === hash &&
             last.cardSha256 === cardHash &&
             isDeepStrictEqual(last.gaps, checked.gaps);
           if (card.length > PLAN_MAX_CHARS)
@@ -2098,7 +2097,7 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             gaps: checked.gaps,
           });
           await agent.suspend({
-            question: `${reply ? `${reply}\n\n` : ''}${unchanged ? renderUnchangedPlan(plan) : card}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question: `${reply ? `${reply}\n\n` : ''}${repeated ? renderUnchangedPlan(plan, last.planSha256 === hash) : card}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;

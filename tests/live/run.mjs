@@ -407,7 +407,7 @@ export function validateScenario(value, file) {
     fail('invalid_native_scenario');
   // A question step expects the run to suspend with an ask_user question; the
   // next step answers it (a plain reply or `continue <answer>` with a mention)
-  // and the same run resumes.
+  // and the same run resumes. Both on one step: the resumed run asks again.
   for (const [index, step] of value.steps.entries()) {
     if (isChangeStep(step)) continue;
     if (
@@ -417,8 +417,7 @@ export function validateScenario(value, file) {
         step.attachments)
     )
       fail('invalid_native_scenario');
-    if (step.question && (step.webSearch || step.webFetch || step.resume))
-      fail('invalid_native_scenario');
+    if (step.question && (step.webSearch || step.webFetch)) fail('invalid_native_scenario');
   }
   if (value.isolation?.question || value.isolation?.resume) fail('invalid_native_scenario');
   for (const step of [...value.steps, ...(value.isolation ? [value.isolation] : [])]) {

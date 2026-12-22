@@ -107,7 +107,8 @@ export interface PlanRun {
    * The check of the plan last proposed, recorded before its question is
    * asked. Only `shown` says the user got that question: Slack confirmed its
    * post, and it was answered. `cardSha256` is the hash of the full plan
-   * message: it also shows search results and target branches.
+   * message, which also shows search results and target branches, and of the
+   * planned files, which it shows only by directory.
    */
   checked?: {
     planSha256: string;

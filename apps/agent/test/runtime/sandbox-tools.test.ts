@@ -742,6 +742,51 @@ describe('propose_plan', () => {
     });
   });
 
+  it.each([true, false])(
+    'does not repeat a plan whose hidden details alone changed, and the confirmation takes the newest ones (handoff: %s)',
+    async (handed) => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      const first = { ...PLAN, notes: 'The label is in the first section.' };
+      const newest = { ...PLAN, notes: 'The label is in the first line.' };
+      await propose(t, first);
+      await remark(t, first);
+      expect(questionOf(await propose(t, newest, 'Only in the README.'))).toBe(
+        `Only in the README.\n\n*Goal:* ${PLAN.goal}\n\nThe plan you saw still applies. Only internal details for the implementation changed.${QUESTION_END}`,
+      );
+      await remark(t, newest);
+      expect(questionOf(await propose(t, newest, 'Yes.'))).toContain('The plan is unchanged.');
+      const handoff = vi.fn(async (_plan: string) => handed);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1', handoff });
+      expect(String(await answer(t, CONFIRM_PLAN, newest))).toMatch(/confirmed the plan/);
+      expect(handoff.mock.calls[0]![0]).toContain(`## Notes\n\n${newest.notes}`);
+      expect(readPlanConfirmation(t.paths)).toMatchObject({
+        planSha256: planSha256(JSON.stringify(newest)),
+        plan: newest,
+      });
+    },
+  );
+
+  it('posts the plan in full when a visible field changed, or a file its message shows only by directory', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const first = questionOf(await propose(t));
+    await remark(t);
+    const [change] = PLAN.changes;
+    const visible = {
+      ...PLAN,
+      changes: [{ ...change, what: 'Rename both labels.' }],
+      notes: 'Two.',
+    };
+    const shown = questionOf(await propose(t, visible, 'Both.'));
+    expect(shown).toMatch(/^Both\.\n\n\*Goal:\*[\s\S]*Rename both labels\./);
+    await remark(t, visible);
+    await propose(t, PLAN, 'One.');
+    await remark(t);
+    const moved = { ...PLAN, changes: [{ ...change, file: `${SLUG}/OTHER.md` }] };
+    expect(questionOf(await propose(t, moved, 'In OTHER.md.'))).toBe(`In OTHER.md.\n\n${first}`);
+  });
+
   const FULL_PLAN = /^The README only\.\n\n\*Goal:\*[\s\S]*\*Changes\*/;
   const unasked = async (t: Awaited<ReturnType<typeof toolsFixture>>, plan: object) =>
     expect(

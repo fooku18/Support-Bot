@@ -428,6 +428,9 @@ describe('rendering', () => {
     expect(renderUnchangedPlan(full)).toBe(
       '*Goal:* Show prices in euros.\n\nThe plan is unchanged.',
     );
+    expect(renderUnchangedPlan(full, false)).toBe(
+      '*Goal:* Show prices in euros.\n\nThe plan you saw still applies. Only internal details for the implementation changed.',
+    );
   });
 
   it('Slack counts only listed callers of a checked search and names a search too broad to check', () => {

@@ -252,9 +252,12 @@ function deliverableLabel(plan: PlanContract): string {
 
 const goalLine = (plan: PlanContract) => `*Goal:* ${plan.goal}`;
 
-/** The plan as posted again when neither it, its gaps nor its full message changed since it was last shown. */
-export const renderUnchangedPlan = (plan: PlanContract) =>
-  `${goalLine(plan)}\n\nThe plan is unchanged.`;
+/**
+ * The plan as posted again when its message, files and gaps are those last
+ * shown. Not `identical`: details the message never shows changed.
+ */
+export const renderUnchangedPlan = (plan: PlanContract, identical = true) =>
+  `${goalLine(plan)}\n\n${identical ? 'The plan is unchanged.' : 'The plan you saw still applies. Only internal details for the implementation changed.'}`;
 
 export function renderPlanForSlack(
   plan: PlanContract,
