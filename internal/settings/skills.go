@@ -285,7 +285,7 @@ func (s *Store) ChooseSkills(ctx context.Context, actor, team, channel string, e
 		if slices.Equal(before, after) {
 			return errUnchanged
 		}
-		if _, err := tx.Exec(ctx, "delete from channel_skills where team_id = $1 and channel_id = $2 and skill_id <> all($3)", team, channel, now); err != nil {
+		if _, err := tx.Exec(ctx, "delete from channel_skills where team_id = $1 and channel_id = $2 and skill_id <> all($3)", team, channel, append([]string{}, now...)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "insert into channel_skills (team_id, channel_id, skill_id) select $1, $2, unnest($3::text[]) on conflict do nothing", team, channel, now); err != nil {

@@ -158,6 +158,7 @@ type job struct {
 	turns   []turn
 	cut     int
 	before  string
+	skills  []settings.Skill
 }
 
 func (j *job) messages() []llm.Message {
