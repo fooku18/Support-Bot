@@ -56,7 +56,9 @@ types and package boundaries leave no way around it.
    uncertain and is not run again, unless a look at the target proves that it
    never happened. A tool with `Writes: true` always runs through it.
 4. **Vault.** `settings` decrypts a credential only for the integration that
-   uses it, and `llm` never sees one from a tool.
+   uses it, and `llm` never sees one from a tool. Every stored credential and
+   every secret of the process is known to `redact` from the start, and it is
+   removed from results, errors and the log in any form.
 
 ## A request
 
@@ -68,6 +70,15 @@ types and package boundaries leave no way around it.
 3. `run` works on it: build the request, call the model, store the step, call the
    tools, store each result. State changes and messages commit together.
 4. The answer is stored, then posted once through `effect`.
+
+**Tools of a run.** `tool.Toolbox` knows the kinds of connections. Before every
+model step and every call it reads the connections assigned to the channel and
+asks their integrations for tools; nothing is cached, so a change in the settings
+counts at once. `run_connections` keeps the connection a run first used for each
+kind and its settings, so neither another one nor another host takes over in the
+middle. The model sees a list of
+names and loads the tools it needs with `search_tools`; which ones are loaded
+follows from the stored conversation, not from a state of its own.
 
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished

@@ -63,7 +63,7 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 	if tag.RowsAffected() == 1 {
 		return s.do(ctx, e)
 	}
-	known, err := db.One[row](ctx, s.db, "select state, result, started_at from effects where key = $1", e.Key)
+	known, err := s.known(ctx, e.Key)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -87,6 +87,25 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 		return s.do(ctx, e)
 	}
 	return s.settle(ctx, e.Key, Uncertain, nil)
+}
+
+func (s *Store) Recall(ctx context.Context, key string) (out Outcome, begun bool, err error) {
+	known, err := s.known(ctx, key)
+	if errors.Is(err, db.ErrNotFound) {
+		return Outcome{}, false, nil
+	}
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	if known.State == string(Done) {
+		return Outcome{State: Done, Result: known.Result, Reused: true}, true, nil
+	}
+	out, err = s.settle(ctx, key, Uncertain, nil)
+	return out, true, err
+}
+
+func (s *Store) known(ctx context.Context, key string) (row, error) {
+	return db.One[row](ctx, s.db, "select state, result, started_at from effects where key = $1", key)
 }
 
 func (s *Store) do(ctx context.Context, e Effect) (Outcome, error) {

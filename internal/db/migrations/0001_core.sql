@@ -4,17 +4,31 @@ create table workspaces (
   bot_user_id text not null,
   bot_id text not null default '',
   bot_token bytea not null,
-  created_at timestamptz not null default now()
+  scopes text not null default '',
+  installed_by text not null default '',
+  installed_at timestamptz not null default now(),
+  model text not null default '',
+  planning_model text not null default '',
+  coding_model text not null default '',
+  effort text not null default '',
+  instructions text not null default '',
+  cross_post boolean not null default false
 );
 
 create table channels (
   team_id text not null references workspaces on delete cascade,
   channel_id text not null,
   name text not null default '',
+  private boolean not null default false,
   enabled boolean not null default false,
+  test boolean not null default false,
   model text not null default '',
+  planning_model text not null default '',
+  coding_model text not null default '',
   effort text not null default '',
   instructions text not null default '',
+  auto_replies boolean not null default true,
+  new_threads boolean not null default false,
   primary key (team_id, channel_id)
 );
 

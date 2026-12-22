@@ -8,7 +8,6 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
-	"lumi/internal/settings"
 	"lumi/internal/spec"
 )
 
@@ -23,7 +22,7 @@ func TestWhoMayUseTheBot(t *testing.T) {
 		"colleague": {user: rig.Colleague},
 		"outsider":  {user: rig.Outsider, reason: "requester_not_in_channel"},
 		"channel off": {user: rig.Requester, reason: "channel_not_enabled", prepare: func(r *rig.Rig) {
-			r.Must(r.Settings.SaveChannel(r.T.Context(), settings.Channel{TeamID: fakeslack.TeamID, ChannelID: rig.Channel, Name: "alerts"}))
+			r.Must(r.Settings.TurnOff(r.T.Context(), rig.Actor, fakeslack.TeamID, rig.Channel))
 		}},
 		"bot left": {user: rig.Requester, reason: "bot_not_in_channel", prepare: func(r *rig.Rig) {
 			r.Slack.SetMembers(rig.Channel, rig.Requester)
@@ -54,6 +53,21 @@ func TestWhoMayUseTheBot(t *testing.T) {
 				t.Fatalf("%d posts", posted)
 			}
 		})
+	}
+}
+
+func TestTheBotGreetsOnlyWhereItIsAMember(t *testing.T) {
+	spec.Covers(t, "ACC-6")
+	r := rig.New(t)
+	if _, err := r.Guard.Announce(t.Context(), fakeslack.TeamID, rig.Channel, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	r.Slack.SetMembers(rig.Channel, rig.Requester)
+	if _, err := r.Guard.Announce(t.Context(), fakeslack.TeamID, rig.Channel, "hello again"); !access.IsDenied(err) || !access.NothingPosted(err) {
+		t.Errorf("got %v", err)
+	}
+	if posts := len(r.Slack.Calls("chat.postMessage")); posts != 1 {
+		t.Errorf("%d posts", posts)
 	}
 }
 

@@ -87,16 +87,21 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 
 	transport := &slacktransport.Transport{HTTP: httpClient(), Base: slacktransport.DefaultBase}
 	store := settings.New(d, box)
+	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
+	if err := store.HoldCredentials(ctx); err != nil {
+		return err
+	}
 	guard := access.NewGuard(store, transport, time.Now)
 	effects := effect.New(d)
+	tools := toolbox(store, guard, log)
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    run.Request(guard, time.Now),
-		Offer:      offer(guard),
+		Offer:      offer(tools),
 		Observer:   reaction{guard, log},
 	})
-	intake := bot.New(ctx, d, engine, log)
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Log: log})
 	runs, err := engine.Recover(ctx)
 	if err != nil {
 		return err
@@ -105,6 +110,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	go tools.Watch(ctx, tool.CheckEvery)
 	working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {

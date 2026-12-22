@@ -1,0 +1,155 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"lumi/internal/access"
+	"lumi/internal/effect"
+	"lumi/internal/redact"
+)
+
+const (
+	maxText      = 48_000
+	longestRead  = 60 * time.Second
+	longestWrite = 2 * time.Minute
+)
+
+type Dispatcher struct {
+	Guard   *access.Guard
+	Effects *effect.Store
+	Latch   func(ctx context.Context, conversation string) error
+	Log     *slog.Logger
+}
+
+func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Request) (Result, error) {
+	if _, err := d.Guard.DuringRun(ctx, r.Subject); err != nil {
+		return Result{}, err
+	}
+	i := slices.IndexFunc(offered, func(t Tool) bool { return t.Name == name })
+	if i < 0 || offered[i].Writes {
+		if past, begun, err := d.Effects.Recall(ctx, key(r)); err != nil {
+			return Result{}, err
+		} else if begun {
+			return told(past)
+		}
+	}
+	if i < 0 {
+		return clean(failure("There is no tool named %q here now. Use another one, or go on without it.", name)), nil
+	}
+	return d.call(ctx, offered[i], r)
+}
+
+func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error) {
+	if err := t.Input.Check(r.Input); err != nil {
+		return clean(failure("The call was not made: %v.", err)), nil
+	}
+	if !t.Public {
+		if err := d.Latch(ctx, r.Conversation); err != nil {
+			return Result{}, fmt.Errorf("mark the conversation as private: %w", err)
+		}
+	}
+	if t.Writes {
+		return d.write(ctx, t, r)
+	}
+	result, err := t.within(ctx, longestRead, r)
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	if err != nil {
+		return d.failed(t, r, err), nil
+	}
+	return clean(result), nil
+}
+
+func (d *Dispatcher) failed(t Tool, r Request, err error) Result {
+	log := d.Log.With("tool", t.Name, "run", r.Run)
+	if c, ok := errors.AsType[*crash](err); ok {
+		log.Error("tool crashed", "cause", fmt.Sprint(c.cause), "stack", string(c.stack))
+	} else {
+		log.Warn("tool failed", "error", err)
+	}
+	return clean(failure("%v", err))
+}
+
+func (t Tool) within(ctx context.Context, limit time.Duration, r Request) (Result, error) {
+	if t.Longest > 0 {
+		limit = t.Longest
+	}
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	result, err := safely(func() (Result, error) { return t.run(limited, r) })
+	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("the call was stopped because it took longer than %s; ask for less, or try again later: %w", limit, err)
+	}
+	return result, err
+}
+
+func key(r Request) string { return "tool:" + r.Run + ":" + r.Call }
+
+func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, error) {
+	var refused *Result
+	outcome, err := d.Effects.Once(ctx, effect.Effect{
+		Key: key(r),
+		Do: func(ctx context.Context) (any, error) {
+			result, err := t.within(context.WithoutCancel(ctx), longestWrite, r)
+			if err != nil {
+				why := d.failed(t, r, err)
+				refused = &why
+			}
+			return clean(result), err
+		},
+	})
+	if refused != nil && outcome.State != effect.Uncertain {
+		return *refused, nil
+	}
+	if err != nil && refused == nil {
+		return Result{}, err
+	}
+	return told(outcome)
+}
+
+func told(outcome effect.Outcome) (Result, error) {
+	if outcome.State == effect.Uncertain {
+		return failure("It is unknown whether this took effect: the call was cut off. Do not repeat it. Check the current state, or tell the requester that it is unknown."), nil
+	}
+	var result Result
+	err := json.Unmarshal(outcome.Result, &result)
+	return clean(result), err
+}
+
+var ErrNotDone = errors.New("nothing was changed")
+
+func NotDone(format string, args ...any) error {
+	return effect.NotDone(fmt.Errorf(format+" (%w)", append(args, ErrNotDone)...))
+}
+
+func failure(format string, args ...any) Result {
+	return Result{Text: fmt.Sprintf(format, args...), Error: true}
+}
+
+func clean(r Result) Result {
+	r.Text = bound(redact.Text(strings.ToValidUTF8(strings.ReplaceAll(r.Text, "\x00", "\uFFFD"), "\uFFFD")))
+	return r
+}
+
+func bound(text string) string {
+	if len(text) <= maxText {
+		return text
+	}
+	note := func(cut int) string {
+		return fmt.Sprintf("\n[cut: %d more bytes. Ask for less, for example with a narrower query.]", len(text)-cut)
+	}
+	cut := maxText - len(note(0))
+	for !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + note(cut)
+}

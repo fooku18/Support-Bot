@@ -53,12 +53,23 @@ applies the edit to a copy and insists that the requirement's test fails.
 **Add a tool.** Write it with `tool.New` in the package of its integration, see
 `internal/integrations/slacktool`. `Writes: true` when it changes something
 outside; `Public: true` only when neither its input nor its output can hold
-private data. Return `tool.NotDone` when a write certainly did not happen. Add it
-to `tools` in `internal/app/tools.go`.
+private data; `Always: true` when the model must have it without searching;
+`Longest` when it needs more than a minute to read or two to write. Return data
+with `tool.JSON`, and `tool.NotDone` when a write certainly did not happen. A tool
+of a service belongs to the `Tools` of its integration, one of the bot itself to
+`Own` in `internal/app/tools.go`.
 
-**Add an integration.** A package under `internal/integrations` that takes its
-HTTP client and credentials from its caller and exports tools. Test it against a
-fake server, with answers in the shape of the real service.
+**Add an integration.** A package under `internal/integrations` that returns one
+`tool.Integration`, listed under `Kinds` in `internal/app/tools.go`. Its `Kind`
+describes the fields an administrator fills in, which is all that checking,
+storing and showing them needs. `Tools` gets a connection with its credential and
+returns its tools. `Probe` asks the service whether it accepts the credential and
+returns `tool.Refused` only when it does not. Test it against a fake server, with
+answers in the shape of the real service.
+
+**Add a setting.** A column in a new migration, a field in `settings.Defaults`,
+`Choices` or `Channel`, and its check in `internal/settings`. A change goes through
+a function there that records it with `settings.Record` in the same transaction.
 
 **Add a migration.** A new file in `internal/db/migrations` with the next number.
 It runs inside a transaction, before the new version starts.

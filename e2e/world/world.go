@@ -18,8 +18,10 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/mitm"
 	"lumi/e2e/patience"
+	"lumi/e2e/rig"
 	"lumi/internal/db"
 	"lumi/internal/db/dbtest"
+	"lumi/internal/integrations/slacktool"
 	"lumi/internal/secretbox"
 	"lumi/internal/settings"
 )
@@ -132,7 +134,10 @@ func New(t testing.TB) *World {
 		"MODEL_DEFAULT_KEY": "sonnet", "ANTHROPIC_API_KEY": fakemodel.Key,
 		"HTTPS_PROXY": fmt.Sprintf("http://127.0.0.1:%d", proxy.Port()), "SSL_CERT_FILE": ca,
 	}
-	if err := w.Settings.Pair(t.Context(), settings.Workspace{TeamID: fakeslack.TeamID, Name: "E2E", BotUserID: fakeslack.BotUser, BotID: fakeslack.BotID}, fakeslack.BotToken); err != nil {
+	if err := rig.Pair(t.Context(), w.Settings); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rig.Connect(t.Context(), w.Settings, slacktool.Integration(nil).Kind, "Slack", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.finish)
@@ -163,7 +168,7 @@ func (w *World) Channel(name string) (channel, user string) {
 	channel, user = fmt.Sprintf("C0E2EC%04d", n), fmt.Sprintf("U0E2EP%04d", n)
 	w.Slack.AddUser(fakeslack.User{ID: user, Name: "person " + name})
 	w.Slack.AddChannel(fakeslack.Channel{ID: channel, Name: name, Members: []string{fakeslack.BotUser, user}})
-	if err := w.Settings.SaveChannel(w.T.Context(), settings.Channel{TeamID: fakeslack.TeamID, ChannelID: channel, Name: name, Enabled: true}); err != nil {
+	if err := rig.TurnOn(w.T.Context(), w.Settings, channel, name); err != nil {
 		w.T.Fatal(err)
 	}
 	return channel, user

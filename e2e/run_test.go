@@ -10,6 +10,7 @@ import (
 
 	"lumi/e2e/fakemodel"
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/rig"
 	"lumi/e2e/world"
 	"lumi/internal/settings"
 	"lumi/internal/spec"
@@ -20,7 +21,7 @@ func TestMentionIsAnsweredInItsThread(t *testing.T) {
 	spec.Covers(t, "RUN-1", "RUN-2", "RUN-4", "RUN-6", "RUN-8")
 	w := world.New(t)
 	channel, user := w.Channel("alerts")
-	if err := w.Settings.SaveChannel(t.Context(), settings.Channel{TeamID: fakeslack.TeamID, ChannelID: channel, Name: "alerts", Enabled: true, Model: "opus", Effort: "high"}); err != nil {
+	if err := rig.Choose(t.Context(), w.Settings, channel, func(c *settings.Choices) { c.Model, c.Effort = "opus", "high" }); err != nil {
 		t.Fatal(err)
 	}
 	w.Start()

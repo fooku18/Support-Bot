@@ -55,9 +55,9 @@
   },
   "RUN-10": {
     "break": "a write without a confirmation runs again",
-    "file": "internal/effect/effect.go",
-    "old": "if e.Look == nil {\n\t\treturn s.settle(ctx, e.Key, Uncertain, nil)",
-    "new": "if e.Look == nil {\n\t\treturn s.do(ctx, e)"
+    "file": "internal/tool/dispatch.go",
+    "old": "return \"tool:\" + r.Run + \":\" + r.Call",
+    "new": "return \"tool:\" + r.Run + \":\" + r.Call + time.Now().String()"
   },
   "RUN-11": {
     "break": "the bot posts again without waiting",

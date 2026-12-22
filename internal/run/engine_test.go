@@ -65,6 +65,7 @@ type bench struct {
 	model  *model
 	tools  []tool.Tool
 	limits run.Limits
+	box    *tool.Toolbox
 }
 
 func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Request) (llm.Reply, error), tools ...tool.Tool) *bench {
@@ -80,8 +81,11 @@ func (b *bench) engine() (*run.Engine, func()) {
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
 		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{},
-		Offer: func(context.Context, run.Run, settings.Channel, []llm.Message) ([]tool.Tool, error) {
-			return b.tools, nil
+		Offer: func(ctx context.Context, r run.Run, _ settings.Channel, history []llm.Message) (tool.Offered, error) {
+			if b.box != nil {
+				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, history)
+			}
+			return tool.Offered{Tools: b.tools}, nil
 		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
@@ -156,11 +160,12 @@ func TestRestartRepeatsReadsButNoWrites(t *testing.T) {
 	for _, writes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("writes=%v", writes), func(t *testing.T) {
 			var calls atomic.Int32
-			started := make(chan struct{}, 1)
+			started, stopping := make(chan struct{}, 1), make(chan struct{})
 			cutOff := func(ctx context.Context) (tool.Result, error) {
 				if calls.Add(1) == 1 {
 					started <- struct{}{}
 					if writes {
+						<-stopping
 						return tool.Result{}, fmt.Errorf("the connection broke after the request was sent")
 					}
 					<-ctx.Done()
@@ -180,6 +185,7 @@ func TestRestartRepeatsReadsButNoWrites(t *testing.T) {
 			e, stop := b.engine()
 			s := b.ask(e, "go")
 			<-started
+			time.AfterFunc(100*time.Millisecond, func() { close(stopping) })
 			stop()
 			if writes {
 				_, err := b.DB.Exec(context.Background(), "delete from tool_results; ")
