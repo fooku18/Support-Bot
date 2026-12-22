@@ -1,12 +1,15 @@
 package run
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"lumi/internal/access"
 	"lumi/internal/db"
@@ -22,6 +25,7 @@ type Run struct {
 	ThreadTS       string        `db:"thread_ts"`
 	UserID         string        `db:"user_id"`
 	SourceTS       string        `db:"source_ts"`
+	Kind           string        `db:"kind"`
 	Request        string        `db:"request"`
 	State          string        `db:"state"`
 	Outcome        string        `db:"outcome"`
@@ -29,15 +33,19 @@ type Run struct {
 	Effort         string        `db:"effort"`
 	Answer         string        `db:"answer"`
 	AnswerTS       string        `db:"answer_ts"`
+	Retry          bool          `db:"retry"`
 	Steps          int           `db:"steps"`
 	WorkedMS       int64         `db:"worked_ms"`
 	CreatedAt      time.Time     `db:"created_at"`
 	worked         time.Duration `db:"-"`
+	refused        bool          `db:"-"`
 }
 
 const (
 	stateQueued   = "queued"
 	stateWorking  = "working"
+	stateAsking   = "asking"
+	stateWaiting  = "waiting"
 	stateAnswered = "answered"
 	stateDone     = "done"
 )
@@ -50,7 +58,7 @@ const (
 	outcomeWithheld = "withheld"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, state, outcome, model, effort, answer, answer_ts, steps, worked_ms, created_at`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, created_at`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
@@ -59,6 +67,7 @@ func (r Run) Subject() access.Subject {
 type Start struct {
 	access.Subject
 	EventKey string
+	Kind     string
 	Text     string
 }
 
@@ -69,10 +78,26 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	if err := tx.QueryRow(ctx, "select id from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 order by epoch desc limit 1 for update", s.Team, s.Channel, s.Thread).Scan(&conversation); err != nil {
 		return "", false, err
 	}
-	tag, err := tx.Exec(ctx, `insert into runs (event_key, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
-		values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (event_key) do nothing`,
-		s.EventKey, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
-	return conversation, tag.RowsAffected() == 1, err
+	kind := cmp.Or(s.Kind, Mention)
+	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (event_key) do nothing`,
+		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
+	if err != nil || tag.RowsAffected() == 0 {
+		return conversation, false, err
+	}
+	if !kinds[kind].Ends {
+		return conversation, true, nil
+	}
+	return conversation, true, giveUpQuestion(ctx, tx, conversation)
+}
+
+func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) error {
+	return s.db.Tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "select 1 from conversations where id = $1 for update", r.ConversationID); err != nil {
+			return err
+		}
+		return change(tx)
+	})
 }
 
 type store struct {
@@ -80,7 +105,8 @@ type store struct {
 }
 
 func (s store) next(ctx context.Context, conversation string) (Run, bool, error) {
-	r, err := db.One[Run](ctx, s.db, "select "+runColumns+" from runs where conversation_id = $1 and state <> 'done' order by created_at, id limit 1", conversation)
+	r, err := db.One[Run](ctx, s.db, "select "+runColumns+` from runs where conversation_id = $1 and state not in ('waiting', 'done')
+		and (state <> 'queued' or not exists (select 1 from runs where conversation_id = $1 and state = 'waiting')) order by created_at, id limit 1`, conversation)
 	if errors.Is(err, db.ErrNotFound) {
 		return Run{}, false, nil
 	}
@@ -89,7 +115,7 @@ func (s store) next(ctx context.Context, conversation string) (Run, bool, error)
 }
 
 func (s store) open(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Query(ctx, "select distinct conversation_id from runs where state <> 'done'")
+	rows, err := s.db.Query(ctx, "select distinct conversation_id from runs where state not in ('waiting', 'done')")
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +131,6 @@ type stored struct {
 
 type turn struct {
 	llm.Message
-	run  string
 	stop llm.Stop
 }
 
@@ -116,7 +141,7 @@ func (s store) history(ctx context.Context, conversation string) ([]turn, error)
 	}
 	out := make([]turn, 0, len(rows))
 	for _, r := range rows {
-		t := turn{Message: llm.Message{Role: llm.Role(r.Role)}, run: r.RunID, stop: llm.Stop(r.Stop)}
+		t := turn{Message: llm.Message{Role: llm.Role(r.Role), Run: r.RunID}, stop: llm.Stop(r.Stop)}
 		if err := json.Unmarshal(r.Blocks, &t.Blocks); err != nil {
 			return nil, err
 		}
@@ -125,17 +150,14 @@ func (s store) history(ctx context.Context, conversation string) ([]turn, error)
 	return out, nil
 }
 
-func (s store) begin(ctx context.Context, r Run, blocks []llm.Block) error {
+func (s store) begin(ctx context.Context, r Run, seq int, turns ...turn) error {
 	return s.db.Tx(ctx, func(tx pgx.Tx) error {
-		var seq int
-		if err := tx.QueryRow(ctx, "select coalesce(max(seq) + 1, 0) from messages where conversation_id = $1", r.ConversationID).Scan(&seq); err != nil {
-			return err
+		for i, t := range turns {
+			if err := appendTurn(ctx, tx, r, seq+i, t); err != nil {
+				return err
+			}
 		}
-		if err := appendTurn(ctx, tx, r, seq, turn{Message: llm.Message{Role: llm.User, Blocks: blocks}}); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "update runs set state = 'working', model = $2, effort = $3 where id = $1", r.ID, r.Model, r.Effort)
-		return err
+		return moved(tx.Exec(ctx, "update runs set state = 'working', model = $2, effort = $3 where id = $1 and state = 'queued'", r.ID, r.Model, r.Effort))
 	})
 }
 
@@ -144,9 +166,48 @@ func (s store) step(ctx context.Context, r Run, seq int, t turn) error {
 		if err := appendTurn(ctx, tx, r, seq, t); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3 where id = $1", r.ID, r.Steps, r.worked.Milliseconds())
-		return err
+		return moved(tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3 where id = $1 and state = 'working'", r.ID, r.Steps, r.worked.Milliseconds()))
 	})
+}
+
+var errMoved = errors.New("somebody ended the run or answered its question")
+
+func moved(tag pgconn.CommandTag, err error) error {
+	if err == nil && tag.RowsAffected() == 0 {
+		return errMoved
+	}
+	return err
+}
+
+func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
+	t := turn{Message: llm.Message{Role: llm.User, Run: r.ID}}
+	err := s.db.Tx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, "with taken as (update corrections set read = true where run_id = $1 and not read returning source_ts, text) select text from taken order by source_ts", r.ID)
+		if err != nil {
+			return err
+		}
+		texts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(texts) == 0 {
+			return err
+		}
+		for _, text := range texts {
+			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: correctionPrefix + text})
+		}
+		return appendTurn(ctx, tx, r, seq, t)
+	})
+	return t, err
+}
+
+func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err error) {
+	var retry bool
+	err = s.db.QueryRow(ctx, `select answer, retry from runs where conversation_id = $1
+		and created_at < (select min(created_at) from runs where conversation_id = $1 and (id = $2 or source_ts = nullif($3, '')))
+		order by created_at desc, id desc limit 1`, r.ConversationID, r.ID, r.SourceTS).Scan(&notice, &retry)
+	if errors.Is(err, db.ErrNotFound) || (err == nil && !retry) {
+		return "", nil
+	}
+	notice, _, _ = strings.Cut(notice, "\n\n")
+	return notice, err
 }
 
 func appendTurn(ctx context.Context, tx pgx.Tx, r Run, seq int, t turn) error {
@@ -155,7 +216,7 @@ func appendTurn(ctx context.Context, tx pgx.Tx, r Run, seq int, t turn) error {
 		return err
 	}
 	_, err = tx.Exec(ctx, "insert into messages (conversation_id, seq, run_id, role, blocks, stop) values ($1, $2, $3, $4, $5, $6)",
-		r.ConversationID, seq, r.ID, string(t.Role), raw, string(t.stop))
+		r.ConversationID, seq, t.Run, string(t.Role), raw, string(t.stop))
 	return err
 }
 
@@ -176,18 +237,32 @@ func (s store) results(ctx context.Context, run string) (map[string]tool.Result,
 }
 
 func (s store) saveResult(ctx context.Context, run, call string, r tool.Result) error {
-	_, err := s.db.Exec(ctx, "insert into tool_results (run_id, call_id, result) values ($1, $2, $3) on conflict do nothing", run, call, r)
+	_, err := s.db.Exec(context.WithoutCancel(ctx), "insert into tool_results (run_id, call_id, result) values ($1, $2, $3) on conflict do nothing", run, call, r)
 	return err
 }
 
 func (s store) answered(ctx context.Context, r Run) error {
-	_, err := s.db.Exec(ctx, "update runs set state = 'answered', outcome = $2, answer = $3, model = $4, effort = $5 where id = $1", r.ID, r.Outcome, r.Answer, r.Model, r.Effort)
-	return err
+	return s.locked(ctx, r, func(tx pgx.Tx) error {
+		if err := moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $2, answer = $3, retry = $4, model = $5, effort = $6, steps = $7 where id = $1 and state in ('queued', 'working')", r.ID, r.Outcome, r.Answer, r.Retry, r.Model, r.Effort, r.Steps)); err != nil {
+			return err
+		}
+		if r.refused {
+			if _, err := tx.Exec(ctx, "delete from messages where run_id = $1", r.ID); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, "update runs set answer = answer || $2 where id = $1 and exists (select 1 from corrections where run_id = $1 and not read)", r.ID, "\n\n"+lateCorrection)
+		return err
+	})
 }
 
 func (s store) done(ctx context.Context, r Run) error {
-	_, err := s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, ended_at = now() where id = $1", r.ID, r.Outcome, r.AnswerTS)
-	return err
+	return moved(s.db.Exec(ctx, "update runs set state = 'done', outcome = $2, answer_ts = $3, retry = retry and $2 <> 'withheld', ended_at = now() where id = $1 and state = $4", r.ID, r.Outcome, r.AnswerTS, r.State))
+}
+
+func (s store) ended(ctx context.Context, run string) (ended bool, err error) {
+	err = s.db.QueryRow(ctx, "select state = 'done' from runs where id = $1", run).Scan(&ended)
+	return ended, err
 }
 
 func Latch(d *db.DB) func(ctx context.Context, conversation string) error {

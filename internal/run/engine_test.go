@@ -87,11 +87,15 @@ func (b *bench) engine() (*run.Engine, func()) {
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
 		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: quiet{}, Buttons: b.below,
-		Offer: func(ctx context.Context, r run.Run, _ settings.Channel, history []llm.Message) (tool.Offered, error) {
+		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			if b.box != nil {
-				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, history)
+				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
 			}
-			return tool.Offered{Tools: b.tools}, nil
+			tools := slices.Clone(b.tools)
+			for i := range tools {
+				tools[i].Always = true
+			}
+			return tool.Offered{Tools: tools}, nil
 		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
@@ -305,12 +309,40 @@ func TestRunsWithoutAnAnswerSayWhy(t *testing.T) {
 	}
 }
 
+func TestRequestsKeepTheirOrderWhateverStartedFirst(t *testing.T) {
+	spec.Covers(t, "RUN-5")
+	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
+		last := r.Messages[len(r.Messages)-1].Blocks
+		return text("answer to " + last[len(last)-1].Text)
+	})
+	ctx := context.Background()
+	early, err := b.DB.Begin(ctx)
+	b.Must(err)
+	defer early.Rollback(ctx)
+	_, err = early.Exec(ctx, "select now()")
+	b.Must(err)
+	first := b.Ask(rig.Requester, "", "first")
+	b.accept(first, "first")
+	second := b.Ask(rig.Colleague, first.Thread, "second")
+	conversation, _, err := run.Accept(ctx, early, run.Start{Subject: second, EventKey: second.Source, Text: "second"})
+	b.Must(err)
+	b.Must(early.Commit(ctx))
+	e, _ := b.engine()
+	e.Wake(conversation)
+	got := b.answers(first, 2)
+	contains(t, got[0], "answer to first")
+	contains(t, got[1], "answer to second")
+}
+
 func TestOnlySoManyRunsWorkAtOnce(t *testing.T) {
 	spec.Covers(t, "RUN-17")
 	var working, most atomic.Int32
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
 		n := working.Add(1)
 		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		for end := time.Now().Add(3 * time.Second); most.Load() < 16 && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
 		}
 		time.Sleep(60 * time.Millisecond)
 		working.Add(-1)

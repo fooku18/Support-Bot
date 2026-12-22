@@ -1,0 +1,236 @@
+{
+  "CTL-1": {
+    "break": "a control word counts only in small letters",
+    "file": "internal/bot/message.go",
+    "old": "strings.ToLower(found[1])",
+    "new": "found[1]"
+  },
+  "CTL-2": {
+    "break": "the model works on after a cancel",
+    "file": "internal/run/engine.go",
+    "old": "a.run == r.ID) {\n\t\ta.stop()",
+    "new": "a.run == r.ID) {\n\t\t_ = a.stop"
+  },
+  "CTL-3": {
+    "break": "stop ends only the first request",
+    "file": "internal/run/thread.go",
+    "old": "\t\tif r.open() {\n\t\t\ttold",
+    "new": "\t\tif r.open() && len(stopped) == 0 {\n\t\t\ttold"
+  },
+  "CTL-4": {
+    "break": "status hides that the last request got no answer",
+    "file": "internal/run/thread.go",
+    "old": "if t.Newest().Retry {",
+    "new": "if t.Newest().Retry && false {"
+  },
+  "CTL-5": {
+    "break": "the last requester ends the run of somebody else without a mention",
+    "file": "internal/bot/requests.go",
+    "old": "r != nil && (m.mentioned || r.UserID == m.User) {",
+    "new": "r != nil {"
+  },
+  "CTL-6": {
+    "break": "the retry has lost the request",
+    "file": "internal/run/thread.go",
+    "old": "retryPrefix+strings.TrimPrefix(r.Request, retryPrefix))",
+    "new": "strings.TrimSpace(retryPrefix))"
+  },
+  "CTL-7": {
+    "break": "everybody can try a request again",
+    "file": "internal/bot/requests.go",
+    "old": "if r.UserID != user {",
+    "new": "if r.UserID != user && false {"
+  },
+  "CTL-8": {
+    "break": "the turn after a stopped run can change things",
+    "file": "internal/run/step.go",
+    "old": "if j.before != \"\" || !j.kind().Changes {",
+    "new": "if !j.kind().Changes {"
+  },
+  "CTL-9": {
+    "break": "a question has no buttons",
+    "file": "internal/run/question.go",
+    "old": "if len(q.Question.Choices) > 0 {",
+    "new": "if len(q.Question.Choices) > 1000 {"
+  },
+  "CTL-10": {
+    "break": "a question that is in the thread is not recognised",
+    "file": "internal/run/deliver.go",
+    "old": "found.Call == p.origin.Call",
+    "new": "found.Call != p.origin.Call"
+  },
+  "CTL-11": {
+    "break": "the model does not read who answered",
+    "file": "internal/run/question.go",
+    "old": "if r.Answer.By != r.User {",
+    "new": "if r.Answer.By != r.User && false {"
+  },
+  "CTL-12": {
+    "break": "the buttons stay after the answer",
+    "file": "internal/run/step.go",
+    "old": "if err == nil && asked.Answer != nil {",
+    "new": "if err == nil && asked.Answer != nil && false {"
+  },
+  "CTL-13": {
+    "break": "everybody can press the button",
+    "file": "internal/bot/clicks.go",
+    "old": "if t.Asked().UserID != c.User {",
+    "new": "if t.Asked().UserID != c.User && false {"
+  },
+  "CTL-14": {
+    "break": "the old question stays open",
+    "file": "internal/run/store.go",
+    "old": "return conversation, true, giveUpQuestion(ctx, tx, conversation)",
+    "new": "return conversation, true, nil"
+  },
+  "CTL-15": {
+    "break": "a question is asked while another request waits",
+    "file": "internal/run/question.go",
+    "old": ".Scan(&others); err != nil || others {",
+    "new": ".Scan(&others); err != nil {"
+  },
+  "CTL-16": {
+    "break": "a mention does not correct a run",
+    "file": "internal/bot/requests.go",
+    "old": "r != nil && r.SourceTS != m.Source && !m.files",
+    "new": "r != nil && r.SourceTS == m.Source && !m.files"
+  },
+  "CTL-17": {
+    "break": "a late correction is lost silently",
+    "file": "internal/run/store.go",
+    "old": "from corrections where run_id = $1 and not read)",
+    "new": "from corrections where run_id = $1 and not read and false)"
+  },
+  "CTL-18": {
+    "break": "a correction is read only after the first step",
+    "file": "internal/run/step.go",
+    "old": "if j.last().Role == llm.User {\n\t\tif err",
+    "new": "if j.last().Role == llm.User && j.Steps > 0 {\n\t\tif err"
+  },
+  "CTL-19": {
+    "break": "a message with files counts as a correction",
+    "file": "internal/bot/requests.go",
+    "old": "case correctable != nil && !m.files:",
+    "new": "case correctable != nil:"
+  },
+  "CTL-20": {
+    "break": "a reply needs a mention",
+    "file": "internal/bot/requests.go",
+    "old": "case !automatic:",
+    "new": "case automatic || !automatic:"
+  },
+  "CTL-21": {
+    "break": "a reply of anybody goes on with the conversation",
+    "file": "internal/bot/requests.go",
+    "old": "mine := t.Newest().UserID == m.User || correctable != nil",
+    "new": "mine := t.Newest().UserID != \"\" || correctable != nil"
+  },
+  "CTL-22": {
+    "break": "the deletion of a request is ignored",
+    "file": "internal/run/thread.go",
+    "old": "and $3 in (source_ts, thread_ts)",
+    "new": "and $3 = thread_ts"
+  },
+  "CTL-23": {
+    "break": "the deletion of the first message ends nothing else",
+    "file": "internal/run/thread.go",
+    "old": "and $3 in (source_ts, thread_ts)",
+    "new": "and $3 = source_ts"
+  },
+  "CTL-24": {
+    "break": "a click is acknowledged only once it is handled",
+    "file": "internal/bot/clicks.go",
+    "old": "return nil, b.store(ctx, id, id, payload)",
+    "new": "if err := b.handleClick(ctx, id, payload); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\treturn nil, b.store(ctx, id, id, payload)"
+  },
+  "CTL-25": {
+    "break": "a form that failed is acknowledged",
+    "file": "internal/bot/clicks.go",
+    "old": "return form(ctx, Submission{Team: i.Team.ID, User: i.User.ID, Metadata: i.View.Metadata, Values: i.View.State.Values})",
+    "new": "reply, _ := form(ctx, Submission{Team: i.Team.ID, User: i.User.ID, Metadata: i.View.Metadata, Values: i.View.State.Values})\n\treturn reply, nil"
+  },
+  "CTL-26": {
+    "break": "an edit that adds a mention runs the message again",
+    "file": "internal/bot/message.go",
+    "old": "key: \"message:\" + place",
+    "new": "key: event + place"
+  },
+  "CTL-27": {
+    "break": "a refused mention gets no note",
+    "file": "internal/bot/requests.go",
+    "old": "return says(noticeRefused)",
+    "new": "return says(\"\")"
+  },
+  "CTL-28": {
+    "break": "somebody who left counts as a member",
+    "file": "internal/access/access.go",
+    "old": "if !in {",
+    "new": "if !in && false {"
+  },
+  "CTL-29": {
+    "break": "the results of a stopped run are forgotten",
+    "file": "internal/run/engine.go",
+    "old": "turns := append(results, ",
+    "new": "turns := append(results[:0], "
+  },
+  "CTL-30": {
+    "break": "a word counts although Slack does not say who may use the bot",
+    "file": "internal/bot/requests.go",
+    "old": "if unsure != nil && m.endsOthers(t) {",
+    "new": "if unsure != nil && m.endsOthers(t) && false {"
+  },
+  "CTL-31": {
+    "break": "a question can be longer than Slack shows",
+    "file": "internal/run/question.go",
+    "old": "mostQuestion  = 3000",
+    "new": "mostQuestion  = 4000"
+  },
+  "CTL-32": {
+    "break": "a handled message is kept",
+    "file": "internal/bot/bot.go",
+    "old": "set handled_at = now(), payload = '{}' where",
+    "new": "set handled_at = now() where"
+  },
+  "CTL-33": {
+    "break": "a run whose question was answered is not woken",
+    "file": "internal/run/engine.go",
+    "old": "\te.mu.Unlock()\n\te.Wake(r.ConversationID)",
+    "new": "\te.mu.Unlock()"
+  },
+  "CTL-34": {
+    "break": "a file takes the place of an open question",
+    "file": "internal/bot/requests.go",
+    "old": "\tcase t.Asked() != nil:\n\t\treturn says(run.OpenQuestion)",
+    "new": "\tcase t.Asked() != nil && false:\n\t\treturn says(run.OpenQuestion)"
+  },
+  "CTL-35": {
+    "break": "a remark corrects a run that may change something",
+    "file": "internal/bot/requests.go",
+    "old": "!m.files && correctable.NeedsMention():",
+    "new": "!m.files && correctable.NeedsMention() && false:"
+  },
+  "CTL-36": {
+    "break": "a reply starts a run that can change things",
+    "file": "internal/run/kinds.go",
+    "old": "Reply:   {Retry: true, Asks: true, Correct: true},",
+    "new": "Reply:   {Retry: true, Asks: true, Correct: true, Changes: true},"
+  },
+  "CTL-37": {
+    "break": "events overtake each other",
+    "file": "internal/slackapi/socket.go",
+    "old": "events <- arrival{e, conn}",
+    "new": "handling.Go(func() { s.answer(outer, conn, e) })"
+  },
+  "CTL-38": {
+    "break": "a message that keeps failing is tried forever",
+    "file": "internal/bot/bot.go",
+    "old": "const maxAttempts = 5",
+    "new": "const maxAttempts = 500"
+  },
+  "CTL-39": {
+    "break": "an answer that Slack does not take cannot be stopped",
+    "file": "internal/run/thread.go",
+    "old": "func (r Run) open() bool { return r.State != stateDone && r.Outcome != outcomeCanceled }",
+    "new": "func (r Run) open() bool { return r.State != stateDone && r.State != stateAnswered }"
+  }
+}

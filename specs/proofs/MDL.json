@@ -103,7 +103,7 @@
   },
   "MDL-18": {
     "break": "a row does not name its run",
-    "file": "internal/run/engine.go",
+    "file": "internal/run/step.go",
     "old": "Purpose: \"run\", Run: j.ID,",
     "new": "Purpose: \"run\", Run: \"\","
   },
@@ -139,9 +139,9 @@
   },
   "MDL-24": {
     "break": "a refused request stays in the conversation",
-    "file": "internal/run/engine.go",
-    "old": "o.run == t.run && o.stop == llm.StopRefuse",
-    "new": "o.run == t.run && o.stop == \"never\""
+    "file": "internal/run/store.go",
+    "old": "if r.refused {",
+    "new": "if r.refused && r.ID == \"\" {"
   },
   "MDL-25": {
     "break": "the first reply over the limit ends the run",

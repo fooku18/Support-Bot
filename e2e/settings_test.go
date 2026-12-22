@@ -113,7 +113,7 @@ func TestAnInvitationDoesNotTurnASharedChannelOn(t *testing.T) {
 	w.Slack.Join(channel, fakeslack.BotUser, user)
 	handled := 0
 	p.Until("the second invitation to be handled", func() bool {
-		if err := w.DB.QueryRow(t.Context(), "select count(*) from slack_events where handled_at is not null and payload #>> '{event,type}' = 'member_joined_channel'").Scan(&handled); err != nil {
+		if err := w.DB.QueryRow(t.Context(), "select count(*) from slack_events where handled_at is not null and id like 'joined:%'").Scan(&handled); err != nil {
 			t.Fatal(err)
 		}
 		return handled == 2
@@ -133,9 +133,9 @@ func TestAMentionWaitsShortlyForTheInvitation(t *testing.T) {
 	p := w.Start()
 	root := w.Say(channel, user, "", "STUB_REPLY nobody turned me on")
 	var waited float64
-	p.Until("the end of the run", func() bool {
-		return w.DB.QueryRow(t.Context(), `select extract(epoch from e.handled_at - e.received_at) from slack_events e, runs r
-			where e.payload #>> '{event,type}' = 'app_mention' and r.source_ts = $1 and r.state = 'done'`, root).Scan(&waited) == nil
+	p.Until("the refusal", func() bool {
+		return w.DB.QueryRow(t.Context(), "select extract(epoch from handled_at - received_at) from slack_events where id = $1 and handled_at is not null",
+			"mention:"+fakeslack.TeamID+":"+channel+":"+root).Scan(&waited) == nil && len(w.Slack.Ephemerals(user)) == 1
 	})
 	if waited < 3 || waited > 4.5 {
 		t.Errorf("the mention waited %.1f seconds", waited)

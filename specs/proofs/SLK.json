@@ -68,8 +68,8 @@
   "SLK-12": {
     "break": "the footer is missing",
     "file": "internal/run/deliver.go",
-    "old": "m.Blocks = append(form.Blocks, below...)",
-    "new": "m.Blocks = form.Blocks"
+    "old": "below := []any{render.Context(footer)}",
+    "new": "below := []any{}"
   },
   "SLK-13": {
     "break": "cells show their Markdown",

@@ -39,7 +39,7 @@ func attachedTo(m slackapi.Message) []attached {
 	return out
 }
 
-func readThread(ctx context.Context, slack *slackapi.Client, r run.Run, after, bot string) (thread, error) {
+func readThread(ctx context.Context, slack *slackapi.Client, r run.Run, after, bot string, known []string) (thread, error) {
 	oldest := after
 	if r.ThreadTS == r.SourceTS || after >= r.SourceTS {
 		oldest = r.SourceTS
@@ -55,7 +55,7 @@ func readThread(ctx context.Context, slack *slackapi.Client, r run.Run, after, b
 		switch {
 		case m.TS == r.SourceTS:
 			request = &m
-		case m.Deleted() || m.TS > r.SourceTS || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == bot):
+		case m.Deleted() || m.TS > r.SourceTS || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == bot) || slices.Contains(known, m.TS):
 		default:
 			earlier = append(earlier, m)
 		}

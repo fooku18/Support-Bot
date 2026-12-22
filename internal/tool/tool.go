@@ -28,11 +28,13 @@ type Request struct {
 	Conversation string
 	Call         string
 	Input        json.RawMessage
+	Answer       *Answer
 }
 
 type Result struct {
-	Text  string `json:"text"`
-	Error bool   `json:"error,omitempty"`
+	Text  string    `json:"text"`
+	Error bool      `json:"error,omitempty"`
+	Ask   *Question `json:"-"`
 }
 
 func JSON(v any) (Result, error) {
@@ -45,19 +47,26 @@ func JSON(v any) (Result, error) {
 
 type Tool struct {
 	Spec
-	run func(ctx context.Context, r Request) (Result, error)
+	ask function
+	run function
 }
 
+type function func(ctx context.Context, r Request) (Result, error)
+
 func New[In any](s Spec, run func(ctx context.Context, r Request, in In) (Result, error)) Tool {
-	return Tool{Spec: s, run: func(ctx context.Context, r Request) (Result, error) {
+	return Tool{Spec: s, run: typed(run)}
+}
+
+func typed[In any](f func(ctx context.Context, r Request, in In) (Result, error)) function {
+	return func(ctx context.Context, r Request) (Result, error) {
 		var in In
 		if len(r.Input) > 0 {
 			if err := json.Unmarshal(r.Input, &in); err != nil {
 				return Result{}, fmt.Errorf("the input does not fit: %w", err)
 			}
 		}
-		return run(ctx, r, in)
-	}}
+		return f(ctx, r, in)
+	}
 }
 
 type crash struct {

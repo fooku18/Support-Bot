@@ -8,7 +8,7 @@ and answers in the thread. A run is that work, from the message to the answer.
 - **RUN-2** A message starts one run, however often and in however many events Slack reports it.
 - **RUN-3** An event is stored before Slack gets its acknowledgement, and an event that was stored but not handled is handled at the next start.
 - **RUN-4** All requests of a thread share one conversation: the model sees the earlier requests, tool results and answers of the thread, and nothing of another thread.
-- **RUN-5** Two requests in one thread run one after the other, in the order they arrived.
+- **RUN-5** Two requests in one thread run one after the other, in the order they arrived. A correction of the first (CTL-16) is no request of its own.
 - **RUN-6** The model gets the channel's name, the requester's mention and the current time with each request, also in the requester's time zone.
 - **RUN-7** What the model wrote before is sent back unchanged, including its thinking, so the provider's cache and its checks keep working.
 - **RUN-8** The answer names the model it ran on, and its effort if one is set: `✅ Done · *Claude Opus 5.5 High*`.
@@ -20,7 +20,7 @@ and answers in the thread. A run is that work, from the message to the answer.
 - **RUN-12** One process works at a time. A second one waits until the first has gone.
 
 ## Failures
-- **RUN-13** A run that cannot finish says so in its thread: "Something went wrong and I couldn’t finish this."
+- **RUN-13** A run that cannot finish says so in its thread and offers to try again: "Something went wrong and I couldn’t finish this."
 - **RUN-14** A run that ends without an answer says why and offers to try again: all steps used, out of time, the model's output limit, or no text.
 - **RUN-15** Unfinished text of a step that was cut off or ended in a tool call is never posted as the answer.
 

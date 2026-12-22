@@ -14,6 +14,8 @@ type directive struct{ name, argument string }
 
 var directivePattern = regexp.MustCompile(`\bSTUB_(REPLY|RECALL|ASK|STEPS|HOLD|LONG|MODEL|SYSTEM|SILENT|LENGTH|TOOL)\b[ \t]*(.*)$`)
 
+var note = regexp.MustCompile(`^(<system-reminder|Your last response hit the per-response output limit|This is the last step of this run)`)
+
 func requestPart(text string) string {
 	for _, marker := range []string{threadContext, forkContext} {
 		if i := strings.Index(text, marker); i >= 0 {
@@ -68,7 +70,7 @@ func (m *Model) respond(req Request) *Reply {
 			continue
 		}
 		for j, b := range req.Blocks(i) {
-			if b.Type != "text" || strings.HasPrefix(b.Text, "<system-reminder") {
+			if b.Type != "text" || note.MatchString(b.Text) {
 				continue
 			}
 			if at < 0 || strings.Contains(b.Text, "STUB_") {

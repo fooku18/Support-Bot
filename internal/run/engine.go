@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
-	"strings"
+	"sync"
 	"time"
 
 	"lumi/internal/access"
@@ -31,7 +30,7 @@ const lastStepNeeds = 45 * time.Second
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
-type Offer func(ctx context.Context, r Run, channel settings.Channel, history []llm.Message) (tool.Offered, error)
+type Offer func(ctx context.Context, r Run, channel settings.Channel) (tool.Offered, error)
 
 type Observer interface {
 	Working(ctx context.Context, r Run)
@@ -57,13 +56,21 @@ type Config struct {
 
 type Engine struct {
 	Config
-	store store
-	slots chan struct{}
-	group *keyed.Group
+	store  store
+	slots  chan struct{}
+	group  *keyed.Group
+	ask    tool.Tool
+	mu     sync.Mutex
+	active map[string]*active
+}
+
+type active struct {
+	run  string
+	stop context.CancelFunc
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel)}
+	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), ask: AskUser(c.Now), active: map[string]*active{}}
 	e.group = keyed.New(ctx, e.serve)
 	return e
 }
@@ -71,6 +78,30 @@ func New(ctx context.Context, c Config) *Engine {
 func (e *Engine) Wake(conversation string) { e.group.Wake(conversation) }
 
 func (e *Engine) Wait() { e.group.Wait() }
+
+func (e *Engine) Interrupt(r Run) {
+	e.mu.Lock()
+	if a := e.active[r.ConversationID]; a != nil && (a.run == "" || a.run == r.ID) {
+		a.stop()
+	}
+	e.mu.Unlock()
+	e.Wake(r.ConversationID)
+}
+
+func (e *Engine) hold(ctx context.Context, conversation string) (inner context.Context, name func(run string), release func()) {
+	inner, stop := context.WithCancel(ctx)
+	a := &active{stop: stop}
+	set := func(change func()) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		change()
+	}
+	set(func() { e.active[conversation] = a })
+	return inner, func(run string) { set(func() { a.run = run }) }, func() {
+		set(func() { delete(e.active, conversation) })
+		stop()
+	}
+}
 
 func (e *Engine) Recover(ctx context.Context) (int, error) {
 	open, err := e.store.open(ctx)
@@ -81,14 +112,24 @@ func (e *Engine) Recover(ctx context.Context) (int, error) {
 }
 
 func (e *Engine) serve(ctx context.Context, conversation string) bool {
-	r, found, err := e.store.next(ctx, conversation)
+	inner, name, release := e.hold(ctx, conversation)
+	defer release()
+	r, found, err := e.store.next(inner, conversation)
 	if err == nil && !found {
 		return false
 	}
+	name(r.ID)
 	if err == nil {
-		err = e.advance(ctx, r)
+		err = e.advance(inner, r)
 	}
-	if err != nil && ctx.Err() == nil {
+	switch {
+	case ctx.Err() != nil || err == nil:
+	case inner.Err() != nil || errors.Is(err, errMoved):
+		if ended, _ := e.store.ended(ctx, r.ID); ended {
+			e.Log.Info("run withdrawn", "run", r.ID)
+			e.Observer.Ended(ctx, r)
+		}
+	default:
 		e.Log.Error("run interrupted; it continues from its last step", "run", r.ID, "conversation", conversation, "error", err)
 		e.Sleep(ctx, 2*time.Second)
 	}
@@ -96,7 +137,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 }
 
 func (e *Engine) advance(ctx context.Context, r Run) error {
-	if r.State == stateAnswered {
+	if r.State == stateAnswered || r.State == stateAsking {
 		return e.deliver(ctx, r)
 	}
 	select {
@@ -114,15 +155,12 @@ type job struct {
 	model   llm.Model
 	turns   []turn
 	cut     int
+	before  string
 }
 
 func (j *job) messages() []llm.Message {
 	out := make([]llm.Message, 0, len(j.turns))
 	for _, t := range j.turns {
-		if slices.ContainsFunc(j.turns, func(o turn) bool { return o.run == t.run && o.stop == llm.StopRefuse }) {
-			continue
-		}
-		t.Run = t.run
 		out = append(out, t.Message)
 	}
 	return out
@@ -149,8 +187,7 @@ func (e *Engine) work(ctx context.Context, r Run) error {
 	} else {
 		e.Log.Error("run failed; slack does not confirm the access", "run", j.ID, "error", err)
 	}
-	j.Outcome, j.Answer = outcomeFailed, noticeFailed
-	return e.store.answered(ctx, j.Run)
+	return e.unanswered(ctx, j, outcomeFailed, noticeFailed)
 }
 
 func (e *Engine) loop(ctx context.Context, j *job) error {
@@ -159,29 +196,36 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		return err
 	}
 	e.Observer.Working(ctx, j.Run)
+	var request []llm.Block
 	if j.State == stateQueued {
-		if err := e.begin(ctx, j); err != nil {
+		if request, err = e.Compose(ctx, j.Run, j.channel); err != nil {
 			return err
 		}
 	}
 	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
 		return err
 	}
+	if j.before, err = e.store.stoppedBefore(ctx, j.Run); err != nil {
+		return err
+	}
+	if j.State == stateQueued {
+		if err := e.begin(ctx, j, request); err != nil {
+			return err
+		}
+	}
 	j.model = e.Models.Model(j.Model)
-	for {
-		last := j.turns[len(j.turns)-1]
+	for err == nil && j.State == stateWorking {
+		last := j.last()
 		switch {
 		case last.Role == llm.Assistant && last.stop == llm.StopCalls:
 			err = e.callTools(ctx, j, last)
 		case last.Role == llm.User || last.stop == llm.StopPause:
 			err = e.callModel(ctx, j)
 		default:
-			return e.conclude(ctx, j, last)
-		}
-		if err != nil || j.Outcome != "" {
-			return err
+			err = e.conclude(ctx, j, last)
 		}
 	}
+	return err
 }
 
 func (e *Engine) permitted(ctx context.Context, s access.Subject) (settings.Channel, error) {
@@ -195,166 +239,83 @@ func (e *Engine) permitted(ctx context.Context, s access.Subject) (settings.Chan
 	}
 }
 
-func (e *Engine) begin(ctx context.Context, j *job) error {
-	model := e.Models.Model(j.channel.Model)
-	j.Model, j.Effort = model.Key, j.channel.Effort
-	blocks, err := e.Compose(ctx, j.Run, j.channel)
+func (e *Engine) begin(ctx context.Context, j *job, request []llm.Block) error {
+	j.Model, j.Effort = e.Models.Model(j.channel.Model).Key, j.channel.Effort
+	results, err := e.leftovers(ctx, j)
 	if err != nil {
 		return err
 	}
-	if err := e.store.begin(ctx, j.Run, blocks); err != nil {
+	turns := append(results, turn{Message: llm.Message{Role: llm.User, Blocks: request, Run: j.ID}})
+	if err := e.store.begin(ctx, j.Run, len(j.turns), turns...); err != nil {
 		return err
 	}
+	j.turns = append(j.turns, turns...)
 	j.State = stateWorking
 	return nil
 }
 
-func (e *Engine) callModel(ctx context.Context, j *job) error {
-	left := e.Limits.Work - j.worked
-	if j.Steps >= e.Limits.Steps {
-		return e.stop(ctx, j, fmt.Sprintf(noticeSteps, e.Limits.Steps))
+func (e *Engine) leftovers(ctx context.Context, j *job) ([]turn, error) {
+	if len(j.turns) == 0 {
+		return nil, nil
 	}
-	if left <= 0 {
-		return e.stop(ctx, j, noticeTime)
+	last := j.last()
+	open := calls(last)
+	if len(open) == 0 {
+		return nil, nil
 	}
-	request := llm.Request{
-		System:  instructions(e.Limits, j.channel),
-		NoTools: j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
-		Effort:  j.Effort,
-		For:     llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
-	}
-	request.Messages = j.messages()
-	offered, err := e.Offer(ctx, j.Run, j.channel, request.Messages)
+	known, err := e.store.results(ctx, last.Run)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	request.System = append(request.System, offered.System...)
-	for _, t := range offered.Tools {
-		request.Tools = append(request.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
-	}
-	if j.turns[len(j.turns)-1].Role == llm.User {
-		request.Messages = append(request.Messages, j.notes(request.NoTools)...)
-	}
-	if _, err := e.permitted(ctx, j.Subject()); err != nil {
-		return err
-	}
-	start := e.Now()
-	limited, cancel := context.WithTimeout(ctx, left)
-	reply, err := e.ask(limited, j, request)
-	cancel()
-	j.worked += e.Now().Sub(start)
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return e.stop(ctx, j, noticeTime)
-		}
-		if errors.Is(err, llm.ErrTooLong) {
-			return e.stop(ctx, j, noticeTooLong)
-		}
-		return err
-	}
-	j.Steps++
-	t := turn{Message: llm.Message{Role: llm.Assistant, Blocks: reply.Blocks}, run: j.ID, stop: reply.Stop}
-	e.Log.Info("model step", "run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", e.Now().Sub(start).Milliseconds())
-	if len(calls(t)) == 0 && t.stop == llm.StopCalls {
-		t.stop = llm.StopEnd
-	}
-	if t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < e.Limits.Steps {
-		j.cut++
-		return nil
-	}
-	if t.stop == llm.StopRefuse {
-		t.Blocks = []llm.Block{}
-		if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
-			return err
-		}
-	}
-	if len(t.Blocks) == 0 || t.stop == llm.StopLength || (len(calls(t)) > 0 && t.stop != llm.StopCalls) {
-		return e.conclude(ctx, j, t)
-	}
-	if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
-		return err
-	}
-	j.turns, j.cut = append(j.turns, t), 0
-	return nil
-}
-
-func calls(t turn) []llm.Block {
-	var out []llm.Block
-	for _, b := range t.Blocks {
-		if b.Kind == llm.Call {
-			out = append(out, b)
-		}
-	}
-	return out
-}
-
-func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
-	known, err := e.store.results(ctx, j.ID)
-	if err != nil {
-		return err
-	}
-	answer := turn{Message: llm.Message{Role: llm.User}, run: j.ID}
-	start := e.Now()
-	for _, call := range calls(last) {
-		result, ok := known[call.ID]
+	results := turn{Message: llm.Message{Role: llm.User, Run: last.Run}}
+	for _, call := range open {
+		key := j.key(call)
+		result, ok := known[key]
 		if !ok {
-			if result, err = e.callTool(ctx, j, call); err != nil {
-				return err
+			var begun bool
+			if result, begun, err = e.Dispatcher.Past(ctx, last.Run, key); err != nil {
+				return nil, err
 			}
-			if err := e.store.saveResult(ctx, j.ID, call.ID, result); err != nil {
-				return err
+			if !begun {
+				result = tool.Result{Text: "There is no result: the run ended before this call did.", Error: true}
 			}
 		}
-		answer.Blocks = append(answer.Blocks, llm.Block{Kind: llm.Result, ID: call.ID, Name: call.Name, Text: result.Text, Error: result.Error})
+		results.Blocks = append(results.Blocks, answerTo(call, result))
 	}
-	j.worked += e.Now().Sub(start)
-	if err := e.store.step(ctx, j.Run, len(j.turns), answer); err != nil {
-		return err
-	}
-	j.turns = append(j.turns, answer)
-	return nil
+	return []turn{results}, nil
 }
 
-func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block) (tool.Result, error) {
-	if call.Error {
-		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
-	}
-	if _, err := e.permitted(ctx, j.Subject()); err != nil {
-		return tool.Result{}, err
-	}
-	offered, err := e.Offer(ctx, j.Run, j.channel, j.messages())
-	if err != nil {
-		return tool.Result{}, err
-	}
-	e.Observer.Calling(ctx, j.Run, call)
-	return e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: call.ID, Input: call.Input,
-	})
-}
+func (j *job) key(call llm.Block) string { return fmt.Sprintf("%d:%s", len(j.turns)-1, call.ID) }
 
-func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
-	text := llm.JoinText(last.Blocks)
-	switch {
-	case last.stop == llm.StopLength:
-		return e.stop(ctx, j, noticeLength)
-	case last.stop == llm.StopRefuse:
-		return e.stop(ctx, j, noticeRefused)
-	case last.stop != llm.StopEnd || strings.TrimSpace(text) == "":
-		return e.stop(ctx, j, noticeEmpty)
-	}
-	j.Outcome, j.Answer = outcomeAnswer, text
-	return e.store.answered(ctx, j.Run)
+func answerTo(call llm.Block, r tool.Result) llm.Block {
+	return llm.Block{Kind: llm.Result, ID: call.ID, Name: call.Name, Text: r.Text, Error: r.Error}
 }
 
 func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
-	j.Outcome, j.Answer = outcomeStopped, notice+"\n\n"+retryHint
-	return e.store.answered(ctx, j.Run)
+	return e.unanswered(ctx, j, outcomeStopped, notice)
+}
+
+func (e *Engine) unanswered(ctx context.Context, j *job, outcome, notice string) error {
+	if j.Retry = j.kind().Retry; j.Retry {
+		notice += "\n\n" + retryHint
+	}
+	return e.finish(ctx, j, outcome, notice)
+}
+
+func (e *Engine) finish(ctx context.Context, j *job, outcome, answer string) error {
+	j.Outcome, j.Answer = outcome, answer
+	if err := e.store.answered(ctx, j.Run); err != nil {
+		return err
+	}
+	j.State = stateAnswered
+	return nil
 }
 
 func (e *Engine) close(ctx context.Context, r Run) error {
 	if err := e.store.done(ctx, r); err != nil {
 		return err
 	}
+	r.State = stateDone
 	e.Observer.Ended(ctx, r)
 	return nil
 }

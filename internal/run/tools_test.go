@@ -76,7 +76,9 @@ func (b *bench) follow(e *run.Engine, s access.Subject, text string) access.Subj
 func names(r llm.Request) []string {
 	out := []string{}
 	for _, t := range r.Tools {
-		out = append(out, t.Name)
+		if t.Name != "ask_user" {
+			out = append(out, t.Name)
+		}
 	}
 	return out
 }
@@ -137,7 +139,7 @@ func TestARunHasTheToolsOfItsChannel(t *testing.T) {
 	seen := b.model.seen()
 	same(t, "tools at first", names(seen[0]), []string{"search_tools", "update_steps"})
 	same(t, "tools after the search", names(seen[1]), []string{"search_tools", "update_steps", "forge_read"})
-	if got := seen[1].Tools[2].Description; got != "Read the forge.\n\nWorkspace admin note: Ask before you read archives." {
+	if got := seen[1].Tools[len(seen[1].Tools)-1].Description; got != "Read the forge.\n\nWorkspace admin note: Ask before you read archives." {
 		t.Errorf("description: %q", got)
 	}
 	system := strings.Join(seen[0].System, "\n\n")

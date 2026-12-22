@@ -32,6 +32,7 @@ type socketHub struct {
 	envelopes []*envelope
 	sequence  int
 	responses []Response
+	inbox     chan *envelope
 }
 
 type Response struct {
@@ -118,13 +119,41 @@ func (h *socketHub) enqueue(kind string, payload reply) *envelope {
 	h.sequence++
 	e := &envelope{id: fmt.Sprintf("env-%06d", h.sequence), kind: kind, payload: payload}
 	h.envelopes = append(h.envelopes, e)
+	inbox := h.inbox
 	h.mu.Unlock()
+	if inbox != nil {
+		h.deliver(e)
+		return e
+	}
 	go h.deliver(e)
 	return e
 }
 
+func (s *Slack) DeliverTo(handle func(id, kind string, payload json.RawMessage) (reply any, err error)) {
+	h := &s.sockets
+	inbox := make(chan *envelope, 1000)
+	h.mu.Lock()
+	h.inbox = inbox
+	h.mu.Unlock()
+	go func() {
+		for e := range inbox {
+			payload, _ := json.Marshal(e.payload)
+			reply, err := handle(e.id, e.kind, payload)
+			ack, _ := json.Marshal(reply)
+			h.mu.Lock()
+			e.acked, e.ack = err == nil, ack
+			h.mu.Unlock()
+		}
+	}()
+}
+
 func (h *socketHub) deliver(e *envelope) {
 	h.mu.Lock()
+	if inbox := h.inbox; inbox != nil {
+		h.mu.Unlock()
+		inbox <- e
+		return
+	}
 	var conn *websocket.Conn
 	var ctx context.Context
 	for c, x := range h.conns {
@@ -291,6 +320,7 @@ type Draft struct {
 	Blocks      json.RawMessage
 	Files       []File
 	Attachments json.RawMessage
+	Broadcast   bool
 }
 
 func (s *Slack) Send(d Draft) string {
@@ -306,7 +336,11 @@ func (s *Slack) Send(d Draft) string {
 	m.Versions = []string{""}
 	c.messages = append(c.messages, m)
 	s.touched()
-	s.sockets.message(c, m, "")
+	subtype := ""
+	if d.Broadcast {
+		subtype = "thread_broadcast"
+	}
+	s.sockets.message(c, m, subtype)
 	return m.TS
 }
 
@@ -327,7 +361,13 @@ func (s *Slack) Delete(channel, ts string) {
 	previous := s.messageView(m, true)
 	m.Deleted, m.DeletedAt = true, time.Now()
 	s.touched()
-	s.sockets.event(channel, reply{"type": "message", "subtype": "message_deleted", "hidden": true, "channel": c.ID, "channel_type": "channel", "ts": s.nextTS(), "event_ts": s.nextTS(), "deleted_ts": ts, "previous_message": previous})
+	event := reply{"type": "message", "subtype": "message_deleted", "hidden": true, "channel": c.ID, "channel_type": "channel", "ts": s.nextTS(), "event_ts": s.nextTS(), "deleted_ts": ts, "previous_message": previous}
+	if slices.ContainsFunc(c.messages, func(m *Message) bool { return m.ThreadTS == ts && !m.Deleted }) {
+		delete(event, "deleted_ts")
+		event["subtype"] = "message_changed"
+		event["message"] = reply{"type": "message", "subtype": "tombstone", "user": "USLACKBOT", "text": "This message was deleted.", "hidden": true, "ts": ts, "thread_ts": ts}
+	}
+	s.sockets.event(channel, event)
 }
 
 func (s *Slack) Join(channel, user, inviter string) {

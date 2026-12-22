@@ -62,8 +62,8 @@
   "SET-11": {
     "break": "a mention does not wait for the invitation",
     "file": "internal/bot/bot.go",
-    "old": "if err := b.awaitInvitation(ctx, d.TeamID, d.Event.Channel); err != nil {",
-    "new": "if err := ctx.Err(); err != nil {"
+    "old": "if err = b.awaitInvitation(ctx, m.Team, m.Channel); err == nil {",
+    "new": "if err = ctx.Err(); err == nil {"
   },
   "SET-12": {
     "break": "a new channel does not answer follow-ups",

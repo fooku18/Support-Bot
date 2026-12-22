@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/internal/access"
 	"lumi/internal/db"
 	"lumi/internal/llm"
@@ -49,9 +51,13 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if err != nil {
 		return nil, err
 	}
+	known, err := c.known(ctx, r.ConversationID)
+	if err != nil {
+		return nil, err
+	}
 	zone := c.People.Of(ctx, slack, r.TeamID, []string{r.UserID})[r.UserID].TZ
 	text := opening(channel.Name, r.UserID, c.Now(), zone) + r.Request
-	t, err := readThread(ctx, slack, r, after, workspace.BotID)
+	t, err := readThread(ctx, slack, r, after, workspace.BotID, known)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -81,6 +87,15 @@ func (c *Composer) readThrough(ctx context.Context, r run.Run) (string, error) {
 	err := c.DB.QueryRow(ctx, `select coalesce(max(source_ts), '') from runs r where conversation_id = $1 and id <> $2 and thread_read
 		and exists (select 1 from messages m where m.run_id = r.id)`, r.ConversationID, r.ID).Scan(&ts)
 	return ts, err
+}
+
+func (c *Composer) known(ctx context.Context, conversation string) ([]string, error) {
+	rows, err := c.DB.Query(ctx, `select r.source_ts from runs r where r.conversation_id = $1 and r.steps > 0 and not exists (select 1 from messages m where m.run_id = r.id)
+		union select c.source_ts from corrections c join runs r on r.id = c.run_id where r.conversation_id = $1 and c.read`, conversation)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func opening(channel, user string, now time.Time, zone string) string {

@@ -38,7 +38,7 @@ func TestMentionIsAnsweredInItsThread(t *testing.T) {
 	}
 	w.Slack.Redeliver()
 	w.Slack.RepeatMention(channel, root)
-	w.Say(channel, user, root, `STUB_RECALL violet-\d`)
+	second := w.Say(channel, user, root, `STUB_RECALL violet-\d`)
 	if text := w.Await(channel, root, 2)[1].Plain(); !strings.Contains(text, "STUB_RECALL violet-1") {
 		t.Fatalf("the thread was forgotten: %s", text)
 	}
@@ -48,6 +48,11 @@ func TestMentionIsAnsweredInItsThread(t *testing.T) {
 	}
 	if n := len(w.Model.Requests()); n != 3 {
 		t.Fatalf("%d model requests for 3 questions; a repeated event started a run", n)
+	}
+	for _, ts := range []string{root, second} {
+		if m, _ := w.Slack.Message(channel, ts); len(m.Reactions["eyes"]) != 0 {
+			t.Fatal("a repeated event corrected a run")
+		}
 	}
 }
 
@@ -124,7 +129,7 @@ func TestStoredEventIsHandledAfterACrash(t *testing.T) {
 	channel, user := w.Channel("alerts")
 	ts := w.Slack.Send(fakeslack.Draft{User: user, Channel: channel, Text: "hello"})
 	payload := fmt.Sprintf(`{"event_id":"Ev0E2E1","team_id":%q,"event":{"type":"app_mention","channel":%q,"user":%q,"ts":%q,"text":"STUB_REPLY after the crash"}}`, fakeslack.TeamID, channel, user, ts)
-	if _, err := w.DB.Exec(t.Context(), "insert into slack_events (id, lane, payload) values ('Ev0E2E1', 'x', $1)", payload); err != nil {
+	if _, err := w.DB.Exec(t.Context(), "insert into slack_events (id, lane, payload) values ($1, 'x', $2)", strings.Join([]string{"mention", fakeslack.TeamID, channel, ts}, ":"), payload); err != nil {
 		t.Fatal(err)
 	}
 	w.Start()
@@ -171,7 +176,7 @@ func TestFailedRunSaysSo(t *testing.T) {
 	w.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} })
 	w.Start()
 	text := w.Await(channel, w.Say(channel, user, "", "go"), 1)[0].Plain()
-	if !strings.Contains(text, "Something went wrong and I couldn’t finish this.") || strings.Contains(text, "synthetic") {
+	if !strings.Contains(text, "Something went wrong and I couldn’t finish this.\n\nPress Try again") || strings.Contains(text, "synthetic") {
 		t.Fatalf("answer: %s", text)
 	}
 }

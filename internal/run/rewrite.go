@@ -21,7 +21,7 @@ func Rewrite(ctx context.Context, d *db.DB, conversation, note string, gone func
 	}
 	return d.Tx(ctx, func(tx pgx.Tx) error {
 		for seq, t := range turns {
-			blocks, changed := replace(t.run, t.Blocks, note, gone)
+			blocks, changed := replace(t.Run, t.Blocks, note, gone)
 			if !changed {
 				continue
 			}
@@ -55,7 +55,7 @@ func refused(err error) bool {
 
 func isFile(b llm.Block) bool { return b.Kind == llm.Image || b.Kind == llm.Document }
 
-func (e *Engine) ask(ctx context.Context, j *job, r llm.Request) (llm.Reply, error) {
+func (e *Engine) think(ctx context.Context, j *job, r llm.Request) (llm.Reply, error) {
 	reply, first := e.Models.Send(ctx, j.model, r)
 	if !refused(first) || j.Steps > 0 {
 		return reply, first
@@ -82,7 +82,7 @@ func (e *Engine) ask(ctx context.Context, j *job, r llm.Request) (llm.Reply, err
 			return llm.Reply{}, err
 		}
 		for i, t := range j.turns {
-			j.turns[i].Blocks, _ = replace(t.run, t.Blocks, fileRefused, gone)
+			j.turns[i].Blocks, _ = replace(t.Run, t.Blocks, fileRefused, gone)
 		}
 		return reply, nil
 	}

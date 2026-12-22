@@ -1,0 +1,213 @@
+package run
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"lumi/internal/llm"
+	"lumi/internal/tool"
+)
+
+func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
+	all, err := e.Offer(ctx, j.Run, j.channel)
+	if err != nil {
+		return tool.Offered{}, err
+	}
+	tools := slices.Clone(all.Tools)
+	if j.kind().Asks {
+		tools = append(tools, e.ask)
+	}
+	if j.before != "" || !j.kind().Changes {
+		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes })
+	}
+	offered := tool.Discover(tools, j.messages())
+	offered.System = append(offered.System, all.System...)
+	return offered, nil
+}
+
+func (j *job) last() turn { return j.turns[len(j.turns)-1] }
+
+func (e *Engine) callModel(ctx context.Context, j *job) error {
+	if j.last().Role == llm.User {
+		if err := e.readCorrections(ctx, j); err != nil {
+			return err
+		}
+	}
+	left := e.Limits.Work - j.worked
+	if j.Steps >= e.Limits.Steps {
+		return e.stop(ctx, j, fmt.Sprintf(noticeSteps, e.Limits.Steps))
+	}
+	if left <= 0 {
+		return e.stop(ctx, j, noticeTime)
+	}
+	request, err := e.request(ctx, j, left)
+	if err != nil {
+		return err
+	}
+	if _, err := e.permitted(ctx, j.Subject()); err != nil {
+		return err
+	}
+	start := e.Now()
+	limited, cancel := context.WithTimeout(ctx, left)
+	reply, err := e.think(limited, j, request)
+	cancel()
+	took := e.Now().Sub(start)
+	j.worked += took
+	switch {
+	case err == nil:
+	case ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+		return e.stop(ctx, j, noticeTime)
+	case errors.Is(err, llm.ErrTooLong):
+		return e.stop(ctx, j, noticeTooLong)
+	default:
+		return err
+	}
+	j.Steps++
+	e.Log.Info("model step", "run", j.ID, "step", j.Steps, "model", j.model.Key, "stop", reply.Stop, "input", reply.Usage.Input, "output", reply.Usage.Output, "cache_read", reply.Usage.CacheRead, "cache_write", reply.Usage.CacheWrite, "ms", took.Milliseconds())
+	return e.take(ctx, j, turn{Message: llm.Message{Role: llm.Assistant, Blocks: reply.Blocks, Run: j.ID}, stop: reply.Stop})
+}
+
+func (e *Engine) readCorrections(ctx context.Context, j *job) error {
+	t, err := e.store.corrections(ctx, j.Run, len(j.turns))
+	if err != nil || len(t.Blocks) == 0 {
+		return err
+	}
+	e.Log.Info("corrections read", "run", j.ID, "count", len(t.Blocks))
+	j.turns = append(j.turns, t)
+	return nil
+}
+
+func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.Request, error) {
+	offered, err := e.offer(ctx, j)
+	if err != nil {
+		return llm.Request{}, err
+	}
+	r := llm.Request{
+		System:   append(instructions(e.Limits, j.channel, j.before), offered.System...),
+		Messages: j.messages(),
+		NoTools:  j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
+		Effort:   j.Effort,
+		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
+	}
+	for _, t := range offered.Tools {
+		r.Tools = append(r.Tools, llm.ToolDef{Name: t.Name, Description: t.Description, Input: t.Input})
+	}
+	if j.last().Role == llm.User {
+		r.Messages = append(r.Messages, j.notes(r.NoTools)...)
+	}
+	return r, nil
+}
+
+func (e *Engine) take(ctx context.Context, j *job, t turn) error {
+	calls := len(calls(t))
+	if calls == 0 && t.stop == llm.StopCalls {
+		t.stop = llm.StopEnd
+	}
+	switch {
+	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < e.Limits.Steps:
+		j.cut++
+		return nil
+	case len(t.Blocks) == 0, t.stop == llm.StopLength, t.stop == llm.StopRefuse, calls > 0 && t.stop != llm.StopCalls:
+		return e.conclude(ctx, j, t)
+	}
+	if err := e.store.step(ctx, j.Run, len(j.turns), t); err != nil {
+		return err
+	}
+	j.turns, j.cut = append(j.turns, t), 0
+	return nil
+}
+
+func calls(t turn) []llm.Block {
+	var out []llm.Block
+	for _, b := range t.Blocks {
+		if b.Kind == llm.Call {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
+	known, err := e.store.results(ctx, j.ID)
+	if err != nil {
+		return err
+	}
+	answer := turn{Message: llm.Message{Role: llm.User, Run: j.ID}}
+	start := e.Now()
+	for _, call := range calls(last) {
+		key := j.key(call)
+		result, ok := known[key]
+		if !ok {
+			if result, err = e.callTool(ctx, j, call, key); err != nil {
+				return err
+			}
+			if result.Ask != nil {
+				j.worked += e.Now().Sub(start)
+				start = e.Now()
+				asked, err := e.store.ask(ctx, j.Run, key, *result.Ask)
+				if err != nil {
+					return err
+				}
+				if asked {
+					j.State = stateAsking
+					e.Observer.Ended(ctx, j.Run)
+					return nil
+				}
+				result = tool.Result{Text: occupied, Error: true}
+			}
+			if err := e.store.saveResult(ctx, j.ID, key, result); err != nil {
+				return err
+			}
+		}
+		answer.Blocks = append(answer.Blocks, answerTo(call, result))
+	}
+	j.worked += e.Now().Sub(start)
+	if err := e.store.step(ctx, j.Run, len(j.turns), answer); err != nil {
+		return err
+	}
+	j.turns = append(j.turns, answer)
+	return nil
+}
+
+func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key string) (tool.Result, error) {
+	if call.Error {
+		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
+	}
+	if _, err := e.permitted(ctx, j.Subject()); err != nil {
+		return tool.Result{}, err
+	}
+	offered, err := e.offer(ctx, j)
+	if err != nil {
+		return tool.Result{}, err
+	}
+	asked, err := e.store.question(ctx, j.ID, key)
+	if err != nil {
+		return tool.Result{}, err
+	}
+	e.Observer.Calling(ctx, j.Run, call)
+	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer,
+	})
+	if err == nil && asked.Answer != nil {
+		e.showAnswer(ctx, j.Run, asked)
+	}
+	return result, err
+}
+
+func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
+	text := llm.JoinText(last.Blocks)
+	switch {
+	case last.stop == llm.StopLength:
+		return e.stop(ctx, j, noticeLength)
+	case last.stop == llm.StopRefuse:
+		j.refused = true
+		return e.stop(ctx, j, noticeRefused)
+	case last.stop != llm.StopEnd || strings.TrimSpace(text) == "":
+		return e.stop(ctx, j, noticeEmpty)
+	}
+	return e.finish(ctx, j, outcomeAnswer, text)
+}

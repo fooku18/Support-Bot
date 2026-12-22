@@ -54,7 +54,7 @@ func text(e slackapi.Envelope) string {
 
 func TestEventsAreHandledInOrder(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "SLK-2")
+	spec.Covers(t, "SLK-2", "CTL-37")
 	var mu sync.Mutex
 	var got []string
 	slack := listen(t, func(_ context.Context, e slackapi.Envelope) (any, error) {

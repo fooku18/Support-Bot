@@ -22,14 +22,25 @@ const (
 	noticeEmpty   = "I stopped before writing an answer."
 	noticeRefused = "The model declined to answer this."
 	retryHint     = "Press Try again or reply `continue` to run it again, or reply `cancel` to drop it."
+	OpenQuestion  = "A question is waiting in this thread. Answer it or reply `stop`."
 )
 
 const (
-	answerEvent  = "lumi_answer"
-	surelyAbsent = time.Minute
-	keepAnswer   = 6 * time.Hour
-	fileTries    = 6
-	fileShown    = 10 * time.Second
+	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
+	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
+	retryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
+)
+
+const RetryAction = "resume_stopped_request"
+
+const (
+	answerEvent   = "lumi_answer"
+	noticeEvent   = "lumi_notice"
+	questionEvent = "lumi_question"
+	surelyAbsent  = time.Minute
+	keepAnswer    = 6 * time.Hour
+	fileTries     = 6
+	fileShown     = 10 * time.Second
 )
 
 type posted struct {
@@ -37,24 +48,43 @@ type posted struct {
 	File string `json:"file,omitempty"`
 }
 
+type origin struct {
+	Run  string `json:"run_id"`
+	Call string `json:"call_id,omitempty"`
+	File string `json:"file_id,omitempty"`
+}
+
+type post struct {
+	key    string
+	event  string
+	origin origin
+	text   string
+	below  []any
+	plain  string
+}
+
 func (e *Engine) deliver(ctx context.Context, r Run) error {
-	wait := 5 * time.Second
+	wait, since := 5*time.Second, e.Now()
 	for try := 1; ; try++ {
 		ts, err := e.send(ctx, r, try)
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if ctx.Err() != nil || errors.Is(err, errMoved) {
+			return errors.Join(ctx.Err(), err)
 		}
 		if access.IsDenied(err) {
 			e.Log.Info("answer withheld", "run", r.ID, "reason", err)
 			r.Outcome = outcomeWithheld
 			return e.close(ctx, r)
 		}
+		if err == nil && r.State == stateAsking {
+			e.Log.Info("question asked", "run", r.ID)
+			return nil
+		}
 		if err == nil {
 			e.Log.Info("answer delivered", "run", r.ID, "outcome", r.Outcome)
 			r.AnswerTS = ts
 			return e.close(ctx, r)
 		}
-		if e.Now().Sub(r.CreatedAt) > keepAnswer {
+		if e.Now().Sub(since) > keepAnswer {
 			e.Log.Error("answer given up", "run", r.ID, "error", err)
 			r.Outcome = outcomeWithheld
 			return e.close(ctx, r)
@@ -67,6 +97,12 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 }
 
 func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
+	if r.State == stateAsking {
+		return "", e.sendQuestion(ctx, r)
+	}
+	if r.Outcome == outcomeCanceled {
+		return e.post(ctx, r, post{key: "notice:" + r.ID, event: noticeEvent, origin: origin{Run: r.ID}, text: r.Answer})
+	}
 	text, long := render.Beginning(r.Answer)
 	file := ""
 	if long {
@@ -83,18 +119,15 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 		}
 		text = notice + "\n\n" + text
 	}
-	sent, err := e.once(ctx, "answer:"+r.ID,
-		func(ctx context.Context) (posted, error) { return e.post(ctx, r, text, file) },
-		func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
-			return e.look(ctx, r, last, func(m slackapi.Message) (posted, bool) {
-				var payload struct {
-					RunID string `json:"run_id"`
-				}
-				json.Unmarshal(m.Metadata.EventPayload, &payload)
-				return posted{TS: m.TS}, m.Metadata.EventType == answerEvent && payload.RunID == r.ID
-			})
-		})
-	return sent.TS, err
+	footer := render.Footer(e.Models.Model(r.Model).Name(), r.Effort, r.Outcome != outcomeAnswer)
+	below := []any{render.Context(footer)}
+	if r.Retry {
+		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
+	}
+	if e.Buttons != nil {
+		below = append(below, e.Buttons(r)...)
+	}
+	return e.post(ctx, r, post{key: "answer:" + r.ID, event: answerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
 }
 
 func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
@@ -148,32 +181,40 @@ func (e *Engine) once(ctx context.Context, key string, do func(ctx context.Conte
 	return sent, json.Unmarshal(outcome.Result, &sent)
 }
 
-func (e *Engine) post(ctx context.Context, r Run, text, file string) (posted, error) {
-	payload := map[string]string{"run_id": r.ID}
-	if file != "" {
-		payload["file_id"] = file
-	}
-	raw, _ := json.Marshal(payload)
-	footer := render.Footer(e.Models.Model(r.Model).Name(), r.Effort, r.Outcome != outcomeAnswer)
-	below := []any{render.Context(footer)}
-	if e.Buttons != nil {
-		below = append(below, e.Buttons(r)...)
-	}
-	var err error
-	for _, form := range render.Show(text) {
-		m := access.Message{Text: form.Text, Metadata: &slackapi.Metadata{EventType: answerEvent, EventPayload: raw}}
-		if form.Blocks != nil {
-			m.Blocks = append(form.Blocks, below...)
-		} else {
-			m.Text += "\n\n" + footer
-		}
-		var ts string
-		if ts, err = e.Guard.Post(ctx, r.Subject(), m); !access.PostRefused(err) {
+func (e *Engine) post(ctx context.Context, r Run, p post) (string, error) {
+	sent, err := e.once(ctx, p.key,
+		func(ctx context.Context) (posted, error) {
+			ts, err := e.postOnce(ctx, r, p)
 			return posted{TS: ts}, err
-		}
-		e.Log.Warn("slack refuses a form of an answer", "run", r.ID, "blocks", len(m.Blocks), "error", err)
+		},
+		func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
+			return e.look(ctx, r, last, func(m slackapi.Message) (posted, bool) {
+				var found origin
+				json.Unmarshal(m.Metadata.EventPayload, &found)
+				return posted{TS: m.TS}, m.Metadata.EventType == p.event && found.Run == p.origin.Run && found.Call == p.origin.Call
+			})
+		})
+	return sent.TS, err
+}
+
+func (e *Engine) postOnce(ctx context.Context, r Run, p post) (ts string, err error) {
+	raw, err := json.Marshal(p.origin)
+	if err != nil {
+		return "", err
 	}
-	return posted{}, err
+	for _, form := range render.Show(p.text) {
+		m := access.Message{Text: form.Text, Metadata: &slackapi.Metadata{EventType: p.event, EventPayload: raw}}
+		if form.Blocks != nil {
+			m.Blocks = append(form.Blocks, p.below...)
+		} else if p.plain != "" {
+			m.Text += "\n\n" + p.plain
+		}
+		if ts, err = e.Guard.Post(ctx, r.Subject(), m); !access.PostRefused(err) {
+			return ts, err
+		}
+		e.Log.Warn("slack refuses a form of a message", "run", r.ID, "event", p.event, "blocks", len(m.Blocks), "error", err)
+	}
+	return "", err
 }
 
 func (e *Engine) look(ctx context.Context, r Run, last time.Time, match func(m slackapi.Message) (posted, bool)) (effect.Finding, any, error) {

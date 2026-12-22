@@ -7,18 +7,17 @@ import (
 	"slices"
 	"strings"
 
-	"lumi/internal/llm"
 	"lumi/internal/settings"
 )
 
 const unavailable = "These assigned tools are unavailable in this run: %s. If the request needs one of them, say that it is temporarily unavailable and answer what you can without it."
 
-func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, history []llm.Message) (Offered, error) {
+func (b *Toolbox) Offer(ctx context.Context, team, channel, run string) (Offered, error) {
 	usable, err := b.Settings.UsableIn(ctx, team, channel, run)
 	if err != nil {
 		return Offered{}, err
 	}
-	all := slices.Clone(b.Own)
+	offered := Offered{Tools: slices.Clone(b.Own)}
 	var missing []string
 	for _, one := range usable {
 		kind, its, err := b.toolsOf(ctx, one)
@@ -27,11 +26,10 @@ func (b *Toolbox) Offer(ctx context.Context, team, channel, run string, history 
 			missing = append(missing, kind.Title)
 			continue
 		}
-		all = append(all, its...)
+		offered.Tools = append(offered.Tools, its...)
 	}
-	offered := Discover(all, history)
 	if len(missing) > 0 {
-		offered.System = append(offered.System, fmt.Sprintf(unavailable, strings.Join(missing, ", ")))
+		offered.System = []string{fmt.Sprintf(unavailable, strings.Join(missing, ", "))}
 	}
 	return offered, nil
 }

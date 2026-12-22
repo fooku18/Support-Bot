@@ -18,18 +18,26 @@ import (
 
 var ready = []string{
 	"answer-continuity",
+	"ask-resume",
+	"cancel",
 	"channel-settings",
 	"files",
 	"long-reply",
 	"message-lifecycle",
+	"no-answer",
+	"output-cap",
 	"progress-checklist",
+	"steer",
+	"thread-followup",
 }
+
+const answersWithTheTime = "ask-resume"
 
 func TestScenarios(t *testing.T) {
 	t.Parallel()
 	w := world.New(t)
 	scenarios := scenario.Load(t, "scenarios")
-	runner := &scenario.Runner{Slack: w.Slack, Admin: world.Admin{World: w}, Settle: 0.3, Wait: patience.For(60 * time.Second)}
+	runner := &scenario.Runner{Slack: w.Slack, Admin: world.Admin{World: w}, Asked: w.Asked, Settle: 0.3, Wait: patience.For(60 * time.Second)}
 	w.Start()
 	t.Run("ready", func(t *testing.T) {
 		for _, name := range ready {
@@ -37,7 +45,9 @@ func TestScenarios(t *testing.T) {
 				t.Parallel()
 				channel, user := w.Channel(name)
 				runner.Run(t, channel, user, scenarios[name])
-				likeTheBaseline(t, name, w.Slack.Channel(channel))
+				if name != answersWithTheTime {
+					likeTheBaseline(t, name, w.Slack.Channel(channel))
+				}
 			})
 		}
 	})

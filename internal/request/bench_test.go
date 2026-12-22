@@ -36,12 +36,16 @@ type bench struct {
 	stop     func()
 	mu       sync.Mutex
 	requests []llm.Request
+	refuses  string
 }
 
 func (b *bench) Send(_ context.Context, _ llm.Model, r llm.Request) (llm.Reply, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.requests = append(b.requests, r)
+	if last := r.Messages[len(r.Messages)-1].Blocks[0].Text; b.refuses != "" && strings.Contains(last, b.refuses) {
+		return llm.Reply{Stop: llm.StopRefuse}, nil
+	}
 	return llm.Reply{Blocks: []llm.Block{{Kind: llm.Text, Text: fmt.Sprintf("answer %d", len(b.requests))}}, Stop: llm.StopEnd}, nil
 }
 
@@ -69,7 +73,7 @@ func (b *bench) start() {
 		Compose: func(ctx context.Context, r run.Run, c settings.Channel) ([]llm.Block, error) {
 			return b.composer.Compose(ctx, r, c)
 		},
-		Offer: func(context.Context, run.Run, settings.Channel, []llm.Message) (tool.Offered, error) {
+		Offer: func(context.Context, run.Run, settings.Channel) (tool.Offered, error) {
 			return tool.Offered{}, nil
 		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},

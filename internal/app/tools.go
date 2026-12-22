@@ -7,7 +7,6 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/integrations/chart"
 	"lumi/internal/integrations/slacktool"
-	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -26,7 +25,7 @@ func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, 
 }
 
 func offer(box *tool.Toolbox) run.Offer {
-	return func(ctx context.Context, r run.Run, _ settings.Channel, history []llm.Message) (tool.Offered, error) {
-		return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, history)
+	return func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+		return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
 	}
 }

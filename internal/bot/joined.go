@@ -2,12 +2,10 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"lumi/internal/access"
-	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/settings"
 )
@@ -23,14 +21,7 @@ const (
 	invitationMayTake = 3 * time.Second
 )
 
-func (b *Bot) joined(ctx context.Context, d delivery) error {
-	w, err := b.Settings.Workspace(ctx, d.TeamID)
-	if errors.Is(err, db.ErrNotFound) || err == nil && d.Event.User != w.BotUserID {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+func (b *Bot) joined(ctx context.Context, id string, d delivery, botUser string) error {
 	info, err := b.Guard.Present(ctx, d.TeamID, d.Event.Channel)
 	if access.IsDenied(err) {
 		return nil
@@ -43,7 +34,7 @@ func (b *Bot) joined(ctx context.Context, d delivery) error {
 		if err != nil || channel.Enabled {
 			return err
 		}
-		return b.announce(ctx, d, sharedNote)
+		return b.announce(ctx, id, d, sharedNote)
 	}
 	inviter, thanks := d.Event.Inviter, ""
 	if inviter == "" {
@@ -56,12 +47,12 @@ func (b *Bot) joined(ctx context.Context, d delivery) error {
 		return err
 	}
 	b.Log.Info("channel turned on by an invitation", "team", d.TeamID, "channel", d.Event.Channel)
-	return b.announce(ctx, d, thanks+fmt.Sprintf(welcome, w.BotUserID))
+	return b.announce(ctx, id, d, thanks+fmt.Sprintf(welcome, botUser))
 }
 
-func (b *Bot) announce(ctx context.Context, d delivery, text string) error {
+func (b *Bot) announce(ctx context.Context, id string, d delivery, text string) error {
 	outcome, err := b.Effects.Once(ctx, effect.Effect{
-		Key: "joined:" + d.EventID,
+		Key: id,
 		Do: func(ctx context.Context) (any, error) {
 			ts, err := b.Guard.Announce(ctx, d.TeamID, d.Event.Channel, text)
 			if access.NothingPosted(err) {

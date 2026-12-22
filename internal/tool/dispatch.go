@@ -35,16 +35,23 @@ func (d *Dispatcher) Call(ctx context.Context, offered []Tool, name string, r Re
 	}
 	i := slices.IndexFunc(offered, func(t Tool) bool { return t.Name == name })
 	if i < 0 || offered[i].Writes {
-		if past, begun, err := d.Effects.Recall(ctx, key(r)); err != nil {
-			return Result{}, err
-		} else if begun {
-			return told(past)
+		if past, begun, err := d.Past(ctx, r.Run, r.Call); err != nil || begun {
+			return past, err
 		}
 	}
 	if i < 0 {
 		return clean(failure("There is no tool named %q here now. Use another one, or go on without it.", name)), nil
 	}
 	return d.call(ctx, offered[i], r)
+}
+
+func (d *Dispatcher) Past(ctx context.Context, run, call string) (result Result, begun bool, err error) {
+	past, begun, err := d.Effects.Recall(ctx, key(run, call))
+	if err != nil || !begun {
+		return Result{}, false, err
+	}
+	result, err = told(past)
+	return result, true, err
 }
 
 func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error) {
@@ -56,10 +63,19 @@ func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error
 			return Result{}, fmt.Errorf("mark the conversation as private: %w", err)
 		}
 	}
+	if t.ask != nil && r.Answer == nil {
+		if result, err := t.within(ctx, longestRead, t.ask, r); err != nil || result.Ask != nil {
+			return d.ended(ctx, t, r, result, err)
+		}
+	}
 	if t.Writes {
 		return d.write(ctx, t, r)
 	}
-	result, err := t.within(ctx, longestRead, r)
+	result, err := t.within(ctx, longestRead, t.run, r)
+	return d.ended(ctx, t, r, result, err)
+}
+
+func (d *Dispatcher) ended(ctx context.Context, t Tool, r Request, result Result, err error) (Result, error) {
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
@@ -79,27 +95,27 @@ func (d *Dispatcher) failed(t Tool, r Request, err error) Result {
 	return clean(failure("%v", err))
 }
 
-func (t Tool) within(ctx context.Context, limit time.Duration, r Request) (Result, error) {
+func (t Tool) within(ctx context.Context, limit time.Duration, do function, r Request) (Result, error) {
 	if t.Longest > 0 {
 		limit = t.Longest
 	}
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	result, err := safely(func() (Result, error) { return t.run(limited, r) })
+	result, err := safely(func() (Result, error) { return do(limited, r) })
 	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("the call was stopped because it took longer than %s; ask for less, or try again later: %w", limit, err)
 	}
 	return result, err
 }
 
-func key(r Request) string { return "tool:" + r.Run + ":" + r.Call }
+func key(run, call string) string { return "tool:" + run + ":" + call }
 
 func (d *Dispatcher) write(ctx context.Context, t Tool, r Request) (Result, error) {
 	var refused *Result
 	outcome, err := d.Effects.Once(ctx, effect.Effect{
-		Key: key(r),
+		Key: key(r.Run, r.Call),
 		Do: func(ctx context.Context) (any, error) {
-			result, err := t.within(context.WithoutCancel(ctx), longestWrite, r)
+			result, err := t.within(context.WithoutCancel(ctx), longestWrite, t.run, r)
 			if err != nil {
 				why := d.failed(t, r, err)
 				refused = &why
@@ -136,8 +152,19 @@ func failure(format string, args ...any) Result {
 }
 
 func clean(r Result) Result {
-	r.Text = bound(redact.Text(strings.ToValidUTF8(strings.ReplaceAll(r.Text, "\x00", "\uFFFD"), "\uFFFD")))
+	r.Text = bound(harmless(r.Text))
+	if r.Ask != nil {
+		q := Question{Text: harmless(r.Ask.Text)}
+		for _, choice := range r.Ask.Choices {
+			q.Choices = append(q.Choices, harmless(choice))
+		}
+		r.Ask = &q
+	}
 	return r
+}
+
+func harmless(text string) string {
+	return redact.Text(strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", "\uFFFD"), "\uFFFD"))
 }
 
 func bound(text string) string {

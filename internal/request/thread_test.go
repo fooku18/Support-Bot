@@ -60,6 +60,24 @@ func TestLaterRequestBringsOnlyWhatIsNew(t *testing.T) {
 	check(t, "news", fourth.thread().texts(), "")
 }
 
+func TestARefusedRequestIsLeftOutOfTheThread(t *testing.T) {
+	spec.Covers(t, "MDL-24")
+	b := newBench(t)
+	root, _ := b.ask("", "one")
+	b.say(root, "from a colleague")
+	b.refuses = "something bad"
+	bad, _ := b.ask(root, "something bad", file("bad.txt", "text/plain", []byte("bad")))
+	b.refuses = ""
+	_, next := b.ask(root, "two")
+	check(t, "news", next.thread().texts(), "from a colleague")
+	check(t, "files", next.files(), "")
+	if n := len(next.messages); bad != root || n != 3 {
+		t.Fatalf("%d messages in the conversation", n)
+	}
+	_, last := b.ask(root, "three")
+	check(t, "news", last.thread().texts(), "")
+}
+
 func TestThreadThatCannotBeReadComesLater(t *testing.T) {
 	spec.Covers(t, "CTX-8")
 	b := newBench(t)

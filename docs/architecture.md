@@ -66,14 +66,15 @@ types and package boundaries leave no way around it.
 1. A Slack event is stored in `slack_events`, then acknowledged. Events of one
    thread are handled in order. Handling is idempotent, so an event that was cut
    off is handled again at the next start.
-2. `bot` turns it into a command, an answer to a question, a correction or a new
-   run. A run is a row with a unique event key.
+2. `bot` turns it into a control, an answer to a question, a correction or a new
+   run, see [Messages and clicks](#messages-and-clicks). A run is a row with a
+   unique event key.
 3. `run` works on it: build the request, call the model, store the step, call the
-   tools, store each result. State changes and messages commit together.
+   tools, store each result. State changes and messages commit together. See [The
+   states of a run](#the-states-of-a-run).
 4. The answer is stored, then posted once through `effect`: `render` turns its
    Markdown into Slack's blocks, simplest form last; one that is too long goes
-   ahead as a file. `Buttons` of `run.Config` adds what stands below the footer.
-   The run keeps the message's timestamp, the message's metadata names the run.
+   ahead as a file. The run keeps the message's timestamp.
 
 What a thread shows meanwhile is `progress`, an observer of `run`. It has one
 worker for each run, so Slack never holds the run up, and a row in `progress`
@@ -85,16 +86,18 @@ model step and every call it reads the connections assigned to the channel and
 asks their integrations for tools; nothing is cached, so a change in the settings
 counts at once. `run_connections` keeps the connection a run first used for each
 kind and its settings, so neither another one nor another host takes over in the
-middle. The model sees a list of
-names and loads the tools it needs with `search_tools`; which ones are loaded
-follows from the stored conversation, not from a state of its own.
+middle. The engine adds `ask_user` and leaves out what the kind of the run may
+not have. The model then sees a list of names and loads the tools it needs with
+`search_tools`; which ones are loaded follows from the stored conversation, not
+from a state of its own.
 
 **What the model reads.** `request` builds the user message once, when a run
 begins, and it is stored with its files, so later requests and a restart read
 neither the thread nor a file again:
 
 - The first request of a conversation brings the thread; a later one only what
-  others wrote since the last request that read it.
+  others wrote since the last request that read it, without the corrections the
+  model has read.
 - Files are downloaded, checked against what the provider accepts and stored as
   bytes. A video becomes the page reader's description. A file that is left out
   is named with the reason.
@@ -110,6 +113,80 @@ request](#a-model-request).
 which. A shutdown stops after the current write. At the start every unfinished
 run continues from its last stored step: reads run again, a write that was
 started is reported to the model as uncertain. There is no drain and no fence.
+
+## The states of a run
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> working
+    working --> asking: a tool asks a person
+    asking --> waiting: the question is in the thread
+    waiting --> working: answered
+    working --> answered: answer, notice or "Stopped."
+    answered --> done: posted, or withheld
+    waiting --> done: a new request took its place
+    working --> done: withdrawn, or no access
+    queued --> done: stopped while another run was ahead
+```
+
+- `run.Engine` moves a run forward, one per conversation at a time. Every
+  update names the state it expects, so an engine that was overtaken by a person
+  changes nothing (`errMoved`) and reads the run again.
+- **Locks.** Whoever changes a run together with anything else locks its
+  conversation first, then the run: people through `run.Lock`, the engine
+  through `store.locked`. Another order deadlocks.
+- **People** act through `run.Lock` in the transaction that also closes the
+  Slack event. It holds every control: cancel, stop, answer, correct, try again,
+  withdraw. After the commit `Engine.Interrupt` cancels the context of the run,
+  which ends the model request and lookups; a write is finished first.
+- **Waiting for a person.** A tool built with `tool.Asking` returns a question
+  instead of a result. The engine stores it, posts it once and gives up its slot
+  and goroutine. The answer makes the run `working` again, and the tool's second
+  function gets it. `ask_user` is the first such tool; an approval is another. A
+  mention ends an open question; a run of another kind stays queued behind it.
+- **Kinds.** `run.Start.Kind` says what started a run, and the table in
+  `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
+  corrections, have tools with `Writes: true`, end an open question. A kind that
+  is not in the table gets none of it. `Engine.offer` leaves the writing tools
+  out before the model or `search_tools` sees them, and a call of one of them
+  finds no tool. It does the same for the first turn after a run that stopped.
+- **A new kind** starts with `run.Accept` in the transaction that records its
+  cause, with an event key that names the cause. A run that ends without a post
+  is closed with `Engine.close`, as one without access is today.
+- **Calls** are known by the message they stand in and the provider's ID
+  (`job.key`), because a provider may use an ID twice. Results, questions and
+  effects use that key, and a tool gets it as `Request.Call`.
+- **A run that was stopped** leaves its calls in the conversation. The next run
+  first stores what became of them. A request the model declined is deleted from
+  the conversation, and `request` leaves its message out of the thread.
+
+**What the engine posts** goes through `Engine.post`: an answer, "Stopped." or a
+question, each once, in simpler forms when Slack refuses one. The metadata names
+the run, and the call of a question. Below an answer stand its footer, **Try
+again** when it can be repeated, and what `Buttons` of `run.Config` adds. A post
+outside the thread of a run, such as the greeting in a channel, goes through
+`Guard.Announce` and `effect`.
+
+## Messages and clicks
+
+`bot.Receive` stores what concerns the bot and acknowledges it; `handle` works
+through a thread in order. The key of a stored event is
+`kind:team:channel:timestamp`, so the same message counts once in however many
+events it comes. A handler decides inside one transaction and returns `Then`:
+conversations to wake, runs to interrupt, a private note, work for afterwards. A
+handler that fails is tried five times, then `giveUp` closes the event.
+
+A request, a correction and a typed answer are read with the same
+`slackapi.Message.Content`, so attachments and escapes look alike in all three.
+
+| To add | Place |
+| --- | --- |
+| a word or command | `read` in `internal/bot/message.go` recognises it, `controlled` or `message` in `requests.go` acts |
+| a reply without a mention that needs a decision first | the last lines of `reply` in `requests.go` |
+| another event, or new messages in a channel | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
+| a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
+| a form | `Bot.OnForm(callback, form)`; its reply is what Slack shows, within 2.5 seconds |
 
 ## A model request
 
