@@ -149,8 +149,16 @@ func (one *session) interrupted(ctx context.Context, r tool.Request, cause error
 }
 
 func (one *session) output(c sandbox.Command) string {
-	text := one.mask(one.place, strings.ToValidUTF8(string(c.Output), "\uFFFD")).text
+	text := one.mask(plain(string(c.Output))).text
 	left := c.Before
+	if left > 0 {
+		margin := min(fetched-mostShown, len(text))
+		if end := strings.IndexByte(text[:margin], '\n'); end >= 0 {
+			margin = end + 1
+		}
+		left += int64(margin)
+		text = strings.ToValidUTF8(text[margin:], "")
+	}
 	if len(text) > mostShown {
 		cut := len(text) - mostShown
 		if end := strings.IndexByte(text[cut:], '\n'); end >= 0 && end < 1000 {
@@ -166,6 +174,10 @@ func (one *session) output(c sandbox.Command) string {
 		return "(no output)"
 	}
 	return text
+}
+
+func plain(text string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", "\uFFFD"), "\uFFFD")
 }
 
 func (one *session) report(what string, c checkout, f finished) string {
@@ -211,10 +223,7 @@ func (s *Service) exec(ctx context.Context, r tool.Request, one *session, in com
 }
 
 func within(r tool.Request, limit time.Duration) int {
-	if r.Left > 0 {
-		limit = min(limit, r.Left)
-	}
-	return int(max(limit, shortestWork).Seconds())
+	return int(max(min(limit, r.Left), shortestWork).Seconds())
 }
 
 type check struct {
@@ -227,6 +236,7 @@ const (
 	noNeed      = "This check passed already on exactly these files, at %s UTC, so it was not run again. Its result:\n%s"
 	changedByIt = "\n[The command changed files while it ran, so the result does not count for them. Run it again if it matters.]"
 	recorded    = "\n[Recorded for the current files.]"
+	unrecorded  = "\n[The result is not recorded: %v]"
 )
 
 func (s *Service) verify(ctx context.Context, r tool.Request, one *session, in commandInput) (string, error) {
@@ -263,14 +273,16 @@ func (s *Service) verify(ctx context.Context, r tool.Request, one *session, in c
 	}
 	after, err := one.tree(ctx, c)
 	if err != nil {
-		return "", err
+		return text + fmt.Sprintf(unrecorded, err), nil
 	}
 	if after != before {
 		return text + changedByIt, nil
 	}
-	_, err = one.DB.Exec(ctx, "insert into checks (conversation_id, checkout, dir, command, tree, run_id, passed, result, ended_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-		r.Conversation, c.Name, dir, in.Command, after, r.Run, f.passed(), text, one.Now())
-	return text + recorded, err
+	if _, err := one.DB.Exec(ctx, "insert into checks (conversation_id, checkout, dir, command, tree, run_id, passed, result, ended_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		r.Conversation, c.Name, dir, in.Command, after, r.Run, f.passed(), text, one.Now()); err != nil {
+		return text + fmt.Sprintf(unrecorded, err), nil
+	}
+	return text + recorded, nil
 }
 
 func (one *session) tree(ctx context.Context, c checkout) (string, error) {

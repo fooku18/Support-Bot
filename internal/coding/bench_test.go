@@ -94,7 +94,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5, left: time.Hour}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })

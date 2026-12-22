@@ -249,13 +249,13 @@ func TestFileToolsStayInTheCheckout(t *testing.T) {
 	spec.Covers(t, "SBX-4")
 	b := newBench(t, map[string]string{"docs/a.md": "text\n"})
 	b.must(os.WriteFile(filepath.Join(b.root, "outside"), []byte("outside"), 0o666))
-	if c := b.run("ln -s docs/a.md inside.md; ln -s " + b.root + "/outside out; ln -s .. up; ln -s / all; ln -s " + b.root + "/none new; mkfifo pipe"); c.Exit != 0 {
+	if c := b.run("ln -s docs/a.md inside.md; ln -s " + b.root + "/outside out; ln -s .. up; ln -s / all; ln -s " + b.root + "/none new; mkfifo pipe; mkdir -p .git; touch .git/config; ln -s .git g; ln -s ../.git/config docs/c"); c.Exit != 0 {
 		t.Fatalf("%s", c.Output)
 	}
 	if f, err := b.read("app/inside.md"); err != nil || string(f.Content) != "text\n" {
 		t.Errorf("a link inside the checkout gives %q, %v", f.Content, err)
 	}
-	for _, p := range []string{"app/out", "app/up/outside", "app/all/etc/passwd", "app/../outside", "../../etc/passwd", "app/.git/config", "app/docs/../.GIT/config", ".lumi/reserve", ".home"} {
+	for _, p := range []string{"app/out", "app/up/outside", "app/all/etc/passwd", "app/../outside", "../../etc/passwd", "app/.git/config", "app/docs/../.GIT/config", "app/g/config", "app/g/new", "app/docs/c", ".lumi/reserve", ".home"} {
 		if f, err := b.read(p); err == nil {
 			t.Errorf("%s can be read: %q", p, f.Content)
 		}

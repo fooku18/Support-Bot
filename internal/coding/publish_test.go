@@ -299,11 +299,16 @@ func TestTheTextOfAPersonStays(t *testing.T) {
 	}
 }
 
-func (s *shop) picture(name string) string {
+const (
+	still = "\x89PNG\x0D\x0A\x1A\x0A"
+	movie = "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+)
+
+func (s *shop) picture(name, content string) string {
 	s.T.Helper()
 	dir := filepath.Join(s.box().Root, ".media")
 	s.Must(os.MkdirAll(dir, 0o755))
-	s.Must(os.WriteFile(filepath.Join(dir, name), []byte("picture "+name), 0o644))
+	s.Must(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	return name
 }
 
@@ -311,7 +316,7 @@ func TestPicturesAreShown(t *testing.T) {
 	spec.Covers(t, "PUB-9", "PUB-26")
 	s := newShop(t)
 	s.write("a.txt", "changed\n")
-	before, after, film := s.picture("screenshot-1.png"), s.picture("screenshot-2.png"), s.picture("video-3.mp4")
+	before, after, film := s.picture("screenshot-1.png", still), s.picture("screenshot-2.png", still), s.picture("video-3.mp4", movie)
 	shown := func(names ...string) (out []object) {
 		for _, name := range names {
 			out = append(out, object{"name": name, "caption": "Of " + name})
@@ -319,6 +324,7 @@ func TestPicturesAreShown(t *testing.T) {
 		return out
 	}
 	s.stopped(object{"media": shown("screenshot-9.png")}, "screenshot-9.png cannot be attached")
+	s.stopped(object{"media": shown(s.picture("screenshot-4.png", "KEY=value"))}, "it is neither a PNG picture nor an MP4 video")
 	s.stopped(object{"media": shown(before, before)}, "it is named twice")
 	s.stopped(object{"media": shown(before, before, before, before, before)}, "The call was not made")
 	s.stopped(object{"media": []object{{"name": before, "caption": strings.Repeat("x", 81)}}}, "The call was not made")
@@ -328,7 +334,7 @@ func TestPicturesAreShown(t *testing.T) {
 	s.contains(s.publish(object{"media": shown(before, after, film)}), "Not attached: screenshot-2.png: ")
 	s.contains(s.described(), "**Of screenshot-1.png**\n\n![screenshot-1.png](/uploads/", "**Of video-3.mp4**\n\n![video-3.mp4](/uploads/")
 	s.publish(object{"media": shown(before, after, film)})
-	if got := s.hub.Uploads(); len(got) != 3 || string(got[2].Data) != "picture video-3.mp4" {
+	if got := s.hub.Uploads(); len(got) != 3 || string(got[2].Data) != movie {
 		t.Errorf("%d uploads: %v", len(got), got)
 	}
 	if strings.Contains(s.described(), after) {
@@ -513,7 +519,7 @@ func TestACutPublicationIsFinished(t *testing.T) {
 	for moment := 1; ; moment++ {
 		s := newShop(t)
 		s.write("a.txt", "changed\n")
-		in, key := change(object{"media": []object{{"name": s.picture("screenshot-1.png"), "caption": "After"}}}), s.key()
+		in, key := change(object{"media": []object{{"name": s.picture("screenshot-1.png", still), "caption": "After"}}}), s.key()
 		ctx, crash := context.WithCancel(t.Context())
 		var mu sync.Mutex
 		count := 0

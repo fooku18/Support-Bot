@@ -81,7 +81,17 @@ func (one *session) add(ctx context.Context, r tool.Request, found Repository, b
 		one.row.Conversation, c.Name, c.Project, c.ProjectID, c.URL, c.Branch, c.Base); err != nil {
 		return checkout{}, err
 	}
-	return c, one.put(ctx, r, c)
+	err = one.put(ctx, r, c)
+	if one.refusedBy(ctx, err) {
+		_, undo := one.DB.Exec(ctx, "delete from checkouts where conversation_id = $1 and name = $2", one.row.Conversation, c.Name)
+		err = errors.Join(err, undo)
+	}
+	return c, err
+}
+
+func (one *session) refusedBy(ctx context.Context, err error) bool {
+	_, gone := errors.AsType[*sandbox.Lost](err)
+	return err != nil && !gone && ctx.Err() == nil
 }
 
 func (one *session) nameFor(project string) string {
@@ -125,13 +135,13 @@ func (s *Service) provide(ctx context.Context, r tool.Request, one *session, in 
 	}
 	d := dependency{found.ID, found.Project, found.URL, found.Branch}
 	if _, err := one.DB.Exec(ctx, `insert into git_dependencies (conversation_id, project_id, project, url, branch) values ($1, $2, $3, $4, $5)
-		on conflict (conversation_id, project_id) do update set project = excluded.project, url = excluded.url, branch = excluded.branch, placed = ''`,
+		on conflict (conversation_id, project_id) do update set project = excluded.project, url = excluded.url, branch = excluded.branch`,
 		r.Conversation, d.ProjectID, d.Project, d.URL, d.Branch); err != nil {
 		return "", err
 	}
 	provided, err := one.putDependency(ctx, r, d)
 	if err != nil {
-		return "", err
+		return "", errors.Join(err, one.forget(ctx, d, err))
 	}
 	return fmt.Sprintf("Provided %s (branch %s). These URLs now resolve to it: %s. Every other repository is cloned over the network as before.", d.Project, d.Branch, strings.Join(provided.URLs, ", ")), nil
 }
@@ -142,11 +152,27 @@ func (one *session) bringDependencies(ctx context.Context, r tool.Request) error
 		return err
 	}
 	for _, d := range missing {
-		if _, err := one.putDependency(ctx, r, d); err != nil {
+		_, err := one.putDependency(ctx, r, d)
+		if err != nil && !one.refusedBy(ctx, err) {
 			return fmt.Errorf("the git dependency %s could not be provided again: %w", d.Project, err)
+		}
+		if err != nil {
+			if err := errors.Join(one.forget(ctx, d, err), one.tell(ctx, r.Conversation, fmt.Sprintf(notProvided, d.Project, short(err.Error())))); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+const notProvided = "The git dependency %s could not be provided again: %s. If the work needs it, call provide_git_dependency."
+
+func (one *session) forget(ctx context.Context, d dependency, cause error) error {
+	if !one.refusedBy(ctx, cause) {
+		return nil
+	}
+	_, err := one.DB.Exec(ctx, "delete from git_dependencies where conversation_id = $1 and project_id = $2 and placed <> $3", one.row.Conversation, d.ProjectID, one.row.Name)
+	return err
 }
 
 func (one *session) putDependency(ctx context.Context, r tool.Request, d dependency) (sandbox.Provided, error) {

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -57,15 +58,25 @@ func (d *Daemon) locate(given string) (*checkout, string, error) {
 	if c == nil {
 		return nil, "", fail(sandbox.NotFound, "%s: there is no checkout %q; paths start with the name of a checkout", given, name)
 	}
-	for part := range strings.SplitSeq(rel, "/") {
+	if rel == "" {
+		rel = "."
+	}
+	for part := range strings.SplitSeq(rel+"/"+c.behind(rel), "/") {
 		if strings.EqualFold(part, ".git") {
 			return nil, "", fail(sandbox.Refused, "%s belongs to Git; use git commands", given)
 		}
 	}
-	if rel == "" {
-		rel = "."
-	}
 	return c, rel, nil
+}
+
+func (c *checkout) behind(rel string) string {
+	for at := rel; at != "."; at = path.Dir(at) {
+		if real, err := filepath.EvalSymlinks(filepath.Join(c.dir, at)); err == nil {
+			inside, _ := filepath.Rel(c.dir, real)
+			return inside
+		}
+	}
+	return ""
 }
 
 func said(err error, given string) error {

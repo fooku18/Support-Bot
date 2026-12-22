@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 
@@ -158,6 +159,9 @@ func (one *session) pictures(ctx context.Context, in publishInput) (out []publis
 		data, err := one.client.Media(ctx, m.Name)
 		if err != nil {
 			return nil, fmt.Errorf(noMedia, m.Name, one.lost(err))
+		}
+		if kind := http.DetectContentType(data); kind != "image/png" && kind != "video/mp4" {
+			return nil, fmt.Errorf(noMedia, m.Name, errors.New("it is neither a PNG picture nor an MP4 video"))
 		}
 		out = append(out, publish.Media{Name: m.Name, Caption: m.Caption, Data: data})
 	}

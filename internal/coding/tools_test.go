@@ -73,6 +73,19 @@ func TestCloningAProject(t *testing.T) {
 	b.refused("clone_repository", object{"project": "group/none"}, "not readable with this channel's GitLab access")
 }
 
+func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
+	spec.Covers(t, "SBX-2")
+	b := newBench(t)
+	b.boxes.Parent = "/dev/shm"
+	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "junk\n"})
+	b.project("group/api", map[string]string{"b.txt": strings.Repeat("b\n", 1<<20)})
+	b.use("clone_repository", object{"project": "group/app"})
+	b.sh("cat /dev/zero > junk; true")
+	b.refused("clone_repository", object{"project": "group/api"}, "")
+	b.contains(b.sh("rm junk; cat a.txt"), "\none\n")
+	b.contains(b.use("clone_repository", object{"project": "group/api"}), "cloned group/api (project 101) into api/")
+}
+
 func TestReadingAndEditingFiles(t *testing.T) {
 	spec.Covers(t, "SBX-3")
 	b := newBench(t)
@@ -150,6 +163,33 @@ func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 	}
 }
 
+func TestAMarkerIsNoWayToItsSecret(t *testing.T) {
+	spec.Covers(t, "SBX-15")
+	b := newBench(t)
+	secret := "hunter2-Zx81Qw"
+	b.project("group/app", map[string]string{"conf.txt": "secret_store: vault\nDB_PASSWORD=" + secret + "\nsecret_name: x\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	mark := marker.FindString(b.use("grep", object{"pattern": "PASS"}))
+	b.contains(b.sh("cat conf.txt"), mark)
+	b.refused("write_file", object{"path": "app/note.txt", "content": mark}, "has not seen in a file")
+	b.contains(b.use("read_file", object{"path": "app/conf.txt"}), mark)
+	b.use("write_file", object{"path": "app/note.txt", "content": "the value " + mark + " moved\n"})
+	b.contains(b.file("app/note.txt"), secret)
+	for _, out := range []string{
+		b.use("read_file", object{"path": "app/note.txt"}), b.use("grep", object{"pattern": "moved"}), b.sh("cat note.txt; grep PASS conf.txt | cut -d= -f2"), b.use("verify", object{"command": "cat note.txt"}),
+		b.result("exec", object{"command": "git commit -m $(cut -d' ' -f3 note.txt)"}).Text,
+	} {
+		if strings.Contains(out, secret) || !strings.Contains(out, mark) && !strings.Contains(out, "exit=1") {
+			t.Errorf("a moved secret shows as %s", out)
+		}
+	}
+	b.refused("edit_file", object{"path": "app/conf.txt", "old_string": mark[1:12], "new_string": "x"}, "only a part of a [secret-…] marker")
+	b.use("edit_file", object{"path": "app/conf.txt", "old_string": "secret", "new_string": "credential", "replace_all": true})
+	if got := b.file("app/conf.txt"); got != "credential_store: vault\nDB_PASSWORD="+secret+"\ncredential_name: x\n" {
+		t.Errorf("after replacing a word that is part of the marker the file holds %q", got)
+	}
+}
+
 var marker = regexp.MustCompile(`\[secret-[0-9a-f]{10}\]`)
 
 func TestCommands(t *testing.T) {
@@ -164,7 +204,9 @@ func TestCommands(t *testing.T) {
 	b.contains(b.use("exec", object{"command": "echo begun; sleep 30", "timeoutSeconds": 1}), "The command timed out", "begun")
 	b.left = time.Second
 	b.contains(b.use("verify", object{"command": "sleep 30"}), "The check timed out")
-	b.left = 0
+	b.left = -time.Second
+	b.contains(b.sh("echo late; sleep 30"), "The command timed out", "late")
+	b.left = time.Hour
 	out := b.sh("seq 100000; echo the end")
 	b.contains(out, " earlier characters left out]\n", "\nthe end\n")
 	if len(out) > 16_500 {
@@ -191,6 +233,8 @@ func TestAPassedCheckIsNotRunAgain(t *testing.T) {
 		t.Errorf("the check ran %d times, want 3", strings.Count(got, "run"))
 	}
 	b.contains(b.use("verify", object{"command": "date +%N > made.txt"}), "changed files while it ran")
+	b.contains(b.use("verify", object{"command": `printf 'a\0b\377c\n'`}), "a\uFFFDb\uFFFDc\n", "[Recorded for the current files.]")
+	b.contains(b.use("verify", object{"command": "mkdir many; cd many; seq 10001 | xargs touch"}), "The check succeeded", "[The result is not recorded: 10001 files are new or changed")
 }
 
 func TestAProcessInTheBackground(t *testing.T) {
@@ -243,6 +287,25 @@ func TestAnotherRepositoryIsProvided(t *testing.T) {
 	b.forge.close("group/api", coding.ErrUnreadable)
 	b.again()
 	b.refused("exec", object{"command": "true"}, "it holds group/api, which this channel can no longer read")
+}
+
+func TestADependencyThatFailsDoesNotStopTheWork(t *testing.T) {
+	spec.Covers(t, "SBX-10")
+	b := newBench(t)
+	b.project("group/app", map[string]string{"a.txt": "one\n"})
+	b.project("group/api", map[string]string{"spec.yaml": "openapi\n"})
+	b.use("clone_repository", object{"project": "group/app"})
+	b.forge.git.Refuse(true)
+	b.refused("provide_git_dependency", object{"project": "group/api"}, "")
+	b.contains(b.sh("cat a.txt"), "\none\n")
+	b.forge.git.Refuse(false)
+	b.use("provide_git_dependency", object{"project": "group/api"})
+	b.box().Kill()
+	b.forge.git.Refuse(true)
+	b.contains(b.sh("cat a.txt"), "This is a new sandbox", "The git dependency group/api could not be provided again: ", "\none\n")
+	if out := b.sh("cat a.txt"); strings.Contains(out, "group/api") {
+		t.Errorf("the model is told twice: %s", out)
+	}
 }
 
 func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {

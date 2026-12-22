@@ -126,6 +126,8 @@ func replace(pattern *regexp.Regexp, text string, by func(m []string) string) st
 	})
 }
 
+func LooksRandom(value string) bool { return looksRandom(value) }
+
 func looksRandom(value string) bool {
 	value = marker.ReplaceAllLiteralString(value, Mark)
 	if len(value) < 8 || strings.ContainsAny(value, " \t\r\n") || plainName.MatchString(value) {
