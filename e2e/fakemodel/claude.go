@@ -1,0 +1,271 @@
+package fakemodel
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+)
+
+func (m *Model) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !keyed(r, Key) {
+			claudeProblem(w, 401, "authentication_error", "synthetic stub key required")
+			return
+		}
+		if r.URL.Path == "/v1/messages/count_tokens" {
+			answer(w, 200, map[string]int{"input_tokens": tokens(int(r.ContentLength))})
+			return
+		}
+		m.serve(w, r, m.claude("/v1/messages"))
+	})
+}
+
+func (m *Model) claude(path string) wire {
+	return wire{
+		read: func(r *http.Request, body []byte) (Request, string) {
+			var req Request
+			if !strings.HasSuffix(r.URL.Path, path) || json.Unmarshal(body, &req) != nil || req.Messages == nil {
+				return req, "messages request expected"
+			}
+			return req, ""
+		},
+		check: func(req Request) string {
+			if text := invalid(req); text != "" {
+				return text
+			}
+			return newPrefix(req).broken
+		},
+		refuse: claudeProblem,
+		send:   m.sendClaude,
+	}
+}
+
+func claudeProblem(w http.ResponseWriter, status int, kind, text string) {
+	answer(w, status, map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": text}})
+}
+
+func invalid(req Request) string {
+	open := map[string]bool{}
+	for i, msg := range req.Messages {
+		if i == 0 && msg.Role != "user" {
+			return "messages: first message must use the user role"
+		}
+		results := map[string]bool{}
+		for _, b := range blocks(msg.Content) {
+			if b.Type == "tool_result" {
+				if !open[b.ToolUseID] {
+					return "tool_result without a preceding tool_use: " + b.ToolUseID
+				}
+				results[b.ToolUseID] = true
+			}
+			if b.Type == "text" && strings.TrimSpace(b.Text) == "" {
+				return "messages: text content blocks must be non-empty"
+			}
+			if b.Type == "server_tool_use" && !req.HasTool(b.Name) {
+				return "server_tool_use needs the tool " + b.Name + " in tools"
+			}
+		}
+		if msg.Role == "user" {
+			for id := range open {
+				if !results[id] {
+					return "tool_use ids were found without tool_result blocks immediately after: " + id
+				}
+			}
+			open = map[string]bool{}
+			continue
+		}
+		for _, b := range blocks(msg.Content) {
+			if b.Type == "tool_use" {
+				open[b.ID] = true
+			}
+		}
+	}
+	if len(open) > 0 {
+		return "tool_use ids were found without tool_result blocks at the end"
+	}
+	return ""
+}
+
+type prefix struct {
+	hash     string
+	previous string
+	broken   string
+}
+
+type bond struct{ Before, Previous string }
+
+const bound = "bound."
+
+func newPrefix(req Request) *prefix {
+	var system, tools any
+	var raw struct{ Tools []map[string]any }
+	json.Unmarshal(req.System, &system)
+	json.Unmarshal(req.Raw, &raw)
+	slices.SortFunc(raw.Tools, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
+	tools = raw.Tools
+	p := &prefix{hash: digest(content(system) + content(tools))}
+	for _, msg := range req.Messages {
+		var list []map[string]any
+		if json.Unmarshal(msg.Content, &list) != nil {
+			list = []map[string]any{{"type": "text", "text": string(msg.Content)}}
+		}
+		for _, b := range list {
+			signature, _ := b["signature"].(string)
+			if b["type"] != "thinking" {
+				p.add(msg.Role, b)
+				continue
+			}
+			if token, ok := strings.CutPrefix(signature, bound); ok {
+				var made bond
+				data, _ := base64.StdEncoding.DecodeString(token)
+				json.Unmarshal(data, &made)
+				if made.Before != p.hash || (p.previous != "" && p.previous != digest(made.Previous)) {
+					p.broken = "messages: a thinking block is bound to a different conversation"
+				}
+			}
+			p.previous = digest(signature)
+		}
+	}
+	return p
+}
+
+func content(v any) string {
+	switch v := v.(type) {
+	case []any:
+		for _, one := range v {
+			content(one)
+		}
+	case []map[string]any:
+		for _, one := range v {
+			content(one)
+		}
+	case map[string]any:
+		delete(v, "cache_control")
+	}
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+func (p *prefix) add(role string, block map[string]any) {
+	p.hash = digest(p.hash + role + content(block))
+}
+
+func (p *prefix) sign(previous string) string {
+	raw, _ := json.Marshal(bond{p.hash, previous})
+	return bound + base64.StdEncoding.EncodeToString(raw)
+}
+
+func claudeBlocks(req Request, reply *Reply) []map[string]any {
+	p, previous := newPrefix(req), ""
+	for i := range req.Messages {
+		for _, b := range req.Blocks(i) {
+			if b.Type == "thinking" {
+				previous = b.Signature
+			}
+		}
+	}
+	var out []map[string]any
+	add := func(b map[string]any) {
+		raw, _ := json.Marshal(b)
+		var plain map[string]any
+		json.Unmarshal(raw, &plain)
+		p.add("assistant", plain)
+		out = append(out, b)
+	}
+	for _, b := range reply.Content {
+		switch b.Type {
+		case "thinking":
+			signature := b.Signature
+			if signature == "" {
+				signature = p.sign(previous)
+			}
+			previous = signature
+			out = append(out, map[string]any{"type": "thinking", "thinking": b.Thinking, "signature": signature})
+		case "tool_use":
+			add(map[string]any{"type": "tool_use", "id": b.ID, "name": b.Name, "input": b.Input})
+		case "search":
+			id := "srvtoolu_" + unique(b.Text)
+			pages := make([]map[string]any, 0, len(b.Pages))
+			for _, page := range b.Pages {
+				pages = append(pages, map[string]any{"type": "web_search_result", "url": page.URL, "title": page.Title, "encrypted_content": digest(page.URL), "page_age": nil})
+			}
+			add(map[string]any{"type": "server_tool_use", "id": id, "name": "web_search", "input": map[string]string{"query": b.Text}})
+			add(map[string]any{"type": "web_search_tool_result", "tool_use_id": id, "content": pages})
+		default:
+			text := map[string]any{"type": "text", "text": b.Text}
+			if len(b.Cites) > 0 {
+				var cites []map[string]any
+				for _, page := range b.Cites {
+					cites = append(cites, map[string]any{"type": "web_search_result_location", "url": page.URL, "title": page.Title, "encrypted_index": digest(page.URL), "cited_text": "cited"})
+				}
+				text["citations"] = cites
+			}
+			add(text)
+		}
+	}
+	return out
+}
+
+func (m *Model) sendClaude(w http.ResponseWriter, req Request, reply *Reply, size int) {
+	content := claudeBlocks(req, reply)
+	usage := map[string]any{"input_tokens": tokens(size), "output_tokens": written(reply), "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+	searches := 0
+	for _, b := range reply.Content {
+		if b.Type == "search" {
+			searches++
+		}
+	}
+	if searches > 0 {
+		usage["server_tool_use"] = map[string]int{"web_search_requests": searches}
+	}
+	message := map[string]any{"id": "msg_stub_" + unique(string(req.Raw)), "type": "message", "role": "assistant", "model": req.Model, "content": content, "stop_reason": reply.StopReason, "stop_sequence": nil, "usage": usage}
+	if !req.Stream {
+		answer(w, 200, message)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	send := func(kind string, fields map[string]any) {
+		fields["type"] = kind
+		event(w, kind, fields)
+	}
+	message["content"], message["stop_reason"], message["usage"] = []any{}, nil, map[string]any{"input_tokens": usage["input_tokens"], "output_tokens": 0}
+	send("message_start", map[string]any{"message": message})
+	for i, b := range content {
+		start, deltas := map[string]any{}, []map[string]any{}
+		for k, v := range b {
+			start[k] = v
+		}
+		switch b["type"] {
+		case "thinking":
+			start["thinking"], start["signature"] = "", ""
+			deltas = append(deltas, map[string]any{"type": "thinking_delta", "thinking": b["thinking"]}, map[string]any{"type": "signature_delta", "signature": b["signature"]})
+		case "tool_use", "server_tool_use":
+			start["input"] = map[string]any{}
+			raw, _ := json.Marshal(b["input"])
+			deltas = append(deltas, map[string]any{"type": "input_json_delta", "partial_json": ""}, map[string]any{"type": "input_json_delta", "partial_json": string(raw)})
+		case "text":
+			start["text"] = ""
+			delete(start, "citations")
+			if cites, ok := b["citations"].([]map[string]any); ok {
+				start["citations"] = []any{}
+				for _, c := range cites {
+					deltas = append(deltas, map[string]any{"type": "citations_delta", "citation": c})
+				}
+			}
+			deltas = append(deltas, map[string]any{"type": "text_delta", "text": b["text"]})
+		}
+		send("content_block_start", map[string]any{"index": i, "content_block": start})
+		send("ping", map[string]any{})
+		for _, d := range deltas {
+			send("content_block_delta", map[string]any{"index": i, "delta": d})
+		}
+		if reply.Cut {
+			return
+		}
+		send("content_block_stop", map[string]any{"index": i})
+	}
+	send("message_delta", map[string]any{"delta": map[string]any{"stop_reason": reply.StopReason, "stop_sequence": nil}, "usage": usage})
+	send("message_stop", map[string]any{})
+}

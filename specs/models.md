@@ -37,7 +37,7 @@ valid, affordable and counted whichever model reads it.
 - **MDL-20** A row that cannot be stored is logged and never stops an answer.
 
 ## Failures
-- **MDL-21** A request that found no connection or a busy provider (HTTP 429, 502, 503, 529, or a 404 that is no JSON), or whose answer broke off, is sent again up to three times: after 0.25, 1 and 3 seconds without an answer, after 2, 5 and 15 seconds when the provider was busy, or after the time it asks for. It gives up when that is more than 30 seconds, or two minutes after the first try.
+- **MDL-21** A request that found no connection or a busy provider (HTTP 429, 502, 503, 529, or a 404 that is no JSON), or whose answer broke off, is sent again up to three times: after 0.25, 1 and 3 seconds without an answer, after 2, 5 and 15 seconds when the provider was busy, or after the time it asks for. It gives up when a busy provider asks for more than 30 seconds, or is still busy two minutes after the first try.
 - **MDL-22** Any other refusal by a provider ends the run at once (RUN-13). The log has the status and a short reason without secrets.
 - **MDL-23** A provider that refuses a request because of the reasoning in it gets it once more without any.
 - **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable.
