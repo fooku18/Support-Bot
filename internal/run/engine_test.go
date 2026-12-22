@@ -160,11 +160,12 @@ func TestRestartRepeatsReadsButNoWrites(t *testing.T) {
 	for _, writes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("writes=%v", writes), func(t *testing.T) {
 			var calls atomic.Int32
-			started := make(chan struct{}, 1)
+			started, stopping := make(chan struct{}, 1), make(chan struct{})
 			cutOff := func(ctx context.Context) (tool.Result, error) {
 				if calls.Add(1) == 1 {
 					started <- struct{}{}
 					if writes {
+						<-stopping
 						return tool.Result{}, fmt.Errorf("the connection broke after the request was sent")
 					}
 					<-ctx.Done()
@@ -184,6 +185,7 @@ func TestRestartRepeatsReadsButNoWrites(t *testing.T) {
 			e, stop := b.engine()
 			s := b.ask(e, "go")
 			<-started
+			time.AfterFunc(100*time.Millisecond, func() { close(stopping) })
 			stop()
 			if writes {
 				_, err := b.DB.Exec(context.Background(), "delete from tool_results; ")
