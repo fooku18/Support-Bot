@@ -13,7 +13,7 @@ import (
 
 func TestOneThreadOnFourRoutes(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "MDL-2", "MDL-3", "MDL-5", "MDL-18")
+	spec.Covers(t, "MDL-18")
 	w := world.New(t)
 	w.Env["MODEL_CATALOG"] = `[{"key":"claude","route":"anthropic","model":"claude-opus-5-6"},{"key":"gpt","route":"openai","model":"gpt-6.2-sol"},
 		{"key":"vertex","route":"vertex-claude","model":"claude-sonnet-5-6"},{"key":"gemini","route":"vertex-gemini","model":"gemini-3.8-flash"}]`

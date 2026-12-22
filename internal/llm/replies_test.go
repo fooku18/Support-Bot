@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -195,8 +196,11 @@ func TestShortAnswers(t *testing.T) {
 	for _, key := range fourKeys {
 		synctest.Test(t, func(t *testing.T) {
 			b := newBench(t, fourRoutes)
-			replies := []*fakemodel.Reply{fakemodel.Text(`{"reply":true}`)}
+			var mu sync.Mutex
+			var replies []*fakemodel.Reply
 			b.fake.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+				mu.Lock()
+				defer mu.Unlock()
 				next := replies[0]
 				if len(replies) > 1 {
 					replies = replies[1:]
@@ -205,7 +209,9 @@ func TestShortAnswers(t *testing.T) {
 			})
 			ask := func(want string, requests int, script ...*fakemodel.Reply) error {
 				t.Helper()
+				mu.Lock()
 				replies = script
+				mu.Unlock()
 				before := len(b.fake.Requests())
 				got, err := b.models.Ask(t.Context(), b.models.Model(key), llm.Request{System: []string{"decide"}, Schema: shape, Messages: []llm.Message{said("", "hello")}})
 				if n := len(b.fake.Requests()) - before; string(got) != want || n != requests {

@@ -45,7 +45,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | todo |
 | CTX | [context](context.md) | thread context, names, linked messages | todo |
 | FIL | [files](files.md) | attachments for the model | todo |
-| MDL | [models](models.md) | catalog, routes, retries, budget of a request | todo |
+| MDL | [models](models.md) | catalog, routes, retries, budget of a request, usage records | done |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | todo |
 | SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | todo |
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
