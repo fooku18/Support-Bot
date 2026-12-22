@@ -3,7 +3,9 @@ package secretbox
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -12,6 +14,7 @@ import (
 
 type Box struct {
 	aead cipher.AEAD
+	key  []byte
 }
 
 func New(key string) (*Box, error) {
@@ -27,7 +30,7 @@ func New(key string) (*Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Box{aead}, nil
+	return &Box{aead, raw}, nil
 }
 
 func decodeKey(key string) ([]byte, error) {
@@ -38,6 +41,12 @@ func decodeKey(key string) ([]byte, error) {
 		return raw, nil
 	}
 	return nil, errors.New("the encryption key must be 32 bytes, as 64 hex digits or base64")
+}
+
+func (b *Box) Derive(purpose string) string {
+	mac := hmac.New(sha256.New, b.key)
+	mac.Write([]byte(purpose))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (b *Box) Seal(plain, context string) []byte {

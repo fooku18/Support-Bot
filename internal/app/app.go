@@ -11,6 +11,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/accounts"
 	"lumi/internal/bot"
+	"lumi/internal/coding"
 	"lumi/internal/db"
 	"lumi/internal/effect"
 	"lumi/internal/llm"
@@ -59,11 +60,11 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	store := settings.New(d, box)
 	store.KnownModel = func(key string) bool { return models.Model(key).Key == key }
 	guard := access.NewGuard(store, transport, time.Now)
-	kinds := integrations(guard, log)
+	services := integrations(guard, log)
 	state := &health{db: d, slack: c.SlackAppToken != ""}
 	var pages http.Handler
 	if c.Pages.URL != "" {
-		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: kinds, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
+		shown := ui.Config{Settings: store, Accounts: accounts.New(d, time.Now), Guard: guard, Toolbox: &tool.Toolbox{Settings: store, Kinds: services, Log: log}, Models: models, Slack: transport, Log: log, Now: time.Now}
 		c.Pages.into(&shown)
 		pages = ui.New(shown)
 	} else {
@@ -96,15 +97,23 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
-	tools := &tool.Toolbox{Settings: store, Kinds: kinds, Own: own(board), Log: log}
-	engine := run.New(ctx, run.Config{
+	tools := &tool.Toolbox{Settings: store, Kinds: services, Own: own(board), Log: log}
+	config := run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, log).Compose,
 		Offer:      offer(tools),
 		Observer:   board,
-	})
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Log: log})
+	}
+	var work *coding.Service
+	if c.Sandboxes.Image != "" {
+		if work, err = codingIn(ctx, c.Sandboxes, d, box, log); err != nil {
+			return err
+		}
+		config.Offer, config.Budget, config.Observer = offers(config.Offer, work.Offer), work.Budget(run.Standard), run.Observers{board, work}
+	}
+	engine := run.New(ctx, config)
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), PublicURL: c.Pages.URL, Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}
@@ -117,6 +126,10 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		return err
 	}
 	go tools.Watch(ctx, tool.CheckEvery)
+	if work != nil {
+		go work.Tend(ctx)
+		defer work.Wait()
+	}
 	state.working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {

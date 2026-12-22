@@ -56,8 +56,8 @@
   "CTX-10": {
     "break": "the placeholder of a deleted message is read",
     "file": "internal/request/thread.go",
-    "old": "case m.Deleted() || m.TS > r.SourceTS",
-    "new": "case m.TS > r.SourceTS"
+    "old": "if m.Deleted() || slices.Contains(rd.known, m.TS) {",
+    "new": "if slices.Contains(rd.known, m.TS) {"
   },
   "CTX-11": {
     "break": "ten times as many messages come along",

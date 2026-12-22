@@ -104,7 +104,7 @@ func replay(ids []string, explain bool) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := startPostgres(); err != nil {
+	if err := startLab(); err != nil {
 		return err
 	}
 	root, err := os.Getwd()

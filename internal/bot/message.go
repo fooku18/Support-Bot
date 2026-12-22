@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"lumi/internal/access"
+	"lumi/internal/request"
 	"lumi/internal/slackapi"
 )
 
@@ -51,7 +52,7 @@ func (d delivery) kind(botUser string) string {
 		return ""
 	case e.Type == "app_mention":
 		return kindMention
-	case e.Type != "message" || e.ThreadTS == "" || e.ThreadTS == e.TS || botMention(botUser).MatchString(e.Text):
+	case e.Type != "message" || e.ThreadTS == "" || e.ThreadTS == e.TS || request.Mention(botUser).MatchString(e.Text):
 		return ""
 	case e.Subtype == "" || e.Subtype == "file_share" || e.Subtype == "thread_broadcast":
 		return kindReply
@@ -80,10 +81,12 @@ func (d delivery) subject() access.Subject {
 type message struct {
 	access.Subject
 	key       string
+	bot       string
 	mentioned bool
 	raw       string
 	text      string
 	files     bool
+	command   string
 	control   string
 	argument  string
 }
@@ -104,15 +107,14 @@ const (
 	controlAnswer   = "answer"
 )
 
-func botMention(user string) *regexp.Regexp {
-	return regexp.MustCompile(`<@` + regexp.QuoteMeta(user) + `(?:\|[^<>\r\n]*)?>`)
-}
-
 func read(d delivery, event, botUser string) message {
 	_, place, _ := strings.Cut(event, ":")
-	m := message{Subject: d.subject(), key: "message:" + place, mentioned: d.Event.Type == "app_mention", raw: d.Event.Content(), files: len(d.Event.Files) > 0}
-	m.text = strings.TrimSpace(attribution.ReplaceAllString(botMention(botUser).ReplaceAllString(m.raw, ""), ""))
-	if m.files {
+	m := message{Subject: d.subject(), key: "message:" + place, bot: botUser, mentioned: d.Event.Type == "app_mention", raw: d.Event.Content(), files: len(d.Event.Files) > 0}
+	m.text = strings.TrimSpace(attribution.ReplaceAllString(request.Mention(botUser).ReplaceAllString(m.raw, ""), ""))
+	if m.mentioned {
+		m.command = request.Command(d.Event.Text, botUser)
+	}
+	if m.files || m.command != "" {
 		return m
 	}
 	if found := alone.FindStringSubmatch(m.text); found != nil {

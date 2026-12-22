@@ -29,12 +29,34 @@ const lastStepNeeds = 45 * time.Second
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
+type Budget func(ctx context.Context, r Run, channel settings.Channel) (Limits, error)
+
 type Offer func(ctx context.Context, r Run, channel settings.Channel) (tool.Offered, error)
 
 type Observer interface {
 	Working(ctx context.Context, r Run)
 	Calling(ctx context.Context, r Run, call llm.Block)
 	Ended(ctx context.Context, r Run)
+}
+
+type Observers []Observer
+
+func (all Observers) Working(ctx context.Context, r Run) {
+	for _, one := range all {
+		one.Working(ctx, r)
+	}
+}
+
+func (all Observers) Calling(ctx context.Context, r Run, call llm.Block) {
+	for _, one := range all {
+		one.Calling(ctx, r, call)
+	}
+}
+
+func (all Observers) Ended(ctx context.Context, r Run) {
+	for _, one := range all {
+		one.Ended(ctx, r)
+	}
 }
 
 type Config struct {
@@ -48,6 +70,7 @@ type Config struct {
 	Observer   Observer
 	Buttons    func(r Run) []any
 	Limits     Limits
+	Budget     Budget
 	Log        *slog.Logger
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration)
@@ -154,11 +177,13 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 type job struct {
 	Run
 	channel settings.Channel
+	limits  Limits
 	model   llm.Model
 	turns   []turn
 	cut     int
 	before  string
 	skills  []settings.Skill
+	memory  string
 }
 
 func (j *job) messages() []llm.Message {
@@ -198,6 +223,12 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if j.channel, err = e.permitted(ctx, j.Subject()); err != nil {
 		return err
 	}
+	j.limits = e.Limits
+	if e.Budget != nil {
+		if j.limits, err = e.Budget(ctx, j.Run, j.channel); err != nil {
+			return err
+		}
+	}
 	e.Observer.Working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
@@ -209,6 +240,9 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		return err
 	}
 	if j.before, err = e.store.stoppedBefore(ctx, j.Run); err != nil {
+		return err
+	}
+	if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
 		return err
 	}
 	if j.State == stateQueued {

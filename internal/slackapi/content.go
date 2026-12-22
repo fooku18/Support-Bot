@@ -131,6 +131,8 @@ next:
 	return strings.Join(text, "\n")
 }
 
+func Bounded(text string) string { return bounded(text, maxContent) }
+
 func bounded(text string, limit int) string {
 	if len(text) <= limit {
 		return text

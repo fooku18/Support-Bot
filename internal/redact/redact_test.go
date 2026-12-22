@@ -1,8 +1,10 @@
 package redact_test
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -25,6 +27,25 @@ func check(t *testing.T, text, want string) {
 	t.Helper()
 	if got := redact.Secrets(text); got != want {
 		t.Errorf("%s\nbecame  %s\nwant    %s", text, got, want)
+	}
+	known := map[string]string{}
+	masked := redact.Mask(text, func(secret string) string {
+		marker := fmt.Sprintf("[secret-%x]", sha256.Sum256([]byte(secret)))[:18] + "]"
+		known[marker] = secret
+		return marker
+	})
+	hidden, back := masked, masked
+	for range known {
+		for marker, secret := range known {
+			back = strings.ReplaceAll(back, marker, secret)
+			hidden = strings.ReplaceAll(hidden, marker, "[redacted]")
+		}
+	}
+	if same := strings.ReplaceAll(want, "[private key withheld]", "[redacted]"); hidden != same && same == redact.Secrets(same) {
+		t.Errorf("%s\nmasked  %s\nwant    %s", text, masked, want)
+	}
+	if again := redact.Text(masked); back != text || again != masked {
+		t.Errorf("%s\nmasked  %s\nagain   %s\nback    %s", text, masked, again, back)
 	}
 }
 

@@ -50,8 +50,8 @@
   "SLK-9": {
     "break": "titles can link and mention",
     "file": "internal/progress/steps.go",
-    "old": "strings.NewReplacer(\"&\", \"&amp;\", \"<\", \"&lt;\", \">\", \"&gt;\")",
-    "new": "strings.NewReplacer()"
+    "old": "out := render.Escape(title)",
+    "new": "out := title"
   },
   "SLK-10": {
     "break": "the run waits until its reaction is set",

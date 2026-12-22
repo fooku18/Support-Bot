@@ -24,12 +24,15 @@ var (
 	skillEnd = regexp.MustCompile(`(?i)<(/skill)`)
 )
 
-func availableSkills(skills []settings.Skill) string {
-	lines := []string{"<available_skills>", "Call load_skill with a skill's slug when a task matches its description."}
+func skillList(skills []settings.Skill) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	lines := []string{"Call load_skill with a skill's slug when a task matches its description."}
 	for _, k := range skills {
 		lines = append(lines, "- "+k.Slug+": "+markup.Replace(k.Description))
 	}
-	return strings.Join(append(lines, "</available_skills>"), "\n")
+	return strings.Join(lines, "\n")
 }
 
 func loaded(k settings.Skill) string {

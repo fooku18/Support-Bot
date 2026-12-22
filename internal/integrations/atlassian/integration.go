@@ -23,6 +23,7 @@ var kind = settings.Kind{
 	Name:  "atlassian",
 	Title: "Jira/Confluence",
 	About: "Searches and reads Jira issues with their comments and Confluence pages.",
+	Ask:   "What does this ticket or wiki page say?",
 	Fields: []settings.Field{
 		{Name: "site", Label: "Site", Must: "an Atlassian Cloud site such as example.atlassian.net", Like: `^[a-z0-9][a-z0-9-]{0,61}\.atlassian\.net$`, Lower: true},
 		{Name: "cloudId", Label: "Cloud ID", Must: "the ID that https://<site>/_edge/tenant_info shows, such as 01234567-89ab-cdef-0123-456789abcdef", Like: `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, Lower: true},

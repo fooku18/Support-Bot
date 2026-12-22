@@ -29,7 +29,7 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 		tools = append(tools, e.ask)
 	}
 	if j.before != "" || !j.kind().Changes {
-		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes })
+		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes || t.Changes })
 	}
 	offered := tool.Discover(tools, j.messages())
 	offered.System = append(offered.System, all.System...)
@@ -44,9 +44,9 @@ func (e *Engine) callModel(ctx context.Context, j *job) error {
 			return err
 		}
 	}
-	left := e.Limits.Work - j.worked
-	if j.Steps >= e.Limits.Steps {
-		return e.stop(ctx, j, fmt.Sprintf(noticeSteps, e.Limits.Steps))
+	left := j.limits.Work - j.worked
+	if j.Steps >= j.limits.Steps {
+		return e.stop(ctx, j, fmt.Sprintf(noticeSteps, j.limits.Steps))
 	}
 	if left <= 0 {
 		return e.stop(ctx, j, noticeTime)
@@ -94,9 +94,9 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		return llm.Request{}, err
 	}
 	r := llm.Request{
-		System:   append(instructions(e.Limits, j.channel, j.skills, j.before), offered.System...),
+		System:   append(instructions(j.limits, j.channel, j.skills, j.memory, j.before), offered.System...),
 		Messages: withCurrentSkills(j.messages(), j.skills),
-		NoTools:  j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
+		NoTools:  j.Steps == j.limits.Steps-1 || left < min(lastStepNeeds, j.limits.Work/2),
 		Effort:   j.Effort,
 		For:      llm.Caller{Purpose: "run", Run: j.ID, Team: j.TeamID, Channel: j.ChannelID, Thread: j.ThreadTS, User: j.UserID},
 	}
@@ -115,7 +115,7 @@ func (e *Engine) take(ctx context.Context, j *job, t turn) error {
 		t.stop = llm.StopEnd
 	}
 	switch {
-	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < e.Limits.Steps:
+	case t.stop == llm.StopLength && j.cut < lengthRetries && j.Steps < j.limits.Steps:
 		j.cut++
 		return nil
 	case len(t.Blocks) == 0, t.stop == llm.StopLength, t.stop == llm.StopRefuse, calls > 0 && t.stop != llm.StopCalls:
@@ -150,12 +150,13 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 		return err
 	}
 	answer := turn{Message: llm.Message{Role: llm.User, Run: j.ID}}
+	var images []llm.Block
 	start := e.Now()
 	for _, call := range calls(last) {
 		key := j.key(call)
 		result, ok := known[key]
 		if !ok {
-			if result, err = e.callTool(ctx, j, call, key); err != nil {
+			if result, err = e.callTool(ctx, j, call, key, j.limits.Work-j.worked-e.Now().Sub(start)); err != nil {
 				return err
 			}
 			if result.Ask != nil {
@@ -177,7 +178,9 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 			}
 		}
 		answer.Blocks = append(answer.Blocks, answerTo(call, result))
+		images = append(images, result.Images...)
 	}
+	answer.Blocks = append(answer.Blocks, images...)
 	j.worked += e.Now().Sub(start)
 	if err := e.store.step(ctx, j.Run, len(j.turns), answer); err != nil {
 		return err
@@ -186,7 +189,7 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	return nil
 }
 
-func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key string) (tool.Result, error) {
+func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key string, left time.Duration) (tool.Result, error) {
 	if call.Error {
 		return tool.Result{Text: "The call was not made: its input was not valid JSON.", Error: true}, nil
 	}
@@ -203,7 +206,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	}
 	e.Observer.Calling(ctx, j.Run, call)
 	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
-		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer,
+		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer, Left: left,
 	})
 	if err == nil && asked.Answer != nil {
 		e.showAnswer(ctx, j.Run, asked)

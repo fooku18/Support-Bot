@@ -18,6 +18,7 @@ var held struct {
 	sync.Mutex
 	secrets  map[string]bool
 	replacer atomic.Pointer[strings.Replacer]
+	forms    atomic.Pointer[[]string]
 }
 
 func Hold(secret string) {
@@ -39,7 +40,9 @@ func Hold(secret string) {
 	}
 	slices.SortFunc(forms, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
 	var pairs []string
-	for _, form := range slices.Compact(forms) {
+	forms = slices.Compact(forms)
+	held.forms.Store(&forms)
+	for _, form := range forms {
 		pairs = append(pairs, form, Mark)
 	}
 	held.replacer.Store(strings.NewReplacer(pairs...))
@@ -48,6 +51,19 @@ func Hold(secret string) {
 func withoutHeld(text string) string {
 	if r := held.replacer.Load(); r != nil {
 		return r.Replace(text)
+	}
+	return text
+}
+
+func replaceHeld(text string, mark func(secret string) string) string {
+	forms := held.forms.Load()
+	if forms == nil {
+		return text
+	}
+	for _, form := range *forms {
+		if strings.Contains(text, form) {
+			text = strings.ReplaceAll(text, form, mark(form))
+		}
 	}
 	return text
 }

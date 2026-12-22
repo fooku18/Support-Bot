@@ -41,8 +41,13 @@ type User struct {
 	RealName string `json:"real_name"`
 	Deleted  bool   `json:"deleted"`
 	IsBot    bool   `json:"is_bot"`
+	Guest    bool   `json:"is_restricted"`
+	Limited  bool   `json:"is_ultra_restricted"`
 	TZ       string `json:"tz"`
-	Profile  struct {
+	Grid     struct {
+		Teams []string `json:"teams"`
+	} `json:"enterprise_user"`
+	Profile struct {
 		DisplayName string `json:"display_name"`
 		RealName    string `json:"real_name"`
 		Email       string `json:"email"`
@@ -128,6 +133,10 @@ func (c *Client) UserByEmail(ctx context.Context, email string) (User, error) {
 	return out.User, err
 }
 
+func (u User) FullMember(team string) bool {
+	return (u.TeamID == team || slices.Contains(u.Grid.Teams, team)) && !u.Deleted && !u.IsBot && !u.Guest && !u.Limited
+}
+
 func (c *Client) IsMember(ctx context.Context, channel, user string) (bool, error) {
 	cursor := ""
 	for range 100 {
@@ -174,9 +183,24 @@ func (c *Client) Message(ctx context.Context, channel, thread, ts string) (Messa
 	return Message{}, false, nil
 }
 
+func (c *Client) Permalink(ctx context.Context, channel, ts string) (string, error) {
+	var out struct{ Permalink string }
+	err := c.read(ctx, "chat.getPermalink", slacktransport.Params{"channel": channel, "message_ts": ts}, &out)
+	return out.Permalink, err
+}
+
 const perPage = 200
 
 func (c *Client) Replies(ctx context.Context, channel, root, oldest, latest string, pages int) (all []Message, complete bool, err error) {
+	return c.messages(ctx, "conversations.replies", slacktransport.Params{"channel": channel, "ts": root, "oldest": oldest, "latest": latest}, pages)
+}
+
+func (c *Client) History(ctx context.Context, channel, oldest string, pages int) (all []Message, complete bool, err error) {
+	return c.messages(ctx, "conversations.history", slacktransport.Params{"channel": channel, "oldest": oldest}, pages)
+}
+
+func (c *Client) messages(ctx context.Context, method string, params slacktransport.Params, pages int) (all []Message, complete bool, err error) {
+	params["inclusive"], params["limit"], params["include_all_metadata"] = true, perPage, true
 	seen := map[string]bool{}
 	cursor := ""
 	for range pages {
@@ -186,9 +210,8 @@ func (c *Client) Replies(ctx context.Context, channel, root, oldest, latest stri
 				Cursor string `json:"next_cursor"`
 			} `json:"response_metadata"`
 		}
-		if err := c.read(ctx, "conversations.replies", slacktransport.Params{
-			"channel": channel, "ts": root, "oldest": oldest, "latest": latest, "inclusive": true, "limit": perPage, "cursor": cursor, "include_all_metadata": true,
-		}, &out); err != nil {
+		params["cursor"] = cursor
+		if err := c.read(ctx, method, params, &out); err != nil {
 			return nil, false, err
 		}
 		for _, m := range out.Messages {
