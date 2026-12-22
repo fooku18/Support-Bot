@@ -121,20 +121,13 @@ func numbered(t *testing.T, from, count int, object string) []byte {
 	return objectStream(count, head.Len(), packed(t, []byte(head.String()+object)))
 }
 
-func within(t *testing.T, limit time.Duration, name string, data []byte) (pages int, err error) {
-	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		pages, err = pdf.Pages(data, 100)
-	}()
-	select {
-	case <-done:
-		return pages, err
-	case <-time.After(limit):
-		t.Fatalf("%s: no end after %s", name, limit)
-		return 0, nil
-	}
+func timed(data []byte, eachObject time.Duration) (pages int, took time.Duration, err error) {
+	began := time.Now()
+	pages, err = pdf.PagesBy(data, 100, func() time.Time {
+		took += eachObject
+		return began.Add(took)
+	})
+	return pages, took, err
 }
 
 func TestSlowPDFsAreGivenUp(t *testing.T) {
@@ -144,17 +137,19 @@ func TestSlowPDFsAreGivenUp(t *testing.T) {
 		fmt.Fprintf(&kids, "%d 0 R ", i+1_000)
 	}
 	slow := fmt.Appendf(nil, "%%PDF-1.5\n1 0 obj << /Pages 2 0 R >> endobj 2 0 obj << /Kids [%s] >> endobj trailer << /Root 1 0 R >>\n", kids.String())
-	slow = append(slow, numbered(t, 1_000, 190_000, "<< /Kids [] /Junk ["+strings.Repeat("1 ", 190_000)+"] >>")...)
-	slow = append(slow, objectStream(0, 0, packed(t, make([]byte, 60<<20)))...)
-	if got, err := within(t, 12*time.Second, "a node with 60,000 names", slow); !errors.Is(err, pdf.ErrUnreadable) {
-		t.Errorf("a node with 60,000 names: %d pages, %v", got, err)
+	slow = append(slow, numbered(t, 1_000, 60_000, "<< /Kids [] /Junk ["+strings.Repeat("1 ", 10_000)+"] >>")...)
+	if got, took, err := timed(slow, 10*time.Millisecond); !errors.Is(err, pdf.ErrUnreadable) || took < 5*time.Second || took > 5100*time.Millisecond {
+		t.Errorf("a node with 60,000 names, each of which takes 10 ms: %d pages after %s, %v", got, took, err)
+	}
+	if got, objects, err := timed(slow, 1); !errors.Is(err, pdf.ErrUnreadable) || objects > 2_000 {
+		t.Errorf("a node with 60,000 names on a fast machine: %d pages after %d objects, %v", got, objects, err)
 	}
 	for objects, want := range map[int]error{450_000: nil, 510_000: pdf.ErrUnreadable} {
 		many := flat(2)
 		for from := 0; from < objects; from += 30_000 {
 			many = append(many, numbered(t, 1_000+from, 30_000, "<< >>")...)
 		}
-		if got, err := pdf.Pages(many, 100); !errors.Is(err, want) {
+		if got, _, err := timed(many, 0); !errors.Is(err, want) {
 			t.Errorf("%d objects: %d pages, %v", objects, got, err)
 		}
 	}
@@ -180,13 +175,12 @@ func TestHostilePDFsAreBounded(t *testing.T) {
 		"arrays in arrays":                    {[]byte("%PDF-1.4\n1 0 obj " + strings.Repeat("[", 18<<20)), 0},
 		"one endless array":                   {[]byte("%PDF-1.4\n1 0 obj [" + strings.Repeat("1 ", 9<<20) + "]"), 0},
 	} {
-		start := time.Now()
-		got, err := pdf.Pages(c.data, 100)
+		got, took, err := timed(c.data, 50*time.Millisecond)
 		if got != c.want || (c.want == 0) != errors.Is(err, pdf.ErrUnreadable) {
 			t.Errorf("%s: %d pages, %v", name, got, err)
 		}
-		if took := time.Since(start); took > 10*time.Second {
-			t.Errorf("%s took %s", name, took)
+		if objects := int(took / (50 * time.Millisecond)); objects > 30 {
+			t.Errorf("%s: %d objects were read before the end", name, objects)
 		}
 	}
 }
