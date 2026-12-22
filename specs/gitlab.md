@@ -35,7 +35,7 @@ cloning to [sandbox](sandbox.md).
 - **GLB-19** An answer that breaks off, is not JSON or has another shape is a failure. It never looks like an empty or a shorter result.
 
 ## Limits
-- **GLB-20** The rows of a list have at most 40,000 bytes together, a file 30,000, a log 45,000, a patch 20,000, other texts 12,000 and a description in a list 240. So a result is whole when it reaches the model (TOL-18).
+- **GLB-20** The rows of a list have at most 40,000 bytes together, a file 30,000, a log 45,000, a patch 20,000, a search match in a file 3,000, other texts 12,000 and a description in a list 240. So a result is whole when it reaches the model (TOL-18).
 - **GLB-21** A page has at most 100 rows, of deployments 20, because each carries its job.
 
 ## Dropped
