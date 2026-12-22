@@ -99,18 +99,11 @@ func TestAWrongPasswordAnUnknownNameAndADisabledAccountLookAlike(t *testing.T) {
 		"wrong password": {"first", "not the password"}, "unknown": {"nobody", good}, "disabled": {"off", good},
 		"only single sign-on": {person, ""}, "no name": {"", ""}, "no text": {"a\x00b\xff", good},
 	}
-	quickest := time.Hour
 	for what, a := range attempts {
 		start := time.Now()
-		if _, err := b.SignIn(t.Context(), a[0], a[1]); !errors.Is(err, accounts.ErrWrong) {
-			t.Errorf("%s: %v", what, err)
+		if _, err := b.SignIn(t.Context(), a[0], a[1]); !errors.Is(err, accounts.ErrWrong) || time.Since(start) < accounts.RefusalTakes {
+			t.Errorf("%s: %v after %v", what, err, time.Since(start))
 		}
-		quickest = min(quickest, time.Since(start))
-	}
-	start := time.Now()
-	b.signIn("first", good)
-	if usual := time.Since(start); quickest < usual/4 {
-		t.Errorf("one refusal took %v, a sign-in takes %v", quickest, usual)
 	}
 	record := b.changes()
 	for _, want := range []string{"anonymous admin.login.failed first", "anonymous admin.login.failed off", "first admin.login first", "sso:" + person + " admin.login.oidc"} {
