@@ -7,6 +7,7 @@ const (
 )
 
 type Kind struct {
+	Asked   bool
 	Retry   bool
 	Asks    bool
 	Correct bool
@@ -15,9 +16,9 @@ type Kind struct {
 }
 
 var kinds = map[string]Kind{
-	Mention: {Retry: true, Asks: true, Correct: true, Changes: true, Ends: true},
+	Mention: {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Ends: true},
 	Reply:   {Retry: true, Asks: true, Correct: true},
-	Change:  {Retry: true, Asks: true, Correct: true, Changes: true},
+	Change:  {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true},
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }

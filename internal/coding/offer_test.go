@@ -43,6 +43,7 @@ func TestAColleagueStartsTheChangeOfAnAnswer(t *testing.T) {
 		t.Errorf("the model reads %q", q.last)
 	}
 	f.reply(rig.Colleague, root, "Mind the tax, too.")
+	f.exec("update conversations set muted = true")
 	f.says(planner(written))
 	before := len(f.requests())
 	f.press(rig.Colleague, answer, "Create MR")

@@ -83,7 +83,7 @@ func notification(text string) string {
 	}
 	const more = " …"
 	room := mostNotification - size(more)
-	out := head(text, room)
+	out := Head(text, room)
 	if i := strings.LastIndexByte(out, '\n'); i >= 0 && size(out[:i]) >= room/2 {
 		out = out[:i]
 	}
@@ -245,7 +245,7 @@ func Beginning(answer string) (string, bool) {
 	}
 	if fence != "" {
 		end := "\n" + fence
-		return head(answer, mostBeginning-size(end)) + end, true
+		return Head(answer, mostBeginning-size(end)) + end, true
 	}
-	return head(answer, mostBeginning), true
+	return Head(answer, mostBeginning), true
 }

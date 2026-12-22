@@ -114,7 +114,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		config.Aside = work.Aside
 	}
 	engine := run.New(ctx, config)
-	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Log: log})
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
 	if work != nil {
 		intake.OnClick(coding.CreateAction, createChange(work))
 	}

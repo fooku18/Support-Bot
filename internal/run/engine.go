@@ -180,6 +180,7 @@ type job struct {
 	model   llm.Model
 	turns   []turn
 	cut     int
+	memory  string
 }
 
 func (e *Engine) work(ctx context.Context, r Run) error {
@@ -227,6 +228,9 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 		}
 	}
 	if j.turns, err = e.store.history(ctx, j.ConversationID); err != nil {
+		return err
+	}
+	if j.memory, err = settings.Memory(ctx, e.DB, j.TeamID, j.ChannelID); err != nil {
 		return err
 	}
 	if j.State == stateQueued {

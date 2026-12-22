@@ -140,8 +140,8 @@
   "SET-24": {
     "break": "any effort is accepted",
     "file": "internal/settings/workspace.go",
-    "old": "if !slices.Contains(efforts, now.Effort) {",
-    "new": "if !slices.Contains(efforts, now.Effort) && false {"
+    "old": "if now.Effort != \"\" && !slices.Contains(Efforts, now.Effort) {",
+    "new": "if now.Effort != \"\" && !slices.Contains(Efforts, now.Effort) && false {"
   },
   "SET-25": {
     "break": "a mention waits only one second",

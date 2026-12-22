@@ -122,7 +122,7 @@ func (s *Store) SaveDefaults(ctx context.Context, actor, team string, edit func(
 
 var (
 	control = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f-\x{9f}]`)
-	efforts = []string{"", "low", "medium", "high", "xhigh", "max"}
+	Efforts = []string{"low", "medium", "high", "xhigh", "max"}
 )
 
 func (s *Store) check(was Defaults, now *Defaults) error {
@@ -138,8 +138,8 @@ func (s *Store) check(was Defaults, now *Defaults) error {
 			return invalid("There is no model %q in this deployment.", m[1])
 		}
 	}
-	if !slices.Contains(efforts, now.Effort) {
-		return invalid("The effort must be one of %s.", strings.Join(efforts[1:], ", "))
+	if now.Effort != "" && !slices.Contains(Efforts, now.Effort) {
+		return invalid("The effort must be one of %s.", strings.Join(Efforts, ", "))
 	}
 	return nil
 }

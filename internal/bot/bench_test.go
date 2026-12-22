@@ -30,6 +30,12 @@ type bench struct {
 	stop  func()
 }
 
+var kinds = []settings.Kind{
+	{Name: "gitlab", Title: "GitLab", Ask: "Why did this pipeline fail?"},
+	{Name: "slack", Title: "Slack", Ask: "Has anyone reported this error before?"},
+	{Name: "datadog", Title: "Datadog", Ask: "Which errors appeared in the last hour?"},
+}
+
 type quiet struct{}
 
 func (quiet) Working(context.Context, run.Run)            {}
@@ -46,7 +52,7 @@ func (b *bench) start(limits run.Limits) {
 	b.T.Helper()
 	server := httptest.NewTLSServer(b.model.Handler())
 	b.T.Cleanup(server.Close)
-	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m"}]`, "sonnet",
+	models, err := llm.Open(`[{"key":"sonnet","route":"anthropic","model":"m","label":"Sonnet"},{"key":"opus","route":"anthropic","model":"o","label":"Opus"}]`, "sonnet",
 		llm.Connections{Anthropic: llm.Connection{URL: server.URL, Key: fakemodel.Key}}, server.Client(), func(llm.Model, int, *llm.Failure, time.Duration) {})
 	b.Must(err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -63,7 +69,7 @@ func (b *bench) start(limits run.Limits) {
 		},
 		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
 	})
-	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Effects: effects, Log: b.Log})
+	intake := bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Settings: b.Settings, Guard: b.Guard, Effects: effects, Models: models, Kinds: kinds, PublicURL: "https://lumi.example.com", Log: b.Log, Now: b.Clock.Now})
 	b.add(intake)
 	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
 		return intake.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
@@ -103,16 +109,19 @@ func (b *bench) posted(thread string, want ...string) fakeslack.Message {
 	return found
 }
 
-func (b *bench) told(user string, want ...string) {
+func (b *bench) told(user string, want ...string) fakeslack.Ephemeral {
 	b.T.Helper()
+	var found fakeslack.Ephemeral
 	rig.Eventually(b.T, "a private note to "+user+" with "+strings.Join(want, ", "), func() bool {
-		for _, e := range b.Slack.Ephemerals(user) {
+		for _, e := range slices.Backward(b.Slack.Ephemerals(user)) {
 			if all(e.Plain(), want) {
+				found = e
 				return true
 			}
 		}
 		return false
 	})
+	return found
 }
 
 func (b *bench) requests(count int) []fakemodel.Request {

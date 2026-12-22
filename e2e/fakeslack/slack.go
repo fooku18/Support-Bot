@@ -27,6 +27,7 @@ type User struct {
 	ID, Name, RealName, Email string
 	Guest, Bot, Deleted       bool
 	Team                      string
+	Grid                      []string
 }
 
 type Channel struct {
@@ -77,9 +78,9 @@ type Message struct {
 }
 
 type Ephemeral struct {
-	Channel, User, ThreadTS, Text string
-	Blocks                        json.RawMessage
-	At                            time.Time
+	Channel, TS, User, ThreadTS, Text string
+	Blocks                            json.RawMessage
+	At                                time.Time
 }
 
 type View struct {
@@ -112,6 +113,7 @@ type Slack struct {
 	lateShares []lateShare
 	ephemerals []Ephemeral
 	views      []View
+	triggers   map[string]time.Time
 	calls      []Call
 	fault      func(method string, params url.Values) *Fault
 	elsewhere  []string
@@ -127,6 +129,7 @@ func New() *Slack {
 		channels: map[string]*Channel{},
 		files:    map[string]*File{},
 		uploads:  map[string]*File{},
+		triggers: map[string]time.Time{},
 		changed:  make(chan struct{}),
 	}
 	s.sockets.init(s)

@@ -76,10 +76,15 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, s.Thread); err != nil {
 		return "", false, err
 	}
-	if conversation, err = lockThread(ctx, tx, s.Subject); err != nil {
+	c, err := lockThread(ctx, tx, s.Subject)
+	if err != nil {
 		return "", false, err
 	}
+	conversation = c.ID
 	kind := cmp.Or(s.Kind, Mention)
+	if c.Muted && !kinds[kind].Asked {
+		return conversation, false, nil
+	}
 	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
 		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (event_key) do nothing`,
 		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
@@ -92,9 +97,13 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	return conversation, true, giveUpQuestion(ctx, tx, conversation)
 }
 
-func lockThread(ctx context.Context, tx pgx.Tx, s access.Subject) (conversation string, err error) {
-	err = tx.QueryRow(ctx, "select id from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 order by epoch desc limit 1 for update", s.Team, s.Channel, s.Thread).Scan(&conversation)
-	return conversation, err
+type conversation struct {
+	ID    string `db:"id"`
+	Muted bool   `db:"muted"`
+}
+
+func lockThread(ctx context.Context, tx pgx.Tx, s access.Subject) (conversation, error) {
+	return db.One[conversation](ctx, tx, "select id, muted from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 for update", s.Team, s.Channel, s.Thread)
 }
 
 func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) error {
@@ -141,7 +150,7 @@ type turn struct {
 }
 
 func (s store) history(ctx context.Context, conversation string) ([]turn, error) {
-	rows, err := db.All[stored](ctx, s.db, "select run_id, role, blocks, stop from messages where conversation_id = $1 order by seq", conversation)
+	rows, err := db.All[stored](ctx, s.db, "select run_id, role, blocks, stop from messages join conversations c on c.id = conversation_id and c.epoch = messages.epoch where c.id = $1 order by seq", conversation)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +230,7 @@ func appendTurn(ctx context.Context, tx pgx.Tx, conversation string, seq int, t 
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "insert into messages (conversation_id, seq, run_id, role, blocks, stop) values ($1, $2, $3, $4, $5, $6)",
+	_, err = tx.Exec(ctx, "insert into messages (conversation_id, epoch, seq, run_id, role, blocks, stop) select id, epoch, $2, $3, $4, $5, $6 from conversations where id = $1",
 		conversation, seq, t.Run, string(t.Role), raw, string(t.stop))
 	return err
 }

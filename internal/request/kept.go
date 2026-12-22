@@ -14,7 +14,7 @@ const fileDeleted = "The file that stood here was deleted in Slack, so you canno
 
 func (c *Composer) keptFiles(ctx context.Context, slack *slackapi.Client, conversation string) (map[string]int, error) {
 	rows, err := c.DB.Query(ctx, `select b->>'id', coalesce(length(b->>'data'), 0) / 4 * 3
-		from messages m, json_array_elements(m.blocks) b where m.conversation_id = $1 and m.role = 'user' and b->>'id' <> '' and b->>'kind' <> 'result'`, conversation)
+		from messages m join conversations c on c.id = m.conversation_id and c.epoch = m.epoch, json_array_elements(m.blocks) b where c.id = $1 and m.role = 'user' and b->>'id' <> '' and b->>'kind' <> 'result'`, conversation)
 	if err != nil {
 		return nil, err
 	}

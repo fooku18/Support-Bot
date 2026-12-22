@@ -36,6 +36,9 @@ type Entry struct {
 	Selected struct {
 		Value string `json:"value"`
 	} `json:"selected_option"`
+	Checked []struct {
+		Value string `json:"value"`
+	} `json:"selected_options"`
 }
 
 type Form func(ctx context.Context, s Submission) (reply any, err error)
@@ -55,6 +58,7 @@ type interaction struct {
 	Container struct {
 		MessageTS string `json:"message_ts"`
 		ThreadTS  string `json:"thread_ts"`
+		Private   bool   `json:"is_ephemeral"`
 	} `json:"container"`
 	Message struct {
 		ThreadTS string `json:"thread_ts"`
@@ -77,9 +81,12 @@ func (i interaction) click() (Click, bool) {
 	if i.Type != "block_actions" || len(i.Actions) == 0 || i.TriggerID == "" {
 		return Click{}, false
 	}
-	a := i.Actions[0]
+	a, thread := i.Actions[0], cmp.Or(i.Container.ThreadTS, i.Message.ThreadTS)
+	if thread == "" && !i.Container.Private {
+		thread = i.Container.MessageTS
+	}
 	return Click{
-		Subject: access.Subject{Team: i.Team.ID, Channel: i.Channel.ID, Thread: cmp.Or(i.Container.ThreadTS, i.Message.ThreadTS, i.Container.MessageTS), User: i.User.ID},
+		Subject: access.Subject{Team: i.Team.ID, Channel: i.Channel.ID, Thread: thread, User: i.User.ID},
 		Trigger: i.TriggerID, Message: i.Container.MessageTS, Action: a.ActionID, Block: a.BlockID, Value: a.Value,
 	}, true
 }

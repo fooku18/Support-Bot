@@ -61,8 +61,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
 | JSM | [code-mode](code-mode.md) | scripts over read tools | done |
-| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | todo |
-| FRK | [fork](fork.md) | `!fork` | todo |
+| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
+| FRK | [fork](fork.md) | `!fork` | done |
 | FBK | [feedback](feedback.md) | votes and answering again | todo |
 | FUP | [follow-ups](follow-ups.md) | something later in the same thread | todo |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot | todo |
