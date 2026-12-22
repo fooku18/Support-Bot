@@ -28,10 +28,15 @@ type checkout struct {
 	base  string
 	tree  string
 	rules []string
-	shown map[string]bool
+	shown map[shown]bool
 
 	recording sync.Mutex
 	restored  string
+}
+
+type shown struct {
+	rule  string
+	epoch int
 }
 
 func clean(given string) (string, error) {

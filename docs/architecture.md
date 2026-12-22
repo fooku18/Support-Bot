@@ -292,6 +292,8 @@ flowchart LR
 - **Secrets in files** go through `session.mask` on the way to the model and
   `session.unmask` on the way back (D21). A tool that shows output of the sandbox
   must use them.
+- **Rule files** are shown once for each `epoch` of the conversation. The daemon
+  keeps which ones, because a new sandbox shows them again anyway.
 - **The rules of `tool`** hold here too, with one addition: `Spec.Changes` marks a
   tool that changes the sandbox and nothing outside. It is not an effect, because the
   daemon knows the call, and it is left out where a run may only read.

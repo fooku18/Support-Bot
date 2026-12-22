@@ -178,8 +178,9 @@ type Matches struct {
 }
 
 type RulesFor struct {
-	Call string `json:"call"`
-	Path string `json:"path"`
+	Call  string `json:"call"`
+	Path  string `json:"path"`
+	Epoch int    `json:"epoch"`
 }
 
 type Rule struct {
