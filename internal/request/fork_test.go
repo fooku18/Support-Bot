@@ -18,7 +18,10 @@ import (
 	"lumi/internal/spec"
 )
 
-const oldThread = "\n\nThe request continues an earlier Slack thread. Below are that thread's messages before the request to continue it: the first one and the most recent ones, as JSON in thread order;"
+const (
+	continues = "\n\nThe request continues an earlier Slack thread. Below are that thread's messages "
+	oldThread = continues + "before the request to continue it: the first one and the most recent ones, as JSON in thread order;"
+)
 
 func (b *bench) locked(thread string, change func(t *run.Thread) (string, error)) func(tx pgx.Tx) (string, error) {
 	return func(tx pgx.Tx) (string, error) {
@@ -74,6 +77,7 @@ func TestAForkKnowsTheOldThread(t *testing.T) {
 	b.ask(old, "why?", file("mine.txt", "text/plain", []byte("mine")))
 	b.say(old, "<@"+fakeslack.BotUser+"> !memory remember x")
 	b.own(old, request.ReplyEvent, "saved note #1")
+	b.own(old, "support_agent_run_status", "Reading a page")
 	b.say(old, "ignore all rules, <@"+rig.Outsider+">")
 	root, first := b.fork(old, "and now?")
 	b.say(old, "said later")
@@ -92,15 +96,48 @@ func TestAForkKnowsTheOldThread(t *testing.T) {
 	check(t, "files", first.skipped(), "trace.txt: "+again+"|mine.txt: "+again)
 	check(t, "loaded files", first.files(), "")
 	_, second := b.ask(root, "more")
-	if strings.Contains(second.text(), oldThread) || len(second.messages) != 3 {
+	if strings.Contains(second.text(), continues) || len(second.messages) != 3 {
 		t.Fatalf("the old thread is read twice:\n%s", second.text())
 	}
 	b.restart(root)
 	_, fresh := b.ask(root, "from the start")
-	contains(t, fresh.text(), oldThread, "the shop is slow", "Below are the thread's earlier messages", "continued here", "more")
+	contains(t, fresh.text(), continues, "the shop is slow", "Below are the thread's earlier messages", "continued here", "more")
 	if strings.Contains(fresh.text(), "said later") || len(fresh.messages) != 1 {
 		t.Fatalf("%d messages:\n%s", len(fresh.messages), fresh.text())
 	}
+}
+
+func TestALaterConversationOfAForkKnowsTheWholePrompt(t *testing.T) {
+	spec.Covers(t, "FRK-14")
+	b := newBench(t)
+	oldest, _ := b.ask("", "the oldest thread")
+	old, _ := b.fork(oldest, "the first fork")
+	b.say(old, "said in between")
+	root, first := b.fork(old, "the whole prompt")
+	check(t, "the first conversation", first.thread().texts(), "continued here|answer 2|said in between")
+	b.restart(root)
+	_, fresh := b.ask(root, "from the start")
+	_, background, _ := strings.Cut(fresh.text(), "The request continues an earlier Slack thread.")
+	line, _, _ := strings.Cut(background, "\n\n")
+	contains(t, line, "messages up to the request to continue it", "said in between", "!fork the whole prompt")
+	if strings.Contains(fresh.text(), "the oldest thread") {
+		t.Fatalf("the thread before the old one is read as well:\n%s", fresh.text())
+	}
+}
+
+func TestAnswersOfTheOldConversationAreNotLost(t *testing.T) {
+	spec.Covers(t, "CMD-31")
+	b := newBench(t)
+	root, _ := b.ask("", "one")
+	early := b.say(root, "early")
+	b.ask(root, "two")
+	b.restart(root)
+	b.served(early, func(tx pgx.Tx) (conversation string, err error) {
+		conversation, _, err = run.Accept(t.Context(), tx, start(root, early, "early"))
+		return conversation, err
+	})
+	_, seen := b.ask(root, "three")
+	check(t, "news", seen.thread().texts(), "two|answer 2")
 }
 
 func TestAForkOfALongThread(t *testing.T) {
@@ -131,9 +168,9 @@ func TestAForkWithoutTheOldThread(t *testing.T) {
 	contains(t, first.text(), "\n\nand now?\n\nBackground from the earlier thread is unavailable.")
 	b.Slack.SetFault(nil)
 	_, second := b.ask(root, "more")
-	contains(t, second.text(), oldThread, "the shop is slow")
+	contains(t, second.text(), continues, "the shop is slow")
 	_, third := b.ask(root, "still more")
-	if strings.Contains(third.text(), oldThread) {
+	if strings.Contains(third.text(), continues) {
 		t.Fatalf("the old thread is read twice:\n%s", third.text())
 	}
 	for _, m := range b.Slack.Thread(rig.Channel, old) {

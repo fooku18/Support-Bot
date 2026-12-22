@@ -2,7 +2,7 @@
   "FRK-1": {
     "break": "the old thread gets no link",
     "file": "internal/bot/fork.go",
-    "old": "Then{Wake: []string{conversation}, Say: &Reply{Subject: c.Subject.WithoutSource(), After: c.Source, Text: done}}, err",
+    "old": "Then{Wake: []string{conversation}, Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: done}}, err",
     "new": "Then{Wake: []string{conversation}, Tell: done}, err"
   },
   "FRK-2": {
@@ -76,5 +76,17 @@
     "file": "internal/request/fork.go",
     "old": "\t\tfiles = append(files, leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)})\n",
     "new": "\t\t_ = leftOut{cleanName(f.Name), f.MIME, f.Size, f.ts, string(notCarried)}\n"
+  },
+  "FRK-14": {
+    "break": "a later conversation knows only the beginning of the prompt",
+    "file": "internal/request/fork.go",
+    "old": " || m.TS == before && until == \"up to\" {",
+    "new": " {"
+  },
+  "FRK-15": {
+    "break": "a new message that may still appear is reported as refused",
+    "file": "internal/bot/fork.go",
+    "old": "late.notice = forkUnsure",
+    "new": "late.notice = noticeRefused"
   }
 }

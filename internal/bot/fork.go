@@ -22,6 +22,7 @@ const (
 	forkFiles   = "`!fork` can’t carry files. Send it without attachments and share the files in the new thread."
 	forkEmpty   = "Add what the new thread is about: `<@%s> !fork &lt;prompt&gt;`."
 	forkAway    = "Forking to another channel is not supported yet; send `!fork &lt;prompt&gt;` to continue in a new thread here."
+	forkUnsure  = "Slack did not confirm the first message of the new thread, so it may still appear in the channel. Nothing runs in it. Send `!fork` again."
 	shownPrompt = 500
 )
 
@@ -47,6 +48,10 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 		return nil, err
 	}
 	root, err := b.postRoot(ctx, slack, c)
+	if late, ok := errors.AsType[unconfirmed](err); ok && late.mayStand {
+		late.notice = forkUnsure
+		return nil, late
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +70,7 @@ func (b *Bot) fork(ctx context.Context, c Call) (Work, error) {
 			return Then{}, errors.New("the thread to continue is gone")
 		}
 		conversation, err := t.Fork(ctx, c.Source, start)
-		return Then{Wake: []string{conversation}, Say: &Reply{Subject: c.Subject.WithoutSource(), After: c.Source, Text: done}}, err
+		return Then{Wake: []string{conversation}, Say: &Reply{Subject: c.Subject.OfThread(), After: c.Source, Text: done}}, err
 	}, nil
 }
 

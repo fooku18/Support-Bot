@@ -18,8 +18,8 @@ type Subject struct {
 	Team, Channel, Thread, User, Source string
 }
 
-func (s Subject) WithoutSource() Subject {
-	s.Source = ""
+func (s Subject) OfThread() Subject {
+	s.Source = s.Thread
 	return s
 }
 

@@ -55,7 +55,11 @@ func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Chan
 	if err != nil {
 		return nil, err
 	}
-	read := reader{slack, workspace.BotID, workspace.BotUserID, known}
+	forgotten, err := c.forgotten(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	read := reader{slack, workspace.BotID, workspace.BotUserID, known, forgotten}
 	zone := c.People.Of(ctx, slack, r.TeamID, []string{r.UserID})[r.UserID].TZ
 	text := opening(channel.Name, r.UserID, c.Now(), zone) + r.Request
 	t, err := read.thread(ctx, r, after)
@@ -102,6 +106,17 @@ func (c *Composer) known(ctx context.Context, r run.Run, thread string) ([]strin
 			from runs r where r.team_id = $1 and r.channel_id = $2 and r.thread_ts = $3)
 		select source_ts from asked where declined
 		union select c.source_ts from corrections c join asked a on a.id = c.run_id where c.read and (a.declined or a.held)`, r.TeamID, r.ChannelID, thread, r.ThreadTS)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func (c *Composer) forgotten(ctx context.Context, r run.Run) ([]string, error) {
+	rows, err := c.DB.Query(ctx, `with old as (
+			select r.id, r.answer_ts from runs r join conversations c on c.id = r.conversation_id
+			where c.id = $1 and (select max(m.epoch) from messages m where m.conversation_id = c.id and m.run_id = r.id) < c.epoch)
+		select answer_ts from old union select q.message_ts from questions q join old on old.id = q.run_id`, r.ConversationID)
 	if err != nil {
 		return nil, err
 	}

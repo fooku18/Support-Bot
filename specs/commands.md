@@ -13,7 +13,7 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-3** An unknown command, and one whose text does not fit, changes nothing. Only its sender is told, and gets the list of all commands with their syntax.
 - **CMD-4** The text of a command counts as typed, with its spaces and line breaks. Only the one space or line break in front of it, and the "Sent using" line that an app adds at the very end, do not belong to it.
 - **CMD-5** Everybody who may use the bot in the channel can use the commands. Only full members can open and save the form of `!config` and change notes; guests, bots and people of other organizations are told so privately.
-- **CMD-6** The rights of a person are checked when the command arrives, when a form is opened and when it is sent.
+- **CMD-6** The rights of a person are checked when the command arrives, when a form is opened and when it is sent. What Slack said about a person counts for up to 60 seconds (ACC-9).
 
 ## What a command answers
 - **CMD-7** A change is confirmed in the thread, once, by a message that names who made it. `!help` and the list of notes are for everybody too. Everything else is told only to the sender.
@@ -50,27 +50,31 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-28** In a muted thread the bot does nothing it was not asked for: a message without a mention starts, corrects and answers nothing and gets no note, and no run starts by itself.
 - **CMD-29** The words that control (CTL-1), `continue <answer>` and the buttons work in a muted thread, and it stays muted. A run at work finishes and posts its answer.
 - **CMD-30** `!unmute` ends it, and so does a new request by mention, also `retry`.
-- **CMD-31** After `!restart` the next request of the thread starts a new conversation with the model, which reads the thread and its files again. Everything else of the thread stays, such as a request that can be tried again, the mute, and the limits on web lookups after private data (TOL-11).
+- **CMD-31** After `!restart` the next request of the thread starts a new conversation with the model, which reads the thread, the bot's answers in it and its files again. Everything else of the thread stays, such as a request that can be tried again, the mute, and the limits on web lookups after private data (TOL-11).
 - **CMD-32** `!restart` is refused while the bot works in the thread, a request waits or a question is open.
 - **CMD-33** These three work inside a thread the bot has worked in. Elsewhere, and when nothing would change, only the sender is told.
 
 ## Failures
 - **CMD-34** When Slack cannot say who the sender is, a command changes nothing and is tried again (CTL-38). A form that could not be handled is not acknowledged (CTL-25).
-- **CMD-35** When Slack does not confirm a confirmation, the bot looks for it in the thread and posts it again only once it is certainly absent, a minute later. After two minutes it gives up; the change stays. Meanwhile the bot reacts to the thread as always.
+- **CMD-35** When Slack does not confirm a confirmation, the bot looks for it in the thread and posts it again only once it is certainly absent, a minute later. Meanwhile the bot reacts to the thread as always.
+- **CMD-41** Confirmations and lists appear in a thread in the order of their commands, also when one of them has to wait, so that the last one says what holds.
+- **CMD-42** After the first message of a thread was deleted, no confirmation is posted there (ACC-10). The change stays.
+- **CMD-43** The bot tries to post a confirmation for about six hours, as it does for an answer (CTL-39), also across a restart. After that, or when the sender has lost access, only the log says that it is missing; the change stays. An answer for the sender alone is given up after two minutes, because it can be asked for again.
 - **CMD-36** When Slack does not open a form, the sender is told whether to press the button again.
 
 ## Limits
 - **CMD-37** A channel has at most 50 notes of 1 to 1,000 characters each and 12,000 together, because every request carries them. A change over a limit is refused as a whole.
-- **CMD-38** A page of notes has at most ten notes and 8,500 characters; Slack takes 10,000 in a table.
+- **CMD-38** A page of notes has at most ten notes and 8,500 characters, an emoji counted as two; Slack takes 10,000 in a table.
 - **CMD-39** A report has 1 to 3,000 characters, which Slack allows in an input. The form says so when it cut a longer text.
 - **CMD-40** The form has two boxes for the instructions, because Slack allows 3,000 characters in one and the settings 4,000 together. The parts are joined as they are.
 
 ## Dropped
+- Refusing `!config` itself to guests and people of other organizations. What it says is no secret in the channel, `!help` names the same tools; the form stays closed to them.
 - Posting the syntax, a refused note and "nothing changed" for the whole thread. Only the sender needs them.
 - Buttons that expire after 15 minutes and forms after an hour. The form always opens with the current settings and is refused when they changed, and rights are checked each time.
 - The revision number of the notes. It named a state that a run had pinned; the list shows the notes themselves.
 - A limit on the notes as rendered for the model. The 12,000 characters bound that as well.
 - Ending a request after five minutes when the notes cannot be read. They are in the same database as the request, which continues when that is back.
-- The admin list of the latest 200 confirmations and their state. A confirmation that got lost is in the log.
+- The admin list of the latest 200 confirmations and their state. The bot keeps trying for hours, and one that is given up is in the log.
 - Refusing a command that is older than the installation. Slack does not deliver those.
 - Changing tools, skills, schedules, webhooks and budgets in the form. It never could; the settings pages do.

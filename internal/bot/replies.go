@@ -36,14 +36,20 @@ type storedReply struct {
 
 func (r Reply) payload() ([]byte, error) { return json.Marshal(storedReply{typeReply, r}) }
 
-func (r Reply) lane() string { return laneOf(r.Subject) }
+func (r Reply) lane() string {
+	lane := "replies:" + laneOf(r.Subject)
+	if r.Private {
+		lane += ":" + r.User
+	}
+	return lane
+}
 
 func (r Reply) keep(ctx context.Context, tx pgx.Tx, event string) error {
 	raw, err := r.payload()
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "update slack_events set payload = $2, attempts = 0 where id = $1", event, raw)
+	_, err = tx.Exec(ctx, "update slack_events set payload = $2, lane = $3, attempts = 0 where id = $1", event, raw, r.lane())
 	return err
 }
 
@@ -58,9 +64,20 @@ func (r Reply) queue(ctx context.Context, tx pgx.Tx) error {
 
 var errUnsure = errors.New("slack did not confirm a message and does not show it yet")
 
-type unconfirmed struct{ error }
+type unconfirmed struct {
+	error
+	mayStand bool
+	notice   string
+}
 
 func (u unconfirmed) Unwrap() error { return u.error }
+
+type undelivered struct {
+	error
+	tries int
+}
+
+func (u undelivered) Unwrap() error { return u.error }
 
 func (b *Bot) deliver(ctx context.Context, event string, payload []byte) error {
 	var s storedReply
@@ -76,7 +93,10 @@ func (b *Bot) deliver(ctx context.Context, event string, payload []byte) error {
 	}
 	final := access.IsDenied(err) || access.PostRefused(err) || r.Private && errors.Is(err, errUnsure)
 	if err != nil && !final {
-		return err
+		if r.Private {
+			return undelivered{err, patientAttempts}
+		}
+		return undelivered{err, tirelessAttempts}
 	}
 	if err != nil {
 		b.Log.Warn("reply not delivered", "event", event, "error", err)
@@ -142,7 +162,8 @@ func (b *Bot) once(ctx context.Context, key, event string, post posting, read fu
 		err = errUnsure
 	}
 	if err != nil {
-		return "", unconfirmed{err}
+		_, begun, unread := b.Effects.Recall(ctx, key)
+		return "", unconfirmed{error: err, mayStand: begun || unread != nil}
 	}
 	var ts string
 	return ts, json.Unmarshal(outcome.Result, &ts)

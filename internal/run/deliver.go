@@ -32,7 +32,10 @@ const (
 	leftOpen         = "The message before this request was left without an answer because this request came in; nothing you wrote for it was posted. If it is still open, answer it too."
 )
 
-const RetryAction = "resume_stopped_request"
+const (
+	RetryAction = "resume_stopped_request"
+	StatusEvent = "support_agent_run_status"
+)
 
 const (
 	answerEvent   = "lumi_answer"

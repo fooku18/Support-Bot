@@ -90,6 +90,9 @@ func (b *Bot) command(ctx context.Context, m message) (Work, error) {
 	if errors.Is(err, ErrUsage) {
 		return tells(b.usage()), nil
 	}
+	if late, ok := errors.AsType[unconfirmed](err); ok && late.mayStand {
+		return nil, err
+	}
 	if access.IsDenied(err) || access.PostRefused(err) {
 		b.Log.Warn("command refused", "event", m.key, "command", c.Name, "error", err)
 		return tells(noticeRefused), nil
@@ -134,5 +137,5 @@ func richText(elements ...any) render.Block {
 }
 
 func confirmation(s access.Subject, after, change string) *Reply {
-	return &Reply{Subject: s.WithoutSource(), After: after, Text: "<@" + s.User + "> " + render.Escape(change), Blocks: []any{richText(person(s.User), literal(" "+change))}}
+	return &Reply{Subject: s.OfThread(), After: after, Text: "<@" + s.User + "> " + render.Escape(change), Blocks: []any{richText(person(s.User), literal(" "+change))}}
 }

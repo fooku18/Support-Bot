@@ -224,8 +224,8 @@
   "CTL-38": {
     "break": "a message that keeps failing is tried forever",
     "file": "internal/bot/bot.go",
-    "old": "\tmaxAttempts     = 5\n",
-    "new": "\tmaxAttempts     = 500\n"
+    "old": "most, notice := maxAttempts, noticeRefused",
+    "new": "most, notice := 100*maxAttempts, noticeRefused"
   },
   "CTL-39": {
     "break": "an answer that Slack does not take cannot be stopped",

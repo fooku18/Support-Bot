@@ -14,7 +14,6 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/decide"
 	"lumi/internal/llm"
-	"lumi/internal/progress"
 	"lumi/internal/request"
 	"lumi/internal/run"
 	"lumi/internal/settings"
@@ -189,7 +188,7 @@ func (b *Bot) before(ctx context.Context, m message) ([]decide.Said, error) {
 		own := one.BotID != "" && one.BotID == self.BotID
 		kind := one.Metadata.EventType
 		switch {
-		case one.Deleted(), one.TS < from, one.TS >= m.Source, own && (kind == request.ReplyEvent || kind == progress.StatusEvent), !own && request.Command(one.Text, m.bot) != "":
+		case one.Deleted(), one.TS < from, one.TS >= m.Source, own && (kind == request.ReplyEvent || kind == run.StatusEvent), !own && request.Command(one.Text, m.bot) != "":
 		case own:
 			out = append(out, decide.Said{Own: true, Text: one.Answer()})
 		case one.User == m.User:

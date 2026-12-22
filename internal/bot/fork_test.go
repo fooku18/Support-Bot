@@ -1,6 +1,7 @@
 package bot_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"slices"
@@ -13,7 +14,9 @@ import (
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
 	"lumi/internal/run"
+	"lumi/internal/schema"
 	"lumi/internal/spec"
+	"lumi/internal/tool"
 )
 
 func (b *bench) roots(count int) []fakeslack.Message {
@@ -190,6 +193,78 @@ func TestForkHappensOnce(t *testing.T) {
 			b.requestCount(2)
 			b.roots(1)
 		})
+	}
+}
+
+func TestAForkThatHasToWaitHoldsUpNothing(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FRK-9")
+	b := newBench(t)
+	old := b.mention(rig.Requester, "", "STUB_REPLY one")
+	b.posted(old, "one")
+	posts := len(b.Slack.Calls("chat.postMessage"))
+	b.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" && p.Get("thread_ts") == "" {
+			return &fakeslack.Fault{RetryAfter: 300}
+		}
+		return nil
+	})
+	b.mention(rig.Requester, old, "!fork go on")
+	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > posts })
+	b.mention(rig.Requester, old, "!unmute")
+	b.told(rig.Requester, "Not muted.")
+}
+
+func TestAForkThatSlackNeverConfirms(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "FRK-15")
+	b := newBench(t)
+	old := b.mention(rig.Requester, "", "STUB_REPLY one")
+	b.posted(old, "one")
+	posts := len(b.Slack.Calls("chat.postMessage"))
+	b.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+		if method == "chat.postMessage" && p.Get("thread_ts") == "" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	b.mention(rig.Requester, old, "!fork go on")
+	rig.Eventually(t, "the first try", func() bool { return len(b.Slack.Calls("chat.postMessage")) > posts })
+	_, err := b.DB.Exec(t.Context(), "update slack_events set attempts = 50 where handled_at is null")
+	b.Must(err)
+	b.told(rig.Requester, "Slack did not confirm", "may still appear", "Nothing runs in it")
+	b.own(old, 1)
+	b.requestCount(1)
+}
+
+func TestTheMarkOfPrivateDataGoesAlong(t *testing.T) {
+	spec.Covers(t, "FRK-7", "CMD-31")
+	b := newBench(t, tool.New(tool.Spec{Name: "lookup", Input: schema.Object()}, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+		return tool.Result{Text: "a private number"}, nil
+	}))
+	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+		if len(b.model.Requests()) == 1 {
+			return fakemodel.Tool("lookup", struct{}{})
+		}
+		return nil
+	})
+	private := func(thread string) bool {
+		return b.count("select count(*) from conversations where private and thread_ts = $1", thread) == 1
+	}
+	old := b.mention(rig.Requester, "", "look it up")
+	b.posted(old, "STUB_OK")
+	b.until(old, "done")
+	_, first := b.forkOf(rig.Requester, old, "STUB_REPLY first")
+	b.answered(first, "first")
+	_, second := b.forkOf(rig.Requester, first, "STUB_REPLY second")
+	b.answered(second, "second")
+	b.until(second, "done")
+	b.command(rig.Requester, second, "!restart")
+	b.posted(second, "Restarted by")
+	other := b.mention(rig.Requester, "", "STUB_REPLY unrelated")
+	b.posted(other, "unrelated")
+	if !private(old) || !private(first) || !private(second) || private(other) {
+		t.Fatalf("private: old %t, fork %t, fork of the fork after a restart %t, another thread %t", private(old), private(first), private(second), private(other))
 	}
 }
 
