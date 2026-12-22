@@ -164,6 +164,27 @@ func TestSessionsEnd(t *testing.T) {
 	}
 }
 
+func TestAPasswordIsChangedOnlyWithTheCurrentOne(t *testing.T) {
+	spec.Covers(t, "UIX-12")
+	b := newBench(t)
+	who := b.add("member", false)
+	fresh := []string{good + " of one", good + " of two"}
+	errs := make([]error, len(fresh))
+	var both sync.WaitGroup
+	for i := range fresh {
+		both.Go(func() { errs[i] = b.ChangePassword(t.Context(), who.Account, good, fresh[i]) })
+	}
+	both.Wait()
+	if (errs[0] == nil) == (errs[1] == nil) {
+		t.Fatalf("two changes at the same time: %v and %v", errs[0], errs[1])
+	}
+	for i, err := range errs {
+		if _, wrong := b.SignIn(t.Context(), "member", fresh[i]); (wrong == nil) != (err == nil) {
+			t.Errorf("change %d said %v, and signing in with it %v", i, err, wrong)
+		}
+	}
+}
+
 func TestAnAccountIsChangedByAnotherAdministrator(t *testing.T) {
 	spec.Covers(t, "UIX-10", "UIX-12", "UIX-39")
 	b := newBench(t)

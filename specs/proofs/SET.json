@@ -80,8 +80,8 @@
   "SET-14": {
     "break": "a setting that does not fit its kind is stored",
     "file": "internal/settings/kind.go",
-    "old": "if !f.fits(word) {",
-    "new": "if !f.fits(word) && false {"
+    "old": "if !f.fits(word) || control.MatchString(word) {",
+    "new": "if control.MatchString(word) {"
   },
   "SET-15": {
     "break": "a credential is stored as it is",
@@ -134,14 +134,14 @@
   "SET-23": {
     "break": "instructions may be longer",
     "file": "internal/settings/workspace.go",
-    "old": "n > longestText {",
-    "new": "n > 2*longestText {"
+    "old": "n > LongestText {",
+    "new": "n > 2*LongestText {"
   },
   "SET-24": {
     "break": "any effort is accepted",
     "file": "internal/settings/workspace.go",
-    "old": "if !slices.Contains(efforts, now.Effort) {",
-    "new": "if !slices.Contains(efforts, now.Effort) && false {"
+    "old": "if now.Effort != \"\" && !slices.Contains(Efforts, now.Effort) {",
+    "new": "if now.Effort != \"\" && !slices.Contains(Efforts, now.Effort) && false {"
   },
   "SET-25": {
     "break": "a mention waits only one second",

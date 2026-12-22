@@ -13,7 +13,7 @@ const mostChannelPages = 50
 func (c *Client) OwnChannels(ctx context.Context) ([]Channel, error) {
 	const method = "users.conversations"
 	var all []Channel
-	cursor := ""
+	seen, cursor := map[string]bool{}, ""
 	for range mostChannelPages {
 		var out struct {
 			Channels []Channel
@@ -24,7 +24,12 @@ func (c *Client) OwnChannels(ctx context.Context) ([]Channel, error) {
 		if err := c.read(ctx, method, slacktransport.Params{"types": "public_channel,private_channel", "exclude_archived": true, "limit": perPage, "cursor": cursor}, &out); err != nil {
 			return nil, err
 		}
-		all = append(all, out.Channels...)
+		for _, one := range out.Channels {
+			if one.ID != "" && !seen[one.ID] {
+				seen[one.ID] = true
+				all = append(all, one)
+			}
+		}
 		if cursor = out.Next.Cursor; cursor == "" {
 			return all, nil
 		}

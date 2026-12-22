@@ -134,9 +134,12 @@ func (s *Store) check(ctx context.Context, name, password string) (hash string, 
 }
 
 func (s *Store) ChangePassword(ctx context.Context, a Account, current, fresh string) error {
-	if _, err := s.check(ctx, a.Name, current); errors.Is(err, ErrWrong) {
-		return invalid("The current password is wrong.")
-	} else if err != nil {
+	wrong := invalid("The current password is wrong.")
+	was, err := s.check(ctx, a.Name, current)
+	if errors.Is(err, ErrWrong) {
+		return wrong
+	}
+	if err != nil {
 		return err
 	}
 	hash, err := hashPassword(fresh)
@@ -144,8 +147,12 @@ func (s *Store) ChangePassword(ctx context.Context, a Account, current, fresh st
 		return err
 	}
 	return s.db.Tx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "update accounts set password = $2 where id = $1", a.ID, hash); err != nil {
+		tag, err := tx.Exec(ctx, "update accounts set password = $2 where id = $1 and password = $3 and not disabled", a.ID, hash, was)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return wrong
 		}
 		if _, err := tx.Exec(ctx, "delete from sessions where account_id = $1", a.ID); err != nil {
 			return err
