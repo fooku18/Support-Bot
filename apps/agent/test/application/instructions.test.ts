@@ -82,6 +82,22 @@ describe('sandbox instructions', () => {
     );
   });
 
+  it('answer a message on an open plan first, and ask about competing patterns before proposing', () => {
+    expect(sandbox).toContain(
+      'any other answer is a message to answer first: call propose_plan again with your answer in reply, and change the plan only where the message changes it.',
+    );
+    expect(sandbox).toMatch(
+      /several established ways, ask with ask_user which one to follow before proposing: up to three options, each with an example file, and your recommendation\./,
+    );
+  });
+
+  it('leave checks that only CI can run to the pipeline', () => {
+    expect(sandbox).toContain('marked ciOnly when only CI can run them');
+    expect(sandbox).toContain(
+      "Never run a check the plan marks ciOnly, because the sandbox can't, and say in your final reply that you did not run it.",
+    );
+  });
+
   it('names the caller limit above which propose_plan treats a search as too broad', () => {
     expect(sandbox).toContain(
       `A search that matches more than ${MAX_LISTED_CALLERS} files is too broad to list: search a more specific string`,

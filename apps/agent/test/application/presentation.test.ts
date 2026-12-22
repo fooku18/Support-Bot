@@ -6,6 +6,8 @@ import { PublicationPhases } from '../../src/domain/publication/publication-phas
 import { workspacePaths } from '../../src/domain/sandbox/workspace-paths.js';
 import { SLACK_MARKDOWN_CHARS } from '../../src/domain/delivery/long-answer.js';
 import { CANCEL_NOTICE, RETRY_HINT } from '../../src/domain/delivery/replies.js';
+import { renderUnchangedPlan, type PlanContract } from '../../src/domain/sandbox/plan-contract.js';
+import { PLAN_MAX_CHARS, PLAN_REPLY_MAX_CHARS } from '../../src/mastra/tools/sandbox.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AnswerNotSent,
@@ -550,7 +552,7 @@ describe('native presentation', () => {
     expect(send.mock.calls[2]![0].text).toMatch(/^This run stopped before it could answer/);
   });
 
-  it.each(['slack_cross_post', 'mcp_call', 'confirm_review'])(
+  it.each(['propose_plan', 'slack_cross_post', 'mcp_call', 'confirm_review'])(
     'posts the approval card of %s whole, and without buttons if Slack would cut it',
     async (tool) => {
       const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
@@ -593,6 +595,34 @@ describe('native presentation', () => {
     // Another question of the run, and a plan of a run nobody else asked for.
     expect(await post({ tool: 'ask_user' }, 'Which branch?')).toBe('Which branch?');
     expect(await post({ tool: 'propose_plan', author: 'own' })).toBe(plan);
+  });
+
+  it("opens each plan message of a teammate's Create MR run with the presser, then the reply, whole and with both buttons", async () => {
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    const presser = '<@UOWNER> pressed Create MR and can confirm or change this plan.\n\n';
+    const options = ['Confirm plan', 'Change it'];
+    // The longest reply and plan, then a second proposal of the same run.
+    const longest = `${'r'.repeat(PLAN_REPLY_MAX_CHARS)}\n\n${'p'.repeat(PLAN_MAX_CHARS)}\n\nTo start, press *Confirm plan*.`;
+    expect(longest.length).toBeGreaterThan(3_300);
+    const unchanged = `It stays at ten.\n\n${renderUnchangedPlan({ goal: 'Raise the limit.' } as PlanContract)}\n\nTo start, press *Confirm plan*.`;
+    const run = {
+      active: false,
+      messageAuthor: {
+        messageTs: '1794866400.000301',
+        userId: 'UASKER',
+        pressedBy: 'UOWNER',
+      },
+      suspended: { question: longest, toolCallId: 'call-1', options, tool: 'propose_plan' },
+    };
+    const { service } = fixture(run);
+    await service.present(runId, 'UOWNER', owner, send);
+    run.suspended = { ...run.suspended, question: unchanged, toolCallId: 'call-2' };
+    await service.present(runId, 'UOWNER', owner, send);
+    expect(send.mock.calls.map(([sent]) => [sent.text, sent.choices])).toEqual([
+      [`${presser}${longest}`, { runId, toolCallId: 'call-1', options }],
+      [`${presser}${unchanged}`, { runId, toolCallId: 'call-2', options }],
+    ]);
+    expect(unchanged).toContain('The plan is unchanged.');
   });
 
   it('posts a cross-post card whole and cuts only other long questions to a preview', async () => {

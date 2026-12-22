@@ -101,7 +101,21 @@ export interface PlanRun {
   runId: string;
   request: string | null;
   refusals: Record<string, number>;
-  checked?: { planSha256: string; searches: SymbolSearch[]; gaps: string[] };
+  /** Whether the user answered a plan question of this run. */
+  answered?: boolean;
+  /**
+   * The check of the plan last proposed, recorded before its question is
+   * asked. Only `shown` says the user got that question: Slack confirmed its
+   * post, and it was answered. `cardSha256` is the hash of the full plan
+   * message: it also shows search results and target branches.
+   */
+  checked?: {
+    planSha256: string;
+    cardSha256?: string;
+    searches: SymbolSearch[];
+    gaps: string[];
+    shown?: boolean;
+  };
 }
 
 const REQUEST_CHARS = 20_000;
@@ -141,9 +155,26 @@ export function readPlanRun(paths: WorkspacePaths, runId: string): PlanRun {
 export function recordPlanCheck(
   paths: WorkspacePaths,
   runId: string,
-  checked: NonNullable<PlanRun['checked']>,
+  checked: Omit<NonNullable<PlanRun['checked']>, 'shown'>,
 ): void {
   writeRecord(paths, runFile(paths), { ...readPlanRun(paths, runId), checked });
+}
+
+/** The user answered the question of plan `hash`; `delivered`: Slack confirmed its post. */
+export function recordPlanAnswer(
+  paths: WorkspacePaths,
+  runId: string,
+  hash: string,
+  delivered: boolean,
+): void {
+  const run = readPlanRun(paths, runId);
+  writeRecord(paths, runFile(paths), {
+    ...run,
+    answered: true,
+    ...(run.checked
+      ? { checked: { ...run.checked, shown: delivered && run.checked.planSha256 === hash } }
+      : {}),
+  } satisfies PlanRun);
 }
 
 export function takePlanRefusal(

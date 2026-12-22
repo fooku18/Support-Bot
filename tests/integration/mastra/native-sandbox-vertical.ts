@@ -615,9 +615,15 @@ async function client() {
     babysitCandidate,
     babysitPublish,
   ];
-  const handoffPlan = (callers: unknown[]) => ({
+  /** A check no sandbox can run, next to one it can. */
+  const ciOnlyChecks = [
+    { cwd: SLUG2, command: 'test -f second.txt' },
+    { cwd: SLUG2, command: 'composer test', ciOnly: true },
+  ];
+  const handoffPlan = (callers: unknown[], reply?: string) => ({
     name: 'propose_plan',
     input: {
+      ...(reply === undefined ? {} : { reply }),
       plan: {
         goal: 'SANDBOX_T3_HCODE write handoff.txt',
         acceptance: { ...BABYSIT_CASE, case: 'HANDOFF_ACCEPT_t3: handoff.txt names the fact' },
@@ -628,24 +634,25 @@ async function client() {
             symbols: [{ name: 'the fixture title', new: false, search: 'Second fixture', callers }],
           },
         ],
-        checks: [],
+        checks: ciOnlyChecks,
         outOfScope: [],
         assumptions: [],
       },
     },
   });
-  const checkedHandoffPlan = () =>
-    handoffPlan([
-      { path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' },
-    ]);
+  const checkedHandoffPlan = (reply?: string) =>
+    handoffPlan(
+      [{ path: `${SLUG2}/README.md`, needsChange: false, why: 'It only names the fixture.' }],
+      reply,
+    );
   const HPLAN = [
     () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
     () => handoffPlan([]),
-    checkedHandoffPlan,
+    () => checkedHandoffPlan(),
     async () => {
       revisionStepReached = true;
       await revisionStep;
-      return checkedHandoffPlan();
+      return checkedHandoffPlan('HANDOFF_REPLY_t3: the diagnostic stays in stdout.');
     },
   ];
   const HCODE = [
@@ -799,6 +806,27 @@ async function client() {
   /** The offering run's answer. Only it names the started run's marker. */
   const OFFERED = `In ${SECOND_PROJECT.path}, write the planned fact to planned.txt. SANDBOX_T3_CHANGE`;
   const OFFER = [() => ({ name: 'offer_change', input: {} })];
+  const mentionPlan = (checks: unknown[], reply?: string) => ({
+    name: 'propose_plan',
+    input: {
+      ...(reply === undefined ? {} : { reply }),
+      plan: {
+        goal: 'Add babysit.txt and publish it.',
+        acceptance: BABYSIT_CASE,
+        changes: [
+          {
+            file: `${SLUG2}/babysit.txt`,
+            what: 'Add the babysit fact.',
+            symbols: [],
+            noSymbolsBecause: 'A new text file without code.',
+          },
+        ],
+        checks,
+        outOfScope: [],
+        assumptions: [],
+      },
+    },
+  });
   type Step = { name: string; input: unknown };
   const scripts: Record<string, Array<(calls: any[]) => Step | Promise<Step>>> = {
     PLAN,
@@ -816,28 +844,11 @@ async function client() {
     BFOLLOW: [babysitPublish],
     BSTART: [babysitPublish],
     // A thread on the second project only: its task merge request takes mentions.
+    // A question on the open plan is answered with the next plan, which is then confirmed.
     MPLAN: [
       () => ({ name: 'clone_repository', input: { project: SECOND_PROJECT.path } }),
-      () => ({
-        name: 'propose_plan',
-        input: {
-          plan: {
-            goal: 'Add babysit.txt and publish it.',
-            acceptance: BABYSIT_CASE,
-            changes: [
-              {
-                file: `${SLUG2}/babysit.txt`,
-                what: 'Add the babysit fact.',
-                symbols: [],
-                noSymbolsBecause: 'A new text file without code.',
-              },
-            ],
-            checks: [],
-            outOfScope: [],
-            assumptions: [],
-          },
-        },
-      }),
+      () => mentionPlan([]),
+      () => mentionPlan(ciOnlyChecks, 'MPLAN_REPLY_t3: composer runs in CI only.'),
       () => babysat('BABYSIT_FACT\n'),
       babysitCheck,
       babysitCandidate,
@@ -2855,12 +2866,32 @@ async function client() {
         'UOWNER',
         plan.owner,
         plan.suspended.toolCallId,
+        'Who runs composer?',
+        'reply',
+      );
+      const answered: any = await service.result(planned.runId, 'UOWNER', plan.owner);
+      assert.notEqual(answered.suspended?.toolCallId, plan.suspended.toolCallId);
+      const { suspended } = await service.inspect(planned.runId, 'UOWNER', plan.owner);
+      assert.match(
+        suspended?.question ?? '',
+        /^MPLAN_REPLY_t3: composer runs in CI only\.\n\n\*Goal:\*[\s\S]*\*Changes\*[\s\S]*\*Checks in CI only:\* `composer test`/,
+      );
+      await service.resume(
+        planned.runId,
+        'UOWNER',
+        plan.owner,
+        answered.suspended.toolCallId,
         'Confirm plan',
         'reply',
       );
       const planDone: any = await service.result(planned.runId, 'UOWNER', plan.owner);
       for (const [index, step] of callsOf('MPLAN').entries())
         assert.equal(step.result?.error, false, `MPLAN step ${index}: ${step.result?.text}`);
+      assert.match(resultOf('MPLAN', 1).text, /Answer it first/);
+      assert.match(
+        resultOf('MPLAN', 2).text,
+        /confirmed the plan[\s\S]*The sandbox can't run these\. Don't run them: leave them to CI[^`]*`composer test`/,
+      );
       await service.present(planned.runId, 'UOWNER', plan.owner, async () => ({
         ts: `${baseTs}.750002`,
       }));
@@ -3175,6 +3206,10 @@ async function client() {
     planningRun = started.runId;
     const asked: any = await service.result(started.runId, 'UOWNER', started.owner);
     assert(asked.suspended?.toolCallId, JSON.stringify(asked));
+    // The confirmed post is what lets the next question leave the plan out.
+    await service.present(started.runId, 'UOWNER', asked.owner, async () => ({
+      ts: `${baseTs}.400007`,
+    }));
     const feedback = 'Keep the diagnostic in stdout.';
     const late = 'Also name the file HANDOFF_LATE_t3.';
     const handedOffLate = `${coderHandoff}\n\n${LATE_CORRECTION}`;
@@ -3197,6 +3232,13 @@ async function client() {
     }
     const revised: any = await service.result(started.runId, 'UOWNER', asked.owner);
     assert(revised.suspended?.toolCallId);
+    // The message is answered first; the plan did not change, so it isn't posted again.
+    const questionOf = async () =>
+      (await service.inspect(started.runId, 'UOWNER', asked.owner)).suspended?.question ?? '';
+    assert.match(
+      await questionOf(),
+      /^HANDOFF_REPLY_t3: the diagnostic stays in stdout\.\n\n\*Goal:\* [^\n]+\n\nThe plan is unchanged\.\n\nTo start, press \*Confirm plan\*/,
+    );
     let release!: () => void;
     codingStep = new Promise((resolve) => (release = resolve));
     const correction = 'Also keep the file name in lower case.';
@@ -3285,6 +3327,11 @@ async function client() {
     assert(prompt.includes('The requester confirmed this plan'), prompt.slice(0, 400));
     assert(prompt.includes('HANDOFF_ACCEPT_t3'), 'the coding run gets the acceptance criteria');
     assert(prompt.includes(`| ${SLUG2}/README.md | no |`), 'and the callers');
+    assert.match(
+      prompt,
+      /The sandbox can't run these\. Don't run them: leave them to CI[^`]*`composer test`/,
+    );
+    assert(!prompt.includes('HANDOFF_REPLY_t3'), 'the reply is no part of the plan');
     assert(prompt.includes('SANDBOX_T3_HPLAN hand it off'), 'and the request');
     assert(!prompt.includes('Caller check 1 of 3'), "the planner's conversation stays behind");
     const made = resultOf('HCODE', 0);

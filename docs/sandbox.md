@@ -495,7 +495,7 @@ feedback, and so is a bare `continue` (for an `ask_user` question it still
 needs an answer after it). It answers as the participant who sent it, never in the
 requester's name. A confirmation must come from the requester the run's
 resume admits. Anything else, and "Change it", goes back to the model as
-feedback. `workspaces/<id>/plan.json` records who confirmed, when, the run,
+a message to answer: the next `propose_plan` opens with that answer (below). `workspaces/<id>/plan.json` records who confirmed, when, the run,
 the plan's hash and how (`button` or `reply`), with the plan itself and the
 caller check (below). The confirmation holds across follow-up runs and length stops. After
 the requester cancels or stops the coding run, the next coding request
@@ -521,7 +521,7 @@ the confirmed plan’s hash. A missing deliverable defaults to a merge request.
 
 `propose_plan` takes a structured plan: a goal, the deliverable, its
 acceptance case (`acceptance`, below), 1 to 20 changes, the checks to run
-(`cwd` and `command`), up to 3 things out of scope, the assumptions (defaults the planner chose) and notes
+(`cwd` and `command`, and `ciOnly` for one the sandbox can't run), up to 3 things out of scope, the assumptions (defaults the planner chose) and notes
 for the implementer only. A change names its file as `<checkout>/<path>` and
 up to 6 symbols (a function, type, export, endpoint, route, event or config
 key) it adds or changes, or says in `noSymbolsBecause` why it has none. An
@@ -544,13 +544,17 @@ the recorded checkouts:
 5. The plan as posted in Slack stays within 2,500 characters, and the plan
    as handed to the implementer (with the request) within 150,000, so a
    handoff always carries it in full.
+6. In a merge request plan, a checkout with changes that has checks has at
+   least one that is not `ciOnly`, because `publish` needs a check that
+   passed. A CI job reproduced with `ci_job` counts and is not `ciOnly`.
 
 A failure refuses the call and says what to fix. Gaps of checks 3 and 4
 refuse at most three times per run, counted in `workspaces/<id>/plan-run.json`
 so an `ask_user` resume keeps the count; the fourth call posts the plan with
 the gaps under "Not checked", so the check never deadlocks. Slack shows the
 goal, one line per area (checkout and top directory) with what changes
-there, the acceptance case, the checks, what is out of scope, "Defaults I chose" and
+there, "Defaults I chose", what is out of scope, the acceptance case, the
+checks in the sandbox and those in CI only, the deliverable with its targets and
 a one-line caller summary ("Callers checked: N files for M symbols; changed
 with the plan: …", counting only matches the plan lists as callers of a
 search with at most 25 matches) and the searches too broad to check, with
@@ -558,6 +562,34 @@ their match counts; the callers and notes stay out. On confirmation
 `plan.json` also stores the plan, each search with its match count and
 paths, and the gaps, and `planSha256` is the hash of the plan's JSON. A record
 confirmed before the plan contract has no plan and still counts as confirmed.
+
+The run that carries the plan out, after a handoff or in the same run, is told
+not to run the `ciOnly` checks and to say in its final reply that they were not
+run. For a merge request they are left to CI, but nothing verifies that its
+pipeline contains them: a green pipeline doesn't prove that they ran. With the
+deliverable `sandbox_only` there is no pipeline. The tool's description names
+what the sandbox image has, so the planner knows which checks those are.
+
+**A message on an open plan.** A normal answer would end the run, and nobody
+could confirm its plan any more. So once the user answered a plan of a run, also
+after an `ask_user` in between, `propose_plan` needs a `reply` of at most 800
+characters: the answer to the user's last message and what changed in the plan
+because of it. A call without it is refused. The first plan of a run needs none,
+also after a cancel. The Slack message opens with the reply. If the plan's hash,
+its gaps and its full Slack message are those shown last, the goal and "The plan
+is unchanged." follow; otherwise the full plan does. Both have the two buttons.
+`plan-run.json` records each proposed plan's hash, the hash of its full message,
+its searches and its gaps before its question is asked. The message is compared
+because it also shows what the plan and its gaps don't: the caller summary, the
+searches too broad to check and the target branches. The plan counts as shown
+only once that question was answered by a button press, or by a reply when Slack
+confirmed the question's post (the run's `ack:notice:question:…` action). A
+reply can also answer a question whose post failed or is unconfirmed; then the
+plan is posted in full again. The reply is not part of the plan, its hash or its
+2,500 characters. The question is posted whole, never as a cut preview.
+
+When a repository solves the same problem in several established ways, the
+model is told to ask with `ask_user` which one to follow before it proposes.
 
 **The request.** A run's first segment stores its request (the message that
 started it, at most 20,000 characters) in `plan-run.json`. A handoff puts it

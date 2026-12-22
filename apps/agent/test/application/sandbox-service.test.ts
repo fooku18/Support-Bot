@@ -83,6 +83,74 @@ it('admits a resume (the plan confirmation) only for the run’s requester and o
   await service.close();
 });
 
+it.each([
+  ['a button press', 'button', false, true],
+  ['a reply to a question whose post Slack confirmed', 'reply', true, true],
+  ['a reply to a question whose post failed or is unconfirmed', 'reply', false, false],
+] as const)(
+  'tells the plan tool what %s proves about delivery',
+  async (_, via, acked, delivered) => {
+    const binding = vi
+      .spyOn(sandboxTools, 'createSandboxBinding')
+      .mockRejectedValue(new Error('end synthetic binding'));
+    const s = setup(
+      { prepare: async () => ({}) as never },
+      {
+        storage: { getStore: async () => undefined },
+        query: (sql, values) => {
+          if (sql.startsWith('SELECT count(*)::int AS n FROM native_agents.requests'))
+            return { rows: [{ n: 1 }], rowCount: 1 };
+          if (sql.startsWith('SELECT owner FROM native_agents.tasks') && !admitted())
+            return { rows: [], rowCount: 0 };
+          if (
+            sql.startsWith(
+              'SELECT * FROM native_agents.requests WHERE task_key=$1 AND event_id=$2',
+            ) ||
+            sql === "SELECT 1 FROM native_agents.actions WHERE run_id=$1 AND action='cancel'"
+          )
+            return { rows: [], rowCount: 0 };
+          if (values[1] === 'ack:notice:question:call-plan')
+            return { rows: [], rowCount: Number(acked && values[0] === s.row.run_id) };
+          return null;
+        },
+      },
+    );
+    const admitted = () => {
+      const values = (s.client.query.mock.calls as unknown as [string, unknown[]?][]).find(
+        ([sql]) => sql.includes('INSERT INTO native_agents.requests'),
+      )?.[1] as string[] | undefined;
+      if (values)
+        Object.assign(s.row, {
+          run_id: values[0],
+          owner: values[3],
+          execution_policy_hash: values[5],
+        });
+      return values;
+    };
+    s.services.mockResolvedValue({
+      unavailable: [],
+      enabled: new Set(),
+      services: {},
+      catalog: {},
+    });
+    try {
+      const run = await s.service.start({ ...request, eventId: 'EvPlan' });
+      await s.service.result(run.runId, 'U1', s.row.owner).catch(() => undefined);
+      // Both segments end where the model would start: the fixture has no run store.
+      await s.service
+        .resume(run.runId, 'U1', s.row.owner, 'call-plan', 'Why?', via)
+        .catch(() => undefined);
+      await s.service.close();
+      expect(binding.mock.calls.map(([context]) => context.resume)).toEqual([
+        undefined,
+        { toolCallId: 'call-plan', actor: 'U1', via, answer: 'Why?', delivered },
+      ]);
+    } finally {
+      binding.mockRestore();
+    }
+  },
+);
+
 it('runs the sandbox lifecycle’s sweep every minute until the service closes, without publication no task-completion sweep', async () => {
   vi.useFakeTimers();
   const { service, sandbox } = setup();

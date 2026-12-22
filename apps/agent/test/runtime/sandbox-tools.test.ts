@@ -29,6 +29,8 @@ import {
 } from '../../src/domain/sandbox/acceptance.js';
 import {
   MENTION_WITHOUT,
+  PLAN_MAX_CHARS,
+  PLAN_REPLY_MAX_CHARS,
   publishedText,
   SANDBOX_TOOLS,
   type PlanResume,
@@ -482,11 +484,15 @@ describe('propose_plan', () => {
   const QUESTION_END =
     '\n\nTo start, press *Confirm plan* or reply `Confirm plan`. To change it, press *Change it* or reply with what to change.';
   /** propose_plan as the agent runs it: first the suspend, then the resume. */
-  async function propose(t: Awaited<ReturnType<typeof toolsFixture>>, plan: object = PLAN) {
+  async function propose(
+    t: Awaited<ReturnType<typeof toolsFixture>>,
+    plan: object = PLAN,
+    reply?: string,
+  ) {
     const suspended: unknown[] = [];
     const result = await t.call(
       'propose_plan',
-      { plan },
+      { plan, ...(reply === undefined ? {} : { reply }) },
       {
         agent: {
           toolCallId: 'call-plan',
@@ -505,9 +511,20 @@ describe('propose_plan', () => {
     via: PlanResume['via'],
     value: string,
     actor = 'U1',
+    delivered = true,
   ): Partial<SandboxToolsContext> => ({
-    resume: { toolCallId: 'call-plan', actor, via, answer: value },
+    resume: { toolCallId: 'call-plan', actor, via, answer: value, delivered },
   });
+  /** The user's message on the open plan question, in the run's next segment. */
+  async function remark(
+    t: Awaited<ReturnType<typeof toolsFixture>>,
+    plan: object = PLAN,
+    delivered = true,
+  ) {
+    const text = 'Where is the label used?';
+    await t.nextRun({ ...resumed('reply', text, 'U1', delivered), runId: 'run-1' });
+    expect(String(await answer(t, text, plan))).toMatch(/Answer it first/);
+  }
 
   it("posts the plan as a question with both ways to confirm, the button choices and complete case and project names, and records the confirmed plan's acceptance case", async () => {
     const t = await toolsFixture();
@@ -524,11 +541,11 @@ describe('propose_plan', () => {
       {
         question: [
           '*Goal:* Change the price label in group/app.',
-          '*Deliverable:* Sandbox only',
           '*Changes*',
           `• \`${SLUG}\`: Rename the label.`,
           describeAcceptanceCase(acceptance),
-          `*Checks:* \`npm test\` in \`${SLUG}\``,
+          `*Checks in the sandbox:* \`npm test\` in \`${SLUG}\``,
+          '*Deliverable:* Sandbox only',
           `*Callers checked:* 0 files for 0 symbols.${QUESTION_END}`,
         ].join('\n'),
         options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
@@ -550,7 +567,7 @@ describe('propose_plan', () => {
     await t.call('clone_repository', { project: PROJECT, ref: 'develop' });
     const { suspended } = await propose(t, { ...PLAN, deliverable: 'merge_request' });
     expect((suspended[0] as { question: string }).question).toContain(
-      `*Deliverable:* Merge request per repository\n*Targets:* \`${SLUG}\`: MR into \`develop\`\n*Changes*`,
+      `*Deliverable:* Merge request per repository\n*Targets:* \`${SLUG}\`: MR into \`develop\`\n*Callers checked:*`,
     );
   });
 
@@ -678,6 +695,247 @@ describe('propose_plan', () => {
     expect(readPlanConfirmation(t.paths)).toBeNull();
   });
 
+  const questionOf = (proposed: { suspended: unknown[] }) =>
+    (proposed.suspended[0] as { question: string }).question;
+
+  it('needs a reply once the user answered a plan of this run, also after an ask_user in between, and opens the message with it', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const first = questionOf(await propose(t));
+    expect(first).toMatch(/^\*Goal:\*/);
+    await remark(t);
+    for (const reply of [undefined, '  '])
+      await expect(propose(t, PLAN, reply)).rejects.toThrow(
+        /the user already answered a plan of this run\. Call propose_plan again with reply: your answer to the user's last message/,
+      );
+    // A later segment of the same run: the answer to an ask_user (Change it, then the question).
+    await t.nextRun({ runId: 'run-1' });
+    await expect(propose(t)).rejects.toThrow(/already answered a plan/);
+    const revised = { ...PLAN, assumptions: ['Yarn runs the tests.'] };
+    const changed = questionOf(await propose(t, revised, 'Yes. The tests now run with yarn.'));
+    expect(changed).toMatch(/^Yes\. The tests now run with yarn\.\n\n\*Goal:\*/);
+    expect(changed).toContain('*Defaults I chose (reply to change one):* Yarn runs the tests.');
+    expect(changed.endsWith(QUESTION_END)).toBe(true);
+    // Another run, such as the next request after a cancel, starts without one.
+    await t.nextRun({ runId: 'run-new', request: 'Try again.' });
+    expect(questionOf(await propose(t, revised))).toMatch(/^\*Goal:\*/);
+  });
+
+  it('answers a question on an unchanged plan without posting the plan again, and Confirm plan on that message starts the work', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t);
+    await remark(t);
+    const { suspended } = await propose(t, PLAN, 'The label is only used in the README.');
+    expect(suspended).toEqual([
+      {
+        question: `The label is only used in the README.\n\n*Goal:* ${PLAN.goal}\n\nThe plan is unchanged.${QUESTION_END}`,
+        options: [{ label: 'Confirm plan' }, { label: 'Change it' }],
+      },
+    ]);
+    await t.nextRun({ ...resumed('button', CONFIRM_PLAN), runId: 'run-1' });
+    expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/confirmed the plan/);
+    // The reply is no part of the plan or its hash.
+    expect(readPlanConfirmation(t.paths)).toMatchObject({
+      planSha256: planSha256(JSON.stringify(PLAN)),
+      plan: PLAN,
+    });
+  });
+
+  const FULL_PLAN = /^The README only\.\n\n\*Goal:\*[\s\S]*\*Changes\*/;
+  const unasked = async (t: Awaited<ReturnType<typeof toolsFixture>>, plan: object) =>
+    expect(
+      t.call(
+        'propose_plan',
+        { plan, reply: 'The README only.' },
+        {
+          agent: {
+            toolCallId: 'call-plan',
+            suspend: async () => {
+              throw new Error('suspend failed');
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow('suspend failed');
+
+  it('posts a plan in full when the question that would have shown it was never asked', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await unasked(t, PLAN);
+    expect(questionOf(await propose(t, PLAN, 'The README only.'))).toMatch(FULL_PLAN);
+    // Also a revision of a plan the user saw and answered.
+    await remark(t);
+    const revised = { ...PLAN, assumptions: ['Yarn runs the tests.'] };
+    await unasked(t, revised);
+    await expect(propose(t, revised)).rejects.toThrow(/already answered a plan/);
+    expect(questionOf(await propose(t, revised, 'The README only.'))).toMatch(FULL_PLAN);
+  });
+
+  it('takes the first plan again without a reply when the run died before its question was asked', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t);
+    await t.nextRun({ runId: 'run-1' });
+    expect(questionOf(await propose(t))).toMatch(/^\*Goal:\*[\s\S]*\*Changes\*/);
+  });
+
+  it('posts an unchanged plan in full while no post of it is confirmed, and still needs a reply', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t);
+    await remark(t, PLAN, false);
+    await expect(propose(t)).rejects.toThrow(/Call propose_plan again with reply/);
+    expect(questionOf(await propose(t, PLAN, 'The README only.'))).toMatch(FULL_PLAN);
+    await remark(t);
+    expect(questionOf(await propose(t, PLAN, 'The README only.'))).toContain(
+      'The plan is unchanged.',
+    );
+  });
+
+  it('posts an unchanged plan in full when its gaps changed', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    for (let i = 0; i < 3; i++) await propose(t, CALLER_PLAN).catch(() => undefined);
+    await propose(t, CALLER_PLAN);
+    await remark(t, CALLER_PLAN);
+    expect(questionOf(await propose(t, CALLER_PLAN, 'Nothing else.'))).toContain(
+      'The plan is unchanged.',
+    );
+    await remark(t, CALLER_PLAN);
+    const file = path.join(t.paths.root, 'checkouts.json');
+    const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+    state.checkouts[0].baseCommit = '0'.repeat(40);
+    fs.writeFileSync(file, JSON.stringify(state));
+    const shown = questionOf(await propose(t, CALLER_PLAN, 'Nothing else.'));
+    expect(shown).not.toContain('The plan is unchanged.');
+    expect(shown).toMatch(/^Nothing else\.\n\n\*Goal:\*[\s\S]*\*Changes\*[\s\S]*\*Not checked:\*/);
+  });
+
+  it('posts an unchanged plan in full when a search became too broad to check, without a new gap', async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 26 }, (_, i) => [`log-${i}.js`, `console.log(${i});\n`]),
+    );
+    const t = await toolsFixture({ projects: [{ id: 77, path: 'group/second', files }] });
+    await t.call('clone_repository', { project: PROJECT });
+    const callers = [{ path: `${SLUG}/src/index.js`, needsChange: false, why: 'It only logs.' }];
+    const [change] = CALLER_PLAN.changes;
+    const plan = {
+      ...CALLER_PLAN,
+      changes: [{ ...change, symbols: [{ ...change!.symbols[0], callers }] }],
+    };
+    expect(questionOf(await propose(t, plan))).toContain('*Callers checked:* 1 files');
+    await remark(t, plan);
+    const before = readPlanRun(t.paths, 'run-1').checked!;
+    await t.call('clone_repository', { project: 'group/second' });
+    const shown = questionOf(await propose(t, plan, 'The README only.'));
+    expect(shown).toMatch(FULL_PLAN);
+    expect(shown).toContain('*Too broad to check:* `console.log` (27 files).');
+    // Neither the plan nor its gaps tell the two apart.
+    const { planSha256: hash, gaps } = readPlanRun(t.paths, 'run-1').checked!;
+    expect({ hash, gaps }).toEqual({ hash: before.planSha256, gaps: [] });
+    expect(before.gaps).toEqual([]);
+  });
+
+  it('posts an unchanged plan in full when its target branch changed, or no message was recorded', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const plan = { ...PLAN, deliverable: 'merge_request' };
+    const edit = <T>(name: string, change: (value: T) => void) => {
+      const file = path.join(t.paths.root, name);
+      const value = JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+      change(value);
+      fs.writeFileSync(file, JSON.stringify(value));
+    };
+    expect(questionOf(await propose(t, plan))).toContain(`\`${SLUG}\`: MR into \`main\``);
+    await remark(t, plan);
+    edit<{ checkouts: { baseBranch: string }[] }>('checkouts.json', (state) => {
+      state.checkouts[0]!.baseBranch = 'release';
+    });
+    const shown = questionOf(await propose(t, plan, 'The README only.'));
+    expect(shown).toMatch(FULL_PLAN);
+    expect(shown).toContain(`\`${SLUG}\`: MR into \`release\``);
+    await remark(t, plan);
+    edit<{ checked: { cardSha256?: string } }>('plan-run.json', (run) => {
+      delete run.checked.cardSha256;
+    });
+    expect(questionOf(await propose(t, plan, 'The README only.'))).toMatch(FULL_PLAN);
+  });
+
+  it('posts the longest reply and plan whole, below what Slack takes with room to spare', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    await propose(t);
+    const sized = (last: number) => ({
+      ...PLAN,
+      changes: Array.from({ length: 7 }, (_, i) => ({
+        ...PLAN.changes[0],
+        file: `${SLUG}/doc-${i}.md`,
+        what: `${i}${'w'.repeat(i === 6 ? last : 280)}`,
+      })),
+    });
+    const reply = 'r'.repeat(PLAN_REPLY_MAX_CHARS);
+    const frame = reply.length + 2 + QUESTION_END.length;
+    const base = questionOf(await propose(t, sized(1), reply)).length - frame;
+    const last = 1 + PLAN_MAX_CHARS - base;
+    expect(last).toBeLessThan(300);
+    const shown = questionOf(await propose(t, sized(last), reply));
+    expect(shown).toHaveLength(frame + PLAN_MAX_CHARS);
+    expect(shown.startsWith(`${reply}\n\n*Goal:*`)).toBe(true);
+    // Also with a line in front of the question; the notification text holds it whole too.
+    expect(shown.length).toBeLessThan(3_900 - 200);
+    await expect(propose(t, sized(last + 1), reply)).rejects.toThrow(/1 characters over its limit/);
+    const long = await propose(t, sized(last), `${reply}r`);
+    expect(long.suspended).toEqual([]);
+    expect(JSON.stringify(long.result)).toMatch(/reply.*<=800 characters/);
+  });
+
+  it.each([true, false])(
+    'tells the implementer not to run CI-only checks (handoff: %s) and refuses a plan with nothing else to run',
+    async (handed) => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      const ciOnly = { cwd: SLUG, command: 'composer test', ciOnly: true };
+      const mr = { ...PLAN, deliverable: 'merge_request' };
+      await expect(propose(t, { ...mr, checks: [ciOnly] })).rejects.toThrow(
+        /every check of `\S+` is ciOnly[\s\S]*ci_job or a smaller check/,
+      );
+      const plan = { ...mr, checks: [...PLAN.checks, ciOnly] };
+      expect(questionOf(await propose(t, plan))).toContain(
+        `*Checks in CI only:* \`composer test\` in \`${SLUG}\``,
+      );
+      const handoff = vi.fn(async (_plan: string) => handed);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), handoff });
+      const result = String(await answer(t, CONFIRM_PLAN, plan));
+      const told = handed ? handoff.mock.calls[0]![0] : result;
+      expect(told).toContain(
+        `The sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them.\n\n- \`composer test\` in \`${SLUG}\``,
+      );
+    },
+  );
+
+  it.each([true, false])(
+    'tells the implementer of a sandbox-only plan that no pipeline runs its CI-only checks (handoff: %s)',
+    async (handed) => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      const plan = {
+        ...PLAN,
+        deliverable: 'sandbox_only',
+        checks: [{ cwd: SLUG, command: 'composer test', ciOnly: true }],
+      };
+      await propose(t, plan);
+      const handoff = vi.fn(async (_plan: string) => handed);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), handoff });
+      const result = String(await answer(t, CONFIRM_PLAN, plan));
+      const told = handed ? handoff.mock.calls[0]![0] : result;
+      expect(told).toContain(
+        `The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run.\n\n- \`composer test\` in \`${SLUG}\``,
+      );
+      expect(told).not.toContain('leave them to CI');
+    },
+  );
+
   it('the button path: a press of Confirm plan records the confirmation with the plan', async () => {
     const t = await toolsFixture();
     await t.nextRun(resumed('button', CONFIRM_PLAN));
@@ -736,7 +994,8 @@ describe('propose_plan', () => {
       const result = String(await answer(t, reply));
       expect(result).toMatch(/did not confirm the plan/);
       expect(result).toContain(reply);
-      expect(result).toMatch(/call propose_plan again/);
+      expect(result).toMatch(/Answer it first .*call propose_plan again with that answer in reply/);
+      expect(result).toMatch(/Change the plan only where their message changes it/);
       expect(readPlanConfirmation(t.paths)).toBeNull();
       await expect(t.call('exec', { command: 'true' })).rejects.toThrow(/not confirmed/);
       expect(t.acquires()).toBe(0);
@@ -749,7 +1008,13 @@ describe('propose_plan', () => {
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
     // A resume for another question, or with another answer.
     await t.nextRun({
-      resume: { toolCallId: 'other-call', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'other-call',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
     });
     expect(String(await answer(t, CONFIRM_PLAN))).toMatch(/did not confirm/);
     await t.nextRun(resumed('reply', 'ok'));
@@ -1219,7 +1484,13 @@ describe('deterministic coding checklist hooks', () => {
     const onPlanConfirmed = vi.fn();
     await t.nextRun({
       runId: 'run-plan',
-      resume: { toolCallId: 'tc-1', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'tc-1',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
       handoff: async () => true,
       onPlanConfirmed,
       onCodingChecklist: (list) => planningLists.push(list),
@@ -1263,7 +1534,13 @@ describe('deterministic coding checklist hooks', () => {
     const singleConfirmed = vi.fn();
     await t.nextRun({
       runId: 'run-single',
-      resume: { toolCallId: 'tc-2', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'tc-2',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
       handoff: async () => false,
       onPlanConfirmed: singleConfirmed,
       onCodingChecklist: (list) => singleLists.push(list),
@@ -1288,7 +1565,13 @@ describe('deterministic coding checklist hooks', () => {
     const lists: RunChecklist[] = [];
     await t.nextRun({
       runId: 'run-live',
-      resume: { toolCallId: 'tc-live', actor: 'U1', via: 'button', answer: CONFIRM_PLAN },
+      resume: {
+        toolCallId: 'tc-live',
+        actor: 'U1',
+        via: 'button',
+        answer: CONFIRM_PLAN,
+        delivered: true,
+      },
       onCodingChecklist: (list) => lists.push(list),
     });
     await t.call(
