@@ -122,6 +122,7 @@ import {
   SLACK_ADAPTER,
   SLACK_CONTRACT_VERSION,
   SLACK_ENDPOINT,
+  isSlackSearch,
   type SlackCallResult,
   type SlackFetch,
 } from '../../agent/src/integrations/slack/slack-api-adapter.js';
@@ -1469,10 +1470,10 @@ const SLACK_BINDING_KEYS = [
 export type SlackRuntimeResponse = SlackCallResult;
 
 /**
- * One read-only Slack user lookup or public-channel message search against
- * the named instance (the thread's workspace). A search carries the
- * triggering mention's `action_token`, which joins this request's redaction
- * set and is never logged; the other operations refuse one.
+ * One read-only Slack user lookup, public-channel message search or search
+ * for public channels against the named instance (the thread's workspace). A
+ * search carries the triggering mention's `action_token`, which joins this
+ * request's redaction set and is never logged; the lookups refuse one.
  */
 export async function handleSlack(
   body: unknown,
@@ -1486,14 +1487,18 @@ export async function handleSlack(
   const state = provider.state;
   if (!state.ready) return refuse(`slack not ready: ${state.status}`);
   const operation = parsed.operation;
-  if (operation !== 'getUser' && operation !== 'lookupByEmail' && operation !== 'searchMessages')
+  if (
+    operation !== 'getUser' &&
+    operation !== 'lookupByEmail' &&
+    operation !== 'searchMessages' &&
+    operation !== 'searchChannels'
+  )
     return refuse('unknown Slack operation');
   const actionToken = parsed.actionToken;
-  if (operation === 'searchMessages') {
+  if (isSlackSearch(operation)) {
     if (typeof actionToken !== 'string' || !ACTION_TOKEN_SHAPE.test(actionToken))
-      return refuse("Slack message search needs the triggering mention's action token");
-  } else if (actionToken !== undefined)
-    return refuse('only a message search carries an action token');
+      return refuse("Slack search needs the triggering mention's action token");
+  } else if (actionToken !== undefined) return refuse('only a search carries an action token');
   const binding = parsed.binding;
   if (
     !hasOnlyKeys(binding, SLACK_BINDING_KEYS) ||
@@ -1515,7 +1520,9 @@ export async function handleSlack(
     const result =
       operation === 'searchMessages'
         ? await provider.search(parsed.arguments, actionToken as string, limits)
-        : await provider.call(operation, parsed.arguments, limits);
+        : operation === 'searchChannels'
+          ? await provider.searchChannels(parsed.arguments, actionToken as string, limits)
+          : await provider.call(operation, parsed.arguments, limits);
     return { ...result, output: redactRuntimeOutput(result.output, requestSecrets) };
   } catch {
     return refuse('Slack request unavailable');

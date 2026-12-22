@@ -2,7 +2,8 @@
  * Deterministic fake Slack Web API behind an injected fetch: `auth.test`
  * (workspace, bot user, workspace URL, `x-oauth-scopes`), `users.info` and
  * `users.lookupByEmail` over a small directory, and
- * `assistant.search.context` over cursor-linked result pages. Records every
+ * `assistant.search.context` over cursor-linked result pages of messages or
+ * one page of channels. Records every
  * request with its method, URL, headers, redirect mode and JSON body.
  */
 import type { SlackFetch } from '../../../src/integrations/slack/slack-api-adapter.js';
@@ -26,6 +27,24 @@ export function searchHit(index: number, overrides: Record<string, unknown> = {}
     permalink: `https://example-test-space.slack.com/archives/C0PARTY001/p${1735689600 + index}000100`,
     blocks: [{ type: 'rich_text', secret: 'blocks never reach the model' }],
     context_messages: { before: [{ content: 'context never reaches the model' }] },
+    ...overrides,
+  };
+}
+
+/** One found channel with every field Slack returns for it; none is the channel's ID. */
+export function foundChannel(id: string, overrides: Record<string, unknown> = {}) {
+  return {
+    team_id: SLACK_TEAM,
+    creator_user_id: 'U0CREATOR1',
+    creator_name: 'Sam Rivera',
+    name: 'incident-updates',
+    topic: 'Topic text',
+    purpose: 'Purpose text',
+    permalink: `https://example-test-space.slack.com/archives/${id}`,
+    channel_type: 'public_channel',
+    date_created: 1735689600,
+    date_updated: 1735689700,
+    is_archived: false,
     ...overrides,
   };
 }
@@ -76,6 +95,8 @@ export interface FakeSlackOptions {
   workspaceUrl?: string | null;
   /** Search result pages; page N answers the cursor `cursor-N`. */
   searchPages?: unknown[][];
+  /** Channels a channel search finds. */
+  channels?: unknown[];
   /** `ok: false` error of assistant.search.context only, from this request number on (1-based). */
   searchError?: { error?: string; status?: number; fromRequest?: number };
   /** Raw body text for search answers. */
@@ -127,6 +148,12 @@ export function fakeSlack(options: FakeSlackOptions = {}): {
         return answer({ ok: false, error: failure.error ?? 'fatal_error' }, failure.status ?? 200);
       if (options.rawSearchBody !== undefined)
         return new Response(options.rawSearchBody, { status: 200, headers: scopes });
+      if ((body?.content_types as string[] | undefined)?.includes('channels'))
+        return answer({
+          ok: true,
+          results: { messages: [], files: [], channels: options.channels ?? [], users: [] },
+          response_metadata: { next_cursor: '' },
+        });
       const pages = options.searchPages ?? [[searchHit(1), searchHit(2)]];
       const cursor = typeof body?.cursor === 'string' ? body.cursor : 'cursor-1';
       const index = Number(cursor.replace('cursor-', '')) - 1;

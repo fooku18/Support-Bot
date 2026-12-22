@@ -8,6 +8,7 @@ import {
   type CrossPostKey,
   type CrossPostRow,
 } from '../../infrastructure/storage/cross-posts.js';
+import { normalizeSlackQuery } from '../../integrations/slack/slack-api-adapter.js';
 import { verbatimFence } from '../../domain/delivery/slack-charts.js';
 import {
   confirmationSchemas,
@@ -32,8 +33,13 @@ export interface CrossPostIdentity {
 
 type Refused = { outcome: 'refused'; code: string };
 
-/** The Slack adapter's two cross-post routes. */
+/** The Slack adapter's cross-post routes. */
 export interface CrossPostClient {
+  /** The first three of the found channels that a cross-post from here may go to. */
+  destinations(value: {
+    identity: CrossPostIdentity;
+    channels: string[];
+  }): Promise<{ outcome: 'checked'; channels: Array<{ id: string; name: string }> } | Refused>;
   prepare(value: {
     identity: CrossPostIdentity;
     target: string;
@@ -58,6 +64,8 @@ export interface CrossPostOptions {
   authorize(): Promise<void>;
   /** The workspace's cross-posting switch for this channel in the current configuration, read fresh. */
   enabled(): Promise<boolean>;
+  /** IDs of public channels matching the words of a name; absent when the run has no Slack search. */
+  search?(query: string): Promise<string[]>;
   clicked?: RequesterClick;
   log(line: string): void;
 }
@@ -99,6 +107,19 @@ export function channelReference(value: string): string | undefined {
   return /^\s*<?#?(C[A-Z0-9]{2,})(?:\|[^>]*)?>?\s*$/.exec(value)?.[1];
 }
 
+/** Slack's limit for a button; one longer option leaves the whole question without buttons. */
+const LABEL_CHARS = 75;
+
+/** A button label for each channel, no two the same: the first keeps it. */
+function candidates(channels: ReadonlyArray<{ id: string; name: string }>) {
+  const labels = new Map<string, string>();
+  for (const { id, name } of channels) {
+    const label = `#${name}`.slice(0, LABEL_CHARS);
+    if (!labels.has(label)) labels.set(label, `<#${id}>`);
+  }
+  return [...labels].map(([label, channel]) => ({ channel, label }));
+}
+
 /**
  * The confirmation card: the destination, the complete frozen text and the
  * attribution. The text is shown verbatim (a fenced code block in it too),
@@ -130,6 +151,18 @@ export function slackCrossPostTool(options: CrossPostOptions) {
     options.log(
       `cross_post outcome=${outcome} run_id=${options.runId} tool_call_id=${detail.toolCallId ?? '-'} source=${options.identity.channelId} destination=${/^C[A-Z0-9]+$/.test(target) ? target : '-'} requester=${options.identity.userId}${detail.reason ? ` reason=${detail.reason}` : ''}${detail.ts ? ` ts=${detail.ts}` : ''}`,
     );
+  /** The channels a name may mean; undefined when the search finds none or fails. */
+  const destinations = async (name: string) => {
+    const query = name.trim().replace(/^#/, '');
+    // Whatever the search meets, the requester can still pick the channel with #.
+    const channels = await (async () => options.search?.(normalizeSlackQuery(query)))().catch(
+      () => undefined,
+    );
+    if (!channels?.length) return undefined;
+    return options.client
+      .destinations({ identity: options.identity, channels })
+      .catch(() => ({ outcome: 'refused' as const, code: 'temporarily_unavailable' }));
+  };
   const settled = (row: CrossPostRow) => {
     const where = `<#${row.target_channel}>`;
     switch (row.outcome) {
@@ -143,12 +176,14 @@ export function slackCrossPostTool(options: CrossPostOptions) {
   };
   return createTool({
     id: CROSS_POST_TOOL,
-    description: `Post a short, self-contained summary as a new message in another public channel of this workspace, when the requester asks for it (for example to tell another team about an issue found here). The destination must be a channel reference (<#C…>) the requester picked with Slack's #channel autocomplete in their message or that appears elsewhere in this thread. For a bare channel name, ask the requester to pick the channel with # instead of guessing. Write the text for readers who did not see this thread, in Slack mrkdwn, at most about 1,800 characters; mentions of people or groups are posted as plain text and notify no one. An attribution line with the requester and a link to this thread is added. The requester sees the exact message on a card and must press ${POST}; you can't post it yourself. One channel per call. Private channels, direct messages and channels shared with other organizations are refused.`,
+    description: `Post a short, self-contained summary as a new message in another public channel of this workspace, when the requester asks for it (for example to tell another team about an issue found here). The destination is a channel reference (<#C…>) the requester picked with Slack's #channel autocomplete in their message or that appears elsewhere in this thread. When the request only names the channel in words, pass those words: the tool posts nothing and returns matching channels for the requester to choose from, or asks for a reference. Never choose or guess the channel yourself. Write the text for readers who did not see this thread, in Slack mrkdwn, at most about 1,800 characters; mentions of people or groups are posted as plain text and notify no one. An attribution line with the requester and a link to this thread is added. The requester sees the exact message on a card and must press ${POST}; you can't post it yourself. One channel per call. Private channels, direct messages and channels shared with other organizations are refused.`,
     inputSchema: z.object({
       channel: z
         .string()
         .max(200)
-        .describe('The destination channel reference from the thread, e.g. <#C0123456789>'),
+        .describe(
+          'The destination channel reference from the thread, e.g. <#C0123456789>, or without one the words the requester used for the channel’s name',
+        ),
       text: z.string().max(4000).describe('The complete summary to post, standing on its own'),
     }),
     ...confirmationSchemas,
@@ -168,6 +203,18 @@ export function slackCrossPostTool(options: CrossPostOptions) {
           return { error: refusal('cross_post_disabled') };
         }
         if (!target) {
+          const found = await destinations(value.channel);
+          if (found?.outcome === 'refused') {
+            audit('refused', target, { reason: found.code, toolCallId });
+            return { error: refusal(found.code) };
+          }
+          if (found?.channels.length) {
+            audit('suggested', target, { toolCallId });
+            return {
+              candidates: candidates(found.channels),
+              tell: `Nothing is posted yet. Ask the requester with one ask_user question which channel they mean, also when there is only one candidate: name every candidate in the question as its reference (<#C…>) and use exactly the labels as the options. Then call ${CROSS_POST_TOOL} again with the reference of the channel they chose. If none is right, ask them to pick the channel with Slack’s #channel autocomplete.`,
+            };
+          }
           audit('refused', target, { reason: 'channel_not_in_thread', toolCallId });
           return {
             error:

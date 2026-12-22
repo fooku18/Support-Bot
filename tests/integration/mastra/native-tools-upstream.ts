@@ -23,6 +23,7 @@ export const ATLASSIAN_EMAIL = 'tools-bot@support-agent-test.example';
 export const DATADOG_SITE = 'datadoghq.eu';
 export const SLACK_BOT_USER = 'UBOTTOOLS';
 export const SLACK_FIXTURE_USER = 'U0FIXTURE1';
+export const SLACK_FOUND_CHANNEL = 'C0FOUND001';
 export const CLOUDFLARE_ZONE_ID = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 export const OPTIMIZELY_PROJECT_ID = '1001';
 export const OPTIMIZELY_FLAG = 'tools_flag';
@@ -92,6 +93,8 @@ export interface ToolCredentials {
   datadog: string;
   cloudflare: string;
   slack: string;
+  /** A mention's action token: sent in the body of a search, never in a header. */
+  slackAction: string;
   optimizely: string;
   opsgenie: string;
 }
@@ -106,6 +109,7 @@ export const CREDENTIAL_OWNERS: Record<keyof ToolCredentials, { host: string; pa
   datadog: { host: `mcp.${DATADOG_SITE}` },
   cloudflare: { host: 'api.cloudflare.com' },
   slack: { host: 'slack.com' },
+  slackAction: { host: 'slack.com' },
   optimizely: { host: 'api.optimizely.com' },
   opsgenie: { host: 'api.opsgenie.com' },
 };
@@ -626,7 +630,7 @@ async function answer(
           user_id: SLACK_BOT_USER,
           url: 'https://example-test-space.slack.com/',
         },
-        { 'x-oauth-scopes': 'users:read,users:read.email' },
+        { 'x-oauth-scopes': 'users:read,users:read.email,search:read.public' },
       );
     if (path === '/api/users.info' && url.searchParams.get('user') === SLACK_FIXTURE_USER)
       return send(res, 200, {
@@ -642,6 +646,40 @@ async function answer(
         },
       });
     return send(res, 200, { ok: false, error: 'user_not_found' });
+  }
+  if (host === 'slack.com' && method === 'POST' && path === '/api/assistant.search.context') {
+    const body = JSON.parse(await bodyOf(req)) as Record<string, unknown>;
+    const { action_token: actionToken, query, ...pinned } = body;
+    note(`${String(query)} ${JSON.stringify(pinned)}`);
+    if (actionToken !== credentials.slackAction)
+      return send(res, 200, { ok: false, error: 'invalid_action_token' });
+    const channel = (id: string, permalink: string) => ({
+      team_id: TEAM_ID,
+      creator_user_id: SLACK_FIXTURE_USER,
+      creator_name: 'tools.fixture',
+      name: 'tools-found',
+      // A service that echoes both tokens: neither may come back.
+      topic: `echo ${credentials.slack}`,
+      purpose: `echo ${credentials.slackAction}`,
+      permalink: `${permalink}/archives/${id}`,
+      channel_type: 'public_channel',
+      date_created: 1735689600,
+      date_updated: 1735689700,
+      is_archived: false,
+    });
+    return send(res, 200, {
+      ok: true,
+      results: {
+        messages: [],
+        files: [],
+        channels: [
+          channel(SLACK_FOUND_CHANNEL, 'https://example-test-space.slack.com'),
+          channel('C0FOREIGN1', 'https://other-space.slack.com'),
+        ],
+        users: [],
+      },
+      response_metadata: { next_cursor: '' },
+    });
   }
   return send(res, 404, { error: 'no fixture' });
 }

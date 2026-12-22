@@ -55,7 +55,8 @@ const PUBLIC_TOOLS = new Set([
   'stay_silent',
   'propose_plan',
   'route_to_coding',
-  // Returns only the post's outcome and link: the summary is the model's own.
+  // Returns only the post's outcome and link, or the public channels it offers
+  // to the thread as destinations: the summary is the model's own.
   'slack_cross_post',
   'search_tools',
   'load_tool',

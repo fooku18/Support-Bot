@@ -5,7 +5,8 @@
  * internal cursor loop up to three pages, error classes including the
  * rejected action token, the text cap, the permalink host filter and the
  * output bound. Hit content: blocks and attachments flattened into
- * the text, empty hits flagged and counted. No network: an injected fetch.
+ * the text, empty hits flagged and counted. Channel search: the pinned body,
+ * and channel IDs taken from trusted permalinks only. No network: an injected fetch.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -26,6 +27,7 @@ import {
   BOT_USER,
   SLACK_TEAM,
   fakeSlack,
+  foundChannel,
   searchHit,
 } from './helpers/slack-api.js';
 
@@ -423,6 +425,119 @@ const EMPTY_HIT = {
   is_author_bot: true,
   blocks: [{ type: 'divider' }, { type: 'actions', elements: [{ type: 'button' }] }],
 };
+
+describe('Slack channel search', () => {
+  it('takes a bounded query and nothing else', () => {
+    expect(validateSlackRequest('searchChannels', { query: ' incident updates ' })).toEqual({
+      query: 'incident updates',
+    });
+    for (const bad of [
+      {},
+      { query: ' ' },
+      { query: 'x'.repeat(SLACK_SEARCH_MAX_QUERY_CHARS + 1) },
+      { query: 'a\nb' },
+      { query: 'incident', page: 1 },
+      { query: 'incident', channel_types: ['private_channel'] },
+      { query: 'incident', action_token: 'x' },
+    ])
+      expect(() => validateSlackRequest('searchChannels', bad)).toThrow(SlackRequestError);
+  });
+
+  it('sends one pinned request for public channels and returns their IDs only', async () => {
+    const { provider, api } = await searchProvider({
+      channels: [
+        foundChannel('C0FOUND001'),
+        foundChannel('C0FOUND002'),
+        foundChannel('C0FOUND001'),
+      ],
+    });
+    const result = await provider.searchChannels(
+      { query: 'incident updates' },
+      ACTION_TOKEN,
+      BOUNDS,
+    );
+    expect(result).toMatchObject({ status: 'completed', pages: 1, resultCount: 2 });
+    expect(result.output).toBe('{"channels":["C0FOUND001","C0FOUND002"]}');
+    expect(searches(api).map((request) => request.body)).toEqual([
+      {
+        query: 'incident updates',
+        action_token: ACTION_TOKEN,
+        channel_types: ['public_channel'],
+        content_types: ['channels'],
+        limit: 10,
+      },
+    ]);
+  });
+
+  it('takes an ID only from a permalink on the workspace host that names a public channel', async () => {
+    const { provider } = await searchProvider({
+      channels: [
+        foundChannel('C0FOUND001', { permalink: undefined, id: 'C0FOUND001' }),
+        foundChannel('C0FOUND002', { permalink: 'https://slack.com/archives/C0FOUND002' }),
+        foundChannel('C0FOUND003', {
+          permalink: 'https://other-team.slack.com/archives/C0FOUND003',
+        }),
+        foundChannel('C0FOUND004', {
+          permalink: 'http://example-test-space.slack.com/archives/C0FOUND004',
+        }),
+        foundChannel('G0FOUND005'),
+        foundChannel('C0FOUND006', {
+          permalink: 'https://example-test-space.slack.com/team/archives/C0FOUND006',
+        }),
+        null,
+        'C0FOUND007',
+        foundChannel('C0FOUND008'),
+      ],
+    });
+    const result = await provider.searchChannels({ query: 'x' }, ACTION_TOKEN, BOUNDS);
+    expect(result.output).toBe('{"channels":["C0FOUND008"]}');
+  });
+
+  it('searches no channels while the workspace host is unknown; message search still runs', async () => {
+    const { provider, api } = await searchProvider({
+      workspaceUrl: null,
+      channels: [
+        foundChannel('C0FOUND001', {
+          permalink: 'https://other-team.slack.com/archives/C0FOUND001',
+        }),
+      ],
+    });
+    expect(provider.state.ready).toBe(true);
+    const result = await provider.searchChannels({ query: 'x' }, ACTION_TOKEN, BOUNDS);
+    expect(result).toMatchObject({ status: 'not_run', refused: 'workspace host unknown' });
+    expect(searches(api)).toHaveLength(0);
+    expect((await provider.search({ query: 'x' }, ACTION_TOKEN, BOUNDS)).status).toBe('completed');
+    expect(searches(api)).toHaveLength(1);
+  });
+
+  it('returns at most ten channels, and none for an empty result', async () => {
+    const many = await searchProvider({
+      channels: Array.from({ length: 12 }, (_, i) => foundChannel(`C0FOUND${100 + i}`)),
+    });
+    const found = await many.provider.searchChannels({ query: 'x' }, ACTION_TOKEN, BOUNDS);
+    expect(JSON.parse(found.output).channels).toHaveLength(10);
+    const none = await searchProvider();
+    expect((await none.provider.searchChannels({ query: 'x' }, ACTION_TOKEN, BOUNDS)).output).toBe(
+      '{"channels":[]}',
+    );
+  });
+
+  it('fails a malformed answer, a rejected token and a missing scope without a retry', async () => {
+    for (const [options, errorCategory, requests] of [
+      [{ rawSearchBody: '{"ok":true,"results":{"messages":[]}}' }, 'invalid_shape', 1],
+      [{ rawSearchBody: '{"ok":true}' }, 'invalid_shape', 1],
+      [{ searchError: { error: 'invalid_action_token' } }, 'action_token_invalid', 1],
+      [{ searchError: { status: 429 } }, 'rate_limit', 1],
+      [{ scopes: 'users:read' }, 'forbidden_scope', 0],
+    ] as const) {
+      const { provider, api } = await searchProvider(options);
+      const result = await provider.searchChannels({ query: 'x' }, ACTION_TOKEN, BOUNDS);
+      expect(result).toMatchObject({ status: 'failed', errorCategory });
+      expect(result.output).not.toContain(ACTION_TOKEN);
+      expect(searches(api)).toHaveLength(requests);
+    }
+  });
+});
 
 describe("Slack search: the assistant's own posts", () => {
   it('marks hits authored by this bot user and nothing else', async () => {

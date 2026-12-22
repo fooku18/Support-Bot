@@ -165,6 +165,10 @@ token a run got (`native search token source=request|thread`) and each
 search's outcome with the token's age (`native slack search`, with
 `age_s` and `outcome`), never the token.
 
+[Cross-posting](cross-post.md#name-the-channel-in-words) uses the same search
+method, scope and token to find public channels by name. The model has no tool
+for it: the agent gets channel IDs only.
+
 ## User lookup
 
 `slack_get_user` resolves a user ID or mention, and

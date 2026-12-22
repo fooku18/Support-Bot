@@ -1275,6 +1275,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
       (current.channel.crossPost || 'answer' in input)
         ? options.crossPosts
         : undefined;
+    const searchChannels = binding?.searchChannels;
     // `mcp_call` where an expensive call can be approved: a person's own
     // request. Every other run keeps the plain refusal. It suspends, so it is a
     // direct tool; the searchable one gives way to it.
@@ -1493,6 +1494,16 @@ export function createNativeAgentService(options: NativeAgentOptions) {
                     r.accepted.teamId,
                     r.accepted.channelId,
                   ).channel.crossPost,
+                ...(searchChannels
+                  ? {
+                      search: async (query: string) => {
+                        await guard('slack');
+                        const found = await searchChannels(query);
+                        await guard('slack');
+                        return found;
+                      },
+                    }
+                  : {}),
                 ...clicked,
                 log: (line) => options.log.info(line),
               }),

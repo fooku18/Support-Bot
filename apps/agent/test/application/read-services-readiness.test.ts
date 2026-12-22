@@ -374,4 +374,40 @@ describe('Slack message search binding', () => {
     );
     expect(runtime.searches).toHaveLength(0);
   });
+
+  it('finds channel IDs with the run action token and reports the outcome', async () => {
+    const outcomes: string[] = [];
+    const run = { actionToken: ACTION_TOKEN, searched: (o: string) => void outcomes.push(o) };
+    const runtime = await slackRuntime(true, {
+      status: 'completed',
+      output: '{"channels":["C0FOUND001","C0FOUND002"]}',
+    });
+    const binding = await bind(['slack'], runtime.url, run);
+    expect(await binding.searchChannels!('incident updates')).toEqual(['C0FOUND001', 'C0FOUND002']);
+    expect(runtime.searches).toHaveLength(1);
+    expect(runtime.searches[0]).toMatchObject({
+      operation: 'searchChannels',
+      arguments: { query: 'incident updates' },
+      actionToken: ACTION_TOKEN,
+      instanceId: SLACK_ID,
+      teamId: TEAM,
+    });
+    const rejected = await slackRuntime(true, {
+      status: 'failed',
+      errorCategory: 'action_token_invalid',
+      output: 'channel search: action_token_invalid: expired',
+    });
+    const expired = await bind(['slack'], rejected.url, run);
+    expect(await expired.searchChannels!('incident')).toEqual([]);
+    expect(outcomes).toEqual(['completed', 'action_token_invalid']);
+  });
+
+  it('has no channel search without a Slack instance, an action token or the search scope', async () => {
+    const run = { actionToken: ACTION_TOKEN, searched() {} };
+    const runtime = await slackRuntime(true);
+    expect((await bind([], runtime.url, run)).searchChannels).toBeUndefined();
+    expect((await bind(['slack'], runtime.url)).searchChannels).toBeUndefined();
+    const unscoped = await slackRuntime(false);
+    expect((await bind(['slack'], unscoped.url, run)).searchChannels).toBeUndefined();
+  });
 });

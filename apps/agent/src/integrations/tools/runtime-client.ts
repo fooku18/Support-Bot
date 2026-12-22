@@ -150,7 +150,7 @@ export interface CloudflareTransportRequest extends InstanceRef {
   maxOutputBytes: number;
 }
 
-/** Slack user lookup or message search dispatched to the credential-owning tool runtime. */
+/** Slack user lookup, message or channel search dispatched to the credential-owning tool runtime. */
 export interface SlackTransportRequest extends InstanceRef {
   operation: SlackOperation;
   /** The validated tool arguments (the runtime validates them again). */
@@ -159,7 +159,7 @@ export interface SlackTransportRequest extends InstanceRef {
   binding: SlackBinding;
   timeoutMs: number;
   maxOutputBytes: number;
-  /** Message search only: the triggering mention's action token (never journaled). */
+  /** Searches only: the triggering mention's action token (never journaled). */
   actionToken?: string;
 }
 

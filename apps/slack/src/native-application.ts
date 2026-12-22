@@ -26,6 +26,8 @@ import {
   checkDestination,
   checkFullMember,
   checkSource,
+  CROSS_POST_FOUND,
+  CROSS_POST_OFFERED,
   CrossPostRefused,
   frozenPayloadValid,
   prepareCrossPost,
@@ -595,13 +597,14 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return { ...(identity as CrossPostIdentity), authorBotId: null };
   }
   /**
-   * Every check a cross-post repeats before its card and before its post:
-   * the workspace's cross-posting switch (for this enabled channel), the requester's own request in a thread of the
+   * Every check a cross-post repeats before it offers destinations, before
+   * its card and before its post: the workspace's cross-posting switch (for
+   * this enabled channel), the requester's own request in a thread of the
    * source channel, the source (public, workspace-local, the bot in it), the
-   * requester as a full workspace member and the destination. Any failure
-   * is a refusal: nothing has been posted yet.
+   * requester as a full workspace member and, through `destination`, each
+   * destination. Any failure is a refusal: nothing has been posted yet.
    */
-  async function crossPostChecks(identity: CrossPostIdentity, target: string) {
+  async function crossPostChecks(identity: CrossPostIdentity) {
     if (!installations.crossPosts(identity.teamId, identity.channelId))
       throw new CrossPostRefused('cross_post_disabled');
     let installation: Installation;
@@ -619,7 +622,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     await checkFullMember(installation.slack, identity.teamId, identity.userId);
     return {
       installation,
-      destination: () => checkDestination(installation.slack, identity.channelId, target),
+      destination: (target: string) =>
+        checkDestination(installation.slack, identity.channelId, target),
     };
   }
   const refusal = (error: unknown, fallback?: CrossPostRefusal) => {
@@ -630,19 +634,52 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
     throw error;
   };
+  /**
+   * The first found channels a cross-post may go to, with their current names:
+   * the shared checks once, then each destination's own. A channel that fails
+   * its check is left out without naming it.
+   */
+  async function crossPostDestinations(body: Record<string, unknown>) {
+    const { channels } = body;
+    if (
+      !Array.isArray(channels) ||
+      channels.length > CROSS_POST_FOUND ||
+      !channels.every((id): id is string => typeof id === 'string')
+    )
+      throw new Error('cross-post request refused');
+    try {
+      const identity = crossPostIdentity(body.identity);
+      const { installation, destination } = await crossPostChecks(identity);
+      const allowed: Array<{ id: string; name: string }> = [];
+      for (const id of new Set(channels)) {
+        if (allowed.length === CROSS_POST_OFFERED) break;
+        try {
+          const name = await destination(id);
+          if (name) allowed.push({ id, name });
+        } catch (error) {
+          if (!(error instanceof CrossPostRefused)) throw error;
+        }
+      }
+      if (!sameInstallation(resolve(identity), installation))
+        throw new Error('installation replaced');
+      return { outcome: 'checked' as const, channels: allowed };
+    } catch (error) {
+      return { outcome: 'refused' as const, code: refusal(error, 'temporarily_unavailable') };
+    }
+  }
   async function crossPostPrepare(body: Record<string, unknown>) {
     const { target, text } = body;
     if (typeof target !== 'string' || typeof text !== 'string' || text.length > 20000)
       throw new Error('cross-post request refused');
     try {
       const identity = crossPostIdentity(body.identity);
-      const { installation, destination } = await crossPostChecks(identity, target);
+      const { installation, destination } = await crossPostChecks(identity);
       // Only a channel the thread names: no channel list is read.
       if (
         !(await threadNamesChannel(installation.slack, identity.channelId, identity.rootTs, target))
       )
         throw new CrossPostRefused('channel_not_in_thread');
-      await destination();
+      await destination(target);
       const prepared = await prepareCrossPost(installation.slack, {
         source: identity.channelId,
         rootTs: identity.rootTs,
@@ -674,8 +711,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     let installation: Installation;
     try {
       const identity = crossPostIdentity(body.identity);
-      const checked = await crossPostChecks(identity, target);
-      await checked.destination();
+      const checked = await crossPostChecks(identity);
+      await checked.destination(target);
       // Exactly the frozen text of the card, its footer naming this requester.
       if (
         !frozenPayloadValid({
@@ -1036,6 +1073,8 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           text: body.text,
           deliveryId: body.deliveryId,
         });
+      } else if (req.url === '/native-cross-post/destinations') {
+        result = await crossPostDestinations(body);
       } else if (req.url === '/native-cross-post/prepare') {
         result = await crossPostPrepare(body);
       } else if (req.url === '/native-cross-post/send') {

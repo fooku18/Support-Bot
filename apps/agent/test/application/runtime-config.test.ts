@@ -11,6 +11,7 @@ import { maintenanceConnection } from '../../src/bootstrap/maintenance.js';
 import { AuthorityDenied, CoordinatorError } from '../../src/application/errors.js';
 import {
   adapterAuthority,
+  adapterCrossPosts,
   adapterForkRoot,
   holdExecutionLease,
   nativeAdapterCall,
@@ -184,6 +185,18 @@ it('refuses a fork root Slack shows as another message, and keeps any other fail
       { identity, destinationRootTs: '1792940001.000001', forkId: 'a'.repeat(32) },
     ],
   ]);
+});
+
+it('passes the found channels of a cross-post to the adapter and returns its answer', async () => {
+  const calls: unknown[][] = [];
+  const answer = { outcome: 'checked', channels: [{ id: 'C0FOUND001', name: 'incidents' }] };
+  const client = adapterCrossPosts(async (route, body) => {
+    calls.push([route, body]);
+    return answer;
+  });
+  const value = { identity: { userId: 'U1' } as never, channels: ['C0FOUND001', 'C0FOUND002'] };
+  expect(await client.destinations(value)).toEqual(answer);
+  expect(calls).toEqual([['/native-cross-post/destinations', value]]);
 });
 
 it('marks an adapter call that surely did not reach the adapter, and only that', async () => {

@@ -4,7 +4,7 @@
  * readiness probe (`auth.test`: workspace, bot user, granted scopes and
  * whether `search:read.public` is among them) and the
  * endpoint/workspace/credential binding. Readiness exposes only categories,
- * IDs, scope names and a fingerprint, never the token. A message search
+ * IDs, scope names and a fingerprint, never the token. A search
  * carries the triggering mention's `action_token` per call; the provider
  * never stores it.
  */
@@ -19,9 +19,11 @@ import {
   SLACK_USERS_SCOPE,
   SLACK_USER_ID,
   SlackRequestError,
+  normalizeSlackChannelSearch,
   normalizeSlackSearchResult,
   normalizeSlackUserResult,
   sendSlackRequest,
+  slackChannelSearchBody,
   slackCredentialFingerprint,
   slackFailure,
   slackSearchBody,
@@ -210,7 +212,7 @@ export class SlackApiProvider {
 
   /** One lookup with the arguments re-validated here. */
   async call(
-    operation: Exclude<SlackOperation, 'searchMessages'>,
+    operation: Exclude<SlackOperation, 'searchMessages' | 'searchChannels'>,
     input: unknown,
     bounds: { timeoutMs: number; maxOutputBytes: number; signal?: AbortSignal },
   ): Promise<SlackCallResult> {
@@ -278,7 +280,7 @@ export class SlackApiProvider {
       const reason = err instanceof SlackRequestError ? err.message : 'invalid request';
       return { status: 'not_run', output: reason, refused: reason };
     }
-    if (!('query' in validated))
+    if (!('page' in validated))
       return { status: 'not_run', output: 'invalid request', refused: 'invalid request' };
     const deadline = this.now() + bounds.timeoutMs;
     let cursor: string | null = null;
@@ -332,6 +334,59 @@ export class SlackApiProvider {
       resultCount: shaped.result.messages.length,
       emptyHits: shaped.result.messages.filter((message) => message.contentUnavailable === true)
         .length,
+    };
+  }
+
+  /**
+   * One search for public channels by the words of a name, with the same
+   * token pair as a message search. The output holds channel IDs only. They
+   * come from permalinks, so without the workspace's host nothing is sent.
+   */
+  async searchChannels(
+    input: unknown,
+    actionToken: string,
+    bounds: { timeoutMs: number; signal?: AbortSignal },
+  ): Promise<SlackCallResult> {
+    if (!this.state.ready)
+      return { status: 'not_run', output: 'Slack is not ready', refused: 'not ready' };
+    if (!this.state.searchScope) return slackFailure('searchChannels', 'forbidden_scope');
+    const { workspaceHost } = this;
+    if (workspaceHost === null)
+      return {
+        status: 'not_run',
+        output: 'the Slack workspace host is unknown',
+        refused: 'workspace host unknown',
+      };
+    let validated;
+    try {
+      validated = validateSlackRequest('searchChannels', input);
+    } catch (err) {
+      const reason = err instanceof SlackRequestError ? err.message : 'invalid request';
+      return { status: 'not_run', output: reason, refused: reason };
+    }
+    if (!('query' in validated))
+      return { status: 'not_run', output: 'invalid request', refused: 'invalid request' };
+    const http = await sendSlackRequest(
+      'assistant.search.context',
+      { verb: 'POST', body: slackChannelSearchBody(validated.query, actionToken) },
+      this.token,
+      { timeoutMs: bounds.timeoutMs, signal: bounds.signal, fetchImpl: this.fetchImpl },
+    );
+    if (http.errorCategory) {
+      // A rejected bot token or a lost scope turns readiness stale at once.
+      if (http.errorCategory === 'invalid_auth' || http.errorCategory === 'forbidden_scope')
+        this.checkedAtMs = 0;
+      return slackFailure('searchChannels', http.errorCategory, { pages: 1 });
+    }
+    const channels = normalizeSlackChannelSearch(http, workspaceHost);
+    if (channels === null) return slackFailure('searchChannels', 'invalid_shape', { pages: 1 });
+    const output = JSON.stringify({ channels });
+    return {
+      status: 'completed',
+      output,
+      bytes: Buffer.byteLength(output),
+      pages: 1,
+      resultCount: channels.length,
     };
   }
 }

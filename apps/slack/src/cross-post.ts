@@ -22,6 +22,9 @@ import { withoutBroadcasts } from './webhook-post.js';
 export const CROSS_POST_TYPE = 'support_agent_cross_post';
 /** The longest outgoing text, footer included. Longer text is refused, never cut. */
 export const CROSS_POST_MAX_CHARS = 2000;
+/** The found channels one request may check, and the allowed ones it returns. */
+export const CROSS_POST_FOUND = 10;
+export const CROSS_POST_OFFERED = 3;
 /** The scope that lets the app post in a public channel it has not joined. */
 export const CHAT_WRITE_PUBLIC = 'chat:write.public';
 const CHANNEL_ID = /^C[A-Z0-9]{2,}$/;
@@ -61,6 +64,7 @@ export class CrossPostRefused extends Error {
 }
 
 interface ChannelFlags {
+  name?: string;
   is_channel?: boolean;
   is_group?: boolean;
   is_im?: boolean;
@@ -122,13 +126,14 @@ export async function checkSource(slack: SlackDeps, channel: string): Promise<vo
  * not `#general`, not the source. The bot need not be a member, but without
  * `chat:write.public` it must be: Slack names the token's scopes on the
  * response, when it does. Posting restrictions `conversations.info` does not
- * report are caught at the send (`restricted_action*`).
+ * report are caught at the send (`restricted_action*`). Returns the
+ * channel's current name.
  */
 export async function checkDestination(
   slack: SlackDeps,
   source: string,
   target: string,
-): Promise<void> {
+): Promise<string | undefined> {
   if (!CHANNEL_ID.test(target)) throw new CrossPostRefused('channel_unavailable');
   if (target === source) throw new CrossPostRefused('same_channel');
   const info = await channelInfo(slack, target);
@@ -150,6 +155,7 @@ export async function checkDestination(
     !info.scopes.includes(CHAT_WRITE_PUBLIC)
   )
     throw new CrossPostRefused('missing_scope');
+  return channel.name;
 }
 
 /**
