@@ -53,12 +53,15 @@ type privateRegistry struct {
 	location  string
 	manifest  func(w http.ResponseWriter, r *http.Request) bool
 	layer     []byte
+	crowd     int
+	arrived   *sync.Cond
 }
 
 func (g *privateRegistry) digest() string { return fmt.Sprintf("sha256:%x", sha256.Sum256(g.layer)) }
 
 func newRegistry(t *testing.T) *privateRegistry {
 	g := &privateRegistry{internet: newInternet(t), password: "pull-password-0123", valid: map[string]bool{}, life: 300, layer: bytes.Repeat([]byte("layer "), 50_000)}
+	g.arrived = sync.NewCond(&g.mu)
 	g.challenge = `Bearer realm="` + realm + `",service="container_registry",scope="repository:x:pull"`
 	g.location = "https://" + storage + "/blobs/a?" + sign
 	g.Point(images, registryAt)
@@ -88,6 +91,11 @@ func (g *privateRegistry) record(h http.HandlerFunc) http.HandlerFunc {
 func (g *privateRegistry) registry(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Set-Cookie", "session=cookie-0123")
 	if !g.valid[r.Header.Get("Authorization")] {
+		g.crowd--
+		g.arrived.Broadcast()
+		for g.crowd > 0 {
+			g.arrived.Wait()
+		}
 		w.Header().Set("WWW-Authenticate", g.challenge)
 		http.Error(w, "upstream-text-0123", http.StatusUnauthorized)
 		return
@@ -406,7 +414,7 @@ func TestTokensAreUsedAgain(t *testing.T) {
 	}
 	g.set(func() { clear(g.valid) })
 	pull(200)
-	g.set(func() { clear(g.valid); g.life = "soon" })
+	g.set(func() { clear(g.valid); g.life, g.crowd = "soon", 5 })
 	var all sync.WaitGroup
 	for range 5 {
 		all.Go(func() { pull(200) })
