@@ -315,11 +315,16 @@ func TestCommentsAreNotShortened(t *testing.T) {
 	for i, n := range long {
 		comments = append(comments, json.RawMessage(fmt.Sprintf(`{"id":"%d","body":%s}`, i, paragraph(strings.Repeat("x", n)))))
 	}
-	desk, _ := connect(t, fakehost.Answers{jira + "issue/ABC-1/comment": func(w http.ResponseWriter, r *http.Request) {
+	desk, _ := connect(t, fakehost.Answers{jira + "issue/ABC-2": `{"key":"ABC-2","fields":{"description":` + paragraph(strings.Repeat("x", 60_000)) + `}}`, jira + "issue/ABC-1/comment": func(w http.ResponseWriter, r *http.Request) {
 		var from int
 		fmt.Sscan(r.URL.Query().Get("startAt"), &from)
 		json.NewEncoder(w).Encode(map[string]any{"total": len(comments), "comments": comments[from:]})
 	}}, both)
+	var issue struct{ URL, Description string }
+	desk.Read("getJiraIssue", `{"issueKey":"ABC-2"}`, &issue)
+	if text, marked := strings.CutSuffix(issue.Description, " […truncated]"); !marked || len(text) < 40_000 || issue.URL == "" {
+		t.Errorf("a description of 60,000 characters arrives with %d, marked: %v", len(text), marked)
+	}
 	var sizes []int
 	for from := 0; ; {
 		var part struct {
