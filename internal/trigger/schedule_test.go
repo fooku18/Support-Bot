@@ -243,6 +243,25 @@ func TestAChangeThatIsNotPossibleIsNotAsked(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatTheQuestionShowsIsChanged(t *testing.T) {
+	spec.Covers(t, "SCH-5", "SCH-7")
+	h := house.New(t)
+	one := scheduled(h, "Alerts", "List them.", "0 9 * * *")
+	root := h.Mention(rig.Colleague, "", manage(map[string]any{"action": "edit", "id": one.ID, "name": "Alerts", "instructions": "List them.", "cron": "0 10 * * *"}))
+	asked := h.Posted(root, "New times: `0 10 * * *` (UTC)")
+	if house.Has(asked.Plain(), "New instructions") || house.Has(asked.Plain(), "New name") {
+		t.Fatalf("the question shows what stays the same: %s", asked.Plain())
+	}
+	name, instructions := "All alerts", "List all of them."
+	_, err := h.Settings.EditTrigger(t.Context(), settings.SlackMember(fakeslack.TeamID, rig.Requester), fakeslack.TeamID, rig.Channel, one.ID, settings.TriggerEdit{Name: &name, Instructions: &instructions})
+	h.Must(err)
+	press(h, rig.Colleague, asked, "Apply")
+	h.Posted(root, "STUB_TOOL_RESULT")
+	if now := schedules(h)[0]; now.Cron != "0 10 * * *" || now.Name != name || now.Instructions != instructions || now.Creator != rig.Requester {
+		t.Errorf("a change of the times also changes what somebody else wrote meanwhile: %+v", now)
+	}
+}
+
 func TestWhoMayChangeSchedules(t *testing.T) {
 	spec.Covers(t, "SCH-6")
 	h := house.New(t)

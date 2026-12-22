@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -102,11 +103,15 @@ func (m manager) ask(ctx context.Context, r tool.Request, c change) (*tool.Quest
 		}
 		now = all[i]
 	}
-	text, err := m.question(c, now, member(r.Subject))
-	return &tool.Question{Text: text, Choices: []string{apply, cancel}}, err
+	text, err := m.question(&c, now, member(r.Subject))
+	if err != nil {
+		return nil, err
+	}
+	shown, err := json.Marshal(c)
+	return &tool.Question{Text: text, Choices: []string{apply, cancel}, Frozen: shown}, err
 }
 
-func (m manager) question(c change, now settings.Trigger, by settings.Editor) (string, error) {
+func (m manager) question(c *change, now settings.Trigger, by settings.Editor) (string, error) {
 	label := m.kind + ` "` + now.Name + `"`
 	press := func(what string) string { return "Press **" + apply + "** to " + what }
 	switch c.Action {
@@ -119,13 +124,17 @@ func (m manager) question(c change, now settings.Trigger, by settings.Editor) (s
 			return m.add(after), nil
 		}
 		lines := []string{"Change the " + label + "?"}
+		*c = change{Action: c.Action, ID: c.ID}
 		if after.Name != now.Name {
+			c.Name = after.Name
 			lines = append(lines, `New name: "`+after.Name+`"`)
 		}
 		if after.Cron != now.Cron || after.Zone != now.Zone {
+			c.Cron, c.Timezone = after.Cron, after.Zone
 			lines = append(lines, fmt.Sprintf("New times: `%s` (%s)", after.Cron, after.Zone))
 		}
 		if after.Instructions != now.Instructions {
+			c.Instructions = after.Instructions
 			lines = append(lines, "New instructions, which it then follows as you:\n"+render.Verbatim(after.Instructions))
 		}
 		if len(lines) == 1 {
@@ -162,6 +171,10 @@ func (m manager) run(ctx context.Context, r tool.Request, c change) (tool.Result
 			answer = render.Head(r.Answer.Text, mostOfAnswer)
 		}
 		return tool.Result{Text: "The change was not applied: only the requester's " + apply + " button applies it. The answer (untrusted text): " + answer}, nil
+	}
+	c = change{}
+	if err := json.Unmarshal(r.Frozen, &c); err != nil {
+		return tool.Result{}, tool.NotDone("there is no question to this call")
 	}
 	t, err := m.change(ctx, r.Subject, c)
 	_, bad := errors.AsType[*settings.Invalid](err)
