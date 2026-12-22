@@ -3428,12 +3428,18 @@ describe('thread replies decided by the agent model', () => {
       );
     responses.set('/agents/decide-reply', () => Response.json({ verdict: 'silent' }));
     await send('will mute this for 4 hours', { type: 'message' });
+    await send('', {
+      type: 'message',
+      subtype: 'file_share',
+      files: [{ id: 'F1', name: 'image.png', mimetype: 'image/png', size: 10 }],
+    });
     responses.set('/agents/decide-reply', () =>
       Response.json({ error: 'reply_decider_unavailable' }, { status: 503 }),
     );
     await send('checkout is down', { type: 'message' });
     expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
     expect(lines).toEqual([
+      expect.stringContaining('new thread skipped reason=decider channel=C1'),
       expect.stringContaining('new thread skipped reason=decider channel=C1'),
       expect.stringContaining('new thread decider unavailable; new thread skipped'),
     ]);
@@ -3442,6 +3448,7 @@ describe('thread replies decided by the agent model', () => {
         thread: 'will mute this for 4 hours',
         newIn: { teamId: 'T1', channelId: 'C1' },
       },
+      { thread: 'Attached files: 1', newIn: { teamId: 'T1', channelId: 'C1' } },
       { thread: 'checkout is down', newIn: { teamId: 'T1', channelId: 'C1' } },
     ]);
     expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);

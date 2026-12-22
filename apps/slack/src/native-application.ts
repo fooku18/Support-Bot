@@ -518,12 +518,10 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     }
     return response.json();
   };
-  const decideReplyByModel = createModelReplyDecider(env, (thread) =>
-    transport('/agents/decide-reply', { thread }),
-  );
-  const decideNewThreadByModel = createModelNewThreadDecider(env, (thread, newIn) =>
-    transport('/agents/decide-reply', { thread, newIn }),
-  );
+  const askModel = (thread: string, newIn?: { teamId: string; channelId: string }) =>
+    transport('/agents/decide-reply', { thread, newIn });
+  const decideReplyByModel = createModelReplyDecider(env, askModel);
+  const decideNewThreadByModel = createModelNewThreadDecider(env, askModel);
   const decidesReplies = Boolean(decideReply || decideReplyByModel);
   function resolve(identity: TaskIdentity) {
     buildTaskKey(identity);

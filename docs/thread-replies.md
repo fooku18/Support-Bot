@@ -79,7 +79,9 @@ refused or failed new thread stays silent; the adapter logs
 configured, such a message starts a run unless the decider answers that it
 needs none, which it should for status updates on alerts (acknowledged,
 closed, note or responder added), announcements, greetings and thanks;
-see below. Off by
+see below. With `THREAD_REPLY_MODEL` set, a chat model decides people's
+messages instead, and a failed decision starts nothing
+([below](#a-chat-model-for-peoples-messages)). Off by
 default; configure it on the
 **Settings** tab of the channel page in the admin UI, with [`!config`](channel-commands.md#configure)
 or the channel API (`PUT …/channels/<id>/replies` with `newThreads`).
