@@ -1,0 +1,206 @@
+{
+  "SBX-1": {
+    "break": "a run that may only read gets the tools that change something",
+    "file": "internal/coding/coding.go",
+    "old": "if stage == Changing || !t.Changes {",
+    "new": "if stage != Nothing || !t.Changes {"
+  },
+  "SBX-2": {
+    "break": "a cloned project moves to another branch",
+    "file": "internal/coding/projects.go",
+    "old": "if err == nil && in.Ref != \"\" && in.Ref != c.Branch {",
+    "new": "if err == nil && in.Ref != \"\" && in.Ref == c.Branch+\"?\" {"
+  },
+  "SBX-3": {
+    "break": "a write over a file that changed meanwhile replaces it",
+    "file": "internal/sandbox/daemon/files.go",
+    "old": "sum(now) != in.Sum {",
+    "new": "len(now) < 0 {"
+  },
+  "SBX-4": {
+    "break": "the file tools reach the directory of Git",
+    "file": "internal/sandbox/daemon/files.go",
+    "old": "if strings.EqualFold(part, \".git\") {",
+    "new": "if part == \".git/\" {"
+  },
+  "SBX-5": {
+    "break": "a command that failed counts as successful",
+    "file": "internal/sandbox/daemon/supervise.go",
+    "old": "v := verdict{Exit: status.ExitStatus()}",
+    "new": "v := verdict{Exit: 0}"
+  },
+  "SBX-6": {
+    "break": "processes that left the group of the command live on",
+    "file": "internal/sandbox/daemon/supervise.go",
+    "old": "setSubreaper  = 36",
+    "new": "setSubreaper  = 8"
+  },
+  "SBX-7": {
+    "break": "a check that passed runs again on the same files",
+    "file": "internal/coding/commands.go",
+    "old": "if len(past) == 1 && past[0].Passed {",
+    "new": "if len(past) > 1 && past[0].Passed {"
+  },
+  "SBX-8": {
+    "break": "the end of the run stops the processes in the background",
+    "file": "internal/sandbox/daemon/command.go",
+    "old": "return c.name == \"\" && strings.HasPrefix",
+    "new": "return strings.HasPrefix"
+  },
+  "SBX-9": {
+    "break": "the working files are searched, not the base commit",
+    "file": "internal/sandbox/daemon/repository.go",
+    "old": "\"-e\", in.Text, c.base))",
+    "new": "\"-e\", in.Text))"
+  },
+  "SBX-10": {
+    "break": "the usual address of the project does not lead to the copy",
+    "file": "internal/sandbox/daemon/repository.go",
+    "old": "\"\\tinsteadOf = %s\\n\"",
+    "new": "\"\\tpushInsteadOf = %s\\n\""
+  },
+  "SBX-11": {
+    "break": "the containers of a stack get networks of their own",
+    "file": "internal/sandbox/shim/compose.go",
+    "old": "s[\"network_mode\"] = \"host\"",
+    "new": "s[\"network_mode\"] = \"bridge\""
+  },
+  "SBX-12": {
+    "break": "the errors of the browser's console are not collected",
+    "file": "internal/sandbox/daemon/browser.go",
+    "old": "if e.Type != \"error\" {",
+    "new": "if e.Type != \"problem\" {"
+  },
+  "SBX-13": {
+    "break": "the rules come with every file",
+    "file": "internal/sandbox/daemon/rules.go",
+    "old": "c.shown[file] = true",
+    "new": "c.shown[file] = false"
+  },
+  "SBX-14": {
+    "break": "any key opens the sandbox",
+    "file": "internal/sandbox/daemon/daemon.go",
+    "old": "return bearer && subtle.ConstantTimeCompare(sum[:], d.keyHash) == 1",
+    "new": "return bearer || subtle.ConstantTimeCompare(sum[:], d.keyHash) == 1"
+  },
+  "SBX-15": {
+    "break": "a write leaves the marker in the file",
+    "file": "internal/coding/secrets.go",
+    "old": "p.secrets.known[mark]); secret != \"\" {",
+    "new": "p.secrets.known[mark]); secret == mark {"
+  },
+  "SBX-16": {
+    "break": "a long run is not stored on the way",
+    "file": "internal/coding/coding.go",
+    "old": "saveEvery   = 5 * time.Minute",
+    "new": "saveEvery   = 50 * time.Minute"
+  },
+  "SBX-17": {
+    "break": "the new sandbox has the checkouts without their changes",
+    "file": "internal/coding/life.go",
+    "old": "if c.Changes != \"\" {",
+    "new": "if c.Changes == \"none\" {"
+  },
+  "SBX-18": {
+    "break": "links out of the project are taken",
+    "file": "internal/coding/depot/check.go",
+    "old": "if len(links) == 0 {",
+    "new": "if len(links) >= 0 {"
+  },
+  "SBX-19": {
+    "break": "a file of any size is taken",
+    "file": "internal/coding/depot/check.go",
+    "old": "if n > LargestFile {",
+    "new": "if n > 64*LargestFile {"
+  },
+  "SBX-20": {
+    "break": "a call after a restart starts its command again",
+    "file": "internal/coding/commands.go",
+    "old": "if one.row.Command != start.ID {",
+    "new": "if one.row.Command != \"\" {"
+  },
+  "SBX-21": {
+    "break": "the command of a canceled run goes on",
+    "file": "internal/coding/life.go",
+    "old": "if ended != \"\" {",
+    "new": "if ended == \"none\" {"
+  },
+  "SBX-22": {
+    "break": "the loss of the sandbox is an error without a reason",
+    "file": "internal/coding/commands.go",
+    "old": "(cause); !unreachable {",
+    "new": "(cause); unreachable {"
+  },
+  "SBX-23": {
+    "break": "sandboxes nobody knows stay",
+    "file": "internal/coding/life.go",
+    "old": "if ours[name] {",
+    "new": "if ours[name] || name != \"\" {"
+  },
+  "SBX-24": {
+    "break": "nobody asks whether the channel may still read the projects",
+    "file": "internal/coding/place.go",
+    "old": "for _, h := range held {",
+    "new": "for _, h := range held[:0] {"
+  },
+  "SBX-25": {
+    "break": "an idle sandbox stays",
+    "file": "internal/coding/coding.go",
+    "old": "idleAfter   = time.Hour",
+    "new": "idleAfter   = 30 * time.Hour"
+  },
+  "SBX-26": {
+    "break": "one sandbox more than allowed is made",
+    "file": "internal/coding/life.go",
+    "old": "if count < one.Most {",
+    "new": "if count <= one.Most {"
+  },
+  "SBX-27": {
+    "break": "the output of a command is kept without a bound",
+    "file": "internal/sandbox/daemon/command.go",
+    "old": "extra > keptOutput {",
+    "new": "extra > keptOutput<<10 {"
+  },
+  "SBX-28": {
+    "break": "a coding run has the steps of any other",
+    "file": "internal/coding/coding.go",
+    "old": "run.Limits{Steps: 150,",
+    "new": "run.Limits{Steps: 25,"
+  },
+  "SBX-29": {
+    "break": "no space is kept for storing the changes",
+    "file": "internal/sandbox/daemon/daemon.go",
+    "old": "\tos.Remove(d.hidden(\"reserve\"))\n\tdefer",
+    "new": "\tos.Stat(d.hidden(\"reserve\"))\n\tdefer"
+  },
+  "SBX-30": {
+    "break": "the packages of a project reach a channel that cannot read it",
+    "file": "internal/coding/life.go",
+    "old": "err != nil || found.ID != other {",
+    "new": "err == nil && found.ID != other {"
+  },
+  "SBX-31": {
+    "break": "a sandbox may start any number of processes",
+    "file": "internal/coding/box/docker/docker.go",
+    "old": "mostPids    = 4096",
+    "new": "mostPids    = 0"
+  },
+  "SBX-32": {
+    "break": "a pod may use the runtime of the host",
+    "file": "internal/coding/box/kubernetes/template.go",
+    "old": "spec[\"runtimeClassName\"].(string); name == \"\" {",
+    "new": "spec[\"runtimeClassName\"].(string); name == \"none\" {"
+  },
+  "SBX-33": {
+    "break": "a sandbox may take hours to start",
+    "file": "internal/coding/coding.go",
+    "old": "longestBoot = 5 * time.Minute",
+    "new": "longestBoot = 500 * time.Minute"
+  },
+  "SBX-34": {
+    "break": "the server goes where a sandbox sends it",
+    "file": "internal/sandbox/client.go",
+    "old": "return http.ErrUseLastResponse }",
+    "new": "return nil }"
+  }
+}

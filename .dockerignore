@@ -27,6 +27,8 @@
 Dockerfile*
 compose*.yaml
 .dockerignore
+# Prompts are part of the program.
+!internal/**/*.md
 
 # Cross-service harnesses and fixtures are host/CI-only.
 tests/

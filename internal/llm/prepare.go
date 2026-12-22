@@ -136,22 +136,34 @@ func weigh(messages []Message) int {
 
 func limitFiles(messages []Message) error {
 	files, bytes := 0, 0
-	for i := len(messages) - 1; i >= 0; i-- {
-		for j, b := range slices.Backward(messages[i].Blocks) {
-			if (b.Kind != Image && b.Kind != Document) || strings.HasPrefix(b.MIME, "text/") {
+	each := func(required bool, over func(b *Block) error) error {
+		for i := len(messages) - 1; i >= 0; i-- {
+			m := messages[i]
+			shown := slices.ContainsFunc(m.Blocks, func(b Block) bool { return b.Kind == Result })
+			if required != (m.Run == messages[len(messages)-1].Run && !shown) {
 				continue
 			}
-			files, bytes = files+1, bytes+len(b.Data)
-			if files <= MostFiles && bytes <= MostFileBytes {
-				continue
+			for j, b := range slices.Backward(m.Blocks) {
+				if (b.Kind != Image && b.Kind != Document) || strings.HasPrefix(b.MIME, "text/") {
+					continue
+				}
+				if files, bytes = files+1, bytes+len(b.Data); files <= MostFiles && bytes <= MostFileBytes {
+					continue
+				}
+				if err := over(&m.Blocks[j]); err != nil {
+					return err
+				}
 			}
-			if messages[i].Run == messages[len(messages)-1].Run {
-				return ErrTooLong
-			}
-			messages[i].Blocks[j] = Block{Kind: Text, Text: fmt.Sprintf(fileLeftOut, cmp.Or(b.Name, "a file"))}
 		}
+		return nil
 	}
-	return nil
+	if err := each(true, func(*Block) error { return ErrTooLong }); err != nil {
+		return err
+	}
+	return each(false, func(b *Block) error {
+		*b = Block{Kind: Text, Text: fmt.Sprintf(fileLeftOut, cmp.Or(b.Name, "a file"))}
+		return nil
+	})
 }
 
 func receipt(b Block, note string) (Block, int) {

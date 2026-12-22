@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
+	"lumi/internal/coding"
 	"lumi/internal/llm"
 	"lumi/internal/pagereader"
 	"lumi/internal/redact"
@@ -23,6 +25,7 @@ type Config struct {
 	ReaderURL     string
 	ReaderKey     string
 	Listen        string
+	Sandboxes     Sandboxes
 }
 
 type variable struct {
@@ -55,6 +58,12 @@ func (c *Config) variables() []variable {
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
+		{name: "SANDBOX_IMAGE", into: &c.Sandboxes.Image},
+		{name: "SANDBOX_POD_TEMPLATE", into: &c.Sandboxes.PodTemplate},
+		{name: "SANDBOX_NETWORK", into: &c.Sandboxes.Network},
+		{name: "SANDBOX_PROXY", into: &c.Sandboxes.Proxy},
+		{name: "SANDBOX_MAX", into: &c.Sandboxes.Most, fallback: strconv.Itoa(coding.DefaultMost)},
+		{name: "DOCKER_HOST", into: &c.Sandboxes.DockerHost},
 	}
 }
 
@@ -81,6 +90,9 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	}
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
+	}
+	if err := c.Sandboxes.read(); err != nil {
+		problems = append(problems, err)
 	}
 	return c, errors.Join(problems...)
 }
