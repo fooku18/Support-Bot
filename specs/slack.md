@@ -26,7 +26,7 @@ it is posted once, is in [runs](runs.md).
 - **SLK-13** The first Markdown table that fits becomes a native table. Links, bold text, inline code and `<br>` work in its cells; a table in a code block stays as it is.
 - **SLK-14** With the tool `chart` the model puts up to two charts into an answer: line, bar, area or pie, each where its block stands.
 - **SLK-15** Notifications, and apps that cannot show blocks, get the answer as text without the footer: a chart as `[Chart: title]`, a table as a list if that is shorter.
-- **SLK-16** An answer that is too long for a message arrives as the file `answer.md`, followed by a message that says so and shows the beginning. The beginning ends at a paragraph or a line, and never inside an open code block. Later requests in the thread know the whole answer.
+- **SLK-16** An answer that is too long for a message arrives as the file `answer.md`, followed by a message that says so and shows the beginning. The beginning ends at a paragraph or a line, and never inside an open code block; a chart further down is only in the file. Later requests in the thread know the whole answer.
 - **SLK-17** A long answer arrives once, the file and the message, also when a crash or a lost connection hides whether Slack took one of them.
 - **SLK-18** An answer never notifies a channel or a group: `<!here>` and its kind become plain text such as "@here". People can be mentioned.
 - **SLK-19** Links in an answer get no preview.
@@ -49,3 +49,4 @@ it is posted once, is in [runs](runs.md).
 - Giving up on `answer.md` after one uncertain upload. The bot now looks whether the file arrived, so nobody has to ask for the rest because of a short disturbance.
 - Only the first eight lines of a run could post the status message, which kept late lines from leaving one behind. The lines of a run now go through one worker that also removes the message.
 - Looking for a status message in ten pages of the thread after every restart. The run remembers its message and looks only when a crash hid it.
+- The switch `SLACK_SOCKET_MODE`. Without `SLACK_APP_TOKEN` the bot does not connect.
