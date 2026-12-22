@@ -104,8 +104,8 @@
   "SBX-18": {
     "break": "links out of the project are taken",
     "file": "internal/coding/depot/check.go",
-    "old": "for _, i := range links {",
-    "new": "for _, i := range links[:0] {"
+    "old": "if len(links) == 0 {",
+    "new": "if len(links) >= 0 {"
   },
   "SBX-19": {
     "break": "a file of any size is taken",
@@ -196,5 +196,11 @@
     "file": "internal/coding/coding.go",
     "old": "longestBoot = 5 * time.Minute",
     "new": "longestBoot = 500 * time.Minute"
+  },
+  "SBX-34": {
+    "break": "the server goes where a sandbox sends it",
+    "file": "internal/sandbox/client.go",
+    "old": "return http.ErrUseLastResponse }",
+    "new": "return nil }"
   }
 }

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -17,6 +16,7 @@ const (
 	MostBytes     = 32 << 20
 	MostFiles     = 10_000
 	longestTarget = 4096
+	longestReason = 1000
 )
 
 type Change struct {
@@ -39,7 +39,23 @@ type Refused struct{ Reason string }
 
 func (r *Refused) Error() string { return "the changes were refused: " + r.Reason }
 
-func refuse(format string, args ...any) error { return &Refused{fmt.Sprintf(format, args...)} }
+func refuse(format string, args ...any) error {
+	reason := strings.ToValidUTF8(fmt.Sprintf(format, args...), "\uFFFD")
+	if len(reason) > longestReason {
+		reason = strings.ToValidUTF8(reason[:longestReason], "") + "…"
+	}
+	return &Refused{reason}
+}
+
+func unfit(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return refuse("they take too long to unpack")
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	return refuse("they are damaged or hold something Git does not allow (%v)", err)
+}
 
 func (d *Depot) Check(ctx context.Context, b Base, bundle []byte, commit string) (work *Work, err error) {
 	if len(bundle) > MostBytes {
@@ -47,6 +63,10 @@ func (d *Depot) Check(ctx context.Context, b Base, bundle []byte, commit string)
 	}
 	if !object.MatchString(commit) {
 		return nil, refuse("their commit has no valid name")
+	}
+	pack, err := onlyWork(bundle, b.Commit, commit)
+	if err != nil {
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, longestCheck)
 	defer cancel()
@@ -60,45 +80,41 @@ func (d *Depot) Check(ctx context.Context, b Base, bundle []byte, commit string)
 			w.Close()
 		}
 	}()
-	file := filepath.Join(dir, "work.bundle")
-	if err := errors.Join(initialize(ctx, dir), borrow(dir, b), os.WriteFile(file, bundle, 0o600)); err != nil {
+	if err := errors.Join(initialize(ctx, dir), borrow(dir, b)); err != nil {
 		return nil, err
 	}
-	if err := onlyWork(bundle, b.Commit, commit); err != nil {
-		return nil, err
+	index := bounded(ctx, dir, "index-pack", "--stdin", "--fix-thin", "--strict", "--threads=2")
+	index.Stdin = bytes.NewReader(pack)
+	if _, err := output(index); err != nil {
+		return nil, unfit(ctx, err)
 	}
-	taken := bounded(ctx, dir, "-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true", "fetch", "-q", "--no-tags", "--no-write-fetch-head", file, workRef+":"+workRef)
-	if _, err := output(taken); err != nil {
-		if ctx.Err() != nil {
-			return nil, refuse("they take too long to unpack")
-		}
-		return nil, refuse("they are damaged or hold something Git does not allow (%s)", tail(err.Error()))
-	}
-	os.Remove(file)
 	parents, err := output(bounded(ctx, dir, "rev-list", "--parents", "-n", "1", commit))
-	if err != nil || line(parents) != commit+" "+b.Commit {
+	if err != nil {
+		return nil, unfit(ctx, err)
+	}
+	if line(parents) != commit+" "+b.Commit {
 		return nil, refuse("they are not one step on the known base")
 	}
 	tree, err := output(bounded(ctx, dir, "rev-parse", "--verify", commit+"^{tree}"))
 	if err != nil {
-		return nil, err
+		return nil, unfit(ctx, err)
 	}
 	w.Tree = line(tree)
 	return w, w.read(ctx)
 }
 
-func onlyWork(bundle []byte, base, commit string) error {
-	want := "# v2 git bundle\n-" + base + " \n" + commit + " " + workRef + "\n\nPACK"
-	if !bytes.HasPrefix(bundle, []byte(want)) {
-		return refuse("they hold more than one change on the known base")
+func onlyWork(bundle []byte, base, commit string) (pack []byte, err error) {
+	pack, ok := bytes.CutPrefix(bundle, []byte("# v2 git bundle\n-"+base+" \n"+commit+" "+workRef+"\n\n"))
+	if !ok || !bytes.HasPrefix(pack, []byte("PACK")) {
+		return nil, refuse("they hold more than one change on the known base")
 	}
-	return nil
+	return pack, nil
 }
 
 func (w *Work) read(ctx context.Context) error {
 	raw, err := output(bounded(ctx, w.Dir, "diff-tree", "-r", "-z", "--raw", "--no-renames", w.Base, w.Commit))
 	if err != nil {
-		return err
+		return unfit(ctx, err)
 	}
 	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 	if len(raw) == 0 {
@@ -107,8 +123,8 @@ func (w *Work) read(ctx context.Context) error {
 	if len(fields)/2 > MostFiles {
 		return refuse("they touch %d files, more than %d", len(fields)/2, MostFiles)
 	}
-	var ask bytes.Buffer
-	var links []int
+	var ask, targets bytes.Buffer
+	var links []string
 	for i := 0; i+1 < len(fields); i += 2 {
 		entry := strings.Fields(strings.TrimPrefix(fields[i], ":"))
 		if len(entry) != 5 {
@@ -124,8 +140,9 @@ func (w *Work) read(ctx context.Context) error {
 		switch c.Mode {
 		case "000000":
 		case "120000":
-			links = append(links, len(w.Changes))
+			links = append(links, c.Path)
 			fmt.Fprintln(&ask, entry[3])
+			fmt.Fprintln(&targets, entry[3])
 		case "100644", "100755":
 			fmt.Fprintln(&ask, entry[3])
 		case "160000":
@@ -138,12 +155,7 @@ func (w *Work) read(ctx context.Context) error {
 	if err := w.weigh(ctx, ask.Bytes()); err != nil {
 		return err
 	}
-	for _, i := range links {
-		if err := w.staysInside(ctx, w.Changes[i].Path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return w.follow(ctx, links, targets.Bytes())
 }
 
 func (w *Work) weigh(ctx context.Context, objects []byte) error {
@@ -151,7 +163,7 @@ func (w *Work) weigh(ctx context.Context, objects []byte) error {
 	cmd.Stdin = bytes.NewReader(objects)
 	raw, err := output(cmd)
 	if err != nil {
-		return err
+		return unfit(ctx, err)
 	}
 	total, at := 0, 0
 	for text := range strings.Lines(string(raw)) {
@@ -166,10 +178,37 @@ func (w *Work) weigh(ctx context.Context, objects []byte) error {
 		if n > LargestFile {
 			return refuse("%s has %d MiB, more than %d", w.Changes[at].Path, n>>20, LargestFile>>20)
 		}
+		if n > longestTarget && w.Changes[at].Mode == "120000" {
+			return refuse("the link %s holds %d bytes, which is no path", w.Changes[at].Path, n)
+		}
 		total, at = total+n, at+1
 	}
 	if total > 4*MostBytes {
 		return refuse("they unpack to %d MiB", total>>20)
+	}
+	return nil
+}
+
+func (w *Work) follow(ctx context.Context, links []string, objects []byte) error {
+	if len(links) == 0 {
+		return nil
+	}
+	cmd := bounded(ctx, w.Dir, "cat-file", "--batch=%(objectsize)")
+	cmd.Stdin = bytes.NewReader(objects)
+	raw, err := output(cmd)
+	if err != nil {
+		return unfit(ctx, err)
+	}
+	for _, name := range links {
+		size, rest, _ := bytes.Cut(raw, []byte("\n"))
+		n, err := strconv.Atoi(string(size))
+		if err != nil || n >= len(rest) {
+			return errors.New("git shows the links in an unknown way")
+		}
+		if err := staysInside(name, string(rest[:n])); err != nil {
+			return err
+		}
+		raw = rest[n+1:]
 	}
 	return nil
 }
@@ -186,17 +225,12 @@ func allowedName(name string) error {
 	return nil
 }
 
-func (w *Work) staysInside(ctx context.Context, name string) error {
-	raw, err := output(bounded(ctx, w.Dir, "cat-file", "blob", w.Commit+":"+name))
-	if err != nil {
-		return err
-	}
-	target := string(raw)
+func staysInside(name, target string) error {
 	resolved := path.Join(path.Dir(name), target)
 	if strings.Contains(strings.TrimLeft(target, "./")+"/", "/../") {
 		return refuse("the link %s goes back up after it went down (%q), which another link can lead out of the project", name, target)
 	}
-	if len(target) > longestTarget || path.IsAbs(target) || resolved == ".." || strings.HasPrefix(resolved, "../") || strings.ContainsRune(target, 0) || allowedName(resolved) != nil && resolved != "." {
+	if path.IsAbs(target) || resolved == ".." || strings.HasPrefix(resolved, "../") || strings.ContainsRune(target, 0) || allowedName(resolved) != nil && resolved != "." {
 		return refuse("the link %s leads out of the project (to %q)", name, target)
 	}
 	return nil
