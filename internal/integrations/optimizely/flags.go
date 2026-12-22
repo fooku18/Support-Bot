@@ -101,6 +101,9 @@ func (d desk) search(ctx context.Context, _ tool.Request, in struct {
 	if err := d.Get(ctx, rest.Path("/flags/v1/projects/%s/flags", p.ID), query, &listed); err != nil {
 		return tool.Result{}, err
 	}
+	if listed.Items == nil {
+		return tool.Result{}, d.Lacks("flags")
+	}
 	flags := []foundFlag{}
 	for _, item := range listed.Items {
 		f := foundFlag{Key: item.Key, Name: item.Name, Archived: item.Archived, Environments: []foundEnvironment{}}
@@ -198,6 +201,15 @@ func (r ruleset) order() []string {
 	return out
 }
 
+func (d desk) load(ctx context.Context, p project, key string) (flag, error) {
+	var out flag
+	err := d.Get(ctx, flagPath(p, key), nil, &out)
+	if err == nil && out.ID.text() == "" {
+		err = d.Lacks("a flag")
+	}
+	return out, err
+}
+
 func (d desk) ruleset(ctx context.Context, p project, flag, environment string) (ruleset, error) {
 	var out ruleset
 	err := d.Get(ctx, flagPath(p, flag)+rest.Path("/environments/%s/ruleset", environment), nil, &out)
@@ -292,8 +304,7 @@ func (d desk) flag(ctx context.Context, _ tool.Request, in struct{ FlagKey, Proj
 			Note  string `json:"note"`
 		}{p.where(), in.FlagKey, false, note})
 	}
-	var f flag
-	err = d.Get(ctx, flagPath(p, in.FlagKey), nil, &f)
+	f, err := d.load(ctx, p, in.FlagKey)
 	if rest.Status(err) == http.StatusNotFound {
 		return missing("No flag with this exact key, active or archived. Use optimizely_search to find similar keys.")
 	}

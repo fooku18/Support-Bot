@@ -3,17 +3,24 @@ package atlassian
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
-const deepest = 60
+const (
+	deepest     = 60
+	longestText = 4_000_000
+)
 
 type piece struct {
 	text  string
 	block bool
 }
 
-var tooDeep = []piece{{text: "[…]"}}
+var (
+	tooDeep   = []piece{{text: "[…]"}}
+	backticks = regexp.MustCompile("`{3,}")
+)
 
 func inline(text string) []piece { return []piece{{text: text}} }
 
@@ -39,7 +46,11 @@ func join(pieces []piece) string {
 			fresh = fresh && text == "" || strings.HasSuffix(text, "\n")
 		}
 	}
-	return strings.Trim(string(b), " \n")
+	text := strings.Trim(string(b), " \n")
+	if len(text) > longestText {
+		return strings.ToValidUTF8(text[:longestText], "") + "\n" + tooDeep[0].text
+	}
+	return text
 }
 
 func heading(level int, text string) []piece {
@@ -77,10 +88,11 @@ func quote(text string) []piece {
 }
 
 func code(language, text string) []piece {
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
+	longest := 2
+	for _, ticks := range backticks.FindAllString(text, -1) {
+		longest = max(longest, len(ticks))
 	}
+	fence := strings.Repeat("`", longest+1)
 	return block(fence + language + "\n" + strings.Trim(text, "\r\n") + "\n" + fence)
 }
 

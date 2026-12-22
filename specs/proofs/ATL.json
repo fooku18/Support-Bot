@@ -92,19 +92,25 @@
   "ATL-16": {
     "break": "comments are cut after 2,000 characters",
     "file": "internal/integrations/atlassian/jira.go",
-    "old": "longestComment = 30_000",
-    "new": "longestComment = 2_000"
+    "old": "shown[0].Body = shortened(first, n)",
+    "new": "shown[0].Body = shortened(first, min(n, 2_000))"
   },
   "ATL-17": {
     "break": "a search returns 20 hits although nobody asked for them",
     "file": "internal/integrations/atlassian/jira.go",
-    "old": "hits           = 10",
-    "new": "hits           = 20"
+    "old": "hits        = 10",
+    "new": "hits        = 20"
   },
   "ATL-18": {
     "break": "a document is read to any depth",
     "file": "internal/integrations/atlassian/text.go",
-    "old": "const deepest = 60",
-    "new": "const deepest = 600_000"
+    "old": "deepest     = 60",
+    "new": "deepest     = 600_000"
+  },
+  "ATL-19": {
+    "break": "the text of a document grows without a limit",
+    "file": "internal/integrations/atlassian/text.go",
+    "old": "if len(text) > longestText {",
+    "new": "if len(text) > 100*longestText {"
   }
 }

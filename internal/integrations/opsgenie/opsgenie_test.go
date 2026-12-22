@@ -352,3 +352,36 @@ func TestLongAnswersAreShortened(t *testing.T) {
 		t.Errorf("a long entry arrives as %+v", alert.Log[0])
 	}
 }
+
+func TestWhatOpsgenieLeavesOutIsUnknown(t *testing.T) {
+	spec.Covers(t, "OPG-14", "OPG-5", "SVC-7")
+	desk, _ := use(t, fakehost.Answers{
+		host + "teams":              data(`[{"id":"` + alpha + `","name":"day_alpha"},{"id":"` + alpha + `","name":"day_alpha"}]`),
+		host + "schedules/on-calls": data(`[{"_parent":{"id":"s-a","name":"alpha_schedule"}},{"_parent":{"id":"s-x","name":"orphan"}},{"_parent":{"id":"s-x","name":"orphan"}}]`),
+		host + "escalations": data(`[{"id":"e1","name":"alpha_high","rules":[
+			{"delay":{"timeUnit":"minutes"},"recipient":{"type":"schedule","id":"s-a"}},{"delay":{"timeAmount":30,"timeUnit":"seconds"}},{"delay":{"timeAmount":1,"timeUnit":"days"}}]}]`),
+		host + "alerts/4242":      data(`{"status":"open"}`),
+		host + "alerts/4242/logs": data(`null`),
+	})
+	if got := desk.Call("opsgenie_alert_status", `{"alert":"4242"}`).Text; !strings.HasPrefix(got, `{"alert":"4242","status":"open","acknowledged":null,"snoozed":null,"ownerTeam":null,"responders":[],"createdAt":"","updatedAt":"","log":[],`) {
+		t.Errorf("an alert without its state gives %s", got)
+	}
+	got := desk.Call("opsgenie_routing", `{"target":"day_alpha"}`).Text
+	for _, want := range []string{`"resolved":"team day_alpha (by team)"`, `"delayMinutes":null,"condition":"","notifyType":"","recipient":{"type":"schedule"`, `"onCall":[{"schedule":"alpha_schedule","enabled":null,"onCall":[]}]`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the routing lacks %s: %s", want, got)
+		}
+	}
+	if strings.Count(got, `"delayMinutes":null`) != 2 || !strings.Contains(got, `"delayMinutes":1440`) {
+		t.Errorf("the delays are told as %s", got)
+	}
+	if got := desk.Call("opsgenie_routing", `{"target":"orphan"}`).Text; !strings.Contains(got, `"resolved":"schedule orphan (no single owning team found)"`) {
+		t.Errorf("a schedule that is listed twice gives %s", got)
+	}
+	for _, path := range []string{"integrations", "teams", "schedules/on-calls", "teams/" + alpha + "/routing-rules", "policies/alert"} {
+		desk, _ := use(t, fakehost.Answers{host + path: `{"message":"try later","took":0.1}`})
+		if got := desk.Call("opsgenie_routing", `{"target":"day_alpha"}`); !got.Error || got.Text != "Opsgenie gave an answer without data, so nothing is known" {
+			t.Errorf("without %s the routing is %s", path, got.Text)
+		}
+	}
+}

@@ -102,7 +102,7 @@ func (c client) projects(ctx context.Context) ([]project, error) {
 	}
 	var all []project
 	for _, p := range listed {
-		if p.Status == "active" && p.IsFlagsEnabled {
+		if p.Status == "active" && p.IsFlagsEnabled && p.ID.text() != "" {
 			all = append(all, project{Name: cmp.Or(oneLine(p.Name, longestProject), p.ID.text()), ID: p.ID.text(), Description: oneLine(p.Description, longestDescription)})
 		}
 	}

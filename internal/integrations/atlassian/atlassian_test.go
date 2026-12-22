@@ -311,9 +311,13 @@ func TestALongPageComesInParts(t *testing.T) {
 func TestCommentsAreNotShortened(t *testing.T) {
 	spec.Covers(t, "ATL-16")
 	var comments []json.RawMessage
-	long := []int{9_000, 9_000, 9_000, 9_000, 9_000, 9_000, 40_000}
-	for i, n := range long {
-		comments = append(comments, json.RawMessage(fmt.Sprintf(`{"id":"%d","body":%s}`, i, paragraph(strings.Repeat("x", n)))))
+	bodies := []string{}
+	for _, n := range []int{9_000, 9_000, 9_000, 9_000, 9_000, 9_000, 40_000, 60_000} {
+		bodies = append(bodies, strings.Repeat("x", n))
+	}
+	bodies = append(bodies, strings.Repeat("\u6f22", 20_000), "the end")
+	for i, body := range bodies {
+		comments = append(comments, json.RawMessage(fmt.Sprintf(`{"id":"%d","body":%s}`, i, paragraph(body))))
 	}
 	desk, _ := connect(t, fakehost.Answers{jira + "issue/ABC-2": `{"key":"ABC-2","fields":{"description":` + paragraph(strings.Repeat("x", 60_000)) + `}}`, jira + "issue/ABC-1/comment": func(w http.ResponseWriter, r *http.Request) {
 		var from int
@@ -325,7 +329,7 @@ func TestCommentsAreNotShortened(t *testing.T) {
 	if text, marked := strings.CutSuffix(issue.Description, " […truncated]"); !marked || len(text) < 40_000 || issue.URL == "" {
 		t.Errorf("a description of 60,000 characters arrives with %d, marked: %v", len(text), marked)
 	}
-	var sizes []int
+	var arrived []string
 	for from := 0; ; {
 		var part struct {
 			ReturnedCount int
@@ -334,17 +338,48 @@ func TestCommentsAreNotShortened(t *testing.T) {
 		}
 		desk.Read("listJiraIssueComments", fmt.Sprintf(`{"issueKey":"ABC-1","startAt":%d}`, from), &part)
 		for _, c := range part.Items {
-			body, marked := strings.CutSuffix(c.Body, " […truncated]")
-			if sizes = append(sizes, len(body)); marked != (len(body) == 30_000) {
-				t.Errorf("a comment of %d characters is marked: %v", len(body), marked)
-			}
+			arrived = append(arrived, c.Body)
 		}
 		if part.ReturnedCount != len(part.Items) || part.NextStartAt == nil {
 			break
 		}
 		from = *part.NextStartAt
 	}
-	if want := []int{9_000, 9_000, 9_000, 9_000, 9_000, 9_000, 30_000}; !slices.Equal(sizes, want) {
-		t.Errorf("the comments arrive with %d characters", sizes)
+	if len(arrived) != len(bodies) {
+		t.Fatalf("%d of %d comments arrive", len(arrived), len(bodies))
+	}
+	for i, whole := range bodies {
+		body, marked := strings.CutSuffix(arrived[i], " […truncated]")
+		if marked != (len(whole) >= 60_000) || !marked && body != whole || !strings.HasPrefix(whole, body) || marked && len(body) < 40_000 {
+			t.Errorf("comment %d of %d bytes arrives with %d, marked: %v", i, len(whole), len(body), marked)
+		}
+	}
+}
+
+func TestAnAnswerWithoutContentIsNoEmptyResult(t *testing.T) {
+	spec.Covers(t, "SVC-7", "ATL-9")
+	calls := map[string][2]string{
+		jira + "search/jql":          {"searchJiraIssues", `{"query":"x"}`},
+		jira + "issue/ABC-1":         {"getJiraIssue", `{"issueKey":"ABC-1"}`},
+		jira + "issue/ABC-1/comment": {"listJiraIssueComments", `{"issueKey":"ABC-1"}`},
+		jira + "project/search":      {"listJiraProjects", `{}`},
+		wiki + "rest/api/search":     {"searchConfluencePages", `{"query":"x"}`},
+		wiki + "api/v2/pages/42":     {"getConfluencePage", `{"pageId":"42"}`},
+	}
+	for _, answer := range []string{`null`, `{"errorMessages":["The index is not available."]}`} {
+		answers := fakehost.Answers{}
+		for path := range calls {
+			answers[path] = answer
+		}
+		desk, _ := connect(t, answers, both)
+		for path, call := range calls {
+			if got := desk.Call(call[0], call[1]); !got.Error || !strings.Contains(got.Text, " gave an answer without ") {
+				t.Errorf("%s from %s gives %s", answer, path, got.Text)
+			}
+		}
+	}
+	desk, _ := connect(t, fakehost.Answers{jira + "issue/ABC-1/comment": `{"comments":[{"id":"1"}]}`}, both)
+	if got := desk.Call("listJiraIssueComments", `{"issueKey":"ABC-1","maxResults":1}`); got.Text != `{"startAt":0,"returnedCount":1,"total":null,"nextStartAt":1,"items":[{"id":"1","author":null,"created":"","body":""}]}` {
+		t.Errorf("comments without a total give %s", got.Text)
 	}
 }

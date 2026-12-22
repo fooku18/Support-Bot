@@ -103,6 +103,9 @@ func (w *confluence) search() tool.Tool {
 		if err := w.Get(ctx, "/wiki/rest/api/search", query, &answer); err != nil {
 			return tool.Result{}, err
 		}
+		if answer.Results == nil {
+			return tool.Result{}, w.Lacks("results")
+		}
 		next, err := url.Parse(answer.Links.Next)
 		if err != nil {
 			return tool.Result{}, errors.New("the answer of Confluence does not say how to get the next hits; try other words")
@@ -145,6 +148,9 @@ func (w *confluence) page() tool.Tool {
 		}
 		if err := w.Get(ctx, rest.Path("/wiki/api/v2/pages/%s", in.PageID), url.Values{"body-format": {"storage"}}, &page); err != nil {
 			return tool.Result{}, err
+		}
+		if page.ID == "" {
+			return tool.Result{}, w.Lacks("a page")
 		}
 		text := []rune(pageText(page.Body.Storage.Value))
 		if in.StartAt > len(text) {

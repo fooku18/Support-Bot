@@ -25,7 +25,7 @@ type team struct{ ID, Name, Description string }
 type schedule struct {
 	Parent struct {
 		ID, Name string
-		Enabled  bool
+		Enabled  *bool
 	} `json:"_parent"`
 	OnCallParticipants []struct{ Name, Type string }
 }
@@ -38,7 +38,7 @@ type escalation struct {
 	Rules     []struct {
 		Condition, NotifyType string
 		Delay                 struct {
-			TimeAmount float64
+			TimeAmount *float64
 			TimeUnit   string
 		}
 		Recipient recipient
@@ -64,6 +64,13 @@ type match struct {
 	name      string
 	team      *team
 	schedules []schedule
+}
+
+func (m match) is(other match) bool {
+	if m.team == nil || other.team == nil {
+		return m.team == other.team && m.schedules[0].Parent.ID == other.schedules[0].Parent.ID
+	}
+	return m.team.ID == other.team.ID
 }
 
 func onCallTime(given string, now time.Time) (time.Time, error) {
@@ -140,7 +147,7 @@ func (a account) find(target string) (via string, found []match) {
 		} else {
 			m.name = "schedule " + short(s[0].Parent.Name, longestName)
 		}
-		if i := slices.IndexFunc(found, func(f match) bool { return t != nil && f.team == t }); i >= 0 {
+		if i := slices.IndexFunc(found, func(f match) bool { return f.is(m) }); i >= 0 {
 			found[i].schedules = append(found[i].schedules, s...)
 			return
 		}
@@ -202,7 +209,7 @@ type answer struct {
 
 type serving struct {
 	Schedule string   `json:"schedule"`
-	Enabled  bool     `json:"enabled"`
+	Enabled  *bool    `json:"enabled"`
 	OnCall   []string `json:"onCall"`
 }
 
@@ -245,6 +252,7 @@ func (c client) route(ctx context.Context, target string, at time.Time) (tool.Re
 	}
 	for _, s := range a.schedules {
 		if involved[s.Parent.ID] {
+			delete(involved, s.Parent.ID)
 			out.OnCall = append(out.OnCall, s.serving())
 		}
 	}
@@ -314,10 +322,10 @@ type escalated struct {
 }
 
 type step struct {
-	DelayMinutes float64 `json:"delayMinutes"`
-	Condition    string  `json:"condition"`
-	NotifyType   string  `json:"notifyType"`
-	Recipient    target  `json:"recipient"`
+	DelayMinutes *float64 `json:"delayMinutes"`
+	Condition    string   `json:"condition"`
+	NotifyType   string   `json:"notifyType"`
+	Recipient    target   `json:"recipient"`
 }
 
 type target struct {
@@ -356,7 +364,7 @@ func (c client) team(ctx context.Context, a account, t team, involved map[string
 		used[r.Notify.ID] = true
 		one := escalated{Name: short(a.escalations[i].Name, longestName), Steps: []step{}}
 		for _, s := range a.escalations[i].Rules {
-			one.Steps = append(one.Steps, step{s.Delay.TimeAmount * minutes(s.Delay.TimeUnit), s.Condition, s.NotifyType, target{s.Recipient.Type, short(cmp.Or(s.Recipient.Name, s.Recipient.Username), longestName)}})
+			one.Steps = append(one.Steps, step{minutes(s.Delay.TimeAmount, s.Delay.TimeUnit), s.Condition, s.NotifyType, target{s.Recipient.Type, short(cmp.Or(s.Recipient.Name, s.Recipient.Username), longestName)}})
 			if s.Recipient.Type == "schedule" {
 				involved[s.Recipient.ID] = true
 			}
@@ -369,12 +377,11 @@ func (c client) team(ctx context.Context, a account, t team, involved map[string
 	return out, next, nil
 }
 
-func minutes(unit string) float64 {
-	switch unit {
-	case "hours":
-		return 60
-	case "days":
-		return 24 * 60
+func minutes(amount *float64, unit string) *float64 {
+	each, known := map[string]float64{"": 1, "minutes": 1, "hours": 60, "days": 24 * 60}[unit]
+	if amount == nil || !known {
+		return nil
 	}
-	return 1
+	all := *amount * each
+	return &all
 }

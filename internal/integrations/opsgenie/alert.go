@@ -1,6 +1,7 @@
 package opsgenie
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
@@ -71,7 +72,7 @@ func (c client) status(ctx context.Context, given string) (tool.Result, error) {
 	by := url.Values{"identifierType": {kind}}
 	alert, err := read[struct {
 		TinyID, Status, OwnerTeamID, CreatedAt, UpdatedAt string
-		Acknowledged, Snoozed                             bool
+		Acknowledged, Snoozed                             *bool
 		Responders                                        []struct{ Type, ID string }
 	}](ctx, c, rest.Path("/v2/alerts/%s", id), by)
 	if err != nil {
@@ -108,15 +109,15 @@ func (c client) status(ctx context.Context, given string) (tool.Result, error) {
 	return tool.JSON(struct {
 		Alert        string   `json:"alert"`
 		Status       string   `json:"status"`
-		Acknowledged bool     `json:"acknowledged"`
-		Snoozed      bool     `json:"snoozed"`
+		Acknowledged *bool    `json:"acknowledged"`
+		Snoozed      *bool    `json:"snoozed"`
 		OwnerTeam    *string  `json:"ownerTeam"`
 		Responders   []string `json:"responders"`
 		CreatedAt    string   `json:"createdAt"`
 		UpdatedAt    string   `json:"updatedAt"`
 		Log          []entry  `json:"log"`
 		Note         string   `json:"note"`
-	}{alert.TinyID, alert.Status, alert.Acknowledged, alert.Snoozed, owner, responders, alert.CreatedAt, alert.UpdatedAt, log, alertNote})
+	}{cmp.Or(alert.TinyID, given), alert.Status, alert.Acknowledged, alert.Snoozed, owner, responders, alert.CreatedAt, alert.UpdatedAt, log, alertNote})
 }
 
 type logged struct{ Log, Type, Owner, CreatedAt string }

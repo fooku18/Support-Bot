@@ -2,8 +2,8 @@
   "OPT-1": {
     "break": "a project that is archived is served",
     "file": "internal/integrations/optimizely/projects.go",
-    "old": "if p.Status == \"active\" && p.IsFlagsEnabled {",
-    "new": "if p.IsFlagsEnabled {"
+    "old": "if p.Status == \"active\" && p.IsFlagsEnabled && ",
+    "new": "if p.IsFlagsEnabled && "
   },
   "OPT-2": {
     "break": "a token that can read nothing passes the check",

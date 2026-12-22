@@ -11,6 +11,7 @@ for every such request, whatever the service.
 ## Failures
 - **SVC-4** The error of a request names the service, says what its status means and quotes in at most 300 characters what the service itself says about it. The text of an answer that is no JSON is left out.
 - **SVC-5** When a service names a wait of more than 15 seconds, or more than the call has left, the request is not made again, and the error says when to try.
+- **SVC-7** An answer that is `null`, or lacks what was asked for although the service reports success, is an error. It is never read as "nothing found".
 
 ## Limits
 - **SVC-6** A request gets 30 seconds. An answer has at most 2 MB unless the tool asks for more; a larger one is an error, never a silently shortened answer.

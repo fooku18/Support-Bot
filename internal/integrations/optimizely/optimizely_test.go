@@ -36,7 +36,7 @@ const rules = `{
 var shop = fakehost.Answers{
 	v2 + "projects": `[{"id":1002,"name":"App","description":"","status":"active","is_flags_enabled":true},
 		{"id":1001,"name":"Shop","description":"The web shop\n  and its views","status":"active","is_flags_enabled":true},
-		{"id":1003,"name":"Web","status":"active","is_flags_enabled":false},{"id":1004,"name":"Old","status":"archived","is_flags_enabled":true},{"id":1005,"name":"Closed","status":"active","is_flags_enabled":true}]`,
+		{"id":1003,"name":"Web","status":"active","is_flags_enabled":false},{"id":1004,"name":"Old","status":"archived","is_flags_enabled":true},{"id":1005,"name":"Closed","status":"active","is_flags_enabled":true},{"name":"Nameless","status":"active","is_flags_enabled":true}]`,
 	flags + "1001/environments": `{"items":[{"key":"production","archived":false},{"key":"development","archived":false},{"key":"testing","archived":true}]}`,
 	flags + "1002/environments": `{"items":[{"key":"production","archived":false}]}`,
 	flags + "1003/environments": `{"items":[{"key":"production","archived":false}]}`,
@@ -266,10 +266,10 @@ func TestAFlagIsRead(t *testing.T) {
 		many = append(many, fmt.Sprintf(`{"audience_id":%d}`, 400+i))
 		more[fmt.Sprintf("%saudiences/%d", v2, 400+i)] = fmt.Sprintf(`{"name":"A%d","conditions":"[]"}`, i)
 	}
-	more[banner+"/environments/production/ruleset"] = `{"rules":{"r":{"type":"a/b","audience_conditions":["and",` + strings.Join(many, ",") + `]}}}`
+	more[banner+"/environments/production/ruleset"] = `{"rules":{"r":{"type":"a/b","audience_conditions":["and",` + strings.Join(many, ",") + `,"$everyone"]}}}`
 	desk, _ = use(t, more)
 	got = desk.Call("optimizely_flag", `{"flagKey":"shop_banner","project":"Shop"}`).Text
-	if !strings.Contains(got, `"audience":"(A0 AND A1 AND A2 AND A3 AND A4 AND A5 AND A6 AND audience 407 AND audience 408)"`) || strings.Count(got, "not read (too many audiences)") != 2 {
+	if !strings.Contains(got, `"audience":"(A0 AND A1 AND A2 AND A3 AND A4 AND A5 AND A6 AND audience 407 AND audience 408 AND audience $everyone)"`) || strings.Count(got, "not read (too many audiences)") != 2 {
 		t.Errorf("nine audiences give %s", got)
 	}
 }
@@ -340,5 +340,29 @@ func TestChangesAreRead(t *testing.T) {
 	desk, _ = use(t, fakehost.Answers{v2 + "changes": full})
 	if got := desk.Call("optimizely_changes", `{"project":"Shop","since":"2026-11-01T00:00:00Z"}`).Text; !strings.Contains(got, `"note":"The newest 25 changes; there may be more: set until to the oldest time shown.`) {
 		t.Errorf("25 changes give %s", got)
+	}
+}
+
+func TestAnAnswerWithoutContentIsNoEmptyResult(t *testing.T) {
+	spec.Covers(t, "SVC-7")
+	const odd = `{"message":"try later"}`
+	desk, log := use(t, fakehost.Answers{flags + "1001/flags": odd, banner: odd, v2 + "changes": `null`})
+	desk.Check()
+	log.Take()
+	for name, input := range map[string]string{
+		"optimizely_search":  `{"query":"x","project":"Shop"}`,
+		"optimizely_flag":    `{"flagKey":"shop_banner","project":"Shop"}`,
+		"optimizely_changes": `{"flagKey":"shop_banner","project":"Shop"}`,
+	} {
+		if got := desk.Call(name, input); !got.Error || !strings.HasPrefix(got.Text, "Optimizely gave an answer without ") || len(log.Take()) != 1 {
+			t.Errorf("%s gives %s", name, got.Text)
+		}
+	}
+	if got := desk.Call("optimizely_changes", `{"project":"Shop","since":"2026-11-01T00:00:00Z"}`); got.Text != "Optimizely gave an answer without content, so nothing is known" {
+		t.Errorf("no history gives %s", got.Text)
+	}
+	desk, _ = use(t, fakehost.Answers{v2 + "projects": `null`})
+	if err := desk.Box.Check(t.Context(), desk.Connection); err == nil {
+		t.Error("no list of projects counts as an answer")
 	}
 }

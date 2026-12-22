@@ -2,6 +2,7 @@ package opsgenie
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -43,10 +44,18 @@ func Integration(web *http.Client) tool.Integration {
 	}
 }
 
-func read[T any](ctx context.Context, c client, path string, query url.Values) (T, error) {
-	var answer struct{ Data T }
-	err := c.Get(ctx, path, query, &answer)
-	return answer.Data, err
+func read[T any](ctx context.Context, c client, path string, query url.Values) (out T, err error) {
+	var answer struct{ Data json.RawMessage }
+	if err = c.Get(ctx, path, query, &answer); err != nil {
+		return out, err
+	}
+	if answer.Data == nil {
+		return out, c.Lacks("data")
+	}
+	if err = json.Unmarshal(answer.Data, &out); err != nil {
+		return out, fmt.Errorf("Opsgenie gave an answer that cannot be read: %w", err)
+	}
+	return out, nil
 }
 
 func short(text string, longest int) string {

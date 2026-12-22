@@ -109,6 +109,7 @@ func TestALimitedRequestIsMadeAgain(t *testing.T) {
 		"without a time":      {"", 2, 3, 4 * time.Second, ""},
 		"again and again":     {"1", 9, 3, 2 * time.Second, "Tracker limits how often it may be asked (429). Try again in 1s. It says: slow down"},
 		"for too long":        {"16", 1, 1, 0, "Tracker limits how often it may be asked (429). Try again in 16s. It says: slow down"},
+		"for ever":            {"99999999999999", 1, 1, 0, "Tracker limits how often it may be asked (429). Try again in 24h0m0s. It says: slow down"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -221,5 +222,13 @@ func TestABodyIsSentAsJSON(t *testing.T) {
 	header, err := service(web).Do(t.Context(), rest.Request{Method: http.MethodPost, Path: "/x", Body: map[string]string{"title": "a"}}, &made)
 	if err != nil || made.ID != 7 || header.Get("X-Next-Page") != "2" || got != `POST {"title":"a"}` || kind != "application/json" {
 		t.Errorf("%v: sent %s as %q, got %d and %v", err, got, kind, made.ID, header)
+	}
+}
+
+func TestAnAnswerWithoutContentIsAnError(t *testing.T) {
+	spec.Covers(t, "SVC-7")
+	web := &http.Client{Transport: inMemory(func(*http.Request) (int, http.Header, string) { return 200, nil, " null\n" })}
+	if err := service(web).Get(t.Context(), "/x", nil, new([]string)); said(err) != "Tracker gave an answer without content, so nothing is known" {
+		t.Errorf("null reads %q", said(err))
 	}
 }

@@ -34,7 +34,7 @@ func (e *Error) Error() string {
 func (e *Error) meaning() string {
 	switch {
 	case e.Status < 400:
-		return "%s answered with a redirect that leaves its API, which the bot does not follow"
+		return "%s answered with a redirect that the bot does not follow"
 	case e.Status == http.StatusUnauthorized:
 		return "%s does not accept the credential of this connection"
 	case e.Status == http.StatusForbidden:

@@ -26,9 +26,10 @@ sees. It never writes.
 
 ## Limits
 - **ATL-15** A page that is too long for one result comes in parts, cut between lines or words. Each part says where the next one starts.
-- **ATL-16** Comments are never shortened to save room. Those that do not fit are left out, and the answer says where to go on. Only a comment of more than 30,000 characters is cut, and a description that does not fit into one result; both are marked.
+- **ATL-16** Comments are never shortened to save room. Those that do not fit are left out, and the answer says where to go on. Only a comment or a description that is too long for a result of its own is cut, and that is marked.
 - **ATL-17** A search returns 10 hits unless the model asks for up to 20, comments and projects 20 or up to 50.
 - **ATL-18** A document is read to a depth of 60 nested parts. What lies deeper is left out and marked.
+- **ATL-19** No document holds the bot up. Its text has at most 4 MB, twice what the service may send; the rest is left out and marked. The time to read it grows with its size and not faster, whatever it holds.
 
 ## Dropped
 - The list of admitted sites in the environment. The site is a name of an Atlassian Cloud site, and requests go only to `api.atlassian.com`, so there is nothing left to admit.

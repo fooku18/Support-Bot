@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"lumi/internal/rest"
@@ -12,12 +13,11 @@ import (
 )
 
 const (
-	hits           = 10
-	mostHits       = 20
-	entries        = 20
-	mostEntries    = 50
-	longestComment = 30_000
-	cutMark        = " […truncated]"
+	hits        = 10
+	mostHits    = 20
+	entries     = 20
+	mostEntries = 50
+	cutMark     = " […truncated]"
 )
 
 type titled struct{ Name string }
@@ -65,7 +65,7 @@ type issueRead struct {
 type listed[T any] struct {
 	StartAt       int  `json:"startAt"`
 	ReturnedCount int  `json:"returnedCount"`
-	Total         int  `json:"total"`
+	Total         *int `json:"total"`
 	NextStartAt   *int `json:"nextStartAt"`
 	Items         []T  `json:"items"`
 }
@@ -117,6 +117,9 @@ func (j *jira) find(ctx context.Context, jql string, most int, token string) (to
 	}
 	if answer.IsLast {
 		answer.NextPageToken = ""
+	}
+	if answer.Issues == nil {
+		return tool.Result{}, j.Lacks("issues")
 	}
 	items := make([]issueHit, len(answer.Issues))
 	for i, one := range answer.Issues {
@@ -178,6 +181,9 @@ func (j *jira) issue() tool.Tool {
 		if err := j.Get(ctx, rest.Path("/rest/api/3/issue/%s", in.IssueKey), query, &i); err != nil {
 			return tool.Result{}, err
 		}
+		if i.Key == "" {
+			return tool.Result{}, j.Lacks("an issue")
+		}
 		read := issueRead{issueHit: j.hit(i), Project: i.Fields.Project.Key, Labels: i.Fields.Labels}
 		text := []rune(documentText(i.Fields.Description))
 		return tool.Fit(0, len(text), func(n int) any {
@@ -211,7 +217,7 @@ func (j *jira) comments() tool.Tool {
 		Input:       schema.Object(issueKey(), most(entries, mostEntries), offset()),
 	}, func(ctx context.Context, _ tool.Request, in input) (tool.Result, error) {
 		var answer struct {
-			Total    int
+			Total    *int
 			Comments []struct {
 				ID, Created string
 				Author      *person
@@ -223,12 +229,21 @@ func (j *jira) comments() tool.Tool {
 		if err := j.Get(ctx, rest.Path("/rest/api/3/issue/%s/comment", in.IssueKey), query, &answer); err != nil {
 			return tool.Result{}, err
 		}
+		if answer.Comments == nil {
+			return tool.Result{}, j.Lacks("comments")
+		}
 		items := make([]comment, len(answer.Comments))
 		for i, c := range answer.Comments {
-			items[i] = comment{c.ID, c.Author.name(), c.Created, shortened([]rune(documentText(c.Body)), longestComment)}
+			items[i] = comment{c.ID, c.Author.name(), c.Created, documentText(c.Body)}
 		}
-		return tool.Fit(min(1, len(items)), len(items), func(n int) any {
-			return listing(items[:n], in.StartAt, answer.Total, false)
+		if len(items) == 0 {
+			return tool.JSON(listing(items, in.StartAt, answer.Total, false))
+		}
+		first := []rune(items[0].Body)
+		return tool.Fit(0, len(first)+len(items)-1, func(n int) any {
+			shown := slices.Clone(items[:1+max(n-len(first), 0)])
+			shown[0].Body = shortened(first, n)
+			return listing(shown, in.StartAt, answer.Total, false)
 		})
 	})
 }
@@ -245,12 +260,15 @@ func (j *jira) projects() tool.Tool {
 		Input:       schema.Object(most(entries, mostEntries), offset()),
 	}, func(ctx context.Context, _ tool.Request, in input) (tool.Result, error) {
 		var answer struct {
-			Total  int
+			Total  *int
 			IsLast bool
 			Values []project
 		}
 		if err := j.Get(ctx, "/rest/api/3/project/search", window(in.MaxResults, in.StartAt), &answer); err != nil {
 			return tool.Result{}, err
+		}
+		if answer.Values == nil {
+			return tool.Result{}, j.Lacks("projects")
 		}
 		return tool.JSON(listing(answer.Values, in.StartAt, answer.Total, answer.IsLast))
 	})
@@ -260,9 +278,9 @@ func window(most, from int) url.Values {
 	return url.Values{"maxResults": {strconv.Itoa(cmp.Or(most, entries))}, "startAt": {strconv.Itoa(from)}}
 }
 
-func listing[T any](items []T, from, total int, last bool) listed[T] {
+func listing[T any](items []T, from int, total *int, last bool) listed[T] {
 	out := listed[T]{StartAt: from, ReturnedCount: len(items), Total: total, Items: append([]T{}, items...)}
-	if next := from + len(items); !last && len(items) > 0 && next < total {
+	if next := from + len(items); !last && len(items) > 0 && (total == nil || next < *total) {
 		out.NextStartAt = &next
 	}
 	return out

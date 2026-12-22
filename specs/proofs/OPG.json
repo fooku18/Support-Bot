@@ -76,5 +76,11 @@
     "file": "internal/integrations/opsgenie/routing.go",
     "old": "less.Truncated = note",
     "new": "_ = note"
+  },
+  "OPG-14": {
+    "break": "a step of unknown delay is told as one without delay",
+    "file": "internal/integrations/opsgenie/routing.go",
+    "old": "if amount == nil || !known {\n\t\treturn nil",
+    "new": "if amount == nil || !known {\n\t\treturn new(float64)"
   }
 }

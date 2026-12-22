@@ -152,8 +152,7 @@ func (d desk) changes(ctx context.Context, _ tool.Request, in struct{ FlagKey, P
 }
 
 func (d desk) entities(ctx context.Context, p project, out *history) ([]string, error) {
-	var f flag
-	err := d.Get(ctx, flagPath(p, out.Flag), nil, &f)
+	f, err := d.load(ctx, p, out.Flag)
 	if rest.Status(err) == http.StatusNotFound {
 		return nil, fmt.Errorf("there is no flag with the key %s in the project %s; optimizely_search finds similar keys", out.Flag, p.Name)
 	}

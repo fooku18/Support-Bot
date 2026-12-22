@@ -34,5 +34,11 @@
     "file": "internal/rest/rest.go",
     "old": "if len(answer) > bound {",
     "new": "if answer = answer[:min(len(answer), bound)]; len(answer) > bound {"
+  },
+  "SVC-7": {
+    "break": "an answer without content counts as an empty one",
+    "file": "internal/rest/rest.go",
+    "old": "return fmt.Errorf(\"%s gave an answer without %s, so nothing is known\", c.Service, what)",
+    "new": "return nil"
   }
 }

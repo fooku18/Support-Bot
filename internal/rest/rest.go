@@ -149,7 +149,14 @@ func (c *Client) read(answer []byte, into any) error {
 	if err := json.Unmarshal(answer, into); err != nil {
 		return fmt.Errorf("%s gave an answer that cannot be read: %w", c.Service, err)
 	}
+	if string(bytes.TrimSpace(answer)) == "null" {
+		return c.Lacks("content")
+	}
 	return nil
+}
+
+func (c *Client) Lacks(what string) error {
+	return fmt.Errorf("%s gave an answer without %s, so nothing is known", c.Service, what)
 }
 
 func (c *Client) lost(ctx, limited context.Context, err error) error {
@@ -182,5 +189,5 @@ func pause(header http.Header) time.Duration {
 	if err != nil {
 		seconds = 2
 	}
-	return time.Duration(max(seconds, 0)) * time.Second
+	return time.Duration(min(max(seconds, 0), 24*60*60)) * time.Second
 }

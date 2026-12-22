@@ -112,7 +112,10 @@ func logic(tree any, leaf func(any) string, depth int) string {
 	return "(" + strings.Join(parts, " "+strings.ToUpper(operator)+" ") + ")"
 }
 
-var personal = regexp.MustCompile(`(?i)(?:user|customer|visitor|client|device)[-_ ]?id$|e-?mail|phone|ip[-_ ]?address`)
+var (
+	personal = regexp.MustCompile(`(?i)(?:user|customer|visitor|client|device)[-_ ]?id$|e-?mail|phone|ip[-_ ]?address`)
+	numeric  = regexp.MustCompile(`^[0-9]{1,20}$`)
+)
 
 func condition(leaf any) string {
 	c, _ := leaf.(map[string]any)
@@ -147,7 +150,7 @@ func plain(v any) string {
 func (r rule) audienceIDs() []string {
 	var out []string
 	add := func(id string) {
-		if id != "" && !slices.Contains(out, id) {
+		if numeric.MatchString(id) && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
