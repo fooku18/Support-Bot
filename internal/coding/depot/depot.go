@@ -307,9 +307,15 @@ func fetch(ctx context.Context, dir string, r Remote, args ...string) error {
 			}
 		}
 	}()
-	_, err = output(cmd)
-	if err != nil && size(dir) > largestClone {
-		return fmt.Errorf("the project is larger than %d GiB", largestClone>>30)
+	if _, err = output(cmd); err == nil {
+		return nil
+	}
+	if size(dir) > largestClone {
+		err = fmt.Errorf("the project is larger than %d GiB", largestClone>>30)
+	}
+	unfinished, _ := filepath.Glob(filepath.Join(dir, "objects", "pack", "tmp_*"))
+	for _, name := range unfinished {
+		os.Remove(name)
 	}
 	return err
 }

@@ -62,9 +62,23 @@ func TestTheServerClonesWithItsLogin(t *testing.T) {
 	if _, err := d.Clone(t.Context(), remote, "none"); err == nil || !strings.Contains(err.Error(), `there is no branch "none"`) {
 		t.Errorf("a missing branch gives %v", err)
 	}
+	packs, err := filepath.Glob(filepath.Join(d.Dir, "*", "objects", "pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("the packs are in %q, %v", packs, err)
+	}
+	half := filepath.Join(packs[0], "tmp_pack_half")
+	must(t, os.WriteFile(half, nil, 0o600))
+	must(t, os.Truncate(half, 5<<30))
 	git.Refuse(true)
 	if _, err := d.Clone(t.Context(), remote, "main"); err == nil || strings.Contains(err.Error(), fakegit.Password) {
 		t.Errorf("a refused login gives %v", err)
+	}
+	git.Refuse(false)
+	if _, err := os.Stat(half); err == nil {
+		t.Error("half a pack stays and counts toward the size of the project")
+	}
+	if _, err := d.Clone(t.Context(), remote, "main"); err != nil {
+		t.Errorf("a clone after one that failed gives %v", err)
 	}
 }
 
