@@ -230,12 +230,21 @@ func (b *Bot) act(ctx context.Context, tx pgx.Tx, m message) (Then, error) {
 }
 
 func (b *Bot) joinIn(ctx context.Context, t *run.Thread, m message) (then Then, done bool, err error) {
-	asked, own := t.Asked(), t.Correctable(m.User, false)
+	unread := func(r *run.Run) *run.Run {
+		if r == nil || r.Read(m.Source) {
+			return nil
+		}
+		return r
+	}
+	asked, own := t.Asked(), unread(t.Correctable(m.User, false))
 	switch {
 	case t.Muted:
 		return b.skipped(m, "muted"), true, nil
 	case asked != nil && asked.UserID != m.User:
 		return b.skipped(m, "question_open"), true, nil
+	}
+	asked = unread(asked)
+	switch {
 	case asked != nil && (m.files > 0 || asked.MayChange()):
 		return Then{Tell: run.OpenQuestion}, true, nil
 	case own != nil && m.files == 0 && own.MayChange():
@@ -244,11 +253,11 @@ func (b *Bot) joinIn(ctx context.Context, t *run.Thread, m message) (then Then, 
 	if own = cmp.Or(own, asked); own != nil && m.files == 0 {
 		return Then{Seen: true}, true, t.Correct(ctx, own, m.Source, m.text)
 	}
-	later, err := t.RequestedSince(ctx, m.Source)
+	read, err := t.Read(ctx, m.Source)
 	switch {
 	case err != nil:
 		return Then{}, true, err
-	case later:
+	case read:
 		return b.skipped(m, "later_request"), true, nil
 	case t.Newest().Retry && t.Newest().UserID == m.User:
 		return Then{Tell: noticeMention}, true, nil

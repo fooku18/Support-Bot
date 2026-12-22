@@ -76,7 +76,7 @@ func (r Run) underWay() bool { return r.State == stateQueued || r.State == state
 
 func (t *Thread) Correctable(user string, mentioned bool) *Run {
 	return t.last(func(r Run) bool {
-		return r.UserID == user && r.kind().Correct && r.underWay() && !(mentioned && r.kind().Yields)
+		return r.UserID == user && r.kind().Correct && r.underWay() && (r.kind().Changes || !mentioned)
 	})
 }
 
@@ -104,8 +104,10 @@ func (t *Thread) Approves(ctx context.Context, r *Run) (yes bool, err error) {
 	return yes, err
 }
 
-func (t *Thread) RequestedSince(ctx context.Context, ts string) (yes bool, err error) {
-	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and source_ts > $2 and outcome <> 'canceled')", t.conversation, ts).Scan(&yes)
+func (r Run) Read(ts string) bool { return max(r.SourceTS, r.ReadTo) >= ts }
+
+func (t *Thread) Read(ctx context.Context, ts string) (yes bool, err error) {
+	err = t.tx.QueryRow(ctx, "select exists (select 1 from runs where conversation_id = $1 and greatest(source_ts, read_to) >= $2 and outcome <> 'canceled')", t.conversation, ts).Scan(&yes)
 	return yes, err
 }
 
@@ -226,17 +228,17 @@ func (t *Thread) Improvable(id string) bool {
 	return r.ID == id && r.State == stateDone && r.Outcome == outcomeAnswer && r.kind().Again
 }
 
-func (t *Thread) Improve(ctx context.Context, r *Run, s Start) (started bool, err error) {
-	var original string
-	if err := t.tx.QueryRow(ctx, "select request from runs where conversation_id = $1 and source_ts = $2 order by created_at, id limit 1", t.conversation, r.SourceTS).Scan(&original); err != nil {
-		return false, err
+func (t *Thread) Improve(ctx context.Context, r *Run, by string, s Start) (kind string, err error) {
+	first, err := db.One[Run](ctx, t.tx, "select "+runColumns+" from runs where conversation_id = $1 and source_ts = $2 order by created_at, id limit 1", t.conversation, r.SourceTS)
+	if err != nil {
+		return "", err
 	}
-	s.Subject, s.EventKey, s.Text = r.Subject(), improved(r.ID), s.Text+original
-	if _, started, err = Accept(ctx, t.tx, s); err != nil || !started || s.Model == r.Model {
-		return started, err
+	s.Subject, s.EventKey, s.Kind, s.Text = r.Subject(), improved(r.ID), first.againFor(by), s.Text+first.Request
+	if _, _, err := Accept(ctx, t.tx, s); err != nil || s.Model == r.Model {
+		return s.Kind, err
 	}
 	_, err = t.tx.Exec(ctx, "update conversations set model = $2 where id = $1", t.conversation, s.Model)
-	return true, err
+	return s.Kind, err
 }
 
 func improved(id string) string { return "again:" + id }

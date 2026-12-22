@@ -18,7 +18,8 @@ itself is `!feedback`, see [commands](commands.md).
 - **FBK-8** There are such buttons only for the newest answer of the thread that a message asked for, while no run works or waits there. Otherwise, after a run without an answer, and for the reason "No answer needed" the voter only gets the thanks.
 - **FBK-9** The first press starts one run, whoever presses, and its answer appears in the thread. Whoever presses later is told so privately.
 - **FBK-10** The run belongs to the person who asked, and to their message. It reads the original text, the reason, the details as quoted data, and what others wrote in the thread since, and is told to find out what the previous answer missed and to check it with tools.
-- **FBK-11** Pressed by the person who asked, it has the tools of the first run. Pressed by anybody else, it has none that change something.
+- **FBK-11** Pressed by the person who asked, it has the tools of the first run, also when somebody else had it answered again before. Pressed by anybody else, it has none that change something, and a mention sent while it works is a request of its own.
+- **FBK-19** The new answer to a message of an app asks no question, and when that run ends without an answer, its notice has no **Try again**: both would wait for the app, and nobody else could use them.
 - **FBK-12** The run uses the model and effort of the button, and its footer names them. After a button that changes the model, later requests of the thread stay on that model until `!restart`; the conversation goes on.
 - **FBK-13** The buttons work in a muted thread, and it stays muted.
 

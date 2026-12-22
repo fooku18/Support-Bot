@@ -56,14 +56,14 @@
   "FBK-10": {
     "break": "the new run does not know the request",
     "file": "internal/run/thread.go",
-    "old": "improved(r.ID), s.Text+original",
-    "new": "improved(r.ID), s.Text"
+    "old": "first.againFor(by), s.Text+first.Request",
+    "new": "first.againFor(by), s.Text"
   },
   "FBK-11": {
     "break": "somebody else's press gives the run tools that change something",
-    "file": "internal/bot/votes.go",
-    "old": "if c.User == r.UserID && r.MayChange() {",
-    "new": "if r.MayChange() {"
+    "file": "internal/run/kinds.go",
+    "old": "case r.UserID == user && r.kind().Changes:",
+    "new": "case user != \"\" && r.kind().Changes:"
   },
   "FBK-12": {
     "break": "the thread goes back to its old model",
@@ -106,5 +106,11 @@
     "file": "internal/bot/ladder.go",
     "old": "if len(families) > 2 {",
     "new": "if len(families) > 3 {"
+  },
+  "FBK-19": {
+    "break": "the new answer to an alert can ask, and only the app could answer",
+    "file": "internal/run/kinds.go",
+    "old": "AgainApp:   {Asked: true, Again: true},",
+    "new": "AgainApp:   {Asked: true, Asks: true, Again: true},"
   }
 }

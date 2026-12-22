@@ -29,7 +29,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 
 ## Runs nobody asked for
 - **REP-14** A run that an unmentioned message started has no tools that change something.
-- **REP-15** A person's mention does not wait for such a run in its thread, but takes its place at once. The model then reads the message that was left without an answer and what was found for it, and is told to answer it too if it is still open. An answer that is ready is still posted first; when Slack does not take it, it gives way to the mention.
+- **REP-15** A person's mention does not wait for such a run in its thread, but takes its place at once. The model then reads the message that was left without an answer and what was found for it, and is told to answer it too if it is still open. An answer that is ready is still posted first; when Slack does not take it in two tries, it gives way to the mention.
 - **REP-16** Of the 16 runs that work at the same time (RUN-17), at most 8 were not asked for by a person. The other places stay free for mentions.
 - **REP-17** A run for the new message of a bot asks no question, because nobody could answer it. When it ends without an answer, it posts nothing, except "Stopped" when somebody stopped it.
 
@@ -37,7 +37,8 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-18** A decision holds up nothing: mentions, controls and other messages of the thread go on meanwhile.
 - **REP-19** What holds after the decision counts. When automatic replies, new messages or the channel are off by then, the thread is muted, the message deleted or its writer gone, nothing starts.
 - **REP-20** `stop` also ends the decisions that are open in the thread, and `cancel` those about the sender's messages.
-- **REP-21** When a later request of the thread was accepted meanwhile, the message starts no run of its own: that request reads it with the thread (CTX-2).
+- **REP-21** When a later request of the thread was accepted meanwhile, the message starts no run of its own, corrects nothing, and nobody is told: that request reads it with the thread (CTX-2). The same holds for an answer that is tried again after the message, and when an edit added a mention to the message itself.
+- **REP-32** When a decision takes longer than the one about a later message, and both correct the same run, the model is told that the later one counts where they conflict.
 - **REP-22** A message whose decision a restart cut off is judged again. It starts at most one run.
 
 ## Failures

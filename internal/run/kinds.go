@@ -1,5 +1,7 @@
 package run
 
+import "lumi/internal/access"
+
 const (
 	Mention    = "mention"
 	BotMention = "bot_mention"
@@ -8,6 +10,7 @@ const (
 	Alert      = "alert"
 	Again      = "again"
 	AgainReads = "again_reads"
+	AgainApp   = "again_app"
 )
 
 type Kind struct {
@@ -30,6 +33,17 @@ var kinds = map[string]Kind{
 	Alert:      {Yields: true, Quiet: true, Again: true},
 	Again:      {Asked: true, Retry: true, Asks: true, Correct: true, Changes: true, Again: true},
 	AgainReads: {Asked: true, Retry: true, Asks: true, Correct: true, Again: true},
+	AgainApp:   {Asked: true, Again: true},
 }
 
 func (r Run) kind() Kind { return kinds[r.Kind] }
+
+func (r Run) againFor(user string) string {
+	switch {
+	case access.IsBot(r.UserID):
+		return AgainApp
+	case r.UserID == user && r.kind().Changes:
+		return Again
+	}
+	return AgainReads
+}

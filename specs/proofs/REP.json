@@ -122,8 +122,8 @@
   "REP-21": {
     "break": "a message is answered again after a later request has read it",
     "file": "internal/bot/unasked.go",
-    "old": "case later:",
-    "new": "case later && false:"
+    "old": "case read:",
+    "new": "case read && false:"
   },
   "REP-22": {
     "break": "a restart forgets the open decisions",
@@ -184,5 +184,11 @@
     "file": "internal/app/replies.go",
     "old": "models.Model(key).Key != key {",
     "new": "models.Model(key).Key != key && false {"
+  },
+  "REP-32": {
+    "break": "an earlier correction that comes late looks like the newest one",
+    "file": "internal/run/store.go",
+    "old": "if c.Overtaken {",
+    "new": "if c.Overtaken && false {"
   }
 }

@@ -5,8 +5,12 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"lumi/e2e/fakeslack"
 	"lumi/e2e/rig"
+	"lumi/internal/access"
+	"lumi/internal/run"
 	"lumi/internal/spec"
 )
 
@@ -193,5 +197,34 @@ func TestWhatIsMeantForTheBotIsStillDecided(t *testing.T) {
 	}
 	if n := b.count("select count(*) from model_requests where purpose = 'decide' and channel_id = $1", rig.Channel); n != 1 {
 		t.Errorf("%d decisions in the ledger", n)
+	}
+}
+
+func TestOnlyWhatWouldStartIsRefused(t *testing.T) {
+	spec.Covers(t, "BUD-8", "BUD-10")
+	b := newBench(t)
+	root := b.finished("one")
+	accept := func(key, kind string) (started bool, err error) {
+		subject := access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: root, User: rig.Requester, Source: root}
+		err = b.DB.Tx(t.Context(), func(tx pgx.Tx) (err error) {
+			_, started, err = run.Accept(t.Context(), tx, run.Start{Subject: subject, EventKey: key, Kind: kind, Text: "STUB_REPLY by itself"})
+			return err
+		})
+		return started, err
+	}
+	if started, err := accept("first", run.Reply); err != nil || !started {
+		t.Fatalf("with a budget: %v %v", started, err)
+	}
+	b.budget(rig.Channel, "0")
+	if started, err := accept("first", run.Reply); err != nil || started {
+		t.Errorf("the same start again: %v %v", started, err)
+	}
+	if _, err := accept("second", run.Reply); err == nil || err.Error() != channelSpent {
+		t.Errorf("another start: %v", err)
+	}
+	b.mention(rig.Requester, root, "!mute")
+	b.posted(root, "Muted in this thread by")
+	if started, err := accept("second", run.Reply); err != nil || started {
+		t.Errorf("in a muted thread: %v %v", started, err)
 	}
 }

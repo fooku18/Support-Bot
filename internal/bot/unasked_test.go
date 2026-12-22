@@ -491,7 +491,40 @@ func TestAMentionTakesThePlace(t *testing.T) {
 			t.Errorf("the model reads %s", text)
 		}
 	})
-	t.Run("but not of a ready answer or for an app", func(t *testing.T) {
+	t.Run("but not of an answer that is on its way to Slack", func(t *testing.T) {
+		b := newBench(t)
+		root := b.finished("first")
+		arrives, shown := make(chan struct{}), make(chan struct{})
+		arrive, show := sync.OnceFunc(func() { close(arrives) }), sync.OnceFunc(func() { close(shown) })
+		t.Cleanup(func() { arrive(); show() })
+		var looks atomic.Int32
+		b.Slack.SetFault(func(method string, p url.Values) *fakeslack.Fault {
+			switch {
+			case method == "chat.postMessage" && strings.Contains(p.Get("text"), "second"):
+				return &fakeslack.Fault{Hold: arrives, Deaf: true}
+			case method == "conversations.replies" && p.Get("limit") == "200" && p.Get("latest") == "" && looks.Add(1) == 2:
+				return &fakeslack.Fault{Hold: shown}
+			}
+			return nil
+		})
+		reply := b.say(rig.Requester, root, "STUB_REPLY second")
+		rig.Eventually(t, "the post", func() bool { return len(b.Slack.Calls("chat.postMessage")) == 2 })
+		mention := b.mention(rig.Requester, root, "STUB_REPLY third")
+		rig.Eventually(t, "a look for the post", func() bool { return looks.Load() > 0 })
+		arrive()
+		b.posted(root, "second")
+		show()
+		b.posted(root, "third")
+		b.until(mention, "done")
+		if got := b.startedBy(reply); got[0].Outcome != "answer" {
+			t.Errorf("the run whose answer was on its way: %+v", got)
+		}
+		requests := b.model.Requests()
+		if strings.Contains(requests[len(requests)-1].AllText(), left) {
+			t.Error("the model is told that the answer was not posted")
+		}
+	})
+	t.Run("nor of a ready answer or for an app", func(t *testing.T) {
 		b := newBench(t)
 		b.trust(alerts)
 		root := b.finished("first")
@@ -554,6 +587,123 @@ func TestADecisionHoldsUpNothing(t *testing.T) {
 	b.startsNothing(slow, "a message that a later request has read")
 	if text := b.model.Requests()[1].AllText(); !strings.Contains(text, "a slow one") {
 		t.Errorf("the later request does not read the message: %s", text)
+	}
+}
+
+func (b *bench) undecidedOn(words string) (decide func()) {
+	held := make(chan struct{})
+	decide = sync.OnceFunc(func() { close(held) })
+	b.T.Cleanup(decide)
+	b.model.Judge(func(r fakemodel.Request) *fakemodel.Reply {
+		if strings.Contains(newest(r), words) {
+			<-held
+		}
+		return fakemodel.Verdict(true)
+	})
+	return decide
+}
+
+func TestALaterRequestHasReadTheMessage(t *testing.T) {
+	spec.Covers(t, "REP-21")
+	const long = "STUB_HOLD 3\nSTUB_REPLY later"
+	for name, c := range map[string]struct {
+		fresh bool
+		runs  int
+		then  func(b *bench, root, slow string)
+	}{
+		"the writer's mention": {false, 0, func(b *bench, root, _ string) {
+			b.until(b.mention(rig.Requester, root, long), "working")
+		}},
+		"the writer's mention below a new message": {true, 0, func(b *bench, _, slow string) {
+			b.until(b.mention(rig.Requester, slow, long), "working")
+		}},
+		"the writer's next reply": {false, 0, func(b *bench, root, _ string) {
+			b.until(b.say(rig.Requester, root, long), "working")
+		}},
+		"a mention that asks something": {false, 0, func(b *bench, root, _ string) {
+			b.until(b.mention(rig.Requester, root, "STUB_ASK Which one?"), "waiting")
+		}},
+		"an answer that is tried again": {false, 0, func(b *bench, root, _ string) {
+			offer := b.offered(rig.Colleague, b.Own(root)[0], "wrong", "")
+			b.model.SetScript(slowly(3 * time.Second))
+			b.take(rig.Colleague, offer, "Try again")
+			b.requests(2)
+		}},
+		"a mention that an edit added": {false, 1, func(b *bench, _, slow string) {
+			b.Slack.Edit(rig.Channel, slow, "<@"+fakeslack.BotUser+"> a slow one "+long)
+			b.Slack.RepeatMention(rig.Channel, slow)
+			b.until(slow, "working")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.answersNewMessages("")
+			decide := b.undecidedOn("a slow one")
+			root := b.finished("first")
+			if c.fresh {
+				root = ""
+			}
+			slow := b.say(rig.Requester, root, "a slow one")
+			b.decisions(1)
+			c.then(b, root, slow)
+			told := len(b.Slack.Calls("chat.postEphemeral"))
+			decide()
+			b.handled()
+			if got := b.startedBy(slow); len(got) != c.runs {
+				t.Errorf("the runs of the message: %+v", got)
+			}
+			if n := b.count("select count(*) from corrections"); n != 0 {
+				t.Errorf("%d corrections by a message that was read already", n)
+			}
+			if n := len(b.Slack.Calls("chat.postEphemeral")); n != told {
+				t.Errorf("%d private notes", n-told)
+			}
+		})
+	}
+}
+
+func TestCorrectionsThatOvertakeEachOther(t *testing.T) {
+	spec.Covers(t, "REP-32")
+	b := newBench(t, lookup())
+	root := b.finished("first")
+	decide := b.undecidedOn("for March")
+	held := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	var release []func()
+	for _, hold := range held {
+		release = append(release, sync.OnceFunc(func() { close(hold) }))
+		t.Cleanup(release[len(release)-1])
+	}
+	step := 0
+	b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply {
+		if step++; step > 2 {
+			return fakemodel.Text("second")
+		}
+		<-held[step-1]
+		return fakemodel.Tool("lookup", struct{}{})
+	})
+	corrected := func(n int) {
+		t.Helper()
+		rig.Eventually(t, "the correction", func() bool { return b.count("select count(*) from corrections") == n })
+	}
+	b.until(b.say(rig.Requester, root, "how many orders?"), "working")
+	b.say(rig.Requester, root, "for March")
+	b.decisions(2)
+	b.say(rig.Requester, root, "no, for April")
+	corrected(1)
+	release[0]()
+	b.requests(3)
+	decide()
+	corrected(2)
+	release[1]()
+	b.posted(root, "second")
+	requests := b.model.Requests()
+	if got := newestBlock(requests[2]); got != prefix+"\n\nno, for April" {
+		t.Errorf("first the model reads %q", got)
+	}
+	want := "The requester sent this while you were working, but before the message of theirs that you read last. Take it into account from now on; where it conflicts with the request, it wins; where it conflicts with that later message, the later one wins:\n\nfor March"
+	if got := newestBlock(requests[3]); got != want {
+		t.Errorf("then the model reads %q", got)
 	}
 }
 
