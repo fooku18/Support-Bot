@@ -51,6 +51,7 @@ export async function saveMcpForm(
           body,
         ),
         giveToNewChannels: body.giveToNewChannels === 'on',
+        membersCanAssign: body.membersCanAssign === 'on',
       });
       return 'MCP server added.';
     }
@@ -82,6 +83,13 @@ export async function saveMcpForm(
         giveToNewChannels: body.giveToNewChannels === 'on',
       });
       return 'New channels setting saved.';
+    }
+    if (action === 'channel-members') {
+      await store.mcp.update(actor, teamId, id, {
+        ...revisions,
+        membersCanAssign: body.membersCanAssign === 'on',
+      });
+      return 'Channel members setting saved.';
     }
     if (action === 'when-to-use') {
       const { server } = await store.mcp.detail(teamId, id);

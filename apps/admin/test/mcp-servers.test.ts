@@ -91,9 +91,12 @@ it('preserves the published legacy bytes and adds one role per server only while
   expect(await db.mcp.assignments(team, channel)).toEqual([s.id]);
 });
 
-it('changes Give to new channels without a new check or a change of permissions', async () => {
+it.each([
+  ['Give to new channels', 'giveToNewChannels'],
+  ['Channel members can add this server', 'membersCanAssign'],
+] as const)('changes %s without a new check or a change of permissions', async (_label, name) => {
   const s = await create();
-  expect(s.giveToNewChannels).toBe(false);
+  expect(s[name]).toBe(false);
   await db.mcp.switch(actor, true);
   await assign(channel, [s.id]);
   await db.mcp.report(s.id, report(1, [inventory('get_org_chart')]));
@@ -107,11 +110,11 @@ it('changes Give to new channels without a new check or a change of permissions'
   const before = await db.mcp.detail(team, s.id),
     document = await db.currentDocument();
   expect(document!.toolAssignments[0]?.mcpServers).toMatchObject([{ ready: true }]);
-  for (const giveToNewChannels of [true, false, true]) {
-    await db.mcp.update(actor, team, s.id, { expectedConfigRevision: 2, giveToNewChannels });
+  for (const on of [true, false, true]) {
+    await db.mcp.update(actor, team, s.id, { expectedConfigRevision: 2, [name]: on });
     expect(await db.mcp.detail(team, s.id)).toEqual({
       ...before,
-      server: { ...before.server, giveToNewChannels },
+      server: { ...before.server, [name]: on },
     });
     expect(await db.currentDocument()).toEqual(document);
   }
@@ -119,23 +122,23 @@ it('changes Give to new channels without a new check or a change of permissions'
     actor,
     action: 'mcp.update',
     target: s.id,
-    detail: { teamId: team, fields: ['expectedConfigRevision', 'giveToNewChannels'] },
+    detail: { teamId: team, fields: ['expectedConfigRevision', name] },
   });
   // Together with another setting the revision advances as before, and the switch stays.
   await db.mcp.update(actor, team, s.id, {
     expectedConfigRevision: 2,
-    giveToNewChannels: false,
+    [name]: false,
     label: 'Renamed',
   });
   expect(
     await db.mcp.update(actor, team, s.id, { expectedConfigRevision: 3, label: 'Again' }),
-  ).toMatchObject({ configRevision: 4, giveToNewChannels: false });
+  ).toMatchObject({ configRevision: 4, [name]: false });
   for (const value of ['on', 1, null])
     await expect(
-      db.mcp.update(actor, team, s.id, { expectedConfigRevision: 4, giveToNewChannels: value }),
-    ).rejects.toThrow('giveToNewChannels must be a boolean');
+      db.mcp.update(actor, team, s.id, { expectedConfigRevision: 4, [name]: value }),
+    ).rejects.toThrow(`${name} must be a boolean`);
   await expect(
-    db.mcp.update(actor, team, s.id, { expectedConfigRevision: 3, giveToNewChannels: true }),
+    db.mcp.update(actor, team, s.id, { expectedConfigRevision: 3, [name]: true }),
   ).rejects.toMatchObject({ status: 409 });
 });
 

@@ -48,6 +48,8 @@ function credentialAad(kind: AuthKind, teamId: string, id: string) {
 /** A server with the settings only this service uses. */
 export interface McpServer extends McpServerConfig {
   giveToNewChannels: boolean;
+  /** Members of a channel add and remove the server there, not only admins. */
+  membersCanAssign: boolean;
   whenToUse: Record<string, string>;
 }
 
@@ -65,13 +67,27 @@ function config(row: Row): McpServer {
     grantGeneration: Number(row.grant_generation),
     configRevision: Number(row.config_revision),
     giveToNewChannels: Number(row.give_to_new_channels) === 1,
+    membersCanAssign: Number(row.members_can_assign) === 1,
     whenToUse: JSON.parse(String(row.when_to_use_json)),
   };
 }
 
-function newChannels(value: unknown): boolean {
-  if (typeof value !== 'boolean') throw new StoreError('giveToNewChannels must be a boolean');
+function switchValue(
+  body: Record<string, unknown>,
+  name: 'giveToNewChannels' | 'membersCanAssign',
+  current: boolean,
+): boolean {
+  const value = body[name] === undefined ? current : body[name];
+  if (typeof value !== 'boolean') throw new StoreError(`${name} must be a boolean`);
   return value;
+}
+
+function sameServers(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
+function assignmentFingerprint(...parts: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
 function status(row: Row): McpServerStatus | null {
@@ -188,6 +204,7 @@ export class McpServerStore {
       'label',
       'endpoint',
       'giveToNewChannels',
+      'membersCanAssign',
       'authKind',
       ...AUTH_FIELDS[kind],
     ]);
@@ -205,9 +222,8 @@ export class McpServerStore {
               clientId: clientIdValue(body.clientId),
             },
       secret = kind === 'bearer' ? bearerValue(body.token) : clientSecretValue(body.clientSecret),
-      giveToNewChannels = newChannels(
-        body.giveToNewChannels === undefined ? false : body.giveToNewChannels,
-      );
+      giveToNewChannels = switchValue(body, 'giveToNewChannels', false),
+      membersCanAssign = switchValue(body, 'membersCanAssign', false);
     const id = randomBytes(12).toString('hex');
     return (
       await this.db.mutate(actor, 'mcp.create', id, { teamId, slug }, async () => {
@@ -224,15 +240,16 @@ export class McpServerStore {
         const now = Date.now();
         await this.db.run(
           `INSERT INTO mcp_servers (id,team_id,slug,label,endpoint,mode,allowed_json,denied_json,
-        endpoint_revision,grant_generation,config_revision,give_to_new_channels,
+        endpoint_revision,grant_generation,config_revision,give_to_new_channels,members_can_assign,
         created_at,updated_at,created_by,updated_by)
-        VALUES (?,?,?,?,?,'custom','[]','[]',1,1,1,?,?,?,?,?)`,
+        VALUES (?,?,?,?,?,'custom','[]','[]',1,1,1,?,?,?,?,?,?)`,
           id,
           teamId,
           slug,
           label,
           endpoint,
           Number(giveToNewChannels),
+          Number(membersCanAssign),
           now,
           now,
           actor,
@@ -279,6 +296,7 @@ export class McpServerStore {
       'allowed',
       'denied',
       'giveToNewChannels',
+      'membersCanAssign',
       'whenToUse',
     ]);
     const detail: Record<string, unknown> = { teamId, fields: Object.keys(body) };
@@ -314,15 +332,13 @@ export class McpServerStore {
           body.endpoint === undefined ? current.endpoint : endpointUrl(body.endpoint);
         const moved = endpoint !== current.endpoint;
         const label = body.label === undefined ? current.label : mcpText(body.label, 'label', 80);
-        const giveToNewChannels =
-          body.giveToNewChannels === undefined
-            ? current.giveToNewChannels
-            : newChannels(body.giveToNewChannels);
+        const giveToNewChannels = switchValue(body, 'giveToNewChannels', current.giveToNewChannels);
+        const membersCanAssign = switchValue(body, 'membersCanAssign', current.membersCanAssign);
         const whenToUse =
           body.whenToUse === undefined ? current.whenToUse : whenToUseTexts(body.whenToUse);
-        // The runtime has no use for the switch and takes new texts as they are, so a
+        // The runtime has no use for the switches and takes new texts as they are, so a
         // change of these alone keeps the revision and with it the last check.
-        const unchecked = ['giveToNewChannels', 'whenToUse'];
+        const unchecked = ['giveToNewChannels', 'membersCanAssign', 'whenToUse'];
         const uncheckedOnly =
           unchecked.some((k) => body[k] !== undefined) &&
           Object.keys(body).every((k) => unchecked.includes(k) || k.startsWith('expected'));
@@ -369,7 +385,7 @@ export class McpServerStore {
           JSON.stringify(current.denied) !== JSON.stringify(denied);
         if (secret !== undefined) await this.saveCredential(current, next, secret);
         await this.db.run(
-          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,give_to_new_channels=?,when_to_use_json=?,
+          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,give_to_new_channels=?,members_can_assign=?,when_to_use_json=?,
         endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+?,updated_at=?,updated_by=? WHERE id=?`,
           label,
           endpoint,
@@ -377,6 +393,7 @@ export class McpServerStore {
           JSON.stringify(allowed),
           JSON.stringify(denied),
           Number(giveToNewChannels),
+          Number(membersCanAssign),
           JSON.stringify(moved ? {} : whenToUse),
           Number(moved),
           Number(changedGrant),
@@ -435,10 +452,27 @@ export class McpServerStore {
 
   async assignmentView(teamId: string, channelId: string) {
     const serverIds = await this.assignments(teamId, channelId);
-    const fingerprint = createHash('sha256')
-      .update(JSON.stringify([teamId, channelId, serverIds]))
-      .digest('hex');
-    return { serverIds, fingerprint };
+    return { serverIds, fingerprint: assignmentFingerprint(teamId, channelId, serverIds) };
+  }
+
+  /**
+   * What a member's Save makes of a channel's servers: the posted choice for the servers
+   * members can add, the current assignment for all others. The fingerprint also covers
+   * which servers those are, so one opened after the page was shown is not taken as unticked.
+   */
+  async memberSelection(teamId: string, channelId: string, posted: string[]) {
+    const serverIds = await this.assignments(teamId, channelId);
+    const open = (await this.list(teamId)).filter((s) => s.membersCanAssign).map((s) => s.id);
+    const ids = [
+      ...serverIds.filter((id) => !open.includes(id)),
+      ...posted.filter((id) => open.includes(id)),
+    ];
+    return {
+      serverIds,
+      ids,
+      changed: !sameServers(ids, serverIds),
+      fingerprint: assignmentFingerprint(teamId, channelId, serverIds, open),
+    };
   }
 
   async assign(
@@ -467,11 +501,7 @@ export class McpServerStore {
         'MCP assignment fingerprint missing or stale; read the assignment again before saving.',
         409,
       );
-    if (
-      ids.length === current.serverIds.length &&
-      ids.every((id) => current.serverIds.includes(id))
-    )
-      return null;
+    if (sameServers(ids, current.serverIds)) return null;
     return { previous: current.serverIds, ids };
   }
 

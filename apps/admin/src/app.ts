@@ -66,6 +66,7 @@ import type { AdminConfig } from './config.js';
 import { emailAllowed, OidcClient, OidcError } from './oidc.js';
 import { BOT_SCOPES, SlackApi, SlackApiError, SlackDirectory } from './slack.js';
 import {
+  MemberCheckRequired,
   StoreError,
   type AdminStore,
   type AdminUser,
@@ -1148,7 +1149,7 @@ export function createApp(deps: AppDeps): AdminApp {
     session: Session,
     teamId: string,
     channelId: string,
-    what: 'webhooks' | 'schedules' | 'skills',
+    what: 'webhooks' | 'schedules' | 'skills' | 'MCP servers',
   ): Promise<string | null> => {
     if (session.admin !== null) return null;
     if (session.member === undefined) throw new HttpError(401, `sign in to manage ${what}`);
@@ -1160,6 +1161,25 @@ export function createApp(deps: AppDeps): AdminApp {
     if (!(await slack.isChannelMember(token, channelId, userId)))
       throw new HttpError(403, `Only members of this channel can change its ${what}.`);
     return userId;
+  };
+
+  /** Refuses anyone but a member of the channel, and everyone if it is shared beyond the workspace. */
+  const requireMcpMember = async (session: Session, teamId: string, channelId: string) => {
+    try {
+      await channelMember(session, teamId, channelId, 'MCP servers');
+      const channel = await slack.channel((await store.botToken(teamId))!, channelId);
+      if (channel === null)
+        throw new HttpError(403, 'Slack does not show this channel to the app.');
+      if (channel.shared)
+        throw new HttpError(
+          403,
+          'Only admins can add or remove MCP servers in a channel shared beyond the workspace.',
+        );
+    } catch (err) {
+      if (err instanceof SlackApiError)
+        throw new HttpError(502, `Slack check failed: ${err.code}.`);
+      throw err;
+    }
   };
 
   const channelCreator = async (teamId: string, channelId: string, value: unknown) => {
@@ -1673,13 +1693,21 @@ export function createApp(deps: AppDeps): AdminApp {
 
   // -- UI ------------------------------------------------------------------------
 
-  const channelMcpView = async (teamId: string, channelId: string, tab: string) => {
-    const view = await store.mcp.assignmentView(teamId, channelId);
+  const channelMcpView = async (
+    session: Session,
+    teamId: string,
+    channelId: string,
+    tab: string,
+  ) => {
+    // Read before the servers: a switch changed in between makes the Save stale, never wrong.
+    const { serverIds, fingerprint } =
+      session.admin === null
+        ? await store.mcp.memberSelection(teamId, channelId, [])
+        : await store.mcp.assignmentView(teamId, channelId);
     const limits = new Map<string, McpLimitView>();
     if (tab === 'tools')
-      for (const id of view.serverIds)
-        limits.set(id, await store.mcpLimits.view(teamId, id, channelId));
-    return { ...view, servers: await store.mcp.listDetails(teamId), limits };
+      for (const id of serverIds) limits.set(id, await store.mcpLimits.view(teamId, id, channelId));
+    return { serverIds, fingerprint, servers: await store.mcp.listDetails(teamId), limits };
   };
 
   /** The Overview: the last 7 days of the ledger and what needs attention. */
@@ -2202,6 +2230,7 @@ export function createApp(deps: AppDeps): AdminApp {
                 'limit',
                 'connection',
                 'new-channels',
+                'channel-members',
                 'delete',
               ].includes(parts[4]!)))
         ) {
@@ -2369,7 +2398,7 @@ export function createApp(deps: AppDeps): AdminApp {
               {
                 ...(await channelToolsView(teamId, channelId)),
                 ...((await store.mcp.enabled()) && {
-                  mcp: await channelMcpView(teamId, channelId, tab),
+                  mcp: await channelMcpView(session, teamId, channelId, tab),
                 }),
                 skills: {
                   ...(await store.skills.assignmentView(teamId, channelId)),
@@ -2529,33 +2558,42 @@ export function createApp(deps: AppDeps): AdminApp {
             const mcpIds = Object.keys(body)
               .filter((key) => key.startsWith('mcp_'))
               .map((key) => key.slice(4));
-            const changed = await store.saveChannelForm(
-              actor,
-              teamId,
-              channelId,
-              {
-                fingerprint: body.fingerprint,
-                settings: {
-                  model: parseRoleKey(body.key),
-                  planningModel: parseRoleKey(body.planningKey),
-                  codingModel: parseRoleKey(body.codingKey),
-                  effort: parseEffort(body.effort),
-                  prompt: body.prompt,
-                  autoReplies: parseToggle(body.autoReplies),
-                  newThreads: parseToggle(body.newThreads),
-                },
-                kinds,
-                // Only admins assign MCP servers; a member's Save leaves them as they are.
-                ...(session.admin !== null &&
-                  (body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
-                    mcp: { ids: mcpIds, fingerprint: body.mcpFingerprint },
+            const save = (memberChecked: boolean) =>
+              store.saveChannelForm(
+                actor,
+                teamId,
+                channelId,
+                {
+                  fingerprint: body.fingerprint,
+                  settings: {
+                    model: parseRoleKey(body.key),
+                    planningModel: parseRoleKey(body.planningKey),
+                    codingModel: parseRoleKey(body.codingKey),
+                    effort: parseEffort(body.effort),
+                    prompt: body.prompt,
+                    autoReplies: parseToggle(body.autoReplies),
+                    newThreads: parseToggle(body.newThreads),
+                  },
+                  kinds,
+                  ...((body.mcpFingerprint !== undefined || mcpIds.length > 0) && {
+                    mcp: {
+                      ids: mcpIds,
+                      fingerprint: body.mcpFingerprint,
+                      ...(session.admin === null && { memberChecked }),
+                    },
                   }),
-                ...((body.skillsFingerprint !== undefined || skillIds.length > 0) && {
-                  skills: { ids: skillIds, fingerprint: body.skillsFingerprint },
-                }),
-              },
-              config.models?.keys ?? null,
-            );
+                  ...((body.skillsFingerprint !== undefined || skillIds.length > 0) && {
+                    skills: { ids: skillIds, fingerprint: body.skillsFingerprint },
+                  }),
+                },
+                config.models?.keys ?? null,
+              );
+            // Slack is asked outside the transaction, and only if a member's Save changes servers.
+            const changed = await save(false).catch(async (err: unknown) => {
+              if (!(err instanceof MemberCheckRequired)) throw err;
+              await requireMcpMember(session, teamId, channelId);
+              return save(true);
+            });
             back(tabPath, 'ok', changed ? 'Saved.' : 'No change.');
           } catch (err) {
             if (!(

@@ -303,6 +303,9 @@ export class StoreError extends Error {
   }
 }
 
+/** Nothing is saved: the Save changes MCP servers, and its member's right to do so is unchecked. */
+export class MemberCheckRequired extends Error {}
+
 export class AdminStore {
   onCommitted: ((topics: string[]) => void) | null = null;
   onSessionsRevoked: ((scope: { sessionId?: string; adminId?: number }) => void) | null = null;
@@ -1784,26 +1787,35 @@ export class AdminStore {
       fingerprint: unknown;
       settings: Parameters<AdminStore['setChannelSettings']>[4];
       kinds: Partial<Record<ToolKind, { wanted: string | null; shown?: string | null }>>;
-      mcp?: { ids: unknown; fingerprint: unknown };
+      /** `memberChecked` is set for everyone but admins: whether they were found to be a channel member. */
+      mcp?: { ids: string[]; fingerprint: unknown; memberChecked?: boolean };
       skills?: { ids: unknown; fingerprint: unknown };
     },
     allowed: readonly string[] | null,
   ): Promise<boolean> {
     const hasSettings = Object.values(input.settings).some((value) => value !== undefined);
     return await this.transaction(async () => {
+      let mcp = input.mcp;
+      if (mcp?.memberChecked !== undefined) {
+        const selection = await this.mcp.memberSelection(teamId, channelId, mcp.ids);
+        if (selection.changed && mcp.fingerprint !== selection.fingerprint)
+          throw new StoreError(CHANNEL_CHANGED, 409);
+        const { fingerprint } = await this.mcp.assignmentView(teamId, channelId);
+        mcp = selection.changed ? { ...mcp, ids: selection.ids, fingerprint } : undefined;
+      }
       if (
         (hasSettings &&
           input.fingerprint !== (await this.channelSettings(teamId, channelId)).fingerprint) ||
-        (input.mcp !== undefined &&
-          input.mcp.fingerprint !==
-            (await this.mcp.assignmentView(teamId, channelId)).fingerprint) ||
+        (mcp !== undefined &&
+          mcp.fingerprint !== (await this.mcp.assignmentView(teamId, channelId)).fingerprint) ||
         (input.skills !== undefined &&
           input.skills.fingerprint !==
             (await this.skills.assignmentView(teamId, channelId)).fingerprint)
       )
         throw new StoreError(CHANNEL_CHANGED, 409);
-      if (input.mcp !== undefined && !(await this.mcp.enabled()))
+      if (mcp !== undefined && !(await this.mcp.enabled()))
         throw new StoreError('Remote MCP servers were switched off.', 409);
+      if (mcp?.memberChecked === false) throw new MemberCheckRequired();
       const settings = hasSettings
         ? await this.setChannelSettings(
             actor,
@@ -1824,8 +1836,8 @@ export class AdminStore {
         if (wanted !== (current.get(kind) ?? null) && (shown === undefined || wanted !== shown))
           change[kind] = wanted;
       const tools =
-        input.mcp !== undefined || Object.keys(change).length > 0
-          ? (await this.setChannelTools(actor, teamId, channelId, change, input.mcp)).changed
+        mcp !== undefined || Object.keys(change).length > 0
+          ? (await this.setChannelTools(actor, teamId, channelId, change, mcp)).changed
           : false;
       const skillsChanged =
         input.skills !== undefined

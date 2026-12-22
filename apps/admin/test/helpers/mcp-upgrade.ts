@@ -26,12 +26,14 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
     '0029-mcp-client-credentials',
     '0030-mcp-daily-limits',
     '0031-mcp-when-to-use',
+    '0032-mcp-members-can-assign',
   ];
   await db.transaction(async () => {
     for (const table of ['mcp_usage', 'channel_mcp_limits', 'workspace_mcp_limits'])
       await db.exec(`DROP TABLE ${table}`);
     for (const column of ['auth_kind', 'token_url', 'client_id'])
       await db.exec(`ALTER TABLE mcp_server_credentials DROP COLUMN ${column}`);
+    await db.exec('ALTER TABLE mcp_servers DROP COLUMN members_can_assign');
     await db.exec('ALTER TABLE mcp_servers DROP COLUMN when_to_use_json');
     await db.exec('ALTER TABLE mcp_servers DROP COLUMN give_to_new_channels');
     await db.exec('DROP TABLE workspace_cross_posts');
@@ -138,6 +140,10 @@ export async function verifyReviewedInventoryUpgrade(db: SettingsDatabase) {
   ]);
   expect((await db.query('SELECT DISTINCT when_to_use_json FROM mcp_servers')).rows).toEqual([
     { when_to_use_json: '{}' },
+  ]);
+  // 0032: only administrators assign the servers that existed, and one an older image adds.
+  expect((await db.query('SELECT DISTINCT members_can_assign FROM mcp_servers')).rows).toEqual([
+    { members_can_assign: 0 },
   ]);
   // 0030: no server starts with a limit.
   for (const table of ['mcp_usage', 'channel_mcp_limits', 'workspace_mcp_limits'])

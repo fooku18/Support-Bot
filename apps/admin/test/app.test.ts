@@ -1307,7 +1307,7 @@ describe('admin app', () => {
 
       // With only MCP servers to choose from, a member has nothing to save.
       const bare = await page(guest);
-      expect(bare).toContain('Only admins can add or remove MCP servers.');
+      expect(bare).toContain('Only admins can add or remove this server.');
       expect(bare).not.toContain('Save changes');
       const { instance } = await store.createToolInstance('test', 'T0TEAM1', {
         kind: 'webSearch',
@@ -1361,7 +1361,7 @@ describe('admin app', () => {
       expect((await view()).serverIds).toEqual([assigned]);
 
       const html = await page(admin);
-      expect(html).not.toContain('Only admins can add or remove MCP servers.');
+      expect(html).not.toContain('Only admins can add or remove this server.');
       expect(html).toContain(`name="mcpFingerprint" value="${(await view()).fingerprint}"`);
       const swapped = await request(path, admin, {
         csrf: csrfOf(html),
@@ -5561,7 +5561,7 @@ describe('admin app', () => {
       );
       expect(added.headers.get('location')).toBe(`${team}/tools`);
       const [handbook] = await store.mcp.list('T0TEAM1');
-      expect(handbook!.giveToNewChannels).toBe(false);
+      expect(handbook).toMatchObject({ giveToNewChannels: false, membersCanAssign: false });
       await form(
         `${team}/mcp-servers`,
         {
@@ -5571,12 +5571,14 @@ describe('admin app', () => {
           endpoint: 'https://example.invalid/mcp',
           token: 'x'.repeat(16),
           giveToNewChannels: 'on',
+          membersCanAssign: 'on',
         },
         cookie,
       );
       expect((await store.mcp.list('T0TEAM1'))[1]).toMatchObject({
         slug: 'wiki',
         giveToNewChannels: true,
+        membersCanAssign: true,
       });
       const server = `${team}/mcp-servers/${handbook!.id}`;
       const revisions = { csrf, expectedConfigRevision: '1', expectedEndpointRevision: '1' };
@@ -5594,6 +5596,18 @@ describe('admin app', () => {
           ...handbook,
           giveToNewChannels: on,
         });
+      }
+      for (const on of [true, false]) {
+        const saved = await form(
+          `${server}/channel-members`,
+          { ...revisions, ...(on && { membersCanAssign: 'on' }) },
+          cookie,
+        );
+        expect(saved.headers.get('location')).toBe(server);
+        const html = await page(server);
+        expect(html).toContain('Channel members setting saved.');
+        expect(/name="membersCanAssign"\s+checked/.test(html)).toBe(on);
+        expect((await store.mcp.list('T0TEAM1'))[0]).toEqual({ ...handbook, membersCanAssign: on });
       }
       expect(await page(server)).not.toContain('When to use');
       await store.mcp.report(handbook!.id, {
