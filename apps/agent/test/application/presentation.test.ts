@@ -28,6 +28,8 @@ function fixture(
     actions?: { action: string }[];
     /** A mention run's comment (`CODING_MR_MENTIONS=on`). */
     mention?: Record<string, unknown>;
+    /** The run came from a teammate's Create MR press. */
+    messageAuthor?: { messageTs: string; userId: string; pressedBy: string };
     /** The run was stopped before its presentation (a `cancel` action). */
     cancelled?: boolean;
     /**
@@ -70,6 +72,7 @@ function fixture(
       rootTs: '1794866400.000301',
       userId: 'UOWNER',
       ...(inspection.mention ? { mention: inspection.mention } : {}),
+      ...(inspection.messageAuthor ? { messageAuthor: inspection.messageAuthor } : {}),
     },
   };
   const service = createNativeAgentDelivery(
@@ -566,6 +569,31 @@ describe('native presentation', () => {
       expect(cut!.choices).toBeUndefined();
     },
   );
+
+  it("names who pressed Create MR above a teammate's plan only, without cutting the plan", async () => {
+    const send = vi.fn<NativeAgentSender>(async () => ({ ts: '1794866400.000400' }));
+    const messageAuthor = {
+      messageTs: '1794866400.000301',
+      userId: 'UASKER',
+      pressedBy: 'UOWNER',
+    };
+    const plan = `*Goal:* ${'g'.repeat(2_980)}`;
+    const post = async (extra: object, question = plan) => {
+      const f = fixture({
+        active: false,
+        suspended: { question, toolCallId: 'call-1', options: ['Confirm plan'], ...extra },
+        ...('author' in extra ? {} : { messageAuthor }),
+      });
+      await f.service.present(runId, 'UOWNER', owner, send);
+      return send.mock.calls.at(-1)![0].text;
+    };
+    expect(await post({ tool: 'propose_plan' })).toBe(
+      `<@UOWNER> pressed Create MR and can confirm or change this plan.\n\n${plan}`,
+    );
+    // Another question of the run, and a plan of a run nobody else asked for.
+    expect(await post({ tool: 'ask_user' }, 'Which branch?')).toBe('Which branch?');
+    expect(await post({ tool: 'propose_plan', author: 'own' })).toBe(plan);
+  });
 
   it('posts a cross-post card whole and cuts only other long questions to a preview', async () => {
     const card = `**Post this in <#C0123456789>?**\n${'A line of the summary.\n'.repeat(200)}Press *Post*.`;

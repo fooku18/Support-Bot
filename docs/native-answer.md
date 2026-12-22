@@ -383,8 +383,9 @@ fresh model conversation, with the usual notice; later runs in the thread stay
 on that model until `!restart`, so the conversation isn't reset again.
 
 An answer that names a concrete code fix can also have a **Create MR** button,
-where the channel can publish merge requests. Only the requester's click counts;
-it starts a run that proposes a plan. See [Create MR](sandbox.md#sandbox-mode).
+where the channel can publish merge requests. Any member of the channel can
+click it; the click starts a run that proposes a plan, with that person as its
+requester. See [Create MR](sandbox.md#sandbox-mode).
 
 With `FOLLOWUPS=on` the agent offers `schedule_followup` in runs the requester
 started: a requester can ask for something later in the same thread, from one minute to

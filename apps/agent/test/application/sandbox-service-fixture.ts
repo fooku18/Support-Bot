@@ -129,6 +129,7 @@ export function setupSandboxService(
   };
   const connect = vi.fn(async () => client);
   const services = vi.fn();
+  const authority = vi.fn<NonNullable<NativeAgentOptions['authority']>>(async () => {});
   const warn = vi.fn();
   const service = createNativeAgentService({
     ...(more.send ? { send: more.send } : {}),
@@ -168,7 +169,7 @@ export function setupSandboxService(
       await more.configured?.(cfg);
       return cfg;
     },
-    authority: vi.fn().mockResolvedValue(undefined),
+    authority,
     bindModel: (selection) => testModel('http://unused', 'synthetic', selection),
     instructions: 'Synthetic',
     services,
@@ -185,6 +186,7 @@ export function setupSandboxService(
     client,
     queries,
     services,
+    authority,
     workspaceId: digest(taskKey),
     row,
   };

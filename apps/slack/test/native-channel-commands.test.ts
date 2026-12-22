@@ -1617,8 +1617,28 @@ describe('native startup command routing at the Socket Mode call site', () => {
       );
     });
 
+    it("presents an answer's run to its requester and tells a second person privately", async () => {
+      const { interact, calls, responses, postEphemeral, postMessage } = await setup();
+      responses.set('/agents/create-change', () =>
+        Response.json({ runId: 'synthetic-run', owner: 'o', actor: 'U1', duplicate: true }),
+      );
+      await interact(click('U2'));
+      expect(of(calls, '/agents/create-change')).toMatchObject([{ body: { userId: 'U2' } }]);
+      expect(of(calls, '/agents/present')).toMatchObject([
+        { body: { runId: 'synthetic-run', owner: 'o', actor: 'U1' } },
+      ]);
+      expect(postEphemeral).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          user: 'U2',
+          text: expect.stringMatching(/^Create MR was already pressed for this answer\./),
+        }),
+      );
+      expect(postMessage).not.toHaveBeenCalled();
+    });
+
     it.each([
-      ['change_requester_required', /^Only the person who asked/],
+      ['origin_revoked', /^You can’t start requests in this channel\.$/],
+      ['authorization_revoked', /^You can’t start requests in this channel\.$/],
       ['change_offer_unavailable', /no longer offers a merge request/],
       ['change_unavailable', /can’t create merge requests in this channel/],
       ['change_already_started', /already has a confirmed plan or a merge request/],

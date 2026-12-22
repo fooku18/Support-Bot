@@ -157,6 +157,20 @@ function questionText(
     : answerPreview(text);
 }
 
+/**
+ * Opens the plan of a run that a teammate's Create MR press started: only that
+ * person, not the one who asked, can answer it. Added to the finished notice,
+ * so the plan is never cut for it.
+ */
+function planPresser(
+  accepted: IdentityRow['accepted'],
+  question: NonNullable<Inspection['suspended']>,
+) {
+  return accepted.messageAuthor && question.tool === 'propose_plan'
+    ? `<@${accepted.userId}> pressed Create MR and can confirm or change this plan.\n\n`
+    : '';
+}
+
 /** The question's buttons, bound to its run. An approval card that would be cut gets none. */
 function buttonChoices(runId: string, question: NonNullable<Inspection['suspended']>) {
   if (APPROVAL_CARDS.includes(question.tool) && question.question.length > SLACK_MARKDOWN_CHARS)
@@ -471,7 +485,7 @@ export function createNativeAgentDelivery(
             : cancelled
               ? [CANCEL_NOTICE, reviewCommentsNotice(inspected.actions)].filter(Boolean).join(' ')
               : question
-                ? questionText(question, choices)
+                ? `${planPresser(r.accepted, question)}${questionText(question, choices)}`
                 : interruptionNotice(
                     options.coding?.storageDir,
                     r,

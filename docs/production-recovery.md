@@ -113,6 +113,39 @@ Before rolling back, check two more things:
   root up in Slack and delete any that is still there before the old intake
   resumes.
 
+### Rolling back a teammate's Create MR
+
+When someone other than the message's author presses Create MR, the run's
+request stores that author in `accepted.messageAuthor`. No migration is
+involved. The previous image doesn't know the field, and its adapter
+expects the presser to be the author, so it refuses every such run: an
+answer to its plan or question, Try again, its handoff, continuation, CI
+fixes, mentions, follow-ups and status messages. It fails closed. A run on
+the presser's own message, such as a typed `retry`, keeps working.
+
+Find these runs in the native store with
+`SELECT run_id, task_key, event_id FROM native_agents.requests WHERE accepted ? 'messageAuthor'`.
+Before the drain, have open plans and questions among them answered or
+cancelled on the current version. After the drain above finishes and the
+current agent is stopped, as for CI fix retries, repeat the query and check
+three more things before rolling back:
+
+- **Cut runs.** Look for one of these runs with a `preempted` action in
+  `native_agents.actions` that has not been continued: no request has the
+  `event_id` `deploy-continue:<run_id>`. The previous agent fails to
+  continue it and records `continuation-refused`, after which a newer image
+  doesn't continue it either. Start the current agent again, let it continue
+  the run, and repeat the drain.
+- **Scheduled follow-ups.** The previous image cannot run a pending
+  follow-up of these runs, as for a fork's root. Find them with
+  `SELECT f.id, f.task_key, f.due_at, f.cron FROM native_agents.followups f JOIN native_agents.requests r USING (run_id) WHERE f.state = 'pending' AND r.accepted ? 'messageAuthor'`
+  and decide about each one.
+- **Pipeline watches.** Inspect the agent storage volume's
+  `workspaces/<id>/watch/<slug>.json` files for a `thread` with
+  `messageAuthor`. The previous agent drops the field when it rewrites the
+  file, and later CI fixes then stay refused also after an upgrade. Let the
+  current agent finish those watches, or preserve the files.
+
 ## 3. Backup and restore
 
 Use the [quiesced logical backup and fresh restore recipe](native-answer.md#quiesced-logical-backup-and-fresh-restore).

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { IntakeRequest } from '../../contracts/dto.js';
+import type { MessageAuthor } from '../../contracts/message-author.js';
 import {
   parseSlackMessageLink,
   SLACK_CHANNEL_HOURS,
@@ -29,7 +30,7 @@ export const SLACK_CHANNEL_THREADS_TOOL = 'slack_channel_threads';
 export type SlackReadIdentity = Pick<
   IntakeRequest,
   'installationId' | 'teamId' | 'channelId' | 'rootTs' | 'messageTs' | 'userId' | 'authorBotId'
->;
+> & { messageAuthor?: MessageAuthor };
 
 export interface NativeMessageClient {
   linked(
@@ -167,6 +168,7 @@ function pick(i: SlackReadIdentity): SlackReadIdentity {
     messageTs: i.messageTs,
     userId: i.userId,
     authorBotId: i.authorBotId ?? null,
+    ...(i.messageAuthor ? { messageAuthor: i.messageAuthor } : {}),
   };
 }
 

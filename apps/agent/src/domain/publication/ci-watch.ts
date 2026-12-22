@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { isMessageAuthor, type MessageAuthor } from '../../contracts/message-author.js';
 import { atomicWrite } from '../../infrastructure/storage/atomic-write.js';
 import type { PublicationAssignment } from './publisher.js';
 
@@ -26,6 +27,8 @@ export interface WatchThread {
   messageTs: string;
   userId: string;
   authorBotId: string | null;
+  /** The publishing run came from another person's Create MR press. */
+  messageAuthor?: MessageAuthor;
 }
 
 /** A fix run admitted (or about to be) for one failed pipeline. */
@@ -175,7 +178,8 @@ function asThread(value: unknown): WatchThread | null {
     !['installationId', 'teamId', 'channelId', 'rootTs', 'messageTs', 'userId'].every((key) =>
       nonEmpty(t[key]),
     ) ||
-    !(t.authorBotId === null || nonEmpty(t.authorBotId))
+    !(t.authorBotId === null || nonEmpty(t.authorBotId)) ||
+    !(t.messageAuthor === undefined || isMessageAuthor(t.messageAuthor))
   )
     return null;
   return {
@@ -186,6 +190,7 @@ function asThread(value: unknown): WatchThread | null {
     messageTs: t.messageTs as string,
     userId: t.userId as string,
     authorBotId: t.authorBotId as string | null,
+    ...(t.messageAuthor === undefined ? {} : { messageAuthor: t.messageAuthor }),
   };
 }
 

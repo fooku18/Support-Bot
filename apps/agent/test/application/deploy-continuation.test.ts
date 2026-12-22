@@ -462,6 +462,7 @@ it('continues a cut run in its thread as the same request, once, and says so in 
     retryMessageTs: '1794740012.100003',
     contextThrough: '1794740050.000100',
     changeOf: 'answer-run',
+    messageAuthor: { messageTs: request.messageTs, userId: 'U7', pressedBy: 'U1' },
     continuation: 1,
   });
   await t.s.service.recoverInterrupted();
@@ -476,6 +477,7 @@ it('continues a cut run in its thread as the same request, once, and says so in 
     retryMessageTs: '1794740012.100003',
     contextThrough: '1794740050.000100',
     changeOf: 'answer-run',
+    messageAuthor: { messageTs: request.messageTs, userId: 'U7', pressedBy: 'U1' },
     handoffOf: PLANNER,
     continuation: 2,
     text: '',
