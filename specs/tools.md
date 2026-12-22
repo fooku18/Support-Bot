@@ -6,7 +6,7 @@ itself. This spec holds for every tool, whatever it reads.
 
 ## Which tools a run has
 - **TOL-1** A run has the tools of the connections assigned to its channel and the bot's own tools, no others.
-- **TOL-2** That is worked out again before every model step and every round of calls, from the settings of that moment: a connection assigned during a run is there from the next step.
+- **TOL-2** That is worked out again before every model step and every call, from the settings of that moment: a connection assigned during a run is there from the next step.
 - **TOL-3** After a connection is turned off, taken from the channel or replaced by another one during a run, the next call of its tools is refused and the run goes on without them. The replacement serves later runs.
 - **TOL-4** The administrator's note on a connection stands in the description of each of its tools.
 

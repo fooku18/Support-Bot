@@ -20,7 +20,6 @@ type Field struct {
 type Kind struct {
 	Name    string
 	Title   string
-	Example string
 	Fields  []Field
 	Check   func(settings map[string]any, credential Credential) error
 }

@@ -6,10 +6,10 @@
     "new": "from connections c where c.team_id = $1 and $2 <> '' and c.enabled"
   },
   "TOL-2": {
-    "break": "the tools of the first step hold for the whole run",
+    "break": "a connection assigned during a run waits for the next run",
     "file": "internal/settings/connection.go",
-    "old": "where r.connection_id is null or",
-    "new": "where r.connection_id is null and not exists (select 1 from run_connections x where x.run_id = $3::uuid) or"
+    "old": "from usable on conflict do nothing\n\t\t)\n\t\tselect `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.kind = c.kind\n\t\twhere r.connection_id is null or",
+    "new": "from usable where not exists (select 1 from run_connections x where x.run_id = $3::uuid) on conflict do nothing\n\t\t)\n\t\tselect `+connectionColumns+` from usable c left join run_connections r on r.run_id = $3::uuid and r.kind = c.kind\n\t\twhere r.connection_id is null and not exists (select 1 from run_connections x where x.run_id = $3::uuid) or"
   },
   "TOL-3": {
     "break": "a replacement serves the run that used the old connection",
@@ -84,10 +84,10 @@
     "new": "if strings.HasPrefix(found, \"sk-\") && !digit.MatchString(found) && false {"
   },
   "TOL-15": {
-    "break": "a crash of a tool ends the process",
-    "file": "internal/tool/tool.go",
-    "old": "if cause := recover(); cause != nil {",
-    "new": "if cause := error(nil); cause != nil {"
+    "break": "the model does not read why a tool failed",
+    "file": "internal/tool/dispatch.go",
+    "old": "if ctx.Err() != nil {\n\t\treturn Result{}, ctx.Err()",
+    "new": "if ctx.Err() != nil || err != nil {\n\t\treturn Result{}, ctx.Err()"
   },
   "TOL-16": {
     "break": "the model does not read which tools are missing",

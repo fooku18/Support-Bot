@@ -2,7 +2,6 @@ package slacktool
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	"lumi/internal/access"
@@ -40,7 +39,6 @@ func User(guard *access.Guard) tool.Tool {
 		if err != nil {
 			return tool.Result{}, fmt.Errorf("the profile did not arrive: %w", err)
 		}
-		raw, err := json.Marshal(profile{u.ID, u.Name, u.RealName, u.Profile.DisplayName, u.Profile.Email, u.TZ, u.IsBot, u.Deleted})
-		return tool.Result{Text: string(raw)}, err
+		return tool.JSON(profile{u.ID, u.Name, u.RealName, u.Profile.DisplayName, u.Profile.Email, u.TZ, u.IsBot, u.Deleted})
 	})
 }

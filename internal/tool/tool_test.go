@@ -232,7 +232,7 @@ func TestSearchFindsTheBestTools(t *testing.T) {
 			t.Errorf("%q: %s", query, message)
 		}
 	}
-	if got, _ := find("search"); len(got) != 3 {
+	if got, _ := find("search or list or read"); len(got) != 3 {
 		t.Errorf("one search loaded %q", got)
 	}
 	if got, message := find("weather"); len(got) != 0 || message != `No tools found matching "weather". Try different keywords.` {
