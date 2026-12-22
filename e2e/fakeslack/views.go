@@ -9,11 +9,15 @@ import (
 )
 
 func userView(u *User) reply {
-	return reply{
+	view := reply{
 		"id": u.ID, "team_id": u.Team, "name": u.Name, "real_name": u.RealName, "deleted": u.Deleted, "is_bot": u.Bot,
 		"is_restricted": u.Guest, "is_ultra_restricted": false, "tz": "Europe/Berlin", "tz_label": "Central European Time", "tz_offset": 3600,
 		"profile": reply{"display_name": u.Name, "real_name": u.RealName, "email": u.Email},
 	}
+	if len(u.Grid) > 0 {
+		view["enterprise_user"] = reply{"id": u.ID, "enterprise_id": "E0E2EGRID1", "teams": u.Grid}
+	}
+	return view
 }
 
 func channelView(c *Channel) reply {

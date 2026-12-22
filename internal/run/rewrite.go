@@ -29,7 +29,7 @@ func Rewrite(ctx context.Context, d *db.DB, conversation, note string, gone func
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "update messages set blocks = $3 where conversation_id = $1 and seq = $2", conversation, seq, raw); err != nil {
+			if _, err := tx.Exec(ctx, "update messages m set blocks = $3 from conversations c where c.id = $1 and m.conversation_id = c.id and m.epoch = c.epoch and m.seq = $2", conversation, seq, raw); err != nil {
 				return err
 			}
 		}

@@ -388,6 +388,7 @@ func (s *Slack) interactive(user string, payload reply) (string, *envelope) {
 	s.sequence++
 	trigger := fmt.Sprintf("trigger-%d", s.sequence)
 	payload["trigger_id"] = trigger
+	s.triggers[trigger] = time.Now()
 	payload["team"] = reply{"id": TeamID, "domain": "e2e"}
 	payload["user"] = reply{"id": user, "username": user, "team_id": TeamID}
 	payload["api_app_id"] = AppID
@@ -407,6 +408,11 @@ func (s *Slack) Click(user, channel, ts string, b Button) string {
 		payload["message"] = s.messageView(m, true)
 		if m.ThreadTS != "" {
 			container["thread_ts"] = m.ThreadTS
+		}
+	}
+	for _, e := range s.ephemerals {
+		if e.TS == ts && e.ThreadTS != "" {
+			container["thread_ts"] = e.ThreadTS
 		}
 	}
 	trigger, _ := s.interactive(user, payload)

@@ -9,7 +9,7 @@ paired workspace who is no guest, no bot and not deactivated.
 
 ## Calling
 - **CMD-1** A mention followed by `!` and the name of a command, in any case, runs that command. It starts no request, corrects none and answers no question, also while the bot works or a question is open. `help` and `what can you do here?` after a mention mean `!help`.
-- **CMD-2** `!` inside a sentence, in a quoted line, or after the mention of another app calls nothing.
+- **CMD-2** `!` inside a sentence, in a quoted line, or after the mention of another app calls nothing. Neither does a reply without a mention that begins with `!`; it starts no request either.
 - **CMD-3** An unknown command, and one whose text does not fit, changes nothing. Only its sender is told, and gets the list of all commands with their syntax.
 - **CMD-4** The text of a command counts as typed, with its spaces and line breaks. Only the one space or line break in front of it, and the "Sent using" line that an app adds at the very end, do not belong to it.
 - **CMD-5** Everybody who may use the bot in the channel can use the commands. Only full members can open and save the form of `!config` and change notes; guests, bots and people of other organizations are told so privately.
@@ -22,7 +22,7 @@ paired workspace who is no guest, no bot and not deactivated.
 - **CMD-10** Commands and their answers are left out when the model reads the thread.
 
 ## `!help`
-- **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands.
+- **CMD-11** `!help` names the tools that work in the channel, the kinds it lacks or that do not work, three questions to try and the commands, and how to ask for a cross-post where the workspace allows it.
 
 ## `!config`
 - **CMD-12** `!config` tells its sender in a sentence when the bot answers here, how many tools it has, the model with its effort, the model for code changes if that is another one and the channel has GitLab, and whose instructions it follows. A second line names tools that do not work. Below stand **Edit settings** and, when the settings pages have a public address, **Open full settings**.
@@ -36,7 +36,7 @@ paired workspace who is no guest, no bot and not deactivated.
 ## `!memory`
 - **CMD-19** `!memory remember <text>` saves a note for the channel, `!memory replace #<id> <text>` changes one and `!memory delete #<id>` deletes one. Numbers are never used again. A note replaced by the same text counts as unchanged.
 - **CMD-20** `!memory` and `!memory list <page>` show the notes in a table with their number, text, and when and by whom they were last confirmed.
-- **CMD-21** A run reads the notes of its channel, below the workspace's and the channel's instructions, as information to check and not as instructions. A note cannot leave its place there, whatever it contains. A change counts from the next request.
+- **CMD-21** A run reads the notes of its channel, below the workspace's and the channel's instructions, as information to check and not as instructions. A note cannot leave its place there, whatever it contains. A change counts from the next request, and for one that waited for an answer as soon as it goes on.
 - **CMD-22** Only these commands change notes; the bot never does. They stay when the channel is turned off, and go when its settings are reset.
 - **CMD-23** The record of changes says who changed which note and how long it is, not its text.
 
@@ -48,15 +48,15 @@ paired workspace who is no guest, no bot and not deactivated.
 
 ## `!mute`, `!unmute`, `!restart`
 - **CMD-28** In a muted thread the bot does nothing it was not asked for: a message without a mention starts, corrects and answers nothing and gets no note, and no run starts by itself.
-- **CMD-29** The words that control (CTL-1), the buttons, and an answer given with a mention work in a muted thread, and it stays muted. A run at work finishes and posts its answer.
+- **CMD-29** The words that control (CTL-1), `continue <answer>` and the buttons work in a muted thread, and it stays muted. A run at work finishes and posts its answer.
 - **CMD-30** `!unmute` ends it, and so does a new request by mention, also `retry`.
-- **CMD-31** After `!restart` the next request of the thread starts a new conversation with the model, which reads the thread and its files again. A request that can be tried again, the mute, and the limits on web lookups after private data (TOL-11) stay.
+- **CMD-31** After `!restart` the next request of the thread starts a new conversation with the model, which reads the thread and its files again. Everything else of the thread stays, such as a request that can be tried again, the mute, and the limits on web lookups after private data (TOL-11).
 - **CMD-32** `!restart` is refused while the bot works in the thread, a request waits or a question is open.
 - **CMD-33** These three work inside a thread the bot has worked in. Elsewhere, and when nothing would change, only the sender is told.
 
 ## Failures
 - **CMD-34** When Slack cannot say who the sender is, a command changes nothing and is tried again (CTL-38). A form that could not be handled is not acknowledged (CTL-25).
-- **CMD-35** When Slack does not confirm a confirmation, the bot looks for it in the thread and posts it again only once it is certainly absent, a minute later. After two minutes it gives up; the change stays.
+- **CMD-35** When Slack does not confirm a confirmation, the bot looks for it in the thread and posts it again only once it is certainly absent, a minute later. After two minutes it gives up; the change stays. Meanwhile the bot reacts to the thread as always.
 - **CMD-36** When Slack does not open a form, the sender is told whether to press the button again.
 
 ## Limits

@@ -18,7 +18,7 @@ How a command is called, and who may, is in [commands](commands.md).
 
 ## Failures
 - **FRK-8** Nothing is posted and only the sender is told: outside a thread, in a thread the bot has not worked in, with a file attached, without a prompt, and when the prompt begins with another channel.
-- **FRK-9** One `!fork` makes one new message, one request and one link, also when Slack repeats it or a restart or a lost connection comes in between.
+- **FRK-9** One `!fork` makes one new message, one request and one link, also when Slack repeats it or a restart or a lost connection comes in between. While the bot looks for a message that Slack did not confirm, it reacts to the thread as always.
 - **FRK-10** When Slack gives no link, the message says "a thread" and the answer "Continued in a new thread."
 - **FRK-11** When Slack does not give the old thread, the request runs without it, the model is told so, and the next request brings it.
 

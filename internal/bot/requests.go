@@ -29,7 +29,7 @@ const (
 
 func says(notice string) (Then, error) { return Then{Tell: notice}, nil }
 
-func (b *Bot) message(ctx context.Context, m message) (work, error) {
+func (b *Bot) message(ctx context.Context, m message) (Work, error) {
 	if !m.mentioned && m.control != controlStop {
 		channel, err := b.Settings.Channel(ctx, m.Team, m.Channel)
 		return func(ctx context.Context, tx pgx.Tx) (Then, error) {
@@ -46,6 +46,15 @@ func (b *Bot) message(ctx context.Context, m message) (work, error) {
 			return says(noticeRefused)
 		}, nil
 	}
+	if unsure != nil {
+		unsure = fmt.Errorf("slack does not confirm who may use the bot: %w", unsure)
+	}
+	if m.command != "" {
+		if unsure != nil {
+			return nil, unsure
+		}
+		return b.command(ctx, m)
+	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		t, err := run.Lock(ctx, tx, m.Subject)
 		if err != nil {
@@ -53,7 +62,7 @@ func (b *Bot) message(ctx context.Context, m message) (work, error) {
 		}
 		if t != nil {
 			if unsure != nil && m.endsOthers(t) {
-				return Then{}, fmt.Errorf("slack does not confirm who may use the bot: %w", unsure)
+				return Then{}, unsure
 			}
 			if then, done, err := b.controlled(ctx, t, m); done || err != nil {
 				return then, err
@@ -77,6 +86,9 @@ func (m message) endsOthers(t *run.Thread) bool {
 }
 
 func (b *Bot) accept(ctx context.Context, tx pgx.Tx, t *run.Thread, m message, kind string) (Then, error) {
+	if err := unmute(ctx, t, m); err != nil {
+		return Then{}, err
+	}
 	conversation, created, err := run.Accept(ctx, tx, run.Start{Subject: m.Subject, EventKey: m.key, Kind: kind, Text: m.raw})
 	if err != nil || !created {
 		return Then{}, err
@@ -87,6 +99,13 @@ func (b *Bot) accept(ctx context.Context, tx pgx.Tx, t *run.Thread, m message, k
 		then.Interrupt = append(then.Interrupt, *t.Asked())
 	}
 	return then, nil
+}
+
+func unmute(ctx context.Context, t *run.Thread, m message) error {
+	if t == nil || !t.Muted || !m.mentioned {
+		return nil
+	}
+	return t.Mute(ctx, false)
 }
 
 func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message) (then Then, done bool, err error) {
@@ -134,6 +153,9 @@ func (b *Bot) controlled(ctx context.Context, t *run.Thread, m message) (then Th
 		return then, true, err
 	}
 	if stopped != nil && m.control != controlAnswer {
+		if err := unmute(ctx, t, m); err != nil {
+			return Then{}, true, err
+		}
 		then, err = b.again(ctx, t, stopped, m.User)
 		return then, true, err
 	}
@@ -170,7 +192,7 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 			return then, err
 		}
 	}
-	if !mine {
+	if !mine || t.Muted {
 		return Then{}, nil
 	}
 	if t.Asked() != nil && !m.files {

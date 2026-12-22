@@ -95,10 +95,21 @@ func (b *bench) ask(thread, text string, files ...fakeslack.File) (root string, 
 	if thread == "" {
 		thread = ts
 	}
-	s := access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: thread, User: rig.Requester, Source: ts}
+	return thread, b.served(ts, func(tx pgx.Tx) (conversation string, err error) {
+		conversation, _, err = run.Accept(context.Background(), tx, start(thread, ts, text))
+		return conversation, err
+	})
+}
+
+func start(thread, ts, text string) run.Start {
+	return run.Start{Subject: access.Subject{Team: fakeslack.TeamID, Channel: rig.Channel, Thread: thread, User: rig.Requester, Source: ts}, EventKey: ts, Text: text}
+}
+
+func (b *bench) served(ts string, accept func(tx pgx.Tx) (string, error)) shown {
+	b.T.Helper()
 	conversation := ""
 	b.Must(b.DB.Tx(context.Background(), func(tx pgx.Tx) (err error) {
-		conversation, _, err = run.Accept(context.Background(), tx, run.Start{Subject: s, EventKey: ts, Text: text})
+		conversation, err = accept(tx)
 		return err
 	}))
 	b.mu.Lock()
@@ -115,7 +126,7 @@ func (b *bench) ask(thread, text string, files ...fakeslack.File) (root string, 
 	if len(b.requests) != before+1 {
 		b.T.Fatalf("%d model requests for one question", len(b.requests)-before)
 	}
-	return thread, shown{b.T, b.requests[len(b.requests)-1].Messages}
+	return shown{b.T, b.requests[len(b.requests)-1].Messages}
 }
 
 type shown struct {
