@@ -139,7 +139,7 @@ func (b *Bot) choose(ctx context.Context, tx pgx.Tx, c Click) (Then, error) {
 	if t.Asked().UserID != c.User {
 		return says(noticeAnswer)
 	}
-	taken, err := t.Answer(ctx, t.Asked(), c.Block, tool.Answer{By: c.User, Text: choice, Button: true})
+	taken, err := t.Answer(ctx, t.Asked(), c.Block, tool.Answer{By: c.User, Text: choice})
 	if err != nil || !taken {
 		return Then{Tell: noticeOld}, err
 	}

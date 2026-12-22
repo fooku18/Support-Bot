@@ -13,9 +13,8 @@ type Question struct {
 }
 
 type Answer struct {
-	By     string `json:"by"`
-	Text   string `json:"text"`
-	Button bool   `json:"button,omitempty"`
+	By   string `json:"by"`
+	Text string `json:"text"`
 }
 
 func Asking[In any](s Spec, ask func(ctx context.Context, r Request, in In) (*Question, error), run func(ctx context.Context, r Request, in In) (Result, error)) Tool {
