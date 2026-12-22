@@ -122,6 +122,12 @@ func (c *Client) User(ctx context.Context, id string) (User, error) {
 	return out.User, err
 }
 
+func (c *Client) UserByEmail(ctx context.Context, email string) (User, error) {
+	var out struct{ User User }
+	err := c.read(ctx, "users.lookupByEmail", slacktransport.Params{"email": email}, &out)
+	return out.User, err
+}
+
 func (c *Client) IsMember(ctx context.Context, channel, user string) (bool, error) {
 	cursor := ""
 	for range 100 {
