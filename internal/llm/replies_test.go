@@ -308,6 +308,22 @@ func TestBusyAndBrokenProvidersAreAskedAgain(t *testing.T) {
 	})
 }
 
+func TestFileRefusedWithinTheAnswerIsARefusal(t *testing.T) {
+	spec.Covers(t, "FIL-18")
+	for key, event := range map[string]string{
+		"gpt":    `{"type":"response.failed","response":{"error":{"code":"image_parse_error","message":"The image could not be read."}}}`,
+		"claude": `{"type":"error","error":{"type":"invalid_request_error","message":"Could not process image"}}`,
+		"gemini": `{"error":{"code":400,"message":"Unable to process input image","status":"INVALID_ARGUMENT"}}`,
+	} {
+		b := newBench(t, fourRoutes)
+		b.open(fourRoutes, direct(b.fake), everywhere(b, transcript(event)))
+		_, err := b.models.Send(t.Context(), b.models.Model(key), llm.Request{Messages: []llm.Message{picture("1", "a.png", 9)}})
+		if f, ok := errors.AsType[*llm.Failure](err); !ok || f.Status != http.StatusBadRequest || len(b.reported) != 1 {
+			t.Errorf("%s: %v after %d tries", key, err, len(b.reported))
+		}
+	}
+}
+
 func TestOtherRefusalsAreFinal(t *testing.T) {
 	spec.Covers(t, "MDL-22")
 	secret := "sk-" + strings.Repeat("abcd1234", 4)

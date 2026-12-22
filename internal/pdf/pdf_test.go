@@ -99,6 +99,7 @@ func TestUnusablePDFsAreNamed(t *testing.T) {
 		"another type":     {[]byte("\x89PNG\r\n\x1a\n"), pdf.ErrUnreadable},
 		"no pages":         {flat(0), pdf.ErrUnreadable},
 		"a page is absent": {bytes.Replace(flat(3), []byte("4 0 obj"), []byte("9 0 obj"), 1), pdf.ErrUnreadable},
+		"no such offset":   {append(flat(0), "\n2 0 obj << /Kids [7 0 R] >> endobj 3 0 obj << /Type /ObjStm /N 1 /First 9223372036854775807 /Length 9 >> stream\n7 1 << >>\nendstream endobj"...), pdf.ErrUnreadable},
 		"pages in a loop":  {bytes.Replace(flat(3), []byte("/Kids ["), []byte("/Kids [2 0 R "), 1), pdf.ErrUnreadable},
 	} {
 		if got, err := pdf.Pages(c.data, 100); !errors.Is(err, c.want) {
@@ -107,10 +108,64 @@ func TestUnusablePDFsAreNamed(t *testing.T) {
 	}
 }
 
+func objectStream(count, first int, stream []byte) []byte {
+	return fmt.Appendf(nil, "9 0 obj << /Type /ObjStm /N %d /First %d /Filter /FlateDecode /Length %d >> stream\n%s\nendstream endobj\n", count, first, len(stream), stream)
+}
+
+func numbered(t *testing.T, from, count int, object string) []byte {
+	t.Helper()
+	var head strings.Builder
+	for i := range count {
+		fmt.Fprintf(&head, "%d 0 ", from+i)
+	}
+	return objectStream(count, head.Len(), packed(t, []byte(head.String()+object)))
+}
+
+func within(t *testing.T, limit time.Duration, name string, data []byte) (pages int, err error) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pages, err = pdf.Pages(data, 100)
+	}()
+	select {
+	case <-done:
+		return pages, err
+	case <-time.After(limit):
+		t.Fatalf("%s: no end after %s", name, limit)
+		return 0, nil
+	}
+}
+
+func TestSlowPDFsAreGivenUp(t *testing.T) {
+	spec.Covers(t, "FIL-20")
+	var kids strings.Builder
+	for i := range 60_000 {
+		fmt.Fprintf(&kids, "%d 0 R ", i+1_000)
+	}
+	slow := fmt.Appendf(nil, "%%PDF-1.5\n1 0 obj << /Pages 2 0 R >> endobj 2 0 obj << /Kids [%s] >> endobj trailer << /Root 1 0 R >>\n", kids.String())
+	slow = append(slow, numbered(t, 1_000, 190_000, "<< /Kids [] /Junk ["+strings.Repeat("1 ", 190_000)+"] >>")...)
+	slow = append(slow, objectStream(0, 0, packed(t, make([]byte, 60<<20)))...)
+	if got, err := within(t, 15*time.Second, "a node with 60,000 names", slow); !errors.Is(err, pdf.ErrUnreadable) {
+		t.Errorf("a node with 60,000 names: %d pages, %v", got, err)
+	}
+	for objects, want := range map[int]error{450_000: nil, 510_000: pdf.ErrUnreadable} {
+		many := flat(2)
+		for from := 0; from < objects; from += 30_000 {
+			many = append(many, numbered(t, 1_000+from, 30_000, "<< >>")...)
+		}
+		if got, err := pdf.Pages(many, 100); !errors.Is(err, want) {
+			t.Errorf("%d objects: %d pages, %v", objects, got, err)
+		}
+	}
+}
+
 func TestHostilePDFsAreBounded(t *testing.T) {
 	spec.Covers(t, "FIL-16")
 	bomb := packed(t, make([]byte, 300<<20))
 	metadata := append(flat(2), fmt.Appendf(nil, "90 0 obj << /Type /Metadata /Filter /FlateDecode /Length %d >> stream\n%s\nendstream endobj", len(bomb), bomb)...)
+	damaged := packed(t, make([]byte, 30<<20))
+	damaged = objectStream(0, 0, damaged[:len(damaged)-20])
 	for name, c := range map[string]struct {
 		data []byte
 		want int
@@ -118,6 +173,8 @@ func TestHostilePDFsAreBounded(t *testing.T) {
 		"object stream that unpacks to 80 MB": {inObjectStream(t, 80<<20), 0},
 		"object stream that unpacks to 20 MB": {inObjectStream(t, 20<<20), 3},
 		"metadata that unpacks to 300 MB":     {metadata, 2},
+		"a damaged object stream":             {append(flat(2), damaged...), 2},
+		"damaged object streams":              {append(flat(2), bytes.Repeat(damaged, 3)...), 0},
 		"strings without an end":              {[]byte("%PDF-1.4\n" + strings.Repeat("1 0 obj (", 2<<20)), 0},
 		"streams without an end":              {[]byte("%PDF-1.4\n" + strings.Repeat("1 0 obj <<>> stream\n", 1<<20)), 0},
 		"arrays in arrays":                    {[]byte("%PDF-1.4\n1 0 obj " + strings.Repeat("[", 18<<20)), 0},
