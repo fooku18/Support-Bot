@@ -60,7 +60,7 @@ func picture(kind string) bool {
 }
 
 func (one *session) show(in readInput, f sandbox.File, room int) string {
-	m := one.maskFile(f.Content)
+	m := one.maskFile(in.Path, f.Content)
 	lines := strings.SplitAfter(m.text, "\n")
 	if lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
@@ -152,12 +152,12 @@ func (s *Service) writeFile(ctx context.Context, r tool.Request, one *session, i
 	now, err := sandbox.Call[sandbox.File](ctx, one.client, "read", sandbox.Path{Path: in.Path})
 	switch {
 	case err == nil:
-		before, put.Sum = one.maskFile(now.Content), now.Sum
+		before, put.Sum = one.maskFile(in.Path, now.Content), now.Sum
 	case sandbox.Is(err, sandbox.NotFound), sandbox.Is(err, sandbox.TooLarge):
 	default:
 		return "", one.lost(err)
 	}
-	content, err := one.restoreSecrets(before, in.Content)
+	content, err := one.restoreSecrets(in.Path, before, in.Content)
 	if err != nil {
 		return "", err
 	}
@@ -199,7 +199,7 @@ func (s *Service) editFile(ctx context.Context, r tool.Request, one *session, in
 	if !utf8.Valid(f.Content) {
 		return "", errors.New("this file is not UTF-8 text; change it with a command")
 	}
-	m := one.maskFile(f.Content)
+	m := one.maskFile(in.Path, f.Content)
 	old, replacement := in.Old, in.New
 	if !strings.Contains(m.text, old) && strings.Contains(m.text, "\r\n") {
 		old, replacement = withReturns(old), withReturns(replacement)
@@ -218,7 +218,7 @@ func (s *Service) editFile(ctx context.Context, r tool.Request, one *session, in
 	case count > 1 && !in.All:
 		return "", fmt.Errorf("the specified text appears %d times. Provide more surrounding context to make the match unique, or use replace_all to replace all occurrences", count)
 	}
-	if replacement, err = one.restoreSecrets(m, replacement); err != nil {
+	if replacement, err = one.restoreSecrets(in.Path, m, replacement); err != nil {
 		return "", err
 	}
 	text, spots := m.replace(found, len(old), replacement)

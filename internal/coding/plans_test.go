@@ -51,10 +51,10 @@ func TestAPlanIsCarriedOutByTheModelsOfTheChannel(t *testing.T) {
 		if q.step == 7 {
 			f.posted(q.For.Thread, "✓ Implement changes", "▸ *Verify changes*")
 		}
-		if !q.NoTools || q.step > 0 {
-			return move{tool: "exec", in: object{"command": "true"}}
+		if q.step > 7 {
+			return move{tool: "route_to_coding"}
 		}
-		return says("changed")
+		return move{tool: "exec", in: object{"command": "true"}}
 	})
 	f.models("sonnet", "opus", "haiku")
 	root := f.mention(rig.Requester, "", "Please round the prices.")

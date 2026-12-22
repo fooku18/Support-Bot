@@ -25,10 +25,11 @@ const (
 )
 
 type Report struct {
-	What   string
-	Media  []Media
-	Checks []Check
-	Beyond []Deviation
+	What    string
+	Media   []Media
+	Checks  []Check
+	Beyond  []Deviation
+	Secrets []Deviation
 }
 
 type Media struct {
@@ -61,6 +62,10 @@ type Deviation struct {
 }
 
 func (r Result) String() string { return [...]string{"not run", "failed", "passed"}[r] }
+
+func Same(a, b string) bool { return slices.Equal(strings.Fields(a), strings.Fields(b)) }
+
+func Shown(command, name string) bool { return code(command) == code(strings.Trim(name, "`")) }
 
 func (c Check) Name() string {
 	if c.Dir == "" {
@@ -116,8 +121,44 @@ func title(text string) string {
 }
 
 func harmless(text string) string {
-	text = strings.ReplaceAll(redact.Text(text), "<!-- support-agent", "<!-- support-agent ")
-	return quickAction.ReplaceAllString(strings.ReplaceAll(text, "\r\n", "\n"), `$1\/$2$3`)
+	return quickAction.ReplaceAllString(declaration.ReplaceAllString(newlines.Replace(redact.Text(text)), "< $1"), `$1\/$2$3`)
+}
+
+var (
+	newlines    = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	declaration = regexp.MustCompile(`<([!?])`)
+	fence       = regexp.MustCompile("(?m)^ {0,3}(`{3,}|~{3,})(.*)$")
+	swallows    = regexp.MustCompile(`(?i)<(/?)(details|pre|script|style|textarea)\b`)
+)
+
+func closed(text string) string {
+	text = newlines.Replace(text)
+	open := ""
+	for _, m := range fence.FindAllStringSubmatch(text, -1) {
+		switch {
+		case open == "" && m[1][0] == '`' && strings.Contains(m[2], "`"):
+		case open == "":
+			open = m[1]
+		case m[1][0] == open[0] && len(m[1]) >= len(open) && strings.TrimSpace(m[2]) == "":
+			open = ""
+		}
+	}
+	if open != "" {
+		text += "\n" + open
+	}
+	var inside []string
+	for _, m := range swallows.FindAllStringSubmatch(text, -1) {
+		name := strings.ToLower(m[2])
+		if m[1] == "" {
+			inside = append(inside, name)
+		} else if at := slices.Index(inside, name); at >= 0 {
+			inside = slices.Delete(inside, at, at+1)
+		}
+	}
+	for _, name := range slices.Backward(inside) {
+		text += "\n\n</" + name + ">"
+	}
+	return text
 }
 
 func bounded(rows []string, most int, more string) []string {
@@ -175,6 +216,17 @@ func (r Report) beyond() string {
 	return "## Changes beyond the plan\n\n" + strings.Join(bounded(rows, mostBeyond, "… and %d more files"), "\n")
 }
 
+func (r Report) lookalikes() string {
+	if len(r.Secrets) == 0 {
+		return ""
+	}
+	var rows []string
+	for _, d := range r.Secrets {
+		rows = append(rows, "- "+code(d.File)+": "+plain(d.Reason))
+	}
+	return "## Values that look like secrets\n\n" + strings.Join(bounded(rows, mostBeyond, "… and %d more files"), "\n")
+}
+
 type mark struct {
 	task         string
 	run          int
@@ -192,9 +244,9 @@ func (r Report) section(m mark) string {
 			parts = append(parts, "**"+plain(cmp.Or(one.Caption, one.Name))+"**", one.markdown)
 		}
 	}
-	parts = append(parts, r.verified(), r.beyond())
+	parts = append(parts, r.verified(), r.beyond(), r.lookalikes())
 	for i := 1; i < len(parts); i++ {
-		parts[i] = harmless(parts[i])
+		parts[i] = harmless(closed(parts[i]))
 	}
 	parts = append(parts, fmt.Sprintf("Task: %s | Run: %d | Commit: %s | Tree: %s", m.task, m.run, m.commit, m.tree), "[task:"+m.task+"]\n"+sectionEnd)
 	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), "\n\n")

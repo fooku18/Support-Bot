@@ -154,6 +154,13 @@ command with a marker and a new `[redacted]`. A random-looking secret read once 
 in everything the thread shows afterwards, also where nothing around it says what it is,
 until the server restarts.
 
+A marker works only in the project its secret was read in, because a thread can hold
+projects that different people may read. What a command copies is seen when the change is
+published: a secret of another project is refused, and any other value that looks like
+one and is new to the project needs a reason, because only the model knows whether it
+made the value up for a test. A gate that always refused such values would hold back
+every change of a test with a fake key.
+
 A command can still print a secret in a form nobody recognizes, encoded for example.
 That is why no credential of the operator is in a sandbox at all: what can leak is what
 the repository holds, to people who can read the repository.
@@ -211,7 +218,8 @@ run: a failure has to be fixed or explained.
 A publication has three writes that must not happen twice: the push, the merge request
 and its description. Each one can be asked for afterwards. A push names the commit it
 expects on the branch, and every commit is written down before it is pushed, so a
-commit on the branch is either ours or somebody else's. The merge request is found by
+commit on the branch is either ours or somebody else's. When somebody else's is the
+newest, GitLab is asked whether ours is below it. The merge request is found by
 its number, or by its branch when the number never arrived, and GitLab allows only one
 that is open from one branch into another. So there is no journal of steps: `publish`
 always begins with what is on GitLab and does what is missing, after a crash as after an
