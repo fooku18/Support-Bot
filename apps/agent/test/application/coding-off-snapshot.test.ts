@@ -133,7 +133,7 @@ it('gives a mention run its own hash, which changed with its tools (no repositor
   expect(hash).toBe('31c1b7756c169f0f5a0e9ed14d1bbbc526f4f85ac3ead884b5337e3b4f01c46e');
 });
 
-it("gives a mention run's model no Slack channel memory and no channel name", async () => {
+it("gives a mention run's model no Slack channel memory, channel name or requester", async () => {
   const MEMORY = 'SLACK_ONLY_MEMORY_SENTINEL';
   const options = {
     instructions: 'Synthetic instructions.',
@@ -153,8 +153,10 @@ it("gives a mention run's model no Slack channel memory and no channel name", as
   expect(mention.instructions).toContain('Synthetic instructions.');
   const now = new Date('2026-12-02T09:45Z');
   const NAME = 'slack-only-channel-sentinel';
-  expect(modelRequest('Rename it.', NAME, false, now)).toContain(`#${NAME}`);
-  expect(modelRequest('Rename it.', NAME, true, now)).toBe(
+  expect(modelRequest('Rename it.', NAME, 'U0123456789', false, now)).toBe(
+    `Slack channel: #${NAME}. Requester: <@U0123456789>. Current time: 2026-12-02T09:45Z.\n\nRename it.`,
+  );
+  expect(modelRequest('Rename it.', NAME, 'U0123456789', true, now)).toBe(
     'Current time: 2026-12-02T09:45Z.\n\nRename it.',
   );
 });

@@ -25,6 +25,12 @@ describe('built-in instructions', () => {
     },
   );
 
+  it.each(MODES)('address whoever posted a merge request in its review (%o)', (mode) => {
+    expect(nativeInstructions(staging, mode)).toContain(
+      'When you review a merge request that someone other than the requester posted in this thread, mention that person once as <@ID> and put what they need to answer first.',
+    );
+  });
+
   it('leave the chart format to the chart tool', () => {
     expect(text).not.toContain('"categories"');
   });

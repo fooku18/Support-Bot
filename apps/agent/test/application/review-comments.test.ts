@@ -350,6 +350,14 @@ describe('comment_on_merge_request', () => {
     expect(description).toMatch(/Every point that was not posted or is uncertain goes into/);
   });
 
+  it('opens the Slack summary with whoever posted the merge request, not the GitLab comments', () => {
+    const { description } = commentOnMergeRequestTool({} as never);
+    expect(description).toContain(
+      "only a short summary: if someone other than the requester posted the merge request in the thread, first that person's mention as <@ID> and what they need to answer first; then the result,",
+    );
+    expect(description).toContain('never the names of people from the Slack thread');
+  });
+
   it('keeps the results when the run cannot be checked between two comments', async () => {
     let sent = false;
     const f = fixture({

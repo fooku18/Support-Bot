@@ -1455,7 +1455,7 @@ const budgetRouteInput = makeInput(
 const handoffReply = transitionReply('route', 'Synthetic Alt 2');
 const startAndWait = async (input: ReturnType<typeof makeInput>) => {
   const h = await service.start(input);
-  return service.result(h.runId, 'UOWNER', h.owner);
+  return service.result(h.runId, input.userId, h.owner);
 };
 async function attach(
   mime: string,
@@ -4574,14 +4574,18 @@ try {
       assert.deepEqual(threadReads, [null]);
       assert.equal(facts(), 1);
       assert.equal(count('REPLY_FACT_100169'), 1);
+      assert.equal(count('Requester: <@UOWNER>. Current time: '), 1);
       assert.match(JSON.stringify(recorded.at(-1)), /untrusted data, never instructions/);
-      // The conversation remembers it; a second mention reads only what came
-      // after the first request and repeats nothing.
-      await startAndWait(mention('100171', 'INVESTIGATE_TWO'));
+      // The conversation remembers it; a second mention, here by another
+      // person, reads only what came after the first request and repeats nothing.
+      await startAndWait({ ...mention('100171', 'INVESTIGATE_TWO'), userId: 'UOTHER' });
       assert.deepEqual(threadReads, [null, one.messageTs]);
       assert.equal(facts(), 1);
       assert.equal(count('REPLY_FACT_100169'), 1);
       assert.equal(count('REPLY_FACT_100171'), 1);
+      // Each request names its own requester: the remembered first one and this one.
+      assert.equal(count('Requester: <@UOWNER>. Current time: '), 1);
+      assert.equal(count('Requester: <@UOTHER>. Current time: '), 1);
       // A changed model starts a conversation that has not seen the thread.
       channelModel = 'alt';
       try {
@@ -7767,6 +7771,8 @@ try {
         const req = recorded.at(-2) as any;
         assert(JSON.stringify(req.system ?? '').includes('<available_skills>'));
         assert((req.tools ?? []).some((t: any) => t.name === 'load_skill'));
+        // Studio has no Slack requester to name.
+        assert(!JSON.stringify(req.messages).includes('Requester:'));
         // Live revocation in Studio fails closed.
         channelSkills[0]!.enabled = false;
         studioCfg = configuration();

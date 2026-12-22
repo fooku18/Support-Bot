@@ -318,6 +318,14 @@ threads, other authors and arbitrary bots do not trigger a follow-up; the exact
 configured test sender remains supported. Explicit mentions can start a new
 request under normal policy.
 
+The model gets each request with a line ahead of it: the channel's name, the
+requester as a mention (`Requester: <@U0123456789>.`) and the current time, also
+in the requester's time zone when Slack gives one. The requester lets the model
+tell who asked from who posted something in the thread, so a review mentions the
+person who posted the merge request when someone else asked for it. A trusted bot
+sender without a Slack user ID is not named, a GitLab mention run gets only the
+time, and Studio adds no such line.
+
 Direct `@bot !config`, `!help` and `!memory` channel commands use the retained
 admin command service before agent admission. Configuration buttons and modals
 remain private; committed changes and usage use the durable command receipt
