@@ -20,14 +20,14 @@ type Thread struct {
 }
 
 func Lock(ctx context.Context, tx pgx.Tx, s access.Subject) (*Thread, error) {
-	t := &Thread{tx: tx}
-	err := tx.QueryRow(ctx, "select id from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 order by epoch desc limit 1 for update", s.Team, s.Channel, s.Thread).Scan(&t.conversation)
+	conversation, err := lockThread(ctx, tx, s)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	t := &Thread{tx: tx, conversation: conversation}
 	t.Runs, err = db.All[Run](ctx, tx, "select "+runColumns+` from runs where conversation_id = $1
 		and (state <> 'done' or retry or id = (select id from runs where conversation_id = $1 order by created_at desc, id desc limit 1))
 		order by created_at, id for update`, t.conversation)

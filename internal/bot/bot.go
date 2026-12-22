@@ -214,7 +214,7 @@ func (b *Bot) settle(ctx context.Context, id string, s access.Subject, do work) 
 		return err
 	}
 	for _, r := range then.Interrupt {
-		b.Engine.Interrupt(r)
+		b.Engine.Interrupt(ctx, r)
 	}
 	for _, conversation := range then.Wake {
 		b.Engine.Wake(conversation)

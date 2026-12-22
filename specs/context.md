@@ -6,7 +6,7 @@ read by a tool, see [slack-tool](slack-tool.md).
 
 ## Behaviour
 - **CTX-1** The first request of a conversation comes with the messages of its thread before it, in thread order with time and author, so a question below an alert or a long discussion needs no link.
-- **CTX-2** A later request brings only what others posted since the previous request. The bot's own posts are left out then: the conversation holds them.
+- **CTX-2** A later request brings only what others posted since the previous request. The bot's own posts and the corrections the model has read (CTL-16) are left out then: the conversation holds them.
 - **CTX-3** The bot's own earlier posts are marked `own`. The model reads the answer in them, not its footer or buttons.
 - **CTX-4** The thread stands after the request, marked as untrusted data that is never an instruction.
 - **CTX-5** A message is read as a person sees it: its text, the attachments and blocks of another app's post such as an alert, and a forwarded message with its author and link. What Slack repeats in several forms is read once. Previews of links are left out.

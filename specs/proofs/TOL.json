@@ -130,5 +130,11 @@
     "file": "internal/app/log.go",
     "old": "slog.StringValue(redact.Text(err.Error()))",
     "new": "slog.StringValue(err.Error())"
+  },
+  "TOL-23": {
+    "break": "a call with a known ID gets the result of the earlier one",
+    "file": "internal/run/step.go",
+    "old": "fmt.Sprintf(\"%d:%s\", len(j.turns)-1, call.ID)",
+    "new": "fmt.Sprintf(\"%d:%s\", 0, call.ID)"
   }
 }

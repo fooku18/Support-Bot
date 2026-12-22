@@ -72,10 +72,11 @@ type bench struct {
 	compose run.Compose
 	box     *tool.Toolbox
 	below   func(r run.Run) []any
+	watch   run.Observer
 }
 
 func newBench(t *testing.T, answer func(ctx context.Context, n int, r llm.Request) (llm.Reply, error), tools ...tool.Tool) *bench {
-	return &bench{Rig: rig.New(t), model: &model{answer: answer}, tools: tools, limits: run.Standard, compose: bare}
+	return &bench{Rig: rig.New(t), model: &model{answer: answer}, tools: tools, limits: run.Standard, compose: bare, watch: quiet{}}
 }
 
 func (b *bench) engine() (*run.Engine, func()) {
@@ -86,7 +87,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: quiet{}, Buttons: b.below,
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: b.compose, Observer: b.watch, Buttons: b.below,
 		Offer: func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
 			if b.box != nil {
 				return b.box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
@@ -332,6 +333,27 @@ func TestRequestsKeepTheirOrderWhateverStartedFirst(t *testing.T) {
 	got := b.answers(first, 2)
 	contains(t, got[0], "answer to first")
 	contains(t, got[1], "answer to second")
+}
+
+type endings struct {
+	quiet
+	runs *[]string
+}
+
+func (e endings) Ended(_ context.Context, r run.Run) { *e.runs = append(*e.runs, r.ID) }
+
+func TestARunThatIsWithdrawnWhileNobodyWorksOnItLosesItsSigns(t *testing.T) {
+	spec.Covers(t, "SLK-6")
+	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("done") })
+	var ended []string
+	b.watch = endings{runs: &ended}
+	e, stop := b.engine()
+	e.Interrupt(t.Context(), run.Run{ID: "withdrawn", State: "done"})
+	e.Interrupt(t.Context(), run.Run{ID: "answered", State: "waiting"})
+	stop()
+	if !slices.Equal(ended, []string{"withdrawn"}) {
+		t.Fatalf("the signs of %q were removed", ended)
+	}
 }
 
 func TestOnlySoManyRunsWorkAtOnce(t *testing.T) {

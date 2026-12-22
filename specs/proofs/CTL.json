@@ -194,8 +194,8 @@
   "CTL-33": {
     "break": "a run whose question was answered is not woken",
     "file": "internal/run/engine.go",
-    "old": "\te.mu.Unlock()\n\te.Wake(r.ConversationID)",
-    "new": "\te.mu.Unlock()"
+    "old": "\t}\n\te.Wake(r.ConversationID)\n}",
+    "new": "\t}\n}"
   },
   "CTL-34": {
     "break": "a file takes the place of an open question",

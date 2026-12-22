@@ -38,7 +38,7 @@ type Run struct {
 	WorkedMS       int64         `db:"worked_ms"`
 	CreatedAt      time.Time     `db:"created_at"`
 	worked         time.Duration `db:"-"`
-	refused        bool          `db:"-"`
+	declined       bool          `db:"-"`
 }
 
 const (
@@ -75,7 +75,7 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, s.Thread); err != nil {
 		return "", false, err
 	}
-	if err := tx.QueryRow(ctx, "select id from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 order by epoch desc limit 1 for update", s.Team, s.Channel, s.Thread).Scan(&conversation); err != nil {
+	if conversation, err = lockThread(ctx, tx, s.Subject); err != nil {
 		return "", false, err
 	}
 	kind := cmp.Or(s.Kind, Mention)
@@ -89,6 +89,11 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 		return conversation, true, nil
 	}
 	return conversation, true, giveUpQuestion(ctx, tx, conversation)
+}
+
+func lockThread(ctx context.Context, tx pgx.Tx, s access.Subject) (conversation string, err error) {
+	err = tx.QueryRow(ctx, "select id from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3 order by epoch desc limit 1 for update", s.Team, s.Channel, s.Thread).Scan(&conversation)
+	return conversation, err
 }
 
 func (s store) locked(ctx context.Context, r Run, change func(tx pgx.Tx) error) error {
@@ -153,7 +158,7 @@ func (s store) history(ctx context.Context, conversation string) ([]turn, error)
 func (s store) begin(ctx context.Context, r Run, seq int, turns ...turn) error {
 	return s.db.Tx(ctx, func(tx pgx.Tx) error {
 		for i, t := range turns {
-			if err := appendTurn(ctx, tx, r, seq+i, t); err != nil {
+			if err := appendTurn(ctx, tx, r.ConversationID, seq+i, t); err != nil {
 				return err
 			}
 		}
@@ -163,7 +168,7 @@ func (s store) begin(ctx context.Context, r Run, seq int, turns ...turn) error {
 
 func (s store) step(ctx context.Context, r Run, seq int, t turn) error {
 	return s.db.Tx(ctx, func(tx pgx.Tx) error {
-		if err := appendTurn(ctx, tx, r, seq, t); err != nil {
+		if err := appendTurn(ctx, tx, r.ConversationID, seq, t); err != nil {
 			return err
 		}
 		return moved(tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3 where id = $1 and state = 'working'", r.ID, r.Steps, r.worked.Milliseconds()))
@@ -193,7 +198,7 @@ func (s store) corrections(ctx context.Context, r Run, seq int) (turn, error) {
 		for _, text := range texts {
 			t.Blocks = append(t.Blocks, llm.Block{Kind: llm.Text, Text: correctionPrefix + text})
 		}
-		return appendTurn(ctx, tx, r, seq, t)
+		return appendTurn(ctx, tx, r.ConversationID, seq, t)
 	})
 	return t, err
 }
@@ -210,13 +215,13 @@ func (s store) stoppedBefore(ctx context.Context, r Run) (notice string, err err
 	return notice, err
 }
 
-func appendTurn(ctx context.Context, tx pgx.Tx, r Run, seq int, t turn) error {
+func appendTurn(ctx context.Context, tx pgx.Tx, conversation string, seq int, t turn) error {
 	raw, err := json.Marshal(t.Blocks)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, "insert into messages (conversation_id, seq, run_id, role, blocks, stop) values ($1, $2, $3, $4, $5, $6)",
-		r.ConversationID, seq, t.Run, string(t.Role), raw, string(t.stop))
+		conversation, seq, t.Run, string(t.Role), raw, string(t.stop))
 	return err
 }
 
@@ -246,7 +251,7 @@ func (s store) answered(ctx context.Context, r Run) error {
 		if err := moved(tx.Exec(ctx, "update runs set state = 'answered', outcome = $2, answer = $3, retry = $4, model = $5, effort = $6, steps = $7 where id = $1 and state in ('queued', 'working')", r.ID, r.Outcome, r.Answer, r.Retry, r.Model, r.Effort, r.Steps)); err != nil {
 			return err
 		}
-		if r.refused {
+		if r.declined {
 			if _, err := tx.Exec(ctx, "delete from messages where run_id = $1", r.ID); err != nil {
 				return err
 			}

@@ -140,8 +140,8 @@
   "MDL-24": {
     "break": "a refused request stays in the conversation",
     "file": "internal/run/store.go",
-    "old": "if r.refused {",
-    "new": "if r.refused && r.ID == \"\" {"
+    "old": "if r.declined {",
+    "new": "if r.declined && r.ID == \"\" {"
   },
   "MDL-25": {
     "break": "the first reply over the limit ends the run",

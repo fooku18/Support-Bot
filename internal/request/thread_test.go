@@ -56,8 +56,14 @@ func TestLaterRequestBringsOnlyWhatIsNew(t *testing.T) {
 	if n := len(third.messages); n != 5 {
 		t.Fatalf("%d messages in the conversation", n)
 	}
+	for text, read := range map[string]bool{"a correction": true, "a late correction": false} {
+		_, err := b.DB.Exec(t.Context(), "insert into corrections (run_id, source_ts, text, read) select id, $1, $2, $3 from runs order by created_at desc limit 1", b.say(root, text), text, read)
+		b.Must(err)
+	}
 	_, fourth := b.ask(root, "four")
-	check(t, "news", fourth.thread().texts(), "")
+	check(t, "news", fourth.thread().texts(), "a late correction")
+	_, fifth := b.ask(root, "five")
+	check(t, "news", fifth.thread().texts(), "")
 }
 
 func TestARefusedRequestIsLeftOutOfTheThread(t *testing.T) {

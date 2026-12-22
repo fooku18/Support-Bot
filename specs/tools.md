@@ -20,6 +20,7 @@ itself. This spec holds for every tool, whatever it reads.
 - **TOL-9** The calls of one step run one after another, in the order the model wrote them.
 - **TOL-10** A call whose input does not fit is not made. The model reads what is wrong with it.
 - **TOL-11** Before a tool that can return private data runs, the conversation is stored as private. If that cannot be stored, the tool does not run.
+- **TOL-23** Every call is made and gets its own result, also when a provider uses the ID of an earlier call of the run again.
 
 ## Secrets
 - **TOL-12** Secrets in what a tool returns never reach the model: tokens of known services, private keys, authorization headers, values assigned to names such as `DB_PASSWORD`, and passwords in URLs, also inside JSON in JSON, behind an escaped line break and in the name and value pairs of a deployment. The name and the quotes stay, so the text remains readable.

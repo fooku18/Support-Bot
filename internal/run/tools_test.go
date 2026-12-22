@@ -268,6 +268,31 @@ func TestCallsOfAStepRunInOrder(t *testing.T) {
 	same(t, "order", log, []string{"first starts", "first ends", "second starts", "second ends", "third starts", "third ends"})
 }
 
+func TestEveryCallHasItsOwnResult(t *testing.T) {
+	spec.Covers(t, "TOL-23")
+	made := 0
+	counting := func(s tool.Spec) tool.Tool {
+		s.Input = schema.Object()
+		return tool.New(s, func(context.Context, tool.Request, struct{}) (tool.Result, error) {
+			made++
+			return tool.Result{Text: fmt.Sprintf("%s %d", s.Name, made)}, nil
+		})
+	}
+	var got []string
+	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
+		if n > 1 {
+			got = append(got, results(r)...)
+		}
+		if n > 4 {
+			return text("done")
+		}
+		return call("call_0", []string{"look", "change"}[n%2], "{}")
+	}, counting(tool.Spec{Name: "look"}), counting(tool.Spec{Name: "change", Writes: true}))
+	e, _ := b.engine()
+	b.answers(b.ask(e, "go"), 1)
+	same(t, "results", got, []string{"change 1", "look 2", "change 3", "look 4"})
+}
+
 func TestTheModelReadsWhichToolsAreMissing(t *testing.T) {
 	spec.Covers(t, "TOL-16")
 	works, refused, damaged, incomplete, crashing := kindOf("works", reader{name: "works_read"}), kindOf("refused", reader{name: "refused_read"}), kindOf("damaged", reader{name: "damaged_read"}), kindOf("incomplete", reader{name: "incomplete_read"}), kindOf("crashing")

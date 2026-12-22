@@ -131,6 +131,12 @@ func calls(t turn) []llm.Block {
 	return out
 }
 
+func (j *job) key(call llm.Block) string { return fmt.Sprintf("%d:%s", len(j.turns)-1, call.ID) }
+
+func answerTo(call llm.Block, r tool.Result) llm.Block {
+	return llm.Block{Kind: llm.Result, ID: call.ID, Name: call.Name, Text: r.Text, Error: r.Error}
+}
+
 func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 	known, err := e.store.results(ctx, j.ID)
 	if err != nil {
@@ -204,7 +210,7 @@ func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	case last.stop == llm.StopLength:
 		return e.stop(ctx, j, noticeLength)
 	case last.stop == llm.StopRefuse:
-		j.refused = true
+		j.declined = true
 		return e.stop(ctx, j, noticeRefused)
 	case last.stop != llm.StopEnd || strings.TrimSpace(text) == "":
 		return e.stop(ctx, j, noticeEmpty)

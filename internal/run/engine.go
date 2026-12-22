@@ -3,7 +3,6 @@ package run
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -79,12 +78,15 @@ func (e *Engine) Wake(conversation string) { e.group.Wake(conversation) }
 
 func (e *Engine) Wait() { e.group.Wait() }
 
-func (e *Engine) Interrupt(r Run) {
+func (e *Engine) Interrupt(ctx context.Context, r Run) {
 	e.mu.Lock()
 	if a := e.active[r.ConversationID]; a != nil && (a.run == "" || a.run == r.ID) {
 		a.stop()
 	}
 	e.mu.Unlock()
+	if r.State == stateDone {
+		e.Observer.Ended(ctx, r)
+	}
 	e.Wake(r.ConversationID)
 }
 
@@ -122,16 +124,16 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 	if err == nil {
 		err = e.advance(inner, r)
 	}
-	switch {
-	case ctx.Err() != nil || err == nil:
-	case inner.Err() != nil || errors.Is(err, errMoved):
-		if ended, _ := e.store.ended(ctx, r.ID); ended {
-			e.Log.Info("run withdrawn", "run", r.ID)
-			e.Observer.Ended(ctx, r)
-		}
-	default:
+	if ctx.Err() != nil || err == nil && inner.Err() == nil {
+		return true
+	}
+	if inner.Err() == nil && !errors.Is(err, errMoved) {
 		e.Log.Error("run interrupted; it continues from its last step", "run", r.ID, "conversation", conversation, "error", err)
 		e.Sleep(ctx, 2*time.Second)
+	}
+	if ended, _ := e.store.ended(ctx, r.ID); ended {
+		e.Log.Info("run withdrawn", "run", r.ID)
+		e.Observer.Ended(ctx, r)
 	}
 	return true
 }
@@ -283,12 +285,6 @@ func (e *Engine) leftovers(ctx context.Context, j *job) ([]turn, error) {
 		results.Blocks = append(results.Blocks, answerTo(call, result))
 	}
 	return []turn{results}, nil
-}
-
-func (j *job) key(call llm.Block) string { return fmt.Sprintf("%d:%s", len(j.turns)-1, call.ID) }
-
-func answerTo(call llm.Block, r tool.Result) llm.Block {
-	return llm.Block{Kind: llm.Result, ID: call.ID, Name: call.Name, Text: r.Text, Error: r.Error}
 }
 
 func (e *Engine) stop(ctx context.Context, j *job, notice string) error {
