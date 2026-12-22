@@ -241,6 +241,7 @@ it('starts tool spans, puts the run ID on every span and resolves the tool span 
       SpanType.TOOL_CALL,
       SpanType.PROCESSOR_RUN,
       SpanType.MEMORY_OPERATION,
+      SpanType.GENERIC,
     ]),
   );
 });
