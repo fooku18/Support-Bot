@@ -35,7 +35,9 @@ func (m message) wanted(c settings.Channel) bool {
 }
 
 func (b *Bot) skipped(m message, reason string) Then {
-	b.Log.Info("automatic reply skipped", "reason", reason, "channel", m.Channel, "message_ts", m.Source, "thread_ts", m.Thread)
+	if reason != "" {
+		b.Log.Info("automatic reply skipped", "reason", reason, "channel", m.Channel, "message_ts", m.Source, "thread_ts", m.Thread)
+	}
 	return Then{}
 }
 
@@ -66,14 +68,21 @@ func (b *Bot) judge(ctx context.Context, m message) (Work, error) {
 		b.skipped(m, reason)
 		return nothing, nil
 	}
-	if denied, err := b.denied(ctx, m); denied != "" || err != nil {
+	denied, err := b.denied(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	if denied != "" {
 		b.skipped(m, denied)
-		return nothing, err
+		return nothing, nil
 	}
 	return func(ctx context.Context, tx pgx.Tx) (Then, error) {
 		channel, err := settings.LockChannel(ctx, tx, m.Team, m.Channel)
-		if err != nil || !m.wanted(channel) {
-			return b.skipped(m, "turned_off"), err
+		if err != nil {
+			return Then{}, err
+		}
+		if !m.wanted(channel) {
+			return b.skipped(m, "turned_off"), nil
 		}
 		then, err := b.act(ctx, tx, m)
 		if len(then.Wake) > 0 || then.Seen || then.Tell != "" {

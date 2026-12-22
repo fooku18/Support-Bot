@@ -36,7 +36,7 @@ enforces it from [boundaries.json](boundaries.json).
 | 9 | `app` | configuration and wiring: the only place that knows every package |
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
 | 7 | `coding` | plans, sandboxes, publication |
-| 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
+| 6 | `progress`, `request`, `decide` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; whether a message is meant for the bot |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
@@ -138,7 +138,7 @@ stateDiagram-v2
     working --> answered: answer, notice or "Stopped."
     answered --> done: posted, or withheld
     waiting --> done: a new request took its place
-    working --> done: withdrawn, or no access
+    working --> done: withdrawn, no access, or a mention took its place
     queued --> done: stopped while another run was ahead
 ```
 
@@ -147,7 +147,9 @@ stateDiagram-v2
   changes nothing (`errMoved`) and reads the run again.
 - **Locks.** Whoever changes a run together with anything else locks its
   conversation first, then the run: people through `run.Lock`, the engine
-  through `store.locked`. Another order deadlocks.
+  through `store.locked`. In front of them come the Slack event that is handled,
+  other events, and the settings of the channel (`settings.LockChannel`). Another
+  order deadlocks.
 - **People** act through `run.Lock` in the transaction that also closes the
   Slack event. It holds every control: cancel, stop, answer, correct, try again,
   withdraw. After the commit `Engine.Interrupt` cancels the context of the run,
@@ -160,10 +162,14 @@ stateDiagram-v2
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes: true`, end an open question, start in a muted
-  thread. A kind that
-  is not in the table gets none of it. `Engine.offer` leaves the writing tools
-  out before the model or `search_tools` sees them, and a call of one of them
-  finds no tool. It does the same for the first turn after a run that stopped.
+  thread, give way to a mention, end without a post, be answered again after a
+  vote. A kind that is not in the table gets none of it. `Engine.offer` leaves the
+  writing tools out before the model or `search_tools` sees them, and a call of one
+  of them finds no tool. It does the same for the first turn after a run that
+  stopped.
+- **Asked or not.** `Asked` in that table means that a person asked for this run.
+  The others work in a smaller pool of places (`Limits.Unasked`), so that a flood
+  of alerts leaves places for mentions.
 - **A new kind** starts with `run.Accept` in the transaction that records its
   cause, with an event key that names the cause. A run that ends without a post
   is closed with `Engine.close`, as one without access is today.
@@ -191,6 +197,27 @@ conversations to wake, runs to interrupt, a private note, a stored reply, work f
 afterwards. A handler that fails is tried five times, then `giveUp` closes the
 event.
 
+**A decision** takes seconds and holds up nothing, so it has a lane of its own,
+named like its event. A new message of a channel starts there. A reply without a
+mention passes through its thread first, where `reply` settles what needs no
+judgement: controls, an open question, a muted thread. What is left moves with
+`Then.Lane` to the lane of its event, where `judge` in `unasked.go` checks the
+limits, asks `decide` and then, in the transaction that may start the run, checks
+the settings and the thread again. The event stays open until then, so a restart
+repeats the decision, `stop` can close it, and a reply below a new message waits
+in the lane of that message. Every way out names its reason in the log.
+
+**A bot as a sender** is a `Subject` whose user is a bot ID (`IsBot`). `access`
+asks the settings whether it is trusted wherever it asks for the membership of a
+person, and tells it nothing. A person for whom a trusted app writes is the person.
+
+**A vote** is a row in `votes`; the pages about usage read them with
+`settings.VotedAnswers`. The buttons that answer again carry all they need in their
+value, because the details are stored nowhere. `Thread.Improve` starts the run with
+the model and effort of the button. When the button changes the model, it writes
+that to `conversations.model`, which comes before the model of the channel until
+`!restart`.
+
 A request, a correction and a typed answer are read with the same
 `slackapi.Message.Content`, so attachments and escapes look alike in all three.
 
@@ -199,8 +226,9 @@ A request, a correction and a typed answer are read with the same
 | a word that controls | `read` in `internal/bot/message.go` recognises it, `controlled` in `requests.go` acts |
 | a command with `!` | `Bot.OnCommand`, see [Commands](#commands) |
 | a line of `!config`, or tools that are no connection | `Bot.OnConfig`, see [Commands](#commands) |
-| a reply without a mention that needs a decision first | the last lines of `reply` in `requests.go` |
-| another event, or new messages in a channel | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
+| a reason to start nothing without a mention | `unwanted` in `unasked.go` before the decision, `joinIn` for the state of the thread after it |
+| what the model that decides reads or is told | `internal/decide` |
+| another event | a kind in `delivery.kind` in `message.go`, which drops the rest, and its case in `handle`; `joined.go` is an example |
 | a button | `render.Buttons` in the message, `Bot.OnClick(name, action)` for the click; the action ID may carry a suffix after `:` |
 | a form | `Bot.open` from the click of a button, `Bot.OnForm(callback, form)` for what was sent; its reply is what Slack shows, within 2.5 seconds; `forms.go` has the parts |
 
@@ -224,7 +252,7 @@ registered commands.
 - **Forms** store nothing before they are sent. What a form is about travels in its
   metadata with the fingerprint of the settings it shows, and the rights are
   checked again.
-- **Restart and mute** are two columns of `conversations`. `epoch` counts the
+- **Restart and mute** are columns of `conversations`. `epoch` counts the
   conversations with the model in one thread: a message belongs to one, and only
   those of the current one are read. `muted` is checked in `run.Accept`: a run
   starts in a muted thread only if its kind is `Asked`. What starts runs by itself

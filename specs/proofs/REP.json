@@ -110,8 +110,8 @@
   "REP-19": {
     "break": "a run starts after the channel was turned off",
     "file": "internal/bot/unasked.go",
-    "old": "if err != nil || !m.wanted(channel) {",
-    "new": "if err != nil || !m.wanted(channel) && false {"
+    "old": "\t\tif !m.wanted(channel) {",
+    "new": "\t\tif !m.wanted(channel) && false {"
   },
   "REP-20": {
     "break": "cancel ends the decisions about everybody's messages",

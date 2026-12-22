@@ -267,8 +267,12 @@ func (b *Bot) reply(ctx context.Context, tx pgx.Tx, m message, automatic bool) (
 
 func (b *Bot) answerTyped(ctx context.Context, t *run.Thread, m message) (Then, error) {
 	if m.toSomebodyElse() {
-		if approves, err := t.Approves(ctx, t.Asked()); approves || err != nil {
-			return b.skipped(m, "addressed_elsewhere"), err
+		approves, err := t.Approves(ctx, t.Asked())
+		if err != nil {
+			return Then{}, err
+		}
+		if approves {
+			return b.skipped(m, "addressed_elsewhere"), nil
 		}
 	}
 	return b.answer(ctx, t, m, m.text)

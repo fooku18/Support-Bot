@@ -255,6 +255,7 @@ func TestNewMessagesInAChannel(t *testing.T) {
 	if got := newest(b.decisions(3)[2]); got != "Attached files: 1\n</message>" {
 		t.Errorf("of a message with only a file the model reads %q", got)
 	}
+	b.until(b.say(rig.Colleague, "", "status"), "done")
 	before := len(b.model.Decisions())
 	for _, text := range []string{"<@" + rig.Requester + "> is this fine?", "  <!subteam^S0E2E00001|@team> the deployment is done", "!help"} {
 		b.startsNothing(b.say(rig.Colleague, "", text), text)

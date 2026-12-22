@@ -17,7 +17,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-6** The answer to a question that approves something, such as a plan, is never taken from a reply that mentions another person or group and not the bot; a quoted line does not count. Any other question takes such a reply, because its answer can be a person.
 
 ## New messages in a channel
-- **REP-7** In a channel that answers new messages (SET-12), a person's unmentioned new message, also one with only files, starts a run in its thread when an answer of the bot is what the channel is for. The model that decides reads the channel's name and instructions; what they say about which messages to answer comes before its own rules.
+- **REP-7** In a channel that answers new messages (SET-12), a person's unmentioned new message, also one with only files, starts a run in its thread when an answer of the bot is what the channel is for. The model that decides reads the channel's name and instructions; what they say about which messages to answer comes before its own rules. A word that controls (CTL-1) is judged like any other text there.
 - **REP-8** A person's new message whose first line begins with the mention of another person or a group starts nothing. No model is asked.
 - **REP-9** A new message of a trusted bot, such as an alert, starts a run unless it only reports on an alert (acknowledged, closed, a note, a responder), announces, greets or thanks.
 - **REP-10** Edits, people joining, messages of other bots and of the bot itself start nothing. A mention of the bot inside a forwarded message is no mention.
@@ -53,7 +53,7 @@ app an administrator listed for the channel or the workspace (SET-5).
 - **REP-30** The log names every verdict with its reason, channel, message and thread, never with text.
 
 ## Settings
-- **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides, a small and fast one. Without it the default model does. A key that is not in the catalog stops the start.
+- **REP-31** `THREAD_REPLY_MODEL` names the entry of `MODEL_CATALOG` that decides. Without it the default model does. A key that is not in the catalog stops the start.
 
 ## Dropped
 - The classifier (`THREAD_REPLY_DECIDER_URL`, `_MODEL`, `_CLIENT_ID`). It could not tell a request to the bot from the next turn of a conversation between people: of 147 real messages that were not for the bot it answered 19, the model 1. For new alerts the model was right in 123 of 123 cases, the classifier in 102.
