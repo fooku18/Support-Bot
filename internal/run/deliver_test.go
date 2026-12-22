@@ -48,20 +48,23 @@ func TestAnyRefusalGetsASimplerForm(t *testing.T) {
 
 func TestADeliveryWaitsAsLongAsSlackAsks(t *testing.T) {
 	spec.Covers(t, "ACC-5")
-	b := newBench(t, answering("yes"))
-	var posts atomic.Int32
-	b.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
-		if m == "chat.postMessage" && posts.Add(1) == 1 {
-			return &fakeslack.Fault{RetryAfter: 40}
+	for least, fault := range map[time.Duration]*fakeslack.Fault{40 * time.Second: {RetryAfter: 40}, 5 * time.Second: {Error: "ratelimited"}} {
+		b := newBench(t, answering(tableAnswer))
+		var posts atomic.Int32
+		b.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+			if m == "chat.postMessage" && posts.Add(1) == 1 {
+				return fault
+			}
+			return nil
+		})
+		e, _ := b.engine()
+		start := b.Clock.Now()
+		s := b.ask(e, "go")
+		b.ended(s)
+		own, waited := b.Own(s.Thread), b.Clock.Now().Sub(start)
+		if len(own) != 1 || kinds(own[0]) != "markdown table context" || waited < least || waited > least+10*time.Second {
+			t.Fatalf("%d answers after %s, blocks %q", len(own), waited, kinds(own[0]))
 		}
-		return nil
-	})
-	e, _ := b.engine()
-	start := b.Clock.Now()
-	s := b.ask(e, "go")
-	b.ended(s)
-	if n, waited := len(b.Own(s.Thread)), b.Clock.Now().Sub(start); n != 1 || waited < 40*time.Second || waited > 50*time.Second {
-		t.Fatalf("%d answers after %s", n, waited)
 	}
 }
 

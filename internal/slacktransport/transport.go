@@ -75,8 +75,7 @@ func (t *Transport) Call(ctx context.Context, token, method string, params Param
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusTooManyRequests {
-		seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
-		return &Error{Method: method, Code: "ratelimited", RetryAfter: time.Duration(max(seconds, 1)) * time.Second}
+		return limited(method, res)
 	}
 	if res.StatusCode != http.StatusOK {
 		return &Error{Method: method, Code: "http_" + strconv.Itoa(res.StatusCode), Unknown: res.StatusCode >= 500}
@@ -92,6 +91,9 @@ func (t *Transport) Call(ctx context.Context, token, method string, params Param
 	if err := json.Unmarshal(body, &head); err != nil {
 		return &Error{Method: method, Code: "body", Unknown: true}
 	}
+	if head.Error == "ratelimited" || head.Error == "rate_limited" {
+		return limited(method, res)
+	}
 	if !head.OK {
 		return &Error{Method: method, Code: head.Error, Unknown: head.Error == "internal_error" || head.Error == "fatal_error" || head.Error == "service_unavailable" || head.Error == "request_timeout"}
 	}
@@ -102,6 +104,11 @@ func (t *Transport) Call(ctx context.Context, token, method string, params Param
 		return &Error{Method: method, Code: "body", Unknown: true}
 	}
 	return nil
+}
+
+func limited(method string, res *http.Response) *Error {
+	seconds, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+	return &Error{Method: method, Code: "ratelimited", RetryAfter: time.Duration(max(seconds, 1)) * time.Second}
 }
 
 func (t *Transport) Upload(ctx context.Context, address string, data []byte) error {

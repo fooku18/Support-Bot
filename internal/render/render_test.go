@@ -305,7 +305,7 @@ func lines(characters int) string {
 }
 
 func TestTheBeginningOfALongAnswer(t *testing.T) {
-	spec.Covers(t, "SLK-16", "SLK-25")
+	spec.Covers(t, "SLK-25")
 	if _, long := render.Beginning(strings.Repeat("ü", 12_000)); long {
 		t.Fatal("an answer that fits was split")
 	}
