@@ -1,0 +1,60 @@
+# Decisions
+
+Newest last. A decision is changed by a new entry that names the old one.
+
+## D1: One process instead of eight services
+
+The TypeScript version ran the Slack adapter, agent, settings service, tool
+runtime, Code Mode worker, two egress proxies and a proxy for MCP. Most of its
+code moved data and authority between them. One process checks authority where it
+is used and needs no internal tokens, sync or contract versions.
+
+What the split protected is kept by types ([the four gates](architecture.md#the-four-gates)).
+Lost: a bug that runs foreign code in the server reaches every credential. The
+two places that run foreign code are outside: scripts run in WebAssembly,
+repository code in the sandbox.
+
+## D2: PostgreSQL only
+
+SQLite stays readable for the settings import. One backend halves the storage
+tests, and recovery needs PostgreSQL's locks.
+
+## D3: Restart instead of drain
+
+Every step is stored, so a restart continues every run. The deploy fence, the
+eleven-minute stop window and the list of runs that survive a deploy are gone.
+Users see a short pause instead of a refusal.
+
+## D4: Code Mode inside the server
+
+QuickJS-NG's own WebAssembly build runs under wazero. Tried on 2026-12-22: an
+endless loop, unbounded memory and recursion, a script that waits forever, and
+attempts to read files and the environment are all contained. Twenty pages of
+half a megabyte are fetched, grouped and sorted in 1.6 seconds. Plain
+computation is about ten times slower than V8; scripts combine reads, they do
+not compute. A script starts in 40 ms.
+
+## D5: Git bundles instead of a mirror on disk
+
+The agent kept a second copy of every checkout and synchronized it after every
+command. A bundle carries the same trees, is checked by Git itself and fits in a
+database row. The server needs no volume.
+
+## D6: Fewer settings
+
+A feature is on when what it needs is configured. Switches that only staged a
+rollout are gone: follow-ups, webhooks, merge request status, digests, mentions,
+review comments, drafts, the web lookup policy's log mode.
+
+## D7: Dependencies
+
+| Module | Why not the standard library |
+| --- | --- |
+| `jackc/pgx` | PostgreSQL driver |
+| `coder/websocket` | Socket Mode, and Chromium's DevTools in the sandbox |
+| `tetratelabs/wazero` | WebAssembly for Code Mode |
+| `evanw/esbuild` | removes types from Code Mode scripts |
+| `modernc.org/sqlite` | reads the old settings file, import only |
+| `go.yaml.in/yaml` | Kubernetes templates and Compose files |
+
+Tools of the gate: `staticcheck`, `govulncheck`.

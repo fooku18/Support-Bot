@@ -1,0 +1,78 @@
+# Specs
+
+One file per capability. The spec says what a person or the operator can rely
+on; the code may change as long as it holds.
+
+## Format
+
+```markdown
+# Name of the capability
+
+One or two sentences: who uses it and for what.
+
+## Behaviour
+- **ABC-1** One observable fact, in the present tense.
+
+## Failures
+- **ABC-7** What happens when something goes wrong, and what the user sees.
+
+## Limits
+- **ABC-9** A bound with its number and why it exists.
+
+## Dropped
+- What the TypeScript version did that this one does not, and why nobody misses it.
+```
+
+- An ID is never reused. Add new ones at the end, whatever the section.
+- A test claims a requirement with `spec.Covers(t, "ABC-1")`. `cmd/check` fails
+  for a requirement without a test and for a test that claims an unknown ID.
+- A test proves something only if somebody saw it fail. The reviewer breaks the
+  behaviour and runs `go run ./cmd/check prove ABC-1 "what I broke"`, which runs
+  the tests of `ABC-1`, insists that one fails, and records it in
+  [proofs.json](proofs.json). Changing the test makes the proof stale.
+
+## Capabilities
+
+Most used first. State: `todo`, `spec` (written, no code), `done`.
+
+| Prefix | Spec | Covers | State |
+| --- | --- | --- | --- |
+| RUN | [runs](runs.md) | a request from message to answer, conversations, restart | todo |
+| ACC | [access](access.md) | who may use what, checked at every step | todo |
+| SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts | todo |
+| CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | todo |
+| CTX | [context](context.md) | thread context, names, linked messages | todo |
+| FIL | [files](files.md) | attachments for the model | todo |
+| MDL | [models](models.md) | catalog, routes, retries, budget of a request | todo |
+| TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | todo |
+| SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | todo |
+| IMP | [import](import.md) | settings of the TypeScript version | todo |
+| REP | [replies](replies.md) | messages without a mention | todo |
+| GLB | [gitlab](gitlab.md) | GitLab reads | todo |
+| ATL | [atlassian](atlassian.md) | Jira and Confluence reads | todo |
+| DDG | [datadog](datadog.md) | Datadog reads | todo |
+| CFL | [cloudflare](cloudflare.md) | Cloudflare reads | todo |
+| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | todo |
+| OPT | [optimizely](optimizely.md) | Optimizely reads | todo |
+| SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
+| WEB | [web](web.md) | page reads, web search, the private data latch | todo |
+| MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |
+| JSM | [code-mode](code-mode.md) | scripts over read tools | todo |
+| CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | todo |
+| FRK | [fork](fork.md) | `!fork` | todo |
+| FBK | [feedback](feedback.md) | votes and answering again | todo |
+| FUP | [follow-ups](follow-ups.md) | something later in the same thread | todo |
+| HOK | [webhooks](webhooks.md) | another system wakes the bot | todo |
+| SCH | [schedules](schedules.md) | posts at fixed times | todo |
+| XPO | [cross-post](cross-post.md) | a summary in another channel | todo |
+| SKL | [skills](skills.md) | reusable instructions | todo |
+| ANA | [analytics](analytics.md) | usage, cost, ledger | todo |
+| BUD | [budgets](budgets.md) | monthly limits | todo |
+| PLN | [plans](plans.md) | proposing and confirming a code change | todo |
+| SBX | [sandbox](sandbox.md) | where code is changed and run | todo |
+| PUB | [publish](publish.md) | merge requests of a task | todo |
+| WCH | [pipeline-watch](pipeline-watch.md) | pipeline results, repairs, comments in Slack | todo |
+| MEN | [gitlab-mentions](gitlab-mentions.md) | requests from a merge request comment | todo |
+| REV | [review](review.md) | reviews as merge request comments | todo |
+| EGR | [egress](egress.md) | what a sandbox may reach | todo |
+| OPS | [operations](operations.md) | start, health, logs, `lumi ask`, backup | todo |
