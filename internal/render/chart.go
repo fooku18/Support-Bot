@@ -14,6 +14,7 @@ const (
 	MostCharts     = 2
 	MostCategories = 20
 	MostSeries     = 12
+	MostSegments   = 12
 	LongestTitle   = 50
 	LongestName    = 20
 	LongestAxis    = 50
@@ -102,8 +103,8 @@ func (c ChartSpec) check() error {
 		return fmt.Errorf("it needs 1 to %d different categories of 1 to %d characters", MostCategories, LongestName)
 	case !distinct(names, MostSeries):
 		return fmt.Errorf("it needs 1 to %d series with different names of 1 to %d characters", MostSeries, LongestName)
-	case c.Type == "pie" && (len(c.Series) != 1 || slices.Min(c.Series[0].Values) <= 0):
-		return errors.New("a pie has one series of positive values")
+	case c.Type == "pie" && (len(c.Series) != 1 || len(c.Categories) > MostSegments || slices.Min(c.Series[0].Values) <= 0):
+		return fmt.Errorf("a pie has one series of positive values and at most %d categories", MostSegments)
 	}
 	return nil
 }

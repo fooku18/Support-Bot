@@ -95,6 +95,8 @@ type Slack struct {
 	channels   map[string]*Channel
 	files      map[string]*File
 	uploads    map[string]*File
+	lateReads  int
+	lateShares []lateShare
 	ephemerals []Ephemeral
 	views      []View
 	calls      []Call
@@ -146,6 +148,18 @@ func (s *Slack) SetFault(f func(method string, params url.Values) *Fault) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fault = f
+}
+
+type lateShare struct {
+	channel *Channel
+	message *Message
+	reads   int
+}
+
+func (s *Slack) ShareLate(reads int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lateReads = reads
 }
 
 func (s *Slack) Calls(method string) []Call {

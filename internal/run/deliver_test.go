@@ -33,6 +33,38 @@ func kinds(m fakeslack.Message) string {
 	return strings.Join(out, " ")
 }
 
+func TestAnyRefusalGetsASimplerForm(t *testing.T) {
+	spec.Covers(t, "SLK-22")
+	b := newBench(t, answering(tableAnswer))
+	rejecting(b, "chat.postMessage", "attachment_payload_limit_exceeded", 2)
+	e, _ := b.engine()
+	start := b.Clock.Now()
+	s := b.ask(e, "go")
+	b.ended(s)
+	if own := b.Own(s.Thread); len(own) != 1 || kinds(own[0]) != "" || b.Clock.Now().Sub(start) > 4*time.Second {
+		t.Fatalf("%d messages, blocks %q", len(own), kinds(own[0]))
+	}
+}
+
+func TestADeliveryWaitsAsLongAsSlackAsks(t *testing.T) {
+	spec.Covers(t, "ACC-5")
+	b := newBench(t, answering("yes"))
+	var posts atomic.Int32
+	b.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "chat.postMessage" && posts.Add(1) == 1 {
+			return &fakeslack.Fault{RetryAfter: 40}
+		}
+		return nil
+	})
+	e, _ := b.engine()
+	start := b.Clock.Now()
+	s := b.ask(e, "go")
+	b.ended(s)
+	if n, waited := len(b.Own(s.Thread)), b.Clock.Now().Sub(start); n != 1 || waited < 40*time.Second || waited > 50*time.Second {
+		t.Fatalf("%d answers after %s", n, waited)
+	}
+}
+
 func rejecting(b *bench, method, code string, times int32) *atomic.Int32 {
 	var calls atomic.Int32
 	b.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
@@ -152,6 +184,26 @@ func TestALongAnswerIsAFileAndItsBeginning(t *testing.T) {
 	requests := b.model.seen()
 	if known := requests[1].Messages[1].Blocks[0].Text; known != longAnswer() {
 		t.Fatalf("the next request knows %d characters of the answer", len(known))
+	}
+}
+
+func TestTheMessageStandsBelowALateFile(t *testing.T) {
+	spec.Covers(t, "SLK-30")
+	b := newBench(t, answering(longAnswer()))
+	b.Slack.ShareLate(4)
+	e, _ := b.engine()
+	s := b.ask(e, "go")
+	b.ended(s)
+	b.longOne(s, true)
+
+	b = newBench(t, answering(longAnswer()))
+	b.Slack.ShareLate(1000)
+	e, _ = b.engine()
+	start := b.Clock.Now()
+	s = b.ask(e, "go")
+	b.ended(s)
+	if n, waited := len(b.Own(s.Thread)), b.Clock.Now().Sub(start); n != 1 || waited < 9*time.Second || waited > 15*time.Second {
+		t.Fatalf("%d messages after %s without a file in sight", n, waited)
 	}
 }
 

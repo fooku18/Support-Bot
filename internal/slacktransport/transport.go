@@ -139,3 +139,10 @@ func encode(v any) (string, error) {
 	}
 	return string(raw), err
 }
+
+func RetryAfter(err error) time.Duration {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.RetryAfter
+	}
+	return 0
+}

@@ -19,6 +19,7 @@ import (
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
+	"lumi/internal/slacktransport"
 	"lumi/internal/spec"
 	"lumi/internal/tool"
 )
@@ -214,6 +215,93 @@ func TestSignsAfterARestart(t *testing.T) {
 	})
 }
 
+func TestALateStatusIsRemoved(t *testing.T) {
+	spec.Covers(t, "SLK-7")
+	s := newStage(t, rig.Requester)
+	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "chat.postMessage" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	s.board.Working(t.Context(), s.run)
+	rig.Eventually(t, "the post", func() bool { return len(s.Slack.Calls("chat.postMessage")) == 1 })
+	late := s.Slack.Calls("chat.postMessage")[0].Params
+	s.board.Ended(t.Context(), s.run)
+	rig.Eventually(t, "the search for it", func() bool { return len(s.Slack.Calls("reactions.remove")) == 1 })
+	s.Slack.SetFault(nil)
+	params := slacktransport.Params{}
+	for name := range late {
+		params[name] = late.Get(name)
+	}
+	s.Must(s.Transport.Call(t.Context(), fakeslack.BotToken, "chat.postMessage", params, nil))
+	rig.Eventually(t, "its removal", func() bool { return len(s.messages()) == 1 && s.messages()[0].Deleted })
+}
+
+func TestARunGoesOnWhileItsSignsAreRemoved(t *testing.T) {
+	spec.Covers(t, "SLK-4", "SLK-28")
+	s := newStage(t, rig.Requester)
+	s.board.Working(t.Context(), s.run)
+	s.shows("Thinking…")
+	for range 6 {
+		s.steps(twoSteps)
+	}
+	s.shows("0/2 done")
+	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "reactions.remove" {
+			return &fakeslack.Fault{Status: 503}
+		}
+		return nil
+	})
+	s.board.Ended(t.Context(), s.run)
+	rig.Eventually(t, "the attempt", func() bool {
+		var steps int
+		s.Must(s.DB.QueryRow(t.Context(), "select step_updates from progress").Scan(&steps))
+		return steps == 0
+	})
+	s.Slack.SetFault(nil)
+	s.board.Working(t.Context(), s.run)
+	rig.Eventually(t, "a new status without the old checklist", func() bool {
+		all := s.messages()
+		return len(all) == 2 && !all[1].Deleted && all[1].Text == "Thinking…" && s.marked()
+	})
+	s.board.Ended(t.Context(), s.run)
+	s.isClear(2)
+}
+
+func TestNoStatusAfterTheEnd(t *testing.T) {
+	spec.Covers(t, "SLK-29")
+	s := newStage(t, rig.Requester)
+	hold := make(chan struct{})
+	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "reactions.add" {
+			return &fakeslack.Fault{Hold: hold}
+		}
+		return nil
+	})
+	s.board.Working(t.Context(), s.run)
+	rig.Eventually(t, "the reaction", func() bool { return len(s.Slack.Calls("reactions.add")) == 1 })
+	s.board.Ended(t.Context(), s.run)
+	close(hold)
+	s.isClear(0)
+}
+
+func TestAStatusWaitsAsLongAsSlackAsks(t *testing.T) {
+	spec.Covers(t, "SLK-29")
+	s := newStage(t, rig.Requester)
+	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
+		if m == "chat.postMessage" {
+			return &fakeslack.Fault{RetryAfter: 1}
+		}
+		return nil
+	})
+	s.board.Working(t.Context(), s.run)
+	rig.Eventually(t, "the refused post", func() bool { return len(s.Slack.Calls("chat.postMessage")) == 1 })
+	s.Slack.SetFault(nil)
+	s.board.Ended(t.Context(), s.run)
+	s.isClear(0)
+}
+
 func TestAStatusIsTriedAgain(t *testing.T) {
 	spec.Covers(t, "SLK-5")
 	s := newStage(t, rig.Requester)
@@ -227,7 +315,7 @@ func TestAStatusIsTriedAgain(t *testing.T) {
 	s.board.Working(t.Context(), s.run)
 	s.shows("Thinking…")
 	s.board.Ended(t.Context(), s.run)
-	s.isClear(1)
+	rig.Eventually(t, "the end of the signs", func() bool { return s.messages()[0].Deleted && !s.marked() })
 }
 
 func TestChecklist(t *testing.T) {

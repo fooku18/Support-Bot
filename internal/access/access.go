@@ -37,6 +37,11 @@ func NothingPosted(err error) bool {
 	return checked || (err != nil && !slacktransport.Unknown(err))
 }
 
+func PostRefused(err error) bool {
+	_, checked := errors.AsType[notPosted](err)
+	return !checked && slacktransport.Refused(err)
+}
+
 const (
 	memberDuringRun = 60 * time.Second
 	sourceDuringRun = 10 * time.Second

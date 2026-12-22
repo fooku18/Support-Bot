@@ -18,7 +18,7 @@ const (
 var (
 	opening   = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 	closing   = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})[ \t]*$")
-	broadcast = regexp.MustCompile(`(?i)<!(here|channel|everyone|subteam\^[A-Z0-9]+)(?:\|([^<>]*))?>`)
+	broadcast = regexp.MustCompile(`(?i)<!\s*(here|channel|everyone|group|subteam)((?:[\s|^\\][^<>]*)?)>`)
 )
 
 type Shown struct {
@@ -39,7 +39,7 @@ const (
 )
 
 func Show(markdown string) []Shown {
-	parts := split(quiet(markdown))
+	parts := split(quiet(strings.ReplaceAll(markdown, "\r\n", "\n")))
 	var forms []Shown
 	simple := make([]part, len(parts))
 	native := false
@@ -63,7 +63,7 @@ func form(parts []part) Shown {
 		if p.native != nil {
 			blocks = append(blocks, p.native)
 		} else {
-			blocks = append(blocks, Markdown(p.text))
+			blocks = append(blocks, Markdown(quiet(p.text)))
 		}
 	}
 	return Shown{Text: notification(joined(parts)), Blocks: blocks}
@@ -74,7 +74,7 @@ func joined(parts []part) string {
 	for i, p := range parts {
 		texts[i] = p.text
 	}
-	return strings.Join(texts, "\n\n")
+	return quiet(strings.Join(texts, "\n\n"))
 }
 
 func notification(text string) string {
@@ -94,14 +94,14 @@ func quiet(text string) string {
 	for {
 		next := broadcast.ReplaceAllStringFunc(text, func(token string) string {
 			m := broadcast.FindStringSubmatch(token)
-			group, isGroup := strings.CutPrefix(m[1], "subteam^")
-			switch label := strings.TrimSpace(m[2]); {
-			case !isGroup:
-				return "@" + strings.ToLower(m[1])
+			id, label, _ := strings.Cut(m[2], "|")
+			switch name, label := strings.ToLower(m[1]), strings.TrimSpace(label); {
+			case name != "subteam":
+				return "@" + name
 			case label != "":
 				return label
 			default:
-				return "the group " + group
+				return "the group " + strings.Trim(id, "^\\ ")
 			}
 		})
 		if next == text {
@@ -242,6 +242,10 @@ func Beginning(answer string) (string, bool) {
 		return cut(inside) + "\n" + reopened, true
 	case max(paragraph.at, line.at) > 0:
 		return cut(mark{at: max(paragraph.at, line.at)}), true
+	}
+	if fence != "" {
+		end := "\n" + fence
+		return head(answer, mostBeginning-size(end)) + end, true
 	}
 	return head(answer, mostBeginning), true
 }

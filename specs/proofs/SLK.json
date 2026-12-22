@@ -8,7 +8,7 @@
   "SLK-2": {
     "break": "events are handled side by side",
     "file": "internal/slackapi/socket.go",
-    "old": "events <- e",
+    "old": "events <- arrival{e, conn}",
     "new": "handling.Go(func() { s.answer(outer, conn, e) })"
   },
   "SLK-3": {
@@ -38,8 +38,8 @@
   "SLK-7": {
     "break": "a status message nobody confirmed is forgotten",
     "file": "internal/progress/board.go",
-    "old": "m.unsure = m.ts == \"\"",
-    "new": "m.unsure = false"
+    "old": "select posting and message_ts = ''",
+    "new": "select false"
   },
   "SLK-8": {
     "break": "the checklist never appears",
@@ -104,8 +104,8 @@
   "SLK-18": {
     "break": "@here reaches the channel",
     "file": "internal/render/answer.go",
-    "old": "(?i)<!(here|channel|",
-    "new": "(?i)<!(channel|"
+    "old": "(?i)<!\\s*(here|channel|",
+    "new": "(?i)<!\\s*(channel|"
   },
   "SLK-19": {
     "break": "images and videos get a preview",
@@ -128,8 +128,8 @@
   "SLK-22": {
     "break": "a rejected answer is sent again as it was",
     "file": "internal/run/deliver.go",
-    "old": "!badForm(err) {",
-    "new": "!badForm(err) || true {"
+    "old": "!access.PostRefused(err) {",
+    "new": "!access.PostRefused(err) || true {"
   },
   "SLK-23": {
     "break": "the message names a file that is not there",
@@ -166,5 +166,17 @@
     "file": "internal/progress/steps.go",
     "old": "mostUpdates  = 6",
     "new": "mostUpdates  = 7"
+  },
+  "SLK-29": {
+    "break": "a run that ended while Slack was slow still gets its status message",
+    "file": "internal/progress/board.go",
+    "old": "known, err = b.open(ctx, v, &m); known {",
+    "new": "known, err = b.open(ctx, v, &m); known && !v.working {"
+  },
+  "SLK-30": {
+    "break": "the message does not wait for the file",
+    "file": "internal/run/deliver.go",
+    "old": "for range int(fileShown / time.Second) {",
+    "new": "for range int(fileShown / time.Hour) {"
   }
 }

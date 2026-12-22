@@ -64,6 +64,8 @@ func TestChartsStandWhereTheirBlockWas(t *testing.T) {
 	many := best(strings.Join([]string{fence(chartInput), fence(`{"type":"radar"}`), fence(chartInput), fence(chartInput)}, "\n\n"))
 	same(t, many.Blocks, "["+chartBlock+","+markdown("_Chart not shown._")+","+chartBlock+","+markdown("_Chart not shown._")+"]")
 
+	same(t, best(strings.ReplaceAll("Up.\n"+fence(chartInput)+"\n"+table, "\n", "\r\n")).Blocks[1], chartBlock)
+
 	for _, text := range []string{
 		"Example:\n````markdown\n" + fence(chartInput) + "\n````\nDone.",
 		"Start.\n\n```chart\n" + chartInput,
@@ -118,6 +120,8 @@ func TestChartLimits(t *testing.T) {
 		"a pie with a zero":    {func(c *render.ChartSpec) { c.Type, c.Series[0].Values = "pie", []render.Number{1, 0} }, false},
 		"a pie of two series":  {func(c *render.ChartSpec) { c.Type, c.Series = "pie", series(2, 2) }, false},
 		"a pie of one series":  {func(c *render.ChartSpec) { c.Type = "pie" }, true},
+		"a pie of 12":          {func(c *render.ChartSpec) { c.Type, c.Categories, c.Series = "pie", names(12, "%d"), series(1, 12) }, true},
+		"a pie of 13":          {func(c *render.ChartSpec) { c.Type, c.Categories, c.Series = "pie", names(13, "%d"), series(1, 13) }, false},
 		"a line below nothing": {func(c *render.ChartSpec) { c.Type, c.Series[0].Values = "line", []render.Number{-1, 0} }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -256,14 +260,16 @@ func TestSimplerForms(t *testing.T) {
 func TestNobodyIsNotifiedAtOnce(t *testing.T) {
 	spec.Covers(t, "SLK-18")
 	for text, want := range map[string]string{
-		"<!here> look":                                             "@here look",
-		"<!channel|channel> and <!everyone>":                       "@channel and @everyone",
-		"`<!here>` in code":                                        "`@here` in code",
-		"ask <!subteam^S0123456789|@team-web>":                     "ask @team-web",
-		"ask <!subteam^S0123456789>":                               "ask the group S0123456789",
-		"<!subteam^S0123456789|<!here>>":                           "@here",
-		"<!subteam^S0123456789|<!subteam^S0123456780|x>>":          "x",
-		"<@U0123456789> at <!date^1^{time}|now> in <#C0123456789>": "<@U0123456789> at <!date^1^{time}|now> in <#C0123456789>",
+		"<!here> look":                                                "@here look",
+		"<!channel|channel> and <!everyone>":                          "@channel and @everyone",
+		"`<!here>` in code":                                           "`@here` in code",
+		"ask <!subteam^S0123456789|@team-web>":                        "ask @team-web",
+		"ask <!subteam^S0123456789>":                                  "ask the group S0123456789",
+		"<!subteam^S0123456789|<!here>>":                              "@here",
+		"<!here|here>, <!Channel |x>, <!group> and <!everyone\\|all>": "@here, @channel, @group and @everyone",
+		"<!-- here --> <!DOCTYPE html> <!hereabouts>":                 "<!-- here --> <!DOCTYPE html> <!hereabouts>",
+		"<!subteam^S0123456789|<!subteam^S0123456780|x>>":             "x",
+		"<@U0123456789> at <!date^1^{time}|now> in <#C0123456789>":    "<@U0123456789> at <!date^1^{time}|now> in <#C0123456789>",
 	} {
 		for _, shown := range render.Show(text) {
 			if shown.Text != want {
@@ -274,8 +280,19 @@ func TestNobodyIsNotifiedAtOnce(t *testing.T) {
 			}
 		}
 	}
-	if raw := fmt.Sprint(best("| A | B |\n|---|---|\n| <!here> | <!channel> |").Blocks); strings.Contains(raw, "<!") {
-		t.Fatalf("a table: %s", raw)
+	hidden := "| A | B |\n|---|---|\n| <!here> | <!channel\\|x> |\n| <!subteam^S0123456789\\|x> | |\n"
+	titled := fence(`{"type":"pie","title":"\u003c!here\u003e now","categories":["a"],"series":[{"name":"s","values":[1]}]}`)
+	for _, text := range []string{hidden, hidden + "\ntext\n\n" + hidden, titled} {
+		for _, shown := range render.Show(text) {
+			if strings.Contains(shown.Text, "<!") {
+				t.Errorf("%s becomes the text %q", text, shown.Text)
+			}
+			for _, b := range shown.Blocks {
+				if b := b.(render.Block); b["type"] == "markdown" && strings.Contains(b["text"].(string), "<!") {
+					t.Errorf("%s becomes %q", text, b["text"])
+				}
+			}
+		}
 	}
 }
 
@@ -288,7 +305,7 @@ func lines(characters int) string {
 }
 
 func TestTheBeginningOfALongAnswer(t *testing.T) {
-	spec.Covers(t, "SLK-25")
+	spec.Covers(t, "SLK-16", "SLK-25")
 	if _, long := render.Beginning(strings.Repeat("ü", 12_000)); long {
 		t.Fatal("an answer that fits was split")
 	}
@@ -308,6 +325,9 @@ func TestTheBeginningOfALongAnswer(t *testing.T) {
 		"ends before code":    {intro + "\n\n" + code, func(head string) bool { return head == intro }},
 		"closes its code": {code, func(head string) bool {
 			return strings.HasPrefix(head, "```ts\nconst a = 1;") && strings.HasSuffix(head, "\n```") && strings.Count(head, "```") == 2
+		}},
+		"closes code of one line": {"```json\n" + strings.Repeat("[1],", 5000) + "\n```", func(head string) bool {
+			return strings.HasPrefix(head, "```json\n[1],") && strings.HasSuffix(head, "\n```") && len(head) == 3000
 		}},
 		"has no line to end at": {strings.Repeat("a", 2999) + "😀" + strings.Repeat("b", 20_000), func(head string) bool {
 			return head == strings.Repeat("a", 2999)

@@ -29,6 +29,7 @@ const (
 	surelyAbsent = time.Minute
 	keepAnswer   = 6 * time.Hour
 	fileTries    = 6
+	fileShown    = 10 * time.Second
 )
 
 type posted struct {
@@ -58,8 +59,9 @@ func (e *Engine) deliver(ctx context.Context, r Run) error {
 			r.Outcome = outcomeWithheld
 			return e.close(ctx, r)
 		}
-		e.Log.Warn("answer not delivered yet", "run", r.ID, "error", err, "retry_in", wait)
-		e.Sleep(ctx, wait)
+		pause := max(wait, slacktransport.RetryAfter(err))
+		e.Log.Warn("answer not delivered yet", "run", r.ID, "error", err, "retry_in", pause)
+		e.Sleep(ctx, pause)
 		wait = min(wait*2, 5*time.Minute)
 	}
 }
@@ -83,8 +85,8 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	}
 	sent, err := e.once(ctx, "answer:"+r.ID,
 		func(ctx context.Context) (posted, error) { return e.post(ctx, r, text, file) },
-		func(ctx context.Context, started time.Time) (effect.Finding, any, error) {
-			return e.look(ctx, r, started, func(m slackapi.Message) (posted, bool) {
+		func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
+			return e.look(ctx, r, last, func(m slackapi.Message) (posted, bool) {
 				var payload struct {
 					RunID string `json:"run_id"`
 				}
@@ -105,20 +107,30 @@ func (e *Engine) attach(ctx context.Context, r Run) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = e.once(ctx, "answer-file:"+r.ID,
-		func(ctx context.Context) (posted, error) {
-			return uploaded, e.Guard.Share(ctx, r.Subject(), uploaded.File, render.AnswerFile)
-		},
-		func(ctx context.Context, started time.Time) (effect.Finding, any, error) {
-			return e.look(ctx, r, started, func(m slackapi.Message) (posted, bool) { return uploaded, m.HasFile(uploaded.File) })
-		})
+	look := func(ctx context.Context, last time.Time) (effect.Finding, any, error) {
+		return e.look(ctx, r, last, func(m slackapi.Message) (posted, bool) { return uploaded, m.HasFile(uploaded.File) })
+	}
+	_, err = e.once(ctx, "answer-file:"+r.ID, func(ctx context.Context) (posted, error) {
+		if err := e.Guard.Share(ctx, r.Subject(), uploaded.File, render.AnswerFile); err != nil {
+			return posted{}, err
+		}
+		waiting, cancel := context.WithTimeout(ctx, fileShown)
+		defer cancel()
+		for range int(fileShown / time.Second) {
+			if finding, _, _ := look(waiting, e.Now()); finding == effect.Found || waiting.Err() != nil {
+				break
+			}
+			e.Sleep(waiting, time.Second)
+		}
+		return uploaded, nil
+	}, look)
 	if err != nil {
 		return "", err
 	}
 	return uploaded.File, nil
 }
 
-func (e *Engine) once(ctx context.Context, key string, do func(ctx context.Context) (posted, error), look func(ctx context.Context, started time.Time) (effect.Finding, any, error)) (posted, error) {
+func (e *Engine) once(ctx context.Context, key string, do func(ctx context.Context) (posted, error), look func(ctx context.Context, last time.Time) (effect.Finding, any, error)) (posted, error) {
 	outcome, err := e.Effects.Once(ctx, effect.Effect{Key: key, Look: look, Do: func(ctx context.Context) (any, error) {
 		sent, err := do(ctx)
 		if access.NothingPosted(err) {
@@ -134,14 +146,6 @@ func (e *Engine) once(ctx context.Context, key string, do func(ctx context.Conte
 	}
 	var sent posted
 	return sent, json.Unmarshal(outcome.Result, &sent)
-}
-
-func badForm(err error) bool {
-	switch slacktransport.Code(err) {
-	case "invalid_attachments", "invalid_blocks", "invalid_blocks_format", "invalid_arguments", "msg_blocks_too_long":
-		return true
-	}
-	return false
 }
 
 func (e *Engine) post(ctx context.Context, r Run, text, file string) (posted, error) {
@@ -164,15 +168,15 @@ func (e *Engine) post(ctx context.Context, r Run, text, file string) (posted, er
 			m.Text += "\n\n" + footer
 		}
 		var ts string
-		if ts, err = e.Guard.Post(ctx, r.Subject(), m); !badForm(err) {
+		if ts, err = e.Guard.Post(ctx, r.Subject(), m); !access.PostRefused(err) {
 			return posted{TS: ts}, err
 		}
-		e.Log.Warn("slack rejects the form of an answer", "run", r.ID, "blocks", len(m.Blocks), "error", err)
+		e.Log.Warn("slack refuses a form of an answer", "run", r.ID, "blocks", len(m.Blocks), "error", err)
 	}
 	return posted{}, err
 }
 
-func (e *Engine) look(ctx context.Context, r Run, started time.Time, match func(m slackapi.Message) (posted, bool)) (effect.Finding, any, error) {
+func (e *Engine) look(ctx context.Context, r Run, last time.Time, match func(m slackapi.Message) (posted, bool)) (effect.Finding, any, error) {
 	slack, err := e.Guard.Slack(ctx, r.TeamID)
 	if err != nil {
 		return effect.Unknown, nil, err
@@ -186,7 +190,7 @@ func (e *Engine) look(ctx context.Context, r Run, started time.Time, match func(
 			return effect.Found, found, nil
 		}
 	}
-	if e.Now().Sub(started) > surelyAbsent {
+	if e.Now().Sub(last) > surelyAbsent {
 		return effect.Absent, nil, nil
 	}
 	return effect.Unknown, nil, nil

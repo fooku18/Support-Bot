@@ -24,6 +24,7 @@ const (
 	statusEvent = "support_agent_run_status"
 	hourglass   = "hourglass_flowing_sand"
 	betweenEdit = 3 * time.Second
+	surelyGone  = time.Minute
 )
 
 var retryWaits = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}
@@ -135,6 +136,7 @@ func (b *Board) forget(id string) (again bool) {
 type message struct {
 	ts        string
 	unsure    bool
+	doubt     time.Time
 	last      string
 	at        time.Time
 	checklist bool
@@ -149,7 +151,9 @@ func (b *Board) tend(ctx context.Context, id string) (again bool) {
 		}
 		var err error
 		if !known {
-			m, known, err = b.open(ctx, v)
+			if known, err = b.open(ctx, v, &m); known {
+				continue
+			}
 		}
 		if err == nil && v.working {
 			tries = 0
@@ -157,7 +161,7 @@ func (b *Board) tend(ctx context.Context, id string) (again bool) {
 			continue
 		}
 		if err == nil && known {
-			err = b.remove(ctx, v.run, &m)
+			known, err = false, b.remove(ctx, v.run, &m)
 		}
 		if err == nil || (!v.working && tries == len(retryWaits)) {
 			return b.forget(id)
@@ -181,31 +185,34 @@ func (b *Board) pause(ctx context.Context, v view, d time.Duration) {
 	}
 }
 
-func (b *Board) open(ctx context.Context, v view) (m message, known bool, err error) {
+func (b *Board) open(ctx context.Context, v view, m *message) (known bool, err error) {
+	*m = message{doubt: m.doubt}
 	if v.working {
 		tag, err := b.db.Exec(ctx, "insert into progress (run_id) values ($1) on conflict do nothing", v.run.ID)
 		if err != nil {
-			return m, false, err
+			return false, err
 		}
 		if err := b.guard.Mark(ctx, v.run.Subject(), hourglass, true); err != nil {
 			b.log.Warn("reaction not set", "run", v.run.ID, "error", err)
 		}
 		if tag.RowsAffected() == 1 {
-			return m, true, nil
+			return true, nil
 		}
 	}
 	var steps []Step
-	err = b.db.QueryRow(ctx, "select message_ts, steps from progress where run_id = $1", v.run.ID).Scan(&m.ts, &steps)
+	err = b.db.QueryRow(ctx, "select posting and message_ts = '', message_ts, steps from progress where run_id = $1", v.run.ID).Scan(&m.unsure, &m.ts, &steps)
 	if errors.Is(err, db.ErrNotFound) {
-		return m, false, nil
+		return false, nil
 	}
-	m.unsure = m.ts == ""
+	if m.unsure && m.doubt.IsZero() {
+		m.doubt = time.Now()
+	}
 	b.change(v.run.ID, func(v *view) {
 		if v.steps == nil {
 			v.steps = steps
 		}
 	})
-	return m, err == nil, err
+	return err == nil, err
 }
 
 func (b *Board) show(ctx context.Context, v view, m *message) time.Duration {
@@ -225,8 +232,8 @@ func (b *Board) show(ctx context.Context, v view, m *message) time.Duration {
 	if err == nil || access.IsDenied(err) || slacktransport.Refused(err) {
 		m.last, m.checklist = string(raw), v.steps != nil
 	}
-	m.at = time.Now()
-	return betweenEdit
+	m.at = time.Now().Add(slacktransport.RetryAfter(err))
+	return time.Until(m.at.Add(betweenEdit))
 }
 
 func (b *Board) put(ctx context.Context, r run.Run, m *message, content access.Message) error {
@@ -236,15 +243,20 @@ func (b *Board) put(ctx context.Context, r run.Run, m *message, content access.M
 			return err
 		}
 		if len(found) > 0 {
-			m.ts = found[0]
+			m.ts, m.doubt = found[0], time.Time{}
 		}
 	}
 	if m.ts != "" {
 		return b.guard.Update(ctx, r.Subject(), m.ts, content)
 	}
+	if _, err := b.db.Exec(ctx, "update progress set posting = true where run_id = $1", r.ID); err != nil {
+		return err
+	}
 	ts, err := b.guard.Post(ctx, r.Subject(), content)
 	if err != nil {
-		m.unsure = m.unsure || !access.NothingPosted(err)
+		if !access.NothingPosted(err) {
+			m.unsure, m.doubt = true, time.Now()
+		}
 		return err
 	}
 	m.ts = ts
@@ -276,28 +288,38 @@ func (b *Board) find(ctx context.Context, r run.Run) ([]string, error) {
 
 func (b *Board) remove(ctx context.Context, r run.Run, m *message) error {
 	var problems []error
-	try := func(err error) {
+	try := func(err error) bool {
 		if slacktransport.Refused(err) {
 			b.log.Warn("slack does not let the progress of a run be removed", "run", r.ID, "error", err)
-		} else if err != nil {
+			return true
+		}
+		if err != nil {
 			problems = append(problems, err)
 		}
+		return err == nil
 	}
-	shown := []string{m.ts}
+	left := m.ts
+	if m.ts != "" && try(b.guard.RemoveOwn(ctx, r.Subject(), m.ts)) {
+		left = ""
+	}
 	if m.unsure {
 		found, err := b.find(ctx, r)
 		try(err)
-		shown = append(shown, found...)
-	}
-	for _, ts := range shown {
-		if ts != "" {
-			try(b.guard.RemoveOwn(ctx, r.Subject(), ts))
+		for _, ts := range found {
+			if ts != m.ts {
+				m.doubt = time.Time{}
+				try(b.guard.RemoveOwn(ctx, r.Subject(), ts))
+			}
+		}
+		if time.Since(m.doubt) < surelyGone {
+			problems = append(problems, errors.New("a status message slack did not confirm may still appear"))
 		}
 	}
 	try(b.guard.Mark(ctx, r.Subject(), hourglass, false))
 	if len(problems) == 0 {
 		_, err := b.db.Exec(ctx, "delete from progress where run_id = $1", r.ID)
-		try(err)
+		return err
 	}
-	return errors.Join(problems...)
+	_, err := b.db.Exec(ctx, "update progress set posting = $2, message_ts = $3, steps = null, step_updates = 0 where run_id = $1", r.ID, m.unsure, left)
+	return errors.Join(append(problems, err)...)
 }

@@ -34,13 +34,25 @@ const (
 	waiting      = 1000
 )
 
+type arrival struct {
+	Envelope
+	conn *websocket.Conn
+}
+
 func (s *Socket) Run(ctx context.Context) {
 	var handling sync.WaitGroup
 	defer handling.Wait()
+	events := make(chan arrival, waiting)
+	defer close(events)
+	handling.Go(func() {
+		for e := range events {
+			s.answer(ctx, e.conn, e.Envelope)
+		}
+	})
 	wait := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := s.session(ctx, &handling)
+		err := s.session(ctx, events, &handling)
 		s.Connected(false)
 		if ctx.Err() != nil {
 			return
@@ -60,7 +72,7 @@ func (s *Socket) Run(ctx context.Context) {
 	}
 }
 
-func (s *Socket) session(outer context.Context, handling *sync.WaitGroup) error {
+func (s *Socket) session(outer context.Context, events chan<- arrival, handling *sync.WaitGroup) error {
 	open, cancel := context.WithTimeout(outer, 30*time.Second)
 	defer cancel()
 	var link struct{ URL string }
@@ -76,13 +88,6 @@ func (s *Socket) session(outer context.Context, handling *sync.WaitGroup) error 
 	ctx, stop := context.WithCancelCause(outer)
 	defer stop(nil)
 	go s.watch(ctx, conn, stop)
-	events := make(chan Envelope, waiting)
-	defer close(events)
-	handling.Go(func() {
-		for e := range events {
-			s.answer(outer, conn, e)
-		}
-	})
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -102,7 +107,7 @@ func (s *Socket) session(outer context.Context, handling *sync.WaitGroup) error 
 		case e.Type == "disconnect":
 			return nil
 		case e.Type == "events_api":
-			events <- e
+			events <- arrival{e, conn}
 		case e.ID != "":
 			handling.Go(func() { s.answer(outer, conn, e) })
 		}

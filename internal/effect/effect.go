@@ -40,7 +40,7 @@ const (
 type Effect struct {
 	Key  string
 	Do   func(ctx context.Context) (any, error)
-	Look func(ctx context.Context, started time.Time) (Finding, any, error)
+	Look func(ctx context.Context, last time.Time) (Finding, any, error)
 }
 
 type Store struct {
@@ -50,9 +50,9 @@ type Store struct {
 func New(d *db.DB) *Store { return &Store{d} }
 
 type row struct {
-	State     string          `db:"state"`
-	Result    json.RawMessage `db:"result"`
-	StartedAt time.Time       `db:"started_at"`
+	State   string          `db:"state"`
+	Result  json.RawMessage `db:"result"`
+	EndedAt time.Time       `db:"ended_at"`
 }
 
 func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
@@ -63,7 +63,10 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 	if tag.RowsAffected() == 1 {
 		return s.do(ctx, e)
 	}
-	known, err := db.One[row](ctx, s.db, "select state, result, started_at from effects where key = $1", e.Key)
+	if _, err := s.db.Exec(ctx, "update effects set state = 'uncertain', ended_at = now() where key = $1 and state = 'started'", e.Key); err != nil {
+		return Outcome{}, err
+	}
+	known, err := db.One[row](ctx, s.db, "select state, result, ended_at from effects where key = $1", e.Key)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -73,7 +76,7 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 	if e.Look == nil {
 		return s.settle(ctx, e.Key, Uncertain, nil)
 	}
-	finding, result, err := e.Look(ctx, known.StartedAt)
+	finding, result, err := e.Look(ctx, known.EndedAt)
 	if err != nil {
 		return Outcome{}, fmt.Errorf("look for the outcome of %s: %w", e.Key, err)
 	}
@@ -86,7 +89,7 @@ func (s *Store) Once(ctx context.Context, e Effect) (Outcome, error) {
 		}
 		return s.do(ctx, e)
 	}
-	return s.settle(ctx, e.Key, Uncertain, nil)
+	return Outcome{State: Uncertain}, nil
 }
 
 func (s *Store) do(ctx context.Context, e Effect) (Outcome, error) {

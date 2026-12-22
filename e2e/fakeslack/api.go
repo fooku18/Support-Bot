@@ -298,22 +298,44 @@ func (s *Slack) completeUpload(p url.Values) reply {
 	if c == nil {
 		return failure("channel_not_found")
 	}
-	m := &Message{Channel: c.ID, TS: s.nextTS(), ThreadTS: p.Get("thread_ts"), User: BotUser, BotID: BotID, Text: p.Get("initial_comment"), Reactions: map[string][]string{}, PostedAt: time.Now()}
+	m := &Message{Channel: c.ID, ThreadTS: p.Get("thread_ts"), User: BotUser, BotID: BotID, Text: p.Get("initial_comment"), Reactions: map[string][]string{}}
 	views := []reply{}
 	for _, ref := range files {
 		f := s.uploads[ref.ID]
 		if f == nil || f.Data == nil {
 			return failure("file_not_found")
 		}
-		s.files[f.ID] = f
 		m.Files = append(m.Files, f)
 	}
-	c.messages = append(c.messages, m)
+	if s.lateReads > 0 {
+		s.lateShares = append(s.lateShares, lateShare{c, m, s.lateReads})
+	} else {
+		s.share(c, m)
+	}
 	for _, f := range m.Files {
+		s.files[f.ID] = f
+		delete(s.uploads, f.ID)
 		views = append(views, s.fileView(f))
 	}
-	s.touched()
 	return reply{"ok": true, "files": views}
+}
+
+func (s *Slack) share(c *Channel, m *Message) {
+	m.TS, m.PostedAt = s.nextTS(), time.Now()
+	c.messages = append(c.messages, m)
+	s.touched()
+}
+
+func (s *Slack) shareLate() {
+	waiting := s.lateShares[:0]
+	for _, l := range s.lateShares {
+		if l.reads--; l.reads > 0 {
+			waiting = append(waiting, l)
+		} else {
+			s.share(l.channel, l.message)
+		}
+	}
+	s.lateShares = waiting
 }
 
 func (s *Slack) oauth(p url.Values, r *http.Request) reply {
@@ -349,6 +371,7 @@ func (s *Slack) search(p url.Values) reply {
 }
 
 func (s *Slack) replies(c *Channel, p url.Values) reply {
+	s.shareLate()
 	root := s.find(c.ID, p.Get("ts"))
 	if root == nil {
 		return failure("thread_not_found")

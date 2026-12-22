@@ -117,7 +117,7 @@ func (b block) validChart() bool {
 				return false
 			}
 		}
-		return len(b.Chart.Segments) > 0
+		return len(b.Chart.Segments) > 0 && len(b.Chart.Segments) <= 12
 	}
 	n := len(b.Chart.Axis.Categories)
 	for _, s := range b.Chart.Series {

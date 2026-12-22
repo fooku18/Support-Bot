@@ -80,6 +80,39 @@ func TestEventsAreHandledInOrder(t *testing.T) {
 	}
 }
 
+func TestEventsOfTwoConnectionsStayInOrder(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "SLK-2")
+	started, hold := make(chan struct{}, 100), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	var once sync.Once
+	var working, most atomic.Int32
+	slack := listen(t, func(_ context.Context, e slackapi.Envelope) (any, error) {
+		most.Store(max(most.Load(), working.Add(1)))
+		defer working.Add(-1)
+		started <- struct{}{}
+		once.Do(func() { <-hold })
+		return nil, nil
+	})
+	t.Cleanup(release)
+	slack.Send(fakeslack.Draft{User: person, Channel: channel, Text: "first"})
+	<-started
+	slack.Cut()
+	rig.Eventually(t, "the end of the connection", func() bool { return !slack.Connected() })
+	rig.Eventually(t, "the next connection", slack.Connected)
+	slack.Send(fakeslack.Draft{User: person, Channel: channel, Text: "second"})
+	rig.Eventually(t, "the delivery", func() bool { return slack.Delivered() == 2 })
+	time.Sleep(50 * time.Millisecond)
+	if n := len(started); n != 0 {
+		t.Fatalf("%d events of the new connection overtook one of the old", n)
+	}
+	release()
+	rig.Eventually(t, "the acknowledgements", func() bool { return slack.Unacknowledged() == 0 })
+	if most.Load() != 1 {
+		t.Fatalf("%d events were stored side by side", most.Load())
+	}
+}
+
 func TestAClickOutlivesTheConnection(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "SLK-3")

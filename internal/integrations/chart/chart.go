@@ -20,7 +20,7 @@ func Tool() tool.Tool {
 			schema.Need("type", schema.String("").OneOf(render.ChartTypes...)),
 			schema.Need("title", schema.String("").Between(1, render.LongestTitle)),
 			schema.Need("categories", schema.List("", name).Between(1, render.MostCategories)),
-			schema.Need("series", schema.List("One number per category, in order. A pie has one series of positive values.", schema.Object(
+			schema.Need("series", schema.List(fmt.Sprintf("One number per category, in order. A pie has one series of positive values and at most %d categories.", render.MostSegments), schema.Object(
 				schema.Need("name", name),
 				schema.Need("values", schema.List("", schema.Number(""))),
 			)).Between(1, render.MostSeries)),
