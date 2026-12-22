@@ -6,8 +6,6 @@ import (
 	"strings"
 	"text/template"
 	"time"
-
-	"lumi/internal/settings"
 )
 
 //go:embed prompts/*.md
@@ -16,8 +14,9 @@ var promptFiles embed.FS
 var prompts = template.Must(template.New("").Option("missingkey=error").ParseFS(promptFiles, "prompts/*.md"))
 
 type promptValues struct {
-	MaxSteps, Seconds int
-	Work              string
+	MaxSteps, Seconds  int
+	Work               string
+	Name, Instructions string
 }
 
 func fill(values promptValues, names ...string) string {
@@ -32,16 +31,19 @@ func fill(values promptValues, names ...string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func instructions(l Limits, c settings.Channel, memory, before string) []string {
+func (j *job) instructions(l Limits) []string {
 	out := []string{fill(promptValues{MaxSteps: l.Steps, Seconds: int(l.Work / time.Second), Work: "reading"},
 		"role", "decide", "investigate", "ask", "owners", "reply")}
-	for _, tier := range [][2]string{{"workspace_instructions", c.WorkspaceInstructions}, {"channel_instructions", c.Instructions}, {"channel_memory", memory}} {
+	for _, tier := range [][2]string{{"workspace_instructions", j.channel.WorkspaceInstructions}, {"channel_instructions", j.channel.Instructions}, {"channel_memory", j.memory}} {
 		if text := strings.TrimSpace(tier[1]); text != "" {
 			out = append(out, "<"+tier[0]+">\n"+text+"\n</"+tier[0]+">")
 		}
 	}
-	if before != "" {
-		out = append(out, "The previous request stopped without a final answer. Its notice in the thread: “"+before+"” This turn is read-only.")
+	if j.before != "" {
+		out = append(out, "The previous request stopped without a final answer. Its notice in the thread: “"+j.before+"” This turn is read-only.")
+	}
+	if j.InChannel() {
+		out = append(out, fill(promptValues{Name: j.OriginName, Instructions: j.Instructions}, j.Kind))
 	}
 	return out
 }

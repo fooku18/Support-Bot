@@ -39,7 +39,7 @@ func next(t *testing.T, pattern, zone, after string, count int) string {
 }
 
 func TestPatterns(t *testing.T) {
-	spec.Covers(t, "FUP-1")
+	spec.Covers(t, "FUP-1", "SCH-4")
 	const saturday = "2026-12-12T10:00:00Z"
 	for _, c := range []struct{ pattern, want string }{
 		{"* * * * *", "2026-12-12T10:01Z 2026-12-12T10:02Z"},
@@ -64,7 +64,7 @@ func TestPatterns(t *testing.T) {
 }
 
 func TestTheClockOfTheZone(t *testing.T) {
-	spec.Covers(t, "FUP-15")
+	spec.Covers(t, "FUP-15", "SCH-4")
 	for _, c := range []struct{ name, pattern, zone, after, want string }{
 		{"summer time begins", "0 9 * * *", "Europe/Berlin", "2026-03-27T09:00:00Z", "2026-03-28T08:00Z 2026-03-29T07:00Z"},
 		{"summer time ends", "0 9 * * *", "Europe/Berlin", "2026-10-24T09:00:00Z", "2026-10-25T08:00Z"},
@@ -86,7 +86,7 @@ func TestTheClockOfTheZone(t *testing.T) {
 }
 
 func TestWhatIsNoPattern(t *testing.T) {
-	spec.Covers(t, "FUP-12")
+	spec.Covers(t, "FUP-12", "SCH-14")
 	for _, c := range []struct {
 		pattern, zone string
 		want          error
@@ -122,7 +122,7 @@ func TestWhatIsNoPattern(t *testing.T) {
 }
 
 func TestTheSmallestDistance(t *testing.T) {
-	spec.Covers(t, "FUP-14")
+	spec.Covers(t, "FUP-14", "SCH-15")
 	now := at(t, "2026-12-12T10:00:00Z")
 	for _, c := range []struct {
 		pattern string

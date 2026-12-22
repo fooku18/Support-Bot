@@ -25,7 +25,10 @@ type Limits struct {
 
 var Standard = Limits{Steps: 25, Work: 300 * time.Second, Parallel: 16}
 
-const lastStepNeeds = 45 * time.Second
+const (
+	lastStepNeeds = 45 * time.Second
+	mostUnasked   = 4
+)
 
 type Compose func(ctx context.Context, r Run, channel settings.Channel) ([]llm.Block, error)
 
@@ -55,12 +58,13 @@ type Config struct {
 
 type Engine struct {
 	Config
-	store  store
-	slots  chan struct{}
-	group  *keyed.Group
-	ask    tool.Tool
-	mu     sync.Mutex
-	active map[string]*active
+	store   store
+	slots   chan struct{}
+	unasked chan struct{}
+	group   *keyed.Group
+	ask     tool.Tool
+	mu      sync.Mutex
+	active  map[string]*active
 }
 
 type active struct {
@@ -69,7 +73,7 @@ type active struct {
 }
 
 func New(ctx context.Context, c Config) *Engine {
-	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), ask: AskUser(c.Now), active: map[string]*active{}}
+	e := &Engine{Config: c, store: store{c.DB}, slots: make(chan struct{}, c.Limits.Parallel), unasked: make(chan struct{}, mostUnasked), ask: AskUser(c.Now), active: map[string]*active{}}
 	e.group = keyed.New(ctx, e.serve)
 	return e
 }
@@ -142,13 +146,28 @@ func (e *Engine) advance(ctx context.Context, r Run) error {
 	if r.State == stateAnswered || r.State == stateAsking {
 		return e.deliver(ctx, r)
 	}
+	if r.InChannel() {
+		leave, err := enter(ctx, e.unasked)
+		if err != nil {
+			return err
+		}
+		defer leave()
+	}
+	leave, err := enter(ctx, e.slots)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return e.work(ctx, r)
+}
+
+func enter(ctx context.Context, slots chan struct{}) (leave func(), err error) {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
-	case e.slots <- struct{}{}:
+		return nil, ctx.Err()
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
 	}
-	defer func() { <-e.slots }()
-	return e.work(ctx, r)
 }
 
 type job struct {

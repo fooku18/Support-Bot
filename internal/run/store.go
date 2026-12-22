@@ -14,6 +14,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/db"
 	"lumi/internal/llm"
+	"lumi/internal/settings"
 	"lumi/internal/tool"
 )
 
@@ -37,6 +38,9 @@ type Run struct {
 	Steps          int           `db:"steps"`
 	WorkedMS       int64         `db:"worked_ms"`
 	CreatedAt      time.Time     `db:"created_at"`
+	Origin         string        `db:"origin"`
+	OriginName     string        `db:"origin_name"`
+	Instructions   string        `db:"instructions"`
 	worked         time.Duration `db:"-"`
 	declined       bool          `db:"-"`
 }
@@ -58,7 +62,7 @@ const (
 	outcomeWithheld = "withheld"
 )
 
-const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, created_at`
+const runColumns = `id, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, kind, request, state, outcome, model, effort, answer, answer_ts, retry, steps, worked_ms, created_at, origin, origin_name, instructions`
 
 func (r Run) Subject() access.Subject {
 	return access.Subject{Team: r.TeamID, Channel: r.ChannelID, Thread: r.ThreadTS, User: r.UserID, Source: r.SourceTS}
@@ -69,13 +73,16 @@ type Start struct {
 	EventKey string
 	Kind     string
 	Text     string
+	Trigger  settings.Trigger
 }
 
 func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, created bool, err error) {
-	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, s.Thread); err != nil {
+	place := s.Subject
+	place.Thread = cmp.Or(s.Thread, s.EventKey)
+	if _, err := tx.Exec(ctx, "insert into conversations (team_id, channel_id, thread_ts) values ($1, $2, $3) on conflict do nothing", s.Team, s.Channel, place.Thread); err != nil {
 		return "", false, err
 	}
-	c, err := lockThread(ctx, tx, s.Subject)
+	c, err := lockThread(ctx, tx, place)
 	if err != nil {
 		return "", false, err
 	}
@@ -84,9 +91,9 @@ func Accept(ctx context.Context, tx pgx.Tx, s Start) (conversation string, creat
 	if c.Muted && !kinds[kind].Asked {
 		return conversation, false, nil
 	}
-	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
-		values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (event_key) do nothing`,
-		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text)
+	tag, err := tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request, origin, origin_name, instructions)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict (event_key) do nothing`,
+		s.EventKey, kind, conversation, s.Team, s.Channel, s.Thread, s.User, s.Source, s.Text, s.Trigger.ID, s.Trigger.Name, s.Trigger.Instructions)
 	if err != nil || tag.RowsAffected() == 0 {
 		return conversation, false, err
 	}

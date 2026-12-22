@@ -90,7 +90,7 @@ func (e *Engine) request(ctx context.Context, j *job, left time.Duration) (llm.R
 		return llm.Request{}, err
 	}
 	r := llm.Request{
-		System:   append(instructions(e.Limits, j.channel, j.memory, j.before), offered.System...),
+		System:   append(j.instructions(e.Limits), offered.System...),
 		Messages: j.messages(),
 		NoTools:  j.Steps == e.Limits.Steps-1 || left < min(lastStepNeeds, e.Limits.Work/2),
 		Effort:   j.Effort,
@@ -209,10 +209,15 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	text := llm.JoinText(last.Blocks)
-	if j.silent() {
-		if ended, err := e.store.endSilently(ctx, j.Run); ended || err != nil {
-			j.State = stateDone
+	if j.silent(last) {
+		ended, err := e.store.endSilently(ctx, j.Run)
+		if err != nil {
 			return err
+		}
+		if ended {
+			e.Log.Info("run ended silently", "run", j.ID, "trigger", j.Origin)
+			j.State = stateDone
+			return nil
 		}
 	}
 	switch {

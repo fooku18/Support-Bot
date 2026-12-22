@@ -35,6 +35,9 @@ const (
 )
 
 func (c *Composer) Compose(ctx context.Context, r run.Run, channel settings.Channel) ([]llm.Block, error) {
+	if r.InChannel() {
+		return []llm.Block{{Kind: llm.Text, Text: r.Request}}, nil
+	}
 	workspace, err := c.Settings.Workspace(ctx, r.TeamID)
 	if err != nil {
 		return nil, err

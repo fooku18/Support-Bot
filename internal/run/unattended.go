@@ -3,6 +3,7 @@ package run
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -46,7 +47,10 @@ func (r Run) ReadTo() string {
 	return r.SourceTS
 }
 
-func (j *job) silent() bool {
+func (j *job) silent(last turn) bool {
+	if j.InChannel() && last.stop == llm.StopEnd && strings.TrimSpace(llm.JoinText(last.Blocks)) == "" {
+		return true
+	}
 	return j.Unattended() && slices.ContainsFunc(j.turns, func(t turn) bool {
 		return t.Run == j.ID && slices.ContainsFunc(calls(t), func(b llm.Block) bool { return b.Name == silence })
 	})

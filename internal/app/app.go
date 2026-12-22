@@ -99,7 +99,8 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
 	tools := toolbox(store, guard, board, log)
-	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Log: log, Now: time.Now})
+	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Settings: store, Log: log, Now: time.Now})
+	store.Timed = timer.Poke
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},

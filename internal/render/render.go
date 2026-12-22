@@ -43,6 +43,11 @@ func Footer(model, effort string, stopped bool) string {
 	return "✅ Done · *" + name + "*"
 }
 
+func Triggered(kind, name, creator string) string {
+	label := map[string]string{"schedule": "⏰ Schedule", "webhook": "⚡ Webhook"}[kind]
+	return label + " *" + Escape(name) + "* · added by <@" + creator + ">"
+}
+
 var escapes = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
 func Escape(text string) string { return escapes.Replace(text) }

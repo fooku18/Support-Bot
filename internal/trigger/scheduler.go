@@ -2,6 +2,7 @@ package trigger
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"lumi/internal/access"
 	"lumi/internal/cron"
 	"lumi/internal/db"
+	"lumi/internal/settings"
 )
 
 const (
@@ -19,12 +21,13 @@ const (
 )
 
 type Scheduler struct {
-	DB    *db.DB
-	Guard *access.Guard
-	Start func(conversation string)
-	Log   *slog.Logger
-	Now   func() time.Time
-	poked chan struct{}
+	DB       *db.DB
+	Guard    *access.Guard
+	Settings *settings.Store
+	Start    func(conversation string)
+	Log      *slog.Logger
+	Now      func() time.Time
+	poked    chan struct{}
 }
 
 func New(s Scheduler) *Scheduler {
@@ -56,14 +59,14 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 func (s *Scheduler) Pass(ctx context.Context) (wait time.Duration, err error) {
 	later, err := s.followups(ctx)
-	if err != nil {
+	if err := errors.Join(err, s.schedules(ctx)); err != nil {
 		return 0, err
 	}
 	if later {
 		return LookAgain, nil
 	}
 	var next *time.Time
-	if err := s.DB.QueryRow(ctx, "select min(due_at) from followups").Scan(&next); err != nil {
+	if err := s.DB.QueryRow(ctx, "select min(at) from (select due_at as at from followups union all select next_run from triggers where enabled) as due").Scan(&next); err != nil {
 		return 0, err
 	}
 	if next == nil {

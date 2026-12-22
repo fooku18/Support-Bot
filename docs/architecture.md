@@ -199,6 +199,22 @@ message whose access counts are those of that run. A follow-up that is due waits
 while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
 the source message for a request and the start of the run for an unattended one.
 
+`triggers` belong to a channel, and `settings` owns them: `AddTrigger`,
+`EditTrigger`, `SwitchTrigger`, `DeleteTrigger` and `RunNow` hold the rules, the
+limits and the audit log for the settings page and for the tool in a thread
+alike. An `Editor` with a `Member` is a person of the channel, one without is an
+administrator. Whoever calls them has checked with `Guard.DuringRun` that the
+member is in the channel; for the tool the dispatcher has. `Store.Timed` wakes the
+scheduler after a change.
+
+The run of a trigger has no thread and no source message (`Run.InChannel`). Its
+conversation is named by its event key, it keeps the name and the instructions the
+trigger had when it started, and its answer is a new message in the channel. At
+most four of them work at a time, besides the limit for all runs.
+
+A tool that changes something only after a click compares `Answer.Pressed`: a
+typed answer has the same text, but the model could have been told to expect it.
+
 `cron` has the times. It turns each time on the wall into the moments at which
 the clock of the zone shows it: none, one or two around a change of the clock.
 

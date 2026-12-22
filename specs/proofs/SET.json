@@ -20,7 +20,7 @@
   "SET-4": {
     "break": "the model does not read the workspace's instructions",
     "file": "internal/run/prompt.go",
-    "old": "{\"workspace_instructions\", c.WorkspaceInstructions}, ",
+    "old": "{\"workspace_instructions\", j.channel.WorkspaceInstructions}, ",
     "new": ""
   },
   "SET-5": {
