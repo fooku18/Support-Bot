@@ -37,8 +37,8 @@ enforces it from [boundaries.json](boundaries.json).
 | 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models and the page reader |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `pagereader`, `egress` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models and the page reader, the proxy of the sandboxes |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `netguard`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -60,6 +60,30 @@ types and package boundaries leave no way around it.
    uses it, and `llm` never sees one from a tool. Every stored credential and
    every secret of the process is known to `redact` from the start, and it is
    removed from results, errors and the log in any form.
+
+## Addresses somebody else chose
+
+A page, a link, an MCP server or a webhook to call can name any address, also one
+inside the operator's network. Such a request goes through the client of
+`Config.Outside` in `internal/app`, never through `httpClient`. Take one client for
+each integration and keep it, because it holds the open connections.
+
+Behind it is `netguard.Dialer`. It looks a name up, checks every address it gets
+and connects to one of those, so there is no second lookup that could answer
+differently. A redirect opens a new connection and is checked like the first one.
+It returns a `netguard.Error` whose `Reason` tells a refusal from a host that does
+not answer. In a test set `Resolver` to one of `e2e/fakedns` and `Connect` to a
+function that leads public addresses to a local server.
+
+`lumi egress` uses the same dialer for the sandboxes. `internal/egress` accepts a
+connection (`gate`, the limits), asks the list (`Proxy.admit`) and then opens a
+tunnel, passes a plain HTTP request on, or hands the connection to `registry`,
+which serves the images of the private registry under its name.
+
+`TestDeveloperTools` runs every package manager it finds. The gate has Go, Git,
+curl, wget and apt; for npm, pip and Docker compile it with `go test -c
+./internal/egress` and run it in an image that has them, for Docker with
+`LUMI_TEST_DOCKER_CLIENT=1`.
 
 ## A request
 

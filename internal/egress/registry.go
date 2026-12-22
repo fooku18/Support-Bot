@@ -54,8 +54,9 @@ type registry struct {
 	log   *slog.Logger
 	conns handoff
 
-	mu     sync.Mutex
-	tokens map[string]token
+	renewing sync.Mutex
+	mu       sync.Mutex
+	tokens   map[string]token
 }
 
 type token struct {
@@ -237,19 +238,19 @@ func (r *registry) ask(from *http.Request, address, key string) (*http.Response,
 	}
 	answer, err := r.http.Do(req)
 	if err != nil {
-		return nil, refusal{why: req.URL.Hostname() + ": " + cause(err)}
+		return nil, silent(req.URL.Hostname(), err)
 	}
 	return answer, nil
 }
 
-func cause(err error) string {
+func silent(host string, err error) refusal {
 	if own := (*netguard.Error)(nil); errors.As(err, &own) {
-		return string(own.Reason)
+		return refusal{why: own.Error()}
 	}
 	if untrusted := (*tls.CertificateVerificationError)(nil); errors.As(err, &untrusted) {
-		return "its certificate is not trusted"
+		return refusal{why: host + " has a certificate the proxy does not trust", advice: "add the directory of its CA to SSL_CERT_DIR"}
 	}
-	return "no answer"
+	return refusal{why: host + " does not answer"}
 }
 
 func (r *registry) storageOf(answer *http.Response) (string, error) {
@@ -281,15 +282,17 @@ func (r *registry) renew(ctx context.Context, name, rejected, challenge string) 
 	if err != nil {
 		return "", err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if t := r.tokens[name]; t.value != rejected && time.Now().Before(t.until) {
-		return t.value, nil
+	r.renewing.Lock()
+	defer r.renewing.Unlock()
+	if newer := r.known(name); newer != "" && newer != rejected {
+		return newer, nil
 	}
 	fresh, err := r.exchange(ctx, name, service)
 	if err != nil {
 		return "", err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if len(r.tokens) >= mostTokens {
 		clear(r.tokens)
 	}
@@ -326,7 +329,7 @@ func (r *registry) exchange(ctx context.Context, name, service string) (token, e
 	req.SetBasicAuth(user, password)
 	answer, err := r.http.Do(req)
 	if err != nil {
-		return token{}, refusal{why: "token service " + r.realm.Host + ": " + cause(err)}
+		return token{}, silent(r.realm.Hostname(), err)
 	}
 	defer answer.Body.Close()
 	if answer.StatusCode != http.StatusOK {

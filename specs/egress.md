@@ -19,7 +19,7 @@ own connections with `internal/netguard`.
 - **EGR-9** Only the manifests and layers of repositories below `REGISTRY_PROXY_ALLOWED_PREFIXES` can be read, matched by whole path segments. Every other request, and every write, is refused without asking the registry.
 - **EGR-10** The login goes only to the token service in `REGISTRY_PROXY_TOKEN_REALM`, and asks for reading one repository. The token goes only to the registry. When the registry names another token service, nothing is sent and the pull fails.
 - **EGR-11** When the registry sends a download on to its storage, the proxy follows, at most three times, over HTTPS to the hosts in `REGISTRY_PROXY_REDIRECT_HOSTS` only, without login or token.
-- **EGR-12** A renewed login or certificate file counts from the next pull on, without a restart.
+- **EGR-12** A renewed certificate file counts from the next connection on, and a renewed login file from the next token on, which is at most an hour later. Neither needs a restart.
 - **EGR-13** The log warns at the start and once a day when the certificate has less than 30 days left.
 
 ## Connections of the server
@@ -28,12 +28,12 @@ own connections with `internal/netguard`.
 
 ## Failures
 - **EGR-16** A refusal names the host where developer tools show it: `403 Forbidden (egress denied example.org:443)`. The text below it says why and what an operator can do. A listed host that cannot be reached is `egress failed`, 502 or 504, so that nobody asks to allow what is allowed.
-- **EGR-17** The log has one line for each refusal, with host, port, sandbox and reason, and says what to add to which setting. It never holds a path, a query, a header or a credential.
-- **EGR-18** A wrong setting stops the start. The message names every setting that is wrong, and never repeats the content of a file.
+- **EGR-17** The log has one line for each refusal, with host, port, sandbox and reason, and says what to add to which setting. It never holds the path or query of a request, a header or a credential; of a pull it names the repository.
+- **EGR-18** A wrong setting stops the start. The message says for every wrong entry which setting it stands in and what is wrong, and never repeats the content of a file.
 - **EGR-19** When a pull fails, Docker shows the proxy's own words. An answer of the registry's or the storage's own that is no success is never passed on, because it can hold addresses and tokens.
 
 ## Limits
-- **EGR-20** One sandbox has at most 256 open connections, all together 1,024. Past that the proxy answers 503. One sandbox at its limit takes nothing from the others.
+- **EGR-20** One sandbox has at most 256 open connections, all together 1,024. Past that the proxy answers 503, and past twice as many of one sandbox it hangs up. One sandbox at its limit takes nothing from the others.
 - **EGR-21** A connection ends after 10 minutes without a byte, after 6 hours, and after 16 GiB, so that a forgotten or hostile program holds nothing for ever.
 - **EGR-22** A sandbox has 10 seconds to say where it wants to go, and the proxy tries for 10 seconds to get there.
 

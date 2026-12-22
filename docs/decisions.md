@@ -95,3 +95,28 @@ is stored. `internal/pdf` reads only the page tree, never content, and bounds
 what it unpacks. A PDF library would add text, fonts and pictures, all of it
 code that parses files from strangers. What the reader gets wrong is caught when
 the provider refuses the request (FIL-18).
+
+## D16: One proxy, for sandboxes only
+
+The TypeScript version sent every request of the bot through one of three more
+proxies. The server now connects directly. What the proxies protected is kept like
+this: a sandbox still has `lumi egress` as its only way out; an address somebody else
+chose is checked in `internal/netguard`, at the moment of the connection; a credential
+is only used for the host it was stored with. Lost: a stolen credential of the server
+could be sent to any host, where the old proxies knew only a few. An operator who
+wants that back limits the server with a NetworkPolicy or a firewall.
+
+`lumi egress` also holds the login of the private image registry, which was a proxy of
+its own. It answers for that one registry with a certificate only the sandboxes trust,
+and cannot read any other tunnel.
+
+## D17: New names for the allowed hosts
+
+`EGRESS_HOSTS` and `EGRESS_INTERNAL_HOSTS` replace `EXECUTOR_EGRESS_HOSTS` and
+`EXECUTOR_EGRESS_RUNTIME_HOSTS`, against the rule of D8, because they mean something
+else: an entry can name a port, and only a host in the second list may have a private
+address. Before, whoever controlled the DNS of a listed host could point it into the
+operator's network.
+
+`REFUSED_DESTINATIONS` replaces `MCP_DENY_CIDRS` and `MCP_MESH_ROUTED_HOSTS` and holds
+for web pages and links too. The `REGISTRY_PROXY_*` settings keep their names.

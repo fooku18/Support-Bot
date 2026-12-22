@@ -10,15 +10,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"lumi/internal/netguard"
 )
 
 type Limits struct {
-	PerSandbox, Total  int
-	Idle, Life, Header time.Duration
-	Bytes              int64
+	PerSandbox, Total int
+	Idle, Life        time.Duration
+	Header, Reach     time.Duration
+	Bytes             int64
 }
 
-var Standard = Limits{PerSandbox: 256, Total: 1024, Idle: 10 * time.Minute, Life: 6 * time.Hour, Header: 10 * time.Second, Bytes: 16 << 30}
+var Standard = Limits{PerSandbox: 256, Total: 1024, Idle: 10 * time.Minute, Life: 6 * time.Hour, Header: 10 * time.Second, Reach: netguard.Patience, Bytes: 16 << 30}
 
 type gate struct {
 	net.Listener

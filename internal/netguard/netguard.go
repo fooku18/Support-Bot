@@ -1,6 +1,7 @@
 package netguard
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -24,6 +25,7 @@ type Dialer struct {
 	Internal bool
 	Refused  Destinations
 	Ports    []uint16
+	Within   time.Duration
 	Resolver Resolver
 	Connect  func(ctx context.Context, network, address string) (net.Conn, error)
 }
@@ -52,10 +54,6 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Host + " " + string(e.Reason) }
 
-func (e *Error) Failed() bool {
-	return e.Reason == Unresolved || e.Reason == Unreachable || e.Reason == Slow
-}
-
 func (d *Dialer) Transport() *http.Transport {
 	return &http.Transport{
 		DialContext:           d.DialContext,
@@ -76,7 +74,7 @@ func (d *Dialer) DialContext(ctx context.Context, _, address string) (net.Conn, 
 	if err != nil || d.Ports != nil && !slices.Contains(d.Ports, uint16(port)) {
 		return nil, &Error{given, OtherPort}
 	}
-	within, cancel := context.WithTimeout(ctx, Patience)
+	within, cancel := context.WithTimeout(ctx, cmp.Or(d.Within, Patience))
 	defer cancel()
 	host, checked, err := d.addresses(within, given)
 	if err == nil {

@@ -2,11 +2,13 @@ package egress
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -373,8 +375,10 @@ func TestLimitsOfASandbox(t *testing.T) {
 	waiting := []*socket{from("127.0.0.2"), from("127.0.0.2"), from("127.0.0.2")}
 	b.await("the end of a connection far over the limit", func() bool {
 		last := from("127.0.0.2")
+		defer last.Close()
+		last.SetDeadline(time.Now().Add(200 * time.Millisecond))
 		_, err := last.in.ReadByte()
-		return err != nil
+		return !errors.Is(err, os.ErrDeadlineExceeded)
 	})
 	for _, s := range waiting {
 		s.Close()
@@ -457,11 +461,11 @@ func TestConnectionsThatNeverEnd(t *testing.T) {
 func TestSlowSandboxesAndSlowHosts(t *testing.T) {
 	t.Parallel()
 	spec.Covers(t, "EGR-22")
-	if Standard.Header != 10*time.Second {
+	if Standard.Header != 10*time.Second || Standard.Reach != 10*time.Second {
 		t.Errorf("the limits are %+v", Standard)
 	}
 	i := files(t)
-	b := start(i, hosts("files.example.com"), func(l *Limits) { l.Header = 300 * time.Millisecond })
+	b := start(i, hosts("files.example.com"), func(l *Limits) { l.Header, l.Reach = 300*time.Millisecond, time.Second })
 	slow := b.dial()
 	begin := time.Now()
 	go func() {
@@ -480,7 +484,7 @@ func TestSlowSandboxesAndSlowHosts(t *testing.T) {
 	begin = time.Now()
 	s := b.dial().send("CONNECT files.example.com:443 HTTP/1.1\r\n\r\n")
 	status, body := s.answer()
-	if took := time.Since(begin); took > 14*time.Second || status != "504 Gateway Timeout (egress failed files.example.com:443)" || !strings.HasSuffix(body, "the host does not answer in time\n") {
+	if took := time.Since(begin); took < time.Second || took > 3*time.Second || status != "504 Gateway Timeout (egress failed files.example.com:443)" || !strings.HasSuffix(body, "the host does not answer in time\n") {
 		t.Errorf("after %s: %s %q", took, status, body)
 	}
 }

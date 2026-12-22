@@ -39,6 +39,7 @@ type connection struct{}
 func (p *Proxy) Serve(ctx context.Context, listener net.Listener) error {
 	p.plain = map[bool]http.RoundTripper{}
 	for internal, dialer := range map[bool]*netguard.Dialer{false: p.public, true: p.internal} {
+		dialer.Within = p.limits.Reach
 		transport := dialer.Transport()
 		transport.DisableCompression = true
 		p.plain[internal] = transport
@@ -227,14 +228,16 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, t target) {
 }
 
 func explain(t target, err error) refusal {
-	own, guarded := refusal{}, (*netguard.Error)(nil)
-	switch {
-	case errors.As(err, &own):
+	if own := (refusal{}); errors.As(err, &own) {
 		return own
-	case !errors.As(err, &guarded):
-		return refusal{status: http.StatusBadGateway, why: "the host is unreachable"}
 	}
-	switch guarded.Reason {
+	reason := netguard.Unreachable
+	if guarded := (*netguard.Error)(nil); errors.As(err, &guarded) {
+		reason = guarded.Reason
+	} else if late, ok := err.(net.Error); ok && late.Timeout() {
+		reason = netguard.Slow
+	}
+	switch reason {
 	case netguard.Private:
 		return refusal{http.StatusForbidden, "the host resolves to a private address", fmt.Sprintf("add %s to %s if the host is your own", t, internalHosts)}
 	case netguard.Unresolved:

@@ -1,0 +1,134 @@
+{
+  "EGR-1": {
+    "break": "a listed host is allowed on every port",
+    "file": "internal/egress/proxy.go",
+    "old": "if _, listed := p.config.hosts[t]; listed || p.pulls(r, t) {",
+    "new": "if listed := p.portsOf(host) != \"\"; listed || p.pulls(r, t) {"
+  },
+  "EGR-2": {
+    "break": "the end of one direction of a tunnel ends the other",
+    "file": "internal/egress/proxy.go",
+    "old": "\tcloseWrite(to)\n",
+    "new": "\tto.Close()\n"
+  },
+  "EGR-3": {
+    "break": "a number passes as a host name",
+    "file": "internal/netguard/address.go",
+    "old": " && !number.MatchString(host)",
+    "new": ""
+  },
+  "EGR-4": {
+    "break": "a name is looked up although the list refuses it",
+    "file": "internal/egress/proxy.go",
+    "old": "\tadvice := fmt.Sprintf(",
+    "new": "\tp.public.Resolver.LookupNetIP(r.Context(), \"ip\", host)\n\tadvice := fmt.Sprintf("
+  },
+  "EGR-5": {
+    "break": "only the first address of a host is checked",
+    "file": "internal/netguard/netguard.go",
+    "old": "for _, a := range found {",
+    "new": "for _, a := range found[:1] {"
+  },
+  "EGR-6": {
+    "break": "an internal host may point to loopback and cloud metadata",
+    "file": "internal/netguard/netguard.go",
+    "old": "case kind == forbidden:",
+    "new": "case kind == forbidden && !d.Internal:"
+  },
+  "EGR-7": {
+    "break": "only the first request of a connection is checked",
+    "file": "internal/egress/proxy.go",
+    "old": "\tif err != nil {\n\t\tp.refuse(w, r, t, err)\n\t\treturn\n\t}\n\tif r.Method != http.MethodConnect {",
+    "new": "\tif err != nil && r.Context().Value(connection{}).(*conn).received.Load() == 0 {\n\t\tp.refuse(w, r, t, err)\n\t\treturn\n\t}\n\tif r.Method != http.MethodConnect {"
+  },
+  "EGR-8": {
+    "break": "the proxy asks the registry without its token",
+    "file": "internal/egress/registry.go",
+    "old": "answer, err = r.ask(req, \"https://\"+r.host+req.RequestURI, key)",
+    "new": "answer, err = r.ask(req, \"https://\"+r.host+req.RequestURI, \"\")"
+  },
+  "EGR-9": {
+    "break": "a prefix also matches the beginning of a longer name",
+    "file": "internal/egress/registry.go",
+    "old": "strings.HasPrefix(p.image+\"/\", allowed+\"/\")",
+    "new": "strings.HasPrefix(p.image, allowed)"
+  },
+  "EGR-10": {
+    "break": "it does not matter which token service the registry names",
+    "file": "internal/egress/registry.go",
+    "old": "if realm.String() != r.realm.String() {",
+    "new": "if realm.String() != r.realm.String() && false {"
+  },
+  "EGR-11": {
+    "break": "a download is followed to any host",
+    "file": "internal/egress/registry.go",
+    "old": "if !r.storage[host] {",
+    "new": "if !r.storage[host] && false {"
+  },
+  "EGR-12": {
+    "break": "the login file is read only once",
+    "file": "internal/egress/files.go",
+    "old": "func (r *registry) readLogin() (user, password string, err error) {\n\traw, err := os.ReadFile(r.login)\n",
+    "new": "var kept []byte\n\nfunc (r *registry) readLogin() (user, password string, err error) {\n\tif kept == nil {\n\t\tkept, err = os.ReadFile(r.login)\n\t}\n\traw := kept\n"
+  },
+  "EGR-13": {
+    "break": "the warning comes three days before the end",
+    "file": "internal/egress/registry.go",
+    "old": "renewWarning = 30 * 24 * time.Hour",
+    "new": "renewWarning = 3 * 24 * time.Hour"
+  },
+  "EGR-14": {
+    "break": "the server connects to private addresses somebody else chose",
+    "file": "internal/netguard/netguard.go",
+    "old": "return &Dialer{Refused: refused,",
+    "new": "return &Dialer{Internal: true, Refused: refused,"
+  },
+  "EGR-15": {
+    "break": "a host the operator refuses is reached",
+    "file": "internal/netguard/netguard.go",
+    "old": "if d.Refused.host(host) {",
+    "new": "if d.Refused.host(host) && false {"
+  },
+  "EGR-16": {
+    "break": "a host that cannot be reached is reported as denied",
+    "file": "internal/egress/proxy.go",
+    "old": "if no.status >= http.StatusInternalServerError {",
+    "new": "if no.status > 599 {"
+  },
+  "EGR-17": {
+    "break": "the log does not say how to allow a host",
+    "file": "internal/egress/proxy.go",
+    "old": "\"reason\", no.why, \"advice\", no.advice)",
+    "new": "\"reason\", no.why, \"advice\", \"\")"
+  },
+  "EGR-18": {
+    "break": "a wrong entry is skipped without a word",
+    "file": "internal/egress/config.go",
+    "old": "problems = append(problems, fmt.Errorf(\"%s: %s %w\", setting, shown(entry, i), err))",
+    "new": "_ = shown(entry, i)"
+  },
+  "EGR-19": {
+    "break": "the registry's own error text reaches the sandbox",
+    "file": "internal/egress/registry.go",
+    "old": "\t\tp.refuse(http.StatusBadGateway, \"UNAVAILABLE\", \"the registry answered with an error\", \"\")",
+    "new": "\t\tp.w.WriteHeader(http.StatusBadGateway)\n\t\tio.Copy(p.w, answer.Body)"
+  },
+  "EGR-20": {
+    "break": "one sandbox may hold as many connections as all together",
+    "file": "internal/egress/conn.go",
+    "old": "case g.held[c.sandbox] >= g.limits.PerSandbox:",
+    "new": "case g.held[c.sandbox] >= g.limits.Total:"
+  },
+  "EGR-21": {
+    "break": "an idle connection stays open for hours",
+    "file": "internal/egress/conn.go",
+    "old": "func() { c.end(\"idle\") }",
+    "new": "func() {}"
+  },
+  "EGR-22": {
+    "break": "a sandbox may take for ever to say where it wants to go",
+    "file": "internal/egress/proxy.go",
+    "old": "ReadHeaderTimeout: p.limits.Header, ",
+    "new": ""
+  }
+}

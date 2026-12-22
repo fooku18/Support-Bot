@@ -3,11 +3,13 @@ package app
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
 
 	"lumi/internal/llm"
+	"lumi/internal/netguard"
 	"lumi/internal/pagereader"
 	"lumi/internal/redact"
 )
@@ -23,6 +25,8 @@ type Config struct {
 	ReaderURL     string
 	ReaderKey     string
 	Listen        string
+	Internal      string
+	refused       netguard.Destinations
 }
 
 type variable struct {
@@ -55,6 +59,7 @@ func (c *Config) variables() []variable {
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
+		{name: "REFUSED_DESTINATIONS", into: &c.Internal},
 	}
 }
 
@@ -82,7 +87,16 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
+	refused, err := netguard.ParseDestinations(c.Internal)
+	if err != nil {
+		problems = append(problems, fmt.Errorf("REFUSED_DESTINATIONS: %w", err))
+	}
+	c.refused = refused
 	return c, errors.Join(problems...)
+}
+
+func (c Config) Outside() *http.Client {
+	return &http.Client{Transport: netguard.Outside(c.refused).Transport()}
 }
 
 func FromEnvironment() (Config, error) {

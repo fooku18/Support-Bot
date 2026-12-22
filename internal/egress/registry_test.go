@@ -70,7 +70,9 @@ func newRegistry(t *testing.T) *privateRegistry {
 	g.site(storageAt+":443", g.record(func(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(g.layer))
 	}))
-	g.site(strangerAt+":443", g.record(echo))
+	for _, address := range []string{strangerAt + ":443", storageAt + ":80", storageAt + ":8443"} {
+		g.site(address, g.record(echo))
+	}
 	return g
 }
 
@@ -463,9 +465,9 @@ func TestTroubleOfTheRegistry(t *testing.T) {
 	d.sawNoSecret()
 	g.set(func() {
 		g.manifest = func(w http.ResponseWriter, r *http.Request) bool {
-			w.Header().Set("Content-Length", "1000")
 			io.WriteString(w, "half")
-			return true
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
 		}
 	})
 	req, _ := http.NewRequest("GET", "https://"+images+"/v2/base/manifests/1", nil)
@@ -476,6 +478,27 @@ func TestTroubleOfTheRegistry(t *testing.T) {
 	}
 	if err == nil {
 		t.Error("half an answer looks whole")
+	}
+}
+
+func TestARegistryThatCannotBeReached(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "EGR-19")
+	for want, change := range map[string]func(*bench){
+		images + " is unreachable":                             func(b *bench) { delete(b.at, registryAt+":443") },
+		gitlab + " is unreachable":                             func(b *bench) { delete(b.at, tokensAt+":443") },
+		images + " has a certificate the proxy does not trust": func(b *bench) { b.proxy.config.registry.http.Transport.(*http.Transport).TLSClientConfig = nil },
+	} {
+		g := newRegistry(t)
+		env := g.env()
+		b := start(g.internet, env)
+		d := b.docker(env)
+		d.ask("GET", "/v2/")
+		change(b)
+		answer, body := d.ask("GET", "/v2/base/manifests/1")
+		if answer.StatusCode != 502 || !strings.Contains(body, "the registry proxy could not reach the registry ("+want+")") {
+			t.Errorf("%s: %s %s", want, answer.Status, body)
+		}
 	}
 }
 
