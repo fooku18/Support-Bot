@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flattenMessageContent } from '../../agent/src/contracts/slack-message-content.js';
 import {
   addressedElsewhere,
+  createModelNewThreadDecider,
   createModelReplyDecider,
   createNewThreadDecider,
   createReplyDecider,
@@ -472,5 +473,28 @@ describe('model reply decider', () => {
     });
     expect(ask).not.toHaveBeenCalled();
     expect(earlier).not.toHaveBeenCalled();
+  });
+});
+
+describe('model decider for new threads', () => {
+  const channel = { teamId: 'T1', channelId: 'C1' };
+
+  it('sends readable text and the number of files, and nothing for an empty message', async () => {
+    expect(createModelNewThreadDecider({}, async () => ({}))).toBeNull();
+    const ask = vi.fn(async () => ({ verdict: 'reply' }));
+    const decide = createModelNewThreadDecider({ THREAD_REPLY_MODEL: 'sonnet' }, ask)!;
+    await expect(decide('<@U2|ana> see <https://example.com|this>', 0, channel)).resolves.toEqual({
+      reply: true,
+      reason: 'decider',
+    });
+    await decide('y'.repeat(3000), 0, channel);
+    await decide('', 2, channel);
+    expect(ask.mock.calls).toEqual([
+      ['@ana see this', channel],
+      ['y'.repeat(2000), channel],
+      ['Attached files: 2', channel],
+    ]);
+    await expect(decide(' ', 0, channel)).resolves.toEqual({ reply: false, reason: 'empty' });
+    expect(ask).toHaveBeenCalledTimes(3);
   });
 });

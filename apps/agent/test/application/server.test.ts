@@ -10,7 +10,7 @@ afterEach(async () => {
 
 async function serve(
   thread: () => Promise<unknown>,
-  decideReply?: (thread: string) => Promise<'reply' | 'silent'>,
+  decideReply?: Parameters<typeof startNativeAgentServer>[0]['decideReply'],
 ) {
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -377,18 +377,23 @@ it('cuts preemptable runs before it waits for an open presentation', async () =>
 });
 
 it('answers a reply decision with the verdict for the given thread', async () => {
-  const threads: string[] = [];
+  const threads: unknown[] = [];
   const { decide } = await serve(
     async () => ({}),
-    async (thread) => {
-      threads.push(thread);
+    async (...asked) => {
+      threads.push(asked);
       return 'silent';
     },
   );
   const response = await decide({ thread: '[Writer] thanks' });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ verdict: 'silent' });
-  expect(threads).toEqual(['[Writer] thanks']);
+  const newIn = { teamId: 'T1', channelId: 'C1' };
+  await decide({ thread: 'checkout is down', newIn });
+  expect(threads).toEqual([
+    ['[Writer] thanks', undefined],
+    ['checkout is down', newIn],
+  ]);
   expect((await decide({ thread: '' })).status).toBe(400);
   expect((await decide({ thread: 'x', model: 'other' })).status).toBe(400);
 });

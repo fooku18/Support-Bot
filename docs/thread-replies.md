@@ -79,7 +79,9 @@ refused or failed new thread stays silent; the adapter logs
 configured, such a message starts a run unless the decider answers that it
 needs none, which it should for status updates on alerts (acknowledged,
 closed, note or responder added), announcements, greetings and thanks;
-see below. Off by
+see below. With `THREAD_REPLY_MODEL` set, a chat model decides people's
+messages instead, and a failed decision starts nothing
+([below](#a-chat-model-for-peoples-messages)). Off by
 default; configure it on the
 **Settings** tab of the channel page in the admin UI, with [`!config`](channel-commands.md#configure)
 or the channel API (`PUT …/channels/<id>/replies` with `newThreads`).
@@ -110,7 +112,7 @@ model never swallows the requester's instructions; a message of anyone else
 stays silent, and a mention still starts a run. The adapter logs
 `thread reply decider unavailable; requester reply accepted|automatic reply skipped`.
 With `THREAD_REPLY_MODEL` set, a failed decision leaves the requester's
-message unanswered too ([below](#a-chat-model-for-thread-replies)).
+message unanswered too ([below](#a-chat-model-for-peoples-messages)).
 
 The decider is any model that serves a classification API (`POST /v1/classify`),
 such as a self-hosted classifier. Configure it on the
@@ -160,14 +162,14 @@ the decision, its probability and a failure code (`http_<status>`,
 ends with `channel=… message_ts=… thread_ts=…`. In Compose, the egress
 proxy admits the decider's host on port 443 from the frontend network; recreate both `adapter` and `egress` after a change.
 
-### A chat model for thread replies
+### A chat model for people's messages
 
 A classifier with one question cannot tell a request to the bot from the
 next turn of a conversation between people. Set `THREAD_REPLY_MODEL` on the
 agent and on the adapter to the key of a catalogue model on the `anthropic`
-route, and that model decides unmentioned thread replies instead. New
-threads keep the classification API, and without the variable nothing
-changes.
+route, and that model decides unmentioned thread replies and people's new
+top-level messages instead. New messages of trusted bot senders keep the
+classification API, and without the variable nothing changes.
 
 The adapter reads the thread as the answering run reads it and sends the
 agent the last 8 messages before the new one (500 characters each) and the
@@ -187,3 +189,13 @@ verdict. A mention still starts a run. The adapter logs
 `reply decision failed reason=…`. If only the adapter has the variable,
 every decision fails this way. The test stack's stub mode turns the
 variable off, because the scripted model gives no verdict.
+
+For a person's new top-level message in a channel that answers every new
+thread, the model gets the message (2,000 characters, with forwarded content
+and the number of attached files) and the channel's name and
+**Instructions**. The instructions count: a line such as "a posted merge
+request is a review request" or "do not answer announcements" decides which
+messages start a run. In an alert channel, people's messages without a
+mention are taken as notes between colleagues unless the instructions say
+otherwise. A failed decision starts nothing
+(`new thread decider unavailable; new thread skipped`).

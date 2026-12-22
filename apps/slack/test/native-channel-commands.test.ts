@@ -3507,12 +3507,14 @@ describe('thread replies decided by the agent model', () => {
     responses.set('/v1/classify', () =>
       Response.json({ answers: { reply: { type: 'choice', choice: 'reply', probabilities: {} } } }),
     );
+    responses.set('/agents/decide-reply', () => Response.json({ verdict: 'reply' }));
     await send('<@U2> is this fine?', { type: 'message' });
     await send('<!subteam^S1|@team> deploy is done', { type: 'message' });
-    expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
+    expect(calls.filter((c) => c.path === '/agents/decide-reply')).toEqual([]);
     expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
     await send('checkout is down, cc <@U2>', { type: 'message' });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
     (fixtures.installation as Installation).identity.trustedBotSenders.push({
       teamId: 'T1',
       botId: 'BINCIDENT',
@@ -3524,5 +3526,43 @@ describe('thread replies decided by the agent model', () => {
       subtype: 'bot_message',
     });
     expect(calls.filter((c) => c.path === '/agents/start')).toHaveLength(2);
+    expect(calls.filter((c) => c.path === '/v1/classify')).toHaveLength(1);
+    expect(calls.filter((c) => c.path === '/agents/decide-reply')).toHaveLength(1);
+  });
+
+  it("follows the agent's verdict on a person's new top-level message and stays silent when it fails", async () => {
+    const { send, calls, responses } = await setup(env);
+    fixtures.newThreads = true;
+    const lines: string[] = [];
+    for (const level of ['log', 'warn'] as const)
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) =>
+        lines.push(args.map(String).join(' ')),
+      );
+    responses.set('/agents/decide-reply', () => Response.json({ verdict: 'silent' }));
+    await send('will mute this for 4 hours', { type: 'message' });
+    await send('', {
+      type: 'message',
+      subtype: 'file_share',
+      files: [{ id: 'F1', name: 'image.png', mimetype: 'image/png', size: 10 }],
+    });
+    responses.set('/agents/decide-reply', () =>
+      Response.json({ error: 'reply_decider_unavailable' }, { status: 503 }),
+    );
+    await send('checkout is down', { type: 'message' });
+    expect(calls.filter((c) => c.path === '/agents/start')).toEqual([]);
+    expect(lines).toEqual([
+      expect.stringContaining('new thread skipped reason=decider channel=C1'),
+      expect.stringContaining('new thread skipped reason=decider channel=C1'),
+      expect.stringContaining('new thread decider unavailable; new thread skipped'),
+    ]);
+    expect(calls.filter((c) => c.path === '/agents/decide-reply').map((c) => c.body)).toEqual([
+      {
+        thread: 'will mute this for 4 hours',
+        newIn: { teamId: 'T1', channelId: 'C1' },
+      },
+      { thread: 'Attached files: 1', newIn: { teamId: 'T1', channelId: 'C1' } },
+      { thread: 'checkout is down', newIn: { teamId: 'T1', channelId: 'C1' } },
+    ]);
+    expect(calls.filter((c) => c.path === '/v1/classify')).toEqual([]);
   });
 });

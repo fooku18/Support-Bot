@@ -280,6 +280,32 @@ export function createModelReplyDecider(
   };
 }
 
+export function createModelNewThreadDecider(
+  env: NodeJS.ProcessEnv,
+  ask: (message: string, channel: { teamId: string; channelId: string }) => Promise<unknown>,
+) {
+  if (!env.THREAD_REPLY_MODEL?.trim()) return null;
+  return async (
+    text: string,
+    files: number,
+    channel: { teamId: string; channelId: string },
+  ): Promise<ReplyDecision> => {
+    const message = [
+      head(linkLabels(readable(text)), MAX_TEXT),
+      ...(files ? [`Attached files: ${files}`] : []),
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (!message) return { reply: false, reason: 'empty' };
+    try {
+      const answer = (await ask(message, channel)) as { verdict?: unknown } | null;
+      return { reply: answer?.verdict === 'reply', reason: 'decider' };
+    } catch {
+      return { reply: false, reason: 'decider_unavailable', failure: 'agent' };
+    }
+  };
+}
+
 /** Fails open: a new thread starts unless the model answers `silent`, also after a failed retry. */
 export function createNewThreadDecider(env: NodeJS.ProcessEnv): NewThreadDecider | null {
   const ask = createDeciderClient(env);
