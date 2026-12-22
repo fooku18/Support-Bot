@@ -1,0 +1,21 @@
+{
+  "name": "stub-late-correction-is-named-in-the-answer",
+  "model": "stub",
+  "steps": [
+    {
+      "prompt": "STUB_HOLD 20\nSTUB_REPLY held CORR-0",
+      "wait": false,
+      "working": true
+    },
+    {
+      "prompt": "STUB_REPLY steered CORR-7",
+      "steer": true,
+      "contains": ["held CORR-0", "arrived after I finished"],
+      "excludes": ["steered CORR-7"]
+    }
+  ],
+  "isolation": {
+    "prompt": "STUB_RECALL CORR-\\d+",
+    "contains": ["STUB_NONE"]
+  }
+}

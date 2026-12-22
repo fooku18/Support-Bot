@@ -1,0 +1,46 @@
+{
+  "name": "stub-thread-mute-unmute-and-restart",
+  "model": "stub",
+  "steps": [
+    {
+      "prompt": "STUB_REPLY marker violet-harbor-417",
+      "contains": ["marker violet-harbor-417"]
+    },
+    {
+      "prompt": "!mute",
+      "command": true,
+      "contains": ["Muted in this thread by", "!unmute"]
+    },
+    {
+      "prompt": "STUB_REPLY muted thread must stay silent",
+      "mention": false,
+      "refused": true,
+      "settleSeconds": 20,
+      "excludes": ["muted thread must stay silent"]
+    },
+    {
+      "prompt": "STUB_REPLY back after mute",
+      "contains": ["back after mute"]
+    },
+    {
+      "prompt": "STUB_REPLY unmuted follow-up",
+      "mention": false,
+      "contains": ["unmuted follow-up"]
+    },
+    {
+      "prompt": "!restart",
+      "command": true,
+      "contains": ["Restarted by", "fresh conversation"]
+    },
+    {
+      "prompt": "STUB_REPLY after restart",
+      "contains": ["after restart"],
+      "excludes": ["starts a fresh model conversation"]
+    }
+  ],
+  "isolation": {
+    "prompt": "STUB_RECALL violet-harbor-\\d+",
+    "contains": ["STUB_NONE"],
+    "excludes": ["violet-harbor-417"]
+  }
+}

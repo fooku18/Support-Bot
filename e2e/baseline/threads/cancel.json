@@ -1,0 +1,358 @@
+[
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955405.592159",
+  "ThreadTS": "",
+  "User": "U0E2EP0009",
+  "BotID": "",
+  "Text": "\u003c@U0E2EBOT01\u003e STUB_HOLD 60\nSTUB_REPLY held answer must not be delivered",
+  "Blocks": null,
+  "Attachments": null,
+  "Metadata": null,
+  "Files": null,
+  "Reactions": {
+   "hourglass_flowing_sand": []
+  },
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   ""
+  ],
+  "PostedAt": "2026-12-22T17:03:25.5921595+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955405.663066",
+  "ThreadTS": "1797955405.592159",
+  "User": "U0E2EP0009",
+  "BotID": "",
+  "Text": "\u003c@U0E2EBOT01\u003e cancel",
+  "Blocks": null,
+  "Attachments": null,
+  "Metadata": null,
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   ""
+  ],
+  "PostedAt": "2026-12-22T17:03:25.6630667+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955405.674274",
+  "ThreadTS": "1797955405.592159",
+  "User": "U0E2EBOT01",
+  "BotID": "B0E2EBOT01",
+  "Text": "Thinking…",
+  "Blocks": [
+   {
+    "type": "context",
+    "elements": [
+     {
+      "type": "mrkdwn",
+      "text": "_Thinking…_",
+      "verbatim": true
+     }
+    ]
+   }
+  ],
+  "Attachments": null,
+  "Metadata": {
+   "event_type": "support_agent_run_status",
+   "event_payload": {
+    "runId": "8cff877a-c001-4f32-b221-f72b66c6af52"
+   }
+  },
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": true,
+  "Versions": [
+   "[{\"type\":\"context\",\"elements\":[{\"type\":\"mrkdwn\",\"text\":\"_Thinking…_\",\"verbatim\":true}]}]"
+  ],
+  "PostedAt": "2026-12-22T17:03:25.6742746+01:00",
+  "DeletedAt": "2026-12-22T17:03:25.7521654+01:00"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955405.750016",
+  "ThreadTS": "1797955405.592159",
+  "User": "U0E2EBOT01",
+  "BotID": "B0E2EBOT01",
+  "Text": "Stopped.",
+  "Blocks": [
+   {
+    "type": "markdown",
+    "text": "Stopped."
+   }
+  ],
+  "Attachments": null,
+  "Metadata": {
+   "event_type": "support_agent_delivery",
+   "event_payload": {
+    "operation_id": "68404c89-1629-a1eb-cf88-33dbb4302a11",
+    "revision": 1,
+    "answer": true
+   }
+  },
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   "[{\"type\":\"markdown\",\"text\":\"Stopped.\"}]"
+  ],
+  "PostedAt": "2026-12-22T17:03:25.7500168+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955405.750545",
+  "ThreadTS": "1797955405.592159",
+  "User": "U0E2EP0009",
+  "BotID": "",
+  "Text": "\u003c@U0E2EBOT01\u003e STUB_REPLY served after cancel",
+  "Blocks": null,
+  "Attachments": null,
+  "Metadata": null,
+  "Files": null,
+  "Reactions": {
+   "hourglass_flowing_sand": []
+  },
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   ""
+  ],
+  "PostedAt": "2026-12-22T17:03:25.7505453+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955405.845748",
+  "ThreadTS": "1797955405.592159",
+  "User": "U0E2EBOT01",
+  "BotID": "B0E2EBOT01",
+  "Text": "Thinking…",
+  "Blocks": [
+   {
+    "type": "context",
+    "elements": [
+     {
+      "type": "mrkdwn",
+      "text": "_Thinking…_",
+      "verbatim": true
+     }
+    ]
+   }
+  ],
+  "Attachments": null,
+  "Metadata": {
+   "event_type": "support_agent_run_status",
+   "event_payload": {
+    "runId": "f42f66d0-5147-412f-abaf-18561add480f"
+   }
+  },
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": true,
+  "Versions": [
+   "[{\"type\":\"context\",\"elements\":[{\"type\":\"mrkdwn\",\"text\":\"_Thinking…_\",\"verbatim\":true}]}]"
+  ],
+  "PostedAt": "2026-12-22T17:03:25.8457484+01:00",
+  "DeletedAt": "2026-12-22T17:03:26.0041242+01:00"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955406.002015",
+  "ThreadTS": "1797955405.592159",
+  "User": "U0E2EBOT01",
+  "BotID": "B0E2EBOT01",
+  "Text": "served after cancel",
+  "Blocks": [
+   {
+    "type": "markdown",
+    "text": "served after cancel"
+   },
+   {
+    "type": "context",
+    "elements": [
+     {
+      "type": "mrkdwn",
+      "text": "✅ Done · *sonnet*"
+     }
+    ]
+   },
+   {
+    "type": "actions",
+    "block_id": "answer_feedback",
+    "elements": [
+     {
+      "type": "button",
+      "action_id": "answer_feedback:up",
+      "text": {
+       "type": "plain_text",
+       "text": "Helpful"
+      },
+      "value": "f42f66d0-5147-412f-abaf-18561add480f"
+     },
+     {
+      "type": "button",
+      "action_id": "answer_feedback:down",
+      "text": {
+       "type": "plain_text",
+       "text": "Not helpful"
+      },
+      "value": "f42f66d0-5147-412f-abaf-18561add480f"
+     }
+    ]
+   }
+  ],
+  "Attachments": null,
+  "Metadata": {
+   "event_type": "support_agent_delivery",
+   "event_payload": {
+    "operation_id": "d91a125e-a3e8-4e52-9293-4ec9ecb97c89",
+    "revision": 1,
+    "answer": true
+   }
+  },
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   "[{\"type\":\"markdown\",\"text\":\"served after cancel\"},{\"type\":\"context\",\"elements\":[{\"type\":\"mrkdwn\",\"text\":\"✅ Done · *sonnet*\"}]},{\"type\":\"actions\",\"block_id\":\"answer_feedback\",\"elements\":[{\"type\":\"button\",\"action_id\":\"answer_feedback:up\",\"text\":{\"type\":\"plain_text\",\"text\":\"Helpful\"},\"value\":\"f42f66d0-5147-412f-abaf-18561add480f\"},{\"type\":\"button\",\"action_id\":\"answer_feedback:down\",\"text\":{\"type\":\"plain_text\",\"text\":\"Not helpful\"},\"value\":\"f42f66d0-5147-412f-abaf-18561add480f\"}]}]"
+  ],
+  "PostedAt": "2026-12-22T17:03:26.002015+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955406.022775",
+  "ThreadTS": "",
+  "User": "U0E2EP0009",
+  "BotID": "",
+  "Text": "\u003c@U0E2EBOT01\u003e STUB_RECALL served after cancel",
+  "Blocks": null,
+  "Attachments": null,
+  "Metadata": null,
+  "Files": null,
+  "Reactions": {
+   "hourglass_flowing_sand": []
+  },
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   ""
+  ],
+  "PostedAt": "2026-12-22T17:03:26.022775+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955406.107480",
+  "ThreadTS": "1797955406.022775",
+  "User": "U0E2EBOT01",
+  "BotID": "B0E2EBOT01",
+  "Text": "Thinking…",
+  "Blocks": [
+   {
+    "type": "context",
+    "elements": [
+     {
+      "type": "mrkdwn",
+      "text": "_Thinking…_",
+      "verbatim": true
+     }
+    ]
+   }
+  ],
+  "Attachments": null,
+  "Metadata": {
+   "event_type": "support_agent_run_status",
+   "event_payload": {
+    "runId": "4ac6c23a-66ec-4849-a992-095268f2e44e"
+   }
+  },
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": true,
+  "Versions": [
+   "[{\"type\":\"context\",\"elements\":[{\"type\":\"mrkdwn\",\"text\":\"_Thinking…_\",\"verbatim\":true}]}]"
+  ],
+  "PostedAt": "2026-12-22T17:03:26.1074808+01:00",
+  "DeletedAt": "2026-12-22T17:03:26.2461718+01:00"
+ },
+ {
+  "Channel": "C0E2EC0009",
+  "TS": "1797955406.244454",
+  "ThreadTS": "1797955406.022775",
+  "User": "U0E2EBOT01",
+  "BotID": "B0E2EBOT01",
+  "Text": "STUB_NONE",
+  "Blocks": [
+   {
+    "type": "markdown",
+    "text": "STUB_NONE"
+   },
+   {
+    "type": "context",
+    "elements": [
+     {
+      "type": "mrkdwn",
+      "text": "✅ Done · *sonnet*"
+     }
+    ]
+   },
+   {
+    "type": "actions",
+    "block_id": "answer_feedback",
+    "elements": [
+     {
+      "type": "button",
+      "action_id": "answer_feedback:up",
+      "text": {
+       "type": "plain_text",
+       "text": "Helpful"
+      },
+      "value": "4ac6c23a-66ec-4849-a992-095268f2e44e"
+     },
+     {
+      "type": "button",
+      "action_id": "answer_feedback:down",
+      "text": {
+       "type": "plain_text",
+       "text": "Not helpful"
+      },
+      "value": "4ac6c23a-66ec-4849-a992-095268f2e44e"
+     }
+    ]
+   }
+  ],
+  "Attachments": null,
+  "Metadata": {
+   "event_type": "support_agent_delivery",
+   "event_payload": {
+    "operation_id": "35b28b2b-802f-41ff-aeda-c826cc220770",
+    "revision": 1,
+    "answer": true
+   }
+  },
+  "Files": null,
+  "Reactions": {},
+  "Edited": false,
+  "Deleted": false,
+  "Versions": [
+   "[{\"type\":\"markdown\",\"text\":\"STUB_NONE\"},{\"type\":\"context\",\"elements\":[{\"type\":\"mrkdwn\",\"text\":\"✅ Done · *sonnet*\"}]},{\"type\":\"actions\",\"block_id\":\"answer_feedback\",\"elements\":[{\"type\":\"button\",\"action_id\":\"answer_feedback:up\",\"text\":{\"type\":\"plain_text\",\"text\":\"Helpful\"},\"value\":\"4ac6c23a-66ec-4849-a992-095268f2e44e\"},{\"type\":\"button\",\"action_id\":\"answer_feedback:down\",\"text\":{\"type\":\"plain_text\",\"text\":\"Not helpful\"},\"value\":\"4ac6c23a-66ec-4849-a992-095268f2e44e\"}]}]"
+  ],
+  "PostedAt": "2026-12-22T17:03:26.2444545+01:00",
+  "DeletedAt": "0001-01-01T00:00:00Z"
+ }
+]
