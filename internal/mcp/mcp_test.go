@@ -3,6 +3,9 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -78,6 +81,54 @@ func TestToolsAndAnswersInBothForms(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAServerAsksInTheMiddleOfAStream(t *testing.T) {
+	spec.Covers(t, "DDG-9")
+	fake := fakemcp.New(token)
+	fake.Stream = true
+	server := client(fakehost.New(t, fake))
+	ctx, cancel := context.WithTimeout(t.Context(), patience.For(5*time.Second))
+	defer cancel()
+	if _, err := server.Call(ctx, "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	fake.Asks = true
+	if result, err := server.Call(ctx, "a", nil); err != nil || result.Text != "a answered" {
+		t.Errorf("got %+v, %v", result, err)
+	}
+	replies := fake.Replies()
+	slices.Sort(replies)
+	if want := []string{`{"error":{"code":-32601,"message":"Method not found"},"id":"2","jsonrpc":"2.0"}`, `{"id":"1","jsonrpc":"2.0","result":{}}`}; !slices.Equal(replies, want) {
+		t.Errorf("the server reads %q", replies)
+	}
+}
+
+type endless struct{ context.Context }
+
+func (e endless) Read(p []byte) (int, error) {
+	select {
+	case <-e.Done():
+		return 0, e.Err()
+	case <-time.After(time.Second):
+		return copy(p, ": still here\n\n"), nil
+	}
+}
+
+func (e endless) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(endless{r.Context()})}, nil
+}
+
+func TestAStreamWithoutEndIsLeft(t *testing.T) {
+	spec.Covers(t, "DDG-21")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		start := time.Now()
+		if _, err := client(&http.Client{Transport: endless{}}).Call(ctx, "a", nil); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Minute {
+			t.Errorf("got %v after %s", err, time.Since(start))
+		}
+	})
 }
 
 func TestAnEndedSessionIsOpenedAgain(t *testing.T) {
@@ -181,6 +232,53 @@ func TestWhatCannotBeReadIsAnError(t *testing.T) {
 	}
 }
 
+func TestAnAnswerWithoutAResultIsNoEmptyResult(t *testing.T) {
+	spec.Covers(t, "DDG-20")
+	fake := fakemcp.New(token)
+	server := client(fakehost.New(t, fake))
+	for _, odd := range []any{map[string]any{}, map[string]any{"content": nil}, map[string]any{"resultType": "input_required", "inputRequests": map[string]any{}}} {
+		fake.Answer = func(fakemcp.Call) fakemcp.Answer { return fakemcp.Answer{Result: odd} }
+		_, err := server.Call(t.Context(), "a", nil)
+		says(t, err, "Datadog gave an answer that cannot be read: it has no content")
+	}
+	fake.Answer = func(fakemcp.Call) fakemcp.Answer { return fakemcp.Answer{Result: map[string]any{"content": []any{}}} }
+	if result, err := server.Call(t.Context(), "a", nil); err != nil || result.Text != "" {
+		t.Errorf("an empty result: %+v, %v", result, err)
+	}
+}
+
+func TestAListOfToolsIsBounded(t *testing.T) {
+	spec.Covers(t, "DDG-16")
+	fake := fakemcp.New(token)
+	fake.Page = 2000
+	server := client(fakehost.New(t, fake))
+	many := make([]fakemcp.Tool, 1001)
+	for i := range many {
+		many[i] = fakemcp.Tool{Name: fmt.Sprintf("get_%d", i), InputSchema: object}
+	}
+	fake.SetTools(many[:1000]...)
+	if tools, err := server.Tools(t.Context()); err != nil || len(tools) != 1000 {
+		t.Fatalf("%d tools, %v", len(tools), err)
+	}
+	for name, c := range map[string]struct {
+		tools []fakemcp.Tool
+		page  int
+	}{
+		"too many":  {many, 2000},
+		"too large": {[]fakemcp.Tool{{Name: "a", Description: strings.Repeat("x", 3_000_000), InputSchema: object}, {Name: "b", Description: strings.Repeat("x", 3_000_000), InputSchema: object}, {Name: "c", InputSchema: object}}, 1},
+		"too slow":  {many[:21], 1},
+	} {
+		fake.SetTools(c.tools...)
+		fake.Page = c.page
+		before := len(fake.Seen())
+		_, err := server.Tools(t.Context())
+		says(t, err, "Datadog lists more than 1000 tools, 20 pages or 4 MB of them")
+		if n, most := len(fake.Seen())-before, map[string]int{"too many": 1, "too large": 2, "too slow": 20}[name]; n != most {
+			t.Errorf("%s: %d requests", name, n)
+		}
+	}
+}
+
 func TestOnlyKnownVersionsAreSpoken(t *testing.T) {
 	spec.Covers(t, "DDG-19")
 	for version, want := range map[string]string{
@@ -199,5 +297,41 @@ func TestOnlyKnownVersionsAreSpoken(t *testing.T) {
 		if made := len(fake.Calls()); made != 1 && want == "" || made > 0 && want != "" {
 			t.Errorf("%s: %d calls", version, made)
 		}
+	}
+	const unknown = "Datadog speaks a version of MCP the bot does not know: "
+	for _, c := range []struct {
+		refusal fakemcp.Answer
+		want    string
+	}{
+		{fakemcp.Answer{Status: 400, Code: -32022, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{"2026-07-28", "2027-01-01"}, "requested": "2025-06-18"}}, unknown + `"2026-07-28, 2027-01-01"`},
+		{fakemcp.Answer{Status: 400, Code: -32020, Message: "Header mismatch: Mcp-Method is missing. This server speaks 2026-07-28."}, unknown + `"Header mismatch: Mcp-Method is missing. This server speaks 2026-07-28."`},
+		{fakemcp.Answer{Status: 404, Code: -32601, Message: "Method not found"}, unknown + `"Method not found"`},
+		{fakemcp.Answer{Status: 200, Code: -32602, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{"2024-10-07"}}}, unknown + `"2024-10-07"`},
+	} {
+		fake := fakemcp.New(token)
+		server := client(fakehost.New(t, fake))
+		fake.Refuse(c.refusal)
+		_, err := server.Call(t.Context(), "a", nil)
+		says(t, err, c.want+"; the bot speaks 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05")
+		if len(fake.Seen()) != 1 {
+			t.Errorf("%+v: %q", c.refusal, fake.Seen())
+		}
+	}
+	fake := fakemcp.New(token)
+	server := client(fakehost.New(t, fake))
+	for _, c := range []struct {
+		refusal fakemcp.Answer
+		want    string
+	}{
+		{fakemcp.Answer{Code: -32602, Message: "no such operator", Data: map[string]any{"supported": []string{"and", "or"}}}, "Datadog refused the call: no such operator"},
+		{fakemcp.Answer{Status: 400, Code: -32022, Message: "Unsupported protocol version", Data: map[string]any{"supported": []string{"2026-07-28"}}}, unknown + `"2026-07-28"; the bot speaks 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05`},
+	} {
+		fake.Answer = func(fakemcp.Call) fakemcp.Answer { return c.refusal }
+		_, err := server.Call(t.Context(), "a", nil)
+		says(t, err, c.want)
+	}
+	fake.Answer = func(fakemcp.Call) fakemcp.Answer { return fakemcp.Text("ok") }
+	if _, err := server.Call(t.Context(), "a", nil); err != nil || fake.Opened() != 2 {
+		t.Errorf("after the server changed its version: %v, %d sessions", err, fake.Opened())
 	}
 }

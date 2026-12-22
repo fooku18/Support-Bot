@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +21,12 @@ const (
 	preferred = "2025-06-18"
 	mostPages = 20
 	mostTools = 1000
+	mostSaid  = 4_000
+	mostNamed = 300
+
+	unknownMethod  = -32601
+	headerMismatch = -32020
+	unknownVersion = -32022
 )
 
 var ErrVersion = errors.New("a version of MCP the bot does not know")
@@ -39,9 +47,10 @@ type Server struct {
 type session struct{ id, version string }
 
 type Error struct {
-	Service string `json:"-"`
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Service string          `json:"-"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
 }
 
 func (e *Error) Error() string { return e.Service + " refused the call: " + e.Message }
@@ -62,7 +71,7 @@ type Result struct {
 
 func (s *Server) Tools(ctx context.Context) ([]Tool, error) {
 	var all []Tool
-	cursor := ""
+	cursor, size := "", 0
 	for range mostPages {
 		var page struct {
 			Tools      []json.RawMessage `json:"tools"`
@@ -76,16 +85,20 @@ func (s *Server) Tools(ctx context.Context) ([]Tool, error) {
 			return nil, err
 		}
 		for _, raw := range page.Tools {
+			size += len(raw)
 			var t Tool
 			if json.Unmarshal(raw, &t) == nil && t.Name != "" {
 				all = append(all, t)
 			}
 		}
-		if cursor = page.NextCursor; cursor == "" && len(all) <= mostTools {
+		if len(all) > mostTools || size > mostBytes {
+			break
+		}
+		if cursor = page.NextCursor; cursor == "" {
 			return all, nil
 		}
 	}
-	return nil, fmt.Errorf("%s lists more than %d tools or %d pages of them", s.Name, mostTools, mostPages)
+	return nil, fmt.Errorf("%s lists more than %d tools, %d pages or %d MB of them", s.Name, mostTools, mostPages, mostBytes/1_000_000)
 }
 
 func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessage) (Result, error) {
@@ -102,6 +115,9 @@ func (s *Server) Call(ctx context.Context, name string, arguments json.RawMessag
 	}
 	if err := s.request(ctx, "tools/call", map[string]any{"name": name, "arguments": arguments}, &answer); err != nil {
 		return Result{}, err
+	}
+	if answer.Content == nil && answer.StructuredContent == nil {
+		return Result{}, s.unreadable(errEmpty)
 	}
 	var parts []string
 	for _, c := range answer.Content {
@@ -125,7 +141,7 @@ func (s *Server) request(ctx context.Context, method string, params, into any) e
 		}
 		_, err = s.send(ctx, at, method, params, into)
 		status := rest.Status(err)
-		if status != 0 && status != http.StatusTooManyRequests {
+		if status != 0 && status != http.StatusTooManyRequests || errors.Is(err, ErrVersion) {
 			s.forget(at)
 		}
 		ended := at.id != "" && (status == http.StatusNotFound || status == http.StatusBadRequest)
@@ -162,7 +178,7 @@ func (s *Server) open(ctx context.Context) (*session, error) {
 		return nil, err
 	}
 	if !slices.Contains(spoken, answer.ProtocolVersion) {
-		return nil, fmt.Errorf("%s speaks %w: %.20q; the bot speaks %s", s.Name, ErrVersion, answer.ProtocolVersion, strings.Join(spoken, ", "))
+		return nil, s.foreign(answer.ProtocolVersion)
 	}
 	at = &session{id: header.Get("Mcp-Session-Id"), version: answer.ProtocolVersion}
 	if _, err := s.send(ctx, at, "notifications/initialized", nil, nil); err != nil {
@@ -229,18 +245,62 @@ func (s *Server) post(ctx context.Context, at *session, body []byte, id int64) (
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, nil, rest.Failure(s.Name, res)
+		return nil, nil, s.refusal(res, at)
 	}
 	if id == 0 {
 		return res.Header, nil, nil
 	}
-	result, err := answer(res, id)
-	return res.Header, result, s.explain(ctx, err)
+	result, err := answer(res, id, func(asked message) { s.reply(ctx, at, asked) })
+	return res.Header, result, s.explain(ctx, at, err)
 }
 
-func (s *Server) explain(ctx context.Context, err error) error {
+func (s *Server) reply(ctx context.Context, at *session, asked message) {
+	reply := map[string]any{"jsonrpc": "2.0", "id": asked.ID}
+	if asked.Method == "ping" {
+		reply["result"] = struct{}{}
+	} else {
+		reply["error"] = map[string]any{"code": unknownMethod, "message": "Method not found"}
+	}
+	body, _ := json.Marshal(reply)
+	s.post(ctx, at, body, 0)
+}
+
+func (s *Server) refusal(res *http.Response, at *session) error {
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, mostBytes))
+	var m message
+	if json.Unmarshal(raw, &m) == nil && m.Error != nil {
+		if named := m.Error.versions(at); named != "" {
+			return s.foreign(named)
+		}
+	}
+	res.Body = io.NopCloser(bytes.NewReader(raw))
+	return rest.Failure(s.Name, res)
+}
+
+func (e *Error) versions(at *session) string {
+	newer, greeting := e.Code == headerMismatch || e.Code == unknownVersion, at.version == ""
+	var data struct {
+		Supported []string `json:"supported"`
+	}
+	if (newer || greeting) && json.Unmarshal(e.Data, &data) == nil && len(data.Supported) > 0 {
+		return strings.Join(data.Supported, ", ")
+	}
+	if newer || greeting && e.Code == unknownMethod {
+		return cmp.Or(e.Message, "it names none")
+	}
+	return ""
+}
+
+func (s *Server) foreign(named string) error {
+	return fmt.Errorf("%s speaks %w: %q; the bot speaks %s", s.Name, ErrVersion, rest.Short(named, mostNamed), strings.Join(spoken, ", "))
+}
+
+func (s *Server) explain(ctx context.Context, at *session, err error) error {
 	if refused, ok := errors.AsType[*Error](err); ok {
-		refused.Service = s.Name
+		if named := refused.versions(at); named != "" {
+			return s.foreign(named)
+		}
+		refused.Service, refused.Message = s.Name, rest.Short(refused.Message, mostSaid)
 		return refused
 	}
 	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {

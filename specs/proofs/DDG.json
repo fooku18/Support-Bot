@@ -30,16 +30,16 @@
     "new": "scores[t.Name]++"
   },
   "DDG-6": {
-    "break": "tools that change something are offered",
+    "break": "a tool that Datadog marks as one that changes something is offered",
     "file": "internal/integrations/datadog/tools.go",
-    "old": "|| changes.MatchString(t.Name) && !marked",
-    "new": "|| changes.MatchString(t.Name) && !marked && false"
+    "old": "\t\treturn *marked\n",
+    "new": "\t\treturn *marked || !changes.MatchString(t.Name)\n"
   },
   "DDG-7": {
     "break": "a denied tool is offered",
     "file": "internal/integrations/datadog/tools.go",
-    "old": "return slices.Contains(s.denied, t.Name) ||",
-    "new": "return"
+    "old": "for _, name := range s.denied {\n\t\tleft[name] = true",
+    "new": "for _, name := range s.denied {\n\t\tleft[name] = false"
   },
   "DDG-8": {
     "break": "the first list of tools is kept until a restart",
@@ -108,9 +108,21 @@
     "new": "if !at.IsZero() && time.Since(at) < fresh && false {"
   },
   "DDG-19": {
-    "break": "an unknown version of the protocol is accepted",
+    "break": "a server that refuses the greeting because it speaks a newer version counts as an outage",
     "file": "internal/mcp/mcp.go",
-    "old": "if !slices.Contains(spoken, answer.ProtocolVersion) {",
-    "new": "if !slices.Contains(spoken, answer.ProtocolVersion) && false {"
+    "old": "if newer || greeting && e.Code == unknownMethod {",
+    "new": "if newer {"
+  },
+  "DDG-20": {
+    "break": "an answer without content passes for an empty result",
+    "file": "internal/mcp/mcp.go",
+    "old": "if answer.Content == nil && answer.StructuredContent == nil {",
+    "new": "if answer.Content == nil && answer.StructuredContent == nil && answer.IsError {"
+  },
+  "DDG-21": {
+    "break": "a stream is read for as long as it lasts",
+    "file": "internal/mcp/mcp.go",
+    "old": "http.NewRequestWithContext(ctx, http.MethodPost, s.URL",
+    "new": "http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodPost, s.URL"
   }
 }

@@ -25,7 +25,8 @@ const (
 )
 
 var (
-	changes  = regexp.MustCompile(`(?i)^(?:create|update|upsert|delete|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute)_`)
+	changes = regexp.MustCompile(`(?i)^(?:(?:create|update|upsert|delete|edit|manage|sync|publish|clone|start|conclude|cancel|trigger|steer|enable|disable|mitigate|execute|` +
+		`add|append|assign|attach|configure|detach|link|move|mute|override|recover|remove|reorder|replace|send|unblock|unlink|unpublish|upgrade)[_-]|ddsql_upsert_)`)
 	noWord   = regexp.MustCompile(`[^a-z0-9]+`)
 	requires = regexp.MustCompile(`(?i)requires (?:all|and|or|at least one) of:?\s*\[([a-z0-9_, ]{1,400})\]`)
 	writes   = regexp.MustCompile(`(?:^|_)write$`)
@@ -46,14 +47,32 @@ func (s *service) refresh(ctx context.Context) ([]mcp.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	reads := slices.DeleteFunc(all, func(t mcp.Tool) bool {
-		marked := t.Annotations.ReadOnlyHint != nil && *t.Annotations.ReadOnlyHint
-		return slices.Contains(s.denied, t.Name) || changes.MatchString(t.Name) && !marked
-	})
+	left := map[string]bool{}
+	for _, name := range s.denied {
+		left[name] = true
+	}
+	for _, t := range all {
+		if !onlyReads(t) {
+			left[t.Name] = true
+		}
+	}
+	reads := []mcp.Tool{}
+	for _, t := range all {
+		if !left[t.Name] {
+			reads, left[t.Name] = append(reads, t), true
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reads = reads
 	return reads, nil
+}
+
+func onlyReads(t mcp.Tool) bool {
+	if marked := t.Annotations.ReadOnlyHint; marked != nil {
+		return *marked
+	}
+	return !changes.MatchString(t.Name)
 }
 
 func (s *service) known(ctx context.Context) ([]mcp.Tool, error) {
@@ -193,5 +212,5 @@ func permissions(refusal string) string {
 	if slices.ContainsFunc(names, writes.MatchString) {
 		return " Datadog requires a write permission for this call; the bot is read-only by design."
 	}
-	return fmt.Sprintf(" Missing Datadog permission(s) on the token: %s (the token needs these read scopes in addition to mcp_read; see docs/datadog.md).", strings.Join(names, ", "))
+	return fmt.Sprintf(" Missing Datadog permission(s) on the token: %s (the token needs these read scopes in addition to mcp_read; see docs/operations.md).", strings.Join(names, ", "))
 }

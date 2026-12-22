@@ -15,6 +15,7 @@ const mostBytes = 4_000_000
 var (
 	errOdd   = errors.New("it is no message of MCP")
 	errShort = errors.New("it ended too early")
+	errEmpty = errors.New("it has no content")
 )
 
 type message struct {
@@ -24,10 +25,10 @@ type message struct {
 	Error  *Error          `json:"error"`
 }
 
-func answer(res *http.Response, id int64) (json.RawMessage, error) {
+func answer(res *http.Response, id int64, reply func(message)) (json.RawMessage, error) {
 	body := http.MaxBytesReader(nil, res.Body, mostBytes)
 	if kind, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type")); kind == "text/event-stream" {
-		return fromStream(body, id)
+		return fromStream(body, id, reply)
 	}
 	raw, err := io.ReadAll(body)
 	if err != nil {
@@ -47,7 +48,7 @@ func (m message) outcome() (json.RawMessage, error) {
 	return m.Result, nil
 }
 
-func fromStream(body io.Reader, id int64) (json.RawMessage, error) {
+func fromStream(body io.Reader, id int64, reply func(message)) (json.RawMessage, error) {
 	own, _ := json.Marshal(id)
 	lines := bufio.NewReader(body)
 	var data []byte
@@ -59,8 +60,11 @@ func fromStream(body io.Reader, id int64) (json.RawMessage, error) {
 		}
 		if len(line) == 0 || err != nil {
 			var m message
-			if json.Unmarshal(data, &m) == nil && m.Method == "" && (bytes.Equal(m.ID, own) || m.Error != nil) {
+			switch read := json.Unmarshal(data, &m) == nil; {
+			case read && m.Method == "" && (bytes.Equal(m.ID, own) || m.Error != nil):
 				return m.outcome()
+			case read && m.Method != "" && m.ID != nil:
+				reply(m)
 			}
 			data = nil
 		}

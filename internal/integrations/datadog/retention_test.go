@@ -101,6 +101,7 @@ func TestAQueryThatCannotBeJudgedRuns(t *testing.T) {
 		"no list":         "you may not list the indexes",
 		"an odd entry":    `[{"name":"audit","num_retention_days":3},{"name":"main"}]`,
 		"no index at all": `[]`,
+		"an odd time":     `[{"name":"main","num_retention_days":213504}]`,
 	} {
 		s, _ := logsOf(t, list)
 		if got := s.ask("datadog_call", call{logs.Name, old}); got.Text != "0 logs" {

@@ -21,6 +21,7 @@ const (
 	readAfterError = 10 * time.Minute
 	longestLook    = 15 * time.Second
 	mostNamed      = 12
+	mostDays       = 10_000
 )
 
 var (
@@ -71,7 +72,7 @@ func readIndexes(text string) []index {
 	if json.Unmarshal([]byte(text), &all) != nil {
 		return nil
 	}
-	if slices.ContainsFunc(all, func(i index) bool { return i.Name == "" || i.Days < 1 }) {
+	if slices.ContainsFunc(all, func(i index) bool { return i.Name == "" || i.Days < 1 || i.Days > mostDays }) {
 		return nil
 	}
 	return all

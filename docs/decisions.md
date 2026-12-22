@@ -99,14 +99,17 @@ the provider refuses the request (FIL-18).
 ## D12: Our own client for MCP, with the handshake
 
 A tool needs little of MCP: list the tools of one address, call one, read the
-answer as JSON or as an event stream. That is 300 lines on the standard library.
+answer as JSON or as an event stream. That is 400 lines on the standard library.
 They keep the credential at that address, bound every answer and explain errors
 like every other service.
 
 The client asks for version 2025-06-18, the newest one in which a stream ends
 with the answer: from 2025-11-25 a server may close it early and expect the client
-to come back for the rest. Version 2026-07-28 drops the handshake and sessions. A
-server that speaks nothing older is refused with a message that says so; the
-specification lets servers speak both. Supporting it means `_meta` in every
-request and the headers `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`, and belongs
-into `internal/mcp` once a server needs it.
+to come back for the rest. Version 2026-07-28 drops the handshake and sessions. The
+[specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+lets servers speak both: such a server answers our handshake and serves us as
+before, whatever it prefers. One that speaks only the new version refuses the
+handshake with status 400 or 404 and one of the codes -32020, -32022 and -32601;
+the client turns them into a message that names both sides' versions. Supporting it
+means `_meta` in every request and the headers `Mcp-Method`, `Mcp-Name` and
+`Mcp-Param-*`, and belongs into `internal/mcp` once a server needs it.

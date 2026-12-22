@@ -13,7 +13,11 @@ import (
 	"lumi/internal/tool"
 )
 
-const internalError = -32603
+const (
+	internalError = -32603
+	ownErrorsFrom = -32099
+	ownErrorsTo   = -32000
+)
 
 var fields = []settings.Field{
 	{Name: "site", Label: "Site", Must: "a commercial Datadog site such as datadoghq.eu or us3.datadoghq.com", Like: `^(?:[a-z]{2}[0-9]{1,2}\.)?datadoghq\.(?:com|eu)$`, Lower: true},
@@ -85,7 +89,9 @@ func refusal(err error) error {
 	case http.StatusBadRequest:
 		return tool.Refused("%v", err)
 	}
-	if no, ok := errors.AsType[*mcp.Error](err); ok && no.Code != internalError || errors.Is(err, mcp.ErrVersion) {
+	no, ok := errors.AsType[*mcp.Error](err)
+	trouble := ok && (no.Code == internalError || no.Code >= ownErrorsFrom && no.Code <= ownErrorsTo)
+	if ok && !trouble || errors.Is(err, mcp.ErrVersion) {
 		return tool.Refused("%v", err)
 	}
 	return err

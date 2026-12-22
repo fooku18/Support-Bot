@@ -131,6 +131,7 @@ func TestTheCheckSaysWhatToDo(t *testing.T) {
 		{tools: []fakemcp.Tool{logs}},
 		{refusal: fakemcp.Answer{Status: 429, Wait: "60"}, silent: true},
 		{refusal: fakemcp.Answer{Status: 200, Code: -32603, Message: "internal error"}, silent: true},
+		{refusal: fakemcp.Answer{Status: 200, Code: -32000, Message: "rate limit exceeded"}, silent: true},
 	} {
 		fake.Refuse(c.refusal)
 		fake.SetTools(c.tools...)
@@ -143,6 +144,11 @@ func TestTheCheckSaysWhatToDo(t *testing.T) {
 	fake.Version = "2026-07-28"
 	if problem := s.Check().Problem; !strings.HasPrefix(problem, `Datadog speaks a version of MCP the bot does not know: "2026-07-28"`) {
 		t.Errorf("another version shows %q", problem)
+	}
+	s, fake = connect(t, nil, logs)
+	fake.Refuse(fakemcp.Answer{Status: 404, Code: -32601, Message: "Method not found: initialize. Supported versions: 2026-07-28"})
+	if problem := s.Check().Problem; !strings.HasPrefix(problem, `Datadog speaks a version of MCP the bot does not know: "Method not found: initialize. Supported versions: 2026-07-28"`) {
+		t.Errorf("a server without a greeting shows %q", problem)
 	}
 }
 
@@ -222,11 +228,17 @@ func TestOnlyReadsAreFoundAndCalled(t *testing.T) {
 		fakemcp.Tool{Name: "create_datadog_monitor", InputSchema: object},
 		fakemcp.Tool{Name: "execute_code", InputSchema: object, Annotations: map[string]any{"readOnlyHint": false}},
 		fakemcp.Tool{Name: "start_datadog_query_preview", InputSchema: object, Annotations: readOnly},
+		fakemcp.Tool{Name: "refresh_code", InputSchema: object, Annotations: map[string]any{"readOnlyHint": false}},
+		fakemcp.Tool{Name: "add_comment_to_datadog_case", InputSchema: object},
+		fakemcp.Tool{Name: "ddsql_upsert_saved_code", InputSchema: object},
+		fakemcp.Tool{Name: "delete-datadog-code", InputSchema: object},
+		fakemcp.Tool{Name: "get_code", InputSchema: object}, fakemcp.Tool{Name: "get_code", InputSchema: object},
+		fakemcp.Tool{Name: "edit_code", InputSchema: object, Annotations: readOnly}, fakemcp.Tool{Name: "edit_code", InputSchema: object},
 	)
-	if got := found(t, s, "datadog execute code"); !slices.Equal(got, []string{logs.Name, "start_datadog_query_preview"}) {
+	if got := found(t, s, "datadog execute code"); !slices.Equal(got, []string{"get_code", logs.Name, "start_datadog_query_preview"}) {
 		t.Errorf("found %q", got)
 	}
-	for _, name := range []string{"create_datadog_monitor", "execute_code", events.Name} {
+	for _, name := range []string{"create_datadog_monitor", "execute_code", "refresh_code", "add_comment_to_datadog_case", "ddsql_upsert_saved_code", "delete-datadog-code", "edit_code", events.Name} {
 		want := "Unknown Datadog tool: " + name + ". Search for available names."
 		if got := s.ask("datadog_describe_tools", search{Names: []string{name}}); got.Text != want || !got.Error {
 			t.Errorf("described %+v", got)
@@ -275,7 +287,8 @@ func TestDatadogsReasonReachesTheModel(t *testing.T) {
 		{fakemcp.Failed(`invalid query syntax near "("`), `invalid query syntax near "("`},
 		{fakemcp.Answer{Code: -32602, Message: "from is not allowed to be later than to"}, "Datadog refused the call: from is not allowed to be later than to"},
 		{fakemcp.Answer{Message: "tool not available: this Tool requires all of [logs_read_data, logs_read_index_data]"},
-			"Datadog refused the call: tool not available: this Tool requires all of [logs_read_data, logs_read_index_data] Missing Datadog permission(s) on the token: logs_read_data, logs_read_index_data (the token needs these read scopes in addition to mcp_read; see docs/datadog.md)."},
+			"Datadog refused the call: tool not available: this Tool requires all of [logs_read_data, logs_read_index_data] Missing Datadog permission(s) on the token: logs_read_data, logs_read_index_data (the token needs these read scopes in addition to mcp_read; see docs/operations.md)."},
+		{fakemcp.Answer{Code: -32602, Message: strings.Repeat("x", 5_000)}, "Datadog refused the call: " + strings.Repeat("x", 3_999) + "…"},
 		{fakemcp.Failed("requires AND of: [dashboards_read dashboards_write]"),
 			"requires AND of: [dashboards_read dashboards_write] Datadog requires a write permission for this call; the bot is read-only by design."},
 	} {

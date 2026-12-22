@@ -27,6 +27,7 @@ type Answer struct {
 	Wait    string
 	Code    int
 	Message string
+	Data    any
 	Failed  bool
 	Content []map[string]any
 	Result  any
@@ -49,6 +50,7 @@ func Failed(text string) Answer {
 type Server struct {
 	Version string
 	Stream  bool
+	Asks    bool
 	Page    int
 	Answer  func(c Call) Answer
 
@@ -60,10 +62,12 @@ type Server struct {
 	opened   int
 	seen     []string
 	calls    []Call
+	replies  chan string
+	asked    []string
 }
 
 func New(token string, tools ...Tool) *Server {
-	return &Server{token: token, tools: tools, Page: 2, sessions: map[string]bool{}, Answer: func(c Call) Answer { return Text(c.Tool + " answered") }}
+	return &Server{token: token, tools: tools, Page: 2, sessions: map[string]bool{}, replies: make(chan string, 1), Answer: func(c Call) Answer { return Text(c.Tool + " answered") }}
 }
 
 func (s *Server) SetTools(tools ...Tool) {
@@ -100,6 +104,12 @@ func (s *Server) Seen() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.seen...)
+}
+
+func (s *Server) Replies() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.asked...)
 }
 
 func (s *Server) Calls() []Call {
@@ -149,6 +159,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, q, Answer{Status: http.StatusBadRequest, Code: -32000, Message: "Unsupported protocol version"})
 	case q.ID == nil:
 		w.WriteHeader(http.StatusAccepted)
+	case q.Method == "":
+		w.WriteHeader(http.StatusAccepted)
+		s.replies <- string(raw)
 	case q.Method == "tools/list":
 		s.list(w, q)
 	case q.Method == "tools/call":
@@ -195,7 +208,7 @@ func (s *Server) reply(w http.ResponseWriter, q request, a Answer) {
 	message := map[string]any{"jsonrpc": "2.0", "id": q.ID}
 	switch {
 	case a.Message != "":
-		message["error"] = map[string]any{"code": a.Code, "message": a.Message}
+		message["error"] = map[string]any{"code": a.Code, "message": a.Message, "data": a.Data}
 	case a.Result != nil:
 		message["result"] = a.Result
 	default:
@@ -214,6 +227,20 @@ func (s *Server) reply(w http.ResponseWriter, q request, a Answer) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	io.WriteString(w, ": keep-alive\n\nid: 1\ndata:\n\n")
 	io.WriteString(w, "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":1}}\r\n\r\n")
+	if s.Asks {
+		for id, method := range map[string]string{"1": "ping", "2": "roots/list"} {
+			fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%q,\"method\":%q}\n\n", id, method)
+			w.(http.Flusher).Flush()
+			select {
+			case reply := <-s.replies:
+				s.mu.Lock()
+				s.asked = append(s.asked, reply)
+				s.mu.Unlock()
+			case <-q.gone:
+				return
+			}
+		}
+	}
 	head, tail, _ := strings.Cut(string(raw), ",")
 	fmt.Fprintf(w, "event: message\nid: 2\ndata: %s,\ndata: %s\n\n", head, tail)
 	w.(http.Flusher).Flush()
