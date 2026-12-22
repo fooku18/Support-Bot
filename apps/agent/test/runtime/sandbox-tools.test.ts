@@ -909,7 +909,7 @@ describe('propose_plan', () => {
       const result = String(await answer(t, CONFIRM_PLAN, plan));
       const told = handed ? handoff.mock.calls[0]![0] : result;
       expect(told).toContain(
-        `The sandbox can't run these. Don't run them there; the merge request's pipeline does.\n\n- \`composer test\` in \`${SLUG}\``,
+        `The sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them.\n\n- \`composer test\` in \`${SLUG}\``,
       );
     },
   );
@@ -932,7 +932,7 @@ describe('propose_plan', () => {
       expect(told).toContain(
         `The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run.\n\n- \`composer test\` in \`${SLUG}\``,
       );
-      expect(told).not.toContain("the merge request's pipeline does");
+      expect(told).not.toContain('leave them to CI');
     },
   );
 

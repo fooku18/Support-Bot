@@ -564,10 +564,11 @@ paths, and the gaps, and `planSha256` is the hash of the plan's JSON. A record
 confirmed before the plan contract has no plan and still counts as confirmed.
 
 The run that carries the plan out, after a handoff or in the same run, is told
-not to run the `ciOnly` checks. A merge request's pipeline runs them; with the
-deliverable `sandbox_only` none does, so the run is told to say in its final
-reply that they were not run. The tool's description names what the sandbox
-image has, so the planner knows which checks those are.
+not to run the `ciOnly` checks and to say in its final reply that they were not
+run. For a merge request they are left to CI, but nothing verifies that its
+pipeline contains them: a green pipeline doesn't prove that they ran. With the
+deliverable `sandbox_only` there is no pipeline. The tool's description names
+what the sandbox image has, so the planner knows which checks those are.
 
 **A message on an open plan.** A normal answer would end the run, and nobody
 could confirm its plan any more. So once the user answered a plan of a run, also

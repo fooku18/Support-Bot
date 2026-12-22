@@ -317,7 +317,7 @@ export function renderCiOnlyChecks(plan: PlanContract): string {
   const told =
     plan.deliverable === 'sandbox_only'
       ? "The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run."
-      : "The sandbox can't run these. Don't run them there; the merge request's pipeline does.";
+      : "The sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them.";
   return `## Checks in CI only\n\n${told}\n\n${bullets(checks.map(checkLine))}`;
 }
 

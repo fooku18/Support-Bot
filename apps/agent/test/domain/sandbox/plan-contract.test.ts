@@ -417,7 +417,7 @@ describe('rendering', () => {
     );
     const handed = renderPlanForImplementer({ ...full, checks }, searches, []);
     expect(handed).toContain(
-      "## Checks\n\n- `npm test` in `group__app`\n\n## Checks in CI only\n\nThe sandbox can't run these. Don't run them there; the merge request's pipeline does.\n\n- `composer test` in `group__web/api`\n\n## Not in scope",
+      "## Checks\n\n- `npm test` in `group__app`\n\n## Checks in CI only\n\nThe sandbox can't run these. Don't run them: leave them to CI, and say in your final reply that you did not run them.\n\n- `composer test` in `group__web/api`\n\n## Not in scope",
     );
     const none = renderPlanForSlack({ ...full, checks: checks.slice(1) }, searches, []);
     expect(none).not.toContain('Checks in the sandbox');
