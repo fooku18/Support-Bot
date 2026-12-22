@@ -52,11 +52,11 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | IMP | [import](import.md) | settings of the TypeScript version | todo |
 | REP | [replies](replies.md) | messages without a mention | todo |
 | GLB | [gitlab](gitlab.md) | GitLab reads | todo |
-| ATL | [atlassian](atlassian.md) | Jira and Confluence reads | todo |
+| ATL | [atlassian](atlassian.md) | Jira and Confluence reads | done |
 | DDG | [datadog](datadog.md) | Datadog reads | todo |
 | CFL | [cloudflare](cloudflare.md) | Cloudflare reads | todo |
-| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | todo |
-| OPT | [optimizely](optimizely.md) | Optimizely reads | todo |
+| OPG | [opsgenie](opsgenie.md) | routing, on call, alert status | done |
+| OPT | [optimizely](optimizely.md) | Optimizely reads | done |
 | SLT | [slack-tool](slack-tool.md) | message links, search, channel threads, people | todo |
 | WEB | [web](web.md) | page reads, web search, the private data latch | todo |
 | MCP | [mcp](mcp.md) | remote MCP servers, approvals, daily limits | todo |

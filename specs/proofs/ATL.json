@@ -1,0 +1,110 @@
+{
+  "ATL-1": {
+    "break": "a connection without any token is saved",
+    "file": "internal/integrations/atlassian/integration.go",
+    "old": "if credential[\"jira\"] == \"\" && credential[\"confluence\"] == \"\" {",
+    "new": "if credential == nil && credential[\"jira\"] == \"\" && credential[\"confluence\"] == \"\" {"
+  },
+  "ATL-2": {
+    "break": "the choice of the administrator does not count",
+    "file": "internal/integrations/atlassian/integration.go",
+    "old": "return len(a.Operations) > 0 && !slices",
+    "new": "return len(a.Operations) > 99 && !slices"
+  },
+  "ATL-3": {
+    "break": "a cloud ID of another site passes the check",
+    "file": "internal/integrations/atlassian/integration.go",
+    "old": "if err == nil && strings.TrimSuffix(server.BaseURL, \"/\") != j.site {",
+    "new": "if err == nil && server.BaseURL == \"\" {"
+  },
+  "ATL-4": {
+    "break": "one refused token takes the tools of both products away",
+    "file": "internal/integrations/atlassian/integration.go",
+    "old": "return tool.PartlyRefused(\"%s\", refused[0])",
+    "new": "return tool.Refused(\"%s\", refused[0])"
+  },
+  "ATL-5": {
+    "break": "the token for Jira goes to Confluence",
+    "file": "internal/integrations/atlassian/integration.go",
+    "old": "w = &confluence{a.client(web, \"Confluence\", \"confluence\", token)",
+    "new": "w = &confluence{a.client(web, \"Confluence\", \"confluence\", credential[\"jira\"])"
+  },
+  "ATL-6": {
+    "break": "a quote in the query ends the search words",
+    "file": "internal/integrations/atlassian/confluence.go",
+    "old": "syntax    = regexp.MustCompile(`[\"\\\\+",
+    "new": "syntax    = regexp.MustCompile(`[\\\\+"
+  },
+  "ATL-7": {
+    "break": "a query of the model goes to Jira as search words",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "return j.find(ctx, in.JQL, in.MaxResults, in.NextPageToken)",
+    "new": "return j.find(ctx, `text ~ \"`+in.JQL+`\"`, in.MaxResults, in.NextPageToken)"
+  },
+  "ATL-8": {
+    "break": "the state of an issue is missing",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "return issueHit{i.Key, f.Summary, f.Status.Name,",
+    "new": "return issueHit{i.Key, f.Summary, \"\","
+  },
+  "ATL-9": {
+    "break": "the token of the next page is not passed on",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "query.Set(\"nextPageToken\", token)",
+    "new": "query.Set(\"pageToken\", token)"
+  },
+  "ATL-10": {
+    "break": "the link leads to the API instead of the site",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "j.site + \"/browse/\" + url.PathEscape(i.Key)",
+    "new": "j.Base + \"/browse/\" + url.PathEscape(i.Key)"
+  },
+  "ATL-11": {
+    "break": "comments come in no certain order",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "query.Set(\"orderBy\", \"created\")",
+    "new": "query.Set(\"orderBy\", \"\")"
+  },
+  "ATL-12": {
+    "break": "an open task looks like a finished one",
+    "file": "internal/integrations/atlassian/text.go",
+    "old": "return item(\"- [ ]\", text)",
+    "new": "return item(\"- [x]\", text)"
+  },
+  "ATL-13": {
+    "break": "an attachment is left out without a word",
+    "file": "internal/integrations/atlassian/document.go",
+    "old": "return inline(named(\"attachment\", cmp.Or(n.attr(\"alt\"), n.attr(\"url\"))))",
+    "new": "return nil"
+  },
+  "ATL-14": {
+    "break": "code is read as markup",
+    "file": "internal/integrations/atlassian/page.go",
+    "old": "out = append(append(out, block(title)...), code(language, kid.raw())...)",
+    "new": "out = append(append(out, block(title)...), code(language, pageText(kid.raw()))...)"
+  },
+  "ATL-15": {
+    "break": "a long page does not say that it goes on",
+    "file": "internal/integrations/atlassian/confluence.go",
+    "old": "out.NextStartAt = &next",
+    "new": "_ = next"
+  },
+  "ATL-16": {
+    "break": "comments are cut after 2,000 characters",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "longestComment = 30_000",
+    "new": "longestComment = 2_000"
+  },
+  "ATL-17": {
+    "break": "a search returns 20 hits although nobody asked for them",
+    "file": "internal/integrations/atlassian/jira.go",
+    "old": "hits           = 10",
+    "new": "hits           = 20"
+  },
+  "ATL-18": {
+    "break": "a document is read to any depth",
+    "file": "internal/integrations/atlassian/text.go",
+    "old": "const deepest = 60",
+    "new": "const deepest = 600_000"
+  }
+}

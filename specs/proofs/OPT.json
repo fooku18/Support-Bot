@@ -1,0 +1,92 @@
+{
+  "OPT-1": {
+    "break": "a project that is archived is served",
+    "file": "internal/integrations/optimizely/projects.go",
+    "old": "if p.Status == \"active\" && p.IsFlagsEnabled {",
+    "new": "if p.IsFlagsEnabled {"
+  },
+  "OPT-2": {
+    "break": "a token that can read nothing passes the check",
+    "file": "internal/integrations/optimizely/projects.go",
+    "old": "if err == nil && len(projects) == 0 {",
+    "new": "if err == nil && projects == nil {"
+  },
+  "OPT-3": {
+    "break": "requests go to another host",
+    "file": "internal/integrations/optimizely/integration.go",
+    "old": "Base: \"https://api.optimizely.com\"",
+    "new": "Base: \"https://app.optimizely.com\""
+  },
+  "OPT-4": {
+    "break": "the descriptions do not name the projects",
+    "file": "internal/integrations/optimizely/integration.go",
+    "old": "return d.tools(note(remembered.last(c))), nil",
+    "new": "return d.tools(note(nil)), nil"
+  },
+  "OPT-5": {
+    "break": "the first of several projects is taken without asking",
+    "file": "internal/integrations/optimizely/projects.go",
+    "old": "if len(projects) == 1 {",
+    "new": "if len(projects) > 0 {"
+  },
+  "OPT-6": {
+    "break": "flags with a running experiment do not come first",
+    "file": "internal/integrations/optimizely/flags.go",
+    "old": "slices.SortStableFunc(flags, func(a, b foundFlag) int { return first(a.RunningExperiment, b.RunningExperiment) })",
+    "new": ""
+  },
+  "OPT-7": {
+    "break": "nothing found is said without the way to go on",
+    "file": "internal/integrations/optimizely/flags.go",
+    "old": "if len(flags) == 0 && in.Archived {",
+    "new": "if len(flags) == 0 {"
+  },
+  "OPT-8": {
+    "break": "rules come in the order of their names",
+    "file": "internal/integrations/optimizely/flags.go",
+    "old": "slices.Concat(r.Priorities, slices.Sorted(maps.Keys(r.Rules)))",
+    "new": "slices.Sorted(maps.Keys(r.Rules))"
+  },
+  "OPT-9": {
+    "break": "a rollout counts as an experiment",
+    "file": "internal/integrations/optimizely/results.go",
+    "old": "len(one.Experiment) > 0 && one.Type != delivery",
+    "new": "len(one.Experiment) > 0"
+  },
+  "OPT-10": {
+    "break": "the changes of the rules of a flag are missing",
+    "file": "internal/integrations/optimizely/changes.go",
+    "old": "entities = append(entities, \"ruleset:\"+rules.ID.text())",
+    "new": ""
+  },
+  "OPT-11": {
+    "break": "a change of the project does not name its flag",
+    "file": "internal/integrations/optimizely/changes.go",
+    "old": "one.Flag = found[1]",
+    "new": "_ = found"
+  },
+  "OPT-12": {
+    "break": "the user IDs of an audience are shown",
+    "file": "internal/integrations/optimizely/values.go",
+    "old": "case personal.MatchString(name):",
+    "new": "case name == \"\":"
+  },
+  "OPT-13": {
+    "break": "the new value of any property is shown",
+    "file": "internal/integrations/optimizely/changes.go",
+    "old": "case one.Property != \"\" && !noise.MatchString(one.Property):\n\t\t\tother(one.Property)",
+    "new": "case one.Property != \"\" && !noise.MatchString(one.Property):\n\t\t\tout.Changes = append(out.Changes, changedValue{one.Property, setting(one.Before), setting(one.After)})"
+  },
+  "OPT-14": {
+    "break": "a page of flags looks complete",
+    "file": "internal/integrations/optimizely/flags.go",
+    "old": "if matched > len(shown) {",
+    "new": "if matched < len(shown) {"
+  },
+  "OPT-15": {
+    "break": "a shortened answer does not say so",
+    "file": "internal/tool/fit.go",
+    "old": "note = shortened",
+    "new": "_ = shortened"
+  }
+}
