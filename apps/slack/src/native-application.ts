@@ -90,6 +90,7 @@ import {
 } from '../../agent/src/contracts/channel-commands.js';
 import {
   addressedElsewhere,
+  createModelNewThreadDecider,
   createModelReplyDecider,
   createNewThreadDecider,
   createReplyDecider,
@@ -519,6 +520,9 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
   };
   const decideReplyByModel = createModelReplyDecider(env, (thread) =>
     transport('/agents/decide-reply', { thread }),
+  );
+  const decideNewThreadByModel = createModelNewThreadDecider(env, (thread, newIn) =>
+    transport('/agents/decide-reply', { thread, newIn }),
   );
   const decidesReplies = Boolean(decideReply || decideReplyByModel);
   function resolve(identity: TaskIdentity) {
@@ -1337,7 +1341,18 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
                   );
                   return;
                 }
-                if (decideNewThread) {
+                if (decideNewThreadByModel && !root.bot_id) {
+                  const verdict = await decideNewThreadByModel(
+                    flattenMessageContent(root),
+                    root.files?.length ?? 0,
+                    { teamId: installation.identity.teamId, channelId: event.channel },
+                  );
+                  const detail = verdictDetail(verdict, event);
+                  if (verdict.reason === 'decider_unavailable')
+                    log.warn(`new thread decider unavailable; new thread skipped ${detail}`);
+                  else log.info(`new thread ${verdict.reply ? 'accepted' : 'skipped'} ${detail}`);
+                  if (!verdict.reply) return;
+                } else if (decideNewThread) {
                   const verdict = await decideNewThread(
                     flattenMessageContent(root),
                     Boolean(root.bot_id),

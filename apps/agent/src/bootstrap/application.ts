@@ -14,14 +14,17 @@ import { channelRunClient } from '../application/channel-runs.js';
 import { createBudgetCheck } from '../application/budget-check.js';
 import { checkNativeStorage, nativeStore } from '../infrastructure/storage/native-store.js';
 import { awaitNativeMigrations } from '../infrastructure/storage/native-migrations.js';
-import { coordinatorAdminSnapshot } from '../application/configuration/config.js';
+import {
+  coordinatorAdminSnapshot,
+  coordinatorRunConfiguration,
+} from '../application/configuration/config.js';
 import {
   createChannelMemoryTransport,
   startChannelMemoryProxy,
 } from '../integrations/slack/channel-memory.js';
 import { createNativeInputClient } from '../integrations/slack/input-client.js';
 import { describeVideo } from '../integrations/web/gemini-reader.js';
-import { decideThreadReply } from '../integrations/providers/reply-decider.js';
+import { decideNewThread, decideThreadReply } from '../integrations/providers/reply-decider.js';
 import { createNativeMessageClient } from '../integrations/slack/message-client.js';
 import { CostLedger } from '../integrations/providers/ledger.js';
 import { createStageLogger, type StageLogger } from '../infrastructure/logger.js';
@@ -424,7 +427,17 @@ export async function startNativeAnswerProcess(
         token,
         readiness,
         send: async (value) => (await adapter('/native-delivery', value)) as { ts?: string },
-        decideReply: replyDecider && ((thread: string) => decideThreadReply(replyDecider, thread)),
+        decideReply:
+          replyDecider &&
+          (async (thread, newIn) =>
+            newIn
+              ? decideNewThread(
+                  replyDecider,
+                  thread,
+                  coordinatorRunConfiguration(await configuration(), newIn.teamId, newIn.channelId)
+                    .channel,
+                )
+              : decideThreadReply(replyDecider, thread)),
       },
     });
     return { ...application, close };
