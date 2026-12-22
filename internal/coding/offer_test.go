@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"lumi/e2e/fakeslack"
@@ -93,7 +94,9 @@ func TestAReplyIsOfferedAChangeToo(t *testing.T) {
 func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 	spec.Covers(t, "PLN-26")
 	f, root, answer := suggested(t)
-	release := make(chan struct{})
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	t.Cleanup(release)
 	refuses := func(words string) {
 		t.Helper()
 		f.press(rig.Colleague, answer, "Create MR")
@@ -105,11 +108,11 @@ func TestAPressThatStartsNothingSaysWhy(t *testing.T) {
 	f.shut = true
 	refuses("I can’t create merge requests in this channel at the moment.")
 	f.shut = false
-	f.says(func(asked) move { <-release; return move{tool: "ask_user", in: object{"question": "Which currency?"}} })
+	f.says(func(asked) move { <-held; return move{tool: "ask_user", in: object{"question": "Which currency?"}} })
 	f.mention(rig.Requester, root, "one more thing")
 	rig.Eventually(t, "the run", func() bool { return f.count("runs where state = 'working'") == 1 })
 	refuses("I’m still working in this thread.")
-	close(release)
+	release()
 	f.waits(root)
 	refuses("A question or plan in this thread still waits for an answer.")
 	f.says(func(asked) move { return says("") })
