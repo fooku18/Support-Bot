@@ -28,9 +28,13 @@ func channelView(c *Channel) reply {
 
 func (s *Slack) fileView(f *File) reply {
 	name := url.PathEscape(f.Name)
+	mode := f.Mode
+	if mode == "" {
+		mode = "hosted"
+	}
 	return reply{
 		"id": f.ID, "name": f.Name, "title": f.Name, "mimetype": f.MIME, "filetype": extension(f.Name), "pretty_type": extension(f.Name),
-		"mode": "hosted", "is_external": false, "external_type": "", "file_access": "visible", "size": len(f.Data), "user": f.User, "user_team": TeamID, "editable": false,
+		"mode": mode, "is_external": f.External, "external_type": "", "file_access": "visible", "size": f.size(), "user": f.User, "user_team": TeamID, "editable": false,
 		"url_private":          fmt.Sprintf("https://files.slack.com/files-pri/%s-%s/%s", TeamID, f.ID, name),
 		"url_private_download": fmt.Sprintf("https://files.slack.com/files-pri/%s-%s/download/%s", TeamID, f.ID, name),
 		"permalink":            fmt.Sprintf("https://e2e.slack.com/files/%s/%s/%s", f.User, f.ID, name),
@@ -79,9 +83,13 @@ func (s *Slack) messageView(m *Message, metadata bool) reply {
 		v["user"] = m.User
 	}
 	if m.BotID != "" {
+		app, name := AppID, "lumi"
+		if m.BotID != BotID {
+			app, name = "A"+m.BotID[1:], m.BotName
+		}
 		v["bot_id"] = m.BotID
-		v["app_id"] = AppID
-		v["bot_profile"] = reply{"id": m.BotID, "app_id": AppID, "name": "lumi", "team_id": TeamID}
+		v["app_id"] = app
+		v["bot_profile"] = reply{"id": m.BotID, "app_id": app, "name": name, "team_id": TeamID}
 	}
 	if m.ThreadTS != "" {
 		v["thread_ts"] = m.ThreadTS

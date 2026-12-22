@@ -92,7 +92,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
-		Compose:    run.Request(guard, time.Now),
+		Compose:    composer(c, d, guard, store, models, log).Compose,
 		Offer:      offer(guard),
 		Observer:   reaction{guard, log},
 	})

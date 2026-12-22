@@ -124,9 +124,13 @@ func (s store) history(ctx context.Context, conversation string) ([]turn, error)
 	return out, nil
 }
 
-func (s store) begin(ctx context.Context, r Run, seq int, t turn) error {
+func (s store) begin(ctx context.Context, r Run, blocks []llm.Block) error {
 	return s.db.Tx(ctx, func(tx pgx.Tx) error {
-		if err := appendTurn(ctx, tx, r, seq, t); err != nil {
+		var seq int
+		if err := tx.QueryRow(ctx, "select coalesce(max(seq) + 1, 0) from messages where conversation_id = $1", r.ConversationID).Scan(&seq); err != nil {
+			return err
+		}
+		if err := appendTurn(ctx, tx, r, seq, turn{Message: llm.Message{Role: llm.User, Blocks: blocks}}); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "update runs set state = 'working', model = $2, effort = $3 where id = $1", r.ID, r.Model, r.Effort)

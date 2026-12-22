@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -39,14 +38,8 @@ type delivery struct {
 }
 
 type event struct {
-	Type     string `json:"type"`
-	Subtype  string `json:"subtype"`
-	Channel  string `json:"channel"`
-	User     string `json:"user"`
-	BotID    string `json:"bot_id"`
-	Text     string `json:"text"`
-	TS       string `json:"ts"`
-	ThreadTS string `json:"thread_ts"`
+	slackapi.Message
+	Channel string `json:"channel"`
 }
 
 func (e event) thread() string {
@@ -146,6 +139,6 @@ func request(d delivery) run.Start {
 	return run.Start{
 		Subject:  access.Subject{Team: d.TeamID, Channel: d.Event.Channel, Thread: d.Event.thread(), User: d.Event.User, Source: d.Event.TS},
 		EventKey: "message:" + d.TeamID + ":" + d.Event.Channel + ":" + d.Event.TS,
-		Text:     strings.TrimSpace(d.Event.Text),
+		Text:     d.Event.Content(),
 	}
 }

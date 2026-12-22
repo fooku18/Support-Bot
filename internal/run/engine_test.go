@@ -60,6 +60,10 @@ func (quiet) Working(context.Context, run.Run)            {}
 func (quiet) Calling(context.Context, run.Run, llm.Block) {}
 func (quiet) Ended(context.Context, run.Run)              {}
 
+func bare(_ context.Context, r run.Run, _ settings.Channel) ([]llm.Block, error) {
+	return []llm.Block{{Kind: llm.Text, Text: r.Request}}, nil
+}
+
 type bench struct {
 	*rig.Rig
 	model  *model
@@ -79,7 +83,7 @@ func (b *bench) engine() (*run.Engine, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	effects := effect.New(b.DB)
 	e := run.New(ctx, run.Config{
-		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{},
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: b.limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: bare, Observer: quiet{},
 		Offer: func(context.Context, run.Run, settings.Channel, []llm.Message) ([]tool.Tool, error) {
 			return b.tools, nil
 		},

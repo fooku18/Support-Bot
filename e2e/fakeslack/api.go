@@ -75,6 +75,11 @@ func (s *Slack) api(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeFault(w http.ResponseWriter, f *Fault) {
+	if f.Location != "" {
+		w.Header().Set("Location", f.Location)
+		w.WriteHeader(http.StatusFound)
+		return
+	}
 	if f.RetryAfter > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(f.RetryAfter))
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -503,6 +508,14 @@ func (s *Slack) Files() http.Handler {
 		_, id, _ := strings.Cut(parts[2], "-")
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		p := url.Values{"file": {id}}
+		s.calls = append(s.calls, Call{Method: "download", Params: p, At: time.Now()})
+		if s.fault != nil {
+			if fault := s.fault("download", p); fault != nil {
+				writeFault(w, fault)
+				return
+			}
+		}
 		f := s.files[id]
 		if f == nil || f.Deleted {
 			http.NotFound(w, r)

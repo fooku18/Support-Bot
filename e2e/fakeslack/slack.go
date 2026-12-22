@@ -43,6 +43,16 @@ type File struct {
 	ID, Name, MIME, User string
 	Data                 []byte
 	Deleted              bool
+	External             bool
+	Mode                 string
+	Size                 int
+}
+
+func (f *File) size() int {
+	if f.Size > 0 {
+		return f.Size
+	}
+	return len(f.Data)
 }
 
 type Message struct {
@@ -51,6 +61,7 @@ type Message struct {
 	ThreadTS    string
 	User        string
 	BotID       string
+	BotName     string
 	Text        string
 	Blocks      json.RawMessage
 	Attachments json.RawMessage
@@ -85,6 +96,7 @@ type Fault struct {
 	Error       string
 	Status      int
 	RetryAfter  int
+	Location    string
 	AfterEffect bool
 }
 
@@ -212,6 +224,12 @@ func (s *Slack) Changed() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.changed
+}
+
+func (s *Slack) DeleteFile(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[id].Deleted = true
 }
 
 func (s *Slack) FileData(id string) []byte {
