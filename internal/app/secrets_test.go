@@ -35,7 +35,7 @@ func TestTheLogHoldsNoSecret(t *testing.T) {
 
 func TestTheSecretsOfTheProcessAreHidden(t *testing.T) {
 	spec.Covers(t, "TOL-13")
-	named := regexp.MustCompile(`(KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL)$`)
+	named := regexp.MustCompile(`(KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS|DATABASE_URL)$`)
 	env := map[string]string{}
 	var c Config
 	for _, v := range c.variables() {

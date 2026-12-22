@@ -38,8 +38,8 @@
   "RUN-7": {
     "break": "thinking is dropped from the history",
     "file": "internal/llm/anthropic.go",
-    "old": "if b.Native != nil && b.Route == routeAnthropic {",
-    "new": "if b.Kind != Native && b.Native != nil && b.Route == routeAnthropic {"
+    "old": "if b.Native != nil {",
+    "new": "if b.Native != nil && b.Kind != Reasoning {"
   },
   "RUN-8": {
     "break": "the footer leaves out the effort",

@@ -113,6 +113,10 @@ func New(t testing.TB) *World {
 	proxy.Handle("wss-primary.slack.com", w.Slack.Socket())
 	proxy.Handle("hooks.slack.com", w.Slack.Hooks())
 	proxy.Handle("api.anthropic.com", w.Model.Handler())
+	proxy.Handle("api.openai.com", w.Model.OpenAI())
+	proxy.Handle("aiplatform.googleapis.com", w.Model.Vertex())
+	proxy.Handle("oauth2.googleapis.com", w.Model.SignIn())
+	w.Model.Thinks = true
 	url := dbtest.URL(t)
 	if w.DB, err = db.Open(context.Background(), url); err != nil {
 		t.Fatal(err)
@@ -131,7 +135,7 @@ func New(t testing.TB) *World {
 		"PATH": os.Getenv("PATH"), "HOME": t.TempDir(),
 		"DATABASE_URL": url, "ENCRYPTION_KEY": encryptionKey, "SLACK_APP_TOKEN": fakeslack.AppToken,
 		"MODEL_CATALOG":     `[{"key":"sonnet","route":"anthropic","model":"claude-sonnet-5-5"},{"key":"opus","route":"anthropic","model":"claude-opus-5-5","label":"Claude Opus 5.5"}]`,
-		"MODEL_DEFAULT_KEY": "sonnet", "ANTHROPIC_API_KEY": fakemodel.Key,
+		"MODEL_DEFAULT_KEY": "sonnet", "NATIVE_ANTHROPIC_API_KEY": fakemodel.Key,
 		"HTTPS_PROXY": fmt.Sprintf("http://127.0.0.1:%d", proxy.Port()), "SSL_CERT_FILE": ca,
 	}
 	if err := rig.Pair(t.Context(), w.Settings); err != nil {
@@ -148,6 +152,9 @@ func (w *World) finish() {
 	w.mu.Lock()
 	all := w.all
 	w.mu.Unlock()
+	if broken := w.Model.Violations(); len(broken) > 0 {
+		w.T.Errorf("the provider found requests invalid: %v", broken)
+	}
 	for _, p := range all {
 		p.end(syscall.SIGTERM)
 		out := p.out.String()

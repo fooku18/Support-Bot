@@ -1,0 +1,64 @@
+# Models
+
+Every answer comes from a model of one of three providers. The operator lists
+the models, people choose one per channel, and the bot keeps the conversation
+valid, affordable and counted whichever model reads it.
+
+## Catalog
+- **MDL-1** `MODEL_CATALOG` lists 1 to 16 models: a key, a route, the provider's model ID, and if wanted a label, `webSearch`, `contextTokens` and `maxOutputTokens`. `MODEL_DEFAULT_KEY` names the one a channel gets that chose none, or whose choice is gone.
+- **MDL-2** Four routes: `anthropic`, `openai`, `vertex-claude` and `vertex-gemini`. Each reaches its provider directly, or an HTTPS gateway in front of it with the key in the header that gateway expects.
+- **MDL-3** Vertex AI without a gateway is used with a service account, in the location `global`, `us`, `eu` or a region. Its access token is renewed before it expires; a sign-in that does not answer within 10 seconds counts as failed, and a token that is still valid stays in use.
+
+## Conversation
+- **MDL-4** A model on any route gets everything a conversation holds: text, tool calls and their results, images, PDF and text documents.
+- **MDL-5** What a provider wrote for itself (thinking, reasoning, signatures, search results) goes back to its route exactly as it came, and is left out for another route. So a conversation goes on when its model changes.
+- **MDL-6** Claude's thinking goes back only as long as everything in front of it is what Claude saw. After a change (instructions, tools, a shortened history) the thinking up to that change is left out, all newer thinking stays, and the request is accepted.
+- **MDL-7** The effort of a channel sets how much the model thinks. A level the model does not have becomes the highest one it has; a model without levels gets none.
+- **MDL-8** Consecutive requests of a conversation begin with the same content, and Claude's instructions and history are marked for caching, so a long conversation is read from the provider's cache.
+- **MDL-9** A tool call is run only when the model ended its reply to make it. A reply that was refused, cut off or broken off runs nothing, and a call whose input is not valid JSON is answered with an error.
+- **MDL-10** When a provider pauses a long reply, the bot lets it continue.
+- **MDL-11** In the last step the model is told that no more tool calls are possible and that it has to answer.
+
+## Web search
+- **MDL-12** A request can allow a number of searches with the provider's own web search. Only models with `webSearch` get it. The reply names the queries and the pages found, and the answer links the pages it cites.
+- **MDL-13** Once a request no longer allows searches, earlier search results are left out of it. The text written from them stays. A search that Claude started and that never ran, because the conversation went on without it, is left out too.
+
+## Context budget
+- **MDL-14** The instructions and messages of a request hold about `contextTokens` tokens at most; the descriptions of the tools and the reply come on top. A longer conversation is shortened: first tool results of earlier requests, then earlier requests, then results of earlier steps, or those steps as a whole when their results are not enough, each time the oldest first, and the request that opened the thread last. A note says what was left out.
+- **MDL-15** The current request, corrections to it and the results of the newest step stay whole. When they alone are too much, the largest of those results are left out with a note, and when that is not enough the bot says that this is more than it can read at once.
+- **MDL-16** Shortening frees a third of the budget at a time, so the following steps begin with the same content and are read from the cache.
+
+## Short answers
+- **MDL-17** Other parts of the bot can ask a model for one short answer in a given JSON shape. It takes at most 5 seconds and one more try, and anything but a complete object is an error.
+
+## Usage
+- **MDL-18** Every request to a provider leaves one row: when, for what, run, channel, person, model, route, effort, tokens read, written and cached, searches, duration and outcome. Failed and interrupted requests, repeated ones and those outside a run are rows too.
+- **MDL-19** A row holds the price in US dollars. It comes from the price list of the gateway the request went to, else from the provider's list prices, including the higher price of long requests and of Vertex AI outside its global location. An unknown price stays empty; it is never zero.
+- **MDL-20** A row that cannot be stored is logged and never stops an answer.
+
+## Failures
+- **MDL-21** A request that found no connection or a busy provider (HTTP 429, 502, 503, 529, or a 404 that is no JSON), or whose answer broke off, is sent again up to three times: after 0.25, 1 and 3 seconds without an answer, after 2, 5 and 15 seconds when the provider was busy, or after the time it asks for. It gives up when a busy provider asks for more than 30 seconds, or is still busy two minutes after the first try.
+- **MDL-22** Any other refusal by a provider ends the run at once (RUN-13). The log has the status and a short reason without secrets, also when there was no connection.
+- **MDL-23** A provider that refuses a request because of the reasoning in it gets it once more without any.
+- **MDL-24** When a model declines to answer, nothing of its reply is shown and the person is told. That request is left out from then on, so the thread stays usable.
+- **MDL-25** A reply that hits the output limit is discarded. The model is told so and tries again in smaller steps, twice at most; then the person is told (RUN-14). Nothing of it is in later requests.
+- **MDL-26** A conversation in which a tool call never got its result goes on. The model is told that the result is unknown.
+- **MDL-27** A connection that stays silent for five minutes counts as broken off.
+- **MDL-28** A mistake in the configuration stops the start, with a message that names the variable or the entry and what is wrong with it.
+- **MDL-29** A key goes only to the configured host. Redirects are not followed.
+
+## Limits
+- **MDL-30** A reply has at most `maxOutputTokens` tokens, 32,000 if the entry does not say. `contextTokens` is 64,000 if not set, and between 8,000 and 1,000,000.
+- **MDL-31** A request holds at most 20 images and PDF documents with 20 MB together, which every provider accepts. In a conversation with more, the oldest files are left out with a note. When the current request alone has more, the bot says that this is more than it can read at once.
+
+## Dropped
+- Starting a new conversation when the model or its connection changes. The conversation goes on (MDL-5), so nobody has to repeat what they said.
+- A failed run when an answer breaks off after its first words. Nothing of it was shown or run, so it is asked for again (MDL-21).
+- `NATIVE_OUTPUT_TOKENS_*`: the output limit belongs to a model and is set in its catalog entry.
+- `NATIVE_LENGTH_RETRIES`: two tries served every deployment.
+- `NATIVE_DEFAULT_CODING_EFFORT`: a channel's effort covers coding as well.
+- `NATIVE_MODEL_STUB`: tests replace the provider's host instead of a branch in the program.
+- Collecting usage in memory and sending it in batches to another service. It is stored where it arises, and none is lost in a restart.
+- One row per step beside one per request. The rows of a run's requests add up to the same.
+- Web search with Gemini on Vertex AI. Google does not allow its search together with tools, and the TypeScript version refused it too.
+- Refusing gateways by name patterns such as `localhost`. The operator sets the address, and HTTPS is still required.

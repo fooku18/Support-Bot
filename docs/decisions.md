@@ -58,3 +58,23 @@ review comments, drafts, the web lookup policy's log mode.
 | `go.yaml.in/yaml` | Kubernetes templates and Compose files |
 
 Tools of the gate: `staticcheck`, `govulncheck`.
+
+## D8: Model settings keep their names, and one hash guards Claude's thinking
+
+`MODEL_CATALOG`, `MODEL_DEFAULT_KEY` and the `NATIVE_ANTHROPIC_*`,
+`NATIVE_OPENAI_*` and `NATIVE_VERTEX_*` variables work as in the TypeScript
+version, so an operator copies them. Only the connections the catalog uses need
+credentials.
+
+Newer Claude models refuse thinking whose preceding instructions, tools or
+messages changed. The beta setting that lets the API drop such thinking is not
+passed on by every gateway, and it hides mistakes. So each thinking block is
+stored with a hash of what was in front of it, and is sent only while that hash
+still matches. The hash covers every reason for a change: new instructions, a
+tool found later, a shortened history, a deleted file.
+
+## D9: Messages are stored as `json`, not `jsonb`
+
+`jsonb` reorders keys, rewrites numbers and refuses a NUL character, which a
+model or a tool can produce. A step that cannot be stored would be repeated for
+ever. Nobody searches inside these columns.

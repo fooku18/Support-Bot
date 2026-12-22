@@ -23,6 +23,7 @@ import (
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
+	"lumi/internal/usage"
 )
 
 func Migrate(ctx context.Context, c Config, log *slog.Logger) error {
@@ -55,7 +56,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("ENCRYPTION_KEY: %w", err)
 	}
-	models, err := catalog(c, log)
+	models, err := catalog(c, d, log)
 	if err != nil {
 		return err
 	}
@@ -144,14 +145,16 @@ func httpClient() *http.Client {
 	return &http.Client{Transport: t}
 }
 
-func catalog(c Config, log *slog.Logger) (*llm.Catalog, error) {
-	providers := map[string]llm.Provider{}
-	if c.AnthropicKey != "" {
-		providers["anthropic"] = &llm.Anthropic{HTTP: httpClient(), Base: c.AnthropicURL, Key: c.AnthropicKey}
-	}
-	return llm.NewCatalog(c.Models, c.DefaultModel, providers, func(m llm.Model, attempt int, f *llm.Failure, wait time.Duration) {
-		log.Warn("model request failed", "model", m.Key, "attempt", attempt, "status", f.Status, "reason", f.Reason, "retry_in", wait)
+func catalog(c Config, d *db.DB, log *slog.Logger) (*llm.Catalog, error) {
+	client := httpClient()
+	models, err := llm.Open(c.Models, c.DefaultModel, c.Connections, client, func(m llm.Model, attempt int, f *llm.Failure, wait time.Duration) {
+		log.Warn("model request failed", "model", m.Key, "attempt", attempt, "status", f.Status, "reason", f.Reason, "again", wait >= 0, "wait", max(wait, 0).String())
 	})
+	if err != nil {
+		return nil, err
+	}
+	models.Record = (&usage.Store{DB: d, Prices: &usage.Prices{HTTP: client, Gateway: c.Connections.Gateway, Regional: c.Connections.Regional()}, Log: log}).Record
+	return models, nil
 }
 
 func health(d *db.DB, working, connected *atomic.Bool, slack bool) http.Handler {

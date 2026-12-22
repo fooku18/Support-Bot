@@ -58,7 +58,11 @@ func TestWhatTheModelWroteIsSentBackUnchanged(t *testing.T) {
 	channel, user := w.Channel("alerts")
 	thinking := fakemodel.Block{Type: "thinking", Thinking: "", Signature: "c2lnbmF0dXJl+/="}
 	w.Model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-		if len(r.Messages) > 1 {
+		switch len(r.Messages) {
+		case 1:
+			return fakemodel.Tool("search_tools", map[string]string{"query": "slack_get_user"})
+		case 3:
+		default:
 			return nil
 		}
 		tool := fakemodel.Tool("slack_get_user", map[string]string{"user": user})
@@ -68,17 +72,17 @@ func TestWhatTheModelWroteIsSentBackUnchanged(t *testing.T) {
 	root := w.Say(channel, user, "", "STUB_REPLY fine")
 	w.Await(channel, root, 1)
 	requests := w.Model.Requests()
-	if len(requests) != 2 {
+	if len(requests) != 3 {
 		t.Fatalf("%d requests", len(requests))
 	}
 	var sent []map[string]any
-	if err := json.Unmarshal(requests[1].Messages[1].Content, &sent); err != nil {
+	if err := json.Unmarshal(requests[2].Messages[3].Content, &sent); err != nil {
 		t.Fatal(err)
 	}
 	if sent[0]["type"] != "thinking" || sent[0]["signature"] != thinking.Signature || sent[0]["thinking"] != "" || sent[1]["text"] != "Checking <b>&" || sent[2]["name"] != "slack_get_user" {
-		t.Fatalf("sent back: %s", requests[1].Messages[1].Content)
+		t.Fatalf("sent back: %s", requests[2].Messages[3].Content)
 	}
-	if string(requests[0].System) != string(requests[1].System) || string(requests[0].Messages[0].Content) != string(requests[1].Messages[0].Content) {
+	if string(requests[1].System) != string(requests[2].System) || string(requests[1].Messages[0].Content) != string(requests[2].Messages[0].Content) {
 		t.Fatal("the beginning of the request changed between two steps")
 	}
 }
