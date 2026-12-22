@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"time"
 )
 
 var (
@@ -16,6 +17,8 @@ var (
 
 const (
 	mostUnpacked = 64 << 20
+	mostObjects  = 500_000
+	longest      = 5 * time.Second
 	readsPerByte = 16
 )
 
@@ -29,6 +32,7 @@ type document struct {
 	root           any
 	encrypted      bool
 	unpacked, work int
+	until          time.Time
 	seen           map[ref]bool
 	count, most    int
 }
@@ -41,7 +45,7 @@ func Pages(data []byte, most int) (int, error) {
 	}
 	oneAtATime.Lock()
 	defer oneAtATime.Unlock()
-	d := &document{objects: map[int]place{}, seen: map[ref]bool{}, most: most, work: readsPerByte*len(data) + 1<<20}
+	d := &document{objects: map[int]place{}, seen: map[ref]bool{}, most: most, work: readsPerByte*len(data) + 1<<20, until: time.Now().Add(longest)}
 	if err := d.index(data); err != nil {
 		return 0, ErrUnreadable
 	}
@@ -58,7 +62,7 @@ func Pages(data []byte, most int) (int, error) {
 func (d *document) parse(p place) (any, int, error) {
 	in := &parser{src: p.src, pos: p.at}
 	v, err := in.value(0)
-	if d.work -= in.pos - p.at + 1; d.work < 0 {
+	if d.work -= in.pos - p.at + 1; d.work < 0 || len(d.objects) > mostObjects || time.Now().After(d.until) {
 		return nil, in.pos, errWork
 	}
 	return v, in.pos, err
@@ -256,11 +260,11 @@ func (d *document) unpack(head dict, body []byte) error {
 		if len(body) > left {
 			return errWork
 		}
+		d.unpacked += len(body)
+		d.work += readsPerByte * len(body)
 		if err != nil && !errors.Is(err, zlib.ErrChecksum) {
 			return nil
 		}
-		d.unpacked += len(body)
-		d.work += readsPerByte * len(body)
 	}
 	count, _ := head["N"].(int)
 	first, _ := head["First"].(int)
@@ -270,7 +274,7 @@ func (d *document) unpack(head dict, body []byte) error {
 		number, err := strconv.Atoi(p.word())
 		p.skip()
 		offset, err2 := strconv.Atoi(p.word())
-		if err != nil || err2 != nil || offset < 0 || first < 0 || first+offset >= len(body) {
+		if err != nil || err2 != nil || offset < 0 || first < 0 || first >= len(body) || offset >= len(body)-first {
 			return nil
 		}
 		d.objects[number] = place{body, first + offset}

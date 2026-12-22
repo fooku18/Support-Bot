@@ -18,11 +18,20 @@ type Integration struct {
 	Probe func(ctx context.Context, c settings.Connection, credential settings.Credential) error
 }
 
-type refused struct{ text string }
+type refused struct {
+	text   string
+	partly bool
+}
 
 func (r *refused) Error() string { return r.text }
 
-func Refused(format string, args ...any) error { return &refused{fmt.Sprintf(format, args...)} }
+func Refused(format string, args ...any) error {
+	return &refused{text: fmt.Sprintf(format, args...)}
+}
+
+func PartlyRefused(format string, args ...any) error {
+	return &refused{text: fmt.Sprintf(format, args...), partly: true}
+}
 
 const (
 	CheckEvery   = 5 * time.Minute
@@ -75,7 +84,10 @@ func (b *Toolbox) Check(ctx context.Context, one settings.Connection) error {
 		return ctx.Err()
 	}
 	if no, ok := errors.AsType[*refused](err); ok {
-		b.Log.Warn("connection refused by its service", "connection", one.ID, "kind", one.Kind, "reason", no)
+		b.Log.Warn("connection refused by its service", "connection", one.ID, "kind", one.Kind, "reason", no, "partly", no.partly)
+		if no.partly {
+			return b.Settings.RecordWarning(ctx, one, no.text)
+		}
 		return b.Settings.RecordCheck(ctx, one, no.text)
 	}
 	if err != nil {

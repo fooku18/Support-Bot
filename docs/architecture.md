@@ -34,11 +34,11 @@ enforces it from [boundaries.json](boundaries.json).
 | 7 | `coding` | plans, sandboxes, publication |
 | 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
-| 4 | `integrations/...`, `codemode`, `mcp` | tools and the services behind them |
+| 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
-| 1 | `db`, `settings`, `usage`, `slackapi`, `llm`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, the models and the page reader |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, ... | helpers without state |
+| 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -108,6 +108,13 @@ neither the thread nor a file again:
 A stored message changes only through `run.Rewrite`. Claude's thinking after the
 changed place stays stored and is no longer sent, see [A model
 request](#a-model-request).
+
+**GitLab.** `gitlabapi` only reads: its one way to GitLab sends `GET` to the
+API of the connection's host, whatever the caller passes. The tools of an answer
+are in `integrations/gitlabtool`, whose `Client` opens a connection for other
+packages too. What changes something in GitLab gets a package of its own,
+`gitlabapi/write`, that `boundaries.json` opens only to those who may, as with
+Slack.
 
 **Restart.** One process works at a time; a PostgreSQL advisory lock decides
 which. A shutdown stops after the current write. At the start every unfinished

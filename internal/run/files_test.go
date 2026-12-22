@@ -99,3 +99,25 @@ func TestRefusalForAnotherReasonKeepsTheFiles(t *testing.T) {
 		t.Fatal("the file is gone although it was not the reason")
 	}
 }
+
+func TestFilesStayWhenTheProviderFailsInBetween(t *testing.T) {
+	spec.Covers(t, "FIL-18")
+	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
+		switch n {
+		case 2:
+			return llm.Reply{}, &llm.Failure{Status: 400, Reason: "invalid_request_error"}
+		case 3:
+			return llm.Reply{}, &llm.Failure{Status: 500, Reason: "internal server error"}
+		}
+		return text("fine")
+	})
+	b.compose = withFile("")
+	e, _ := b.engine()
+	s := b.ask(e, "file one")
+	b.answers(s, 1)
+	b.ended(b.follow(e, s, "file two"))
+	contains(t, b.answers(s, 2)[1], "Something went wrong")
+	if n := len(b.model.seen()); n != 3 {
+		t.Fatalf("%d requests: files were taken out although nobody knows that they are the reason", n)
+	}
+}

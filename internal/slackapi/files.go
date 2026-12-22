@@ -17,6 +17,7 @@ type File struct {
 	Name     string `json:"name"`
 	MIME     string `json:"mimetype"`
 	Mode     string `json:"mode"`
+	Access   string `json:"file_access"`
 	External bool   `json:"is_external"`
 	Size     int    `json:"size"`
 	Download string `json:"url_private_download"`
@@ -25,13 +26,20 @@ type File struct {
 
 func (f File) Deleted() bool { return f.Mode == "tombstone" }
 
-func (c *Client) FileDeleted(ctx context.Context, id string) (bool, error) {
+func (f File) OnlyID() bool { return f.Access == "check_file_info" }
+
+func (c *Client) File(ctx context.Context, id string) (File, error) {
 	var out struct{ File File }
 	err := c.read(ctx, "files.info", slacktransport.Params{"file": id}, &out)
+	return out.File, err
+}
+
+func (c *Client) FileDeleted(ctx context.Context, id string) (bool, error) {
+	f, err := c.File(ctx, id)
 	if code := slacktransport.Code(err); code == "file_not_found" || code == "file_deleted" {
 		return true, nil
 	}
-	return out.File.Deleted(), err
+	return f.Deleted(), err
 }
 
 const (

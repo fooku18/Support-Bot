@@ -39,6 +39,7 @@ not change it; port from it or drop it.
 | Path | Holds |
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | packages, their layers, and how a request runs |
+| [docs/operations.md](docs/operations.md) | what an operator does outside the bot: credentials, scopes, network |
 | [specs/](specs/README.md) | what each capability must do; `specs/proofs/` holds a break for each requirement |
 | `cmd/lumi`, `internal/` | the program |
 | `cmd/check` | the gate; `go run ./cmd/check help` lists its parts |
@@ -56,9 +57,10 @@ outside, and then only a request by mention gets it (`internal/run/kinds.go`);
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
 needs more than a minute to read or two to write. Return data with `tool.JSON`,
-and `tool.NotDone` when a write certainly did not happen. A tool of a service
-belongs to the `Tools` of its integration, one of the bot itself to `Own` in
-`internal/app/tools.go`.
+or with `tool.Fit` and `tool.FitLists` when it can be too long: they find out how
+much fits, so that the answer can say how to go on. Return `tool.NotDone` when a
+write certainly did not happen. A tool of a service belongs to the `Tools` of its
+integration, one of the bot itself to `Own` in `internal/app/tools.go`.
 
 **Ask a person.** Build the tool with `tool.Asking`: its first function returns
 the question or nil, its second one runs with the answer in `Request.Answer`,
@@ -87,8 +89,16 @@ settings pages change is not changed in Slack.
 describes the fields an administrator fills in, which is all that checking,
 storing and showing them needs, and `Ask` a question to try for `!help`. `Tools` gets a connection with its credential and
 returns its tools. `Probe` asks the service whether it accepts the credential and
-returns `tool.Refused` only when it does not. Test it against a fake server, with
-answers in the shape of the real service.
+returns `tool.Refused` only when it does not, or `tool.PartlyRefused` when the rest
+of the connection still works. Talk to the service with `rest.Client`: it keeps
+the credential in the API of the service, waits when it is asked to and explains
+errors. Return its `Lacks` when an answer has no place for what was asked for, so
+that it does not look like "nothing found". A service that speaks MCP is reached
+with `mcp.Server`. What an integration remembers between calls, such as a list it
+reads now and then, belongs into `tool.Kept`: it starts empty when the settings or
+the credential change. Test against a fake server, with answers in the shape of
+the real service: `fakehost.New` gives a client that reaches it under the real
+host name, and `e2e/fakemcp` stands in for a server that speaks MCP.
 
 **Add a setting.** A column in a new migration, a field in `settings.Defaults`,
 `Choices` or `Channel`, and its check in `internal/settings`. A change goes through
