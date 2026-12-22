@@ -93,7 +93,9 @@ describe('sandbox instructions', () => {
 
   it('leave checks that only CI can run to the pipeline', () => {
     expect(sandbox).toContain('marked ciOnly when only CI can run them');
-    expect(sandbox).toContain('Never run a check the plan marks ciOnly');
+    expect(sandbox).toContain(
+      "Never run a check the plan marks ciOnly, because the sandbox can't: a merge request's pipeline runs it, and with a sandbox-only plan your final reply says that it was not run.",
+    );
   });
 
   it('names the caller limit above which propose_plan treats a search as too broad', () => {

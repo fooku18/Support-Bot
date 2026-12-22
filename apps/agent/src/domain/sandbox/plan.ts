@@ -106,9 +106,16 @@ export interface PlanRun {
   /**
    * The check of the plan last proposed, recorded before its question is
    * asked. Only `shown` says the user got that question: Slack confirmed its
-   * post, and it was answered.
+   * post, and it was answered. `cardSha256` is the hash of the full plan
+   * message: it also shows search results and target branches.
    */
-  checked?: { planSha256: string; searches: SymbolSearch[]; gaps: string[]; shown?: boolean };
+  checked?: {
+    planSha256: string;
+    cardSha256?: string;
+    searches: SymbolSearch[];
+    gaps: string[];
+    shown?: boolean;
+  };
 }
 
 const REQUEST_CHARS = 20_000;

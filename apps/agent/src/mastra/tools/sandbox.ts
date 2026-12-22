@@ -2056,18 +2056,25 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           }
           const hash = planSha256(JSON.stringify(plan));
+          const card = renderPlanForSlack(
+            plan,
+            checked.searches,
+            checked.gaps,
+            readCheckouts(paths),
+          );
+          const cardHash = planSha256(card);
           // Only a plan known to have been shown is left out: in doubt it is posted in full.
+          // The card leaves out callers, notes and the gaps' text; the plan and its gaps
+          // leave out the card's search results and target branches.
           const unchanged =
             last?.shown === true &&
             last.planSha256 === hash &&
+            last.cardSha256 === cardHash &&
             isDeepStrictEqual(last.gaps, checked.gaps);
-          const shown = unchanged
-            ? renderUnchangedPlan(plan)
-            : renderPlanForSlack(plan, checked.searches, checked.gaps, readCheckouts(paths));
-          if (shown.length > PLAN_MAX_CHARS)
+          if (card.length > PLAN_MAX_CHARS)
             throw refuse(
               [
-                `The plan as posted in Slack is ${shown.length - PLAN_MAX_CHARS} characters over its limit of ${PLAN_MAX_CHARS}: shorten goal, what, acceptance, out of scope or assumptions, and move detail to notes.`,
+                `The plan as posted in Slack is ${card.length - PLAN_MAX_CHARS} characters over its limit of ${PLAN_MAX_CHARS}: shorten goal, what, acceptance, out of scope or assumptions, and move detail to notes.`,
               ],
               '',
             );
@@ -2086,11 +2093,12 @@ export async function createSandboxBinding(context: SandboxToolsContext): Promis
             );
           recordPlanCheck(paths, context.runId, {
             planSha256: hash,
+            cardSha256: cardHash,
             searches: checked.searches,
             gaps: checked.gaps,
           });
           await agent.suspend({
-            question: `${reply ? `${reply}\n\n` : ''}${shown}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
+            question: `${reply ? `${reply}\n\n` : ''}${unchanged ? renderUnchangedPlan(plan) : card}\n\nTo start, press *${CONFIRM_PLAN}* or reply \`${CONFIRM_PLAN}\`. To change it, press *${CHANGE_PLAN}* or reply with what to change.`,
             options: [{ label: CONFIRM_PLAN }, { label: CHANGE_PLAN }],
           });
           return undefined;

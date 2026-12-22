@@ -812,6 +812,56 @@ describe('propose_plan', () => {
     expect(shown).toMatch(/^Nothing else\.\n\n\*Goal:\*[\s\S]*\*Changes\*[\s\S]*\*Not checked:\*/);
   });
 
+  it('posts an unchanged plan in full when a search became too broad to check, without a new gap', async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 26 }, (_, i) => [`log-${i}.js`, `console.log(${i});\n`]),
+    );
+    const t = await toolsFixture({ projects: [{ id: 77, path: 'group/second', files }] });
+    await t.call('clone_repository', { project: PROJECT });
+    const callers = [{ path: `${SLUG}/src/index.js`, needsChange: false, why: 'It only logs.' }];
+    const [change] = CALLER_PLAN.changes;
+    const plan = {
+      ...CALLER_PLAN,
+      changes: [{ ...change, symbols: [{ ...change!.symbols[0], callers }] }],
+    };
+    expect(questionOf(await propose(t, plan))).toContain('*Callers checked:* 1 files');
+    await remark(t, plan);
+    const before = readPlanRun(t.paths, 'run-1').checked!;
+    await t.call('clone_repository', { project: 'group/second' });
+    const shown = questionOf(await propose(t, plan, 'The README only.'));
+    expect(shown).toMatch(FULL_PLAN);
+    expect(shown).toContain('*Too broad to check:* `console.log` (27 files).');
+    // Neither the plan nor its gaps tell the two apart.
+    const { planSha256: hash, gaps } = readPlanRun(t.paths, 'run-1').checked!;
+    expect({ hash, gaps }).toEqual({ hash: before.planSha256, gaps: [] });
+    expect(before.gaps).toEqual([]);
+  });
+
+  it('posts an unchanged plan in full when its target branch changed, or no message was recorded', async () => {
+    const t = await toolsFixture();
+    await t.call('clone_repository', { project: PROJECT });
+    const plan = { ...PLAN, deliverable: 'merge_request' };
+    const edit = <T>(name: string, change: (value: T) => void) => {
+      const file = path.join(t.paths.root, name);
+      const value = JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+      change(value);
+      fs.writeFileSync(file, JSON.stringify(value));
+    };
+    expect(questionOf(await propose(t, plan))).toContain(`\`${SLUG}\`: MR into \`main\``);
+    await remark(t, plan);
+    edit<{ checkouts: { baseBranch: string }[] }>('checkouts.json', (state) => {
+      state.checkouts[0]!.baseBranch = 'release';
+    });
+    const shown = questionOf(await propose(t, plan, 'The README only.'));
+    expect(shown).toMatch(FULL_PLAN);
+    expect(shown).toContain(`\`${SLUG}\`: MR into \`release\``);
+    await remark(t, plan);
+    edit<{ checked: { cardSha256?: string } }>('plan-run.json', (run) => {
+      delete run.checked.cardSha256;
+    });
+    expect(questionOf(await propose(t, plan, 'The README only.'))).toMatch(FULL_PLAN);
+  });
+
   it('posts the longest reply and plan whole, below what Slack takes with room to spare', async () => {
     const t = await toolsFixture();
     await t.call('clone_repository', { project: PROJECT });
@@ -861,6 +911,28 @@ describe('propose_plan', () => {
       expect(told).toContain(
         `The sandbox can't run these. Don't run them there; the merge request's pipeline does.\n\n- \`composer test\` in \`${SLUG}\``,
       );
+    },
+  );
+
+  it.each([true, false])(
+    'tells the implementer of a sandbox-only plan that no pipeline runs its CI-only checks (handoff: %s)',
+    async (handed) => {
+      const t = await toolsFixture();
+      await t.call('clone_repository', { project: PROJECT });
+      const plan = {
+        ...PLAN,
+        deliverable: 'sandbox_only',
+        checks: [{ cwd: SLUG, command: 'composer test', ciOnly: true }],
+      };
+      await propose(t, plan);
+      const handoff = vi.fn(async (_plan: string) => handed);
+      await t.nextRun({ ...resumed('button', CONFIRM_PLAN), handoff });
+      const result = String(await answer(t, CONFIRM_PLAN, plan));
+      const told = handed ? handoff.mock.calls[0]![0] : result;
+      expect(told).toContain(
+        `The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run.\n\n- \`composer test\` in \`${SLUG}\``,
+      );
+      expect(told).not.toContain("the merge request's pipeline does");
     },
   );
 

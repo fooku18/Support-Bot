@@ -252,7 +252,7 @@ function deliverableLabel(plan: PlanContract): string {
 
 const goalLine = (plan: PlanContract) => `*Goal:* ${plan.goal}`;
 
-/** The plan as posted again when neither it nor its gaps changed since it was last shown. */
+/** The plan as posted again when neither it, its gaps nor its full message changed since it was last shown. */
 export const renderUnchangedPlan = (plan: PlanContract) =>
   `${goalLine(plan)}\n\nThe plan is unchanged.`;
 
@@ -313,9 +313,12 @@ export function renderPlanForSlack(
 /** What the run that carries out the plan is told about its CI-only checks; empty without any. */
 export function renderCiOnlyChecks(plan: PlanContract): string {
   const checks = ciOnlyChecks(plan);
-  return checks.length > 0
-    ? `## Checks in CI only\n\nThe sandbox can't run these. Don't run them there; the merge request's pipeline does.\n\n${bullets(checks.map(checkLine))}`
-    : '';
+  if (checks.length === 0) return '';
+  const told =
+    plan.deliverable === 'sandbox_only'
+      ? "The sandbox can't run these, and without a merge request no pipeline does. Don't run them, and say in your final reply that they were not run."
+      : "The sandbox can't run these. Don't run them there; the merge request's pipeline does.";
+  return `## Checks in CI only\n\n${told}\n\n${bullets(checks.map(checkLine))}`;
 }
 
 const table = (cell: string) => cell.replace(/\|/g, '\\|').replace(/\n/g, ' ');
