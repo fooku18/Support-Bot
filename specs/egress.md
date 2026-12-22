@@ -5,14 +5,19 @@ somebody else chose the address: a page, a link, an MCP server an administrator
 added. A sandbox has one way out, the proxy `lumi egress`. The server checks its
 own connections with `internal/netguard`.
 
+The list says who is reached, not what is said. The proxy does not see what goes
+through a tunnel. What a listed host accepts from strangers, or passes on to them, is
+a way out for the code in a sandbox.
+
 ## What a sandbox may reach
 - **EGR-1** A sandbox reaches a host only if the operator listed it, by its exact name and port: `EGRESS_HOSTS=registry.npmjs.org, files.example.com:80`. Without a port that means 443. A subdomain is another host.
-- **EGR-2** Ordinary tools need only `HTTPS_PROXY` and `HTTP_PROXY`. HTTPS goes through a tunnel the proxy cannot read, plain HTTP is passed on. One side of a tunnel may finish sending while the other goes on.
+- **EGR-2** Ordinary tools need only `HTTPS_PROXY` and `HTTP_PROXY`. HTTPS goes through a tunnel, of which the proxy sees only the name in the TLS handshake. Plain HTTP is passed on, its path and query unchanged. One side of a tunnel may finish sending while the other goes on.
 - **EGR-3** Upper case and one dot at the end change nothing. An address, a number in any notation (`0x7f.1`, `2130706433`) and a name with letters outside ASCII are no host names and are refused.
 - **EGR-4** The proxy looks a name up itself, and only after the list allowed it. A refused name is never looked up, because the name alone could carry data out.
 - **EGR-5** A listed host is refused when any address it points to is not public: private, loopback, link-local, cloud metadata or reserved, also when written as an IPv6 address. The connection goes to an address that was checked, not to the name again.
-- **EGR-6** A host in `EGRESS_INTERNAL_HOSTS` may have a private address, such as a registry in the operator's own network. Loopback, link-local and cloud metadata stay refused for it too.
+- **EGR-6** A host in `EGRESS_INTERNAL_HOSTS` may have a private address, such as a registry in the operator's own network. Loopback, link-local and cloud metadata stay refused for it too. A name without a dot, or one below `.internal`, `.local`, `.svc` and the like, belongs there; in `EGRESS_HOSTS` it stops the start.
 - **EGR-7** Each plain HTTP request is checked on its own, also the later ones of a connection. It goes to the host in its request line, whatever its `Host` header says, and is written anew, so that nothing hidden in its framing arrives as a second request.
+- **EGR-24** A tunnel to port 443 has to begin with TLS for the host it was opened for. Otherwise it ends before anything reaches the host, the tool shows `unrecognized name`, and the log names the other host. Without this, one listed host would open every site of the CDN behind it, with a single option of curl. Tunnels to other ports are not looked into.
 
 ## Images of a private registry
 - **EGR-8** A sandbox pulls images of one private container registry under their usual names and without a login. The proxy answers for the registry with a certificate the sandbox trusts and pulls with its own login. The sandbox sees neither the login nor a token made from it.
@@ -23,7 +28,7 @@ own connections with `internal/netguard`.
 - **EGR-13** The log warns at the start and once a day when the certificate has less than 30 days left.
 
 ## Connections of the server
-- **EGR-14** Where somebody else chose the address, the server connects to public addresses only, on ports 80 and 443, checked as in EGR-5 for every connection and every redirect. A proxy named in the environment is not used, because it would look the name up again.
+- **EGR-14** Where somebody else chose the address, the server connects to public addresses only, on ports 80 and 443, checked as in EGR-5 for every connection and every redirect. A proxy named in the environment is not used, because it would look the name up again. A name that exists only inside networks, such as `nexus` or `files.internal`, is refused without looking it up.
 - **EGR-15** `REFUSED_DESTINATIONS` lists address ranges and host names that are internal although they look public, such as `203.0.113.0/24, *.mesh.example.com`. The server does not connect to them either.
 
 ## Failures
@@ -33,8 +38,10 @@ own connections with `internal/netguard`.
 - **EGR-19** When a pull fails, Docker shows the proxy's own words. An answer of the registry's or the storage's own that is no success is never passed on, because it can hold addresses and tokens.
 
 ## Limits
-- **EGR-20** One sandbox has at most 256 open connections, all together 1,024. Past that the proxy answers 503, and past twice as many of one sandbox it hangs up. One sandbox at its limit takes nothing from the others.
+- **EGR-20** One sandbox has at most 256 open connections, all together 1,024. Past that the proxy answers 503, and past twice as many it hangs up. One sandbox at its limit takes nothing from the others, and a pull waits only for the token of its own repository.
 - **EGR-21** A connection ends after 10 minutes without a byte, after 6 hours, and after 16 GiB, so that a forgotten or hostile program holds nothing for ever.
+- **EGR-23** When the connection of a sandbox ends, for whatever reason, the one to the host ends too, also while the host neither reads nor answers. Otherwise a sandbox could collect connections that no limit counts.
+- **EGR-25** When a sandbox does not take what a host sends, or the other way round, the proxy keeps less than 1 MiB for the connection. Up to 32 connections at a time may keep more, usually 6 MiB, so that large downloads are fast. So 1 GiB of memory is enough for all connections the proxy accepts, and no sandbox can end it for the others.
 - **EGR-22** A sandbox has 10 seconds to say where it wants to go, and the proxy tries for 10 seconds to get there.
 
 ## Dropped
@@ -48,4 +55,6 @@ own connections with `internal/netguard`.
 - Logging every tunnel two or three times. One line at its end says host, sandbox, bytes and why it ended.
 - Refusing a registry request that names another host or server name. Whatever it names, only this registry's allowed repositories can be read.
 - Limits of their own for manifests (4 MiB), stalled layers (60 seconds) and parallel requests to the registry. The limits of a connection hold there too, and Docker checks sizes and digests itself.
+- `config-check` for the proxies. The same checks run at the start and name every wrong entry (EGR-18).
+- Refusing a manifest the registry keeps in its storage, and a download with a content coding. Both are passed on, the first under EGR-11, the second with its coding named.
 - Logins for private npm, Go or Python registries. The TypeScript version had none; private Go modules come as Git dependencies.

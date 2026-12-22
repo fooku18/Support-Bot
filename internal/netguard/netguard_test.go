@@ -104,7 +104,7 @@ func TestAddressesThatAreNotPublic(t *testing.T) {
 		},
 		forbidden: {
 			"127.0.0.1", "127.255.0.1", "0.0.0.0", "0.1.2.3", "::", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "::127.0.0.1", "64:ff9b::7f00:1", "64:ff9b:1::a00:1",
-			"169.254.169.254", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "fe80::1", "fe80::1%eth0", "fec0::1", "fd00:ec2::254", "fd20:ce::254",
+			"169.254.169.254", "::ffff:169.254.169.254", "64:ff9b::a9fe:a9fe", "fe80::1", "fe80::1%eth0", "fec0::1", "fd00:ec2::254", "fd20:ce::254", "fd00:c1::a9fe:a9fe", "fd00:42::42", "fd00:a9fe:a9fe::1",
 			"100.100.100.200", "168.63.129.16", "224.0.0.1", "255.255.255.255", "240.0.0.1", "ff02::1", "192.0.2.1", "198.18.0.1", "203.0.113.1", "192.88.99.1",
 			"2002:7f00:1::1", "2001:0:7f00:1::1", "2001:db8::1", "100::1",
 		},
@@ -171,6 +171,7 @@ func TestTheServerConnectsToPublicAddressesOnly(t *testing.T) {
 		"http://inside.example.com/": Private, "http://mixed.example.com/": Private, "http://mapped.example.com/": Forbidden, "http://metadata.example.com/": Forbidden,
 		"http://127.0.0.1/": Forbidden, "http://[::1]/": Forbidden, "http://[::ffff:7f00:1]/": Forbidden, "http://10.0.0.5/": Private, "http://0/": NotAHost,
 		"http://127.1/": NotAHost, "http://2130706433/": NotAHost, "http://0x7f.1/": NotAHost, "http://0177.0.0.1/": NotAHost,
+		"http://nexus/": Private, "http://localhost/": Private, "http://files.internal/": Private, "http://Files.LOCAL./": Private, "http://db.team.svc/": Private,
 		"http://page.example.com:8080/": OtherPort, "http://page.example.com:22/": OtherPort, "http://nowhere.example.com/": Unresolved,
 	} {
 		if body, err := get(d, address); reason(err) != want {
@@ -179,6 +180,11 @@ func TestTheServerConnectsToPublicAddressesOnly(t *testing.T) {
 	}
 	if now := o.reached(); len(now) != before {
 		t.Errorf("a refused address was dialed: %v", now[before:])
+	}
+	for _, name := range o.Asked() {
+		if !strings.Contains(name, ".example.com") {
+			t.Errorf("%s was looked up", name)
+		}
 	}
 	for to, want := range map[string]Reason{"http://inside.example.com/": Private, "http://127.0.0.1/": Forbidden, "http://169.254.169.254/latest/meta-data": Forbidden, "http://page.example.com:9000/": OtherPort} {
 		if body, err := get(d, "http://page.example.com/?to="+to); reason(err) != want {
@@ -244,6 +250,7 @@ func TestDestinationsTheOperatorRefuses(t *testing.T) {
 		"*.Mesh.example.com, one.example.net.":    {"www.mesh.example.com": false, "one.example.net": false, "WWW.mesh.example.com.": false, "mesh.example.com": true, "page.example.com": true},
 		"93.184.216.0/24":                         {"page.example.com": false, somewhere: false, "[::ffff:93.184.216.34]": false},
 		"8.8.8.8 2606:2800::/32\n93.184.217.0/24": {"page.example.com": true},
+		"64:ff9b::/96":                            {"[64:ff9b::5db8:d822]": false, "page.example.com": true},
 	} {
 		d := o.guard(refused)
 		for host, open := range list {

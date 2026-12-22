@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"lumi/e2e/patience"
 	"lumi/internal/spec"
 )
 
@@ -553,7 +554,7 @@ func TestSettings(t *testing.T) {
 	}
 	for entry, want := range map[string]string{
 		"https://a.example.com": "EGRESS_HOSTS: entry 2 ", "a.example.com/x": "EGRESS_HOSTS: entry 2 ", "*.example.com": `EGRESS_HOSTS: "*.example.com" is not a host name`, "10.0.0.1": `EGRESS_HOSTS: "10.0.0.1" `,
-		"127.1:80": `"127.1:80"`, "[::1]:443": "entry 2 ", "a.example.com:0": `"a.example.com:0"`, "a.example.com:http": `"a.example.com:http"`, "nexus": "it belongs to EGRESS_INTERNAL_HOSTS", "bücher.example.com": "entry 2 ", "user:pw@a.example.com": "entry 2 ",
+		"127.1:80": `"127.1:80"`, "[::1]:443": "entry 2 ", "a.example.com:0": `"a.example.com:0"`, "a.example.com:http": `"a.example.com:http"`, "nexus": "it belongs to EGRESS_INTERNAL_HOSTS", "nexus.internal": "it belongs to EGRESS_INTERNAL_HOSTS", "bücher.example.com": "entry 2 ", "user:pw@a.example.com": "entry 2 ",
 	} {
 		err := read(hosts("ok.example.com, " + entry))
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "EGRESS_HOSTS: ") {
@@ -608,5 +609,70 @@ func TestSettings(t *testing.T) {
 		if err := read(env); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", want, err)
 		}
+	}
+}
+
+func TestPullsOfOneRepositoryHoldUpNoOther(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "EGR-20")
+	g := newRegistry(t)
+	env := g.env()
+	held := make(chan struct{})
+	g.site(tokensAt+":443", func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "slow") {
+			<-held
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.tokens(w, r)
+	})
+	b := start(g.internet, env)
+	var slow sync.WaitGroup
+	for _, name := range []string{"one", "one", "two"} {
+		slow.Go(func() {
+			if answer, body := b.docker(env).ask("GET", "/v2/base/slow/"+name+"/manifests/1"); answer.StatusCode != 200 {
+				t.Errorf("%s %s", answer.Status, body)
+			}
+		})
+	}
+	b.await("the slow pulls", func() bool { return len(g.seen(images)) == 3 })
+	other := make(chan struct{})
+	go func() {
+		defer close(other)
+		b.docker(env).ask("GET", "/v2/base/other/manifests/1")
+	}()
+	select {
+	case <-other:
+	case <-time.After(patience.For(3 * time.Second)):
+		t.Error("a pull waits for the token of another repository")
+	}
+	close(held)
+	slow.Wait()
+	<-other
+	if g.issued != 3 {
+		t.Errorf("%d tokens for three repositories", g.issued)
+	}
+}
+
+func TestADownloadEndsWithTheConnectionOfTheSandbox(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "EGR-23")
+	g := newRegistry(t)
+	env := g.env()
+	left := make(chan struct{})
+	g.site(storageAt+":443", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "some of it")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(left)
+	})
+	b := start(g.internet, env, func(l *Limits) { l.Idle = 500 * time.Millisecond })
+	s, _, _ := b.connectTo(images + ":443")
+	secure := tls.Client(s.TCPConn, &tls.Config{ServerName: images, InsecureSkipVerify: true})
+	fmt.Fprintf(secure, "GET /v2/base/blobs/%s HTTP/1.1\r\nHost: %s\r\nContent-Length: 10\r\n\r\n", g.digest(), images)
+	select {
+	case <-left:
+	case <-time.After(patience.For(5 * time.Second)):
+		t.Error("the storage still sends to a sandbox that is gone")
 	}
 }

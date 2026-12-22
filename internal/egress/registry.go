@@ -54,9 +54,9 @@ type registry struct {
 	log   *slog.Logger
 	conns handoff
 
-	renewing sync.Mutex
 	mu       sync.Mutex
 	tokens   map[string]token
+	renewing map[string]chan struct{}
 }
 
 type token struct {
@@ -85,6 +85,7 @@ func (r *registry) prepare(ctx context.Context, dialer *netguard.Dialer, roots *
 	transport := dialer.Transport()
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots}
 	transport.DisableCompression = true
+	transport.ForceAttemptHTTP2 = false
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	r.http = &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	r.log = log
@@ -96,7 +97,10 @@ func (r *registry) serve(ctx context.Context, limits Limits) {
 		Handler: r, ReadHeaderTimeout: limits.Header, IdleTimeout: time.Minute, MaxHeaderBytes: 64 << 10,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return r.certificate() }},
 		Protocols: new(http.Protocols),
-		ErrorLog:  slog.NewLogLogger(r.log.Handler(), slog.LevelWarn),
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return bound(ctx, c.(*tls.Conn).NetConn().(*taken).conn)
+		},
+		ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelWarn),
 	}
 	server.Protocols.SetHTTP1(true)
 	go r.watchCertificate(ctx)
@@ -282,8 +286,11 @@ func (r *registry) renew(ctx context.Context, name, rejected, challenge string) 
 	if err != nil {
 		return "", err
 	}
-	r.renewing.Lock()
-	defer r.renewing.Unlock()
+	done, err := r.turn(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	defer done()
 	if newer := r.known(name); newer != "" && newer != rejected {
 		return newer, nil
 	}
@@ -298,6 +305,30 @@ func (r *registry) renew(ctx context.Context, name, rejected, challenge string) 
 	}
 	r.tokens[name] = fresh
 	return fresh.value, nil
+}
+
+func (r *registry) turn(ctx context.Context, name string) (done func(), err error) {
+	for {
+		r.mu.Lock()
+		before := r.renewing[name]
+		if before == nil {
+			mine := make(chan struct{})
+			r.renewing[name] = mine
+			r.mu.Unlock()
+			return func() {
+				r.mu.Lock()
+				defer r.mu.Unlock()
+				delete(r.renewing, name)
+				close(mine)
+			}, nil
+		}
+		r.mu.Unlock()
+		select {
+		case <-before:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 func (r *registry) serviceOf(challenge string) (string, error) {

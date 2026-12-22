@@ -78,7 +78,10 @@ function that leads public addresses to a local server.
 `lumi egress` uses the same dialer for the sandboxes. `internal/egress` accepts a
 connection (`gate`, the limits), asks the list (`Proxy.admit`) and then opens a
 tunnel, passes a plain HTTP request on, or hands the connection to `registry`,
-which serves the images of the private registry under its name.
+which serves the images of the private registry under its name. A tunnel to port 443
+first shows the name in its TLS handshake (`taken.greeting`), so that it cannot be
+used for another site. Whatever works for a connection of a sandbox ends with it:
+use the context that `bound` gives a request.
 
 `TestDeveloperTools` runs every package manager it finds. The gate has Go, Git,
 curl, wget and apt; for npm, pip and Docker compile it with `go test -c

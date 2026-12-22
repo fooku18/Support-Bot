@@ -130,5 +130,23 @@
     "file": "internal/egress/proxy.go",
     "old": "ReadHeaderTimeout: p.limits.Header, ",
     "new": ""
+  },
+  "EGR-23": {
+    "break": "the connection to a silent host outlives the one of the sandbox",
+    "file": "internal/egress/proxy.go",
+    "old": "\tdefer context.AfterFunc(client.alive, func() { upstream.Close() })()\n",
+    "new": ""
+  },
+  "EGR-24": {
+    "break": "the TLS in a tunnel may be for any other host",
+    "file": "internal/egress/proxy.go",
+    "old": "spoke && !names(name, t.host)",
+    "new": "spoke && !names(name, t.host) && name == \"\""
+  },
+  "EGR-25": {
+    "break": "the buffers of each connection may take megabytes",
+    "file": "internal/egress/conn.go",
+    "old": "own.SetWriteBuffer(elsewhere)",
+    "new": "own.SetWriteBuffer(4 << 20)"
   }
 }

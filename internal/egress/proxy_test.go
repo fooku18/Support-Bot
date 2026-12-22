@@ -2,6 +2,7 @@ package egress
 
 import (
 	"bufio"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -9,8 +10,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,7 +237,7 @@ func TestOneSideMayFinishFirst(t *testing.T) {
 	spec.Covers(t, "EGR-2")
 	i := newInternet(t)
 	i.Point("files.example.com", filesAt)
-	l := i.listen(filesAt + ":443")
+	l := i.listen(filesAt + ":8443")
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -250,9 +253,9 @@ func TestOneSideMayFinishFirst(t *testing.T) {
 			}()
 		}
 	}()
-	b := start(i, hosts("files.example.com"))
+	b := start(i, hosts("files.example.com:8443"))
 	upload := strings.Repeat("x", 300_000)
-	s := b.dial().send("CONNECT files.example.com:443 HTTP/1.1\r\n\r\nearly")
+	s := b.dial().send("CONNECT files.example.com:8443 HTTP/1.1\r\n\r\nearly")
 	if status, _ := s.answer(); status != "200 Connection Established" {
 		t.Fatal(status)
 	}
@@ -265,7 +268,7 @@ func TestOneSideMayFinishFirst(t *testing.T) {
 	if l := b.log.lines("tunnel")[0]; l["end"] != "done" || l["host"] != "files.example.com" || l["sent"].(float64) < 300_005 {
 		t.Errorf("logged %v", l)
 	}
-	left := b.dial().send("CONNECT files.example.com:443 HTTP/1.1\r\n\r\n")
+	left := b.dial().send("CONNECT files.example.com:8443 HTTP/1.1\r\n\r\n")
 	left.answer()
 	left.SetLinger(0)
 	left.Close()
@@ -274,7 +277,7 @@ func TestOneSideMayFinishFirst(t *testing.T) {
 
 func TestPlainRequestsAreCheckedAndWrittenAnew(t *testing.T) {
 	t.Parallel()
-	spec.Covers(t, "EGR-7")
+	spec.Covers(t, "EGR-2", "EGR-7")
 	i := newInternet(t)
 	i.Point("files.example.com", filesAt)
 	i.Point("other.example.com", strangerAt)
@@ -307,6 +310,10 @@ func TestPlainRequestsAreCheckedAndWrittenAnew(t *testing.T) {
 		t.Errorf("%s %q", status, body)
 	}
 	expect(`files: GET /a host=files.example.com body="" upgrade="" auth="" forwarded=""`)
+	for _, path := range []string{"/?p=a.git;a=snapshot;h=1", "/a?x=%zz&b=1", "/a//b/../c%2Fd?z=1&a=2"} {
+		b.dial().send("GET http://files.example.com" + path + " HTTP/1.1\r\nHost: files.example.com\r\n\r\n").answer()
+		expect("files: GET " + path + ` host=files.example.com body="" upgrade="" auth="" forwarded=""`)
+	}
 	s.send("GET http://other.example.com/b HTTP/1.1\r\nHost: files.example.com\r\n\r\n")
 	if status, _ := s.answer(); status != "403 Forbidden (egress denied other.example.com:80)" {
 		t.Error(status)
@@ -391,6 +398,27 @@ func TestLimitsOfASandbox(t *testing.T) {
 	if _, status, body := open("127.0.0.4"); !strings.HasPrefix(status, "503 ") || !strings.HasSuffix(body, "too many open connections in total\n") {
 		t.Errorf("%s %q", status, body)
 	}
+	var many []*socket
+	for n := range 30 {
+		many = append(many, from(fmt.Sprintf("127.0.1.%d", n/3+1)))
+	}
+	begin := time.Now()
+	b.await("the end of the connections far over the total", func() bool {
+		open := 0
+		for _, s := range many {
+			s.SetReadDeadline(time.Now().Add(5 * time.Millisecond))
+			if _, err := s.in.Peek(1); errors.Is(err, os.ErrDeadlineExceeded) {
+				open++
+			}
+		}
+		return open <= 5
+	})
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("they were held for %s", took)
+	}
+	for _, s := range many {
+		s.Close()
+	}
 	held[0].Close()
 	b.await("a free place", func() bool {
 		s, status, _ := open("127.0.0.2")
@@ -407,7 +435,7 @@ func TestConnectionsThatNeverEnd(t *testing.T) {
 	}
 	i := newInternet(t)
 	i.Point("files.example.com", filesAt)
-	l := i.listen(filesAt + ":443")
+	l := i.listen(filesAt + ":8443")
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -441,8 +469,8 @@ func TestConnectionsThatNeverEnd(t *testing.T) {
 		{"open for too long", func(l *Limits) { l.Idle, l.Life = 400*time.Millisecond, time.Second }, 50 * time.Millisecond, 1},
 		{"too many bytes", func(l *Limits) { l.Bytes = 1 << 20 }, 0, 10_000},
 	} {
-		b := start(i, hosts("files.example.com"), c.change)
-		s, status, _ := b.connectTo("files.example.com:443")
+		b := start(i, hosts("files.example.com:8443"), c.change)
+		s, status, _ := b.connectTo("files.example.com:8443")
 		if status != "200 Connection Established" {
 			t.Fatal(status)
 		}
@@ -499,5 +527,210 @@ func TestLife(t *testing.T) {
 	s.send("GET /other HTTP/1.1\r\nHost: x\r\n\r\n")
 	if status, body := s.answer(); status != "400 Bad Request (egress denied)" || !strings.Contains(body, "this is a proxy") {
 		t.Errorf("%s %q", status, body)
+	}
+}
+
+func TestTheConnectionToTheHostEndsToo(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "EGR-23")
+	flood := func(s *socket) {
+		for chunk := make([]byte, 1<<20); ; {
+			if _, err := s.Write(chunk); err != nil {
+				return
+			}
+		}
+	}
+	for name, attack := range map[string]func(b *bench) *socket{
+		"a silent host, and a sandbox that has finished": func(b *bench) *socket {
+			s, _, _ := b.connectTo("files.example.com:8443")
+			s.CloseWrite()
+			return s
+		},
+		"a host that does not read": func(b *bench) *socket {
+			s, _, _ := b.connectTo("files.example.com:8443")
+			go flood(s)
+			return s
+		},
+		"plain HTTP to a host that does not read": func(b *bench) *socket {
+			s := b.dial().send("POST http://files.example.com:8443/ HTTP/1.1\r\nHost: files.example.com\r\nContent-Length: 1000000000\r\n\r\n")
+			go flood(s)
+			return s
+		},
+	} {
+		i := newInternet(t)
+		i.Point("files.example.com", filesAt)
+		accepted := make(chan net.Conn, 1)
+		l := i.listen(filesAt + ":8443")
+		go func() {
+			if c, err := l.Accept(); err == nil {
+				accepted <- c
+			}
+		}()
+		var mine net.Conn
+		i.closed = make(chan struct{})
+		b := start(i, hosts("files.example.com:8443"), func(l *Limits) { l.Idle = 500 * time.Millisecond })
+		attack(b)
+		mine = <-accepted
+		select {
+		case <-i.closed:
+		case <-time.After(patience.For(5 * time.Second)):
+			t.Errorf("%s: the connection to the host is still open", name)
+		}
+		mine.Close()
+	}
+}
+
+func TestATunnelIsForItsHostOnly(t *testing.T) {
+	t.Parallel()
+	spec.Covers(t, "EGR-1", "EGR-24")
+	i := newInternet(t)
+	i.Point("files.example.com", filesAt)
+	heard := make(chan string, 100)
+	i.site(filesAt+":443", func(w http.ResponseWriter, r *http.Request) {
+		heard <- r.Host
+		fmt.Fprint(w, "hello")
+	})
+	b := start(i, hosts("files.example.com"))
+	for name, c := range map[string]struct {
+		server string
+		slow   bool
+		reason string
+	}{
+		"the host":             {server: "files.example.com"},
+		"the host, in pieces":  {server: "files.example.com", slow: true},
+		"another site":         {server: "other.example.net", reason: "the tunnel is used for another host, other.example.net"},
+		"a part of the domain": {server: "example.com", reason: "the tunnel is used for another host, example.com"},
+		"no name":              {reason: "the tunnel does not begin with TLS for this host"},
+	} {
+		before := len(b.log.lines("egress denied"))
+		s, _, _ := b.connectTo("files.example.com:443")
+		var wire net.Conn = s.TCPConn
+		if c.slow {
+			wire = pieces{wire}
+		}
+		secure := tls.Client(wire, &tls.Config{ServerName: c.server, InsecureSkipVerify: true})
+		_, err := fmt.Fprint(secure, "GET / HTTP/1.1\r\nHost: other.example.net\r\nConnection: close\r\n\r\n")
+		if c.reason == "" {
+			answer, _ := io.ReadAll(secure)
+			if err != nil || !strings.HasSuffix(string(answer), "hello") || len(heard) != 1 {
+				t.Errorf("%s: %q %v", name, answer, err)
+			} else {
+				<-heard
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "unrecognized name") || len(heard) != 0 {
+			t.Errorf("%s: %v", name, err)
+		}
+		advice := ""
+		if c.server != "" {
+			advice = "add " + c.server + ":443 to EGRESS_HOSTS"
+		}
+		lines := b.log.lines("egress denied")
+		if len(lines) != before+1 || lines[before]["host"] != "files.example.com" || lines[before]["reason"] != c.reason || lines[before]["advice"] != advice || lines[before]["sandbox"] != "127.0.0.1" {
+			t.Errorf("%s: logged %v", name, lines[before:])
+		}
+	}
+	s, _, _ := b.connectTo("files.example.com:443")
+	s.send("GET / HTTP/1.1\r\nHost: other.example.net\r\n\r\n")
+	if rest, _ := io.ReadAll(s.in); strings.Contains(string(rest), "HTTP/") {
+		t.Errorf("without TLS the host says %q", rest)
+	}
+	tunnels, refusals := len(b.log.lines("tunnel")), len(b.log.lines("egress denied"))
+	unused, _, _ := b.connectTo("files.example.com:443")
+	unused.Close()
+	b.await("the line of a tunnel nobody used", func() bool { return len(b.log.lines("tunnel")) > tunnels })
+	if now := len(b.log.lines("egress denied")); now != refusals {
+		t.Errorf("%d refusals after a tunnel nobody used, not %d", now, refusals)
+	}
+}
+
+type pieces struct{ net.Conn }
+
+func (p pieces) Write(b []byte) (int, error) {
+	for n := range b {
+		if _, err := p.Conn.Write(b[n : n+1]); err != nil {
+			return n, err
+		}
+	}
+	return len(b), nil
+}
+
+func TestWhatNobodyTakesIsNotKept(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the size of the buffers is known on Linux only")
+	}
+	t.Parallel()
+	spec.Covers(t, "EGR-25")
+	g := newRegistry(t)
+	g.Point("files.example.com", filesAt)
+	l := g.listen(filesAt + ":8443")
+	both := make(chan net.Conn)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			both <- c
+		}
+	}()
+	var stored atomic.Int64
+	g.site(storageAt+":443", func(w http.ResponseWriter, r *http.Request) {
+		for chunk := make([]byte, 16<<10); ; {
+			n, err := w.Write(chunk)
+			if stored.Add(int64(n)); err != nil {
+				return
+			}
+		}
+	})
+	env := with(g.env(), "EGRESS_HOSTS", "files.example.com:8443")
+	b := start(g.internet, env)
+	fill := func(to net.Conn) (kept int) {
+		for chunk := make([]byte, 16<<10); ; {
+			to.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+			n, err := to.Write(chunk)
+			if kept += n; err != nil {
+				return kept
+			}
+		}
+	}
+	drain := func(from io.Reader, size int64) {
+		if _, err := io.CopyN(io.Discard, from, size); err != nil {
+			t.Error(err)
+		}
+	}
+	const most, warm = 1<<20 + 500<<10, 40 << 20
+	for range 32 {
+		b.dial().send("CONNECT files.example.com:8443 HTTP/1.1\r\n\r\n").answer()
+		defer (<-both).Close()
+	}
+	for name, turn := range map[string]func(sandbox, host net.Conn) (from, to net.Conn){
+		"to the host":    func(sandbox, host net.Conn) (from, to net.Conn) { return sandbox, host },
+		"to the sandbox": func(sandbox, host net.Conn) (from, to net.Conn) { return host, sandbox },
+	} {
+		s := b.dial()
+		s.SetReadBuffer(128 << 10)
+		s.SetWriteBuffer(128 << 10)
+		s.send("CONNECT files.example.com:8443 HTTP/1.1\r\n\r\n").answer()
+		host := <-both
+		defer host.Close()
+		from, to := turn(s.TCPConn, host)
+		go func() {
+			from.Write(make([]byte, warm))
+		}()
+		drain(to, warm)
+		if kept := fill(from); kept > most {
+			t.Errorf("%s: %d KiB are on the way", name, kept>>10)
+		}
+	}
+	s, _, _ := b.connectTo(images + ":443")
+	s.SetReadBuffer(128 << 10)
+	secure := tls.Client(s.TCPConn, &tls.Config{ServerName: images, InsecureSkipVerify: true})
+	fmt.Fprintf(secure, "GET /v2/base/blobs/%s HTTP/1.1\r\nHost: %s\r\n\r\n", g.digest(), images)
+	drain(secure, warm)
+	time.Sleep(time.Second)
+	if kept := stored.Load() - warm; kept > most {
+		t.Errorf("a download: %d KiB are on the way", kept>>10)
 	}
 }

@@ -41,6 +41,19 @@ type internet struct {
 	mu     sync.Mutex
 	at     map[string]string
 	dialed []string
+	made   []net.Conn
+	closed chan struct{}
+}
+
+type watched struct {
+	net.Conn
+	once   sync.Once
+	closed chan struct{}
+}
+
+func (w *watched) Close() error {
+	w.once.Do(func() { close(w.closed) })
+	return w.Conn.Close()
 }
 
 func newInternet(t testing.TB) *internet {
@@ -66,7 +79,17 @@ func (i *internet) connect(ctx context.Context, network, address string) (net.Co
 	if local == "" {
 		return nil, errors.New("nobody listens at " + address)
 	}
-	return new(net.Dialer).DialContext(ctx, network, local)
+	c, err := new(net.Dialer).DialContext(ctx, network, local)
+	if err != nil {
+		return nil, err
+	}
+	if i.closed != nil {
+		return &watched{Conn: c, closed: i.closed}, nil
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.made = append(i.made, c)
+	return c, nil
 }
 
 func (i *internet) reached() []string {
@@ -85,7 +108,18 @@ func (i *internet) listen(address string) net.Listener {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.at[address] = l.Addr().String()
-	return l
+	return lean{l}
+}
+
+type lean struct{ net.Listener }
+
+func (l lean) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		c.(*net.TCPConn).SetWriteBuffer(128 << 10)
+		c.(*net.TCPConn).SetReadBuffer(128 << 10)
+	}
+	return c, err
 }
 
 func (i *internet) site(address string, h http.HandlerFunc) {

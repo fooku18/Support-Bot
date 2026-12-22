@@ -34,12 +34,10 @@ func New(c Config, log *slog.Logger) *Proxy {
 	return &Proxy{config: c, limits: Standard, public: &netguard.Dialer{}, internal: &netguard.Dialer{Internal: true}, log: log}
 }
 
-type connection struct{}
-
 func (p *Proxy) Serve(ctx context.Context, listener net.Listener) error {
 	p.plain = map[bool]http.RoundTripper{}
 	for internal, dialer := range map[bool]*netguard.Dialer{false: p.public, true: p.internal} {
-		dialer.Within = p.limits.Reach
+		dialer.Within, dialer.Connect = p.limits.Reach, bounded(dialer.Connect)
 		transport := dialer.Transport()
 		transport.DisableCompression = true
 		p.plain[internal] = transport
@@ -50,7 +48,7 @@ func (p *Proxy) Serve(ctx context.Context, listener net.Listener) error {
 	}
 	server := &http.Server{
 		Handler: p, ReadHeaderTimeout: p.limits.Header, IdleTimeout: time.Minute, MaxHeaderBytes: 64 << 10,
-		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return context.WithValue(ctx, connection{}, c) },
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return bound(ctx, c.(*conn)) },
 		ErrorLog:    slog.NewLogLogger(p.log.Handler(), slog.LevelWarn),
 	}
 	defer context.AfterFunc(ctx, func() { server.Close() })()
@@ -185,7 +183,14 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, t target) {
 		return
 	}
 	defer client.Close()
+	defer context.AfterFunc(client.alive, func() { upstream.Close() })()
 	io.WriteString(client, established)
+	if t.port == 443 {
+		if name, spoke := client.greeting(); spoke && !names(name, t.host) {
+			p.astray(client, t, name)
+			return
+		}
+	}
 	var both sync.WaitGroup
 	both.Go(func() { pass(upstream, client) })
 	both.Go(func() { pass(client, upstream) })
@@ -195,6 +200,22 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, t target) {
 		ended = *why
 	}
 	p.log.Info("tunnel", "host", t.host, "port", t.port, "sandbox", client.sandbox, "sent", client.sent.Load(), "received", client.received.Load(), "ms", time.Since(start).Milliseconds(), "end", ended)
+}
+
+func names(given, host string) bool {
+	name, ok := netguard.Name(given)
+	return ok && name == host
+}
+
+const unrecognizedName = "\x15\x03\x03\x00\x02\x02\x70"
+
+func (p *Proxy) astray(client *taken, t target, name string) {
+	why, advice := "the tunnel does not begin with TLS for this host", ""
+	if other, ok := netguard.Name(name); ok {
+		why, advice = "the tunnel is used for another host, "+other, fmt.Sprintf("add %s:443 to %s", other, publicHosts)
+	}
+	p.log.Warn("egress denied", "host", t.host, "port", t.port, "sandbox", client.sandbox, "reason", why, "advice", advice)
+	client.say(unrecognizedName)
 }
 
 func pass(to, from net.Conn) {
@@ -213,6 +234,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, t target) {
 		Transport: p.plain[p.config.hosts[t]],
 		Rewrite: func(out *httputil.ProxyRequest) {
 			out.Out.URL.Host = t.String()
+			out.Out.URL.RawQuery = out.In.URL.RawQuery
 			out.Out.Host = strings.TrimSuffix(t.String(), ":80")
 		},
 		ModifyResponse: func(answer *http.Response) error {
@@ -270,7 +292,6 @@ func (p *Proxy) refuse(w http.ResponseWriter, r *http.Request, t target, err err
 	if err != nil {
 		return
 	}
-	defer client.Close()
 	phrase, body := "egress "+verb, "egress "+verb+": "
 	if t.port != 0 {
 		phrase, body = phrase+" "+t.String(), body+t.String()+": "
@@ -280,11 +301,9 @@ func (p *Proxy) refuse(w http.ResponseWriter, r *http.Request, t target, err err
 		body += "; an operator can " + no.advice
 	}
 	body += "\n"
-	client.SetDeadline(time.Now().Add(time.Second))
-	fmt.Fprintf(client, "HTTP/1.1 %d %s (%s)\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\n\r\n", no.status, http.StatusText(no.status), phrase, len(body))
-	if r.Method != http.MethodHead {
-		io.WriteString(client, body)
+	head := fmt.Sprintf("HTTP/1.1 %d %s (%s)\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\n\r\n", no.status, http.StatusText(no.status), phrase, len(body))
+	if r.Method == http.MethodHead {
+		body = ""
 	}
-	client.CloseWrite()
-	io.Copy(io.Discard, client)
+	client.say(head + body)
 }

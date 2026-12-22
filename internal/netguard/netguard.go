@@ -106,6 +106,9 @@ func (d *Dialer) addresses(ctx context.Context, given string) (string, []netip.A
 	if d.Refused.host(host) {
 		return host, nil, &Error{host, Excluded}
 	}
+	if !d.Internal && Local(host) {
+		return host, nil, &Error{host, Private}
+	}
 	absolute := host + "."
 	if d.Internal {
 		absolute = host

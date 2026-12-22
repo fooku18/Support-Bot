@@ -79,7 +79,7 @@ func readTarget(entry string, internal bool) (target, error) {
 	if !ok {
 		return target{}, errors.New("is not a host name such as registry.npmjs.org; an address, a wildcard and letters outside ASCII are not possible")
 	}
-	if !internal && !strings.Contains(host, ".") {
+	if !internal && netguard.Local(host) {
 		return target{}, fmt.Errorf("is a name of your own network; it belongs to %s", internalHosts)
 	}
 	return target{host, uint16(port)}, nil
@@ -110,7 +110,7 @@ func readRegistry(env func(string) string) (*registry, error) {
 		return nil, fmt.Errorf("%s: not set, but %s is; private images need all of them", strings.Join(missing, ", "), slices.Min(slices.Collect(maps.Keys(settings))))
 	}
 	var problems []error
-	r := &registry{storage: map[string]bool{}, login: settings[loginFile], cert: settings[certFile], key: settings[keyFile], tokens: map[string]token{}}
+	r := &registry{storage: map[string]bool{}, login: settings[loginFile], cert: settings[certFile], key: settings[keyFile], tokens: map[string]token{}, renewing: map[string]chan struct{}{}}
 	var ok bool
 	if r.host, ok = netguard.Name(settings[registryHost]); !ok {
 		problems = append(problems, fmt.Errorf("%s: not a host name such as registry.example.com", registryHost))
