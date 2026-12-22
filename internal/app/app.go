@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"lumi/internal/slackapi"
 	"lumi/internal/slacktransport"
 	"lumi/internal/tool"
+	"lumi/internal/trigger"
 	"lumi/internal/usage"
 )
 
@@ -97,13 +99,15 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	effects := effect.New(d)
 	board := progress.New(ctx, d, guard, log)
 	tools := toolbox(store, guard, board, log)
+	timer := trigger.New(trigger.Scheduler{DB: d, Guard: guard, Log: log, Now: time.Now})
 	engine := run.New(ctx, run.Config{
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, log).Compose,
-		Offer:      offer(tools),
+		Offer:      offer(tools, timer),
 		Observer:   board,
 	})
+	timer.Start = engine.Wake
 	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Models: models, Kinds: kinds(tools), Log: log, Now: time.Now})
 	if err := board.Recover(ctx); err != nil {
 		return err
@@ -116,7 +120,9 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	go tools.Watch(ctx, tool.CheckEvery)
+	var beside sync.WaitGroup
+	beside.Go(func() { tools.Watch(ctx, tool.CheckEvery) })
+	beside.Go(func() { timer.Run(ctx) })
 	working.Store(true)
 	log.Info("working", "continued_runs", runs, "open_events", events)
 	if c.SlackAppToken != "" {
@@ -128,6 +134,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	working.Store(false)
 	log.Info("stopping after the current writes")
+	beside.Wait()
 	intake.Wait()
 	engine.Wait()
 	board.Wait()

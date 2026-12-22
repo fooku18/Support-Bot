@@ -85,7 +85,7 @@ func (e *Engine) Interrupt(ctx context.Context, r Run) {
 	}
 	e.mu.Unlock()
 	if r.State == stateDone {
-		e.Observer.Ended(ctx, r)
+		e.observer(r).Ended(ctx, r)
 	}
 	e.Wake(r.ConversationID)
 }
@@ -133,7 +133,7 @@ func (e *Engine) serve(ctx context.Context, conversation string) bool {
 	}
 	if ended, _ := e.store.ended(ctx, r.ID); ended {
 		e.Log.Info("run withdrawn", "run", r.ID)
-		e.Observer.Ended(ctx, r)
+		e.observer(r).Ended(ctx, r)
 	}
 	return true
 }
@@ -198,7 +198,7 @@ func (e *Engine) loop(ctx context.Context, j *job) error {
 	if j.channel, err = e.permitted(ctx, j.Subject()); err != nil {
 		return err
 	}
-	e.Observer.Working(ctx, j.Run)
+	e.observer(j.Run).Working(ctx, j.Run)
 	var request []llm.Block
 	if j.State == stateQueued {
 		if request, err = e.Compose(ctx, j.Run, j.channel); err != nil {
@@ -316,6 +316,6 @@ func (e *Engine) close(ctx context.Context, r Run) error {
 		return err
 	}
 	r.State = stateDone
-	e.Observer.Ended(ctx, r)
+	e.observer(r).Ended(ctx, r)
 	return nil
 }

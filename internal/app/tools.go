@@ -18,6 +18,7 @@ import (
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
+	"lumi/internal/trigger"
 )
 
 func toolbox(store *settings.Store, guard *access.Guard, board *progress.Board, log *slog.Logger) *tool.Toolbox {
@@ -46,8 +47,13 @@ func kinds(box *tool.Toolbox) []settings.Kind {
 	return out
 }
 
-func offer(box *tool.Toolbox) run.Offer {
+func offer(box *tool.Toolbox, timer *trigger.Scheduler) run.Offer {
 	return func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
-		return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID)
+		if r.Unattended() {
+			return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool { return t.Name == progress.Checklist })
+		}
+		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
+		offered.Tools = append(offered.Tools, timer.FollowUp())
+		return offered, err
 	}
 }

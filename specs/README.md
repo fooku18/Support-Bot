@@ -64,7 +64,7 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | CMD | [commands](commands.md) | `!help`, `!config`, `!memory`, `!feedback`, `!mute`, `!restart` | done |
 | FRK | [fork](fork.md) | `!fork` | done |
 | FBK | [feedback](feedback.md) | votes and answering again | todo |
-| FUP | [follow-ups](follow-ups.md) | something later in the same thread | spec |
+| FUP | [follow-ups](follow-ups.md) | something later in the same thread | done |
 | HOK | [webhooks](webhooks.md) | another system wakes the bot | todo |
 | SCH | [schedules](schedules.md) | posts at fixed times | todo |
 | XPO | [cross-post](cross-post.md) | a summary in another channel | todo |

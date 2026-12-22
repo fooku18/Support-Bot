@@ -3,6 +3,7 @@ package slackapi
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -48,6 +49,10 @@ func Date(ts string) string {
 	s, _ := strconv.ParseInt(seconds, 10, 64)
 	micro, _ := strconv.ParseInt(fraction, 10, 64)
 	return time.Unix(s, micro*1000).UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+func Timestamp(at time.Time) string {
+	return fmt.Sprintf("%d.%06d", at.Unix(), at.Nanosecond()/1000)
 }
 
 func (p *People) Names(ctx context.Context, c *Client, team string, views []View) map[string]string {

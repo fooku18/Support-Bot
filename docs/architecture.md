@@ -32,13 +32,13 @@ enforces it from [boundaries.json](boundaries.json).
 | 9 | `app` | configuration and wiring: the only place that knows every package |
 | 8 | `bot`, `ui` | Slack events, commands and messages; settings UI, API, webhooks |
 | 7 | `coding` | plans, sandboxes, publication |
-| 6 | `progress`, `request` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files |
+| 6 | `progress`, `request`, `trigger` | ⏳, the status message and its checklist while a run works; what the model reads of a request: thread, names, files; runs that start without a message |
 | 5 | `run` | the agent loop, conversations, recovery, delivery |
 | 4 | `integrations/...`, `codemode` | tools and the services behind them |
 | 3 | `tool` | what a tool is, and the only way to call one |
 | 2 | `access`, `effect` | who may do what now, and the only way to post; writing once |
 | 1 | `db`, `settings`, `usage`, `slackapi`, `gitlabapi`, `llm`, `mcp`, `pagereader` | database, stored settings, usage records and prices, clients of Slack, GitLab, the models, the page reader and of servers that speak MCP |
-| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, ... | helpers without state; `rest` is how a tool talks to its service |
+| 0 | `render`, `redact`, `schema`, `secretbox`, `keyed`, `pdf`, `rest`, `cron`, ... | helpers without state; `rest` is how a tool talks to its service |
 
 ## The four gates
 
@@ -133,7 +133,7 @@ stateDiagram-v2
     working --> answered: answer, notice or "Stopped."
     answered --> done: posted, or withheld
     waiting --> done: a new request took its place
-    working --> done: withdrawn, or no access
+    working --> done: withdrawn, no access, or nothing to say
     queued --> done: stopped while another run was ahead
 ```
 
@@ -155,8 +155,8 @@ stateDiagram-v2
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
   corrections, have tools with `Writes: true`, end an open question, start in a muted
-  thread. A kind that
-  is not in the table gets none of it. `Engine.offer` leaves the writing tools
+  thread. An unattended run shows no progress and may end with nothing to say
+  (`stay_silent`). A kind that is not in the table gets none of it. `Engine.offer` leaves the writing tools
   out before the model or `search_tools` sees them, and a call of one of them
   finds no tool. It does the same for the first turn after a run that stopped.
 - **A new kind** starts with `run.Accept` in the transaction that records its
@@ -175,6 +175,27 @@ the run, and the call of a question. Below an answer stand its footer, **Try
 again** when it can be repeated, and what `Buttons` of `run.Config` adds. A post
 outside the thread of a run, such as the greeting in a channel, goes through
 `Guard.Announce` and `effect`.
+
+## Runs without a message
+
+`trigger.Scheduler` starts everything that happens at a time. There is one loop
+in the process and no timer per entry: `Pass` starts what is due in the
+database and says when the next look is worth it. So it does not matter whether
+an entry came due while the bot worked, was stopped or was busy. `Poke` ends the
+wait when something new is stored.
+
+An entry is moved on in the transaction that accepts its run, and the event key
+of the run names the entry and its time. A crash before the commit leaves both
+undone, one after it leaves neither to do again. What is more than an hour late
+is moved on without a run.
+
+`followups` belong to the run that planned them; the thread, the person and the
+message whose access counts are those of that run. A follow-up that is due waits
+while `run.Thread.Busy`. `request` reads the thread up to `Run.ReadTo`, which is
+the source message for a request and the start of the run for an unattended one.
+
+`cron` has the times. It turns each time on the wall into the moments at which
+the clock of the zone shows it: none, one or two around a change of the clock.
 
 ## Messages and clicks
 

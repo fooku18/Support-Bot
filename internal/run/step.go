@@ -21,6 +21,9 @@ func (e *Engine) offer(ctx context.Context, j *job) (tool.Offered, error) {
 	if j.kind().Asks {
 		tools = append(tools, e.ask)
 	}
+	if j.Unattended() {
+		tools = append(tools, staySilent())
+	}
 	if j.before != "" || !j.kind().Changes {
 		tools = slices.DeleteFunc(tools, func(t tool.Tool) bool { return t.Writes })
 	}
@@ -160,7 +163,7 @@ func (e *Engine) callTools(ctx context.Context, j *job, last turn) error {
 				}
 				if asked {
 					j.State = stateAsking
-					e.Observer.Ended(ctx, j.Run)
+					e.observer(j.Run).Ended(ctx, j.Run)
 					return nil
 				}
 				result = tool.Result{Text: occupied, Error: true}
@@ -194,7 +197,7 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 	if err != nil {
 		return tool.Result{}, err
 	}
-	e.Observer.Calling(ctx, j.Run, call)
+	e.observer(j.Run).Calling(ctx, j.Run, call)
 	result, err := e.Dispatcher.Call(ctx, offered.Tools, call.Name, tool.Request{
 		Subject: j.Subject(), Run: j.ID, Conversation: j.ConversationID, Call: key, Input: call.Input, Answer: asked.Answer,
 	})
@@ -206,6 +209,12 @@ func (e *Engine) callTool(ctx context.Context, j *job, call llm.Block, key strin
 
 func (e *Engine) conclude(ctx context.Context, j *job, last turn) error {
 	text := llm.JoinText(last.Blocks)
+	if j.silent() {
+		if ended, err := e.store.endSilently(ctx, j.Run); ended || err != nil {
+			j.State = stateDone
+			return err
+		}
+	}
 	switch {
 	case last.stop == llm.StopLength:
 		return e.stop(ctx, j, noticeLength)

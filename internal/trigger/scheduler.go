@@ -1,0 +1,82 @@
+package trigger
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"lumi/internal/access"
+	"lumi/internal/cron"
+	"lumi/internal/db"
+)
+
+const (
+	grace       = time.Hour
+	LookAgain   = 10 * time.Second
+	longestWait = time.Minute
+	oneCheck    = 30 * time.Second
+)
+
+type Scheduler struct {
+	DB    *db.DB
+	Guard *access.Guard
+	Start func(conversation string)
+	Log   *slog.Logger
+	Now   func() time.Time
+	poked chan struct{}
+}
+
+func New(s Scheduler) *Scheduler {
+	s.poked = make(chan struct{}, 1)
+	return &s
+}
+
+func (s *Scheduler) Poke() {
+	select {
+	case s.poked <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Scheduler) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		wait, err := s.Pass(ctx)
+		if err != nil && ctx.Err() == nil {
+			s.Log.Error("what is due has not started; trying again", "error", err)
+			wait = LookAgain
+		}
+		select {
+		case <-ctx.Done():
+		case <-s.poked:
+		case <-time.After(max(wait, 0)):
+		}
+	}
+}
+
+func (s *Scheduler) Pass(ctx context.Context) (wait time.Duration, err error) {
+	later, err := s.followups(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if later {
+		return LookAgain, nil
+	}
+	var next *time.Time
+	if err := s.DB.QueryRow(ctx, "select min(due_at) from followups").Scan(&next); err != nil {
+		return 0, err
+	}
+	if next == nil {
+		return longestWait, nil
+	}
+	return min(next.Sub(s.Now()), longestWait), nil
+}
+
+func following(pattern, zone string, now time.Time) (time.Time, bool, error) {
+	schedule, err := cron.Parse(pattern, zone)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("the stored times %q (%s): %w", pattern, zone, err)
+	}
+	next, found := schedule.Next(now)
+	return next, found, nil
+}
