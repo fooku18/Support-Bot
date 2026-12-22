@@ -221,7 +221,7 @@ func TestOnlySearchesAreCounted(t *testing.T) {
 }
 
 func TestVertexLocations(t *testing.T) {
-	spec.Covers(t, "MDL-3", "MDL-19")
+	spec.Covers(t, "MDL-3")
 	for location, host := range map[string]string{"global": "aiplatform.googleapis.com", "eu": "aiplatform.eu.rep.googleapis.com", "us": "aiplatform.us.rep.googleapis.com", "europe-west1": "europe-west1-aiplatform.googleapis.com"} {
 		b := newBench(t, fourRoutes)
 		c := direct(b.fake)
@@ -266,7 +266,7 @@ func TestSignInTrouble(t *testing.T) {
 }
 
 func TestGatewayThatNamesItsCalls(t *testing.T) {
-	spec.Covers(t, "MDL-2", "MDL-19")
+	spec.Covers(t, "MDL-2")
 	b := newBench(t, fourRoutes)
 	at := llm.Connection{URL: "https://gateway.example.com/v1beta1/projects/example-project/locations/global/publishers", Key: fakemodel.Key}
 	b.open(entry("gemini"), llm.Connections{Vertex: at}, hosts{"gateway.example.com": b.fake.Vertex()})
