@@ -172,12 +172,14 @@ export function isChannelMemorySnapshot(value: unknown): value is ChannelMemoryS
 }
 
 /**
- * Literal cells for the durable memory-list presentation (ID, note, confirmation).
+ * Literal cells for the durable memory-list presentation: ID, note and
+ * confirmation. A fourth entry is the editor's Slack user ID, which the
+ * adapter shows as a mention below the confirmation.
  *
  * @public
  */
 export interface CommandReceiptTable {
-  rows: Array<[string, string, string]>;
+  rows: Array<[string, string, string, string?]>;
 }
 
 /**

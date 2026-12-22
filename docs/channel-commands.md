@@ -237,7 +237,7 @@ The editor writes a subset of the **Settings** tab of the channel page:
   removes it, and whitespace-only text also counts as empty. The two parts are
   joined exactly and normalized once, with a combined 4,000 UTF-16-unit limit.
 
-A save that changes something posts a public receipt that names the editor and
+A save that changes something posts a public receipt that mentions the editor and names
 only the changed settings. Instructions appear as "set", "edited" or "removed"
 with their length, never their text.
 
@@ -302,7 +302,7 @@ Limits are 50 active notes, 1,000 UTF-16 units per note, 12,000 total raw units
 and 24,000 rendered units. Writes exceeding a limit are refused, never
 truncated or pruned. Lists show at most ten notes per page in a native Slack table with ID, note
 and last-confirmed columns. Note text stays literal and wraps; confirmation
-shows a UTC time and the Slack user ID of the last writer. Lists label
+shows a UTC time and mentions the last writer. Lists label
 their revision and page and split long pages into bounded receipt parts.
 
 A real inference run pins an authoritative snapshot at its first claim.
@@ -327,7 +327,9 @@ old grants/editors. Explicit workspace deletion removes these records.
 
 Memory changes and authorized help/list/error responses are public in the
 source thread. Configuration drafts and access denials are private; committed
-Slack configuration changes have public receipts. A receipt has a stable
+Slack configuration changes have public receipts. A receipt of a made change
+starts with a mention of the person who made it; the rest, including any markup
+in a note, is literal text. A refusal names nobody. A receipt has a stable
 part identity, a persisted delivery lease and reconciliation after ambiguous
 posts. Delivery is not exactly-once. Failed/uncertain delivery does not roll
 back committed state. Admins can inspect the latest 200 receipt statuses at

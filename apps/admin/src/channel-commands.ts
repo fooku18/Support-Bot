@@ -82,6 +82,8 @@ export interface ModelCatalogView {
   defaultKey: string | null;
   labels: Readonly<Record<string, string>>;
 }
+/** What a receipt shows besides its text, stored beside it as a list's table is. */
+type ReceiptShown = { help: CommandReceiptHelp } | { actor: string };
 export interface Receipt {
   id: string;
   teamId: string;
@@ -90,6 +92,8 @@ export interface Receipt {
   body: string;
   table?: CommandReceiptTable;
   help?: CommandReceiptHelp;
+  /** Slack user ID of the person who made the change; the body continues the sentence. */
+  actor?: string;
   reconcile: boolean;
   lease: string;
   committedAt: number;
@@ -118,6 +122,7 @@ const HELP_COMMANDS =
   'Commands: !config (channel settings), !feedback, !memory (channel notes); in a thread: !mute, !unmute, !restart, !fork <prompt>.';
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 const slackTs = /^\d{10,16}\.\d{1,6}$/;
+const SLACK_USER = /^[UW][A-Z0-9]+$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
@@ -202,7 +207,7 @@ export class ChannelCommands {
   private async authorize(team: string, channel: string, actor: string): Promise<number> {
     required(team, /^T[A-Z0-9]+$/, 'workspace');
     required(channel, /^[CG][A-Z0-9]+$/, 'channel');
-    required(actor, /^[UW][A-Z0-9]+$/, 'actor');
+    required(actor, SLACK_USER, 'actor');
     const installation = await this.store.installation(team);
     const document = await this.store.currentDocument();
     let allowed = false;
@@ -265,7 +270,7 @@ export class ChannelCommands {
     channel: string,
     thread: string,
     body: string,
-    help?: CommandReceiptHelp,
+    shown?: ReceiptShown,
   ): Promise<void> {
     // Plain text blocks prevent note content from creating mentions, links or formatting.
     const points = Array.from(body);
@@ -283,11 +288,11 @@ export class ChannelCommands {
         this.now(),
       );
     }
-    if (help)
+    if (shown)
       await this.store.run(
         'INSERT INTO channel_command_receipt_tables VALUES(?,?)',
         `${id}:0`,
-        JSON.stringify({ help }),
+        JSON.stringify(shown),
       );
   }
   private async listReceipts(
@@ -301,22 +306,23 @@ export class ChannelCommands {
   ): Promise<void> {
     const rows = snapshot.entries
       .slice((page - 1) * 10, page * 10)
-      .map((entry): [string, string, string] => [
-        `#${entry.id}`,
-        entry.text,
-        `${new Date(entry.lastConfirmedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC\n${Array.from(
-          entry.editor,
-        )
-          .slice(0, 80)
-          .join('')}`,
-      ]);
+      .map((entry): CommandReceiptTable['rows'][number] => {
+        const confirmed = `${new Date(entry.lastConfirmedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+        return SLACK_USER.test(entry.editor)
+          ? [`#${entry.id}`, entry.text, confirmed, entry.editor]
+          : [
+              `#${entry.id}`,
+              entry.text,
+              `${confirmed}\n${Array.from(entry.editor).slice(0, 80).join('')}`,
+            ];
+      });
     // Slack allows 10,000 characters across table cells. Keep headroom for headers,
     // never split a note, and persist each part's immutable presentation for retries.
     const parts: CommandReceiptTable[] = [];
     let current: CommandReceiptTable = { rows: [] };
     let chars = 0;
     for (const row of rows) {
-      const size = row.reduce((sum, cell) => sum + cell.length, 0);
+      const size = row.reduce((sum, cell) => sum + (cell?.length ?? 0), 0);
       if (chars + size > 8500 && current.rows.length) {
         parts.push(current);
         current = { rows: [] };
@@ -407,7 +413,7 @@ export class ChannelCommands {
       const id = randomUUID();
       let outcome: CommandOutcome = { id, kind: 'receipt' };
       let receipt = CHANNEL_COMMAND_HELP;
-      let help: CommandReceiptHelp | undefined;
+      let shown: ReceiptShown | undefined;
       if (command.kind === 'configure') {
         const grant = randomUUID();
         await this.store.run(
@@ -459,14 +465,16 @@ export class ChannelCommands {
           'What did we decide in this thread?',
           'Can you chart these numbers?',
         ].slice(0, 3);
-        help = {
-          tools,
-          missing,
-          examples,
-          ...(assignment?.crossPost ? { crossPost: true as const } : {}),
-          ...(this.publicUrl
-            ? { settingsUrl: channelToolsUrl(this.publicUrl, team, channel) }
-            : {}),
+        shown = {
+          help: {
+            tools,
+            missing,
+            examples,
+            ...(assignment?.crossPost ? { crossPost: true as const } : {}),
+            ...(this.publicUrl
+              ? { settingsUrl: channelToolsUrl(this.publicUrl, team, channel) }
+              : {}),
+          },
         };
         receipt = [
           'Mention me with a question and I answer in its thread. I can also summarize a thread and chart numbers you share.',
@@ -491,7 +499,9 @@ export class ChannelCommands {
           }
         } else {
           // Validation failures become durable public command outcomes, without partial mutation.
-          receipt = await this.changeMemory(source, command, before);
+          const change = await this.changeMemory(source, command, before);
+          receipt = change.text;
+          if (change.actor) shown = { actor: change.actor };
         }
       }
       await this.store.run(
@@ -508,10 +518,11 @@ export class ChannelCommands {
       for (const alias of aliases)
         await this.store.run('INSERT INTO channel_command_aliases VALUES(?,?,?)', team, alias, id);
       if (outcome.kind === 'receipt' && receipt)
-        await this.receipts(id, team, channel, thread, receipt, help);
+        await this.receipts(id, team, channel, thread, receipt, shown);
       return outcome;
     });
   }
+  /** The receipt text; with `actor` (a made change) it continues a sentence that starts with them. */
   private async changeMemory(
     source: CommandSource,
     command: Extract<
@@ -519,13 +530,13 @@ export class ChannelCommands {
       { kind: 'remember' | 'replace' | 'delete' }
     >,
     before: ChannelMemorySnapshot,
-  ): Promise<string> {
+  ): Promise<{ text: string; actor?: string }> {
     const { teamId: team, channelId: channel, userId: actor } = source;
     const entries = [...before.entries];
     const old = command.kind === 'remember' ? undefined : entries.find((e) => e.id === command.id);
-    if (command.kind !== 'remember' && !old) return `No active note #${command.id}.`;
+    if (command.kind !== 'remember' && !old) return { text: `No active note #${command.id}.` };
     if (command.kind === 'replace' && old!.text === command.text)
-      return `Note #${command.id} unchanged (revision ${before.revision}).`;
+      return { text: `Note #${command.id} unchanged (revision ${before.revision}).` };
     if (command.kind !== 'delete') {
       // Literal means no trimming/normalization of accepted text.
       if (
@@ -535,7 +546,9 @@ export class ChannelCommands {
         /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(command.text) ||
         /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(command.text)
       )
-        return 'A note must contain 1–1,000 UTF-16 units and no control characters except tab/newline.';
+        return {
+          text: 'A note must contain 1–1,000 UTF-16 units and no control characters except tab/newline.',
+        };
     }
     const nextId = Number(
       (
@@ -578,7 +591,9 @@ export class ChannelCommands {
       candidate.reduce((n, e) => n + e.text.length, 0) > 12000 ||
       rendered.length > 24000
     )
-      return 'Memory limit exceeded: 50 notes, 12,000 raw units, 24,000 rendered units. Delete or shorten a note explicitly.';
+      return {
+        text: 'Memory limit exceeded: 50 notes, 12,000 raw units, 24,000 rendered units. Delete or shorten a note explicitly.',
+      };
     await this.store.run(
       'INSERT INTO channel_memory_state(team_id,channel_id) VALUES(?,?) ON CONFLICT (team_id, channel_id) DO NOTHING',
       team,
@@ -615,7 +630,10 @@ export class ChannelCommands {
         revision: before.revision + 1,
       },
     );
-    return `${actor} ${command.kind === 'delete' ? 'deleted' : command.kind === 'replace' ? 'replaced' : 'saved'} note #${id} (revision ${before.revision + 1}).${entry ? '\n' + entry.text : ' Deletion does not remove Slack history, earlier run evidence or backups.'}`;
+    return {
+      actor,
+      text: `${command.kind === 'delete' ? 'deleted' : command.kind === 'replace' ? 'replaced' : 'saved'} note #${id} (revision ${before.revision + 1}).${entry ? '\n' + entry.text : ' Deletion does not remove Slack history, earlier run evidence or backups.'}`,
+    };
   }
   async open(
     grantId: string,
@@ -835,7 +853,8 @@ export class ChannelCommands {
           team,
           channel,
           String(session.thread_ts),
-          [`${actor} changed this channel's settings.`, ...changes].join('\n'),
+          ["changed this channel's settings.", ...changes].join('\n'),
+          { actor },
         );
       }
       if (deadline <= this.now())
@@ -989,11 +1008,10 @@ export class ChannelCommands {
         String(row.id),
       );
       const shown = presentation
-        ? (JSON.parse(String(presentation.table_json)) as
-            CommandReceiptTable | { help: CommandReceiptHelp })
+        ? (JSON.parse(String(presentation.table_json)) as CommandReceiptTable | ReceiptShown)
         : undefined;
       return {
-        ...(shown ? ('help' in shown ? { help: shown.help } : { table: shown }) : {}),
+        ...(shown ? ('rows' in shown ? { table: shown } : shown) : {}),
         id: String(row.id),
         teamId: String(row.team_id),
         channelId: String(row.channel_id),

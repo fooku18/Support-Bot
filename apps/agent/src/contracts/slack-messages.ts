@@ -36,6 +36,16 @@ export interface SlackThreadMessage {
   text: string;
 }
 
+/**
+ * Names of the people in a read, by user ID: human authors and mentioned
+ * users. Untrusted text. Without an entry for a person whose name is unknown.
+ */
+export type SlackUserNames = Record<string, string>;
+export const SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
+/** People named in one read, and the length of one name (UTF-16 units). */
+export const SLACK_NAMES_MAX = 30;
+export const SLACK_NAME_CHARS = 80;
+
 export type SlackListedMessage = SlackThreadMessage & { link: string };
 
 export interface SlackChannelThread {
@@ -48,6 +58,7 @@ export interface SlackChannelThreads {
   threads: SlackChannelThread[];
   omitted: number;
   next: string | null;
+  names?: SlackUserNames;
 }
 
 export interface SlackChannelThreadsInput {
@@ -72,6 +83,7 @@ export type SlackMessageRead =
       omitted: number;
       /** A message text was cut. */
       truncated: boolean;
+      names?: SlackUserNames;
     };
 
 export interface SlackThreadAttachments {
@@ -86,6 +98,7 @@ export interface SlackThreadContext {
   messages: SlackThreadMessage[];
   omitted: number;
   truncated: boolean;
+  names?: SlackUserNames;
 }
 
 /**

@@ -62,6 +62,8 @@ interface Receipt {
   body: string;
   table?: CommandReceiptTable;
   help?: CommandReceiptHelp;
+  /** Slack user ID of the person who made the change; the body continues the sentence. */
+  actor?: string;
   reconcile: boolean;
   lease: string;
 }
@@ -914,9 +916,21 @@ function helpBlocks(help: CommandReceiptHelp) {
   ];
 }
 
-/** raw_text cells keep saved notes literal, including Slack markup and mentions. */
-export function receiptBlocks(receipt: Pick<Receipt, 'body' | 'table' | 'help'>) {
+const richText = (...elements: object[]) => ({
+  type: 'rich_text',
+  elements: [{ type: 'rich_text_section', elements }],
+});
+const raw = (text: string) => ({ type: 'raw_text', text });
+const literal = (text: string) => ({ type: 'text', text });
+const person = (user: string) => ({ type: 'user', user_id: user });
+
+/**
+ * Text elements and raw_text cells keep saved notes literal, including Slack
+ * markup and mentions. The only mention is the person who made the change.
+ */
+export function receiptBlocks(receipt: Pick<Receipt, 'body' | 'table' | 'help' | 'actor'>) {
   if (receipt.help) return helpBlocks(receipt.help);
+  if (receipt.actor) return [richText(person(receipt.actor), literal(` ${receipt.body}`))];
   const heading = { type: 'section', text: plain(receipt.body) };
   if (!receipt.table?.rows.length) return [heading];
   return [
@@ -924,9 +938,14 @@ export function receiptBlocks(receipt: Pick<Receipt, 'body' | 'table' | 'help'>)
     {
       type: 'table',
       column_settings: [{ is_wrapped: false }, { is_wrapped: true }, { is_wrapped: true }],
-      rows: [['ID', 'Note', 'Last confirmed'], ...receipt.table.rows].map((row) =>
-        row.map((text) => ({ type: 'raw_text', text })),
-      ),
+      rows: [
+        ['ID', 'Note', 'Last confirmed'].map(raw),
+        ...receipt.table.rows.map(([id, note, confirmed, editor]) => [
+          raw(id),
+          raw(note),
+          editor ? richText(literal(`${confirmed}\n`), person(editor)) : raw(confirmed),
+        ]),
+      ],
     },
   ];
 }

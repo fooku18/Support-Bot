@@ -659,7 +659,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
     if (!fork || !options.messages) return undefined;
     if (await forkContextLoaded(options.pool, r.task_key, conversation.epoch)) return undefined;
     try {
-      const { messages, omitted, truncated } = await options.messages.thread(
+      const { messages, omitted, truncated, names } = await options.messages.thread(
         {
           installationId: r.accepted.installationId,
           teamId: r.accepted.teamId,
@@ -672,7 +672,7 @@ export function createNativeAgentService(options: NativeAgentOptions) {
         null,
         signal,
       );
-      const context = { messages, omitted, truncated };
+      const context = { messages, omitted, truncated, ...(names ? { names } : {}) };
       return {
         seen: true,
         people: peopleTexts(messages),

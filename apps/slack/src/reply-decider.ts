@@ -89,7 +89,7 @@ function describe(message: string, requester: boolean, recent: ThreadMessage[]) 
   return `${INTRO} Recent messages, oldest first:\n${history.join('\n')}\n\n${who} now wrote this new message, without mentioning the assistant:\n${text}`;
 }
 
-const USER_MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
+export const USER_MENTION = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
 const GROUP_MENTION = /<!subteam\^[A-Z0-9]+(?:\|([^>]+))?>/g;
 const LEADING_MENTION = new RegExp(`^\\s*(?:${USER_MENTION.source}|${GROUP_MENTION.source})`);
 

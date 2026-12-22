@@ -156,14 +156,17 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
           throw new Error('roll back receipt table');
         }),
       ).rejects.toThrow('roll back receipt table');
-      expect(await peer.all('SELECT table_json FROM channel_command_receipt_tables')).toEqual([]);
+      const person = { table_json: JSON.stringify({ actor: 'U1' }) };
+      expect(await peer.all('SELECT table_json FROM channel_command_receipt_tables')).toEqual([
+        person,
+      ]);
       const listing = await configure.execute(list);
       const presentation = await peer.get(
         'SELECT table_json FROM channel_command_receipt_tables WHERE receipt_id = ?',
         `${listing.id}:0`,
       );
       expect(JSON.parse(String(presentation?.table_json))).toMatchObject({
-        rows: [['#1', 'retained memory', expect.any(String)]],
+        rows: [['#1', 'retained memory', expect.any(String), 'U1']],
       });
       // Written feedback: two processes submitting the same form store one report.
       const feedback = await configure.execute({
@@ -220,6 +223,22 @@ it.skipIf(ownerUrl === undefined && runtimeUrl === undefined)(
         listingReceipt!.lease,
         'delivered',
         '1716234567.111111',
+      );
+      expect(await store.all('SELECT table_json FROM channel_command_receipt_tables')).toEqual([
+        person,
+      ]);
+      const remembered = [rememberReceipt, listReceipt].find(
+        (claimed) => claimed?.id === `${receipt.id}:0`,
+      )!;
+      expect(remembered).toMatchObject({
+        actor: 'U1',
+        body: 'saved note #1 (revision 1).\nretained memory',
+      });
+      await configure.reportReceipt(
+        remembered.id,
+        remembered.lease,
+        'delivered',
+        '1716234567.111112',
       );
       expect(await store.all('SELECT table_json FROM channel_command_receipt_tables')).toEqual([]);
 

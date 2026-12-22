@@ -4,6 +4,7 @@ import {
   type FeedbackReason,
 } from '../../agent/src/contracts/answer-feedback.js';
 import { COMMAND_RECEIPT_TYPE } from '../../agent/src/contracts/channel-commands.js';
+import type { SlackUserNames } from '../../agent/src/contracts/slack-messages.js';
 import { isRequesterId } from '../../agent/src/domain/authorization/trusted-bot-sender.js';
 /**
  * Typed wrappers around the Slack Web API calls the adapter makes, with
@@ -52,6 +53,8 @@ export interface SlackDeps {
   fileDispatcher?: Dispatcher;
   downloadFile?: (url: string, signal: AbortSignal) => Promise<Response>;
   webClient: WebClient;
+  /** Names of users for the messages the model reads (`user-names.ts`). */
+  userNames?: (ids: string[]) => Promise<SlackUserNames>;
   /** Bounded transport: receipt retries belong to durable reconciliation. */
   receiptWebClient?: WebClient;
   botUserId: string | undefined;
@@ -101,7 +104,7 @@ export function createSlackClient(
     rejectRateLimitedCalls?: boolean;
     slackApiUrl?: string;
     dispatcher?: Dispatcher;
-    receiptTransport?: boolean;
+    timeoutMs?: number;
     boundedReadRetries?: boolean;
     readRetryDelay?: (ms: number) => Promise<unknown>;
   } = {},
@@ -114,7 +117,7 @@ export function createSlackClient(
     maxRequestConcurrency: 3,
     // Durable journals own retries, especially one-shot external file completion.
     retryConfig: { retries: 0 },
-    ...(options.receiptTransport ? { timeout: 5000 } : {}),
+    ...(options.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
     // Test-only override for automated container verification (a fake Slack
     // API server). Undefined means the real Slack API.
     ...(options.slackApiUrl !== undefined ? { slackApiUrl: options.slackApiUrl } : {}),
