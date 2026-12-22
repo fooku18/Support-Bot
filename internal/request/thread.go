@@ -44,7 +44,11 @@ func readThread(ctx context.Context, slack *slackapi.Client, r run.Run, after, b
 	if r.ThreadTS == r.SourceTS || after >= r.SourceTS {
 		oldest = r.SourceTS
 	}
-	all, complete, err := slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, r.SourceTS, mostPages)
+	latest := r.SourceTS
+	if r.Kind == run.Change {
+		latest = ""
+	}
+	all, complete, err := slack.Replies(ctx, r.ChannelID, r.ThreadTS, oldest, latest, mostPages)
 	if err != nil {
 		return thread{}, err
 	}
@@ -55,7 +59,7 @@ func readThread(ctx context.Context, slack *slackapi.Client, r run.Run, after, b
 		switch {
 		case m.TS == r.SourceTS:
 			request = &m
-		case m.Deleted() || m.TS > r.SourceTS || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == bot) || slices.Contains(known, m.TS):
+		case m.Deleted() || latest != "" && m.TS > latest || m.TS < oldest || m.TS <= after || (after != "" && m.BotID == bot) || slices.Contains(known, m.TS):
 		default:
 			earlier = append(earlier, m)
 		}
@@ -68,7 +72,9 @@ func readThread(ctx context.Context, slack *slackapi.Client, r run.Run, after, b
 		request = &m
 	}
 	t.choose(earlier, bot)
-	t.files = attachedTo(*request)
+	if request.BotID != bot {
+		t.files = attachedTo(*request)
+	}
 	for _, m := range firstThenNewest(earlier, r.ThreadTS) {
 		if m.BotID != bot {
 			t.files = append(t.files, attachedTo(m)...)

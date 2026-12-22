@@ -13,12 +13,18 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"lumi/internal/bot"
 	"lumi/internal/coding"
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/box/docker"
 	"lumi/internal/coding/box/kubernetes"
 	"lumi/internal/coding/depot"
+	"lumi/internal/coding/publish"
 	"lumi/internal/db"
+	"lumi/internal/llm"
+	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/secretbox"
 	"lumi/internal/settings"
@@ -72,7 +78,17 @@ func (s *Sandboxes) runtime(installation string) (box.Runtime, error) {
 	return docker.New(s.DockerHost, installation, s.Image, s.Network, s.Proxy)
 }
 
-func codingIn(ctx context.Context, s Sandboxes, d *db.DB, keys *secretbox.Box, log *slog.Logger) (*coding.Service, error) {
+type codingNeeds struct {
+	db       *db.DB
+	keys     *secretbox.Box
+	settings *settings.Store
+	models   *llm.Catalog
+	board    *progress.Board
+	log      *slog.Logger
+}
+
+func codingIn(ctx context.Context, s Sandboxes, n codingNeeds) (*coding.Service, error) {
+	d, log := n.db, n.log
 	installation, err := coding.Installation(ctx, d)
 	if err != nil {
 		return nil, err
@@ -85,19 +101,23 @@ func codingIn(ctx context.Context, s Sandboxes, d *db.DB, keys *secretbox.Box, l
 	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
 		return nil, fmt.Errorf("the server needs a directory for the projects it clones: %w", err)
 	}
+	gitlab := &publish.GitLab{Settings: n.settings, Web: httpClient()}
 	return coding.New(ctx, coding.Config{
-		DB: d, Runtime: runtime, Depot: &depot.Depot{Dir: dir}, Find: findProject, Stage: codingStage, Most: s.most,
+		DB: d, Runtime: runtime, Depot: &depot.Depot{Dir: dir}, Reach: gitlab.Reach, Find: gitlab.Find, Unfit: gitlab.Unfit, Most: s.most, Pin: n.board.Pin,
 		HTTP: &http.Client{Transport: &http.Transport{IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}, Log: log, Now: time.Now, Sleep: pause,
-		Key: func(name string) string { return keys.Derive("sandbox:" + name) },
+		Key:   func(name string) string { return n.keys.Derive("sandbox:" + name) },
+		Model: func(key string) string { return n.models.Model(key).Key },
 	}), nil
 }
 
-func codingStage(context.Context, run.Run, settings.Channel) (coding.Stage, error) {
-	return coding.Nothing, nil
-}
-
-func findProject(context.Context, coding.Caller, string) (coding.Repository, error) {
-	return coding.Repository{}, coding.ErrUnreadable
+func createChange(work *coding.Service) bot.Action {
+	return func(ctx context.Context, tx pgx.Tx, c bot.Click) (bot.Then, error) {
+		conversation, notice, err := work.Create(ctx, tx, c.Subject, c.Value)
+		if err != nil || notice != "" {
+			return bot.Then{Tell: notice}, err
+		}
+		return bot.Then{Wake: []string{conversation}}, nil
+	}
 }
 
 func offers(all ...run.Offer) run.Offer {

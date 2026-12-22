@@ -141,6 +141,9 @@ func (one *session) done(ctx context.Context, r tool.Request) (string, bool, err
 }
 
 func (s *Service) writeFile(ctx context.Context, r tool.Request, one *session, in writeInput) (string, error) {
+	if err := one.planned(ctx, in.Path); err != nil {
+		return "", err
+	}
 	if answer, done, err := one.done(ctx, r); done || err != nil {
 		return one.withRules(ctx, r, in.Path, answer, err)
 	}
@@ -183,6 +186,9 @@ type editInput struct {
 }
 
 func (s *Service) editFile(ctx context.Context, r tool.Request, one *session, in editInput) (string, error) {
+	if err := one.planned(ctx, in.Path); err != nil {
+		return "", err
+	}
 	if answer, done, err := one.done(ctx, r); done || err != nil {
 		return one.withRules(ctx, r, in.Path, answer, err)
 	}
@@ -261,6 +267,9 @@ type mkdirInput struct {
 }
 
 func (s *Service) mkdir(ctx context.Context, r tool.Request, one *session, in mkdirInput) (string, error) {
+	if err := one.planned(ctx, in.Path); err != nil {
+		return "", err
+	}
 	_, err := sandbox.Call[struct{}](ctx, one.client, "mkdir", sandbox.MakeDir{Call: commandID(r), Path: in.Path, Parents: in.Recursive == nil || *in.Recursive})
 	if err != nil {
 		return "", one.lost(err)
@@ -274,6 +283,9 @@ type deleteInput struct {
 }
 
 func (s *Service) delete(ctx context.Context, r tool.Request, one *session, in deleteInput) (string, error) {
+	if err := one.planned(ctx, in.Path); err != nil {
+		return "", err
+	}
 	_, err := sandbox.Call[struct{}](ctx, one.client, "delete", sandbox.Delete{Call: commandID(r), Path: in.Path, Recursive: in.Recursive})
 	if err != nil {
 		return "", one.lost(err)

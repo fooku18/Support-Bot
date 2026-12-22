@@ -39,6 +39,7 @@ type Run struct {
 	CreatedAt      time.Time     `db:"created_at"`
 	worked         time.Duration `db:"-"`
 	declined       bool          `db:"-"`
+	before         string        `db:"-"`
 }
 
 const (
@@ -171,7 +172,7 @@ func (s store) step(ctx context.Context, r Run, seq int, t turn) error {
 		if err := appendTurn(ctx, tx, r.ConversationID, seq, t); err != nil {
 			return err
 		}
-		return moved(tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3 where id = $1 and state = 'working'", r.ID, r.Steps, r.worked.Milliseconds()))
+		return moved(tx.Exec(ctx, "update runs set steps = $2, worked_ms = $3, model = $4 where id = $1 and state = 'working'", r.ID, r.Steps, r.worked.Milliseconds(), r.Model))
 	})
 }
 

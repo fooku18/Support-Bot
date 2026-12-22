@@ -51,6 +51,19 @@ func (t *Thread) Newest() *Run { return t.last(func(Run) bool { return true }) }
 
 func (t *Thread) Asked() *Run { return t.last(Run.asked) }
 
+func (t *Thread) Busy() bool { return t.last(func(r Run) bool { return r.State != stateDone }) != nil }
+
+func (r Run) Answered() bool { return r.Outcome == outcomeAnswer }
+
+func (t *Thread) Held(ctx context.Context) (holds bool, err error) {
+	r := t.Asked()
+	if r == nil {
+		return false, nil
+	}
+	err = t.tx.QueryRow(ctx, "select coalesce(bool_or((question->>'holds')::boolean), false) from questions where run_id = $1 and answer is null", r.ID).Scan(&holds)
+	return holds, err
+}
+
 func (t *Thread) Stopped(user string) *Run {
 	if own := t.last(func(r Run) bool { return r.UserID == user && r.Retry }); own != nil {
 		return own
@@ -161,17 +174,17 @@ func (t *Thread) Stop(ctx context.Context, notice string) (stopped []Run, public
 }
 
 func (t *Thread) Drop(ctx context.Context, r *Run) error {
-	_, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID)
+	_, err := t.tx.Exec(ctx, "update runs set retry = false, outcome = 'canceled' where id = $1", r.ID)
 	return err
 }
 
 func (t *Thread) Again(ctx context.Context, r *Run) error {
-	if err := t.Drop(ctx, r); err != nil {
+	if _, err := t.tx.Exec(ctx, "update runs set retry = false where id = $1", r.ID); err != nil {
 		return err
 	}
 	_, err := t.tx.Exec(ctx, `insert into runs (event_key, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, request)
 		select 'retry:' || id, kind, conversation_id, team_id, channel_id, thread_ts, user_id, source_ts, $2 from runs where id = $1`,
-		r.ID, retryPrefix+strings.TrimPrefix(r.Request, retryPrefix))
+		r.ID, RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix))
 	return err
 }
 

@@ -61,6 +61,17 @@ func (b *Board) Tool() tool.Tool {
 	})
 }
 
+func (b *Board) Pin(ctx context.Context, run string, steps []Step) error {
+	raw, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+	_, err = b.db.Exec(ctx, `insert into progress (run_id, steps, step_updates) values ($1, $2, $3)
+		on conflict (run_id) do update set steps = excluded.steps, step_updates = excluded.step_updates`, run, raw, mostUpdates)
+	b.change(run, func(v *view) { v.steps = steps })
+	return err
+}
+
 var (
 	formatting = regexp.MustCompile("[*_~`]")
 	escapes    = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")

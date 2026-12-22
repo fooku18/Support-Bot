@@ -2,7 +2,6 @@ package coding
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -10,41 +9,28 @@ import (
 
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
+	"lumi/internal/coding/publish"
 	"lumi/internal/db"
-	"lumi/internal/llm"
+	"lumi/internal/progress"
 	"lumi/internal/run"
-	"lumi/internal/settings"
-	"lumi/internal/tool"
 )
 
-type Stage int
-
-const (
-	Nothing Stage = iota
-	Reading
-	Changing
+type (
+	Caller     = publish.Caller
+	Repository = publish.Repository
 )
 
-type Caller struct {
-	Team, Channel, Run string
-}
-
-type Repository struct {
-	ID      string
-	Project string
-	URL     string
-	Branch  string
-	Login   func(ctx context.Context) (user, password string, err error)
-}
-
-var ErrUnreadable = errors.New("this channel's GitLab access does not reach the project")
+var ErrUnreadable = publish.ErrUnreadable
 
 type Config struct {
 	DB      *db.DB
 	Runtime box.Runtime
 	Depot   *depot.Depot
 	Find    func(ctx context.Context, for_ Caller, project string) (Repository, error)
-	Stage   func(ctx context.Context, r run.Run, channel settings.Channel) (Stage, error)
+	Reach   func(ctx context.Context, for_ Caller) (bool, error)
+	Unfit   func(ctx context.Context, for_ Caller, project string) (reason string, err error)
+	Model   func(key string) string
+	Pin     func(ctx context.Context, run string, steps []progress.Step) error
 	Key     func(name string) string
 	Most    int
 	HTTP    *http.Client
@@ -74,42 +60,23 @@ type Service struct {
 	places  map[string]*place
 	making  sync.Mutex
 	pending sync.WaitGroup
-	tools   []tool.Tool
+	tools   []staged
 }
 
 func New(ctx context.Context, c Config) *Service {
 	s := &Service{Config: c, ctx: ctx, places: map[string]*place{}}
-	s.tools = s.allTools()
+	for _, t := range s.allTools() {
+		in := always
+		if t.Changes {
+			in = whenChanging
+		}
+		s.tools = append(s.tools, staged{t, in})
+	}
+	s.tools = append(append(s.tools, s.planTools()...), s.offerTool())
 	return s
 }
 
-func (s *Service) Offer(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
-	stage, err := s.Stage(ctx, r, channel)
-	if err != nil || stage == Nothing {
-		return tool.Offered{}, err
-	}
-	out := tool.Offered{System: []string{prompt(stage)}}
-	for _, t := range s.tools {
-		if stage == Changing || !t.Changes {
-			out.Tools = append(out.Tools, t)
-		}
-	}
-	return out, nil
-}
-
-func (s *Service) Budget(standard run.Limits) run.Budget {
-	return func(ctx context.Context, r run.Run, channel settings.Channel) (run.Limits, error) {
-		stage, err := s.Stage(ctx, r, channel)
-		if err != nil || stage == Nothing {
-			return standard, err
-		}
-		return run.Limits{Steps: Limits.Steps, Work: Limits.Work, Parallel: standard.Parallel}, nil
-	}
-}
-
 func (s *Service) Working(context.Context, run.Run) {}
-
-func (s *Service) Calling(context.Context, run.Run, llm.Block) {}
 
 func (s *Service) Ended(_ context.Context, r run.Run) {
 	s.pending.Go(func() { s.runEnded(s.ctx, r) })

@@ -107,13 +107,16 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 	}
 	var work *coding.Service
 	if c.Sandboxes.Image != "" {
-		if work, err = codingIn(ctx, c.Sandboxes, d, box, log); err != nil {
+		if work, err = codingIn(ctx, c.Sandboxes, codingNeeds{d, box, store, models, board, log}); err != nil {
 			return err
 		}
-		config.Offer, config.Budget, config.Observer = offers(config.Offer, work.Offer), work.Budget(run.Standard), run.Observers{board, work}
+		config.Offer, config.Stage, config.Observer, config.Buttons = offers(config.Offer, work.Offer), work.Stage(run.Standard), run.Observers{board, work}, work.Buttons
 	}
 	engine := run.New(ctx, config)
 	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Settings: store, Guard: guard, Effects: effects, Log: log})
+	if work != nil {
+		intake.OnClick(coding.CreateAction, createChange(work))
+	}
 	if err := board.Recover(ctx); err != nil {
 		return err
 	}

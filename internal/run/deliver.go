@@ -28,7 +28,7 @@ const (
 const (
 	correctionPrefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:\n\n"
 	lateCorrection   = "A message you sent while I was working arrived after I finished, so this answer does not include it. Mention me again if it still applies."
-	retryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
+	RetryPrefix      = "Retry the stopped request as a fresh run. Use the thread for context.\n\n"
 )
 
 const RetryAction = "resume_stopped_request"
@@ -124,8 +124,8 @@ func (e *Engine) send(ctx context.Context, r Run, try int) (string, error) {
 	if r.Retry {
 		below = append(below, render.Buttons(RetryAction, render.Button{Action: RetryAction, Text: "Try again", Value: r.ID}))
 	}
-	if e.Buttons != nil {
-		below = append(below, e.Buttons(r)...)
+	if e.Buttons != nil && (!long || file != "") {
+		below = append(below, e.Buttons(ctx, r)...)
 	}
 	return e.post(ctx, r, post{key: "answer:" + r.ID, event: answerEvent, origin: origin{Run: r.ID, File: file}, text: text, below: below, plain: footer})
 }

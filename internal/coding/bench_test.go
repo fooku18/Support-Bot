@@ -3,6 +3,7 @@
 package coding_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"lumi/internal/coding/box"
 	"lumi/internal/coding/depot"
 	"lumi/internal/effect"
+	"lumi/internal/progress"
 	"lumi/internal/run"
 	"lumi/internal/settings"
 	"lumi/internal/tool"
@@ -61,7 +63,10 @@ type bench struct {
 	boxes  *boxes.Processes
 	hosts  box.Runtime
 	depot  *depot.Depot
-	stage  coding.Stage
+	shut   bool
+	free   bool
+	unfit  string
+	board  *progress.Board
 	most   int
 	svc    *coding.Service
 	stop   context.CancelFunc
@@ -81,7 +86,7 @@ func newBench(t *testing.T) *bench {
 
 func benchOn(t *testing.T, hosts box.Runtime) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, stage: coding.Changing, most: 5}
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, free: true, most: 5}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })
@@ -98,7 +103,15 @@ func (b *bench) start() {
 	b.stop = stop
 	b.svc = coding.New(ctx, coding.Config{
 		DB: b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
-		Stage: func(context.Context, run.Run, settings.Channel) (coding.Stage, error) { return b.stage, nil },
+		Reach: func(context.Context, coding.Caller) (bool, error) { return !b.shut, nil },
+		Unfit: func(context.Context, coding.Caller, string) (string, error) { return b.unfit, nil },
+		Model: func(key string) string { return cmp.Or(key, "sonnet") },
+		Pin: func(ctx context.Context, run string, steps []progress.Step) error {
+			if b.board == nil {
+				return nil
+			}
+			return b.board.Pin(ctx, run, steps)
+		},
 		Sleep: func(ctx context.Context, d time.Duration) {
 			select {
 			case <-ctx.Done():
@@ -110,6 +123,7 @@ func (b *bench) start() {
 
 func (b *bench) project(path string, files map[string]string) (commit string) {
 	b.forge.ids[path] = strconv.Itoa(100 + len(b.forge.ids))
+	b.planAll()
 	return b.forge.git.Project(path, files)
 }
 
@@ -117,6 +131,18 @@ func (b *bench) request() {
 	b.T.Helper()
 	b.thread = b.Ask(rig.Requester, "", "change the code")
 	b.again()
+	if b.free {
+		b.exec("with p as (insert into plans (conversation_id, run_id, call_id, plan, checked, request, confirmed_at) values ($1, $2, 'planned', '{}', '{}', '', now())) insert into questions (run_id, call_id, question, answer) values ($2, 'planned', '{}', '{}')",
+			b.run.ConversationID, b.run.ID)
+		b.planAll()
+	}
+}
+
+func (b *bench) planAll() {
+	b.T.Helper()
+	for _, id := range b.forge.ids {
+		b.exec("insert into planned_projects (plan_id, project_id, checkout, published) select id, $1, '', true from plans where call_id = 'planned' on conflict do nothing", id)
+	}
 }
 
 func (b *bench) again() {

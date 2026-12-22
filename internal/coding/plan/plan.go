@@ -79,7 +79,7 @@ type Checked struct {
 
 type Search func(text string) (sandbox.Referring, error)
 
-func clean(file string) string {
+func Path(file string) string {
 	file = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(file), sandbox.Root), "/")
 	return strings.TrimPrefix(path.Clean("/"+file), "/")
 }
@@ -87,18 +87,18 @@ func clean(file string) string {
 func (p Plan) Clean() Plan {
 	p.Changes, p.Checks = slices.Clone(p.Changes), slices.Clone(p.Checks)
 	for i, c := range p.Changes {
-		c.File, c.Symbols = clean(c.File), slices.Clone(c.Symbols)
+		c.File, c.Symbols = Path(c.File), slices.Clone(c.Symbols)
 		for j, s := range c.Symbols {
 			s.Search, s.Callers = strings.TrimSpace(s.Search), slices.Clone(s.Callers)
 			for k := range s.Callers {
-				s.Callers[k].Path = clean(s.Callers[k].Path)
+				s.Callers[k].Path = Path(s.Callers[k].Path)
 			}
 			c.Symbols[j] = s
 		}
 		p.Changes[i] = c
 	}
 	for i := range p.Checks {
-		p.Checks[i].Cwd = clean(p.Checks[i].Cwd)
+		p.Checks[i].Cwd = Path(p.Checks[i].Cwd)
 	}
 	if p.Deliverable == "" {
 		p.Deliverable = MergeRequest

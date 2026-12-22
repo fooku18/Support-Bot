@@ -58,6 +58,14 @@ func (b *Bot) message(ctx context.Context, m message) (work, error) {
 			if then, done, err := b.controlled(ctx, t, m); done || err != nil {
 				return then, err
 			}
+			if holds, err := t.Held(ctx); err != nil {
+				return Then{}, err
+			} else if holds && m.mentioned {
+				if m.files || m.text == "" || t.Asked().UserID != m.User {
+					return says(run.OpenQuestion)
+				}
+				return b.answer(ctx, t, m, m.text)
+			}
 			if r := t.Correctable(m.User); r != nil && r.SourceTS != m.Source && !m.files && m.text != "" {
 				return Then{Seen: true}, t.Correct(ctx, r, m.Source, m.text)
 			}

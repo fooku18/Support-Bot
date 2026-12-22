@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"lumi/internal/coding/box"
@@ -18,6 +19,11 @@ type place struct {
 	client   *sandbox.Client
 	admitted string
 	secrets  secrets
+	mu       sync.Mutex
+	refused  struct {
+		run   string
+		count int
+	}
 }
 
 type sandboxRow struct {
@@ -125,7 +131,7 @@ func (s *Service) open(ctx context.Context, r tool.Request, project string) (*se
 	return one, one.bring(ctx, r)
 }
 
-func caller(r tool.Request) Caller { return Caller{r.Team, r.Channel, r.Run} }
+func caller(r tool.Request) Caller { return Caller{Team: r.Team, Channel: r.Channel, Run: r.Run} }
 
 func (one *session) admit(ctx context.Context, r tool.Request) error {
 	if one.admitted == r.Run {
@@ -146,8 +152,27 @@ func (one *session) admit(ctx context.Context, r tool.Request) error {
 		if err != nil {
 			return fmt.Errorf("whether this channel may still read %s is not known: %w", h.Project, err)
 		}
+		if now.Project != h.Project {
+			if err := one.moved(ctx, now); err != nil {
+				return err
+			}
+		}
 	}
 	one.admitted = r.Run
+	return nil
+}
+
+func (one *session) moved(ctx context.Context, now Repository) error {
+	for _, table := range []string{"checkouts", "git_dependencies"} {
+		if _, err := one.DB.Exec(ctx, "update "+table+" set project = $3, url = $4 where conversation_id = $1 and project_id = $2", one.row.Conversation, now.ID, now.Project, now.URL); err != nil {
+			return err
+		}
+	}
+	for i, c := range one.checkouts {
+		if c.ProjectID == now.ID {
+			one.checkouts[i].Project, one.checkouts[i].URL = now.Project, now.URL
+		}
+	}
 	return nil
 }
 

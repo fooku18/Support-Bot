@@ -32,8 +32,8 @@
   "CTL-6": {
     "break": "the retry has lost the request",
     "file": "internal/run/thread.go",
-    "old": "retryPrefix+strings.TrimPrefix(r.Request, retryPrefix))",
-    "new": "strings.TrimSpace(retryPrefix))"
+    "old": "RetryPrefix+strings.TrimPrefix(r.Request, RetryPrefix))",
+    "new": "strings.TrimSpace(RetryPrefix))"
   },
   "CTL-7": {
     "break": "everybody can try a request again",
@@ -43,9 +43,9 @@
   },
   "CTL-8": {
     "break": "the turn after a stopped run can change things",
-    "file": "internal/run/step.go",
-    "old": "if j.before != \"\" || !j.kind().Changes {",
-    "new": "if !j.kind().Changes {"
+    "file": "internal/run/stage.go",
+    "old": "return r.kind().Changes && r.before == \"\"",
+    "new": "return r.kind().Changes"
   },
   "CTL-9": {
     "break": "a question has no buttons",

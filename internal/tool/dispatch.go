@@ -175,7 +175,7 @@ func (r Request) clean(result Result) Result {
 func clean(r Result) Result {
 	r.Text = bound(harmless(r.Text))
 	if r.Ask != nil {
-		q := Question{Text: harmless(r.Ask.Text)}
+		q := Question{Text: harmless(r.Ask.Text), Holds: r.Ask.Holds}
 		for _, choice := range r.Ask.Choices {
 			q.Choices = append(q.Choices, harmless(choice))
 		}

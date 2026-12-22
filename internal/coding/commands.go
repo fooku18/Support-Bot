@@ -34,7 +34,8 @@ func commandID(r tool.Request) string { return r.Run + ":" + r.Call }
 func (one *session) checkout(project string) (checkout, error) {
 	var names []string
 	for _, c := range one.checkouts {
-		if project == c.Name || project == c.ProjectID || strings.EqualFold(project, c.Project) || project == "" && len(one.checkouts) == 1 {
+		_, number, _ := strings.Cut(c.ProjectID, ":")
+		if project == c.Name || project == c.ProjectID || project == number && number != "" || strings.EqualFold(project, c.Project) || project == "" && len(one.checkouts) == 1 {
 			return c, nil
 		}
 		names = append(names, c.Name)

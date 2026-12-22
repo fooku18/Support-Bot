@@ -5,6 +5,7 @@ import "context"
 type Question struct {
 	Text    string   `json:"text"`
 	Choices []string `json:"choices,omitempty"`
+	Holds   bool     `json:"holds,omitempty"`
 }
 
 type Answer struct {

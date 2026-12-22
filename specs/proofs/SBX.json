@@ -2,8 +2,8 @@
   "SBX-1": {
     "break": "a run that may only read gets the tools that change something",
     "file": "internal/coding/coding.go",
-    "old": "if stage == Changing || !t.Changes {",
-    "new": "if stage != Nothing || !t.Changes {"
+    "old": "in = whenChanging",
+    "new": "in = whenPlanning"
   },
   "SBX-2": {
     "break": "a cloned project moves to another branch",

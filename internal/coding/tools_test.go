@@ -35,20 +35,21 @@ func TestTheToolsOfAStage(t *testing.T) {
 		slices.Sort(names)
 		return names
 	}
-	b.stage = coding.Reading
-	if got := strings.Join(offered(), " "); got != "clone_repository file_stat find_references grep list_files read_file" {
+	b.exec("update plans set confirmed_at = null")
+	if got := strings.Join(offered(), " "); got != "clone_repository file_stat find_references grep list_files offer_change propose_plan read_file" {
 		t.Errorf("reading has %s", got)
 	}
 	b.contains(b.use("clone_repository", object{"project": "group/app"}), "cloned group/app (project 100) into app/ from main at ")
 	b.refused("write_file", object{"path": "app/a.txt", "content": "two"}, "no tool named")
 	b.refused("exec", object{"command": "true"}, "no tool named")
 	b.contains(b.use("read_file", object{"path": "app/a.txt"}), "     1→one")
-	b.stage = coding.Nothing
+	b.exec("update plans set confirmed_at = now()")
+	b.shut = true
 	if got := offered(); len(got) > 0 {
-		t.Errorf("a run that is no coding run has %s", got)
+		t.Errorf("a channel without GitLab has %s", got)
 	}
 	b.refused("read_file", object{"path": "app/a.txt"}, "no tool named")
-	b.stage = coding.Changing
+	b.shut = false
 	b.contains(b.use("write_file", object{"path": "app/a.txt", "content": "two"}), "Wrote 3 bytes to app/a.txt")
 }
 
@@ -272,13 +273,14 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 func TestACodingRunHasMoreTime(t *testing.T) {
 	spec.Covers(t, "SBX-28")
 	b := newBench(t)
-	for stage, want := range map[coding.Stage]run.Limits{
-		coding.Nothing:  run.Standard,
-		coding.Changing: {Steps: 150, Work: time.Hour, Parallel: run.Standard.Parallel},
+	for confirmed, want := range map[string]run.Limits{
+		"null":  run.Standard,
+		"now()": {Steps: 150, Work: time.Hour, Parallel: run.Standard.Parallel},
 	} {
-		b.stage = stage
-		if got, err := b.svc.Budget(run.Standard)(t.Context(), b.run, channel); err != nil || got != want {
-			t.Errorf("stage %d has %+v, %v, want %+v", stage, got, err, want)
+		b.exec("update plans set confirmed_at = " + confirmed)
+		b.shut = confirmed == "null"
+		if got, err := b.svc.Stage(run.Standard)(t.Context(), b.run, channel); err != nil || got.Limits != want {
+			t.Errorf("a plan confirmed %s gives %+v, %v, want %+v", confirmed, got.Limits, err, want)
 		}
 	}
 }
