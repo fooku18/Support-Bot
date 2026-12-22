@@ -1,15 +1,57 @@
 {
+  "UIX-1": {
+    "break": "only the pages of administrators ask for an account",
+    "file": "internal/ui/visit.go",
+    "old": "if v.Session.Key == nil {",
+    "new": "if v.Session.Key == nil && who == admin {"
+  },
   "UIX-2": {
     "break": "a disabled account is told that it is disabled",
     "file": "internal/accounts/password.go",
     "old": "password <> '' and not disabled as usable",
     "new": "password <> '' as usable"
   },
+  "UIX-3": {
+    "break": "the first sign-in creates an administrator",
+    "file": "internal/accounts/session.go",
+    "old": "insert into accounts (name) values ($1) on conflict do nothing",
+    "new": "insert into accounts (name, admin) values ($1, true) on conflict do nothing"
+  },
+  "UIX-4": {
+    "break": "an answer that this browser did not ask for signs in",
+    "file": "internal/ui/signin.go",
+    "old": "case a.State == \"\" || v.FormValue(\"state\") != a.State:",
+    "new": "case a.State == \"\":"
+  },
+  "UIX-5": {
+    "break": "a session outlives the removal of its domain",
+    "file": "internal/ui/signin.go",
+    "old": "return u.SingleSignOn != nil && u.SingleSignOn.Allows(a.Name)",
+    "new": "return u.SingleSignOn != nil"
+  },
   "UIX-6": {
     "break": "a new password leaves the other sessions alone",
     "file": "internal/accounts/password.go",
     "old": "\"delete from sessions where account_id = $1\"",
     "new": "\"delete from sessions where account_id = $1 and expires_at < now()\""
+  },
+  "UIX-7": {
+    "break": "a form of another website is accepted",
+    "file": "internal/ui/ui.go",
+    "old": "if err := u.foreign.Check(r); err != nil {",
+    "new": "if err := u.foreign.Check(r); err != nil && r.Method == http.MethodPut {"
+  },
+  "UIX-8": {
+    "break": "a request without a word about HTTPS is answered",
+    "file": "internal/ui/ui.go",
+    "old": "r.Header.Get(\"X-Forwarded-Proto\") != \"https\"",
+    "new": "r.Header.Get(\"X-Forwarded-Proto\") == \"http\""
+  },
+  "UIX-9": {
+    "break": "a member saves the defaults of the workspace",
+    "file": "internal/ui/defaults.go",
+    "old": "u.on(\"POST \"+defaults, admin, u.saveDefaults)",
+    "new": "u.on(\"POST \"+defaults, member, u.saveDefaults)"
   },
   "UIX-10": {
     "break": "an administrator disables themselves",
@@ -29,6 +71,156 @@
     "old": "errors.Is(err, ErrWrong) {",
     "new": "errors.Is(err, ErrWrong) && false {"
   },
+  "UIX-13": {
+    "break": "a colleague without an account cannot finish the installation",
+    "file": "internal/ui/install.go",
+    "old": "u.on(\"GET \"+callback, anybody, u.installed)",
+    "new": "u.on(\"GET \"+callback, admin, u.installed)"
+  },
+  "UIX-14": {
+    "break": "the token of another bot of the workspace is stored",
+    "file": "internal/slackapi/install.go",
+    "old": "if who.TeamID != out.Team.ID || who.UserID != out.BotUser ||",
+    "new": "if who.TeamID != out.Team.ID ||"
+  },
+  "UIX-15": {
+    "break": "the answering channels are not first",
+    "file": "internal/ui/channels.go",
+    "old": "case r.Answers():\n\t\t\treturn 0",
+    "new": "case r.Answers():\n\t\t\treturn 4"
+  },
+  "UIX-16": {
+    "break": "a failure of Slack throws the last list away",
+    "file": "internal/ui/directory.go",
+    "old": "l := d.lists[team]",
+    "new": "l := listing{}"
+  },
+  "UIX-17": {
+    "break": "a member turns on a channel shared beyond the workspace",
+    "file": "internal/ui/channels.go",
+    "old": "if info.Shared() && !admin {",
+    "new": "if info.Shared() && !admin && info.IsArchived {"
+  },
+  "UIX-18": {
+    "break": "a save of the defaults overwrites the one of a colleague",
+    "file": "internal/ui/defaults.go",
+    "old": "if overtaken = d.Fingerprint() != v.PostFormValue(\"fingerprint\"); !overtaken {",
+    "new": "if overtaken = d.Fingerprint() == \"\"; !overtaken {"
+  },
+  "UIX-19": {
+    "break": "the page does not say that new messages are answered",
+    "file": "internal/ui/channel.go",
+    "old": "if c.NewThreads {",
+    "new": "if c.NewThreads && c.AutoReplies {"
+  },
+  "UIX-20": {
+    "break": "the instructions the person had edited are lost",
+    "file": "internal/ui/defaults.go",
+    "old": "plain(edited) != plain(v.PostFormValue(\"was_instructions\")) {",
+    "new": "plain(edited) == \"\" {"
+  },
+  "UIX-21": {
+    "break": "a save writes the tools the person did not touch, too",
+    "file": "internal/ui/channel.go",
+    "old": "shown && now != v.PostFormValue(field) {",
+    "new": "shown {"
+  },
+  "UIX-22": {
+    "break": "a model that is no longer offered is not shown and lost with the next save",
+    "file": "internal/ui/defaults.go",
+    "old": "chosen != \"\" && !u.offers(chosen)}",
+    "new": "false}"
+  },
+  "UIX-23": {
+    "break": "the page claims that the bot answers in a channel that waits",
+    "file": "internal/ui/channel.go",
+    "old": "case c.Waits():",
+    "new": "case c.Waits() && c.Test:"
+  },
+  "UIX-24": {
+    "break": "the page does not say that a credential is stored",
+    "file": "internal/ui/connections.go",
+    "old": "field{f, \"\", held[f.Name] != \"\"}",
+    "new": "field{f, \"\", false}"
+  },
+  "UIX-25": {
+    "break": "saving a connection does not check it",
+    "file": "internal/ui/connections.go",
+    "old": "if err := v.Toolbox.Check(v.Context(), c); err != nil {",
+    "new": "if err := v.Context().Err(); err != nil {"
+  },
+  "UIX-26": {
+    "break": "connections that do not work are in the middle of the list",
+    "file": "internal/ui/connections.go",
+    "old": "order := []string{\"bad\", \"warn\", \"good\", \"idle\"}",
+    "new": "order := []string{\"good\", \"bad\", \"warn\", \"idle\"}"
+  },
+  "UIX-27": {
+    "break": "a channel that waits is not on the first page",
+    "file": "internal/ui/overview.go",
+    "old": "case c.Waits():",
+    "new": "case c.Waits() && c.Test:"
+  },
+  "UIX-28": {
+    "break": "the audit log shows 100 changes",
+    "file": "internal/ui/audit.go",
+    "old": "const shownChanges = 200",
+    "new": "const shownChanges = 100"
+  },
+  "UIX-29": {
+    "break": "any token is accepted",
+    "file": "internal/ui/api.go",
+    "old": "if errors.Is(err, db.ErrNotFound) {\n\t\treturn refused\n\t}",
+    "new": "if errors.Is(err, db.ErrNotFound) {\n\t\terr = nil\n\t}"
+  },
+  "UIX-30": {
+    "break": "the trusted bots have another name than in the TypeScript version",
+    "file": "internal/ui/apiviews.go",
+    "old": "`json:\"trustedBotSenders\"`",
+    "new": "`json:\"trustedBots\"`"
+  },
+  "UIX-31": {
+    "break": "a field that the API does not know is ignored",
+    "file": "internal/ui/api.go",
+    "old": "\td.DisallowUnknownFields()\n",
+    "new": ""
+  },
+  "UIX-32": {
+    "break": "markup in a name reaches the browser as markup",
+    "file": "internal/ui/page.go",
+    "old": "return out.Bytes(), err",
+    "new": "return []byte(strings.ReplaceAll(out.String(), \"&lt;\", \"<\")), err"
+  },
+  "UIX-33": {
+    "break": "the browser may run scripts of a page",
+    "file": "internal/ui/ui.go",
+    "old": "default-src 'none'; style-src 'self';",
+    "new": "default-src 'none'; script-src 'unsafe-inline'; style-src 'self';"
+  },
+  "UIX-34": {
+    "break": "a refused form comes back as it was stored",
+    "file": "internal/ui/visit.go",
+    "old": "if v.Problem != \"\" && v.PostForm.Has(name) {",
+    "new": "if v.Problem == \"\" && v.PostForm.Has(name) {"
+  },
+  "UIX-35": {
+    "break": "a question before deleting does not say what is lost",
+    "file": "internal/ui/parts.html",
+    "old": "<p>{{index . 2}}</p>",
+    "new": "<p>Are you sure?</p>"
+  },
+  "UIX-36": {
+    "break": "an error page shows the error of the database",
+    "file": "internal/ui/visit.go",
+    "old": "\"Something went wrong on the server. Its log says what.\"",
+    "new": "err.Error()"
+  },
+  "UIX-37": {
+    "break": "the health check answers 200 without a database",
+    "file": "internal/app/web.go",
+    "old": "if !usable {",
+    "new": "if !usable && body == nil {"
+  },
   "UIX-38": {
     "break": "the failures of a name are forgotten after five minutes",
     "file": "internal/accounts/password.go",
@@ -40,5 +232,17 @@
     "file": "internal/accounts/session.go",
     "old": "where s.id = $1 and s.expires_at > now() and not a.disabled",
     "new": "where s.id = $1 and not a.disabled"
+  },
+  "UIX-40": {
+    "break": "a request holds only 64 KiB, less than the longest instructions need",
+    "file": "internal/ui/ui.go",
+    "old": "largestRequest = 256 << 10",
+    "new": "largestRequest = 64 << 10"
+  },
+  "UIX-41": {
+    "break": "the list of channels is asked every minute",
+    "file": "internal/ui/directory.go",
+    "old": "keepList      = 10 * time.Minute",
+    "new": "keepList      = time.Minute"
   }
 }
