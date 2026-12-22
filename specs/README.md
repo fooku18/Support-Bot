@@ -43,8 +43,8 @@ Most used first. State: `todo`, `spec` (written, no code), `done`.
 | ACC | [access](access.md) | who may use what, checked at every step | done |
 | SLK | [slack](slack.md) | events, status line, answers, long answers, tables, charts | todo |
 | CTL | [controls](controls.md) | status, cancel, stop, continue, retry, corrections, questions | todo |
-| CTX | [context](context.md) | the thread of a request, names of people | spec |
-| FIL | [files](files.md) | attachments for the model | spec |
+| CTX | [context](context.md) | the thread of a request, names of people | done |
+| FIL | [files](files.md) | attachments for the model | done |
 | MDL | [models](models.md) | catalog, routes, retries, budget of a request | todo |
 | TOL | [tools](tools.md) | finding and calling tools, bounds, redaction | todo |
 | SET | [settings](settings.md) | workspaces, channels, connections, accounts, audit, UI and API | todo |
