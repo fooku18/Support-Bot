@@ -59,6 +59,7 @@ type bench struct {
 	*rig.Rig
 	forge  *forge
 	boxes  *boxes.Processes
+	hosts  box.Runtime
 	depot  *depot.Depot
 	stage  coding.Stage
 	most   int
@@ -72,7 +73,15 @@ type bench struct {
 
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	b := &bench{Rig: rig.New(t), boxes: boxes.New(t), depot: &depot.Depot{Dir: t.TempDir()}, stage: coding.Changing, most: 5}
+	processes := boxes.New(t)
+	b := benchOn(t, processes)
+	b.boxes = processes
+	return b
+}
+
+func benchOn(t *testing.T, hosts box.Runtime) *bench {
+	t.Helper()
+	b := &bench{Rig: rig.New(t), hosts: hosts, depot: &depot.Depot{Dir: t.TempDir()}, stage: coding.Changing, most: 5}
 	b.forge = &forge{git: fakegit.New(t), ids: map[string]string{}, shut: map[string]error{}}
 	b.start()
 	t.Cleanup(func() { b.stop(); b.svc.Wait() })
@@ -88,7 +97,7 @@ func (b *bench) start() {
 	ctx, stop := context.WithCancel(context.Background())
 	b.stop = stop
 	b.svc = coding.New(ctx, coding.Config{
-		DB: b.DB, Runtime: b.boxes, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
+		DB: b.DB, Runtime: b.hosts, Depot: b.depot, Find: b.forge.find, Most: b.most, HTTP: http.DefaultClient, Log: b.Log, Now: b.Clock.Now, Key: func(name string) string { return "key of " + name },
 		Stage: func(context.Context, run.Run, settings.Channel) (coding.Stage, error) { return b.stage, nil },
 		Sleep: func(ctx context.Context, d time.Duration) {
 			select {

@@ -16,8 +16,8 @@ thrown away at any time.
 - **SBX-8** `start_process` leaves a command running. `process_logs` returns what it printed since the last look, `wait_for_port` waits until it listens, `stop_process` ends it.
 - **SBX-9** `find_references` lists the files of all checkouts that contain a text at their base commit, whatever was edited since.
 - **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address.
-- SBX-11 (open) `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash.
-- SBX-12 (open) `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of a page for the merge request.
+- **SBX-11** `docker compose` works as the repository documents it, also from its own scripts, and so do `docker run` and `docker build`. All services share the network of the sandbox and find each other by name; the output says on which port each one listens and which ports clash.
+- **SBX-12** `screenshot` shows the model a page as Chromium draws it, with the errors of the browser's console. `record_video` keeps a video of a page for the merge request.
 - **SBX-13** The rule files of a repository (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.claude/rules`) reach the model by themselves: those at the top with the clone, those of a directory with the first file read or changed there, each once.
 
 ## Secrets
@@ -46,8 +46,8 @@ thrown away at any time.
 - **SBX-30** Downloaded packages are kept for the next sandbox of the same project. A thread gets them only if its channel may read every project they were used for. One sandbox at a time uses such a cache; it goes after 7 days without use.
 
 ## Where it runs
-- SBX-31 (open) With Docker, a sandbox is a container on a network of its own, without access to the host, with limits for memory and processes.
-- SBX-32 (open) With Kubernetes, a sandbox is a pod from the operator's template, reached through the API with the service account. A template that would give it host access, a privileged container, a service account token or the default runtime is refused at the start.
+- **SBX-31** With Docker, a sandbox is a container on a network of its own, without access to the host, with limits for memory and processes.
+- **SBX-32** With Kubernetes, a sandbox is a pod from the operator's template, reached through the API with the service account. A template that would give it host access, a privileged container, a service account token or the default runtime is refused at the start.
 - **SBX-33** A sandbox that does not start within 5 minutes is removed, and the model reads the reason the runtime gives, such as an image that cannot be pulled.
 
 ## Dropped

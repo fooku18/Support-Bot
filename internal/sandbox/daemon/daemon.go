@@ -171,14 +171,17 @@ func (d *Daemon) environment() []string {
 		"HOME": d.home(), "USER": "sandbox", "LOGNAME": "sandbox", "SHELL": "/bin/bash", "LANG": "C.UTF-8",
 		"TMPDIR":            filepath.Join(d.root, ".tmp"),
 		"GIT_CONFIG_GLOBAL": filepath.Join(d.root, ".git-deps", "gitconfig"), "GIT_TERMINAL_PROMPT": "0",
-		"GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=5",
-		"DOCKER_CONFIG":   filepath.Join(d.home(), ".docker"), "DOCKER_HOST": "unix://" + d.engine.socket,
+		"GIT_SSH_COMMAND":    "ssh -o BatchMode=yes -o ConnectTimeout=5",
+		"DOCKER_CONFIG":      filepath.Join(d.home(), ".docker"),
 		"NODE_USE_ENV_PROXY": "1", "NX_TUI": "false", "NX_NATIVE_COMMAND_RUNNER": "false",
 		"XDG_CACHE_HOME": d.cache, "npm_config_cache": d.cache + "/npm", "npm_config_store_dir": d.cache + "/pnpm", "YARN_CACHE_FOLDER": d.cache + "/yarn",
 		"GOMODCACHE": d.cache + "/go/mod", "GOCACHE": d.cache + "/go/build", "PIP_CACHE_DIR": d.cache + "/pip",
 		"COMPOSER_CACHE_DIR": d.cache + "/composer", "CARGO_HOME": d.cache + "/cargo", "GRADLE_USER_HOME": d.cache + "/gradle",
 	} {
 		env[name] = value
+	}
+	if d.engine.socket != "" {
+		env["DOCKER_HOST"] = "unix://" + d.engine.socket
 	}
 	var out []string
 	for name, value := range env {

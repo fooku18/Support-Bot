@@ -59,6 +59,18 @@
     "old": "\"\\tinsteadOf = %s\\n\"",
     "new": "\"\\tpushInsteadOf = %s\\n\""
   },
+  "SBX-11": {
+    "break": "the containers of a stack get networks of their own",
+    "file": "internal/sandbox/shim/compose.go",
+    "old": "s[\"network_mode\"] = \"host\"",
+    "new": "s[\"network_mode\"] = \"bridge\""
+  },
+  "SBX-12": {
+    "break": "the errors of the browser's console are not collected",
+    "file": "internal/sandbox/daemon/browser.go",
+    "old": "if e.Type != \"error\" {",
+    "new": "if e.Type != \"problem\" {"
+  },
   "SBX-13": {
     "break": "the rules come with every file",
     "file": "internal/sandbox/daemon/rules.go",
@@ -166,6 +178,18 @@
     "file": "internal/coding/life.go",
     "old": "err != nil || found.ID != other {",
     "new": "err == nil && found.ID != other {"
+  },
+  "SBX-31": {
+    "break": "a sandbox may start any number of processes",
+    "file": "internal/coding/box/docker/docker.go",
+    "old": "mostPids    = 4096",
+    "new": "mostPids    = 0"
+  },
+  "SBX-32": {
+    "break": "a pod may use the runtime of the host",
+    "file": "internal/coding/box/kubernetes/template.go",
+    "old": "spec[\"runtimeClassName\"].(string); name == \"\" {",
+    "new": "spec[\"runtimeClassName\"].(string); name == \"none\" {"
   },
   "SBX-33": {
     "break": "a sandbox may take hours to start",

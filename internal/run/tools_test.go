@@ -216,6 +216,7 @@ func TestAConnectionTakenAwayDuringARun(t *testing.T) {
 }
 
 func TestAPictureOfAToolReachesTheModel(t *testing.T) {
+	spec.Covers(t, "SBX-12")
 	look := func(id string) llm.Block {
 		return llm.Block{Kind: llm.Call, ID: id, Name: "lookup", Input: []byte("{}")}
 	}

@@ -12,6 +12,7 @@ import (
 	"lumi/internal/app"
 	"lumi/internal/redact"
 	"lumi/internal/sandbox/daemon"
+	"lumi/internal/sandbox/shim"
 )
 
 const usage = `lumi serve     work: Slack, agent, settings
@@ -32,9 +33,13 @@ func main() {
 }
 
 func inside(args []string) bool {
-	switch {
-	case filepath.Base(args[0]) == "docker":
-		fail(daemon.Docker(args[1:]))
+	switch name := filepath.Base(args[0]); {
+	case name == "docker" || name == "docker-compose":
+		code, err := shim.Run(name, args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "docker:", err)
+		}
+		os.Exit(code)
 	case len(args) > 1 && args[1] == "sandbox-run":
 		code, err := daemon.Supervise(args[2:])
 		fail(err)
