@@ -22,6 +22,7 @@ func draft(thread, text string) fakeslack.Draft {
 }
 
 func TestTheToolsOfAStage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-1")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -53,6 +54,7 @@ func TestTheToolsOfAStage(t *testing.T) {
 }
 
 func TestCloningAProject(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-2")
 	b := newBench(t)
 	first := b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -73,6 +75,7 @@ func TestCloningAProject(t *testing.T) {
 }
 
 func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-2")
 	b := newBench(t)
 	b.boxes.Parent = "/dev/shm"
@@ -86,6 +89,7 @@ func TestACloneThatFailsLeavesNothingBehind(t *testing.T) {
 }
 
 func TestReadingAndEditingFiles(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-3")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"src/a.go": "package a\n\nfunc One() int {\n\treturn 1\n}\n", "src/b.go": "package a\n", ".gitignore": "dist\n", "crlf.txt": "one\r\ntwo\r\n", "logo.png": "\x89PNG\r\n\x1a\n\x00\x00", "long.txt": strings.Repeat("a line of text\n", 9_000)})
@@ -126,6 +130,7 @@ func TestReadingAndEditingFiles(t *testing.T) {
 }
 
 func TestSecretsInFilesShowAsMarkers(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-15")
 	b := newBench(t)
 	secret, dashes := "hunter2-Zx81Qw", strings.Repeat("-", 5)
@@ -163,6 +168,7 @@ func TestSecretsInFilesShowAsMarkers(t *testing.T) {
 }
 
 func TestAMarkerIsNoWayToItsSecret(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-15")
 	b := newBench(t)
 	secret := "hunter2-Zx81Qw"
@@ -192,6 +198,7 @@ func TestAMarkerIsNoWayToItsSecret(t *testing.T) {
 var marker = regexp.MustCompile(`\[secret-[0-9a-f]{10}\]`)
 
 func TestCommands(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-5", "SBX-27")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"dir/a.txt": "one\n"})
@@ -216,6 +223,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestAPassedCheckIsNotRunAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-7")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n", ".gitignore": "*.log\n"})
@@ -237,6 +245,7 @@ func TestAPassedCheckIsNotRunAgain(t *testing.T) {
 }
 
 func TestAProcessInTheBackground(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-8")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"dir/a.txt": "one\n"})
@@ -257,6 +266,7 @@ func TestAProcessInTheBackground(t *testing.T) {
 }
 
 func TestCallersAreFoundAtTheBase(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-9")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.go": "getTotal(1)\n", "b.go": "nothing\n", "go.sum": "getTotal(1)\n"})
@@ -271,6 +281,7 @@ func TestCallersAreFoundAtTheBase(t *testing.T) {
 }
 
 func TestAnotherRepositoryIsProvided(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-10")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -289,6 +300,7 @@ func TestAnotherRepositoryIsProvided(t *testing.T) {
 }
 
 func TestADependencyThatFailsDoesNotStopTheWork(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-10")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})
@@ -308,6 +320,7 @@ func TestADependencyThatFailsDoesNotStopTheWork(t *testing.T) {
 }
 
 func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-13")
 	b := newBench(t)
 	b.project("group/app", map[string]string{
@@ -333,6 +346,7 @@ func TestRulesOfTheRepositoryReachTheModel(t *testing.T) {
 }
 
 func TestACodingRunHasMoreTime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-28")
 	b := newBench(t)
 	for stage, want := range map[coding.Stage]run.Limits{

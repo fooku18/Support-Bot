@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"lumi/e2e/fakeslack"
+	"lumi/e2e/patience"
 	"lumi/e2e/rig"
 	"lumi/internal/access"
 	"lumi/internal/effect"
@@ -166,6 +167,7 @@ func names(tools []tool.Tool) string {
 }
 
 func TestCodeModeIsOfferedForReads(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-1", "JSM-3")
 	b := newBench(t, says("ok"))
 	note := "Projects of the shop only."
@@ -205,6 +207,7 @@ func TestCodeModeIsOfferedForReads(t *testing.T) {
 }
 
 func TestSignaturesAreTypeScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-3")
 	input := schema.Object(
 		schema.Need("state", schema.String("State").OneOf("open", `a "b"`)),
@@ -226,6 +229,7 @@ func TestSignaturesAreTypeScript(t *testing.T) {
 }
 
 func TestResultsOfAScript(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-5", "JSM-7")
 	b := newBench(t, func(_ context.Context, _ tool.Request, in query) (tool.Result, error) {
 		switch in.Name {
@@ -256,6 +260,7 @@ func TestResultsOfAScript(t *testing.T) {
 }
 
 func TestAScriptCallsNothingButReads(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-2")
 	b := newBench(t, says(`"read"`))
 	b.is(`return ['forge_read', 'forge_list', 'forge_comment', 'web_fetch', 'update_steps', 'search_tools', 'execute_typescript'].map((name) => typeof globalThis['external_' + name])`,
@@ -277,6 +282,7 @@ func TestAScriptCallsNothingButReads(t *testing.T) {
 }
 
 func TestReadsOfAScriptAreCheckedLikeDirectCalls(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-4")
 	var b *bench
 	b = newBench(t, func(_ context.Context, _ tool.Request, in query) (tool.Result, error) {
@@ -299,9 +305,11 @@ func TestReadsOfAScriptAreCheckedLikeDirectCalls(t *testing.T) {
 }
 
 func TestReadsRunAtTheSameTime(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-6", "JSM-17")
 	var running, most atomic.Int32
-	full, last := make(chan struct{}), make(chan struct{})
+	full, last, alone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	giveUp := sync.OnceFunc(func() { close(alone) })
 	b := newBench(t, func(ctx context.Context, _ tool.Request, in query) (tool.Result, error) {
 		now := running.Add(1)
 		defer running.Add(-1)
@@ -322,9 +330,11 @@ func TestReadsRunAtTheSameTime(t *testing.T) {
 			return tool.Result{Text: "1"}, nil
 		case <-ctx.Done():
 			return tool.Result{}, ctx.Err()
-		case <-time.After(3 * time.Second):
-			return tool.Result{}, errors.New("nothing else runs")
+		case <-time.After(patience.For(10 * time.Second)):
+			giveUp()
+		case <-alone:
 		}
+		return tool.Result{}, errors.New("nothing else runs")
 	})
 	b.is(`
 		const all = await Promise.allSettled(Array.from({ length: 60 }, () => external_forge_read({})));
@@ -351,6 +361,7 @@ func TestReadsRunAtTheSameTime(t *testing.T) {
 }
 
 func TestParallelReadsAskSlackOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-4")
 	b := newBench(t, says("1"))
 	b.is(`return 0`, `{"success":true,"result":0}`)
@@ -363,6 +374,7 @@ func TestParallelReadsAskSlackOnce(t *testing.T) {
 }
 
 func TestAToolSeesThatAScriptCallsIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-10")
 	b := newBench(t, func(_ context.Context, r tool.Request, _ query) (tool.Result, error) {
 		if r.Script {
@@ -377,6 +389,7 @@ func TestAToolSeesThatAScriptCallsIt(t *testing.T) {
 }
 
 func TestAScriptAsksNobody(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-22")
 	b := newBench(t, says("1"))
 	b.is(`return [(await external_forge_export({ n: 1 })).data, await external_forge_export({ n: 100 }).catch((e) => e.message)]`,
@@ -387,6 +400,7 @@ func TestAScriptAsksNobody(t *testing.T) {
 }
 
 func TestTheLogNamesNoContent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "JSM-21")
 	b := newBench(t, says(`"result-content"`))
 	b.script(`console.log('log-content'); await external_forge_list({}); await external_forge_read({ name: 'input' }); await external_forge_read({ name: 'not fitting' }).catch(() => 0); throw Object.assign(new Error('error-content'), { name: 'name-content' })`)

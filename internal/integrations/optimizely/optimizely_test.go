@@ -79,6 +79,7 @@ func answering(status int) func(http.ResponseWriter, *http.Request) {
 }
 
 func TestATokenServesItsProjects(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-1", "OPT-2")
 	desk, _ := use(t, nil)
 	if got := desk.Check(); got.Problem != "" || got.CheckedAt == nil {
@@ -119,6 +120,7 @@ func TestATokenServesItsProjects(t *testing.T) {
 }
 
 func TestOptimizelyIsOnlyRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-3")
 	desk, log := use(t, nil)
 	desk.Check()
@@ -138,6 +140,7 @@ func TestOptimizelyIsOnlyRead(t *testing.T) {
 }
 
 func TestTheDescriptionsNameTheProjects(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-4")
 	desk, log := use(t, nil)
 	const note = " Projects: App (1002; environments production); Shop (1001; The web shop and its views; environments production, development). Name the project when it is not obvious."
@@ -168,6 +171,7 @@ func TestTheDescriptionsNameTheProjects(t *testing.T) {
 }
 
 func TestAProjectIsChosen(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-5")
 	desk, log := use(t, nil)
 	desk.Check()
@@ -194,6 +198,7 @@ func TestAProjectIsChosen(t *testing.T) {
 }
 
 func TestFlagsAreSearched(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-6", "OPT-7", "OPT-14", "OPT-15")
 	desk, log := use(t, nil)
 	desk.Check()
@@ -237,6 +242,7 @@ func TestFlagsAreSearched(t *testing.T) {
 }
 
 func TestAFlagIsRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-8", "OPT-12", "OPT-14")
 	desk, _ := use(t, nil)
 	got := desk.Call("optimizely_flag", `{"flagKey":"shop_banner","project":"Shop"}`).Text
@@ -275,6 +281,7 @@ func TestAFlagIsRead(t *testing.T) {
 }
 
 func TestResultsAreRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-9")
 	desk, _ := use(t, nil)
 	got := desk.Call("optimizely_results", `{"flagKey":"shop_banner","project":"Shop"}`).Text
@@ -304,6 +311,7 @@ const oneChange = `{"time":"2026-11-02T00:00:00Z","environment":"production","en
 	`{"property":"rule banner_test","before":{"enabled":false,"archived":null,"percentIncluded":0,"variations":{"a":50}},"after":{"enabled":true,"archived":null,"percentIncluded":50,"variations":{"a":50}}}],"otherChanges":["rule quiet (audiences, allow list or other details)","audience_conditions"]`
 
 func TestChangesAreRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "OPT-10", "OPT-11", "OPT-13", "OPT-14")
 	desk, log := use(t, nil)
 	desk.Check()
@@ -344,6 +352,7 @@ func TestChangesAreRead(t *testing.T) {
 }
 
 func TestAnAnswerWithoutContentIsNoEmptyResult(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SVC-7")
 	const odd = `{"message":"try later"}`
 	desk, log := use(t, fakehost.Answers{flags + "1001/flags": odd, banner: odd, v2 + "changes": `null`})

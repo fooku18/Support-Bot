@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"lumi/e2e/patience"
 	"lumi/internal/redact"
 	"lumi/internal/spec"
 )
@@ -50,6 +51,7 @@ func check(t *testing.T, text, want string) {
 }
 
 func TestSecretsAreHidden(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-12")
 	for _, token := range []string{
 		fake("glpat-", 20), fake("glpat-", 20) + ".01.fake00000", fake("gldt-", 20), fake("glrt-", 20), fake("glcbt-", 20), fake("gloas-", 40),
@@ -138,6 +140,7 @@ func TestSecretsAreHidden(t *testing.T) {
 }
 
 func TestSecretsInJSONAreHidden(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-12", "TOL-14")
 	token := fake("glpat-", 20)
 	in := `{"id": 12345678901234567890, "deploy_token": "short", "list_token": ["a", "b"], "next_page_token": "abc", "other_token": "${API_TOKEN}",
@@ -154,6 +157,7 @@ func TestSecretsInJSONAreHidden(t *testing.T) {
 }
 
 func TestTextThatOnlyLooksSecretStays(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-14")
 	dashes := strings.Repeat("-", 5)
 	for _, text := range []string{
@@ -193,6 +197,7 @@ func TestTextThatOnlyLooksSecretStays(t *testing.T) {
 }
 
 func TestHeldCredentialsAreHiddenInEveryForm(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-13")
 	secret := `plain words & "quotes" é`
 	check(t, "before "+secret, "before "+secret)
@@ -216,13 +221,12 @@ func TestHeldCredentialsAreHiddenInEveryForm(t *testing.T) {
 }
 
 func TestLongRunsTakeLinearTime(t *testing.T) {
+	t.Parallel()
 	took := func(start, repeated string, length int) time.Duration {
 		text := start + strings.Repeat(repeated, length/len(repeated))
 		best := time.Hour
 		for range 3 {
-			began := time.Now()
-			redact.Secrets(text)
-			best = min(best, time.Since(began))
+			best = min(best, patience.Work(func() { redact.Secrets(text) }))
 		}
 		return best
 	}

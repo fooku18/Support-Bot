@@ -41,6 +41,7 @@ func ask(options ...string) fakemodel.Script {
 }
 
 func TestQuestionWithButtons(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-9", "CTL-11", "CTL-12", "CTL-13", "CTL-33")
 	b := newBench(t)
 	b.model.SetScript(ask("staging", "production"))
@@ -69,6 +70,7 @@ func TestQuestionWithButtons(t *testing.T) {
 }
 
 func TestQuestionAsText(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-9", "CTL-31")
 	for name, c := range map[string]struct {
 		input map[string]any
@@ -114,6 +116,7 @@ func TestQuestionAsText(t *testing.T) {
 }
 
 func TestQuestionWaitsAcrossARestart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-10", "CTL-11")
 	b := newBench(t)
 	b.stop()
@@ -138,6 +141,7 @@ func TestQuestionWaitsAcrossARestart(t *testing.T) {
 }
 
 func TestQuestionIsPostedOnceAfterACrash(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-10")
 	b := newBench(t)
 	b.model.SetScript(ask())
@@ -158,6 +162,7 @@ func TestQuestionIsPostedOnceAfterACrash(t *testing.T) {
 }
 
 func TestTypedAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-11")
 	for _, words := range []string{"teal &amp; blue", "continue teal &amp; blue"} {
 		b := newBench(t)
@@ -172,6 +177,7 @@ func TestTypedAnswer(t *testing.T) {
 }
 
 func TestNewRequestEndsTheQuestion(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-14")
 	for name, request := range map[string]fakeslack.Draft{
 		"mention of a colleague": {User: rig.Colleague, Text: "<@" + fakeslack.BotUser + "> something else"},
@@ -197,6 +203,7 @@ func TestNewRequestEndsTheQuestion(t *testing.T) {
 }
 
 func TestOtherRunsWaitForTheAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-13", "CTL-14")
 	b := newBench(t)
 	b.model.SetScript(ask())
@@ -222,6 +229,7 @@ func TestOtherRunsWaitForTheAnswer(t *testing.T) {
 }
 
 func TestNoQuestionWhileSomebodyWaits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-15")
 	b := newBench(t)
 	script := ask()
@@ -240,6 +248,7 @@ func TestNoQuestionWhileSomebodyWaits(t *testing.T) {
 }
 
 func TestAnswerWithoutAccessContinuesNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-28")
 	for name, revoke := range map[string]func(b *bench){
 		"requester left": func(b *bench) { b.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) },
@@ -265,6 +274,7 @@ func TestAnswerWithoutAccessContinuesNothing(t *testing.T) {
 }
 
 func TestFileIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-34")
 	b := newBench(t)
 	b.model.SetScript(ask())
@@ -278,6 +288,7 @@ func TestFileIsNoAnswer(t *testing.T) {
 }
 
 func TestBareWordOfAColleagueIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-11")
 	b := newBench(t)
 	b.model.SetScript(ask())

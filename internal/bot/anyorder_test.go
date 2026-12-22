@@ -42,6 +42,7 @@ func (p *problems) all() string {
 }
 
 func TestAnyOrderOfMessagesAndClicks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-33")
 	for seed := range uint64(12) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {

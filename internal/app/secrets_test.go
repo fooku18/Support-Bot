@@ -15,6 +15,7 @@ import (
 )
 
 func TestTheLogHoldsNoSecret(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-22")
 	redact.Hold("held by the program")
 	var out strings.Builder
@@ -34,6 +35,7 @@ func TestTheLogHoldsNoSecret(t *testing.T) {
 }
 
 func TestTheSecretsOfTheProcessAreHidden(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-13")
 	named := regexp.MustCompile(`(KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS|DATABASE_URL)$`)
 	env := map[string]string{}

@@ -28,6 +28,7 @@ func must(t *testing.T, err error) {
 }
 
 func TestTheServerClonesWithItsLogin(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-2")
 	git := fakegit.New(t)
 	first := git.Project("group/app", map[string]string{"a.txt": "one"})
@@ -117,6 +118,7 @@ func named(directory string) string {
 }
 
 func TestOnlyAChangeOfFilesComesBack(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-18", "SBX-19")
 	git := fakegit.New(t)
 	git.Project("group/app", map[string]string{"a.txt": "one", "dir/b.txt": "two", "old": "x"})

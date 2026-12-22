@@ -21,6 +21,7 @@ func (b *bench) requestCount(want int) {
 }
 
 func TestAMutedThreadIsSilent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-28", "CMD-30", "CMD-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY one")
@@ -73,6 +74,7 @@ func TestAMutedThreadIsSilent(t *testing.T) {
 }
 
 func TestControlsWorkInAMutedThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-29")
 	b := newBench(t)
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -118,6 +120,7 @@ func TestControlsWorkInAMutedThread(t *testing.T) {
 }
 
 func TestRestartBeginsANewConversation(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-31", "CMD-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY amber-582")
@@ -157,6 +160,7 @@ func TestRestartBeginsANewConversation(t *testing.T) {
 }
 
 func TestRestartWaitsForTheEnd(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-32")
 	b := newBench(t)
 	epoch := func() int { return b.count("select sum(epoch) from conversations") }
@@ -185,6 +189,7 @@ func TestRestartWaitsForTheEnd(t *testing.T) {
 }
 
 func TestThreadCommandsNeedTheirThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-33")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY one")

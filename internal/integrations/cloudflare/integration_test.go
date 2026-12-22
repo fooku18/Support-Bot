@@ -155,6 +155,7 @@ func (d desk) sent(got tool.Result, want string) {
 }
 
 func TestWhatAnAdministratorEnters(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-1")
 	r := rig.New(t)
 	kind := cloudflare.Integration(http.DefaultClient).Kind
@@ -188,6 +189,7 @@ func TestWhatAnAdministratorEnters(t *testing.T) {
 }
 
 func TestTheCheckSaysWhatToDo(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-3")
 	rejected := "Cloudflare does not accept the token. Create a new one with the read permissions and enter it here. Cloudflare says: Invalid access token"
 	for name, c := range map[string]struct {
@@ -233,6 +235,7 @@ func TestTheCheckSaysWhatToDo(t *testing.T) {
 }
 
 func TestReadsGoToTheAPI(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-2", "CFL-4", "CFL-10")
 	f := newFake()
 	f.graphql = `{"data":{"viewer":{"zones":[{"n":12345678901234567890}]}},"errors":null}`
@@ -276,6 +279,7 @@ func TestReadsGoToTheAPI(t *testing.T) {
 }
 
 func TestTheDescriptionsNameTheZones(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CFL-5", "CFL-13")
 	describes := func(d desk) []string {
 		var out []string

@@ -34,6 +34,7 @@ func kinds(m fakeslack.Message) string {
 }
 
 func TestAnyRefusalGetsASimplerForm(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-22")
 	b := newBench(t, answering(tableAnswer))
 	rejecting(b, "chat.postMessage", "attachment_payload_limit_exceeded", 2)
@@ -47,6 +48,7 @@ func TestAnyRefusalGetsASimplerForm(t *testing.T) {
 }
 
 func TestADeliveryWaitsAsLongAsSlackAsks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-5")
 	for least, fault := range map[time.Duration]*fakeslack.Fault{40 * time.Second: {RetryAfter: 40}, 5 * time.Second: {Error: "ratelimited"}} {
 		b := newBench(t, answering(tableAnswer))
@@ -80,6 +82,7 @@ func rejecting(b *bench, method, code string, times int32) *atomic.Int32 {
 }
 
 func TestHowAnAnswerLooks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-12", "SLK-19", "SLK-21")
 	b := newBench(t, answering("**Yes**, see https://example.com/a"))
 	e, _ := b.engine()
@@ -106,6 +109,7 @@ func TestHowAnAnswerLooks(t *testing.T) {
 const tableAnswer = "Look:\n\n| Service | State |\n| --- | --- |\n| API | Ready |"
 
 func TestARejectedFormGetsSimpler(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-20", "SLK-22")
 	for rejections, want := range []struct{ blocks, text string }{
 		{"markdown table context actions", "Look:\n\nService, State\n- API, Ready"},
@@ -172,6 +176,7 @@ func (b *bench) longOne(s access.Subject, attached bool) {
 }
 
 func TestALongAnswerIsAFileAndItsBeginning(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-16")
 	b := newBench(t, answering(longAnswer()))
 	e, _ := b.engine()
@@ -191,6 +196,7 @@ func TestALongAnswerIsAFileAndItsBeginning(t *testing.T) {
 }
 
 func TestTheMessageStandsBelowALateFile(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-30")
 	b := newBench(t, answering(longAnswer()))
 	b.Slack.ShareLate(4)
@@ -211,6 +217,7 @@ func TestTheMessageStandsBelowALateFile(t *testing.T) {
 }
 
 func TestALongAnswerArrivesOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-17")
 	for _, method := range []string{"files.getUploadURLExternal", "files.completeUploadExternal", "chat.postMessage"} {
 		for _, reached := range []bool{true, false} {
@@ -258,6 +265,7 @@ func TestALongAnswerArrivesOnce(t *testing.T) {
 }
 
 func TestAnAnswerWithoutItsFile(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-23")
 	t.Run("refused", func(t *testing.T) {
 		b := newBench(t, answering(longAnswer()))

@@ -13,6 +13,7 @@ import (
 )
 
 func TestWhoMayUseTheBot(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-1", "ACC-6")
 	for name, c := range map[string]struct {
 		user    string
@@ -58,6 +59,7 @@ func TestWhoMayUseTheBot(t *testing.T) {
 }
 
 func TestTheBotGreetsOnlyWhereItIsAMember(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-6")
 	r := rig.New(t)
 	if _, err := r.Guard.Announce(t.Context(), fakeslack.TeamID, rig.Channel, "hello"); err != nil {
@@ -73,6 +75,7 @@ func TestTheBotGreetsOnlyWhereItIsAMember(t *testing.T) {
 }
 
 func TestThreadWithoutItsFirstMessageIsClosed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-10")
 	r := rig.New(t)
 	root := r.Ask(rig.Colleague, "", "the question").Source
@@ -90,6 +93,7 @@ func TestThreadWithoutItsFirstMessageIsClosed(t *testing.T) {
 }
 
 func TestUnknownMembershipIsNoAccess(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-7")
 	r := rig.New(t)
 	s := r.Ask(rig.Requester, "", "hello")
@@ -113,6 +117,7 @@ func TestUnknownMembershipIsNoAccess(t *testing.T) {
 }
 
 func TestAccessIsCheckedAgainAfterSlackAskedToWait(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-5")
 	r := rig.New(t)
 	s := r.Ask(rig.Requester, "", "hello")
@@ -139,6 +144,7 @@ func TestAccessIsCheckedAgainAfterSlackAskedToWait(t *testing.T) {
 }
 
 func TestHowLongAConfirmationHolds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-5", "ACC-9")
 	r := rig.New(t)
 	s := r.Ask(rig.Requester, "", "hello")

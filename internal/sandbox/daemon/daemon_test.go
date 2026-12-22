@@ -132,6 +132,7 @@ func (b *bench) alive(marker string) int {
 }
 
 func TestACommandRunsInACheckout(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-5")
 	b := newBench(t, map[string]string{"src/a.txt": "one\n"})
 	c := b.run("id -u; cat src/a.txt; echo wrong >&2; exit 3")
@@ -147,6 +148,7 @@ func TestACommandRunsInACheckout(t *testing.T) {
 }
 
 func TestNothingOfACommandSurvivesIt(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-6")
 	b := newBench(t, nil)
 	hide := func(marker string) string {
@@ -175,6 +177,7 @@ func TestNothingOfACommandSurvivesIt(t *testing.T) {
 }
 
 func TestOnlyTheServerUsesTheDaemon(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-14")
 	b := newBench(t, nil)
 	for _, key := range []string{"", "another key"} {
@@ -191,6 +194,7 @@ func TestOnlyTheServerUsesTheDaemon(t *testing.T) {
 }
 
 func TestEndlessOutputIsBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-27")
 	b := newBench(t, nil)
 	id := b.call()
@@ -206,6 +210,7 @@ func TestEndlessOutputIsBounded(t *testing.T) {
 }
 
 func TestAProcessStaysInTheBackground(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-8")
 	b := newBench(t, nil)
 	c := b.begin(sandbox.Start{Background: true, Text: "echo first; read -t 0.5 < <(:); exec python3 -m http.server 7201 --bind 127.0.0.1 2>&1"})
@@ -246,6 +251,7 @@ func (b *bench) write(p, content string) error {
 }
 
 func TestFileToolsStayInTheCheckout(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-4")
 	b := newBench(t, map[string]string{"docs/a.md": "text\n"})
 	b.must(os.WriteFile(filepath.Join(b.root, "outside"), []byte("outside"), 0o666))
@@ -290,6 +296,7 @@ func TestFileToolsStayInTheCheckout(t *testing.T) {
 }
 
 func TestFilesAreWrittenAsTheUserOfTheCommands(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-3")
 	b := newBench(t, map[string]string{"run.sh": "#!/bin/sh\necho one\n", ".gitignore": "build/\n"})
 	b.run("chmod +x run.sh; mkdir build; echo x > build/out.txt")
@@ -334,6 +341,7 @@ func TestFilesAreWrittenAsTheUserOfTheCommands(t *testing.T) {
 }
 
 func TestSearchingReadsWhatGitDoesNotIgnore(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-3")
 	b := newBench(t, map[string]string{"src/a.go": "package a\n\nfunc Total() int {\n\treturn 1\n}\n", "src/b.ts": "const total = 1\n", ".gitignore": "dist\n", ".env.example": "TOTAL=1\n"})
 	b.run("mkdir dist; echo total > dist/x.ts; echo 'let total = 2' > src/new.ts")
@@ -366,6 +374,7 @@ func TestSearchingReadsWhatGitDoesNotIgnore(t *testing.T) {
 }
 
 func TestADaemonThatDiesIsLost(t *testing.T) {
+	t.Parallel()
 	b := newBench(t, nil)
 	b.boxes.Get("one").Kill()
 	b.c.Patience = time.Second

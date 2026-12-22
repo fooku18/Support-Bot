@@ -13,6 +13,7 @@ import (
 )
 
 func TestTheSlackConnectionIsCheckedWithTheBotToken(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-17")
 	r := rig.New(t)
 	slack := slacktool.Integration(r.Guard)

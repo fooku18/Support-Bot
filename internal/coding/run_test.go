@@ -73,6 +73,7 @@ func (b *bench) work(kind string, s script) (outcome, conversation string) {
 }
 
 func TestARunChangesCode(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-1", "SBX-16", "SBX-28")
 	b := newBench(t)
 	b.project("group/app", map[string]string{"a.txt": "one\n"})

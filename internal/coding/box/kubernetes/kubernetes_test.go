@@ -51,6 +51,7 @@ func open(t *testing.T, text string) (*fakekube.Cluster, *kubernetes.Runtime) {
 }
 
 func TestASandboxIsAPodFromTheTemplate(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-32")
 	c, r := open(t, template)
 	one := box.Spec{Name: "lumi-here-a", Key: "key", Cache: "lumi-cache-a"}
@@ -100,6 +101,7 @@ func TestASandboxIsAPodFromTheTemplate(t *testing.T) {
 }
 
 func TestSandboxesMayHaveANamespaceOfTheirOwn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-32")
 	c, r := open(t, strings.Replace(template, "  generateName: x-", "  namespace: apart", 1))
 	if err := r.Create(t.Context(), box.Spec{Name: "a", Key: "key"}); err == nil || !strings.Contains(err.Error(), "/namespaces/apart/pods") || c.Object("pods", "a") != nil {
@@ -108,6 +110,7 @@ func TestSandboxesMayHaveANamespaceOfTheirOwn(t *testing.T) {
 }
 
 func TestWhatThePodSaysAboutItself(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-32", "SBX-33")
 	c, r := open(t, template)
 	if err := r.Create(t.Context(), box.Spec{Name: "a", Key: "key"}); err != nil {
@@ -135,6 +138,7 @@ func TestWhatThePodSaysAboutItself(t *testing.T) {
 }
 
 func TestATemplateThatOpensTheHostIsRefused(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-32")
 	for name, c := range map[string]struct{ old, new, reason string }{
 		"network":       {"runtimeClassName: gvisor", "runtimeClassName: gvisor\n  hostNetwork: true", "hostNetwork"},

@@ -167,6 +167,7 @@ func change(run func(ctx context.Context) (tool.Result, error)) tool.Tool {
 }
 
 func TestRestartRepeatsReadsButNoWrites(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-9", "RUN-10")
 	for _, writes := range []bool{false, true} {
 		t.Run(fmt.Sprintf("writes=%v", writes), func(t *testing.T) {
@@ -225,6 +226,7 @@ func TestRestartRepeatsReadsButNoWrites(t *testing.T) {
 }
 
 func TestRequestsOfAThreadRunInOrder(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-5")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		time.Sleep(50 * time.Millisecond)
@@ -244,6 +246,7 @@ func TestRequestsOfAThreadRunInOrder(t *testing.T) {
 }
 
 func TestStepLimitForcesAnAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-16")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		if r.NoTools {
@@ -256,6 +259,7 @@ func TestStepLimitForcesAnAnswer(t *testing.T) {
 }
 
 func TestTimeLimitForcesAnAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-16")
 	var b *bench
 	b = newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
@@ -272,6 +276,7 @@ func TestTimeLimitForcesAnAnswer(t *testing.T) {
 }
 
 func TestRunsWithoutAnAnswerSayWhy(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-14", "RUN-15")
 	reply := func(stop llm.Stop, blocks ...llm.Block) func(context.Context, int, llm.Request) (llm.Reply, error) {
 		return func(context.Context, int, llm.Request) (llm.Reply, error) {
@@ -311,6 +316,7 @@ func TestRunsWithoutAnAnswerSayWhy(t *testing.T) {
 }
 
 func TestRequestsKeepTheirOrderWhateverStartedFirst(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-5")
 	b := newBench(t, func(_ context.Context, _ int, r llm.Request) (llm.Reply, error) {
 		last := r.Messages[len(r.Messages)-1].Blocks
@@ -343,6 +349,7 @@ type endings struct {
 func (e endings) Ended(_ context.Context, r run.Run) { *e.runs = append(*e.runs, r.ID) }
 
 func TestARunThatIsWithdrawnWhileNobodyWorksOnItLosesItsSigns(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-6")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("done") })
 	var ended []string
@@ -357,6 +364,7 @@ func TestARunThatIsWithdrawnWhileNobodyWorksOnItLosesItsSigns(t *testing.T) {
 }
 
 func TestOnlySoManyRunsWorkAtOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-17")
 	var working, most atomic.Int32
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) {
@@ -384,6 +392,7 @@ func TestOnlySoManyRunsWorkAtOnce(t *testing.T) {
 }
 
 func TestAnswerIsPostedOnceWhenThePostIsUncertain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-11")
 	for _, reached := range []bool{true, false} {
 		t.Run(fmt.Sprintf("reached=%v", reached), func(t *testing.T) {
@@ -412,6 +421,7 @@ func TestAnswerIsPostedOnceWhenThePostIsUncertain(t *testing.T) {
 }
 
 func TestTheWaitForALostPostStartsWhenItWasSent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "RUN-11")
 	for _, crash := range []bool{false, true} {
 		t.Run(fmt.Sprintf("crash=%v", crash), func(t *testing.T) {
@@ -452,6 +462,7 @@ func TestTheWaitForALostPostStartsWhenItWasSent(t *testing.T) {
 }
 
 func TestLostAccessEndsTheRun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-2")
 	for name, revoke := range map[string]func(b *bench){
 		"left":     func(b *bench) { b.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) },
@@ -493,6 +504,7 @@ func disable(b *bench) {
 }
 
 func TestAnswerIsWithheldOrKept(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-3", "ACC-8")
 	t.Run("withheld for good after access was lost", func(t *testing.T) {
 		var b *bench
@@ -541,6 +553,7 @@ func TestAnswerIsWithheldOrKept(t *testing.T) {
 }
 
 func TestDeletedRequestIsWithdrawn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "ACC-4")
 	for name, c := range map[string]struct {
 		change func(b *bench, s access.Subject)

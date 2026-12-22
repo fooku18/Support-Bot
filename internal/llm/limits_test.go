@@ -3,6 +3,7 @@ package llm_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -30,51 +31,56 @@ func within(t *testing.T, limit time.Duration, work func()) {
 }
 
 func TestLongRunLosesItsOldestSteps(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-14", "MDL-15", "MDL-16")
 	for _, key := range fourKeys {
-		b := newBench(t, strings.ReplaceAll(entry(key), `"route"`, `"contextTokens":9000,"route"`))
-		b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
-			return fakemodel.Tool("change", map[string]string{"q": fmt.Sprintf("written-%d ", len(r.Messages)) + strings.Repeat("abc", 300)})
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t, strings.ReplaceAll(entry(key), `"route"`, `"contextTokens":9000,"route"`))
+			b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+				return fakemodel.Tool("change", map[string]string{"q": fmt.Sprintf("written-%d ", len(r.Messages)) + strings.Repeat("abc", 300)})
+			})
+			r := llm.Request{Tools: tools("change"), Messages: []llm.Message{said("0", "opening question"), {Role: llm.Assistant, Run: "0", Blocks: []llm.Block{{Kind: llm.Text, Text: "first answer"}}}, said("1", "the question")}}
+			changes, before := 0, fakemodel.Request{}
+			for step := range 60 {
+				b.keep(&r, "1", b.send(key, r))
+				if step == 6 {
+					r.Messages = append(r.Messages, said("1", "no, the other one"))
+				}
+				now := b.last()
+				text := now.AllText()
+				if tokens := len(text) / 3; tokens > 9_000 {
+					t.Fatalf("%s: step %d holds %d tokens", key, step, tokens)
+				}
+				for _, want := range []string{"opening question", "the question"} {
+					if !strings.Contains(text, want) {
+						t.Fatalf("%s: step %d lost %q", key, step, want)
+					}
+				}
+				if step > 6 && !strings.Contains(text, "no, the other one") {
+					t.Fatalf("%s: step %d lost the correction", key, step)
+				}
+				for i := range before.Messages {
+					if i >= len(now.Messages) || withoutThinking(now, i) != withoutThinking(before, i) {
+						changes++
+						break
+					}
+				}
+				before = now
+			}
+			text := b.last().AllText()
+			if !strings.Contains(text, "[Context note: earlier messages of this conversation were left out here") || strings.Contains(text, "first answer") {
+				t.Errorf("%s: nothing says that steps are missing: %.300s", key, text)
+			}
+			if changes > 18 {
+				t.Errorf("%s: the beginning changed %d times in 60 steps", key, changes)
+			}
 		})
-		r := llm.Request{Tools: tools("change"), Messages: []llm.Message{said("0", "opening question"), {Role: llm.Assistant, Run: "0", Blocks: []llm.Block{{Kind: llm.Text, Text: "first answer"}}}, said("1", "the question")}}
-		changes, before := 0, fakemodel.Request{}
-		for step := range 60 {
-			b.keep(&r, "1", b.send(key, r))
-			if step == 6 {
-				r.Messages = append(r.Messages, said("1", "no, the other one"))
-			}
-			now := b.last()
-			text := now.AllText()
-			if tokens := len(text) / 3; tokens > 9_000 {
-				t.Fatalf("%s: step %d holds %d tokens", key, step, tokens)
-			}
-			for _, want := range []string{"opening question", "the question"} {
-				if !strings.Contains(text, want) {
-					t.Fatalf("%s: step %d lost %q", key, step, want)
-				}
-			}
-			if step > 6 && !strings.Contains(text, "no, the other one") {
-				t.Fatalf("%s: step %d lost the correction", key, step)
-			}
-			for i := range before.Messages {
-				if i >= len(now.Messages) || withoutThinking(now, i) != withoutThinking(before, i) {
-					changes++
-					break
-				}
-			}
-			before = now
-		}
-		text := b.last().AllText()
-		if !strings.Contains(text, "[Context note: earlier messages of this conversation were left out here") || strings.Contains(text, "first answer") {
-			t.Errorf("%s: nothing says that steps are missing: %.300s", key, text)
-		}
-		if changes > 18 {
-			t.Errorf("%s: the beginning changed %d times in 60 steps", key, changes)
-		}
 	}
 }
 
 func TestLongReasoningDoesNotEndARun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-14")
 	b := newBench(t, small)
 	b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -92,6 +98,7 @@ func TestLongReasoningDoesNotEndARun(t *testing.T) {
 }
 
 func TestShorteningAlwaysEnds(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-15")
 	b := newBench(t, small)
 	step := result("1", "a", 9_500)
@@ -111,31 +118,48 @@ func picture(run, name string, bytes int) llm.Message {
 }
 
 func TestOldFilesMakeRoom(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-31")
-	for _, c := range []struct{ files, bytes, left int }{{23, 10, 20}, {5, 6_000_000, 3}} {
-		for _, key := range fourKeys {
-			b := newBench(t, entry(key))
-			var r llm.Request
-			for i := range c.files {
-				run := fmt.Sprint(i)
-				r.Messages = append(r.Messages, picture(run, fmt.Sprintf("file-%d.png", i), c.bytes), llm.Message{Role: llm.Assistant, Run: run, Blocks: []llm.Block{{Kind: llm.Text, Text: "seen"}}})
-			}
-			r.Messages = r.Messages[:len(r.Messages)-1]
-			b.send(key, r)
-			files, text := 0, b.last().AllText()
-			for i := range b.last().Messages {
-				for _, block := range b.last().Blocks(i) {
-					if block.Source != nil {
-						files++
-					}
-				}
-			}
-			gone := c.files - c.left
-			if files != c.left || count(text, "[Older file left out") != gone || !strings.Contains(text, fmt.Sprintf("left out to fit the request: file-%d.png.", gone-1)) || strings.Contains(text, fmt.Sprintf("the request: file-%d.png.", gone)) {
-				t.Errorf("%s: %d of %d files are sent, want %d: %.900s", key, files, c.files, c.left, text)
-			}
+	pictures := func(count, bytes int) (r llm.Request) {
+		for i := range count {
+			run := fmt.Sprint(i)
+			r.Messages = append(r.Messages, picture(run, fmt.Sprintf("file-%d.png", i), bytes), llm.Message{Role: llm.Assistant, Run: run, Blocks: []llm.Block{{Kind: llm.Text, Text: "seen"}}})
+		}
+		r.Messages = r.Messages[:len(r.Messages)-1]
+		return r
+	}
+	leftOut := func(key, text string, gone int) {
+		if count(text, "[Older file left out") != gone || !strings.Contains(text, fmt.Sprintf("left out to fit the request: file-%d.png.", gone-1)) || strings.Contains(text, fmt.Sprintf("the request: file-%d.png.", gone)) {
+			t.Errorf("%s: %d files should be left out: %.900s", key, gone, text)
 		}
 	}
+	for _, key := range fourKeys {
+		b := newBench(t, entry(key))
+		b.send(key, pictures(23, 10))
+		files := 0
+		for i := range b.last().Messages {
+			for _, block := range b.last().Blocks(i) {
+				if block.Source != nil {
+					files++
+				}
+			}
+		}
+		if files != 20 {
+			t.Errorf("%s: %d of 23 files are sent", key, files)
+		}
+		leftOut(key, b.last().AllText(), 3)
+	}
+	large, sent := newBench(t, entry("claude")), ""
+	large.open(entry("claude"), direct(large.fake), everywhere(large, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = string(body)
+		transcript(claudeCall("{}", "tool_use")...).ServeHTTP(w, r)
+	})))
+	large.send("claude", pictures(5, 6_000_000))
+	if files := count(sent, `"type":"base64"`); files != 3 {
+		t.Errorf("%d of 5 files of 6 MB are sent", files)
+	}
+	leftOut("claude", sent, 2)
 	b := newBench(t, fourRoutes)
 	steps := []llm.Message{picture("1", "asked.png", 10)}
 	for i := range 21 {
@@ -165,6 +189,7 @@ func searching(id, query string) string {
 }
 
 func TestSearchThatNeverRanIsLeftOut(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-13")
 	b := newBench(t, strings.ReplaceAll(entry("claude"), `"route"`, `"webSearch":true,"route"`))
 	call := claudeCall(`{"q":"x"}`, "tool_use")
@@ -202,6 +227,7 @@ func TestSearchThatNeverRanIsLeftOut(t *testing.T) {
 }
 
 func TestReasoningNobodyCanReadIsNotKept(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-5")
 	thinking := []string{`{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`, `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}`, `{"type":"content_block_stop","index":0}`}
 	call := claudeCall(`{"q":"x"}`, "tool_use")
@@ -218,6 +244,7 @@ func TestReasoningNobodyCanReadIsNotKept(t *testing.T) {
 }
 
 func TestOnlySearchesAreCounted(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-18")
 	item := func(action string) string {
 		return `{"type":"response.output_item.done","item":{"type":"web_search_call","id":"ws_1","status":"completed","action":` + action + `}}`
@@ -231,6 +258,7 @@ func TestOnlySearchesAreCounted(t *testing.T) {
 }
 
 func TestVertexLocations(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-3")
 	for location, host := range map[string]string{"global": "aiplatform.googleapis.com", "eu": "aiplatform.eu.rep.googleapis.com", "us": "aiplatform.us.rep.googleapis.com", "europe-west1": "europe-west1-aiplatform.googleapis.com"} {
 		b := newBench(t, fourRoutes)
@@ -276,6 +304,7 @@ func TestSignInTrouble(t *testing.T) {
 }
 
 func TestGatewayThatNamesItsCalls(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-2")
 	b := newBench(t, fourRoutes)
 	at := llm.Connection{URL: "https://gateway.example.com/v1beta1/projects/example-project/locations/global/publishers", Key: fakemodel.Key}
@@ -311,6 +340,7 @@ func TestLogSaysWhyThereIsNoConnection(t *testing.T) {
 }
 
 func TestRequestThatFitsAloneIsSent(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-15")
 	for _, earlier := range []int{1, 10, 40, 90, 200} {
 		b := newBench(t, small)
@@ -322,6 +352,7 @@ func TestRequestThatFitsAloneIsSent(t *testing.T) {
 }
 
 func TestHugeResultDoesNotCostTheEarlierSteps(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-15")
 	b := newBench(t, small)
 	text := b.seen(llm.Request{Tools: tools("lookup"), Messages: slices.Concat([]llm.Message{said("1", "the question")}, result("1", "a", 300), result("1", "b", 300), result("1", "c", 9_500))})

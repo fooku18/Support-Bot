@@ -24,6 +24,7 @@ func sent(r llm.Request) string {
 func more(context.Context) (tool.Result, error) { return tool.Result{Text: "more"}, nil }
 
 func TestPausedReplyGoesOn(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-10")
 	search := llm.Block{Kind: llm.Search, Route: "fake", Native: json.RawMessage(`{"type":"server_tool_use"}`)}
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
@@ -41,6 +42,7 @@ func TestPausedReplyGoesOn(t *testing.T) {
 }
 
 func TestLastStepIsAnnounced(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-11", "MDL-18")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		if n == 1 {
@@ -66,6 +68,7 @@ func TestLastStepIsAnnounced(t *testing.T) {
 }
 
 func TestRefusedRequestIsLeftOutLater(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-24")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
 		switch n {
@@ -98,6 +101,7 @@ func TestRefusedRequestIsLeftOutLater(t *testing.T) {
 }
 
 func TestReplyOverTheOutputLimitIsTriedSmaller(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-25")
 	cut := llm.Reply{Stop: llm.StopLength, Blocks: []llm.Block{{Kind: llm.Text, Text: "CUT"}, {Kind: llm.Call, ID: "c0", Name: "lookup", Input: json.RawMessage("{}")}}}
 	advice := "Your last response hit the per-response output limit (32000 tokens incl. reasoning) and was discarded; nothing in it was executed."
@@ -138,6 +142,7 @@ func TestReplyOverTheOutputLimitIsTriedSmaller(t *testing.T) {
 }
 
 func TestRequestLargerThanTheBudgetIsSaid(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-15")
 	b := newBench(t, func(context.Context, int, llm.Request) (llm.Reply, error) { return text("read") })
 	e, _ := b.engine()

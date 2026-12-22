@@ -29,6 +29,7 @@ func (b *bench) seen(r llm.Request) string {
 }
 
 func TestLongConversationsAreShortened(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-14")
 	b := newBench(t, small)
 	messages := []llm.Message{said("1", "opening question")}
@@ -65,6 +66,7 @@ func TestLongConversationsAreShortened(t *testing.T) {
 }
 
 func TestResultWithoutItsCallIsLeftOut(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-14")
 	b := newBench(t, small)
 	step := result("2", "a", 200)
@@ -82,6 +84,7 @@ func TestResultWithoutItsCallIsLeftOut(t *testing.T) {
 }
 
 func TestCurrentRequestStaysWhole(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-15")
 	b := newBench(t, small)
 	step := result("1", "a", 7_000)
@@ -104,6 +107,7 @@ func TestCurrentRequestStaysWhole(t *testing.T) {
 }
 
 func TestShorteningKeepsTheCache(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-16", "MDL-6")
 	b := newBench(t, small)
 	b.fake.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -152,6 +156,7 @@ func withoutThinking(r fakemodel.Request, i int) string {
 }
 
 func TestConfigurationMistakesAreNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-1", "MDL-28", "MDL-30")
 	fake := fakemodel.New(1)
 	key := llm.Connection{Key: "k"}
@@ -228,6 +233,7 @@ func TestConfigurationMistakesAreNamed(t *testing.T) {
 }
 
 func TestReplyIsBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-30")
 	for _, key := range fourKeys {
 		b := newBench(t, strings.ReplaceAll(entry(key), `"route"`, `"maxOutputTokens":4321,"route"`))

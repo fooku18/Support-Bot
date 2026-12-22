@@ -32,7 +32,7 @@ type stage struct {
 }
 
 func newStage(t *testing.T, user string) *stage {
-	t.Parallel()
+	t.Helper()
 	s := &stage{Rig: rig.New(t)}
 	subject := s.Ask(user, "", "go")
 	ctx := context.Background()
@@ -118,6 +118,7 @@ func (s *stage) steps(input string) tool.Result {
 const twoSteps = `{"steps":[{"title":"Inspect logs","status":"in_progress"},{"title":"Check the release","status":"pending"}]}`
 
 func TestSignsOfARun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-4", "SLK-6")
 	s := newStage(t, rig.Requester)
 	s.board.Working(t.Context(), s.run)
@@ -136,6 +137,7 @@ func TestSignsOfARun(t *testing.T) {
 }
 
 func TestEditsAreRare(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-5")
 	s := newStage(t, rig.Requester)
 	s.board.Working(t.Context(), s.run)
@@ -161,6 +163,7 @@ func TestEditsAreRare(t *testing.T) {
 }
 
 func TestSignsAfterARestart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-7")
 	failing := func(method string, after bool) func(string, url.Values) *fakeslack.Fault {
 		return func(m string, _ url.Values) *fakeslack.Fault {
@@ -216,6 +219,7 @@ func TestSignsAfterARestart(t *testing.T) {
 }
 
 func TestALateStatusIsRemoved(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-7")
 	s := newStage(t, rig.Requester)
 	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
@@ -239,6 +243,7 @@ func TestALateStatusIsRemoved(t *testing.T) {
 }
 
 func TestARunGoesOnWhileItsSignsAreRemoved(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-4", "SLK-28")
 	s := newStage(t, rig.Requester)
 	s.board.Working(t.Context(), s.run)
@@ -270,6 +275,7 @@ func TestARunGoesOnWhileItsSignsAreRemoved(t *testing.T) {
 }
 
 func TestNoStatusAfterTheEnd(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-29")
 	s := newStage(t, rig.Requester)
 	hold := make(chan struct{})
@@ -287,6 +293,7 @@ func TestNoStatusAfterTheEnd(t *testing.T) {
 }
 
 func TestAStatusWaitsAsLongAsSlackAsks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-29")
 	s := newStage(t, rig.Requester)
 	s.Slack.SetFault(func(m string, _ url.Values) *fakeslack.Fault {
@@ -303,6 +310,7 @@ func TestAStatusWaitsAsLongAsSlackAsks(t *testing.T) {
 }
 
 func TestAStatusIsTriedAgain(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-5")
 	s := newStage(t, rig.Requester)
 	var posts atomic.Int32
@@ -319,6 +327,7 @@ func TestAStatusIsTriedAgain(t *testing.T) {
 }
 
 func TestChecklist(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-8")
 	s := newStage(t, rig.Requester)
 	s.board.Working(t.Context(), s.run)
@@ -340,6 +349,7 @@ func TestChecklist(t *testing.T) {
 }
 
 func TestChecklistLimits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-28")
 	s := newStage(t, rig.Requester)
 	list := func(n, length int) string {
@@ -375,6 +385,7 @@ func TestChecklistLimits(t *testing.T) {
 }
 
 func TestNoSignsWithoutAccess(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-11")
 	s := newStage(t, rig.Outsider)
 	s.board.Working(t.Context(), s.run)

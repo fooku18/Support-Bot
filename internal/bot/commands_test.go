@@ -68,6 +68,7 @@ func (b *bench) assign(kinds ...string) {
 }
 
 func TestACommandIsNoRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-1", "CMD-7")
 	b := newBench(t)
 	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
@@ -95,6 +96,7 @@ func TestACommandIsNoRequest(t *testing.T) {
 }
 
 func TestAnExclamationMarkElsewhereCallsNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-2")
 	b := newBench(t)
 	root := ""
@@ -111,6 +113,7 @@ func TestAnExclamationMarkElsewhereCallsNothing(t *testing.T) {
 }
 
 func TestAWrongCommandShowsTheSyntax(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-3", "CMD-7")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY hello")
@@ -133,6 +136,7 @@ func TestAWrongCommandShowsTheSyntax(t *testing.T) {
 }
 
 func TestTheTextOfACommandCountsAsTyped(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-4")
 	b := newBench(t)
 	for line, want := range map[string]string{
@@ -152,6 +156,7 @@ func TestTheTextOfACommandCountsAsTyped(t *testing.T) {
 }
 
 func TestOnlyFullMembersChangeSettingsAndNotes(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-5")
 	b := newBench(t)
 	people := []fakeslack.User{
@@ -215,6 +220,7 @@ func (b *bench) submit(user string, fill func(fakeslack.State)) string {
 }
 
 func TestRightsAreCheckedAtEveryStep(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-6")
 	b := newBench(t)
 	set := func(guest bool, members ...string) {
@@ -249,6 +255,7 @@ func TestRightsAreCheckedAtEveryStep(t *testing.T) {
 }
 
 func TestAConfirmationSurvivesARestart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-7", "CMD-8")
 	b := newBench(t)
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
@@ -327,6 +334,7 @@ func TestAConfirmationOutlastsAnOutage(t *testing.T) {
 }
 
 func TestNoConfirmationInADeletedThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-42")
 	b := newBench(t)
 	b.Slack.SetFault(func(method string, _ url.Values) *fakeslack.Fault {
@@ -385,6 +393,7 @@ func TestAnUnconfirmedConfirmationIsLookedFor(t *testing.T) {
 }
 
 func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-34")
 	b := newBench(t)
 	away := true
@@ -412,6 +421,7 @@ func TestNothingChangesWhileSlackDoesNotSayWho(t *testing.T) {
 }
 
 func TestCommandsAreNoContext(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-10")
 	b := newBench(t)
 	root := b.say(rig.Colleague, "", "the shop is slow")
@@ -447,6 +457,7 @@ func TestCommandsAreNoContext(t *testing.T) {
 }
 
 func TestHelpNamesToolsQuestionsAndCommands(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-11", "CMD-9")
 	b := newBench(t)
 	b.stop()

@@ -55,6 +55,7 @@ const chartBlock = `{"type":"data_visualization","title":"Requests per hour (M)"
 func fence(input string) string { return "```chart\n" + input + "\n```" }
 
 func TestChartsStandWhereTheirBlockWas(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-14", "SLK-24")
 	text := "Traffic is up.\n\n" + fence(chartInput) + "\n\n    indented code"
 	same(t, best(text).Blocks, "["+markdown("Traffic is up.")+","+chartBlock+","+markdown("    indented code")+"]")
@@ -76,6 +77,7 @@ func TestChartsStandWhereTheirBlockWas(t *testing.T) {
 }
 
 func TestChartLimits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-27")
 	names := func(n int, format string) []string {
 		out := make([]string, n)
@@ -153,6 +155,7 @@ func rich(elements string) string {
 }
 
 func TestTheFirstTableIsNative(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-13")
 	empty := `{"type":"rich_text","elements":[]}`
 	code := func(text string) string {
@@ -187,6 +190,7 @@ func TestTheFirstTableIsNative(t *testing.T) {
 }
 
 func TestTableLimits(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-26")
 	kinds := func(text string) string {
 		var out []string
@@ -217,6 +221,7 @@ func TestTableLimits(t *testing.T) {
 }
 
 func TestNotificationText(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-15", "SLK-25")
 	shown := best("Up.\n\n" + fence(chartInput) + "\n\n" + table)
 	if want := "Up.\n\n[Chart: Requests per hour (M)]\n\nService, State\n- API, Ready"; shown.Text != want {
@@ -243,6 +248,7 @@ func TestNotificationText(t *testing.T) {
 }
 
 func TestSimplerForms(t *testing.T) {
+	t.Parallel()
 	forms := render.Show("**Up.**\n\n" + fence(chartInput) + "\n\n" + table)
 	if len(forms) != 3 {
 		t.Fatalf("%d forms", len(forms))
@@ -258,6 +264,7 @@ func TestSimplerForms(t *testing.T) {
 }
 
 func TestNobodyIsNotifiedAtOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-18")
 	for text, want := range map[string]string{
 		"<!here> look":                                                "@here look",
@@ -305,6 +312,7 @@ func lines(characters int) string {
 }
 
 func TestTheBeginningOfALongAnswer(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SLK-25")
 	if _, long := render.Beginning(strings.Repeat("ü", 12_000)); long {
 		t.Fatal("an answer that fits was split")

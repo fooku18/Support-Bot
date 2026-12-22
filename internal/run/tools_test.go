@@ -109,6 +109,7 @@ func same(t *testing.T, what string, got, want []string) {
 }
 
 func TestARunHasTheToolsOfItsChannel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-1", "TOL-2", "TOL-4", "TOL-5", "TOL-8")
 	forge, wiki, board := kindOf("forge", reader{name: "forge_read", about: "Read the forge."}), kindOf("wiki", reader{name: "wiki_read", about: "Read pages. " + strings.Repeat("Long. ", 40)}), kindOf("board", reader{name: "board_read"})
 	var b *bench
@@ -156,6 +157,7 @@ func TestARunHasTheToolsOfItsChannel(t *testing.T) {
 }
 
 func TestAConnectionTakenAwayDuringARun(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-3")
 	off, moved, renewed := false, map[string]any{"host": "new.example.com"}, settings.Credential{"token": "synthetic-renewed"}
 	for name, take := range map[string]func(b *bench, kind settings.Kind, old, other settings.Connection){
@@ -216,6 +218,7 @@ func TestAConnectionTakenAwayDuringARun(t *testing.T) {
 }
 
 func TestAPictureOfAToolReachesTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SBX-12")
 	look := func(id string) llm.Block {
 		return llm.Block{Kind: llm.Call, ID: id, Name: "lookup", Input: []byte("{}")}
@@ -242,6 +245,7 @@ func TestAPictureOfAToolReachesTheModel(t *testing.T) {
 }
 
 func TestFoundToolsStayLoaded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-7")
 	forge := kindOf("forge", reader{name: "forge_read", about: "Read projects."}, reader{name: "forge_list", about: "List pipelines."}, reader{name: "forge_other", about: "Something else."})
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) {
@@ -270,6 +274,7 @@ func TestFoundToolsStayLoaded(t *testing.T) {
 }
 
 func TestCallsOfAStepRunInOrder(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-9")
 	var log []string
 	slow := func(name string, takes time.Duration) reader {
@@ -295,6 +300,7 @@ func TestCallsOfAStepRunInOrder(t *testing.T) {
 }
 
 func TestEveryCallHasItsOwnResult(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-23")
 	made := 0
 	counting := func(s tool.Spec) tool.Tool {
@@ -320,6 +326,7 @@ func TestEveryCallHasItsOwnResult(t *testing.T) {
 }
 
 func TestTheModelReadsWhichToolsAreMissing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-16")
 	works, refused, damaged, incomplete, crashing := kindOf("works", reader{name: "works_read"}), kindOf("refused", reader{name: "refused_read"}), kindOf("damaged", reader{name: "damaged_read"}), kindOf("incomplete", reader{name: "incomplete_read"}), kindOf("crashing")
 	secret := []settings.Field{{Name: "token", Label: "Token", Secret: true}}
@@ -352,6 +359,7 @@ func TestTheModelReadsWhichToolsAreMissing(t *testing.T) {
 }
 
 func TestARunSurvivesAFailingTool(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-15")
 	fails := lookup(func(context.Context) (tool.Result, error) {
 		return tool.Result{}, errors.New("the forge answered 502")
@@ -369,6 +377,7 @@ func TestARunSurvivesAFailingTool(t *testing.T) {
 }
 
 func TestInstructionsReachTheModel(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-4")
 	b := newBench(t, func(_ context.Context, n int, r llm.Request) (llm.Reply, error) { return text("done") })
 	_, err := b.Settings.SaveDefaults(t.Context(), rig.Actor, fakeslack.TeamID, func(d *settings.Defaults) { d.Instructions = "Be brief." })

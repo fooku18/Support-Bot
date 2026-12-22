@@ -15,6 +15,7 @@ import (
 )
 
 func TestFirstRequestBringsItsThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-1", "CTX-3", "CTX-4", "CTX-7")
 	b := newBench(t)
 	root := b.Slack.Send(fakeslack.Draft{BotID: "B0123456789", BotName: "Alerting", Channel: rig.Channel, Attachments: json.RawMessage(`[{"title":"High error rate","text":"above 5%"}]`)})
@@ -39,6 +40,7 @@ func TestFirstRequestBringsItsThread(t *testing.T) {
 }
 
 func TestLaterRequestBringsOnlyWhatIsNew(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-2")
 	b := newBench(t)
 	root, first := b.ask("", "one")
@@ -67,6 +69,7 @@ func TestLaterRequestBringsOnlyWhatIsNew(t *testing.T) {
 }
 
 func TestARefusedRequestIsLeftOutOfTheThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "MDL-24")
 	b := newBench(t)
 	root, _ := b.ask("", "one")
@@ -85,6 +88,7 @@ func TestARefusedRequestIsLeftOutOfTheThread(t *testing.T) {
 }
 
 func TestThreadThatCannotBeReadComesLater(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-8")
 	b := newBench(t)
 	root := b.say("", "the question", file("log.txt", "text/plain", []byte("a log")))
@@ -104,6 +108,7 @@ func TestThreadThatCannotBeReadComesLater(t *testing.T) {
 }
 
 func TestDeletedMessagesAreNotReadButKeptOnceRead(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-10")
 	b := newBench(t)
 	root := b.say("", "the question")
@@ -124,6 +129,7 @@ func TestDeletedMessagesAreNotReadButKeptOnceRead(t *testing.T) {
 }
 
 func TestThreadIsBounded(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-11")
 	t.Run("messages", func(t *testing.T) {
 		b := newBench(t)
@@ -155,6 +161,7 @@ func TestThreadIsBounded(t *testing.T) {
 }
 
 func TestVeryLongThreadIsReadInPart(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTX-12")
 	b := newBench(t)
 	root := b.say("", "first")

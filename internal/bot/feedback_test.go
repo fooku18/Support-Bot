@@ -27,6 +27,7 @@ func typed(form fakeslack.State) string {
 }
 
 func TestWrittenFeedback(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-24", "CMD-25", "CMD-26", "CMD-27")
 	b := newBench(t)
 	root := b.say(rig.Colleague, "", "a private matter")
@@ -83,6 +84,7 @@ func TestWrittenFeedback(t *testing.T) {
 }
 
 func TestLongFeedbackIsCutInTheForm(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CMD-39")
 	b := newBench(t)
 	b.mention(rig.Requester, "", "!feedback "+strings.Repeat("🙂", 1500)+"end")

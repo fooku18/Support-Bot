@@ -14,6 +14,7 @@ import (
 )
 
 func TestAConnectionIsCheckedAgainstItsKind(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-14", "SET-16")
 	b := newBench(t)
 	label := "Forge"
@@ -66,6 +67,7 @@ func TestAConnectionIsCheckedAgainstItsKind(t *testing.T) {
 }
 
 func TestACredentialIsStoredForOneConnection(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-15")
 	b := newBench(t)
 	c := b.connect(forge, "Forge")
@@ -96,6 +98,7 @@ func TestACredentialIsStoredForOneConnection(t *testing.T) {
 }
 
 func TestAConnectionWithoutAUsableCredential(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-26")
 	for name, credential := range map[string]any{"damaged": []byte("damaged"), "lost": nil} {
 		b := newBench(t)
@@ -118,6 +121,7 @@ func TestAConnectionWithoutAUsableCredential(t *testing.T) {
 }
 
 func TestStoredCredentialsAreHiddenBeforeTheirFirstUse(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "TOL-13")
 	b := newBench(t)
 	c := b.connect(forge, "Forge")
@@ -130,6 +134,7 @@ func TestStoredCredentialsAreHiddenBeforeTheirFirstUse(t *testing.T) {
 }
 
 func TestAChannelHasOneConnectionOfAKind(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-17", "SET-18")
 	b := newBench(t)
 	first, second, off := b.connect(forge, "First"), b.connect(forge, "Second"), b.connect(forge, "Off")
@@ -165,6 +170,7 @@ func TestAChannelHasOneConnectionOfAKind(t *testing.T) {
 }
 
 func TestAConnectionShowsWhetherItWorks(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "SET-19")
 	b := newBench(t)
 	old := b.connect(forge, "Forge")

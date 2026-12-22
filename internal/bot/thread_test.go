@@ -39,6 +39,7 @@ func lookup() tool.Tool {
 const prefix = "The requester sent this while you were working. Take it into account from now on; where it conflicts with the request, it wins:"
 
 func TestCorrectionReachesTheNextStep(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-16")
 	b := newBench(t, lookup())
 	b.model.SetScript(slowly(700*time.Millisecond, fakemodel.Tool("lookup", struct{}{}), fakemodel.Text("corrected")))
@@ -72,6 +73,7 @@ func TestCorrectionReachesTheNextStep(t *testing.T) {
 }
 
 func TestReplyCorrectsOnlyWhatAReplyStarted(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-16", "CTL-35")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY first")
@@ -98,6 +100,7 @@ func TestReplyCorrectsOnlyWhatAReplyStarted(t *testing.T) {
 }
 
 func TestReplyChangesNothing(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-36")
 	b := newBench(t, lookup(), change(func() {}))
 	root := b.mention(rig.Requester, "", "STUB_REPLY first")
@@ -121,6 +124,7 @@ func TestReplyChangesNothing(t *testing.T) {
 }
 
 func TestLateCorrectionIsNamed(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-17")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY as asked")
@@ -133,6 +137,7 @@ func TestLateCorrectionIsNamed(t *testing.T) {
 }
 
 func TestUnreadCorrectionSurvives(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-18")
 	t.Run("a restart", func(t *testing.T) {
 		b := newBench(t)
@@ -165,6 +170,7 @@ func TestUnreadCorrectionSurvives(t *testing.T) {
 }
 
 func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-19")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_HOLD 1\nSTUB_REPLY first")
@@ -184,6 +190,7 @@ func TestMessageWithFilesIsItsOwnRequest(t *testing.T) {
 }
 
 func TestGoingOnWithoutAMention(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-20", "CTL-21")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY marker amber-7")
@@ -224,6 +231,7 @@ func TestGoingOnWithoutAMention(t *testing.T) {
 }
 
 func TestDeletedMessage(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-22")
 	t.Run("alone in its thread", func(t *testing.T) {
 		b := newBench(t)
@@ -272,6 +280,7 @@ func TestDeletedMessage(t *testing.T) {
 }
 
 func TestDeletedThread(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-23", "CTL-27")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY first")
@@ -289,6 +298,7 @@ func TestDeletedThread(t *testing.T) {
 }
 
 func TestMessageCountsOnce(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-26")
 	b := newBench(t)
 	root := b.mention(rig.Requester, "", "STUB_REPLY first")
@@ -313,6 +323,7 @@ func TestMessageCountsOnce(t *testing.T) {
 }
 
 func TestRefusedMention(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-27")
 	b := newBench(t)
 	_, err := b.DB.Exec(context.Background(), "update channels set enabled = false")
@@ -323,6 +334,7 @@ func TestRefusedMention(t *testing.T) {
 }
 
 func TestStoppedCallsStayKnown(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-29")
 	for name, c := range map[string]struct {
 		write func() (tool.Result, error)
@@ -356,6 +368,7 @@ func TestStoppedCallsStayKnown(t *testing.T) {
 }
 
 func TestOnlyWhatConcernsTheBotIsKept(t *testing.T) {
+	t.Parallel()
 	spec.Covers(t, "CTL-32")
 	b := newBench(t)
 	other := b.say(rig.Colleague, "", "private talk")
