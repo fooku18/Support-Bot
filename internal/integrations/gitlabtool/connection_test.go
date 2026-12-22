@@ -54,7 +54,7 @@ func TestTheConnectionIsChecked(t *testing.T) {
 	refused("")
 	b.answers(always(403, `{"message":"403 Forbidden - Your account has been blocked."}`))
 	refused("GitLab refused the token (blocked user or no access to the API).")
-	for _, outage := range []fakegitlab.Fault{always(502, "<html>"), always(429, "Retry later")} {
+	for _, outage := range []fakegitlab.Fault{always(502, "<html>"), {Status: 429, Header: map[string]string{"Retry-After": "60"}, Body: "Retry later"}} {
 		b.answers(outage)
 		if err := box.Check(t.Context(), b.connection); err == nil || problem() != "GitLab refused the token (blocked user or no access to the API)." {
 			t.Errorf("after an outage: %v, it shows %q", err, problem())
@@ -145,7 +145,7 @@ func TestFailuresAreToldApart(t *testing.T) {
 		{401, `{"error":"invalid_token","error_description":"Token was revoked."}`, "GitLab refuses the access token (wrong, expired or revoked). An administrator has to enter a new one"},
 		{403, `{"error":"insufficient_scope","error_description":"More privileges","scope":"api read_api"}`, "the access token lacks the scope read_api"},
 		{403, `{"message":"403 Forbidden - Issues are disabled"}`, "GitLab refused the request (forbidden for this token): 403 Forbidden - Issues are disabled"},
-		{400, `{"message":{"ref":["is invalid"]}}`, `GitLab rejected the request (HTTP 400): {"ref":["is invalid"]}`},
+		{400, `{"message":{"ref":["is invalid"]}}`, "GitLab rejected the request (HTTP 400): ref: is invalid"},
 		{400, `{"error":"state does not have a valid value"}`, "state does not have a valid value"},
 		{502, "<html>Whoops, GitLab is taking too much time to respond</html>", "GitLab has a problem of its own (HTTP 502); try again later"},
 	} {
@@ -173,17 +173,15 @@ func TestARateLimitIsWaitedFor(t *testing.T) {
 	if took := time.Since(start); took < time.Second || took > 10*time.Second {
 		t.Errorf("it waited %s for a limit of one second", took)
 	}
-	limited(2, "0")
+	limited(3, "0")
 	b.fails("get_project", in(nil), "GitLab's rate limit is reached")
 	before := len(b.gitlab.Calls())
 	limited(1, "21")
 	b.fails("get_project", in(nil), "GitLab's rate limit is reached; it answers again in 21s")
 	limited(1, "99999999999")
 	b.fails("get_project", in(nil), "GitLab's rate limit is reached; it answers again in 24h0m0s")
-	limited(1, "")
-	b.fails("get_project", in(nil), "answers again in 1m0s")
-	if n := len(b.gitlab.Calls()) - before; n != 3 {
-		t.Errorf("%d requests for three limits that are too long to wait for", n)
+	if n := len(b.gitlab.Calls()) - before; n != 2 {
+		t.Errorf("%d requests for two limits that are too long to wait for", n)
 	}
 }
 

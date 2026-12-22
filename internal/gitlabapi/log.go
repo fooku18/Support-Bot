@@ -33,12 +33,19 @@ func (t *tail) Write(p []byte) (int, error) {
 }
 
 func (c *Client) openLog(ctx context.Context, project string, job int64) (*http.Response, error) {
-	res, err := c.open(ctx, nil, []string{"projects", project, "jobs", strconv.FormatInt(job, 10), "trace"})
-	if err == nil && strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
+	r, err := request(nil, []string{"projects", project, "jobs", strconv.FormatInt(job, 10), "trace"})
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.api.Open(ctx, r)
+	if err != nil {
+		return nil, c.inWords(err)
+	}
+	if strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") {
 		res.Body.Close()
 		return nil, &Strange{c.host}
 	}
-	return res, err
+	return res, nil
 }
 
 func (c *Client) LogEnd(ctx context.Context, project string, job int64, size int) (Log, error) {
@@ -50,7 +57,7 @@ func (c *Client) LogEnd(ctx context.Context, project string, job int64, size int
 	last := &tail{size: size + 1}
 	total, err := io.Copy(last, res.Body)
 	if err != nil {
-		return Log{}, brokenOff(ctx, err)
+		return Log{}, err
 	}
 	text, log := last.kept, Log{To: total, Total: total}
 	if total > int64(size) {
@@ -71,11 +78,11 @@ func (c *Client) LogFrom(ctx context.Context, project string, job, offset int64,
 	before := min(offset, 1)
 	skipped, err := io.CopyN(io.Discard, res.Body, offset-before)
 	if err != nil && err != io.EOF {
-		return Log{}, brokenOff(ctx, err)
+		return Log{}, err
 	}
 	read, err := io.ReadAll(io.LimitReader(res.Body, before+int64(size)+1))
 	if err != nil {
-		return Log{}, brokenOff(ctx, err)
+		return Log{}, err
 	}
 	total := skipped + int64(len(read))
 	if total < offset {

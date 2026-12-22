@@ -109,10 +109,10 @@ A stored message changes only through `run.Rewrite`. Claude's thinking after the
 changed place stays stored and is no longer sent, see [A model
 request](#a-model-request).
 
-**GitLab.** `gitlabapi` only reads: its one way to GitLab sends `GET` to the
-API of the connection's host, whatever the caller passes. The tools of an answer
-are in `integrations/gitlabtool`, whose `Client` opens a connection for other
-packages too. What changes something in GitLab gets a package of its own,
+**GitLab.** `gitlabapi` is `rest.Client` with GitLab's types, logs and reasons.
+It only reads: every request it makes is a `GET`, whatever the caller passes.
+The tools of an answer are in `integrations/gitlabtool`, whose `Client` opens a
+connection for other packages too. What changes something in GitLab gets a package of its own,
 `gitlabapi/write`, that `boundaries.json` opens only to those who may, as with
 Slack.
 
