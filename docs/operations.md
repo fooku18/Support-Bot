@@ -107,8 +107,8 @@ Without it the buttons offer the same model again and more effort.
   `channel_budget_used_up` or `workspace_budget_used_up` says that one was. An
   administrator raises it on the page the overview links to, and the next message is
   answered; a refused one has to be sent again.
-- **Coming from the TypeScript version.** `COST_RETENTION_DAYS` is gone. The month
-  starts with nothing spent, because the old ledger is not taken over.
+- **Coming from the TypeScript version.** The month starts with nothing spent,
+  because the old ledger is not taken over.
 
 ## Sandboxes
 
@@ -479,6 +479,7 @@ services, list them in `REFUSED_DESTINATIONS`: address ranges, host names and
 
 | Before | Now |
 | --- | --- |
+| `COST_RETENTION_DAYS` | Gone; the ledger keeps 400 days |
 | `CODING_MODE` | `SANDBOX_IMAGE` turns work on code on |
 | `SANDBOX_PROVIDER` | Follows from `SANDBOX_POD_TEMPLATE_FILE` or `SANDBOX_NETWORK` |
 | `SANDBOX_TEMPLATE_FILE`, `SANDBOX_CLAIM_TEMPLATE_FILE` | `SANDBOX_POD_TEMPLATE_FILE`. The workspace is an `ephemeral` volume in the pod, a claim is only for the cache |
