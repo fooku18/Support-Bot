@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -75,6 +76,7 @@ func New(c Config) *UI {
 
 const (
 	largestRequest = 256 << 10
+	longestRequest = 45 * time.Second
 	policy         = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 )
 
@@ -93,6 +95,9 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		v.fail(&refusal{http.StatusForbidden, "This request came from another website, so nothing was changed."})
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), longestRequest)
+	defer cancel()
+	r = r.WithContext(ctx)
 	r.Body = http.MaxBytesReader(w, r.Body, largestRequest)
 	u.mux.ServeHTTP(w, r)
 }

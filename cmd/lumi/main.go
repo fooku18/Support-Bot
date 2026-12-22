@@ -12,8 +12,10 @@ import (
 	"lumi/internal/redact"
 )
 
-const usage = `lumi serve     work: Slack, agent, settings
-lumi migrate   bring the database schema up to date`
+const usage = `lumi serve          work: Slack, agent, settings
+lumi migrate        bring the database schema up to date
+lumi admin <name>   create an administrator, or let one in again, and print a new password
+lumi token <name>   create an API token and print it`
 
 func main() {
 	log := app.NewLog(os.Stderr)
@@ -30,12 +32,24 @@ func run(ctx context.Context, args []string, log *slog.Logger) error {
 		"serve":   app.Serve,
 		"migrate": app.Migrate,
 	}
-	if len(args) != 1 || commands[args[0]] == nil {
+	creates := map[string]func(context.Context, app.Config, string) (string, error){
+		"admin": app.Admin,
+		"token": app.Token,
+	}
+	plain := len(args) == 1 && commands[args[0]] != nil
+	if !plain && (len(args) != 2 || creates[args[0]] == nil) {
 		return fmt.Errorf("unknown command\n%s", usage)
 	}
 	config, err := app.FromEnvironment()
 	if err != nil {
 		return err
 	}
-	return commands[args[0]](ctx, config, log)
+	if plain {
+		return commands[args[0]](ctx, config, log)
+	}
+	secret, err := creates[args[0]](ctx, config, args[1])
+	if err == nil {
+		fmt.Println(secret)
+	}
+	return err
 }

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -161,7 +162,7 @@ func (v *visit) fail(err error) {
 		return
 	}
 	status, text := explain(err)
-	if status >= http.StatusInternalServerError && v.Context().Err() == nil {
+	if status >= http.StatusInternalServerError && !errors.Is(v.Context().Err(), context.Canceled) {
 		v.Log.Error("request failed", "method", v.Method, "path", v.URL.Path, "status", status, "error", err)
 	}
 	v.status, v.Problem = status, ""

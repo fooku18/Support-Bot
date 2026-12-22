@@ -35,7 +35,7 @@ func Integration(web *http.Client) tool.Integration {
 		return kept.For(c, func() *service { return s }), nil
 	}
 	return tool.Integration{
-		Kind: settings.Kind{Name: "cloudflare", Title: "Cloudflare", Fields: fields, Check: check},
+		Kind: settings.Kind{Name: "cloudflare", Title: "Cloudflare", About: "Reads traffic, cache and firewall analytics and zone settings such as DNS records.", Fields: fields, Check: check},
 		Tools: func(_ context.Context, c settings.Connection, credential settings.Credential) ([]tool.Tool, error) {
 			s, err := of(c, credential)
 			if err != nil {

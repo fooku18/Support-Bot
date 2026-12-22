@@ -23,6 +23,7 @@ type Config struct {
 	ReaderURL     string
 	ReaderKey     string
 	Listen        string
+	Pages         Pages
 }
 
 type variable struct {
@@ -55,6 +56,14 @@ func (c *Config) variables() []variable {
 		{name: "PAGE_READER_BASE_URL", into: &c.ReaderURL, fallback: pagereader.DefaultBase},
 		{name: "PAGE_READER_API_KEY", into: &c.ReaderKey, secret: true},
 		{name: "LISTEN", into: &c.Listen, fallback: ":8080"},
+		{name: "ADMIN_PUBLIC_URL", into: &c.Pages.URL},
+		{name: "ADMIN_OIDC_ISSUER", into: &c.Pages.Issuer},
+		{name: "ADMIN_OIDC_CLIENT_ID", into: &c.Pages.ClientID},
+		{name: "ADMIN_OIDC_CLIENT_SECRET", into: &c.Pages.ClientSecret, secret: true},
+		{name: "ADMIN_OIDC_EMAIL_DOMAINS", into: &c.Pages.Domains},
+		{name: "ADMIN_PASSWORD_LOGIN", into: &c.Pages.PasswordLogin, fallback: "true"},
+		{name: "SLACK_CLIENT_ID", into: &c.Pages.SlackID},
+		{name: "SLACK_CLIENT_SECRET", into: &c.Pages.SlackSecret, secret: true},
 	}
 }
 
@@ -82,7 +91,7 @@ func ReadConfig(env func(string) string, readFile func(string) ([]byte, error)) 
 	if (c.ReaderModel == "") != (c.ReaderKey == "") {
 		problems = append(problems, errors.New("PAGE_READER_MODEL and PAGE_READER_API_KEY belong together: set both, or neither"))
 	}
-	return c, errors.Join(problems...)
+	return c, errors.Join(append(problems, c.Pages.problems()...)...)
 }
 
 func FromEnvironment() (Config, error) {

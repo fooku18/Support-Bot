@@ -19,7 +19,8 @@ func Integration(web *http.Client) tool.Integration {
 		return desk{client{api}, kept.For(c, func() *memory { return &memory{} })}
 	}
 	return tool.Integration{
-		Kind: settings.Kind{Name: "optimizely", Title: "Optimizely", Fields: []settings.Field{{Name: "token", Label: "Personal access token", Secret: true}}},
+		Kind: settings.Kind{Name: "optimizely", Title: "Optimizely", About: "Reads Feature Experimentation flags, rules, results and change history.",
+			Fields: []settings.Field{{Name: "token", Label: "Personal access token", Secret: true}}},
 		Tools: func(_ context.Context, c settings.Connection, credential settings.Credential) ([]tool.Tool, error) {
 			d := open(c, credential)
 			return d.tools(note(d.held())), nil
