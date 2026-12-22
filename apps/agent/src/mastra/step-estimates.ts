@@ -2,6 +2,7 @@ import { SpanType, type SpanOutputProcessor } from '@mastra/core/observability';
 import type { OutputProcessor } from '@mastra/core/processors';
 import type { ModelBinding } from '../integrations/providers/access.js';
 import { providerEstimate } from '../integrations/providers/estimate.js';
+import { frameworkRunId } from './run-identity.js';
 
 const totals = new Map<string, { model: string; usd: number | null }>();
 
@@ -13,9 +14,7 @@ export function stepEstimates(
     id: 'agent-step-estimates',
     processOutputStep({ usage, messages, requestContext, tracingContext, finishReason }) {
       if (finishReason === 'error') return messages;
-      const claims = requestContext?.get('mastra__durableExecutions');
-      const keys = claims && typeof claims === 'object' ? Object.keys(claims) : [];
-      const id = keys.length === 1 ? keys[0] : undefined;
+      const id = frameworkRunId(requestContext);
       const model = forRun && id ? forRun(id) : binding;
       const sdk = usage?.raw as { raw?: unknown } | undefined;
       const usd = providerEstimate(model.rates?.(), model.selection.route, sdk?.raw);

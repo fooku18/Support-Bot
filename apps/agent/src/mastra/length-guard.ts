@@ -1,5 +1,6 @@
 import type { OutputProcessor } from '@mastra/core/processors';
 import { segmentFinishReason } from './observability.js';
+import { frameworkRunId } from './run-identity.js';
 import type { NativeAgentConfiguration } from './agents/shared.js';
 
 export function lengthGuard(options: NativeAgentConfiguration, retries: number): OutputProcessor {
@@ -31,11 +32,10 @@ export function lengthGuard(options: NativeAgentConfiguration, retries: number):
       state,
     }) {
       const cap = options.resolveOutputTokens?.() ?? options.outputTokens;
-      const claims = requestContext?.get('mastra__durableExecutions');
-      const ids = claims && typeof claims === 'object' ? Object.keys(claims) : [];
-      if (ids.length === 1)
+      const runId = frameworkRunId(requestContext);
+      if (runId)
         options.stepEnded?.({
-          runId: ids[0]!,
+          runId,
           model: options.model.selection.model,
           step: stepNumber,
           cap,
