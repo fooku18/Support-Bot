@@ -146,8 +146,8 @@ The outcomes are `prepared`, `declined`, `refused` (before the card),
 ## The bot's own membership
 
 Every other posting path (answers, status messages, merge request status,
-files, channel command receipts, thread command confirmations, re-answer
-offers, welcome messages, digest, budget and busy replies, webhook and
+files, channel command receipts, thread command confirmations,
+welcome messages, digest, budget and busy replies, webhook and
 schedule posts) requires the bot to be a
 current member of the channel. After the bot is removed from a channel, it posts nothing
 there. Only the cross-post destination waives membership, and only with
@@ -163,7 +163,7 @@ there. Only the cross-post destination waives membership, and only with
   lookup after a confirmed send, and the bot-removal refusals of other
   posting paths. `test/channel-commands.test.ts` and
   `test/native-channel-commands.test.ts` cover the receipts, thread command
-  confirmations, re-answer offers and welcomes in a channel the bot left.
+  confirmations and welcomes in a channel the bot left.
 - T1 `npm test --workspace @support-agent/agent -- test/application/slack-cross-post.test.ts`
   covers the card (a fenced code block shown verbatim), the send of the
   frozen text once, a duplicate click,

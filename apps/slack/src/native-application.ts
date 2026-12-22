@@ -71,7 +71,6 @@ import {
   type FeedbackVote,
   FEEDBACK_REASON_CALLBACK,
   feedbackReasonModal,
-  markReanswerChosen,
   openView,
   postReanswerOffer,
   REANSWER_ACTION,
@@ -163,13 +162,15 @@ const REANSWER_USED = 'This answer was already answered again. See the thread fo
 
 function reanswerValue(value: string | undefined) {
   try {
-    const v = JSON.parse(value ?? '') as { r?: unknown; k?: unknown; n?: unknown };
+    const v = JSON.parse(value ?? '') as { r?: unknown; t?: unknown; k?: unknown; n?: unknown };
     return typeof v.r === 'string' &&
       RUN_ID.test(v.r) &&
+      typeof v.t === 'string' &&
+      SLACK_TS_PATTERN.test(v.t) &&
       isFeedbackReason(v.k) &&
       typeof v.n === 'string' &&
       v.n.length <= FEEDBACK_NOTE_MAX
-      ? { runId: v.r, reason: v.k, note: v.n }
+      ? { runId: v.r, rootTs: v.t, reason: v.k, note: v.n }
       : undefined;
   } catch {
     return undefined;
@@ -1668,37 +1669,37 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
    * A press of the button `actionId` in a thread, as its signed user's request
    * at the time of the press. Undefined for another action; null (acknowledged,
    * ignored) for one that names no run or thread of this installation.
+   * `targetOf` reads the button's value. Its `rootTs` is for a button in an
+   * ephemeral message, whose click may lack the message and thread timestamps.
    */
   async function runButtonClick(
     envelope: EnvelopeArgs,
     installation: Installation,
     actionId: string | ((id: string) => boolean),
     text: string,
-    runIdOf: (value: string | undefined) => string | undefined = (value) => value,
+    targetOf: (value: string | undefined) => { runId?: string; rootTs?: string } | undefined = (
+      value,
+    ) => ({ runId: value }),
   ) {
     const b = envelope.body as {
       team?: { id?: string };
       user?: { id?: string };
       channel?: { id?: string };
       container?: { message_ts?: string; thread_ts?: string };
-      message?: { thread_ts?: string; text?: string; blocks?: unknown[] };
-      actions?: Array<{
-        action_id?: string;
-        value?: string;
-        action_ts?: string;
-        text?: { text?: string };
-      }>;
+      message?: { thread_ts?: string };
+      actions?: Array<{ action_id?: string; value?: string; action_ts?: string }>;
     };
     const action = b.actions?.find((a) =>
       typeof actionId === 'string' ? a.action_id === actionId : actionId(a.action_id ?? ''),
     );
     if (!action) return undefined;
-    const runId = runIdOf(action.value);
+    const target = targetOf(action.value);
+    const runId = target?.runId;
     await envelope.ack();
-    const rootTs = b.container?.thread_ts ?? b.message?.thread_ts;
+    const rootTs = b.container?.thread_ts ?? b.message?.thread_ts ?? target?.rootTs;
     const channel = b.channel?.id;
     const user = b.user?.id;
-    const ts = b.container?.message_ts;
+    const ts = b.container?.message_ts ?? (target?.rootTs && action.action_ts);
     if (
       b.team?.id !== installation.identity.teamId ||
       !channel ||
@@ -1724,8 +1725,6 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
     return {
       runId,
       action,
-      ts,
-      message: b.message ?? {},
       event,
       user,
       request: { ...decision.request, messageTs: action.action_ts },
@@ -1934,7 +1933,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       installation.identity,
     );
     let offered: Array<{ option: string; label: string }> = [];
-    if (decision.kind === 'accept')
+    if (reason !== 'unneeded' && decision.kind === 'accept')
       try {
         offered = (
           (await transport('/agents/reanswer-offer', {
@@ -1947,8 +1946,7 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
           `reanswer offer unavailable run_id=${runId} reason=${error instanceof NativeTransportRefusal ? error.code : 'unavailable'}`,
         );
       }
-    // The offer is public: only where the bot still is a member.
-    if (!offered.length || !(await botInChannel(installation.slack, channel))) {
+    if (!offered.length) {
       await notice('Thanks, your feedback was saved.');
       return true;
     }
@@ -1973,10 +1971,19 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       installation,
       (id) => id.startsWith(`${REANSWER_ACTION}:`),
       'again',
-      (value) => reanswerValue(value)?.runId,
+      reanswerValue,
     );
     if (!click) return click === null;
     const { runId: answerRunId, event, user, request, action } = click;
+    // Slack doesn't document what a click in an ephemeral message carries: names only.
+    const body = envelope.body as { container?: object; message?: unknown };
+    log.info(
+      `reanswer pressed answer_run_id=${answerRunId} container_fields=${
+        Object.keys(body.container ?? {})
+          .sort()
+          .join(',') || 'none'
+      } message=${body.message ? 'yes' : 'no'}`,
+    );
     const option = action.action_id!.slice(REANSWER_ACTION.length + 1);
     const { reason, note } = reanswerValue(action.value)!;
     const key = `${REANSWER_ACTION}:${answerRunId}:${user}`;
@@ -1992,13 +1999,6 @@ export async function startNativeAdapter(env: NodeJS.ProcessEnv, shutdown?: Abor
       })) as { runId: string; owner: string; actor: string; duplicate?: boolean };
       void present(handle, handle.actor, { event, installation }, { react: false });
       if (handle.duplicate) await click.refuse(REANSWER_USED);
-      else
-        await markReanswerChosen(installation.slack, {
-          channel: event.channel,
-          ts: click.ts,
-          message: click.message,
-          choice: `<@${user}> chose ${action.text?.text ?? option}`,
-        }).catch(() => log.warn(`reanswer offer not updated answer_run_id=${answerRunId}`));
     } catch (error) {
       const code = error instanceof NativeTransportRefusal ? error.code : 'unavailable';
       log.info(`reanswer refused answer_run_id=${answerRunId} reason=${code}`);

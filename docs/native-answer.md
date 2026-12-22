@@ -347,11 +347,11 @@ and reasons. A vote is about one answer; [`!feedback`](channel-commands.md#feedb
 sends written feedback about the bot, listed on the same page.
 
 **Not helpful** also opens a form: one required reason (wrong or outdated,
-incomplete, didn't answer the question, too long or hard to follow, other) and
-optional details of up to 500 characters. Closing it leaves a plain vote. The
-reason is stored with the vote (a Helpful vote clears it); the details are not.
-The first submitted form on an answer posts a public reply in the thread that
-quotes the reason and the details, with buttons to answer again:
+incomplete, didn't answer the question, too long or hard to follow, no answer
+needed, other) and optional details of up to 500 characters. Closing it leaves a
+plain vote. The reason is stored with the vote (a Helpful vote clears it); the
+details are not. A vote never posts anything public. After the form, the voter
+gets a private thanks with buttons to answer again:
 
 - **Try again**: the same model and effort.
 - **Think harder**: one effort step up, at most `xhigh`.
@@ -361,9 +361,10 @@ quotes the reason and the details, with buttons to answer again:
 A button shows only when it changes something. Only the thread's current,
 delivered answer to a plain request qualifies (not a coding thread, a stopped
 answer, a CI fix, follow-up, GitLab mention or Create MR run, or a request with
-files); otherwise, and for later forms on the same answer, the voter gets a
-private thanks. Any channel member may press; the first press starts one run
-(event `reanswer:<answer run>`), later presses get a private notice. The run
+files); otherwise, and for the reason **No answer needed**, the voter gets only
+the private thanks. Every voter gets the buttons while the answer is current;
+the first press starts one run (event `reanswer:<answer run>`) whose answer
+appears in the thread, later presses get a private notice. The run
 keeps the original requester's identity and source message, as a retry does,
 and its prompt carries the reason and the details as quoted, untrusted data.
 Pressed by someone other than the requester, it runs read-only, without the

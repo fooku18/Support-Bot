@@ -4350,6 +4350,7 @@ describe('admin app', () => {
       expect((await vote('U0ALICE', 'up')).status).toBe(200);
       expect((await vote('U0BOB', 'down', { reason: 'incomplete' })).status).toBe(200);
       expect((await vote('U0BOB', 'down')).status).toBe(200);
+      expect((await vote('U0CAROL', 'down', { reason: 'unneeded' })).status).toBe(200);
       expect((await vote('U0BOB', 'up', { reason: 'wrong' })).status).toBe(400);
       expect((await vote('U0BOB', 'down', { reason: 'angry' })).status).toBe(400);
       expect(
@@ -4381,9 +4382,12 @@ describe('admin app', () => {
           answerTs: '1716234567.222222',
           runId,
           up: 1,
-          down: 1,
+          down: 2,
           lastAt: expect.any(Number),
-          reasons: [{ reason: 'incomplete', count: 1 }],
+          reasons: [
+            { reason: 'incomplete', count: 1 },
+            { reason: 'unneeded', count: 1 },
+          ],
         },
       ]);
       const body = await (
@@ -4394,6 +4398,7 @@ describe('admin app', () => {
       expect(body).toContain('Answer feedback');
       expect(body).toContain(`run ${runId}`);
       expect(body).toContain('Incomplete or too shallow');
+      expect(body).toContain('No answer needed');
     });
   });
 
