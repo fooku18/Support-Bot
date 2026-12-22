@@ -12,7 +12,7 @@ thrown away at any time.
 - **SBX-4** No path leaves its checkout, also not through a link, and `.git` is not for the file tools.
 - **SBX-5** `exec` runs a command with bash in a checkout and returns its exit code and the end of its output. A failure is a result the model reads.
 - **SBX-6** When a command ends, is stopped or runs out of time, every process it started ends too, however it was detached.
-- **SBX-7** `verify` runs a check and records the result with the exact state of the files. A check that passed is not run again on the same files: the model gets the recorded result.
+- **SBX-7** `verify` runs a check inside its checkout and records the result with the exact state of the files. A check that passed is not run again on the same files: the model gets the recorded result. One that changed files itself is recorded with that, and runs again.
 - **SBX-8** `start_process` leaves a command running. `process_logs` returns what it printed since the last look, `wait_for_port` waits until it listens, `stop_process` ends it.
 - **SBX-9** `find_references` lists the files of all checkouts that contain a text at their base commit, whatever was edited since.
 - **SBX-10** `provide_git_dependency` places another project in the sandbox, so that the tooling of a checkout can clone it by its usual address. One that fails, also when a new sandbox needs it again, does not stop the work: the model is told.
@@ -22,7 +22,7 @@ thrown away at any time.
 
 ## Secrets
 - **SBX-14** The sandbox holds no credential. It gets a hash of the key the server uses, and nobody without that key can use it, a command inside it included.
-- **SBX-15** A secret in a file is shown to the model as `[secret-…]`, the same way each time. An edit of the text around it works, one that hits only a part of the marker does not, and a write that contains the marker puts the secret back once the model has read the file that holds it. The model never sees the secret, and `[redacted]` never gets into a file.
+- **SBX-15** A secret in a file is shown to the model as `[secret-…]`, the same way each time. An edit of the text around it works, one that hits only a part of the marker does not, and a write that contains the marker puts the secret back once the model has read the file that holds it. That works only within the project the secret was read in; in another one the write is refused. The model never sees the secret, and `[redacted]` never gets into a file.
 - **SBX-34** A sandbox that hostile code took over harms nobody else: the server follows no address it names, reads at most 32 MiB of an answer and does not wait for one without end.
 
 ## Keeping the work

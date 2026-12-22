@@ -31,9 +31,9 @@
   },
   "PUB-6": {
     "break": "a secret in the title is published",
-    "file": "internal/coding/publish/describe.go",
-    "old": "strings.Cut(strings.TrimSpace(redact.Text(text)), \"\\n\")",
-    "new": "strings.Cut(strings.TrimSpace(text), \"\\n\")"
+    "file": "internal/coding/publishing.go",
+    "old": "Title: one.hide(in.Title),",
+    "new": "Title: in.Title,"
   },
   "PUB-7": {
     "break": "a description with doubled marks is overwritten",
@@ -56,14 +56,14 @@
   "PUB-10": {
     "break": "a result from before the last edit looks current",
     "file": "internal/coding/publishing.go",
-    "old": "one.Only, one.Edited = row.Tree == base, row.Tree != work.Tree",
-    "new": "one.Only, one.Edited = row.Tree == base, false"
+    "old": "= ended, row.Tree == base, !these, these",
+    "new": "= ended, row.Tree == base, false, these"
   },
   "PUB-11": {
     "break": "the reason for a file beyond the plan is not shown",
     "file": "internal/coding/publishing.go",
-    "old": "Reason: reasons[d.File]})",
-    "new": "Reason: \"\"})"
+    "old": "Reason: one.hide(reasons[d.File])})",
+    "new": "Reason: one.hide(\"\")})"
   },
   "PUB-12": {
     "break": "a failed check holds nothing back",
@@ -92,8 +92,8 @@
   "PUB-16": {
     "break": "the bot goes on from a commit of somebody else",
     "file": "internal/coding/publish/publish.go",
-    "old": "case own.Commit != \"\" && !slices.Contains(j.row.Commits, own.Commit):\n\t\terr = j.foreign(own)",
-    "new": "case own.Commit == j.branch:\n\t\terr = j.foreign(own)"
+    "old": "if own.Commit != \"\" && !slices.Contains(j.row.Commits, own.Commit) {",
+    "new": "if own.Commit == j.branch {"
   },
   "PUB-17": {
     "break": "a merged or closed merge request gets another commit",
@@ -134,8 +134,8 @@
   "PUB-23": {
     "break": "a merge request that a person closed is reopened",
     "file": "internal/coding/publish/requests.go",
-    "old": "err != nil || !m.closedBy(user) {",
-    "new": "err != nil || user.ID == 0 {"
+    "old": "if !m.closedBy(user) {",
+    "new": "if user.ID == 0 {"
   },
   "PUB-24": {
     "break": "a change is pushed although the token cannot open a merge request",
@@ -152,8 +152,8 @@
   "PUB-26": {
     "break": "the list of files beyond the plan has no limit",
     "file": "internal/coding/publish/describe.go",
-    "old": "bounded(rows, mostBeyond, ",
-    "new": "bounded(rows, 1<<20, "
+    "old": "beyond the plan\\n\\n\" + strings.Join(bounded(rows, mostBeyond, ",
+    "new": "beyond the plan\\n\\n\" + strings.Join(bounded(rows, 1<<20, "
   },
   "PUB-27": {
     "break": "a new clone takes back what was published before",
@@ -166,5 +166,17 @@
     "file": "internal/coding/publishing.go",
     "old": "add(left, \"Not in the commit",
     "new": "add(left[:0], \"Not in the commit"
+  },
+  "PUB-29": {
+    "break": "the published files are not stored, so a lost sandbox takes them back",
+    "file": "internal/coding/publishing.go",
+    "old": "one.keep(ctx, c, work, bundle)",
+    "new": "one.keep(ctx, checkout{}, work, bundle)"
+  },
+  "PUB-30": {
+    "break": "a new secret is published without a reason",
+    "file": "internal/coding/secrets.go",
+    "old": "if reason == \"\" {",
+    "new": "if reason == file {"
   }
 }
