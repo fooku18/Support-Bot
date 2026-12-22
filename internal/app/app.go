@@ -17,6 +17,7 @@ import (
 	"lumi/internal/bot"
 	"lumi/internal/db"
 	"lumi/internal/effect"
+	"lumi/internal/integrations/crosspost"
 	"lumi/internal/llm"
 	"lumi/internal/progress"
 	"lumi/internal/run"
@@ -111,7 +112,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		DB: d, Guard: guard, Models: models, Effects: effects, Limits: run.Standard, Log: log, Now: time.Now, Sleep: pause,
 		Dispatcher: &tool.Dispatcher{Guard: guard, Effects: effects, Latch: run.Latch(d), Log: log},
 		Compose:    composer(c, d, guard, store, models, log).Compose,
-		Offer:      offer(tools, timer),
+		Offer:      offer(tools, timer, crosspost.Tool(guard, log)),
 		Observer:   board,
 	})
 	timer.Start = engine.Wake

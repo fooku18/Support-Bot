@@ -155,7 +155,9 @@ stateDiagram-v2
 - **Waiting for a person.** A tool built with `tool.Asking` returns a question
   instead of a result. The engine stores it, posts it once and gives up its slot
   and goroutine. The answer makes the run `working` again, and the tool's second
-  function gets it. `ask_user` is the first such tool; an approval is another. A
+  function gets it. What the question showed and the second function needs stands in
+  `Question.Frozen` and comes back as `Request.Frozen`, so that a click confirms
+  what the person read. `ask_user` is the first such tool; an approval is another. A
   mention ends an open question; a run of another kind stays queued behind it.
 - **Kinds.** `run.Start.Kind` says what started a run, and the table in
   `internal/run/kinds.go` what may happen to it: offer to try again, ask, take
@@ -179,7 +181,10 @@ question, each once, in simpler forms when Slack refuses one. The metadata names
 the run, and the call of a question. Below an answer stand its footer, **Try
 again** when it can be repeated, and what `Buttons` of `run.Config` adds. A post
 outside the thread of a run, such as the greeting in a channel, goes through
-`Guard.Announce` and `effect`.
+`Guard.Announce` and `effect`. A post in another channel goes through
+`Guard.PostAcross`, which checks both channels, the switch and the person again;
+`Guard.Across` makes the same checks for the card. A writing tool with text for the
+model about an outcome nobody knows sets `Spec.Unsure`.
 
 ## Runs without a message
 

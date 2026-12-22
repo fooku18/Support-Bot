@@ -22,12 +22,15 @@ func userView(u *User) reply {
 
 func channelView(c *Channel) reply {
 	member := slices.Contains(c.Members, BotUser)
-	return reply{
+	view := reply{
 		"id": c.ID, "name": c.Name, "name_normalized": c.Name, "is_channel": !c.Private, "is_group": c.Private, "is_im": false, "is_mpim": false,
 		"is_private": c.Private, "is_archived": c.Archived, "is_member": member, "is_general": false, "is_shared": c.Shared, "is_ext_shared": c.Shared,
 		"is_org_shared": false, "is_pending_ext_shared": false, "is_read_only": false, "context_team_id": TeamID, "shared_team_ids": []string{TeamID},
 		"num_members": len(c.Members), "topic": reply{"value": c.Topic}, "purpose": reply{"value": ""},
 	}
+	maps.Copy(view, c.Flags)
+	maps.DeleteFunc(view, func(_ string, v any) bool { return v == nil })
+	return view
 }
 
 func (s *Slack) fileView(f *File) reply {

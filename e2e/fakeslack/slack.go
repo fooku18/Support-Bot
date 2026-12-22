@@ -37,6 +37,7 @@ type Channel struct {
 	Archived bool
 	Members  []string
 	Topic    string
+	Flags    map[string]any
 	messages []*Message
 }
 
@@ -117,6 +118,7 @@ type Slack struct {
 	calls      []Call
 	fault      func(method string, params url.Values) *Fault
 	elsewhere  []string
+	lacking    []string
 	lastTS     int64
 	sequence   int
 	sockets    socketHub
@@ -152,7 +154,16 @@ func (s *Slack) AddUser(u User) {
 func (s *Slack) AddChannel(c Channel) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if old := s.channels[c.ID]; old != nil {
+		c.messages = old.messages
+	}
 	s.channels[c.ID] = &c
+}
+
+func (s *Slack) Lack(scopes ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lacking = scopes
 }
 
 func (s *Slack) SetMembers(channel string, members ...string) {

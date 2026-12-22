@@ -1,0 +1,98 @@
+{
+  "XPO-1": {
+    "break": "the card leaves out the line about the origin",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "render.Verbatim(c.Body + \"\\n\\n\" + c.Origin),",
+    "new": "render.Verbatim(c.Body),"
+  },
+  "XPO-2": {
+    "break": "the message goes to the channel of the thread",
+    "file": "internal/access/across.go",
+    "old": "m.params(Subject{Channel: target})",
+    "new": "m.params(s)"
+  },
+  "XPO-3": {
+    "break": "the text of the model is posted, not the one of the card",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "_ input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}",
+    "new": "in input) (tool.Result, error) {\n\tvar c card\n\tif err := json.Unmarshal(r.Frozen, &c); err != nil || r.Answer == nil {\n\t\treturn tool.Result{}, tool.NotDone(\"there is no card to this call\")\n\t}\n\tc.Body = in.Text"
+  },
+  "XPO-4": {
+    "break": "a typed Post posts",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "if !r.Answer.Pressed || ",
+    "new": "if "
+  },
+  "XPO-5": {
+    "break": "the message notifies the people and groups it names",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "redact.Text(silent(text))",
+    "new": "redact.Text(text)"
+  },
+  "XPO-6": {
+    "break": "the model may choose any channel",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "return names(m, target) })",
+    "new": "return names(m, target) || true })"
+  },
+  "XPO-7": {
+    "break": "the checks of the card count for the post",
+    "file": "internal/access/across.go",
+    "old": "w, err := g.across(ctx, s, target)",
+    "new": "_, token, err := g.check(ctx, s, 0, 0)\n\tw := write.New(g.transport, token)"
+  },
+  "XPO-8": {
+    "break": "a private channel with the bot in it is a destination",
+    "file": "internal/access/across.go",
+    "old": "case !there.public() || ",
+    "new": "case !there.not(\"is_archived\") || "
+  },
+  "XPO-9": {
+    "break": "a channel shared with another organization is a source",
+    "file": "internal/access/across.go",
+    "old": "if !source.public() || !source.ours() || ",
+    "new": "if !source.public() || "
+  },
+  "XPO-10": {
+    "break": "the model has the tool everywhere",
+    "file": "internal/app/tools.go",
+    "old": "if channel.CrossPost {",
+    "new": "if channel.Enabled {"
+  },
+  "XPO-11": {
+    "break": "a post that Slack did not confirm counts as not made",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "p.note(r, \"uncertain\", c.Target)\n\t\treturn tool.Result{}, err",
+    "new": "p.note(r, \"uncertain\", c.Target)\n\t\treturn tool.Result{}, tool.NotDone(err.Error())"
+  },
+  "XPO-12": {
+    "break": "a refusal has no reason",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "\"Nothing was posted. \" + why.Error()",
+    "new": "\"Nothing was posted.\""
+  },
+  "XPO-13": {
+    "break": "the bot has to be a member of the destination",
+    "file": "internal/access/across.go",
+    "old": "case !there[\"is_member\"] && workspace.Scopes != \"\" && ",
+    "new": "case !there[\"is_member\"] || "
+  },
+  "XPO-14": {
+    "break": "the request waits for a link that does not come",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "linkTime     = 5 * time.Second",
+    "new": "linkTime     = 50 * time.Second"
+  },
+  "XPO-15": {
+    "break": "a message that is too long is cut",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "return card{}, refused{tooLong}",
+    "new": "c.Body = render.Head(c.Body, mostText-len(c.Origin))"
+  },
+  "XPO-16": {
+    "break": "a refusal is not in the log",
+    "file": "internal/integrations/crosspost/crosspost.go",
+    "old": "p.note(r, \"refused\", target, \"reason\", why.code)",
+    "new": "_ = target"
+  }
+}

@@ -195,7 +195,7 @@ func (s *Slack) dispatch(method string, p url.Values, token string, r *http.Requ
 	}
 	switch method {
 	case "chat.postMessage":
-		if !member && c.Private {
+		if !member && (c.Private || slices.Contains(s.lacking, "chat:write.public")) {
 			return failure("not_in_channel")
 		}
 		return s.post(c, p)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
@@ -211,15 +210,6 @@ func TestADeliveryThatIsRepeated(t *testing.T) {
 func TestAWebhookThatFails(t *testing.T) {
 	spec.Covers(t, "HOK-13", "HOK-11")
 	h := house.New(t)
-	h.Stop()
-	var out strings.Builder
-	var mu sync.Mutex
-	h.Log = slog.New(slog.NewTextHandler(writer(func(p []byte) {
-		mu.Lock()
-		defer mu.Unlock()
-		out.Write(p)
-	}), nil))
-	h.Start()
 	one := hooked(h, "Builds", "x")
 	h.Model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return &fakemodel.Reply{Status: 400} })
 	taken(h, "a delivery").of(deliver(h, "POST", one.Path(), "x"))
@@ -237,9 +227,7 @@ func TestAWebhookThatFails(t *testing.T) {
 	if n := h.Count("select count(*) from runs where state = 'done' and outcome in ('failed', 'stopped') and not retry"); n != 2 {
 		t.Errorf("%d runs ended", n)
 	}
-	mu.Lock()
-	logged := out.String()
-	mu.Unlock()
+	logged := h.Logged()
 	if n := strings.Count(logged, "nothing is posted"); n != 2 || !strings.Contains(logged, "trigger="+one.ID) || strings.Contains(logged, one.Secret) {
 		t.Errorf("logged: %s", logged)
 	}
@@ -249,13 +237,6 @@ func TestAWebhookThatFails(t *testing.T) {
 	_, err = h.DB.Exec(t.Context(), "alter table lost rename to runs")
 	h.Must(err)
 	taken(h, "again").of(deliver(h, "POST", one.Path(), "x", "Webhook-Id", "again"))
-}
-
-type writer func(p []byte)
-
-func (w writer) Write(p []byte) (int, error) {
-	w(p)
-	return len(p), nil
 }
 
 func TestTheLimitsOfDeliveries(t *testing.T) {

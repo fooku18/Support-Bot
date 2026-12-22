@@ -134,6 +134,11 @@ func (s *Slack) DeliverTo(handle func(id, kind string, payload json.RawMessage) 
 	inbox := make(chan *envelope, 1000)
 	h.mu.Lock()
 	h.inbox = inbox
+	for _, e := range h.envelopes {
+		if !e.acked {
+			inbox <- e
+		}
+	}
 	h.mu.Unlock()
 	go func() {
 		for e := range inbox {
@@ -141,7 +146,9 @@ func (s *Slack) DeliverTo(handle func(id, kind string, payload json.RawMessage) 
 			reply, err := handle(e.id, e.kind, payload)
 			ack, _ := json.Marshal(reply)
 			h.mu.Lock()
-			e.acked, e.ack = err == nil, ack
+			if err == nil {
+				e.acked, e.ack = true, ack
+			}
 			h.mu.Unlock()
 		}
 	}()

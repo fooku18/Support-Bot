@@ -47,13 +47,16 @@ func kinds(box *tool.Toolbox) []settings.Kind {
 	return out
 }
 
-func offer(box *tool.Toolbox, timer *trigger.Scheduler) run.Offer {
-	return func(ctx context.Context, r run.Run, _ settings.Channel) (tool.Offered, error) {
+func offer(box *tool.Toolbox, timer *trigger.Scheduler, share tool.Tool) run.Offer {
+	return func(ctx context.Context, r run.Run, channel settings.Channel) (tool.Offered, error) {
 		if r.Unattended() {
 			return box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, func(t tool.Tool) bool { return t.Name == progress.Checklist })
 		}
 		offered, err := box.Offer(ctx, r.TeamID, r.ChannelID, r.ID, nil)
 		offered.Tools = append(offered.Tools, timer.Tools()...)
+		if channel.CrossPost {
+			offered.Tools = append(offered.Tools, share)
+		}
 		return offered, err
 	}
 }

@@ -159,7 +159,7 @@ func TestASchedulesChangesNeedApply(t *testing.T) {
 	spec.Covers(t, "SCH-5", "SCH-7")
 	h := house.New(t)
 	add := manage(map[string]any{"action": "add", "name": "Alerts", "instructions": "List the ```open``` alerts.", "cron": "0 9 * * 1-5", "timezone": "Europe/Berlin"})
-	question := []string{`Add the schedule "Alerts" to this channel? It runs as you at ` + "`0 9 * * 1-5` (Europe/Berlin)", "List the '''open''' alerts."}
+	question := []string{`Add the schedule "Alerts" to this channel? It runs as you at ` + "`0 9 * * 1-5` (Europe/Berlin)", "List the ```open``` alerts."}
 
 	root := h.Mention(rig.Requester, "", add)
 	asked := h.Posted(root, question...)

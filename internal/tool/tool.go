@@ -21,6 +21,7 @@ type Spec struct {
 	Public      bool
 	Always      bool
 	Longest     time.Duration
+	Unsure      string
 }
 
 type Request struct {
@@ -30,6 +31,7 @@ type Request struct {
 	Call         string
 	Input        json.RawMessage
 	Answer       *Answer
+	Frozen       json.RawMessage
 	Script       bool
 	dispatcher   *Dispatcher
 }

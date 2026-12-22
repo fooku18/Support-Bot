@@ -126,7 +126,7 @@ func (m manager) question(c change, now settings.Trigger, by settings.Editor) (s
 			lines = append(lines, fmt.Sprintf("New times: `%s` (%s)", after.Cron, after.Zone))
 		}
 		if after.Instructions != now.Instructions {
-			lines = append(lines, "New instructions, which it then follows as you:\n"+shownWhole(after.Instructions))
+			lines = append(lines, "New instructions, which it then follows as you:\n"+render.Verbatim(after.Instructions))
 		}
 		if len(lines) == 1 {
 			return "", refused("This would change nothing.")
@@ -199,16 +199,12 @@ func refused(why string) error { return &settings.Invalid{Text: why} }
 
 func member(s access.Subject) settings.Editor { return settings.SlackMember(s.Team, s.User) }
 
-func shownWhole(text string) string {
-	return "```\n" + strings.ReplaceAll(text, "```", "'''") + "\n```"
-}
-
 func (s *Scheduler) Schedules() tool.Tool {
 	oneLine := `^[^\r\n` + "`" + `]*$`
 	return manager{
 		kind: settings.Schedule, settings: s.Settings, saved: ".",
 		add: func(t settings.Trigger) string {
-			return fmt.Sprintf("Add the schedule \"%s\" to this channel? It runs as you at `%s` (%s), follows these instructions and posts a new message here:\n%s\nPress **%s** to add it.", t.Name, t.Cron, t.Zone, shownWhole(t.Instructions), apply)
+			return fmt.Sprintf("Add the schedule \"%s\" to this channel? It runs as you at `%s` (%s), follows these instructions and posts a new message here:\n%s\nPress **%s** to add it.", t.Name, t.Cron, t.Zone, render.Verbatim(t.Instructions), apply)
 		},
 		on:   "It runs again from its next time.",
 		off:  "It stops running until it is switched on again.",
@@ -231,7 +227,7 @@ func (s *Scheduler) Webhooks() tool.Tool {
 	return manager{
 		kind: settings.Webhook, settings: s.Settings, added: s.showAddress, saved: "; its URL stays the same.",
 		add: func(t settings.Trigger) string {
-			return fmt.Sprintf("Add the webhook \"%s\" to this channel? It runs as you for every delivery to its URL and follows these instructions:\n%s\nPress **%s** to add it; its URL then comes to you in a message only you see.", t.Name, shownWhole(t.Instructions), apply)
+			return fmt.Sprintf("Add the webhook \"%s\" to this channel? It runs as you for every delivery to its URL and follows these instructions:\n%s\nPress **%s** to add it; its URL then comes to you in a message only you see.", t.Name, render.Verbatim(t.Instructions), apply)
 		},
 		on:   "Deliveries to its URL run again.",
 		off:  "Deliveries to its URL are refused and waiting ones are dropped until it is switched on again.",

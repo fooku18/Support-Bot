@@ -1,10 +1,14 @@
 package tool
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+)
 
 type Question struct {
-	Text    string   `json:"text"`
-	Choices []string `json:"choices,omitempty"`
+	Text    string          `json:"text"`
+	Choices []string        `json:"choices,omitempty"`
+	Frozen  json.RawMessage `json:"frozen,omitempty"`
 }
 
 type Answer struct {

@@ -133,3 +133,14 @@ path. Without it there are no webhooks.
   `X-GitHub-Delivery`, so that it never runs twice.
 - When a run fails, the channel reads nothing. Look for `nothing is posted` in the log;
   the line has the ID of the webhook.
+
+## Cross-posts
+
+Cross-posting is off until an administrator turns it on for a whole workspace. It
+then holds for every public channel in which the bot is on. When it is turned off, a
+card that is open already posts nothing.
+
+The Slack app may post in public channels that it has not joined only with the scope
+`chat:write.public`. The [manifest](../deploy/slack-app-settings.json) has it. Without
+it, invite the bot to the destination. A new scope counts after the app was installed
+again through the settings, which store the new token.

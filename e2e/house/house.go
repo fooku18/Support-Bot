@@ -3,7 +3,9 @@ package house
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -35,11 +37,28 @@ type House struct {
 	Stop   func()
 	mu     sync.Mutex
 	shown  []string
+	logged strings.Builder
+}
+
+func (h *House) Write(line []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if testing.Verbose() {
+		os.Stderr.Write(line)
+	}
+	return h.logged.Write(line)
+}
+
+func (h *House) Logged() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.logged.String()
 }
 
 func New(t testing.TB) *House {
 	t.Helper()
 	h := &House{Rig: rig.New(t), Model: fakemodel.New(1), Limits: run.Standard}
+	h.Log = slog.New(slog.NewTextHandler(h, nil))
 	h.Tools = func(r run.Run) []tool.Tool {
 		if r.Unattended() {
 			return nil

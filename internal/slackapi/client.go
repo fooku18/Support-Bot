@@ -121,6 +121,20 @@ func (c *Client) Channel(ctx context.Context, id string) (Channel, error) {
 	return out.Channel, err
 }
 
+func (c *Client) Flags(ctx context.Context, channel string) (map[string]bool, error) {
+	var out struct{ Channel map[string]any }
+	if err := c.read(ctx, "conversations.info", slacktransport.Params{"channel": channel}, &out); err != nil {
+		return nil, err
+	}
+	flags := map[string]bool{}
+	for name, value := range out.Channel {
+		if on, ok := value.(bool); ok {
+			flags[name] = on
+		}
+	}
+	return flags, nil
+}
+
 func (c *Client) User(ctx context.Context, id string) (User, error) {
 	var out struct{ User User }
 	err := c.read(ctx, "users.info", slacktransport.Params{"user": id}, &out)
