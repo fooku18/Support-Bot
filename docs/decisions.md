@@ -95,3 +95,13 @@ is stored. `internal/pdf` reads only the page tree, never content, and bounds
 what it unpacks. A PDF library would add text, fonts and pictures, all of it
 code that parses files from strangers. What the reader gets wrong is caught when
 the provider refuses the request (FIL-18).
+
+## D14: Types are removed in a process of its own
+
+This adds to D4. esbuild cannot be stopped, and its parser needs exponential time
+for some programs: 18 nested conditionals in 170 bytes take two seconds, 40 take
+months. Deep nesting overflows its stack, which ends the whole process. So the
+server starts its own binary again for each script, with an empty environment, to
+remove the types. It is killed after 5 seconds. That costs 10 ms per script.
+
+Lost: the server must be allowed to start itself, which a container is.

@@ -13,25 +13,56 @@ import (
 const unavailable = "These assigned tools are unavailable in this run: %s. If the request needs one of them, say that it is temporarily unavailable and answer what you can without it."
 
 func (b *Toolbox) Offer(ctx context.Context, team, channel, run string) (Offered, error) {
-	usable, err := b.Settings.UsableIn(ctx, team, channel, run)
+	now, err := b.assigned(ctx, team, channel, run)
 	if err != nil {
 		return Offered{}, err
 	}
-	offered := Offered{Tools: slices.Clone(b.Own)}
-	var missing []string
-	for _, one := range usable {
-		kind, its, err := b.toolsOf(ctx, one)
-		if err != nil {
-			b.Log.Warn("connection left out", "run", run, "connection", one.ID, "kind", one.Kind, "error", err)
-			missing = append(missing, kind.Title)
-			continue
+	offered := Offered{Tools: append(slices.Clone(b.Own), now.tools...)}
+	for _, one := range now.combining {
+		reads := b.reads(now, team, channel, run, one)
+		if len(reads.Tools) > 0 {
+			kind, _ := b.kind(one.Kind)
+			offered.Tools = append(offered.Tools, noted(one, kind.Combine(reads))...)
 		}
-		offered.Tools = append(offered.Tools, its...)
+	}
+	var missing []string
+	for _, m := range now.missing {
+		b.Log.Warn("connection left out", "run", run, "connection", m.id, "kind", m.kind.Name, "error", m.why)
+		missing = append(missing, m.kind.Title)
 	}
 	if len(missing) > 0 {
 		offered.System = []string{fmt.Sprintf(unavailable, strings.Join(missing, ", "))}
 	}
 	return offered, nil
+}
+
+type assigned struct {
+	tools     []Tool
+	combining []settings.Connection
+	missing   []missing
+}
+
+type missing struct {
+	id   string
+	kind Integration
+	why  error
+}
+
+func (b *Toolbox) assigned(ctx context.Context, team, channel, run string) (assigned, error) {
+	usable, err := b.Settings.UsableIn(ctx, team, channel, run)
+	var now assigned
+	for _, one := range usable {
+		kind, its, err := b.toolsOf(ctx, one)
+		switch {
+		case err != nil:
+			now.missing = append(now.missing, missing{one.ID, kind, err})
+		case kind.Combine != nil:
+			now.combining = append(now.combining, one)
+		default:
+			now.tools = append(now.tools, noted(one, its...)...)
+		}
+	}
+	return now, err
 }
 
 func (b *Toolbox) toolsOf(ctx context.Context, one settings.Connection) (Integration, []Tool, error) {
@@ -43,15 +74,24 @@ func (b *Toolbox) toolsOf(ctx context.Context, one settings.Connection) (Integra
 		return kind, nil, errors.New(one.Problem)
 	}
 	credential, err := b.open(kind, one)
-	if err != nil {
+	if err != nil || kind.Combine != nil {
 		return kind, nil, err
 	}
 	tools, err := safely(func() ([]Tool, error) { return kind.Tools(ctx, one, credential) })
-	if one.Note != "" {
-		tools = slices.Clone(tools)
-		for i := range tools {
-			tools[i].Description += "\n\nWorkspace admin note: " + one.Note
+	return kind, tools, err
+}
+
+func noted(one settings.Connection, tools ...Tool) []Tool {
+	if one.Note == "" {
+		return tools
+	}
+	out := slices.Clone(tools)
+	for i := range out {
+		note := "\n\nWorkspace admin note: " + one.Note
+		out[i].Description += note
+		if out[i].Short != "" {
+			out[i].Short += note
 		}
 	}
-	return kind, tools, err
+	return out
 }

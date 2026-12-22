@@ -55,15 +55,18 @@ applies the edit to a copy and insists that the requirement's test fails.
 outside, and then only a request by mention gets it (`internal/run/kinds.go`);
 `Public: true` only when it cannot bring private data into the conversation;
 `Always: true` when the model must have it without searching; `Longest` when it
-needs more than a minute to read or two to write. Return data with `tool.JSON`,
+needs more than a minute to read or two to write; `Short` when the list of tools
+should not show the start of a long description. Return data with `tool.JSON`,
 and `tool.NotDone` when a write certainly did not happen. A tool of a service
 belongs to the `Tools` of its integration, one of the bot itself to `Own` in
-`internal/app/tools.go`.
+`internal/app/tools.go`. Scripts of Code Mode can call every read of a
+connection that is not `Public`; `Request.Script` tells a tool about it.
 
 **Ask a person.** Build the tool with `tool.Asking`: its first function returns
 the question or nil, its second one runs with the answer in `Request.Answer`,
 hours or a restart later. For a button or a form of its own see [Messages and
-clicks](docs/architecture.md#messages-and-clicks).
+clicks](docs/architecture.md#messages-and-clicks). A script cannot wait for a
+person, so there a call with a question is refused.
 
 **Add an integration.** A package under `internal/integrations` that returns one
 `tool.Integration`, listed under `Kinds` in `internal/app/tools.go`. Its `Kind`

@@ -14,8 +14,9 @@ import (
 
 type Integration struct {
 	settings.Kind
-	Tools func(ctx context.Context, c settings.Connection, credential settings.Credential) ([]Tool, error)
-	Probe func(ctx context.Context, c settings.Connection, credential settings.Credential) error
+	Tools   func(ctx context.Context, c settings.Connection, credential settings.Credential) ([]Tool, error)
+	Combine func(reads Reads) Tool
+	Probe   func(ctx context.Context, c settings.Connection, credential settings.Credential) error
 }
 
 type refused struct{ text string }

@@ -14,14 +14,14 @@ merge requests touch a service with an open incident?", in fewer steps.
 - **JSM-6** Reads that a script starts together run at the same time, and the script goes on with each result as soon as it is there.
 - **JSM-7** The model gets the value the script returns and what it wrote with `console`, or the name and message of the error that ended it. For a program that is no valid TypeScript the message names the line and column.
 - **JSM-8** A script sees the current date, in UTC.
-- **JSM-9** A script has no files, network, processes, environment, modules or timers, and finds nothing that another script left.
+- **JSM-9** A script has no files, network, processes, environment, modules or timers, not even through the modules of the interpreter itself, and finds nothing that another script left.
 - **JSM-10** A tool can tell that a script calls it, so that one which needs a person's approval can refuse and ask for a direct call.
 - **JSM-21** The log has one line per script: whether it succeeded, which tools it read, how many calls it made and how long it took. It never holds the program, the inputs or the results.
 
 ## Failures
 - **JSM-11** A run that is cancelled stops its script and the reads the script waits for at once.
 - **JSM-12** When the requester loses access while a script runs, its next read is refused, the script is stopped and the run ends without a post.
-- **JSM-13** A script that waits for something other than a read, which can never happen, ends at once and says so.
+- **JSM-13** A script that waits for something other than a read, which can never happen, ends at once, and the model reads that only reads can be waited for.
 - **JSM-14** No script harms the process or other requests: endless loops and regular expressions, unbounded memory and recursion, programs made to keep the parser busy, and scripts that tamper with their environment or forge calls. Each ends within its limits and the next one works.
 
 ## Limits
@@ -30,7 +30,7 @@ merge requests touch a service with an open incident?", in fewer steps.
 - **JSM-17** A script can make 50 reads, 16 of them at the same time. A further one is refused and the script goes on.
 - **JSM-18** What a script returns and logs has at most 48,000 bytes, as any result in a conversation. Of more, the model gets nothing but the request to return only the data needed; half a value would mislead it.
 - **JSM-19** The result of one read in a script has at most 512 KiB. That is more than in a direct call, because it does not enter the conversation. A larger one is refused with the request to read less, never cut.
-- **JSM-20** At most 8 scripts run at the same time, so that they hold at most 512 MiB together. One more waits for its turn.
+- **JSM-20** At most 4 scripts run at the same time, so that they never hold more than 256 MiB together. One more waits for its turn; most scripts only wait for reads and take a few seconds.
 
 ## Dropped
 - The separate worker with its protocol, port, slots, health page, probe command and the setting `CODE_MODE_URL`. Scripts run inside the server, so Code Mode is there whenever it is assigned and is never "unavailable". A script beyond the limit waits instead of being refused.

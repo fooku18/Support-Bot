@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -109,6 +110,48 @@ func (s Schema) MarshalJSON() ([]byte, error) {
 		put("additionalProperties", false)
 	}
 	return append(append([]byte{'{'}, b.Bytes()...), '}'), nil
+}
+
+var identifier = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
+
+func (s Schema) TypeScript() string {
+	switch s.kind {
+	case "object":
+		if len(s.fields) == 0 {
+			return "{}"
+		}
+		fields := make([]string, len(s.fields))
+		for i, f := range s.fields {
+			name := f.name
+			if !identifier.MatchString(name) {
+				name = strconv.Quote(name)
+			}
+			if f.optional {
+				name += "?"
+			}
+			fields[i] = name + ": " + f.schema.TypeScript()
+		}
+		return "{ " + strings.Join(fields, "; ") + " }"
+	case "array":
+		if s.item.values != nil {
+			return "Array<" + s.item.TypeScript() + ">"
+		}
+		return s.item.TypeScript() + "[]"
+	case "string":
+		if s.values == nil {
+			return "string"
+		}
+		values := make([]string, len(s.values))
+		for i, v := range s.values {
+			values[i] = strconv.Quote(v)
+		}
+		return strings.Join(values, " | ")
+	case "integer", "number":
+		return "number"
+	case "boolean":
+		return "boolean"
+	}
+	return "unknown"
 }
 
 func marshal(v any) ([]byte, error) {
