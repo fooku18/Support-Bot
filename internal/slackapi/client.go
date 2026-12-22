@@ -64,6 +64,8 @@ type Message struct {
 	Metadata    Metadata          `json:"metadata"`
 }
 
+func (m Message) Deleted() bool { return m.Subtype == "tombstone" }
+
 type Metadata struct {
 	EventType    string          `json:"event_type"`
 	EventPayload json.RawMessage `json:"event_payload"`
@@ -150,8 +152,11 @@ func (c *Client) Message(ctx context.Context, channel, thread, ts string) (Messa
 		return Message{}, false, err
 	}
 	for _, m := range out.Messages {
+		if m.TS == thread && m.Deleted() {
+			break
+		}
 		if m.TS == ts {
-			return m, m.Subtype != "tombstone", nil
+			return m, true, nil
 		}
 	}
 	return Message{}, false, nil

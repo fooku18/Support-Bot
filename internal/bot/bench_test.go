@@ -1,0 +1,159 @@
+package bot_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"lumi/e2e/fakemodel"
+	"lumi/e2e/fakeslack"
+	"lumi/e2e/rig"
+	"lumi/internal/bot"
+	"lumi/internal/effect"
+	"lumi/internal/llm"
+	"lumi/internal/run"
+	"lumi/internal/settings"
+	"lumi/internal/slackapi"
+	"lumi/internal/tool"
+)
+
+type bench struct {
+	*rig.Rig
+	model *fakemodel.Model
+	tools []tool.Tool
+	bot   *bot.Bot
+	stop  func()
+}
+
+type quiet struct{}
+
+func (quiet) Working(context.Context, run.Run)            {}
+func (quiet) Calling(context.Context, run.Run, llm.Block) {}
+func (quiet) Ended(context.Context, run.Run)              {}
+
+func newBench(t *testing.T, tools ...tool.Tool) *bench {
+	b := &bench{Rig: rig.New(t), model: fakemodel.New(1), tools: tools}
+	b.start(run.Standard)
+	return b
+}
+
+func (b *bench) start(limits run.Limits) {
+	b.T.Helper()
+	server := httptest.NewServer(b.model.Handler())
+	b.T.Cleanup(server.Close)
+	models, err := llm.NewCatalog(`[{"key":"sonnet","route":"anthropic","model":"m"}]`, "sonnet",
+		map[string]llm.Provider{"anthropic": &llm.Anthropic{HTTP: &http.Client{}, Base: server.URL, Key: fakemodel.Key}}, func(llm.Model, int, *llm.Failure, time.Duration) {})
+	b.Must(err)
+	ctx, cancel := context.WithCancel(context.Background())
+	effects := effect.New(b.DB)
+	engine := run.New(ctx, run.Config{
+		DB: b.DB, Guard: b.Guard, Models: models, Effects: effects, Limits: limits, Log: b.Log, Now: b.Clock.Now, Sleep: b.Clock.Sleep, Compose: run.Request(b.Guard, b.Clock.Now), Observer: quiet{},
+		Offer: func(context.Context, run.Run, settings.Channel, []llm.Message) ([]tool.Tool, error) {
+			return b.tools, nil
+		},
+		Dispatcher: &tool.Dispatcher{Guard: b.Guard, Effects: effects, Latch: run.Latch(b.DB), Log: b.Log},
+	})
+	b.bot = bot.New(ctx, bot.Config{DB: b.DB, Engine: engine, Guard: b.Guard, Settings: b.Settings, Log: b.Log})
+	b.Slack.DeliverTo(func(id, kind string, payload json.RawMessage) (any, error) {
+		return b.bot.Receive(ctx, slackapi.Envelope{ID: id, Type: kind, Payload: payload})
+	})
+	_, err = engine.Recover(ctx)
+	b.Must(err)
+	_, err = b.bot.Recover(ctx)
+	b.Must(err)
+	b.stop = func() {
+		cancel()
+		b.bot.Wait()
+		engine.Wait()
+	}
+	b.T.Cleanup(b.stop)
+}
+
+func (b *bench) say(user, thread, text string) string {
+	return b.Slack.Send(fakeslack.Draft{User: user, Channel: rig.Channel, Thread: thread, Text: text})
+}
+
+func (b *bench) mention(user, thread, text string) string {
+	return b.say(user, thread, "<@"+fakeslack.BotUser+"> "+text)
+}
+
+func (b *bench) posted(thread string, want ...string) fakeslack.Message {
+	b.T.Helper()
+	var found fakeslack.Message
+	rig.Eventually(b.T, "a post with "+strings.Join(want, ", "), func() bool {
+		for _, m := range b.Own(thread) {
+			if all(m.Plain(), want) {
+				found = m
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func (b *bench) told(user string, want ...string) {
+	b.T.Helper()
+	rig.Eventually(b.T, "a private note to "+user+" with "+strings.Join(want, ", "), func() bool {
+		for _, e := range b.Slack.Ephemerals(user) {
+			if all(e.Plain(), want) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (b *bench) requests(count int) []fakemodel.Request {
+	b.T.Helper()
+	rig.Eventually(b.T, "the model request", func() bool { return len(b.model.Requests()) >= count })
+	return b.model.Requests()
+}
+
+func (b *bench) handled() {
+	b.T.Helper()
+	rig.Eventually(b.T, "the handling of all messages", func() bool {
+		var open int
+		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from slack_events where handled_at is null").Scan(&open))
+		return open == 0 && b.Slack.Unacknowledged() == 0
+	})
+}
+
+func (b *bench) state(source string) string {
+	b.T.Helper()
+	var state string
+	b.Must(b.DB.QueryRow(context.Background(), "select state from runs where source_ts = $1 order by created_at desc limit 1", source).Scan(&state))
+	return state
+}
+
+func (b *bench) until(source, state string) {
+	b.T.Helper()
+	rig.Eventually(b.T, "the state "+state, func() bool {
+		var n int
+		b.Must(b.DB.QueryRow(context.Background(), "select count(*) from runs where source_ts = $1 and state = $2", source, state).Scan(&n))
+		return n > 0
+	})
+}
+
+func (b *bench) never(what string, happened func() bool) {
+	b.T.Helper()
+	b.handled()
+	for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if happened() {
+			b.T.Fatal(what)
+		}
+	}
+}
+
+func all(text string, want []string) bool {
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
+}

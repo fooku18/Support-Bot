@@ -1,0 +1,223 @@
+package bot_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"lumi/e2e/fakemodel"
+	"lumi/e2e/fakeslack"
+	"lumi/e2e/rig"
+	"lumi/internal/run"
+	"lumi/internal/spec"
+)
+
+func ask(options ...string) fakemodel.Script {
+	return func(r fakemodel.Request) *fakemodel.Reply {
+		last := r.Blocks(len(r.Messages) - 1)
+		for _, b := range last {
+			if b.Type == "tool_result" {
+				var text string
+				json.Unmarshal(b.Content, &text)
+				return fakemodel.Text("RESULT " + text)
+			}
+		}
+		input := map[string]any{"question": "Which environment?"}
+		var list []map[string]string
+		for _, o := range options {
+			list = append(list, map[string]string{"label": o})
+		}
+		if list != nil {
+			input["options"] = list
+		}
+		return fakemodel.Tool("ask_user", input)
+	}
+}
+
+func TestQuestionWithButtons(t *testing.T) {
+	spec.Covers(t, "CTL-9", "CTL-11", "CTL-12", "CTL-13")
+	b := newBench(t)
+	b.model.SetScript(ask("staging", "production"))
+	root := b.mention(rig.Requester, "", "deploy?")
+	question := b.posted(root, "Which environment?")
+	b.until(root, "waiting")
+	if got := fmt.Sprint(question.Buttons()); !strings.Contains(got, "staging") || !strings.Contains(got, "production") {
+		t.Fatalf("buttons: %s", got)
+	}
+	b.press(rig.Colleague, question, "production")
+	b.told(rig.Colleague, "Only the person who asked can answer this question.")
+	b.say(rig.Colleague, root, "production")
+	b.never("somebody else answered", func() bool { return b.state(root) != "waiting" })
+	b.press(rig.Requester, question, "staging")
+	answer := b.posted(root, "RESULT", "User answered: staging", "Current time: ")
+	if n := len(b.model.Requests()); n != 2 || answer.TS == question.TS {
+		t.Fatalf("%d model requests", n)
+	}
+	shown, _ := b.Slack.Message(rig.Channel, question.TS)
+	if len(shown.Buttons()) != 0 || !strings.Contains(shown.Plain(), "✓ staging") {
+		t.Fatalf("the question after its answer: %s", shown.Blocks)
+	}
+	b.press(rig.Requester, question, "production")
+	b.told(rig.Requester, "These buttons no longer work.")
+	b.never("a second answer continued the run", func() bool { return len(b.model.Requests()) != 2 })
+}
+
+func TestQuestionAsText(t *testing.T) {
+	spec.Covers(t, "CTL-9", "CTL-31")
+	for name, c := range map[string]struct {
+		input map[string]any
+		want  string
+	}{
+		"several at once": {map[string]any{"question": "Which?", "selectionMode": "multi_select", "options": []map[string]string{{"label": "one"}, {"label": "two"}}}, "- one\n- two"},
+		"long option":     {map[string]any{"question": "Which?", "options": []map[string]string{{"label": strings.Repeat("x", 76)}}}, "- " + strings.Repeat("x", 76)},
+		"no options":      {map[string]any{"question": "Which?"}, "Which?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.model.SetScript(func(fakemodel.Request) *fakemodel.Reply { return fakemodel.Tool("ask_user", c.input) })
+			question := b.posted(b.mention(rig.Requester, "", "go"), c.want)
+			if n := len(question.Buttons()); n != 0 {
+				t.Fatalf("%d buttons", n)
+			}
+		})
+	}
+	t.Run("too long", func(t *testing.T) {
+		b := newBench(t)
+		b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+			if len(r.Messages) == 1 {
+				return fakemodel.Tool("ask_user", map[string]string{"question": strings.Repeat("x", 3001)})
+			}
+			return ask()(r)
+		})
+		b.posted(b.mention(rig.Requester, "", "go"), "RESULT", "between 1 and 3000 characters")
+	})
+}
+
+func TestQuestionWaitsAcrossARestart(t *testing.T) {
+	spec.Covers(t, "CTL-10", "CTL-11")
+	b := newBench(t)
+	b.stop()
+	limits := run.Standard
+	limits.Parallel = 1
+	b.start(limits)
+	b.model.SetScript(ask())
+	root := b.mention(rig.Requester, "", "deploy?")
+	b.until(root, "waiting")
+	b.model.SetScript(nil)
+	other := b.mention(rig.Colleague, "", "STUB_REPLY meanwhile")
+	b.posted(other, "meanwhile")
+	b.stop()
+	b.Clock.Advance(72 * time.Hour)
+	b.model.SetScript(ask())
+	b.start(limits)
+	b.mention(rig.Colleague, root, "continue staging")
+	b.posted(root, "RESULT", "<@"+rig.Colleague+"> answered: staging")
+	if n := len(b.Own(root)); n != 2 {
+		t.Fatalf("%d posts, want the question once and the answer", n)
+	}
+}
+
+func TestQuestionIsPostedOnceAfterACrash(t *testing.T) {
+	spec.Covers(t, "CTL-10")
+	b := newBench(t)
+	b.model.SetScript(ask())
+	root := b.mention(rig.Requester, "", "deploy?")
+	b.until(root, "waiting")
+	b.stop()
+	for _, change := range []string{"update runs set state = 'asking'", "update questions set message_ts = ''", "update effects set state = 'started', ended_at = null where key like 'question:%'"} {
+		_, err := b.DB.Exec(context.Background(), change)
+		b.Must(err)
+	}
+	b.start(run.Standard)
+	b.until(root, "waiting")
+	if n := len(b.Own(root)); n != 1 {
+		t.Fatalf("the question was posted %d times", n)
+	}
+	b.say(rig.Requester, root, "staging")
+	b.posted(root, "User answered: staging")
+}
+
+func TestTypedAnswer(t *testing.T) {
+	spec.Covers(t, "CTL-11", "CTL-26")
+	for _, words := range []string{"teal &amp; blue", "continue teal &amp; blue"} {
+		b := newBench(t)
+		b.model.SetScript(ask())
+		root := b.mention(rig.Requester, "", "go")
+		b.until(root, "waiting")
+		b.say(rig.Requester, root, words)
+		b.Slack.Redeliver()
+		b.posted(root, "RESULT", "User answered: teal & blue")
+		b.never("the answer counted twice", func() bool { return len(b.model.Requests()) != 2 })
+	}
+}
+
+func TestNewRequestEndsTheQuestion(t *testing.T) {
+	spec.Covers(t, "CTL-14")
+	for name, request := range map[string]fakeslack.Draft{
+		"mention of a colleague": {User: rig.Colleague, Text: "<@" + fakeslack.BotUser + "> something else"},
+		"reply with a file":      {User: rig.Requester, Text: "here is the log", Files: []fakeslack.File{{Name: "log.txt", MIME: "text/plain", Data: []byte("x")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.model.SetScript(ask("staging"))
+			root := b.mention(rig.Requester, "", "deploy?")
+			question := b.posted(root, "Which environment?")
+			b.until(root, "waiting")
+			request.Channel, request.Thread = rig.Channel, root
+			b.Slack.Send(request)
+			b.posted(root, "RESULT", "Nobody answered this question. A new request in the thread took its place.")
+			b.press(rig.Requester, question, "staging")
+			b.told(rig.Requester, "These buttons no longer work.")
+			last := b.model.Requests()[1]
+			if text := last.AllText(); !strings.Contains(text, strings.TrimPrefix(request.Text, "<@"+fakeslack.BotUser+"> ")) {
+				t.Fatalf("the new request is missing: %s", text)
+			}
+		})
+	}
+}
+
+func TestNoQuestionWhileSomebodyWaits(t *testing.T) {
+	spec.Covers(t, "CTL-15")
+	b := newBench(t)
+	script := ask()
+	b.model.SetScript(func(r fakemodel.Request) *fakemodel.Reply {
+		reply := script(r)
+		if len(r.Messages) == 1 {
+			reply.Hold = 500 * time.Millisecond
+		}
+		return reply
+	})
+	root := b.mention(rig.Requester, "", "deploy?")
+	b.requests(1)
+	b.mention(rig.Colleague, root, "me too")
+	b.posted(root, "RESULT", "The question was not asked: another request waits in this thread")
+	b.posted(root, "Which environment?")
+}
+
+func TestAnswerWithoutAccessContinuesNothing(t *testing.T) {
+	spec.Covers(t, "CTL-28")
+	for name, revoke := range map[string]func(b *bench){
+		"requester left": func(b *bench) { b.Slack.SetMembers(rig.Channel, fakeslack.BotUser, rig.Colleague) },
+		"channel off": func(b *bench) {
+			_, err := b.DB.Exec(context.Background(), "update channels set enabled = false")
+			b.Must(err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.model.SetScript(ask())
+			root := b.mention(rig.Requester, "", "deploy?")
+			b.until(root, "waiting")
+			revoke(b)
+			b.Clock.Advance(2 * time.Minute)
+			b.say(rig.Requester, root, "staging")
+			b.until(root, "done")
+			if n, m := len(b.Own(root)), len(b.model.Requests()); n != 1 || m != 1 {
+				t.Fatalf("%d posts and %d model requests after access was lost", n, m)
+			}
+		})
+	}
+}

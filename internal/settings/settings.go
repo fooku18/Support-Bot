@@ -30,6 +30,7 @@ type Channel struct {
 	Model        string `db:"model"`
 	Effort       string `db:"effort"`
 	Instructions string `db:"instructions"`
+	AutoReplies  bool   `db:"auto_replies"`
 }
 
 func (s *Store) Workspace(ctx context.Context, team string) (Workspace, error) {
@@ -52,7 +53,7 @@ func (s *Store) BotToken(ctx context.Context, team string) (string, error) {
 }
 
 func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, error) {
-	c, err := db.One[Channel](ctx, s.db, "select team_id, channel_id, name, enabled, model, effort, instructions from channels where team_id = $1 and channel_id = $2", team, channel)
+	c, err := db.One[Channel](ctx, s.db, "select team_id, channel_id, name, enabled, model, effort, instructions, auto_replies from channels where team_id = $1 and channel_id = $2", team, channel)
 	if errors.Is(err, db.ErrNotFound) {
 		return Channel{TeamID: team, ChannelID: channel}, nil
 	}
@@ -60,8 +61,8 @@ func (s *Store) Channel(ctx context.Context, team, channel string) (Channel, err
 }
 
 func (s *Store) SaveChannel(ctx context.Context, c Channel) error {
-	_, err := s.db.Exec(ctx, `insert into channels (team_id, channel_id, name, enabled, model, effort, instructions) values ($1, $2, $3, $4, $5, $6, $7)
-		on conflict (team_id, channel_id) do update set name = excluded.name, enabled = excluded.enabled, model = excluded.model, effort = excluded.effort, instructions = excluded.instructions`,
-		c.TeamID, c.ChannelID, c.Name, c.Enabled, c.Model, c.Effort, c.Instructions)
+	_, err := s.db.Exec(ctx, `insert into channels (team_id, channel_id, name, enabled, model, effort, instructions, auto_replies) values ($1, $2, $3, $4, $5, $6, $7, $8)
+		on conflict (team_id, channel_id) do update set name = excluded.name, enabled = excluded.enabled, model = excluded.model, effort = excluded.effort, instructions = excluded.instructions, auto_replies = excluded.auto_replies`,
+		c.TeamID, c.ChannelID, c.Name, c.Enabled, c.Model, c.Effort, c.Instructions, c.AutoReplies)
 	return err
 }

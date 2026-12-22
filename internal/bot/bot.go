@@ -14,67 +14,87 @@ import (
 	"lumi/internal/db"
 	"lumi/internal/keyed"
 	"lumi/internal/run"
+	"lumi/internal/settings"
 	"lumi/internal/slackapi"
 )
 
-type Bot struct {
-	db     *db.DB
-	engine *run.Engine
-	log    *slog.Logger
-	lanes  *keyed.Group
+type Config struct {
+	DB       *db.DB
+	Engine   *run.Engine
+	Guard    *access.Guard
+	Settings *settings.Store
+	Log      *slog.Logger
 }
 
-func New(ctx context.Context, d *db.DB, engine *run.Engine, log *slog.Logger) *Bot {
-	b := &Bot{db: d, engine: engine, log: log}
+type Bot struct {
+	Config
+	lanes  *keyed.Group
+	clicks map[string]Action
+	forms  map[string]Form
+}
+
+func New(ctx context.Context, c Config) *Bot {
+	b := &Bot{Config: c, clicks: map[string]Action{}, forms: map[string]Form{}}
 	b.lanes = keyed.New(ctx, b.handleNext)
+	b.OnClick(run.ChoiceAction, b.choose)
+	b.OnClick(run.RetryAction, b.tryAgain)
 	return b
 }
 
 func (b *Bot) Wait() { b.lanes.Wait() }
 
-type delivery struct {
-	EventID string `json:"event_id"`
-	TeamID  string `json:"team_id"`
-	Event   event  `json:"event"`
-}
-
-type event struct {
-	Type     string `json:"type"`
-	Subtype  string `json:"subtype"`
-	Channel  string `json:"channel"`
-	User     string `json:"user"`
-	BotID    string `json:"bot_id"`
-	Text     string `json:"text"`
-	TS       string `json:"ts"`
-	ThreadTS string `json:"thread_ts"`
-}
-
-func (e event) thread() string {
-	if e.ThreadTS != "" {
-		return e.ThreadTS
-	}
-	return e.TS
-}
-
 func (b *Bot) Receive(ctx context.Context, e slackapi.Envelope) (any, error) {
-	if e.Type != "events_api" {
-		return nil, nil
+	switch e.Type {
+	case "events_api":
+		return nil, b.receiveEvent(ctx, e.Payload)
+	case "interactive":
+		return b.receiveInteraction(ctx, e.Payload)
 	}
-	var d delivery
-	if err := json.Unmarshal(e.Payload, &d); err != nil || d.EventID == "" {
-		b.log.Warn("slack sent an event without an ID; ignored")
-		return nil, nil
-	}
-	lane := d.TeamID + ":" + d.Event.Channel + ":" + d.Event.thread()
-	if _, err := b.db.Exec(ctx, "insert into slack_events (id, lane, payload) values ($1, $2, $3) on conflict do nothing", d.EventID, lane, e.Payload); err != nil {
-		return nil, err
-	}
-	b.lanes.Wake(lane)
 	return nil, nil
 }
 
+func (b *Bot) receiveEvent(ctx context.Context, payload []byte) error {
+	var d delivery
+	if err := json.Unmarshal(payload, &d); err != nil {
+		b.Log.Warn("slack sent an unreadable event; ignored")
+		return nil
+	}
+	bot, err := b.Settings.Workspace(ctx, d.TeamID)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	kind, s := d.kind(bot.BotUserID), d.subject()
+	if kind == "" {
+		return nil
+	}
+	lane := strings.Join([]string{s.Team, s.Channel, s.Thread}, ":")
+	if kind != kindMention {
+		if known, err := b.takesPart(ctx, s, lane); err != nil || !known {
+			return err
+		}
+	}
+	return b.store(ctx, strings.Join([]string{kind, s.Team, s.Channel, s.Source}, ":"), lane, payload)
+}
+
+func (b *Bot) takesPart(ctx context.Context, s access.Subject, lane string) (known bool, err error) {
+	err = b.DB.QueryRow(ctx, `select exists (select 1 from conversations where team_id = $1 and channel_id = $2 and thread_ts = $3)
+		or exists (select 1 from slack_events where lane = $4 and handled_at is null)`, s.Team, s.Channel, s.Thread, lane).Scan(&known)
+	return known, err
+}
+
+func (b *Bot) store(ctx context.Context, id, lane string, payload []byte) error {
+	if _, err := b.DB.Exec(ctx, "insert into slack_events (id, lane, payload) values ($1, $2, $3) on conflict do nothing", id, lane, payload); err != nil {
+		return err
+	}
+	b.lanes.Wake(lane)
+	return nil
+}
+
 func (b *Bot) Recover(ctx context.Context) (int, error) {
-	rows, err := b.db.Query(ctx, "select distinct lane from slack_events where handled_at is null")
+	rows, err := b.DB.Query(ctx, "select distinct lane from slack_events where handled_at is null")
 	if err != nil {
 		return 0, err
 	}
@@ -91,7 +111,7 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	var id string
 	var payload []byte
 	var attempts int
-	err := b.db.QueryRow(ctx, "update slack_events set attempts = attempts + 1 where id = (select id from slack_events where lane = $1 and handled_at is null order by seq limit 1) returning id, payload, attempts", lane).Scan(&id, &payload, &attempts)
+	err := b.DB.QueryRow(ctx, "update slack_events set attempts = attempts + 1 where id = (select id from slack_events where lane = $1 and handled_at is null order by seq limit 1) returning id, payload, attempts", lane).Scan(&id, &payload, &attempts)
 	if errors.Is(err, db.ErrNotFound) {
 		return false
 	}
@@ -101,10 +121,10 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	if err == nil || ctx.Err() != nil {
 		return true
 	}
-	b.log.Error("slack event failed", "event", id, "attempt", attempts, "error", err)
+	b.Log.Error("slack event failed", "event", id, "attempt", attempts, "error", err)
 	if attempts >= maxAttempts {
-		if _, err := b.db.Exec(ctx, "update slack_events set handled_at = now() where id = $1", id); err != nil {
-			b.log.Error("slack event not closed", "event", id, "error", err)
+		if _, err := b.DB.Exec(ctx, closeEvent, id); err != nil {
+			b.Log.Error("slack event not closed", "event", id, "error", err)
 		}
 		return true
 	}
@@ -115,37 +135,74 @@ func (b *Bot) handleNext(ctx context.Context, lane string) bool {
 	return true
 }
 
+const closeEvent = "update slack_events set handled_at = now(), payload = '{}' where id = $1"
+
+type Then struct {
+	Wake      []string
+	Interrupt []run.Run
+	Seen      bool
+	Tell      string
+	Do        func(ctx context.Context)
+}
+
 func (b *Bot) handle(ctx context.Context, id string, payload []byte) error {
 	var d delivery
 	if err := json.Unmarshal(payload, &d); err != nil {
 		return err
 	}
-	conversation := ""
-	err := b.db.Tx(ctx, func(tx pgx.Tx) error {
-		if d.Event.Type == "app_mention" && d.Event.User != "" {
-			var created bool
-			var err error
-			conversation, created, err = run.Accept(ctx, tx, request(d))
-			if err != nil {
-				return err
-			}
-			if created {
-				b.log.Info("run accepted", "event", id, "conversation", conversation)
-			}
-		}
-		_, err := tx.Exec(ctx, "update slack_events set handled_at = now() where id = $1", id)
-		return err
-	})
-	if err == nil && conversation != "" {
-		b.engine.Wake(conversation)
+	if d.Type == "block_actions" {
+		return b.handleClick(ctx, id, payload)
 	}
-	return err
+	bot, err := b.Settings.Workspace(ctx, d.TeamID)
+	if err != nil {
+		return err
+	}
+	m := read(d, id, bot.BotUserID)
+	var work func(ctx context.Context, tx pgx.Tx) (Then, error)
+	switch d.kind(bot.BotUserID) {
+	case kindDeletion:
+		work = func(ctx context.Context, tx pgx.Tx) (Then, error) { return b.deleted(ctx, tx, m) }
+	case kindMention, kindReply:
+		if work, err = b.message(ctx, m); err != nil {
+			return err
+		}
+	default:
+		work = func(context.Context, pgx.Tx) (Then, error) { return Then{}, nil }
+	}
+	return b.settle(ctx, id, m.Subject, work)
 }
 
-func request(d delivery) run.Start {
-	return run.Start{
-		Subject:  access.Subject{Team: d.TeamID, Channel: d.Event.Channel, Thread: d.Event.thread(), User: d.Event.User, Source: d.Event.TS},
-		EventKey: "message:" + d.TeamID + ":" + d.Event.Channel + ":" + d.Event.TS,
-		Text:     strings.TrimSpace(d.Event.Text),
+func (b *Bot) settle(ctx context.Context, id string, s access.Subject, work func(ctx context.Context, tx pgx.Tx) (Then, error)) error {
+	var then Then
+	err := b.DB.Tx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if then, err = work(ctx, tx); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, closeEvent, id)
+		return err
+	})
+	if err != nil {
+		return err
 	}
+	for _, r := range then.Interrupt {
+		b.Engine.Interrupt(r)
+	}
+	for _, conversation := range then.Wake {
+		b.Engine.Wake(conversation)
+	}
+	if then.Seen {
+		if err := b.Guard.Mark(ctx, s, "eyes", true); err != nil {
+			b.Log.Warn("correction not marked", "event", id, "error", err)
+		}
+	}
+	if then.Tell != "" {
+		if err := b.Guard.Tell(ctx, s, then.Tell); err != nil {
+			b.Log.Warn("private note not sent", "event", id, "error", err)
+		}
+	}
+	if then.Do != nil {
+		then.Do(ctx)
+	}
+	return nil
 }

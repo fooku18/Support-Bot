@@ -15,6 +15,7 @@ create table channels (
   model text not null default '',
   effort text not null default '',
   instructions text not null default '',
+  auto_replies boolean not null default true,
   primary key (team_id, channel_id)
 );
 
@@ -43,6 +44,7 @@ create table conversations (
 create table runs (
   id uuid primary key default gen_random_uuid(),
   event_key text not null unique,
+  kind text not null,
   conversation_id uuid not null references conversations on delete cascade,
   team_id text not null,
   channel_id text not null,
@@ -50,11 +52,12 @@ create table runs (
   user_id text not null,
   source_ts text not null,
   request text not null,
-  state text not null default 'queued' check (state in ('queued', 'working', 'answered', 'done')),
-  outcome text not null default '' check (outcome in ('', 'answer', 'stopped', 'failed', 'canceled', 'withheld')),
+  state text not null default 'queued' check (state in ('queued', 'working', 'asking', 'waiting', 'answered', 'done')),
+  outcome text not null default '' check (outcome in ('', 'answer', 'stopped', 'failed', 'canceled', 'withheld', 'unanswered', 'silent')),
   model text not null default '',
   effort text not null default '',
   answer text not null default '',
+  retry boolean not null default false,
   steps int not null default 0,
   worked_ms bigint not null default 0,
   created_at timestamptz not null default now(),

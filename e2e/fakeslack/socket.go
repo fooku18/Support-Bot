@@ -31,6 +31,7 @@ type socketHub struct {
 	envelopes []*envelope
 	sequence  int
 	responses []Response
+	inbox     chan *envelope
 }
 
 type Response struct {
@@ -114,13 +115,41 @@ func (h *socketHub) enqueue(kind string, payload reply) *envelope {
 	h.sequence++
 	e := &envelope{id: fmt.Sprintf("env-%06d", h.sequence), kind: kind, payload: payload}
 	h.envelopes = append(h.envelopes, e)
+	inbox := h.inbox
 	h.mu.Unlock()
+	if inbox != nil {
+		h.deliver(e)
+		return e
+	}
 	go h.deliver(e)
 	return e
 }
 
+func (s *Slack) DeliverTo(handle func(id, kind string, payload json.RawMessage) (reply any, err error)) {
+	h := &s.sockets
+	inbox := make(chan *envelope, 1000)
+	h.mu.Lock()
+	h.inbox = inbox
+	h.mu.Unlock()
+	go func() {
+		for e := range inbox {
+			payload, _ := json.Marshal(e.payload)
+			reply, err := handle(e.id, e.kind, payload)
+			ack, _ := json.Marshal(reply)
+			h.mu.Lock()
+			e.acked, e.ack = err == nil, ack
+			h.mu.Unlock()
+		}
+	}()
+}
+
 func (h *socketHub) deliver(e *envelope) {
 	h.mu.Lock()
+	if inbox := h.inbox; inbox != nil {
+		h.mu.Unlock()
+		inbox <- e
+		return
+	}
 	var conn *websocket.Conn
 	var ctx context.Context
 	for c, x := range h.conns {

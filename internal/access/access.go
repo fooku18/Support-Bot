@@ -28,6 +28,13 @@ func IsDenied(err error) bool {
 	return ok
 }
 
+const notMember = "requester_not_in_channel"
+
+func NotMember(err error) bool {
+	d, ok := errors.AsType[*Denied](err)
+	return ok && d.Reason == notMember
+}
+
 type notPosted struct{ error }
 
 func (n notPosted) Unwrap() error { return n.error }
@@ -128,7 +135,7 @@ func isMember(ctx context.Context, slack *slackapi.Client, s Subject) error {
 		return err
 	}
 	if !in {
-		return &Denied{"requester_not_in_channel"}
+		return &Denied{notMember}
 	}
 	return nil
 }

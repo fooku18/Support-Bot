@@ -29,28 +29,36 @@ type Request struct {
 	Conversation string
 	Call         string
 	Input        json.RawMessage
+	Answer       *Answer
 }
 
 type Result struct {
-	Text  string `json:"text"`
-	Error bool   `json:"error,omitempty"`
+	Text  string    `json:"text"`
+	Error bool      `json:"error,omitempty"`
+	Ask   *Question `json:"-"`
 }
 
 type Tool struct {
 	Spec
+	ask func(ctx context.Context, r Request) (*Question, error)
 	run func(ctx context.Context, r Request) (Result, error)
 }
 
 func New[In any](s Spec, run func(ctx context.Context, r Request, in In) (Result, error)) Tool {
-	return Tool{Spec: s, run: func(ctx context.Context, r Request) (Result, error) {
+	return Tool{Spec: s, run: typed(run)}
+}
+
+func typed[In, Out any](f func(ctx context.Context, r Request, in In) (Out, error)) func(ctx context.Context, r Request) (Out, error) {
+	return func(ctx context.Context, r Request) (Out, error) {
 		var in In
 		if len(r.Input) > 0 {
 			if err := json.Unmarshal(r.Input, &in); err != nil {
-				return Result{}, fmt.Errorf("the input does not fit: %w", err)
+				var none Out
+				return none, fmt.Errorf("the input does not fit: %w", err)
 			}
 		}
-		return run(ctx, r, in)
-	}}
+		return f(ctx, r, in)
+	}
 }
 
 const (
@@ -99,17 +107,27 @@ func (d *Dispatcher) call(ctx context.Context, t Tool, r Request) (Result, error
 }
 
 func (d *Dispatcher) run(ctx context.Context, t Tool, r Request) (Result, error) {
+	if t.ask != nil && r.Answer == nil {
+		if question, err := t.ask(ctx, r); question != nil || err != nil {
+			return Result{Ask: question}, err
+		}
+	}
 	if !t.Writes {
 		return t.run(ctx, r)
 	}
-	outcome, err := d.Effects.Once(ctx, effect.Effect{
-		Key: "tool:" + r.Run + ":" + r.Call,
+	return settled(d.Effects.Once(ctx, effect.Effect{
+		Key: effectKey(r.Run, r.Call),
 		Do: func(ctx context.Context) (any, error) {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), longestWrite)
 			defer cancel()
 			return t.run(ctx, r)
 		},
-	})
+	}))
+}
+
+func effectKey(run, call string) string { return "tool:" + run + ":" + call }
+
+func settled(outcome effect.Outcome, err error) (Result, error) {
 	if outcome.State == effect.Uncertain {
 		return failure("It is unknown whether this took effect: the call was cut off. Do not repeat it. Check the current state, or tell the requester that it is unknown."), nil
 	}

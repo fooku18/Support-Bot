@@ -30,11 +30,14 @@ func fill(values promptValues, names ...string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func instructions(l Limits, channel string) []string {
+func instructions(l Limits, channel, before string) []string {
 	out := []string{fill(promptValues{MaxSteps: l.Steps, Seconds: int(l.Work / time.Second), Work: "reading"},
 		"role", "decide", "investigate", "ask", "owners", "reply")}
 	if text := strings.TrimSpace(channel); text != "" {
 		out = append(out, "## Channel instructions\n\n"+text)
+	}
+	if before != "" {
+		out = append(out, "The previous request stopped without a final answer. Its notice in the thread: “"+before+"” This turn is read-only.")
 	}
 	return out
 }

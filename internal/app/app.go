@@ -96,7 +96,7 @@ func Serve(ctx context.Context, c Config, log *slog.Logger) error {
 		Offer:      offer(guard),
 		Observer:   reaction{guard, log},
 	})
-	intake := bot.New(ctx, d, engine, log)
+	intake := bot.New(ctx, bot.Config{DB: d, Engine: engine, Guard: guard, Settings: store, Log: log})
 	runs, err := engine.Recover(ctx)
 	if err != nil {
 		return err
