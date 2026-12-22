@@ -123,6 +123,9 @@ function fixture(
       };
       ready = false;
     },
+    write: (whenToUse: Record<string, string>) => {
+      config = { ...config, whenToUse };
+    },
     unassign: () => {
       assigned = false;
     },
@@ -196,6 +199,24 @@ it('gates discovery, pins calls and discards the old endpoint credential', async
   await f.runtime.tick();
   expect(await call()).toMatchObject({ status: 'not_run' });
   expect(f.peer.seen).toHaveLength(count);
+});
+it('serves new "When to use" texts at once, on the same connection and catalog hash', async () => {
+  const f = fixture();
+  f.setEnabled(true);
+  await f.runtime.tick();
+  const catalog = async () => (await f.runtime.catalog('T1', 'C1', base.id))!;
+  const before = await catalog();
+  expect(before.tools[0]).toMatchObject({ name: 'read_info', whenToUse: undefined });
+  f.write({ read_info: 'First text.', constructor: 'Not a tool here.' });
+  expect((await catalog()).tools).toEqual([{ ...before.tools[0], whenToUse: 'First text.' }]);
+  f.write({ read_info: 'Second text.' });
+  const after = await catalog();
+  expect(after.tools).toEqual([{ ...before.tools[0], whenToUse: 'Second text.' }]);
+  expect(after.toolCatalogHash).toBe(before.toolCatalogHash);
+  f.write({});
+  expect((await catalog()).tools).toEqual(before.tools);
+  expect(f.factory).toHaveBeenCalledTimes(1);
+  expect(f.reports).toHaveLength(1);
 });
 it('excludes a Custom tool whose output schema drifted while retaining its current inventory', () => {
   const raw = {

@@ -1289,8 +1289,13 @@ export function createNativeAgentService(options: NativeAgentOptions) {
           threadTs: r.accepted.rootTs,
         }),
     });
+    const mcpInstructions =
+      'prompt' in input && binding && !mention
+        ? await options.mcp?.instructions(cfg, r.accepted, r.mcp_pins ?? [], signal.signal)
+        : undefined;
     const instructions = [
       trusted.instructions,
+      ...(mcpInstructions ? ['', mcpInstructions] : []),
       ...(cancelledPlan && !mention
         ? [
             'The previous coding task was cancelled. For a coding request, call propose_plan again and wait for confirmation. Use the retained plan for a retry, or revise it for a changed request. Once the requester confirms, carry out the plan.',

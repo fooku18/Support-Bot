@@ -390,6 +390,11 @@ CREATE TABLE mcp_usage (
 )`);
     },
   },
+  {
+    name: '0031-mcp-when-to-use',
+    up: (db) =>
+      db.exec("ALTER TABLE mcp_servers ADD COLUMN when_to_use_json TEXT NOT NULL DEFAULT '{}'"),
+  },
 ];
 
 async function addReviewedInventory(db: SettingsDatabase) {

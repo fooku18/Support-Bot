@@ -12,6 +12,7 @@ import {
   mcpText,
   parseMcpStatus,
   tokenUrl,
+  whenToUseTexts,
 } from './mcp-data.js';
 import {
   MCP_CHANNEL_LIMIT,
@@ -47,6 +48,7 @@ function credentialAad(kind: AuthKind, teamId: string, id: string) {
 /** A server with the settings only this service uses. */
 export interface McpServer extends McpServerConfig {
   giveToNewChannels: boolean;
+  whenToUse: Record<string, string>;
 }
 
 function config(row: Row): McpServer {
@@ -63,6 +65,7 @@ function config(row: Row): McpServer {
     grantGeneration: Number(row.grant_generation),
     configRevision: Number(row.config_revision),
     giveToNewChannels: Number(row.give_to_new_channels) === 1,
+    whenToUse: JSON.parse(String(row.when_to_use_json)),
   };
 }
 
@@ -276,6 +279,7 @@ export class McpServerStore {
       'allowed',
       'denied',
       'giveToNewChannels',
+      'whenToUse',
     ]);
     const detail: Record<string, unknown> = { teamId, fields: Object.keys(body) };
     return (
@@ -314,11 +318,14 @@ export class McpServerStore {
           body.giveToNewChannels === undefined
             ? current.giveToNewChannels
             : newChannels(body.giveToNewChannels);
-        // The runtime has no use for this switch, so a change of it alone keeps the
-        // revision and with it the last check.
-        const switchOnly =
-          body.giveToNewChannels !== undefined &&
-          Object.keys(body).every((k) => k === 'giveToNewChannels' || k.startsWith('expected'));
+        const whenToUse =
+          body.whenToUse === undefined ? current.whenToUse : whenToUseTexts(body.whenToUse);
+        // The runtime has no use for the switch and takes new texts as they are, so a
+        // change of these alone keeps the revision and with it the last check.
+        const unchecked = ['giveToNewChannels', 'whenToUse'];
+        const uncheckedOnly =
+          unchecked.some((k) => body[k] !== undefined) &&
+          Object.keys(body).every((k) => unchecked.includes(k) || k.startsWith('expected'));
         const next: McpAuth =
           access.kind === 'bearer'
             ? access
@@ -362,7 +369,7 @@ export class McpServerStore {
           JSON.stringify(current.denied) !== JSON.stringify(denied);
         if (secret !== undefined) await this.saveCredential(current, next, secret);
         await this.db.run(
-          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,give_to_new_channels=?,
+          `UPDATE mcp_servers SET label=?,endpoint=?,mode=?,allowed_json=?,denied_json=?,give_to_new_channels=?,when_to_use_json=?,
         endpoint_revision=endpoint_revision+?,grant_generation=grant_generation+?,config_revision=config_revision+?,updated_at=?,updated_by=? WHERE id=?`,
           label,
           endpoint,
@@ -370,9 +377,10 @@ export class McpServerStore {
           JSON.stringify(allowed),
           JSON.stringify(denied),
           Number(giveToNewChannels),
+          JSON.stringify(moved ? {} : whenToUse),
           Number(moved),
           Number(changedGrant),
-          Number(!switchOnly),
+          Number(!uncheckedOnly),
           Date.now(),
           actor,
           id,

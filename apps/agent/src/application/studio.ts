@@ -383,6 +383,7 @@ export async function createNativeStudio(options: {
   const binding = await service.services(identity, stop.signal);
   // Message reads act for a Slack thread's requester; Studio has no thread.
   const mcpPins = (await service.mcp?.accept(initial, identity, stop.signal)) ?? [];
+  const mcpInstructions = await service.mcp?.instructions(initial, identity, mcpPins, stop.signal);
   const resourceId = `studio:${hash(JSON.stringify([identity.teamId, identity.channelId, identity.userId, initial.hash, instructions, NATIVE_AGENT_VERSION, ...(mcpPins.length ? [mcpPins] : []), ...(skillsDigest ? [skillsDigest] : [])]))}`;
   // The web access policy per run: keyed by the framework run and the
   // Mastra thread its ownership check admitted, under the server-derived
@@ -471,6 +472,7 @@ export async function createNativeStudio(options: {
         skills: current.skills,
         memory: instructions,
       }),
+      ...(mcpInstructions ? [mcpInstructions] : []),
       'This is a local Studio test session. Do not post or upload to Slack.',
     ].join('\n\n'),
     ...service.limits,

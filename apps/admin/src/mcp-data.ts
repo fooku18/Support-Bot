@@ -4,7 +4,9 @@ import {
   MCP_DIGEST,
   MCP_SCHEMA_BYTES,
   MCP_STATUS_BYTES,
+  MAX_MCP_WHEN_TO_USE_CHARS,
   MCP_TOOL_NAME,
+  mcpWhenToUse,
   type McpInventoryTool,
   type McpServerStatus,
 } from './generated/mcp-servers.js';
@@ -88,6 +90,22 @@ export function exactNames(value: unknown): string[] {
   )
     throw new StoreError('invalid tool selection');
   return [...value].sort();
+}
+
+export function whenToUseTexts(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new StoreError('whenToUse must map tool names to texts');
+  const given = new Map(Object.entries(value));
+  return Object.fromEntries(
+    exactNames([...given.keys()]).map((name) => {
+      const text = mcpWhenToUse(given.get(name));
+      if (text === null)
+        throw new StoreError(
+          `"When to use" of ${name} must be 1 to ${MAX_MCP_WHEN_TO_USE_CHARS} characters without control characters`,
+        );
+      return [name, text];
+    }),
+  );
 }
 
 function object(value: unknown): Record<string, unknown> {

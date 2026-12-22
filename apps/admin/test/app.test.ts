@@ -970,6 +970,7 @@ describe('admin app', () => {
       root,
       detail + '/connection',
       detail + '/permissions',
+      detail + '/when-to-use',
       detail + '/new-channels',
       detail + '/delete',
       switchPath,
@@ -983,6 +984,7 @@ describe('admin app', () => {
       'Edit connection',
       'Delete server',
       'name="giveToNewChannels"',
+      'When to use',
     ])
       expect(readOnly).not.toContain(control);
     expect(readOnly).toContain('New channels do not get this server.');
@@ -1023,6 +1025,13 @@ describe('admin app', () => {
     });
     await report(3);
     expect(await guestView()).toContain('Denied');
+    await store.mcp.update('fixture', 'T0TEAM1', server.id, {
+      expectedConfigRevision: 3,
+      whenToUse: { [tool.name]: 'For <fixtures>.' },
+    });
+    const texts = await guestView();
+    expect(texts).toContain('For &lt;fixtures&gt;.');
+    expect(texts).not.toContain('Save when to use');
     await store.mcp.report(server.id, {
       configRevision: 3,
       ready: true,
@@ -5586,6 +5595,49 @@ describe('admin app', () => {
           giveToNewChannels: on,
         });
       }
+      expect(await page(server)).not.toContain('When to use');
+      await store.mcp.report(handbook!.id, {
+        configRevision: 1,
+        ready: true,
+        detail: null,
+        checks: {},
+        inventory: ['find_page', 'read_page'].map((name) => ({
+          name,
+          classification: 'read_only',
+          inputSchemaBytes: 2,
+          schemaHash: 'a'.repeat(64),
+        })),
+      });
+      await store.mcp.update('fixture', 'T0TEAM1', handbook!.id, {
+        expectedConfigRevision: 1,
+        expectedEndpointRevision: 1,
+        mode: 'custom',
+        allowed: [{ name: 'find_page', schemaHash: 'a'.repeat(64) }],
+      });
+      const write = async (fields: Record<string, string>) => {
+        const saved = await form(
+          `${server}/when-to-use`,
+          { ...revisions, expectedConfigRevision: '2', ...fields },
+          cookie,
+        );
+        expect(saved.headers.get('location')).toBe(`${server}#when-to-use`);
+        return page(server);
+      };
+      const texts = async () => (await store.mcp.list('T0TEAM1'))[0]!.whenToUse;
+      const offered = await page(server);
+      expect(offered).toContain('name="tool_find_page"');
+      expect(offered).not.toContain('name="tool_read_page"');
+      expect(
+        await write({ tool_find_page: 'For "how to" questions.', tool_old: 'Gone.' }),
+      ).toContain('value="For &quot;how to&quot; questions."');
+      const kept = await write({ tool_find_page: 'x'.repeat(301) });
+      expect(kept).toContain('must be 1 to 300 characters');
+      expect(kept).toContain('Not offered');
+      expect(await texts()).toEqual({ find_page: 'For "how to" questions.', old: 'Gone.' });
+      expect(
+        await write({ tool_old: '', was_old: 'Gone.', tool_find_page: '', was_find_page: '' }),
+      ).not.toContain('Not offered');
+      expect(await texts()).toEqual({ find_page: 'For "how to" questions.' });
       const created = await form(
         `${team}/tools`,
         { csrf, kind: 'webFetch', label: 'Fetch' },

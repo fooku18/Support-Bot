@@ -133,8 +133,8 @@ const BODY_LIMITS: readonly { method?: string; path: RegExp; bytes: number }[] =
   { path: /^\/internal\/mcp-servers\/[a-f0-9]{24}\/status\/?$/, bytes: MCP_STATUS_BYTES },
   {
     method: 'POST',
-    path: /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/permissions\/?$/,
-    bytes: 2 * 1024 * 1024, // Two permission panels and URL-encoded displayed names.
+    path: /^\/workspaces\/T[A-Z0-9]+\/mcp-servers\/[a-f0-9]{24}\/(?:permissions|when-to-use)\/?$/,
+    bytes: 2 * 1024 * 1024, // Two permission panels and URL-encoded displayed names or texts.
   },
   {
     method: 'PATCH',
@@ -2196,10 +2196,18 @@ export function createApp(deps: AppDeps): AdminApp {
           req.method === 'POST' &&
           (parts.length === 3 ||
             (parts.length === 5 &&
-              ['permissions', 'limit', 'connection', 'new-channels', 'delete'].includes(parts[4]!)))
+              [
+                'permissions',
+                'when-to-use',
+                'limit',
+                'connection',
+                'new-channels',
+                'delete',
+              ].includes(parts[4]!)))
         ) {
           const action = parts[4],
-            page = action === 'limit' ? `${url}#limits` : url;
+            section = { limit: '#limits', 'when-to-use': '#when-to-use' }[action ?? ''] ?? '',
+            page = url + section;
           try {
             const message = await saveMcpForm(store, actor, teamId, id, action, req.body);
             back(id === undefined || action === 'delete' ? toolsPath : page, 'ok', message);

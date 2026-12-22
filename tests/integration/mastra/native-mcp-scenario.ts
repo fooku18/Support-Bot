@@ -26,6 +26,8 @@ export const mcpFixture = {
   assigned: servers.slice(0, 2),
   drift: false,
   down: false,
+  whenToUse: 'First text.',
+  mcpToolsPrompt: undefined as string | undefined,
   mode: '',
   step: 0,
   /** The model made its call; `mcp_call` is in its tool list from the start or after a search. */
@@ -67,7 +69,13 @@ export function mcpPeer(url: string, bytes: string) {
         toolCatalogHash: mcpCatalogHash({ tools: [org], excludedTools: [] }),
       };
     }
-    return { ...server, tools, toolCatalogHash: mcpCatalogHash({ tools, excludedTools: [] }) };
+    return {
+      ...server,
+      tools: tools.map((tool) =>
+        server === alpha ? { ...tool, whenToUse: mcpFixture.whenToUse } : tool,
+      ),
+      toolCatalogHash: mcpCatalogHash({ tools, excludedTools: [] }),
+    };
   }
   const b = JSON.parse(bytes);
   const server = servers.find((s) => s.id === b.serverId);
@@ -97,6 +105,8 @@ export function mcpPeer(url: string, bytes: string) {
   return { status: 'completed', output: 'FACT_' + server.slug };
 }
 export async function mcpReply(body: any) {
+  const system = [body.system].flat().map((part: any) => part?.text ?? part);
+  mcpFixture.mcpToolsPrompt = /<mcp_tools>[^]*<\/mcp_tools>/.exec(system.join('\n'))?.[0];
   if (mcpFixture.mode === 'l2') return (await respond(body)).content;
   const names = body.tools.map((t: any) => t.name);
   const step = mcpFixture.step++;
@@ -247,6 +257,10 @@ export async function mcpScenario(c: any) {
     await check('mcp-failing-sibling-and-mid-run-revocation', async () => {
       mcpFixture.down = true;
       assert.equal((await run('read')).text, 'MCP facts confirmed.');
+      assert.deepEqual(mcpFixture.mcpToolsPrompt?.split('\n').slice(2, -1), [
+        '- alpha (alpha)',
+        '  - get_fact: First text.',
+      ]);
       const calls = mcpFixture.calls.length;
       assert.equal((await run('revoke')).text, 'Answered without a server.');
       assert.equal(mcpFixture.calls.length, calls);
@@ -257,6 +271,7 @@ export async function mcpScenario(c: any) {
       mcpFixture.assigned = [];
       const requests = mcpFixture.requests.length;
       assert.equal((await run('off')).text, 'Answered without a server.');
+      assert.equal(mcpFixture.mcpToolsPrompt, undefined);
       assert.equal(mcpFixture.requests.length, requests);
       mcpFixture.assigned = servers.slice(0, 2);
     });
@@ -314,6 +329,7 @@ export async function mcpScenario(c: any) {
         assert(card.includes(text), text);
       assert.deepEqual(await records(h.runId), [['prepared', null, '{"limit":7}']]);
       assert.deepEqual(mcpFixture.confirmed, []);
+      mcpFixture.whenToUse = 'Second text.';
       // The click is answered once the run goes on, not when the call is done: the adapter
       // removes the buttons then.
       let release!: () => void;
@@ -328,6 +344,7 @@ export async function mcpScenario(c: any) {
       assert.equal(first, 'resumed');
       const result = await service.result(h.runId, 'UOWNER', h.owner);
       assert.match(result.text, /^Results: .*FACT_7/);
+      assert(mcpFixture.mcpToolsPrompt?.includes('- get_fact: First text.\n- bravo (bravo)'));
       assert.deepEqual(mcpFixture.confirmed, [7]);
       assert.deepEqual(await records(h.runId), [['completed', null, '{"limit":7}']]);
       await assert.rejects(click(h));

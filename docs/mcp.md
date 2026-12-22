@@ -13,6 +13,22 @@ Tools with unsafe annotations (`destructiveHint: true` or `readOnlyHint: false`)
 
 Later additions are marked **new** in both permission modes, including tools that Auto admits immediately. **Save permissions** acknowledges the tool names displayed when you opened the page. A tool discovered before you press Save but after opening the page keeps its new notice. A changed or missing entry from the displayed inventory requires you to reload before saving.
 
+## Tell the assistant when to use a tool
+
+The assistant never sees a server's own descriptions, because they are text from outside. Under **When to use** on the server's page, an administrator can write one sentence per tool, at most 300 characters: when the tool helps, and what it leaves out. The texts are optional and apply to every channel using the server. Members see them read-only.
+
+Every request in a channel with a working server then carries a short list of its servers, by slug and label, and of the tools that have a text:
+
+```text
+- handbook (Handbook)
+  - find_page: Find handbook pages by topic when the exact wording is unknown.
+```
+
+- A tool without a text is not in the list, because its name comes from the remote server. The assistant still finds it with `mcp_describe_tools`.
+- A saved text applies from the next request, also in open conversations. It changes no permission and needs no new check. A request that waits for a reply or an approval keeps the text it started with.
+- A tool that the server no longer offers, or that the permissions exclude, keeps its text on the page, marked **Not offered**, and is left out of the list. Empty the field to remove the text. A new endpoint clears all texts of the server.
+- The list holds at most 6,000 characters. Past that, texts are left out from the end; the servers stay.
+
 ## Client credentials
 
 Pick **Client credentials (OAuth 2.0)** for a server whose access tokens expire. Enter the token URL, the client ID and the client secret of at least 16 characters. The runtime then obtains, caches and renews the access token itself ([RFC 6749, section 4.4](https://www.rfc-editor.org/rfc/rfc6749#section-4.4)). Use a client that can only read.
@@ -104,7 +120,7 @@ Auto keeps a tool’s denial if the tool disappears, so it stays denied if it re
 
 The connection form never displays a saved token or client secret. Leave the replacement blank to keep it. Changing the endpoint requires the token or secret again and clears the old selection. Changing the token URL or the client ID requires the client secret again. To rotate a client secret, enter the new one and press **Save connection**; the runtime drops the old token and connects again. To change between a Bearer token and client credentials, add the server again. **Give to new channels** is on the server page under **Used by**. Changing it affects only channels turned on afterwards; permissions, the last check and existing channels stay as they are. Unassign a server from every channel before deleting it. To suspend all remote MCP access, switch it off in **Application settings** and save. Admin retains the saved configuration and publishes the legacy document.
 
-For API clients, GET the channel’s `/api/installations/:teamId/channels/:channelId/mcp-servers` resource, then PUT the desired `serverIds` with the returned `fingerprint`. Missing or stale fingerprints return 409 without applying the edit. The switch is the boolean `giveToNewChannels` on `POST /api/installations/:teamId/mcp-servers` (off when omitted) and, with `expectedConfigRevision`, on `PATCH …/mcp-servers/:id`. A PATCH of the switch alone does not advance `configRevision`.
+For API clients, GET the channel’s `/api/installations/:teamId/channels/:channelId/mcp-servers` resource, then PUT the desired `serverIds` with the returned `fingerprint`. Missing or stale fingerprints return 409 without applying the edit. The switch is the boolean `giveToNewChannels` on `POST /api/installations/:teamId/mcp-servers` (off when omitted) and, with `expectedConfigRevision`, on `PATCH …/mcp-servers/:id`. `whenToUse` on the same PATCH replaces the [texts](#tell-the-assistant-when-to-use-a-tool) of all tools, as an object from tool name to text. A PATCH of only these two does not advance `configRevision`.
 
 To add a server, POST `slug`, `label`, `endpoint` and `token` to `/api/installations/:teamId/mcp-servers`. For client credentials, send `authKind: "client_credentials"` with `tokenUrl`, `clientId` and `clientSecret` instead of `token`. A PATCH of the server takes the same fields except `slug` and `authKind`, and always needs `expectedConfigRevision`. A new `token` or `clientSecret` also needs `expectedEndpointRevision`, and so do `mode`, `allowed` and `denied`. Read both from GET `/api/installations/:teamId/mcp-servers/:id`, as `configRevision` and `endpointRevision` under `server`. A missing or stale revision returns 409 without applying the edit. No response contains the token or the secret.
 

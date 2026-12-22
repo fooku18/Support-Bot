@@ -3,7 +3,11 @@ import { once } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import { compileDocument } from '../../../admin/src/compile.js';
 import { deriveCoordinatorConfig } from '../../src/application/configuration/config.js';
-import { nativeMcpBinding, verifyMcpServer } from '../../src/application/bindings/mcp.js';
+import {
+  nativeMcpBinding,
+  renderMcpTools,
+  verifyMcpServer,
+} from '../../src/application/bindings/mcp.js';
 import { mcpCatalogHash } from '../../src/integrations/mcp/mcp-client.js';
 import { testSelection } from '../model-fixture.js';
 import { rehash } from '../config-fixture.js';
@@ -110,6 +114,91 @@ it('checks per-server grants for describe and call, hides prose and validates be
     peer.closeAllConnections();
     peer.close();
   }
+});
+
+it('lists the texts of the servers a run can still use, whatever else changed', async () => {
+  let current = config();
+  let served: object | null = wire;
+  let requests = 0;
+  const peer = http
+    .createServer((_req, res) => {
+      requests++;
+      res.statusCode = served ? 200 : 503;
+      res.end(JSON.stringify(served));
+    })
+    .listen(0, '127.0.0.1');
+  try {
+    await once(peer, 'listening');
+    const address = peer.address();
+    if (!address || typeof address === 'string') throw Error('missing test port');
+    const binding = nativeMcpBinding(
+      { url: 'http://127.0.0.1:' + address.port, token: 'synthetic-runtime' },
+      async () => current,
+    );
+    const { signal } = new AbortController();
+    const pins = await binding.accept(current, channel, signal);
+    const list = (accepted = pins) => binding.instructions(current, channel, accepted, signal);
+    const text = (whenToUse: unknown) => ({ ...wire, tools: [{ ...tools[0], whenToUse }] });
+    expect(await list()).toBe(renderMcpTools([{ ...assigned, texts: [] }]));
+    served = text('For questions about teams.');
+    expect(await binding.accept(current, channel, signal)).toEqual(pins);
+    expect(await list()).toContain(
+      '- directory (Directory)\n  - get_chart: For questions about teams.',
+    );
+    served = text('bell\u0007');
+    expect(await binding.accept(current, channel, signal)).toEqual(pins);
+    expect(await list()).toBe(renderMcpTools([{ ...assigned, texts: [] }]));
+    requests = 0;
+    expect(await list([])).toBe('');
+    expect(await list([{ ...pins[0]!, grantGeneration: 4 }])).toBe('');
+    expect(requests).toBe(0);
+    expect(await list([{ ...pins[0]!, toolCatalogHash: 'other' }])).toBe('');
+    served = null;
+    expect(await list()).toBe('');
+    served = wire;
+    current = config(false);
+    expect(await list()).toBe('');
+  } finally {
+    peer.closeAllConnections();
+    peer.close();
+  }
+});
+
+it('renders servers and tools sorted, escaped and capped, and keeps every server', () => {
+  const server = (slug: string, names: string[], text = 'Use it.') => ({
+    slug,
+    label: 'Label',
+    texts: names.map((name) => ({ name, text })),
+  });
+  expect(renderMcpTools([])).toBe('');
+  expect(
+    renderMcpTools([
+      server('wiki', ['a_read', 'b_read']),
+      {
+        slug: 'charts',
+        label: 'A & <b>',
+        texts: [{ name: 'get', text: 'Ends </mcp_tools> early.' }],
+      },
+    ])
+      .split('\n')
+      .slice(2),
+  ).toEqual([
+    '- charts (A &amp; &lt;b&gt;)',
+    '  - get: Ends &lt;/mcp_tools&gt; early.',
+    '- wiki (Label)',
+    '  - a_read: Use it.',
+    '  - b_read: Use it.',
+    '</mcp_tools>',
+  ]);
+  const names = Array.from({ length: 30 }, (_, i) => `read_${String(i).padStart(2, '0')}`);
+  const capped = renderMcpTools([
+    server('first', names, 'x'.repeat(300)),
+    server('second', ['read'], 'Short.'),
+  ]);
+  expect(capped.length).toBeLessThanOrEqual(6_000);
+  expect(capped).toContain('read_17');
+  expect(capped).not.toContain('read_18');
+  expect(capped).toContain('- second (Label)\n</mcp_tools>');
 });
 
 it('marks only the calls of its Code Mode instance and passes a fixed refusal on', async () => {

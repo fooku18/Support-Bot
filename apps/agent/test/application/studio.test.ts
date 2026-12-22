@@ -444,6 +444,7 @@ it('passes the Studio session guard to its MCP tools and keeps the accepted pin'
   ];
   const mcp = {
     accept: vi.fn(async () => pins),
+    instructions: vi.fn(async () => '<mcp_tools>synthetic</mcp_tools>'),
     tools: vi.fn(
       (
         _cfg: unknown,
@@ -483,6 +484,13 @@ it('passes the Studio session guard to its MCP tools and keeps the accepted pin'
     });
     try {
       expect(mcp.tools.mock.calls[0]?.[2]).toBe(pins);
+      expect(mcp.instructions).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        pins,
+        expect.anything(),
+      );
+      expect(factory.mock.calls[0]![0].instructions).toContain('<mcp_tools>synthetic</mcp_tools>');
       cfg = config(false);
       await expect(factory.mock.calls[0]![0].beforeDispatch()).resolves.toBeUndefined();
       authority.mockRejectedValueOnce(new Error('Studio membership revoked'));
